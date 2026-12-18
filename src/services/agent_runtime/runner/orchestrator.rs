@@ -20,47 +20,60 @@ pub(super) fn run_orchestrator<'a>(
     Box::pin(async move {
         let remaining = stage_remaining(budgets, tokens_used, deadline)?;
         let has_attachments = !attachments.parts.is_empty();
-        if routing.firm_settings.classifier_enabled
-            && matches!(routing.user_mode, None | Some(UserRoutingMode::Automatico))
-        {
-            Box::pin(classify_prompt_stage(
-                provider,
-                run,
-                prompt,
-                has_attachments,
-                routing,
-                tokens_used,
-            ))
-            .await;
-        }
+        Box::pin(classify_prompt_stage(
+            provider,
+            run,
+            prompt,
+            has_attachments,
+            routing,
+            tokens_used,
+        ))
+        .await;
 
-        let user_msg = match linked_case_id {
-            Some(id) => format!("Processo vinculado: ID {id}\nSolicitação: {prompt}"),
-            None => format!("Solicitação: {prompt}"),
-        };
+        let user_msg = orchestrator_user_message(linked_case_id, prompt);
         let purpose = RoutingPurpose::Orquestrador;
         let decision = select_stage_decision(&purpose, routing, tokens_used, user_msg.len(), has_attachments)?;
         let request = orchestrator_request(decision.tier, user_msg, &attachments.parts);
         let purpose_str = purpose.as_str();
-        let ctx = MessageCtx {
-            run,
-            subtask_id: None,
-            role: "orchestrator",
-            purpose: &purpose_str,
-            decision: &decision,
-            attachments_json: attachments.audit_json.clone(),
-        };
+        let ctx = orchestrator_ctx(run, &purpose_str, &decision, attachments);
         let content = complete_stage(provider, &ctx, &request, remaining, tokens_used).await?;
-
-        let mut parsed = parse_plan(&content, budgets.max_subtasks);
-        if parsed.is_empty() {
-            parsed.push(SubtaskPlan {
-                agent_type: SubagentType::Processo,
-                objective: prompt.to_string(),
-            });
-        }
-        Ok(parsed)
+        Ok(plan_or_default(&content, budgets.max_subtasks, prompt))
     })
+}
+
+fn orchestrator_user_message(linked_case_id: Option<i64>, prompt: &str) -> String {
+    match linked_case_id {
+        Some(id) => format!("Processo vinculado: ID {id}\nSolicitação: {prompt}"),
+        None => format!("Solicitação: {prompt}"),
+    }
+}
+
+fn orchestrator_ctx<'a>(
+    run: &'a AgentRun,
+    purpose: &'a str,
+    decision: &'a RoutingDecision,
+    attachments: &LoadedAttachments,
+) -> MessageCtx<'a> {
+    MessageCtx {
+        run,
+        subtask_id: None,
+        role: "orchestrator",
+        purpose,
+        decision,
+        attachments_json: attachments.audit_json.clone(),
+    }
+}
+
+/// The parsed plan, or a single `processo` subtask carrying the whole prompt when the model gave none.
+fn plan_or_default(content: &str, max_subtasks: usize, prompt: &str) -> Vec<SubtaskPlan> {
+    let mut parsed = parse_plan(content, max_subtasks);
+    if parsed.is_empty() {
+        parsed.push(SubtaskPlan {
+            agent_type: SubagentType::Processo,
+            objective: prompt.to_string(),
+        });
+    }
+    parsed
 }
 
 /// Runs the optional prompt classifier; its failure never aborts the run.
@@ -72,6 +85,11 @@ async fn classify_prompt_stage(
     routing: &mut RunRoutingContext,
     tokens_used: &AtomicU64,
 ) {
+    let enabled = routing.firm_settings.classifier_enabled
+        && matches!(routing.user_mode, None | Some(UserRoutingMode::Automatico));
+    if !enabled {
+        return;
+    }
     let usage_now = live_usage(&routing.usage, tokens_used);
     let classified =
         agent_routing::classify_prompt(provider, prompt, has_attachments, &routing.firm_settings, &usage_now);
@@ -121,19 +139,20 @@ fn plan_schema() -> serde_json::Value {
     json!({
         "type": "object",
         "properties": {
-            "subtasks": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "agent_type": { "type": "string" },
-                        "objective": { "type": "string" }
-                    },
-                    "required": ["agent_type", "objective"]
-                }
-            }
+            "subtasks": { "type": "array", "items": subtask_item_schema() }
         },
         "required": ["subtasks"]
+    })
+}
+
+fn subtask_item_schema() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "agent_type": { "type": "string" },
+            "objective": { "type": "string" }
+        },
+        "required": ["agent_type", "objective"]
     })
 }
 

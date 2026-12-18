@@ -73,41 +73,59 @@ pub async fn execute_tool_with_mode_and_connector(
     call: &ToolCall,
     allow_proposals: bool,
 ) -> laravel::Result<ToolExecutionOutput> {
-    let requested_case_id = call
-        .arguments
-        .get("legal_case_id")
-        .and_then(|v| v.as_i64())
-        .or(default_case_id);
-    let argument_ids_json = match requested_case_id {
-        Some(id) => json!({ "legal_case_id": id }).to_string(),
-        None => json!({}).to_string(),
-    };
+    let requested_case_id = requested_case_id(call, default_case_id);
+    let argument_ids_json = argument_ids_json(requested_case_id);
 
     let output = match denied_by_policy(agent_type, call, allow_proposals) {
         Some(denied) => denied,
         None if call.name == "buscar_documentos" => {
-            Box::pin(execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call)).await?
+            let search = execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call);
+            Box::pin(search).await?
         }
         None if call.name == "buscar_arquivos_externos" => {
             Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await?
         }
         None if is_proposal_tool(&call.name) => {
-            Box::pin(execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call))
-                .await?
+            let proposal =
+                execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call);
+            Box::pin(proposal).await?
         }
-        None => match requested_case_id {
-            Some(case_id) => Box::pin(execute_case_tool(user, firm_id, &call.name, case_id)).await?,
-            None => ToolExecutionOutput::bare(
-                "error",
-                json!({ "error": "Informe legal_case_id para consultar o processo." }),
-            ),
-        },
+        None => Box::pin(execute_case_call(user, firm_id, call, requested_case_id)).await?,
     };
 
     let tool_call_id = record_tool_call(firm_id, run_id, subtask_id, call, argument_ids_json, &output).await?;
     record_touched_cases(firm_id, tool_call_id, run_id, &output).await?;
     record_touched_sources(firm_id, tool_call_id, run_id, &output).await?;
     Ok(output)
+}
+
+fn requested_case_id(call: &ToolCall, default_case_id: Option<i64>) -> Option<i64> {
+    call.arguments
+        .get("legal_case_id")
+        .and_then(|v| v.as_i64())
+        .or(default_case_id)
+}
+
+fn argument_ids_json(requested_case_id: Option<i64>) -> String {
+    match requested_case_id {
+        Some(id) => json!({ "legal_case_id": id }).to_string(),
+        None => json!({}).to_string(),
+    }
+}
+
+async fn execute_case_call(
+    user: &User,
+    firm_id: i64,
+    call: &ToolCall,
+    requested_case_id: Option<i64>,
+) -> laravel::Result<ToolExecutionOutput> {
+    match requested_case_id {
+        Some(case_id) => execute_case_tool(user, firm_id, &call.name, case_id).await,
+        None => Ok(ToolExecutionOutput::bare(
+            "error",
+            json!({ "error": "Informe legal_case_id para consultar o processo." }),
+        )),
+    }
 }
 
 /// Returns a `denied` output when the agent may not call this tool in the current mode.

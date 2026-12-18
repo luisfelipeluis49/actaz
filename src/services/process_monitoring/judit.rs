@@ -80,6 +80,25 @@ impl JuditProcessDataSource {
     }
 
     async fn lookup(&self, query: &MovementQuery) -> Result<Vec<RawMovement>, SourceError> {
+        let created = self.create_request(query).await?;
+        let request_id = provider_request_id(&created)?;
+
+        for attempt in 0..READ_ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(READ_DELAY).await;
+            }
+            let value = self.read_responses(&request_id).await?;
+            if let Some(movements) = parse_steps(&value) {
+                return Ok(movements);
+            }
+        }
+        Err(SourceError {
+            http_status: None,
+            reason: REASON_PENDING,
+        })
+    }
+
+    async fn create_request(&self, query: &MovementQuery) -> Result<Value, SourceError> {
         // UNVERIFIED: request body of the lookup by CNJ number. Only the CNJ digits leave ActaZ.
         let body = json!({
             "search": {
@@ -99,45 +118,39 @@ impl JuditProcessDataSource {
                 http_status: None,
                 reason: REASON_UNAVAILABLE,
             })?;
-        let created = self.get_json(created).await?;
-        let request_id = created
-            .get("request_id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-            .ok_or(SourceError {
-                http_status: None,
-                reason: REASON_BAD_RESPONSE,
-            })?
-            .to_string();
-
-        for attempt in 0..READ_ATTEMPTS {
-            if attempt > 0 {
-                tokio::time::sleep(READ_DELAY).await;
-            }
-            let read = self
-                .client
-                // `request_id` was checked above to be alphanumeric and dashes only.
-                .get(format!(
-                    "{}/responses?request_id={request_id}&page_size=100",
-                    self.base_url
-                ))
-                .headers(self.headers()?)
-                .send()
-                .await
-                .map_err(|_| SourceError {
-                    http_status: None,
-                    reason: REASON_UNAVAILABLE,
-                })?;
-            let value = self.get_json(read).await?;
-            if let Some(movements) = parse_steps(&value) {
-                return Ok(movements);
-            }
-        }
-        Err(SourceError {
-            http_status: None,
-            reason: REASON_PENDING,
-        })
+        self.get_json(created).await
     }
+
+    async fn read_responses(&self, request_id: &str) -> Result<Value, SourceError> {
+        let read = self
+            .client
+            // `request_id` was checked by `provider_request_id` to be alphanumeric and dashes only.
+            .get(format!(
+                "{}/responses?request_id={request_id}&page_size=100",
+                self.base_url
+            ))
+            .headers(self.headers()?)
+            .send()
+            .await
+            .map_err(|_| SourceError {
+                http_status: None,
+                reason: REASON_UNAVAILABLE,
+            })?;
+        self.get_json(read).await
+    }
+}
+
+/// The lookup's request id, which is only used in a URL: non-empty, short, and alphanumeric or dashes.
+fn provider_request_id(created: &Value) -> Result<String, SourceError> {
+    let id = created
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .ok_or(SourceError {
+            http_status: None,
+            reason: REASON_BAD_RESPONSE,
+        })?;
+    Ok(id.to_string())
 }
 
 /// UNVERIFIED response shape: `page_data[].response_data.steps[]` with `step_id`, `step_date` (RFC 3339 or a plain
@@ -200,12 +213,15 @@ mod tests {
 
     #[test]
     fn parses_the_assumed_shape_and_skips_incomplete_steps() {
-        let value = json!({"page_data": [{"response_data": {"steps": [
+        let value: Value = serde_json::from_str(
+            r#"{"page_data": [{"response_data": {"steps": [
             {"step_id": "a1", "step_date": "2026-12-01T13:00:00Z", "step_type": "Juntada", "content": "Petição juntada"},
             {"step_id": "", "step_date": "2026-12-01", "content": "sem id"},
             {"step_id": "a2", "step_date": "not a date", "content": "sem data"},
             {"step_id": "a3", "step_date": "2026-12-02", "content": "Conclusos"}
-        ]}}]});
+        ]}}]}"#,
+        )
+        .expect("fixture");
         let movements = parse_steps(&value).expect("ready");
         assert_eq!(movements.len(), 2);
         assert_eq!(movements[0].source_movement_id, "a1");

@@ -6,7 +6,11 @@ pub(super) fn tool_definition(name: &str) -> Option<ToolDefinition> {
     let (description, parameters) = case_tool_spec(name)
         .or_else(|| search_tool_spec(name))
         .or_else(|| proposal_tool_spec(name))?;
-    Some(ToolDefinition { name: name.to_string(), description: description.to_string(), parameters })
+    Some(ToolDefinition {
+        name: name.to_string(),
+        description: description.to_string(),
+        parameters,
+    })
 }
 
 fn case_id_schema() -> Value {
@@ -26,12 +30,8 @@ fn case_tool_spec(name: &str) -> Option<(&'static str, Value)> {
     let description = match name {
         "get_case_summary" => "Lê o resumo cadastral de um processo visível ao usuário.",
         "list_case_publications" => "Lista publicações/intimações recentes vinculadas ao processo.",
-        "list_case_deadlines" => {
-            "Lista prazos processuais e materiais já calculados deterministicamente pelo sistema."
-        }
-        "get_case_financial_summary" => {
-            "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas)."
-        }
+        "list_case_deadlines" => "Lista prazos processuais e materiais já calculados deterministicamente pelo sistema.",
+        "get_case_financial_summary" => "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas).",
         "list_case_documents" => "Lista apenas os metadados dos documentos do Cofre vinculados ao processo.",
         "documentos_exigidos" => {
             "Lista status e achados de validação dos documentos exigidos do processo (sem conteúdo de arquivos)."
@@ -45,29 +45,38 @@ fn search_tool_spec(name: &str) -> Option<(&'static str, Value)> {
     match name {
         "buscar_documentos" => Some((
             "Busca semântica em documentos do Cofre, processos, publicações e memória do escritório.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "description": "Consulta semântica" },
-                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo" },
-                    "source_types": { "type": "array", "items": { "type": "string" } }
-                },
-                "required": ["query"]
-            }),
+            rag_search_schema(),
         )),
         "buscar_arquivos_externos" => Some((
             "Busca arquivos externos no Microsoft 365 (OneDrive/SharePoint) conectados pelo usuário, retornando apenas metadados.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "description": "Termo de busca pelo nome do arquivo" },
-                    "drive_id": { "type": "string", "description": "ID opcional da biblioteca/drive" }
-                },
-                "required": ["query"]
-            }),
+            external_search_schema(),
         )),
         _ => None,
     }
+}
+
+fn rag_search_schema() -> Value {
+    let string_items = json!({ "type": "string" });
+    json!({
+        "type": "object",
+        "properties": {
+            "query": { "type": "string", "description": "Consulta semântica" },
+            "legal_case_id": { "type": "integer", "description": "ID opcional do processo" },
+            "source_types": { "type": "array", "items": string_items }
+        },
+        "required": ["query"]
+    })
+}
+
+fn external_search_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": { "type": "string", "description": "Termo de busca pelo nome do arquivo" },
+            "drive_id": { "type": "string", "description": "ID opcional da biblioteca/drive" }
+        },
+        "required": ["query"]
+    })
 }
 
 fn proposal_tool_spec(name: &str) -> Option<(&'static str, Value)> {

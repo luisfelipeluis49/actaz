@@ -90,6 +90,27 @@ pub enum ProposalDecisionOutcome {
     Rejected,
 }
 
+/// Identity of a proposal being approved, shared by the `approve_*` executors.
+struct Approval<'a> {
+    firm_id: i64,
+    proposal_id: i64,
+    user_id: i64,
+    now: laravel::time::Timestamp,
+    run_id: i64,
+    agent_type: &'a str,
+}
+
+fn approval_for<'a>(user: &User, firm_id: i64, proposal: &'a AgentProposal) -> Approval<'a> {
+    Approval {
+        firm_id,
+        proposal_id: proposal.id,
+        user_id: user.id,
+        now: laravel::now().timestamp(),
+        run_id: proposal.run_id,
+        agent_type: proposal.agent_type.as_str(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn record_proposal(
     firm_id: i64,
@@ -104,42 +125,13 @@ pub async fn record_proposal(
 ) -> laravel::Result<AgentProposal> {
     let payload_hash = hex::encode(Sha256::digest(payload_json.as_bytes()));
     let now = laravel::now().timestamp();
-    let kind_owned = kind.to_string();
-    let agent_type_owned = agent_type.to_string();
-    let title_owned = title.to_string();
-    let payload_owned = payload_json.to_string();
 
     Box::pin(db::transaction(async |tx| {
-        tx.query("SELECT id FROM agent_runs WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(run_id)
-            .select_one_as::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-
-        if let Some(existing) = AgentProposal::query()
-            .filter(
-                AgentProposal::firm_id.eq(firm_id)
-                    & AgentProposal::run_id.eq(run_id)
-                    & AgentProposal::kind.eq(&kind_owned)
-                    & AgentProposal::payload_hash.eq(Some(payload_hash.clone())),
-            )
-            .first()
-            .await?
-        {
+        lock_run(tx, firm_id, run_id).await?;
+        if let Some(existing) = find_duplicate_proposal(firm_id, run_id, kind, &payload_hash).await? {
             return Ok(existing);
         }
-
-        let existing_count: i64 = tx
-            .query("SELECT COUNT(*) FROM agent_proposals WHERE firm_id = $1 AND run_id = $2")
-            .bind(firm_id)
-            .bind(run_id)
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0);
-        if existing_count >= MAX_PROPOSALS_PER_RUN {
-            return Err(invalid_proposal("Limite de propostas por execução atingido."));
-        }
+        ensure_proposal_capacity(tx, firm_id, run_id).await?;
 
         create!(AgentProposal {
             firm_id,
@@ -147,11 +139,11 @@ pub async fn record_proposal(
             run_id,
             subtask_id,
             legal_case_id,
-            agent_type: agent_type_owned,
-            kind: kind_owned,
+            agent_type: agent_type.to_string(),
+            kind: kind.to_string(),
             status: PROPOSAL_STATUS_PENDING.to_string(),
-            title_encrypted: title_owned,
-            payload_encrypted: payload_owned,
+            title_encrypted: title.to_string(),
+            payload_encrypted: payload_json.to_string(),
             payload_hash: Some(payload_hash),
             created_at: now,
             updated_at: now,
@@ -159,6 +151,51 @@ pub async fn record_proposal(
         .await
     }))
     .await
+}
+
+async fn lock_run(tx: &mut laravel::db::Transaction<'_>, firm_id: i64, run_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM agent_runs WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(run_id)
+        .select_one_as::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}
+
+async fn find_duplicate_proposal(
+    firm_id: i64,
+    run_id: i64,
+    kind: &str,
+    payload_hash: &str,
+) -> laravel::Result<Option<AgentProposal>> {
+    AgentProposal::query()
+        .filter(
+            AgentProposal::firm_id.eq(firm_id)
+                & AgentProposal::run_id.eq(run_id)
+                & AgentProposal::kind.eq(kind)
+                & AgentProposal::payload_hash.eq(Some(payload_hash.to_string())),
+        )
+        .first()
+        .await
+}
+
+async fn ensure_proposal_capacity(
+    tx: &mut laravel::db::Transaction<'_>,
+    firm_id: i64,
+    run_id: i64,
+) -> laravel::Result<()> {
+    let existing_count: i64 = tx
+        .query("SELECT COUNT(*) FROM agent_proposals WHERE firm_id = $1 AND run_id = $2")
+        .bind(firm_id)
+        .bind(run_id)
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+    if existing_count >= MAX_PROPOSALS_PER_RUN {
+        return Err(invalid_proposal("Limite de propostas por execução atingido."));
+    }
+    Ok(())
 }
 
 pub async fn approve_proposal(user: &User, firm_id: i64, proposal_id: i64) -> laravel::Result<ProposalDecisionOutcome> {
@@ -171,14 +208,7 @@ pub async fn approve_proposal_with_connector(
     proposal_id: i64,
     connector_transport: Option<Arc<dyn ConnectorTransport>>,
 ) -> laravel::Result<ProposalDecisionOutcome> {
-    let proposal = AgentProposal::query()
-        .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::id.eq(proposal_id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-
-    user.authorize(AgentProposalPolicy::decide, &proposal).await?;
-
+    let proposal = find_authorized_proposal(user, firm_id, proposal_id).await?;
     if proposal.status != PROPOSAL_STATUS_PENDING {
         return Err(laravel::abort(409));
     }
@@ -201,54 +231,63 @@ pub async fn approve_proposal_with_connector(
 }
 
 pub async fn reject_proposal(user: &User, firm_id: i64, proposal_id: i64) -> laravel::Result<ProposalDecisionOutcome> {
+    let proposal = find_authorized_proposal(user, firm_id, proposal_id).await?;
+    let now = laravel::now().timestamp();
+    let user_id = user.id;
+    db::transaction(async |tx| {
+        if !lock_pending_proposal(tx, firm_id, proposal.id).await? {
+            return Err(laravel::abort(409));
+        }
+        mark_proposal_rejected(tx, firm_id, user_id, now, &proposal).await?;
+        Ok(ProposalDecisionOutcome::Rejected)
+    })
+    .await
+}
+
+async fn find_authorized_proposal(user: &User, firm_id: i64, proposal_id: i64) -> laravel::Result<AgentProposal> {
     let proposal = AgentProposal::query()
         .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::id.eq(proposal_id))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-
     user.authorize(AgentProposalPolicy::decide, &proposal).await?;
+    Ok(proposal)
+}
 
-    let now = laravel::now().timestamp();
-    let user_id = user.id;
-    let outcome = db::transaction(async |tx| {
-        let locked = lock_pending_proposal(tx, firm_id, proposal.id).await?;
-        if !locked {
-            return Err(laravel::abort(409));
-        }
-
-        tx.query(
-            "UPDATE agent_proposals
-             SET status = $1, decided_by_id = $2, decided_at = $3, updated_at = $3
-             WHERE firm_id = $4 AND id = $5",
-        )
-        .bind(PROPOSAL_STATUS_REJECTED)
-        .bind(user_id)
-        .bind(now)
-        .bind(firm_id)
-        .bind(proposal.id)
-        .update()
-        .await?;
-
-        record_activity(
-            Some(firm_id),
-            Some(user_id),
-            "agent_proposal.rejected",
-            Some("AgentProposal"),
-            Some(proposal.id),
-            json!({
-                "run_id": proposal.run_id,
-                "kind": proposal.kind,
-                "agent_type": proposal.agent_type,
-            }),
-        )
-        .await?;
-
-        Ok(ProposalDecisionOutcome::Rejected)
-    })
+async fn mark_proposal_rejected(
+    tx: &mut laravel::db::Transaction<'_>,
+    firm_id: i64,
+    user_id: i64,
+    now: laravel::time::Timestamp,
+    proposal: &AgentProposal,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE agent_proposals
+         SET status = $1, decided_by_id = $2, decided_at = $3, updated_at = $3
+         WHERE firm_id = $4 AND id = $5",
+    )
+    .bind(PROPOSAL_STATUS_REJECTED)
+    .bind(user_id)
+    .bind(now)
+    .bind(firm_id)
+    .bind(proposal.id)
+    .update()
     .await?;
 
-    Ok(outcome)
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        "agent_proposal.rejected",
+        Some("AgentProposal"),
+        Some(proposal.id),
+        json!({
+            "run_id": proposal.run_id,
+            "kind": proposal.kind,
+            "agent_type": proposal.agent_type,
+        }),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn ensure_open_case(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<()> {
@@ -276,18 +315,12 @@ async fn lock_pending_proposal(
     Ok(status == PROPOSAL_STATUS_PENDING)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn mark_proposal_approved(
     tx: &mut laravel::db::Transaction<'_>,
-    firm_id: i64,
-    proposal_id: i64,
-    user_id: i64,
-    now: laravel::time::Timestamp,
+    approval: &Approval<'_>,
+    kind: &str,
     record_type: &str,
     record_id: i64,
-    run_id: i64,
-    kind: &str,
-    agent_type: &str,
 ) -> laravel::Result<()> {
     tx.query(
         "UPDATE agent_proposals
@@ -296,32 +329,50 @@ async fn mark_proposal_approved(
          WHERE firm_id = $6 AND id = $7",
     )
     .bind(PROPOSAL_STATUS_APPROVED)
-    .bind(user_id)
-    .bind(now)
+    .bind(approval.user_id)
+    .bind(approval.now)
     .bind(record_type)
     .bind(record_id)
-    .bind(firm_id)
-    .bind(proposal_id)
+    .bind(approval.firm_id)
+    .bind(approval.proposal_id)
     .update()
     .await?;
 
     record_activity(
-        Some(firm_id),
-        Some(user_id),
+        Some(approval.firm_id),
+        Some(approval.user_id),
         "agent_proposal.approved",
         Some("AgentProposal"),
-        Some(proposal_id),
+        Some(approval.proposal_id),
         json!({
-            "run_id": run_id,
+            "run_id": approval.run_id,
             "kind": kind,
-            "agent_type": agent_type,
+            "agent_type": approval.agent_type,
             "executed_record_type": record_type,
             "executed_record_id": record_id,
         }),
     )
     .await?;
-
     Ok(())
+}
+
+/// Removes a staged vault file after a failed or superseded approval.
+async fn discard_vault_file(path: &str) -> laravel::Result<()> {
+    let _ = storage::disk(VAULT_DISK)?.delete(path).await;
+    Ok(())
+}
+
+async fn dispatch_index(firm_id: i64, source_type: &str, source_id: i64) {
+    let _ = queue::dispatch(IndexRagSource {
+        firm_id,
+        source_type: source_type.to_string(),
+        source_id,
+    })
+    .await;
+}
+
+fn document_kind(kind: &str) -> &str {
+    if DOCUMENT_KINDS.contains(&kind) { kind } else { "other" }
 }
 
 fn invalid_proposal(message: &str) -> laravel::Error {

@@ -156,46 +156,61 @@ pub fn html_to_text(html: &str) -> String {
 
     while let Some(c) = chars.next() {
         if c == '<' {
-            let mut tag = String::new();
-            for t in chars.by_ref() {
-                if t == '>' {
-                    break;
-                }
-                tag.push(t);
-            }
-            let name: String = tag
-                .trim_start_matches('/')
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .collect::<String>()
-                .to_ascii_lowercase();
-            if matches!(
-                name.as_str(),
-                "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4"
-            ) {
-                out.push('\n');
-            }
+            push_tag_break(&mut out, &mut chars);
         } else if c == '&' {
-            let mut entity = String::new();
-            while let Some(&next) = chars.peek() {
-                if next == ';' || entity.len() > 8 {
-                    break;
-                }
-                entity.push(next);
-                chars.next();
-            }
-            if chars.peek() == Some(&';') {
-                chars.next();
-                out.push_str(&decode_entity(&entity).unwrap_or_else(|| format!("&{entity};")));
-            } else {
-                out.push('&');
-                out.push_str(&entity);
-            }
+            push_entity(&mut out, &mut chars);
         } else {
             out.push(c);
         }
     }
 
+    collapse_blank_lines(&out)
+}
+
+/// Skips a tag, emitting a line break for block-level tags.
+fn push_tag_break(out: &mut String, chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    let mut tag = String::new();
+    for t in chars.by_ref() {
+        if t == '>' {
+            break;
+        }
+        tag.push(t);
+    }
+    let name: String = tag
+        .trim_start_matches('/')
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4"
+    ) {
+        out.push('\n');
+    }
+}
+
+/// Decodes an entity (`&amp;`, `&#65;`, ...); an unterminated or unknown one is kept verbatim.
+fn push_entity(out: &mut String, chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    let mut entity = String::new();
+    while let Some(&next) = chars.peek() {
+        if next == ';' || entity.len() > 8 {
+            break;
+        }
+        entity.push(next);
+        chars.next();
+    }
+    if chars.peek() == Some(&';') {
+        chars.next();
+        out.push_str(&decode_entity(&entity).unwrap_or_else(|| format!("&{entity};")));
+    } else {
+        out.push('&');
+        out.push_str(&entity);
+    }
+}
+
+/// Trims each line's whitespace, keeps at most one blank line in a row, and drops leading blank lines.
+fn collapse_blank_lines(out: &str) -> String {
     let lines: Vec<String> = out
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))

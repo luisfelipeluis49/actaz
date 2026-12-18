@@ -211,17 +211,22 @@ pub fn auth_for(
     }
 }
 
-/// Inserts or refreshes one listed communication; `true` when new. Never touches content: there is none in a
-/// listing (J2).
-async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::Result<bool> {
+/// Where a listed communication belongs: its court, calendar dates, linked case and CNJ blind index.
+struct Placement {
+    court: CourtRef,
+    sent_on: Date,
+    aware_on: Option<Date>,
+    case_id: Option<i64>,
+    index: Option<String>,
+}
+
+async fn place(client: &DomicilioClient, item: &ListedCommunication) -> laravel::Result<Placement> {
     let number = CnjNumber::parse(&item.process).ok();
     let court = number
         .as_ref()
         .and_then(|n| CourtRef::parse(&n.to_string()))
         .unwrap_or_default();
     let zone = time_zone_for(&court).await?;
-    let sent_on = item.sent.date_in(&zone);
-    let aware_on = item.aware.map(|a| a.date_in(&zone));
     let (index, case_id) = match &number {
         Some(number) => (
             Some(cnj_index(client.firm_id, number)?),
@@ -229,7 +234,19 @@ async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::
         ),
         None => (None, None),
     };
+    Ok(Placement {
+        sent_on: item.sent.date_in(&zone),
+        aware_on: item.aware.map(|a| a.date_in(&zone)),
+        court,
+        case_id,
+        index,
+    })
+}
 
+/// Inserts or refreshes one listed communication; `true` when new. Never touches content: there is none in a
+/// listing (J2).
+async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::Result<bool> {
+    let place = place(client, &item).await?;
     let existing = DomicilioCommunication::query()
         .filter(
             DomicilioCommunication::domicilio_client_id.eq(client.id)
@@ -238,17 +255,22 @@ async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::
         .first()
         .await?;
     if let Some(communication) = existing {
-        refresh(communication, item, aware_on, case_id).await?;
+        refresh(communication, item, place.aware_on, place.case_id).await?;
         return Ok(false);
     }
+    insert(client, item, place).await?;
+    Ok(true)
+}
+
+async fn insert(client: &DomicilioClient, item: ListedCommunication, place: Placement) -> laravel::Result<()> {
     create!(DomicilioCommunication {
         firm_id: client.firm_id,
         domicilio_client_id: client.id,
-        legal_case_id: case_id,
+        legal_case_id: place.case_id,
         source_id: item.source_id,
         source_process: item.process,
-        case_number_index: index,
-        court_ref: court.code(),
+        case_number_index: place.index,
+        court_ref: place.court.code(),
         court_name: item.court_name,
         court_unit: item.court_unit,
         communication_type: item.communication_type,
@@ -257,15 +279,15 @@ async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::
         sealed_at_source: item.sealed_at_source,
         term_length: item.term_length,
         term_unit: item.term_unit,
-        sent_on: sent_on,
+        sent_on: place.sent_on,
         ciencia_due_on: item.ciencia_due_on,
         portal_status: item.status,
-        portal_ciencia_on: aware_on,
+        portal_ciencia_on: place.aware_on,
         portal_tacit: item.tacit,
         last_seen_at: laravel::now().timestamp(),
     })
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 async fn find_case_id(client: &DomicilioClient, number: &CnjNumber) -> laravel::Result<Option<i64>> {

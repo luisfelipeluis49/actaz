@@ -250,13 +250,8 @@ pub(super) async fn record_result(
 }
 
 async fn insert_result(firm_id: i64, requirement_id: i64, result: NewResult) -> laravel::Result<()> {
-    let NewResult {
-        vault_document_id,
-        requested_by_id,
-        eval,
-        meta,
-        ..
-    } = result;
+    let (vault_document_id, requested_by_id) = (result.vault_document_id, result.requested_by_id);
+    let (eval, meta) = (result.eval, result.meta);
     let issues_encrypted = crypt::encrypt_string(&serde_json::to_string(&eval.issues)?)?;
     let summary_encrypted = crypt::encrypt_string(&eval.summary)?;
     let [input_tokens, output_tokens, thought_tokens, total_tokens] = meta.tokens;

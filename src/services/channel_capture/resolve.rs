@@ -152,13 +152,12 @@ fn interaction_summary(ctx: &CaptureCtx<'_>) -> String {
     }
 }
 
-async fn record_match_interaction(
+async fn create_interaction(
     ctx: &CaptureCtx<'_>,
-    matched: &matching::MatchOutcome,
+    contact_id: i64,
     opportunity_id: Option<i64>,
-) -> laravel::Result<i64> {
-    let contact_id = matched.primary_contact_id;
-    let interaction = create!(ContactInteraction {
+) -> laravel::Result<ContactInteraction> {
+    create!(ContactInteraction {
         firm_id: ctx.firm_id,
         contact_id: contact_id,
         opportunity_id: opportunity_id,
@@ -170,7 +169,16 @@ async fn record_match_interaction(
         occurred_at: ctx.now.clone(),
         summary: Some(interaction_summary(ctx)),
     })
-    .await?;
+    .await
+}
+
+async fn record_match_interaction(
+    ctx: &CaptureCtx<'_>,
+    matched: &matching::MatchOutcome,
+    opportunity_id: Option<i64>,
+) -> laravel::Result<i64> {
+    let contact_id = matched.primary_contact_id;
+    let interaction = create_interaction(ctx, contact_id, opportunity_id).await?;
     ContactInteractionLogged {
         firm_id: ctx.firm_id,
         actor_user_id: ctx.payload.actor_user_id,
@@ -216,6 +224,17 @@ async fn log_duplicate_flag(ctx: &CaptureCtx<'_>, contact_id: i64, details: serd
     log_activity(ctx, "crm.contact.potential_duplicate_flagged", contact_id, details).await
 }
 
+async fn announce_contact(ctx: &CaptureCtx<'_>, contact: &Contact) -> laravel::Result<()> {
+    ContactCreated {
+        firm_id: ctx.firm_id,
+        actor_user_id: ctx.payload.actor_user_id,
+        contact_id: contact.id,
+        source: contact.source.clone(),
+    }
+    .dispatch()
+    .await
+}
+
 async fn create_lead(
     tx: &mut Transaction<'_>,
     ctx: &CaptureCtx<'_>,
@@ -236,14 +255,7 @@ async fn create_lead(
         &ctx.practice_area,
     )
     .await?;
-    ContactCreated {
-        firm_id: ctx.firm_id,
-        actor_user_id: ctx.payload.actor_user_id,
-        contact_id: contact.id,
-        source: contact.source.clone(),
-    }
-    .dispatch()
-    .await?;
+    announce_contact(ctx, &contact).await?;
     if potential_duplicate {
         let details = json!({
             "contact_id": contact.id,

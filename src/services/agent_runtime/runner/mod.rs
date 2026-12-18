@@ -207,57 +207,102 @@ fn execute_run_with_budgets_and_connector<'a>(
         if run.token_budget > 0 && budgets.token_budget == DEFAULT_TOKEN_BUDGET {
             budgets.token_budget = run.token_budget as u64;
         }
-        let deadline = Instant::now() + budgets.run_timeout;
-        let tokens_used = Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64));
         let prompt = run.prompt_encrypted.as_str().to_string();
-        let linked_case_id = run.legal_case_id;
-
-        let mut routing = load_routing_context(run.firm_id, &run.routing_mode).await?;
-
-        let Some((attachments, subtasks, allow_proposals)) = Box::pin(prepare_and_orchestrate(
+        let scope = RunScope {
             provider,
             user,
-            &mut run,
-            &prompt,
-            linked_case_id,
-            &budgets,
-            &mut routing,
-            &tokens_used,
-            deadline,
-        ))
-        .await?
-        else {
+            budgets: &budgets,
+            tokens_used: Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64)),
+            deadline: Instant::now() + budgets.run_timeout,
+            prompt: &prompt,
+            linked_case_id: run.legal_case_id,
+        };
+        let Some((mut routing, orchestrated)) = scope.start(&mut run).await? else {
             return Ok(run);
         };
+        let (attachments, subtasks, allow_proposals) = orchestrated;
         routing.is_read_only = !allow_proposals;
-        let base = SubtaskBase {
-            provider,
-            user,
-            run: &run,
-            linked_case_id,
-            allow_proposals,
-            budgets: &budgets,
-            connector_transport,
-            tokens_used: &tokens_used,
-            deadline,
-        };
-        let futures = subtask_futures(&base, subtasks, &routing);
-        let outcomes = join_all(futures).await;
-        drop(base);
+        let outcomes = scope
+            .run_subtasks(&run, connector_transport, allow_proposals, subtasks, &routing)
+            .await;
+        scope.finish(run, &outcomes, &attachments, &routing).await
+    })
+}
 
-        Box::pin(synthesize_and_finish(
-            provider,
+/// Inputs every phase of one run shares.
+struct RunScope<'a> {
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    budgets: &'a RuntimeBudgets,
+    tokens_used: Arc<AtomicU64>,
+    deadline: Instant,
+    prompt: &'a str,
+    linked_case_id: Option<i64>,
+}
+
+impl<'a> RunScope<'a> {
+    /// Loads routing, persists the start, loads attachments and plans; `None` when the run ended early.
+    async fn start(&self, run: &mut AgentRun) -> laravel::Result<Option<(RunRoutingContext, OrchestratedRun)>> {
+        let mut routing = load_routing_context(run.firm_id, &run.routing_mode).await?;
+        let orchestrated = Box::pin(prepare_and_orchestrate(
+            self.provider,
+            self.user,
             run,
-            &prompt,
-            &outcomes,
-            &attachments,
-            &budgets,
-            &routing,
-            &tokens_used,
-            deadline,
+            self.prompt,
+            self.linked_case_id,
+            self.budgets,
+            &mut routing,
+            &self.tokens_used,
+            self.deadline,
+        ))
+        .await?;
+        Ok(orchestrated.map(|orchestrated| (routing, orchestrated)))
+    }
+
+    /// Synthesises the answer from the subtask outcomes and stores the final run state.
+    async fn finish(
+        &self,
+        run: AgentRun,
+        outcomes: &[SubtaskOutcome],
+        attachments: &LoadedAttachments,
+        routing: &RunRoutingContext,
+    ) -> laravel::Result<AgentRun> {
+        Box::pin(synthesize_and_finish(
+            self.provider,
+            run,
+            self.prompt,
+            outcomes,
+            attachments,
+            self.budgets,
+            routing,
+            &self.tokens_used,
+            self.deadline,
         ))
         .await
-    })
+    }
+
+    /// Runs every planned subtask concurrently and waits for all of them.
+    async fn run_subtasks(
+        &self,
+        run: &AgentRun,
+        connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
+        allow_proposals: bool,
+        subtasks: Vec<(AgentSubtask, SubtaskPlan)>,
+        routing: &RunRoutingContext,
+    ) -> Vec<SubtaskOutcome> {
+        let base = SubtaskBase {
+            provider: self.provider,
+            user: self.user,
+            run,
+            linked_case_id: self.linked_case_id,
+            allow_proposals,
+            budgets: self.budgets,
+            connector_transport,
+            tokens_used: &self.tokens_used,
+            deadline: self.deadline,
+        };
+        join_all(subtask_futures(&base, subtasks, routing)).await
+    }
 }
 
 /// Run-wide inputs shared by every subagent of a run.

@@ -42,6 +42,34 @@ pub(super) async fn insert(
     found: Match,
     item: &RawPublication,
 ) -> laravel::Result<()> {
+    let row = new_row(source_key, firm_id, matcher, found, item).await?;
+    let mut publication = create_row(item, &row).await?;
+    publication.sync_sealing().await?;
+    queue_rag_index(&publication).await;
+    record_import(&row, publication.id, item.is_cancelled()).await
+}
+
+/// The computed fields of a publication row that is about to be created.
+struct NewRow<'a> {
+    source_key: &'a str,
+    firm_id: i64,
+    legal_case_id: Option<i64>,
+    match_reason: &'static str,
+    status: &'static str,
+    suggested_user_id: Option<i64>,
+    sealed: bool,
+    publication_date: Option<Date>,
+    rule_version: Option<String>,
+    now: Timestamp,
+}
+
+async fn new_row<'a>(
+    source_key: &'a str,
+    firm_id: i64,
+    matcher: &Matcher,
+    found: Match,
+    item: &RawPublication,
+) -> laravel::Result<NewRow<'a>> {
     let (legal_case_id, match_reason, status, suggested_user_id) = match found {
         Match::Case(case_id) => (
             Some(case_id),
@@ -55,11 +83,25 @@ pub(super) async fn insert(
     let now = laravel::now().timestamp();
     // A sealed case's publication is encrypted before its first write, so no plaintext row ever exists (#28).
     let sealed = Publication::case_is_sealed(firm_id, legal_case_id).await?;
-    let (plain, sealed_content) = content_of(item).stored(sealed);
-
-    let mut publication = create!(Publication {
+    Ok(NewRow {
+        source_key,
         firm_id,
-        source: source_key,
+        legal_case_id,
+        match_reason,
+        status,
+        suggested_user_id,
+        sealed,
+        publication_date,
+        rule_version,
+        now,
+    })
+}
+
+async fn create_row(item: &RawPublication, row: &NewRow<'_>) -> laravel::Result<Publication> {
+    let (plain, sealed_content) = content_of(item).stored(row.sealed);
+    create!(Publication {
+        firm_id: row.firm_id,
+        source: row.source_key,
         source_id: item.source_id.clone(),
         source_hash: plain.source_hash,
         source_url: plain.source_url,
@@ -72,8 +114,8 @@ pub(super) async fn insert(
         procedural_class: item.procedural_class.clone(),
         medium: item.medium.clone(),
         availability_date: item.availability_date,
-        publication_date,
-        publication_rule_version: rule_version,
+        publication_date: row.publication_date,
+        publication_rule_version: row.rule_version.clone(),
         raw_text: plain.raw_text,
         raw_payload: plain.raw_payload,
         sealed_content: sealed_content,
@@ -81,39 +123,43 @@ pub(super) async fn insert(
         source_active: !item.is_cancelled(),
         cancelled_on: item.cancelled_on,
         cancellation_reason: item.cancellation_reason.clone(),
-        legal_case_id,
-        match_reason: Some(match_reason.to_string()),
-        suggested_user_id,
-        status,
-        first_seen_at: now,
-        last_seen_at: now,
+        legal_case_id: row.legal_case_id,
+        match_reason: Some(row.match_reason.to_string()),
+        suggested_user_id: row.suggested_user_id,
+        status: row.status,
+        first_seen_at: row.now,
+        last_seen_at: row.now,
     })
-    .await?;
-    publication.sync_sealing().await?;
+    .await
+}
+
+/// Queues the RAG index for a publication that is readable: not sealed and not discarded.
+async fn queue_rag_index(publication: &Publication) {
     if publication.sealed_content.is_none() && publication.status != "discarded" {
         let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
-            firm_id,
+            firm_id: publication.firm_id,
             source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
             source_id: publication.id,
         })
         .await;
     }
+}
 
+async fn record_import(row: &NewRow<'_>, publication_id: i64, cancelled: bool) -> laravel::Result<()> {
     record_activity(
-        Some(firm_id),
+        Some(row.firm_id),
         None,
         "publication.imported",
         Some(SUBJECT_TYPE),
-        Some(publication.id),
+        Some(publication_id),
         json!({
-            "source": source_key,
-            "match_reason": match_reason,
-            "legal_case_id": legal_case_id,
-            "cancelled": item.is_cancelled(),
+            "source": row.source_key,
+            "match_reason": row.match_reason,
+            "legal_case_id": row.legal_case_id,
+            "cancelled": cancelled,
         }),
     )
     .await?;
-
     Ok(())
 }
 
@@ -137,93 +183,120 @@ pub(super) async fn refresh(
     }
 
     if publication.content_sha256 != item.content_sha256 {
-        counts.changed += 1;
-        let newly_cancelled = item.is_cancelled() && !publication.is_cancelled();
-        if newly_cancelled {
-            counts.cancelled += 1;
-        }
-
-        let previous_sha256 = publication.content_sha256.clone();
-        let previous_payload = publication.content().raw_payload;
-        let sealed = publication.sealed_content.is_some();
-        create!(PublicationRevision {
-            firm_id: publication.firm_id,
-            publication_id: publication.id,
-            raw_payload: if sealed { json!({}) } else { previous_payload.clone() },
-            sealed_payload: sealed.then(|| SealedPayload(previous_payload)),
-            content_sha256: publication.content_sha256.clone(),
-        })
-        .await?;
-
-        let (publication_date, rule_version) = publication_date(publication.firm_id, item).await;
-        update!(publication {
-            court_unit: item.court_unit.clone(),
-            communication_type: item.communication_type.clone(),
-            document_type: item.document_type.clone(),
-            procedural_class: item.procedural_class.clone(),
-            availability_date: item.availability_date,
-            publication_date: publication_date,
-            publication_rule_version: rule_version,
-            content_sha256: item.content_sha256.clone(),
-            source_active: !item.is_cancelled(),
-            cancelled_on: item.cancelled_on,
-            cancellation_reason: item.cancellation_reason.clone(),
-            last_seen_at: now,
-        })
-        .await?;
-        // Plain or encrypted, as the linked case requires (#28); `sync_sealing` then covers the new revision.
-        let content = PublicationContent {
-            case_number: publication.real_case_number(),
-            ..content_of(item)
-        };
-        publication.write_content(content, sealed).await?;
-        publication.sync_sealing().await?;
-        if publication.sealed_content.is_none() && publication.status != "discarded" {
-            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
-                firm_id: publication.firm_id,
-                source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
-                source_id: publication.id,
-            })
-            .await;
-        }
-
-        record_activity(
-            Some(publication.firm_id),
-            None,
-            if newly_cancelled {
-                "publication.cancelled"
-            } else {
-                "publication.revised"
-            },
-            Some(SUBJECT_TYPE),
-            Some(publication.id),
-            json!({ "source": publication.source }),
-        )
-        .await?;
-        // Deadlines created from it are flagged for a lawyer's decision, never changed here (#91)...
-        flag_derived_deadlines(&publication, &previous_sha256, item.is_cancelled()).await?;
+        revise(&mut publication, item, counts, now).await?;
     }
 
     if let Some(case_id) = late_case {
-        update!(publication {
-            legal_case_id: Some(case_id),
-            match_reason: Some(MATCH_CNJ_NUMBER.to_string()),
-            status: STATUS_MATCHED,
-            last_seen_at: now,
-        })
-        .await?;
-        publication.sync_sealing().await?;
-        record_activity(
-            Some(publication.firm_id),
-            None,
-            "publication.matched",
-            Some(SUBJECT_TYPE),
-            Some(publication.id),
-            json!({ "legal_case_id": case_id, "match_reason": MATCH_CNJ_NUMBER }),
-        )
-        .await?;
+        link_late_case(&mut publication, case_id, now).await?;
     }
 
+    Ok(())
+}
+
+/// Content changed: archive the previous payload as a revision, then update the row and its content.
+async fn revise(
+    publication: &mut Publication,
+    item: &RawPublication,
+    counts: &mut QueryCounts,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    counts.changed += 1;
+    let newly_cancelled = item.is_cancelled() && !publication.is_cancelled();
+    if newly_cancelled {
+        counts.cancelled += 1;
+    }
+
+    let previous_sha256 = publication.content_sha256.clone();
+    let previous_payload = publication.content().raw_payload;
+    let sealed = publication.sealed_content.is_some();
+    archive_revision(publication, previous_payload, sealed).await?;
+
+    update_fields(publication, item, now).await?;
+    // Plain or encrypted, as the linked case requires (#28); `sync_sealing` then covers the new revision.
+    let content = PublicationContent {
+        case_number: publication.real_case_number(),
+        ..content_of(item)
+    };
+    publication.write_content(content, sealed).await?;
+    publication.sync_sealing().await?;
+    queue_rag_index(publication).await;
+    record_revision(publication, newly_cancelled).await?;
+    // Deadlines created from it are flagged for a lawyer's decision, never changed here (#91)...
+    flag_derived_deadlines(publication, &previous_sha256, item.is_cancelled()).await?;
+    Ok(())
+}
+
+async fn update_fields(publication: &mut Publication, item: &RawPublication, now: Timestamp) -> laravel::Result<()> {
+    let (publication_date, rule_version) = publication_date(publication.firm_id, item).await;
+    update!(publication {
+        court_unit: item.court_unit.clone(),
+        communication_type: item.communication_type.clone(),
+        document_type: item.document_type.clone(),
+        procedural_class: item.procedural_class.clone(),
+        availability_date: item.availability_date,
+        publication_date: publication_date,
+        publication_rule_version: rule_version,
+        content_sha256: item.content_sha256.clone(),
+        source_active: !item.is_cancelled(),
+        cancelled_on: item.cancelled_on,
+        cancellation_reason: item.cancellation_reason.clone(),
+        last_seen_at: now,
+    })
+    .await?;
+    Ok(())
+}
+
+async fn record_revision(publication: &Publication, newly_cancelled: bool) -> laravel::Result<()> {
+    record_activity(
+        Some(publication.firm_id),
+        None,
+        if newly_cancelled {
+            "publication.cancelled"
+        } else {
+            "publication.revised"
+        },
+        Some(SUBJECT_TYPE),
+        Some(publication.id),
+        json!({ "source": publication.source }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn archive_revision(
+    publication: &Publication,
+    previous_payload: serde_json::Value,
+    sealed: bool,
+) -> laravel::Result<()> {
+    create!(PublicationRevision {
+        firm_id: publication.firm_id,
+        publication_id: publication.id,
+        raw_payload: if sealed { json!({}) } else { previous_payload.clone() },
+        sealed_payload: sealed.then(|| SealedPayload(previous_payload)),
+        content_sha256: publication.content_sha256.clone(),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn link_late_case(publication: &mut Publication, case_id: i64, now: Timestamp) -> laravel::Result<()> {
+    update!(publication {
+        legal_case_id: Some(case_id),
+        match_reason: Some(MATCH_CNJ_NUMBER.to_string()),
+        status: STATUS_MATCHED,
+        last_seen_at: now,
+    })
+    .await?;
+    publication.sync_sealing().await?;
+    record_activity(
+        Some(publication.firm_id),
+        None,
+        "publication.matched",
+        Some(SUBJECT_TYPE),
+        Some(publication.id),
+        json!({ "legal_case_id": case_id, "match_reason": MATCH_CNJ_NUMBER }),
+    )
+    .await?;
     Ok(())
 }
 

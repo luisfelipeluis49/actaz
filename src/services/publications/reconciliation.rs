@@ -7,25 +7,22 @@
 //! imported through the normal pipeline ([`import_items`]) and counted as "missed". Existing publications are never
 //! re-stored from the caderno, so a caderno copy that differs in some field never creates a spurious revision.
 
+mod source;
+
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
 use std::time::Instant;
 
-use laravel::http::client;
 use laravel::model::create;
-use laravel::stream::TryStreamExt;
-use laravel::time::ToSpan;
+use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde_json::Value;
 
-use super::caderno::{CadernoError, CadernoMeta, ChannelReader, scan};
+use super::caderno::{CadernoError, CadernoMeta, ChannelReader, ScanStats, scan};
 use super::djen::{SOURCE_KEY, parse_item};
 use super::import::import_items;
-use super::rate_limiter::{RateLimiter, parse_remaining};
 use super::{RawPublication, SourceError};
 use crate::models::caderno_run::{RUN_EMPTY, RUN_FAILED, RUN_HASH_MISMATCH, RUN_OK};
 use crate::models::{CadernoRun, Firm, LegalCase, MemberOabRegistration, Publication};
-use crate::services::agents::BoxFuture;
 use crate::support::deadlines::CourtRef;
 use crate::support::oab::{normalize_number, normalize_section};
 use crate::support::tribunals::djen_acronym;
@@ -34,152 +31,7 @@ const QUERY_KIND: &str = "caderno";
 /// Chunks waiting between the download and the scan.
 const CHANNEL_CHUNKS: usize = 16;
 
-/// Where cadernos come from: DJEN in production, an in-memory ZIP in tests.
-pub trait CadernoSource: Send + Sync {
-    fn metadata<'a>(&'a self, tribunal: &'a str, date: Date) -> BoxFuture<'a, Result<CadernoMeta, SourceError>>;
-
-    /// Streams the file into `sink`, chunk by chunk. Stops quietly if the receiver is gone.
-    fn download<'a>(
-        &'a self,
-        meta: &'a CadernoMeta,
-        sink: tokio::sync::mpsc::Sender<Vec<u8>>,
-    ) -> BoxFuture<'a, Result<(), SourceError>>;
-}
-
-pub struct DjenCadernoSource {
-    base_url: String,
-    limiter: Arc<RateLimiter>,
-}
-
-impl DjenCadernoSource {
-    pub fn new(base_url: impl Into<String>, limiter: Arc<RateLimiter>) -> Self {
-        Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            limiter,
-        }
-    }
-
-    async fn fetch_metadata(&self, tribunal: &str, date: Date) -> Result<CadernoMeta, SourceError> {
-        let permit = self.limiter.acquire().await;
-        let response = client::get(format!("{}/caderno/{tribunal}/{date}/D", self.base_url))
-            .accept_json()
-            .timeout(30.seconds())
-            .await;
-        let Ok(response) = response else {
-            permit.record(0, None);
-            return Err(error(None, "connection failed"));
-        };
-        let status = response.status().as_u16();
-        permit.record(status, parse_remaining(response.header("x-ratelimit-remaining")));
-        if !response.successful() {
-            return Err(error(Some(status), "unexpected status"));
-        }
-        let body = response
-            .json::<Value>()
-            .map_err(|_| error(Some(status), "invalid JSON"))?;
-        Ok(CadernoMeta::parse(&body))
-    }
-
-    async fn stream_file(
-        &self,
-        meta: &CadernoMeta,
-        sink: tokio::sync::mpsc::Sender<Vec<u8>>,
-    ) -> Result<(), SourceError> {
-        let Some(url) = meta.url.as_deref() else {
-            return Err(error(None, "no file"));
-        };
-        // The presigned URL never reaches an error or a log...
-        let Ok(response) = client::get(url).timeout(120.seconds()).stream().await else {
-            return Err(error(None, "download failed"));
-        };
-        let status = response.status().as_u16();
-        if !response.successful() {
-            return Err(error(Some(status), "download failed"));
-        }
-
-        let mut chunks = response.chunks();
-        loop {
-            match chunks.try_next().await {
-                Ok(Some(chunk)) => {
-                    if sink.send(chunk.to_vec()).await.is_err() {
-                        return Ok(());
-                    }
-                }
-                Ok(None) => return Ok(()),
-                Err(_) => return Err(error(Some(status), "download interrupted")),
-            }
-        }
-    }
-}
-
-impl CadernoSource for DjenCadernoSource {
-    fn metadata<'a>(&'a self, tribunal: &'a str, date: Date) -> BoxFuture<'a, Result<CadernoMeta, SourceError>> {
-        Box::pin(self.fetch_metadata(tribunal, date))
-    }
-
-    fn download<'a>(
-        &'a self,
-        meta: &'a CadernoMeta,
-        sink: tokio::sync::mpsc::Sender<Vec<u8>>,
-    ) -> BoxFuture<'a, Result<(), SourceError>> {
-        Box::pin(self.stream_file(meta, sink))
-    }
-}
-
-/// In-memory cadernos per tribunal, for tests and local development. Never holds real data.
-#[derive(Default)]
-pub struct FakeCadernoSource {
-    files: BTreeMap<String, (CadernoMeta, Vec<u8>)>,
-}
-
-impl FakeCadernoSource {
-    /// Adds a tribunal's file; `sha256` is what the metadata claims (pass a wrong one to test the check).
-    pub fn with_file(mut self, tribunal: &str, zip: Vec<u8>, total: u64, sha256: &str) -> Self {
-        let meta = CadernoMeta {
-            status: "Processado".to_string(),
-            version: 1,
-            total,
-            size_bytes: Some(zip.len() as u64),
-            sha256: Some(sha256.to_string()),
-            url: Some(format!("https://example.invalid/{tribunal}.zip")),
-        };
-        self.files.insert(tribunal.to_string(), (meta, zip));
-        self
-    }
-}
-
-impl CadernoSource for FakeCadernoSource {
-    fn metadata<'a>(&'a self, tribunal: &'a str, _date: Date) -> BoxFuture<'a, Result<CadernoMeta, SourceError>> {
-        let meta = self
-            .files
-            .get(tribunal)
-            .map(|(meta, _)| meta.clone())
-            .unwrap_or(CadernoMeta {
-                status: "Sem comunicações".to_string(),
-                version: 1,
-                ..CadernoMeta::default()
-            });
-        Box::pin(async move { Ok(meta) })
-    }
-
-    fn download<'a>(
-        &'a self,
-        meta: &'a CadernoMeta,
-        sink: tokio::sync::mpsc::Sender<Vec<u8>>,
-    ) -> BoxFuture<'a, Result<(), SourceError>> {
-        Box::pin(async move {
-            let Some((_, zip)) = self.files.values().find(|(m, _)| m.url == meta.url) else {
-                return Err(error(Some(404), "no file"));
-            };
-            for chunk in zip.chunks(1000) {
-                if sink.send(chunk.to_vec()).await.is_err() {
-                    break;
-                }
-            }
-            Ok(())
-        })
-    }
-}
+pub use source::{CadernoSource, DjenCadernoSource, FakeCadernoSource};
 
 /// A firm's matching keys, held in memory so 200k items never cost a query each.
 #[derive(Clone, Debug, Default)]
@@ -329,44 +181,128 @@ pub async fn reconcile_tribunal(
     let mut runs = Vec::with_capacity(keys.len());
     for (index, firm) in keys.iter().enumerate() {
         let matches = outcome.matches.get(index);
-        let (mut already, mut missed) = (0, 0);
-        if outcome.status == RUN_OK
-            && let Some(matches) = matches
-        {
-            let (existing, new) = split_existing(firm.firm_id, &matches.items).await?;
-            already = existing;
-            missed = import_items(SOURCE_KEY, firm.firm_id, &new).await?;
-        }
-
-        runs.push(
-            create!(CadernoRun {
-                firm_id: firm.firm_id,
-                tribunal: tribunal.to_string(),
-                caderno_date: date,
-                caderno_version: outcome.meta.as_ref().map(|m| m.version),
-                status: outcome.status.to_string(),
-                items_scanned: i64::try_from(outcome.items_scanned).unwrap_or(i64::MAX),
-                items_matched: count(matches.map_or(0, |m| m.items.len() as u32)),
-                matched_by_cnj: count(matches.map_or(0, |m| m.by_cnj)),
-                matched_by_oab: count(matches.map_or(0, |m| m.by_oab)),
-                items_already_imported: count(already),
-                items_missed: count(missed),
-                bytes: i64::try_from(outcome.bytes).unwrap_or(i64::MAX),
-                duration_ms: i64::try_from(clock.elapsed().as_millis()).unwrap_or(i64::MAX),
-                hash_ok: outcome.hash_ok,
-                error: outcome.error.map(ToString::to_string),
-                started_at,
-                finished_at: Some(laravel::now().timestamp()),
-            })
-            .await?,
+        let counts = import_firm_matches(firm.firm_id, matches, outcome.status == RUN_OK).await?;
+        let run = record_firm_run(
+            firm.firm_id,
+            tribunal,
+            date,
+            &outcome,
+            matches,
+            counts,
+            (started_at, clock),
         );
+        runs.push(run.await?);
     }
 
     Ok(runs)
 }
 
+/// Imports the firm's matched items that it has not stored yet. Returns (already imported, missed).
+async fn import_firm_matches(
+    firm_id: i64,
+    matches: Option<&FirmMatches>,
+    scan_ok: bool,
+) -> laravel::Result<(u32, u32)> {
+    let Some(matches) = matches.filter(|_| scan_ok) else {
+        return Ok((0, 0));
+    };
+    let (existing, new) = split_existing(firm_id, &matches.items).await?;
+    let missed = import_items(SOURCE_KEY, firm_id, &new).await?;
+    Ok((existing, missed))
+}
+
+/// Writes one audit row for a firm's share of a tribunal's caderno.
+async fn record_firm_run(
+    firm_id: i64,
+    tribunal: &str,
+    date: Date,
+    outcome: &ScanOutcome,
+    matches: Option<&FirmMatches>,
+    (already, missed): (u32, u32),
+    (started_at, clock): (Timestamp, Instant),
+) -> laravel::Result<CadernoRun> {
+    create!(CadernoRun {
+        firm_id,
+        tribunal: tribunal.to_string(),
+        caderno_date: date,
+        caderno_version: outcome.meta.as_ref().map(|m| m.version),
+        status: outcome.status.to_string(),
+        items_scanned: i64::try_from(outcome.items_scanned).unwrap_or(i64::MAX),
+        items_matched: count(matches.map_or(0, |m| m.items.len() as u32)),
+        matched_by_cnj: count(matches.map_or(0, |m| m.by_cnj)),
+        matched_by_oab: count(matches.map_or(0, |m| m.by_oab)),
+        items_already_imported: count(already),
+        items_missed: count(missed),
+        bytes: i64::try_from(outcome.bytes).unwrap_or(i64::MAX),
+        duration_ms: i64::try_from(clock.elapsed().as_millis()).unwrap_or(i64::MAX),
+        hash_ok: outcome.hash_ok,
+        error: outcome.error.map(ToString::to_string),
+        started_at,
+        finished_at: Some(laravel::now().timestamp()),
+    })
+    .await
+}
+
 async fn scan_tribunal(source: &dyn CadernoSource, tribunal: &str, date: Date, keys: Vec<FirmKeys>) -> ScanOutcome {
-    let failed = |meta: Option<CadernoMeta>, status, error| ScanOutcome {
+    let meta = match source.metadata(tribunal, date).await {
+        Ok(meta) => meta,
+        Err(error) => return failed_outcome(None, RUN_FAILED, error.reason),
+    };
+    if !meta.has_file() {
+        return ScanOutcome {
+            error: None,
+            ..failed_outcome(Some(meta), RUN_EMPTY, "")
+        };
+    }
+
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(CHANNEL_CHUNKS);
+    let scanner = spawn_scan(keys, receiver);
+    let downloaded = source.download(&meta, sender).await;
+    let Ok((stats, matches)) = scanner.await else {
+        return failed_outcome(Some(meta), RUN_FAILED, "scan aborted");
+    };
+
+    if let Err(error) = downloaded {
+        return failed_outcome(Some(meta), RUN_FAILED, error.reason);
+    }
+    let stats = match stats {
+        Ok(stats) => stats,
+        Err(error) => return failed_outcome(Some(meta), RUN_FAILED, scan_reason(error)),
+    };
+    verified_outcome(meta, stats, matches)
+}
+
+/// Scans the downloaded caderno on a blocking thread, tallying every item into the firms it matches.
+fn spawn_scan(
+    keys: Vec<FirmKeys>,
+    receiver: tokio::sync::mpsc::Receiver<Vec<u8>>,
+) -> tokio::task::JoinHandle<(Result<ScanStats, CadernoError>, Vec<FirmMatches>)> {
+    tokio::task::spawn_blocking(move || {
+        let mut matches: Vec<FirmMatches> = keys.iter().map(|_| FirmMatches::default()).collect();
+        let stats = scan(ChannelReader::new(receiver), |item| tally(&keys, &mut matches, item));
+        (stats, matches)
+    })
+}
+
+fn tally(keys: &[FirmKeys], matches: &mut [FirmMatches], item: &Value) {
+    for (firm, found) in keys.iter().zip(matches.iter_mut()) {
+        let Some(by) = firm.matches(item) else {
+            continue;
+        };
+        let Some(parsed) = parse_item(item) else {
+            continue;
+        };
+        match by {
+            MatchedBy::Cnj => found.by_cnj += 1,
+            MatchedBy::Oab => found.by_oab += 1,
+        }
+        found.items.push(parsed);
+    }
+}
+
+/// A scan that did not produce usable matches: no items kept, the given status and reason.
+fn failed_outcome(meta: Option<CadernoMeta>, status: &'static str, error: &'static str) -> ScanOutcome {
+    ScanOutcome {
         meta,
         status,
         items_scanned: 0,
@@ -374,60 +310,18 @@ async fn scan_tribunal(source: &dyn CadernoSource, tribunal: &str, date: Date, k
         hash_ok: None,
         error: Some(error),
         matches: Vec::new(),
-    };
-
-    let meta = match source.metadata(tribunal, date).await {
-        Ok(meta) => meta,
-        Err(error) => return failed(None, RUN_FAILED, error.reason),
-    };
-    if !meta.has_file() {
-        return ScanOutcome {
-            error: None,
-            ..failed(Some(meta), RUN_EMPTY, "")
-        };
     }
+}
 
-    let (sender, receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(CHANNEL_CHUNKS);
-    let scanner = tokio::task::spawn_blocking(move || {
-        let mut matches: Vec<FirmMatches> = keys.iter().map(|_| FirmMatches::default()).collect();
-        let stats = scan(ChannelReader::new(receiver), |item| {
-            for (firm, found) in keys.iter().zip(matches.iter_mut()) {
-                let Some(by) = firm.matches(item) else {
-                    continue;
-                };
-                let Some(parsed) = parse_item(item) else {
-                    continue;
-                };
-                match by {
-                    MatchedBy::Cnj => found.by_cnj += 1,
-                    MatchedBy::Oab => found.by_oab += 1,
-                }
-                found.items.push(parsed);
-            }
-        });
-        (stats, matches)
-    });
-    let downloaded = source.download(&meta, sender).await;
-    let Ok((stats, matches)) = scanner.await else {
-        return failed(Some(meta), RUN_FAILED, "scan aborted");
-    };
-
-    if let Err(error) = downloaded {
-        return failed(Some(meta), RUN_FAILED, error.reason);
-    }
-    let stats = match stats {
-        Ok(stats) => stats,
-        Err(error) => return failed(Some(meta), RUN_FAILED, scan_reason(error)),
-    };
-
+/// Checks the file's SHA-256 against the metadata. Matches from an unverified file are dropped.
+fn verified_outcome(meta: CadernoMeta, stats: ScanStats, matches: Vec<FirmMatches>) -> ScanOutcome {
     let hash_ok = meta.sha256.as_deref() == Some(stats.sha256.as_str());
     if !hash_ok {
-        // Matched items of an unverified file are dropped with the rest...
         return ScanOutcome {
             items_scanned: stats.items,
             bytes: stats.bytes,
             hash_ok: Some(false),
-            ..failed(Some(meta), RUN_HASH_MISMATCH, "SHA-256 mismatch")
+            ..failed_outcome(Some(meta), RUN_HASH_MISMATCH, "SHA-256 mismatch")
         };
     }
 
@@ -472,7 +366,7 @@ fn scan_reason(error: CadernoError) -> &'static str {
     error.reason()
 }
 
-fn error(http_status: Option<u16>, reason: &'static str) -> SourceError {
+pub(super) fn error(http_status: Option<u16>, reason: &'static str) -> SourceError {
     SourceError {
         query_kind: QUERY_KIND,
         http_status,

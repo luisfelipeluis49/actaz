@@ -162,6 +162,17 @@ impl Normalized {
     }
 }
 
+/// The model's own issues: truncated, non-empty, at most [`MAX_ISSUES`].
+fn model_issues(output: &ModelValidationOutput) -> Vec<String> {
+    output
+        .issues
+        .iter()
+        .map(|item| truncate_chars(item, MAX_ISSUE_CHARS))
+        .filter(|item| !item.is_empty())
+        .take(MAX_ISSUES)
+        .collect()
+}
+
 /// Evaluates model output deterministically in Rust (AGENTS.md §5.5).
 pub fn evaluate_findings(
     expected_kind: &str,
@@ -170,14 +181,7 @@ pub fn evaluate_findings(
     today: civil::Date,
 ) -> DeterministicEvaluation {
     let n = Normalized::from_output(output);
-    let mut issues: Vec<String> = output
-        .issues
-        .iter()
-        .map(|item| truncate_chars(item, MAX_ISSUE_CHARS))
-        .filter(|item| !item.is_empty())
-        .take(MAX_ISSUES)
-        .collect();
-
+    let mut issues = model_issues(output);
     let kind_matches = check_kind(&mut issues, &n.detected_kind, expected_kind);
     let detected_issue_date = parse_optional_date(output.detected_issue_date.as_deref());
     let detected_expiry_date = parse_optional_date(output.detected_expiry_date.as_deref());

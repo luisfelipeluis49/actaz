@@ -1,6 +1,6 @@
 use crate::models::{Contact, WhatsappThread};
 use crate::services::agent_runtime::PortalVisibleCase;
-use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
+use crate::services::channel_capture::{self, CaptureChannel, CaptureOutcome, CapturePayload, CaptureSender};
 use crate::services::contact_intake::ConsentChoices;
 use laravel::model::update;
 use serde_json::{Value, json};
@@ -41,7 +41,11 @@ pub(super) async fn ensure_intake_lead(
         },
     )
     .await?;
+    link_captured(firm_id, thread, &outcome).await
+}
 
+/// Links the thread to the captured contact; `false` when the capture was dropped by the cap.
+async fn link_captured(firm_id: i64, thread: &mut WhatsappThread, outcome: &CaptureOutcome) -> laravel::Result<bool> {
     if outcome.dropped_by_cap || outcome.contact_id <= 0 {
         tracing::info!(firm_id, thread_id = thread.id, "whatsapp.intake.dropped_by_cap");
         return Ok(false);

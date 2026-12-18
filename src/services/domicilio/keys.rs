@@ -13,8 +13,15 @@ use crate::support::cnj::CnjNumber;
 
 /// Rows rewritten.
 pub async fn rotate() -> laravel::Result<u64> {
-    let mut count = 0;
+    let mut count = rotate_representatives().await?;
+    count += rotate_credentials().await?;
+    count += rotate_communications().await?;
+    count += rotate_openings().await?;
+    Ok(count)
+}
 
+async fn rotate_representatives() -> laravel::Result<u64> {
+    let mut count = 0;
     let mut representatives = DomicilioRepresentative::query().lazy_by_id(100);
     while let Some(mut representative) = representatives.try_next().await? {
         if representative.cpf.uses_previous_key() {
@@ -23,7 +30,11 @@ pub async fn rotate() -> laravel::Result<u64> {
             count += 1;
         }
     }
+    Ok(count)
+}
 
+async fn rotate_credentials() -> laravel::Result<u64> {
+    let mut count = 0;
     let mut credentials = DomicilioCredential::query().lazy_by_id(100);
     while let Some(mut credential) = credentials.try_next().await? {
         if credential.secret.uses_previous_key() {
@@ -32,7 +43,11 @@ pub async fn rotate() -> laravel::Result<u64> {
             count += 1;
         }
     }
+    Ok(count)
+}
 
+async fn rotate_communications() -> laravel::Result<u64> {
+    let mut count = 0;
     let mut communications = DomicilioCommunication::query().lazy_by_id(100);
     while let Some(mut communication) = communications.try_next().await? {
         let process = communication.process_number();
@@ -49,15 +64,18 @@ pub async fn rotate() -> laravel::Result<u64> {
         .await?;
         count += 1;
     }
+    Ok(count)
+}
 
-    // The opening log is append-only; the trigger lets only the CPF change, and only inside this transaction.
+/// The opening log is append-only; the trigger lets only the CPF change, and only inside this transaction.
+async fn rotate_openings() -> laravel::Result<u64> {
     let stale: Vec<DomicilioOpening> = DomicilioOpening::query()
         .get()
         .await?
         .into_iter()
         .filter(|o| o.cpf.as_ref().is_some_and(|cpf| cpf.uses_previous_key()))
         .collect();
-    count += with_erasure(async || {
+    with_erasure(async || {
         let mut rewritten = 0;
         for mut opening in stale {
             let cpf = opening.cpf.as_ref().map(|cpf| cpf.as_str().to_string());
@@ -66,7 +84,5 @@ pub async fn rotate() -> laravel::Result<u64> {
         }
         Ok(rewritten)
     })
-    .await?;
-
-    Ok(count)
+    .await
 }

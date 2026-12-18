@@ -29,30 +29,10 @@ pub(super) async fn execute_proposal_tool(
     requested_case_id: Option<i64>,
     call: &ToolCall,
 ) -> laravel::Result<ToolExecutionOutput> {
-    let Some(run) = AgentRun::query()
-        .filter(AgentRun::firm_id.eq(firm_id) & AgentRun::id.eq(run_id))
-        .first()
-        .await?
-    else {
-        return Ok(ToolExecutionOutput::bare(
-            "not_found",
-            json!({ "error": "Execução não encontrada." }),
-        ));
+    let run = match gate_proposal(user, firm_id, run_id, requested_case_id).await? {
+        Ok(run) => run,
+        Err(stop) => return Ok(stop),
     };
-
-    if run.plan_auto_approved {
-        return Ok(denied_output(
-            "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura.",
-        ));
-    }
-
-    if let Some(case_id) = requested_case_id
-        && let Some(stop) = case_gate(user, firm_id, case_id).await?
-    {
-        // Proposals never cite a sealed case, even by placeholder.
-        return Ok(ToolExecutionOutput { citations: Vec::new(), ..stop });
-    }
-
     let prepared = match prepare_proposal(call, requested_case_id) {
         Ok(prepared) => prepared,
         Err(rejection) => return Ok(rejection),
@@ -67,6 +47,41 @@ pub(super) async fn execute_proposal_tool(
     record_prepared(&origin, prepared).await
 }
 
+/// The run, unless proposals are not allowed for it or for the requested case (then the tool output to return).
+async fn gate_proposal(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    requested_case_id: Option<i64>,
+) -> laravel::Result<Result<AgentRun, ToolExecutionOutput>> {
+    let Some(run) = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(firm_id) & AgentRun::id.eq(run_id))
+        .first()
+        .await?
+    else {
+        return Ok(Err(ToolExecutionOutput::bare(
+            "not_found",
+            json!({ "error": "Execução não encontrada." }),
+        )));
+    };
+    if run.plan_auto_approved {
+        return Ok(Err(denied_output(
+            "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura.",
+        )));
+    }
+    if let Some(case_id) = requested_case_id
+        && let Some(stop) = case_gate(user, firm_id, case_id).await?
+    {
+        // Proposals never cite a sealed case, even by placeholder.
+        return Ok(Err(ToolExecutionOutput {
+            citations: Vec::new(),
+            ..stop
+        }));
+    }
+    Ok(Ok(run))
+}
+
+#[allow(clippy::result_large_err)]
 fn prepare_proposal(call: &ToolCall, case_id: Option<i64>) -> Result<PreparedProposal, ToolExecutionOutput> {
     match call.name.as_str() {
         "propose_case_task" => prepare_case_task(call, case_id),
@@ -87,6 +102,7 @@ fn document_kind_arg(call: &ToolCall) -> String {
         .unwrap_or_else(|| "other".to_string())
 }
 
+#[allow(clippy::result_large_err)]
 fn prepare_case_task(call: &ToolCall, case_id: Option<i64>) -> Result<PreparedProposal, ToolExecutionOutput> {
     let Some(case_id) = case_id else {
         return Err(proposal_error("Informe legal_case_id para propor uma tarefa."));
@@ -117,9 +133,12 @@ fn prepare_case_task(call: &ToolCall, case_id: Option<i64>) -> Result<PreparedPr
     })
 }
 
+#[allow(clippy::result_large_err)]
 fn prepare_vault_draft(call: &ToolCall, case_id: Option<i64>) -> Result<PreparedProposal, ToolExecutionOutput> {
     let Some(case_id) = case_id else {
-        return Err(proposal_error("Informe legal_case_id para propor um rascunho no Cofre."));
+        return Err(proposal_error(
+            "Informe legal_case_id para propor um rascunho no Cofre.",
+        ));
     };
     let title = str_arg(call, "title").unwrap_or_default();
     let content = str_arg(call, "content").unwrap_or_default();
@@ -144,6 +163,7 @@ fn prepare_vault_draft(call: &ToolCall, case_id: Option<i64>) -> Result<Prepared
     })
 }
 
+#[allow(clippy::result_large_err)]
 fn prepare_firm_memory(call: &ToolCall, case_id: Option<i64>) -> Result<PreparedProposal, ToolExecutionOutput> {
     let title = str_arg(call, "title").unwrap_or_default();
     let content = str_arg(call, "content").unwrap_or_default();
@@ -172,6 +192,7 @@ fn prepare_firm_memory(call: &ToolCall, case_id: Option<i64>) -> Result<Prepared
     })
 }
 
+#[allow(clippy::result_large_err)]
 fn prepare_import_external_file(
     call: &ToolCall,
     case_id: Option<i64>,

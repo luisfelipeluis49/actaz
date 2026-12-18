@@ -213,31 +213,32 @@ async fn process_event(
         return Ok(false);
     };
 
-    match Box::pin(process_claimed_event(firm, &parsed, client, gemini, llm_provider)).await {
-        Ok(()) => {
-            update!(ev {
-                status: "processed".to_string(),
-                processed_at: Some(laravel::now()),
-                last_error: None,
-            })
-            .await?;
-            Ok(true)
-        }
-        Err(err) => {
-            let next_status = if ev.attempts >= MAX_WEBHOOK_ATTEMPTS {
-                "failed"
-            } else {
-                "queued"
-            };
-            let err_msg = truncate_error(&err.to_string());
-            update!(ev {
-                status: next_status.to_string(),
-                last_error: Some(err_msg),
-            })
-            .await?;
-            Err(err)
-        }
-    }
+    let result = Box::pin(process_claimed_event(firm, &parsed, client, gemini, llm_provider)).await;
+    record_event_outcome(ev, result).await
+}
+
+async fn record_event_outcome(mut ev: WhatsappWebhookEvent, result: laravel::Result<()>) -> laravel::Result<bool> {
+    let Err(err) = result else {
+        update!(ev {
+            status: "processed".to_string(),
+            processed_at: Some(laravel::now()),
+            last_error: None,
+        })
+        .await?;
+        return Ok(true);
+    };
+    let next_status = if ev.attempts >= MAX_WEBHOOK_ATTEMPTS {
+        "failed"
+    } else {
+        "queued"
+    };
+    let err_msg = truncate_error(&err.to_string());
+    update!(ev {
+        status: next_status.to_string(),
+        last_error: Some(err_msg),
+    })
+    .await?;
+    Err(err)
 }
 
 async fn find_or_create_thread(
@@ -361,23 +362,17 @@ async fn acknowledge_opt_out(
     Ok(())
 }
 
-async fn process_claimed_event(
-    firm: &Firm,
+/// Extends the 24-hour window, stamps the thread and stores the inbound message.
+async fn record_inbound(
+    firm_id: i64,
+    thread: &mut WhatsappThread,
+    contact_id: Option<i64>,
     parsed: &NormalizedWebhookMessage,
-    client: &Arc<dyn WhatsappClient>,
-    gemini: &Gemini,
-    llm_provider: Option<&Arc<dyn LlmProvider>>,
+    event_ts: Timestamp,
 ) -> laravel::Result<()> {
-    let firm_id = firm.id;
-    let event_ts = Timestamp::from_second(parsed.timestamp).unwrap_or_else(|_| laravel::now().timestamp());
     let new_window_exp =
         Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
-    let normalized_phone = normalize_whatsapp_phone(&parsed.from);
-
-    let mut thread = find_or_create_thread(firm_id, parsed, &normalized_phone, event_ts).await?;
     let best_window = later(thread.window_expires_at, new_window_exp);
-    let (matched_contact, ambiguous_phone) = match_contact(&thread, firm_id, &normalized_phone).await?;
-    let contact_id = matched_contact.as_ref().map(|c| c.id);
     let (best_inbound, best_msg) = (
         later(thread.last_inbound_at, event_ts),
         later(thread.last_message_at, event_ts),
@@ -389,14 +384,42 @@ async fn process_claimed_event(
         last_message_at: Some(best_msg),
     })
     .await?;
-    insert_inbound_message(firm_id, thread.id, contact_id, parsed, best_window, event_ts).await?;
+    insert_inbound_message(firm_id, thread.id, contact_id, parsed, best_window, event_ts).await
+}
+
+/// Records the opt-out keyword on the thread and acknowledges it.
+async fn opt_out(
+    firm_id: i64,
+    mut thread: WhatsappThread,
+    contact: Option<&Contact>,
+    event_ts: Timestamp,
+    client: &Arc<dyn WhatsappClient>,
+) -> laravel::Result<()> {
+    update!(thread {
+        opted_out_at: Some(event_ts),
+    })
+    .await?;
+    acknowledge_opt_out(firm_id, &thread, contact, client).await
+}
+
+async fn process_claimed_event(
+    firm: &Firm,
+    parsed: &NormalizedWebhookMessage,
+    client: &Arc<dyn WhatsappClient>,
+    gemini: &Gemini,
+    llm_provider: Option<&Arc<dyn LlmProvider>>,
+) -> laravel::Result<()> {
+    let firm_id = firm.id;
+    let event_ts = Timestamp::from_second(parsed.timestamp).unwrap_or_else(|_| laravel::now().timestamp());
+    let normalized_phone = normalize_whatsapp_phone(&parsed.from);
+
+    let mut thread = find_or_create_thread(firm_id, parsed, &normalized_phone, event_ts).await?;
+    let (matched_contact, ambiguous_phone) = match_contact(&thread, firm_id, &normalized_phone).await?;
+    let contact_id = matched_contact.as_ref().map(|c| c.id);
+    record_inbound(firm_id, &mut thread, contact_id, parsed, event_ts).await?;
 
     if is_opt_out_keyword(&parsed.body) {
-        update!(thread {
-            opted_out_at: Some(event_ts),
-        })
-        .await?;
-        return acknowledge_opt_out(firm_id, &thread, matched_contact.as_ref(), client).await;
+        return opt_out(firm_id, thread, matched_contact.as_ref(), event_ts, client).await;
     }
     if thread.is_opted_out() {
         return assistant::flag_post_opt_out_inbound(firm_id, &mut thread).await;

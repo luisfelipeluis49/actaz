@@ -52,14 +52,7 @@ pub(super) fn call_subtask_llm<'a>(
             tools,
             options: Default::default(),
         };
-        let ctx = MessageCtx {
-            run,
-            subtask_id: Some(subtask_id),
-            role: "subagent",
-            purpose: purpose_str,
-            decision,
-            attachments_json: None,
-        };
+        let ctx = subagent_ctx(run, subtask_id, purpose_str, decision);
         let call_started = Instant::now();
         let outcome = Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await;
         let latency_ms = call_started.elapsed().as_millis() as i64;
@@ -76,6 +69,22 @@ pub(super) fn call_subtask_llm<'a>(
     })
 }
 
+fn subagent_ctx<'a>(
+    run: &'a AgentRun,
+    subtask_id: i64,
+    purpose: &'a str,
+    decision: &'a RoutingDecision,
+) -> MessageCtx<'a> {
+    MessageCtx {
+        run,
+        subtask_id: Some(subtask_id),
+        role: "subagent",
+        purpose,
+        decision,
+        attachments_json: None,
+    }
+}
+
 #[inline(never)]
 pub(super) fn run_tool_calls<'a>(
     env: &'a SubtaskEnv<'a>,
@@ -88,8 +97,7 @@ pub(super) fn run_tool_calls<'a>(
         let embedding_model = laravel::config().section::<Gemini>().embedding_model();
         for (idx, call) in calls.iter().enumerate() {
             if idx >= MAX_TOOL_CALLS_PER_COMPLETION {
-                let error = "Limite de chamadas de ferramenta por resposta atingido.";
-                turns.push(tool_result_turn(call, serde_json::json!({ "error": error })));
+                turns.push(tool_limit_turn(call));
                 continue;
             }
             let output = Box::pin(execute_one_tool(env, subtask_id, &embedding_model, call))
@@ -122,6 +130,11 @@ async fn execute_one_tool(
         env.allow_proposals,
     )
     .await
+}
+
+fn tool_limit_turn(call: &crate::services::agents::ToolCall) -> AgentTurn {
+    let error = "Limite de chamadas de ferramenta por resposta atingido.";
+    tool_result_turn(call, serde_json::json!({ "error": error }))
 }
 
 fn tool_result_turn(call: &crate::services::agents::ToolCall, result: serde_json::Value) -> AgentTurn {

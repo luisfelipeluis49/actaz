@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::connectors::ExternalItem;
 
 /// Trimmed string argument, or `None` when missing or blank (unlike [`str_arg`], borrows the call).
 fn trimmed_arg<'a>(call: &'a ToolCall, key: &str) -> Option<&'a str> {
@@ -29,15 +30,9 @@ pub(super) async fn execute_rag_search(
         touched_case_ids.push(case_id);
     }
 
-    let source_types = call
-        .arguments
-        .get("source_types")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|item| item.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
     let filters = SearchFilters {
         legal_case_id: requested_case_id,
-        source_types,
+        source_types: requested_source_types(call),
         limit: rag::DEFAULT_SEARCH_LIMIT,
     };
     let hits = rag::search(
@@ -50,7 +45,23 @@ pub(super) async fn execute_rag_search(
         filters,
     )
     .await?;
+    Ok(rag_output(hits, touched_case_ids))
+}
 
+fn requested_source_types(call: &ToolCall) -> Vec<String> {
+    call.arguments
+        .get("source_types")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Turns search hits into the tool output, recording every case and source the hits touched.
+fn rag_output(hits: Vec<rag::SearchHit>, mut touched_case_ids: Vec<i64>) -> ToolExecutionOutput {
     let mut citations = Vec::with_capacity(hits.len());
     let mut items = Vec::with_capacity(hits.len());
     let mut touched_sources = Vec::with_capacity(hits.len());
@@ -66,14 +77,13 @@ pub(super) async fn execute_rag_search(
             items.push(item);
         }
     }
-
-    Ok(ToolExecutionOutput {
+    ToolExecutionOutput {
         outcome: "ok",
         result: json!({ "hits": items }),
         citations,
         touched_case_ids,
         touched_sources,
-    })
+    }
 }
 
 /// Citation plus JSON item for a search hit; `None` for source types the agent cannot cite.
@@ -121,13 +131,7 @@ pub(super) async fn execute_external_search(
     let ms_config = config.section::<MicrosoftConnector>();
     let firm = Firm::find(firm_id).await?;
     if !effective_microsoft_enabled(ms_config, firm.as_ref()) {
-        return Ok(ToolExecutionOutput::bare(
-            "not_configured",
-            json!({
-                "connected": false,
-                "message": "Conector Microsoft 365 não configurado para este escritório.",
-            }),
-        ));
+        return Ok(not_configured_output());
     }
 
     let Some(query) = trimmed_arg(call, "query") else {
@@ -135,40 +139,65 @@ pub(super) async fn execute_external_search(
     };
     let drive_id = trimmed_arg(call, "drive_id");
 
-    let transport: std::sync::Arc<dyn ConnectorTransport> = match connector_transport {
+    let transport = transport_or_default(connector_transport);
+    let items = match list_external(transport, ms_config, firm_id, user.id, drive_id, query).await {
+        Ok(items) => items,
+        Err(output) => return Ok(output),
+    };
+    audit_agent_search(firm_id, user.id, drive_id).await;
+
+    let metadata: Vec<Value> = items.into_iter().take(25).map(external_item_json).collect();
+    Ok(ToolExecutionOutput::bare(
+        "ok",
+        json!({ "connected": true, "items": metadata }),
+    ))
+}
+
+#[allow(clippy::result_large_err)]
+/// Lists the drive items, or the tool output explaining why Microsoft 365 could not be searched.
+async fn list_external(
+    transport: std::sync::Arc<dyn ConnectorTransport>,
+    ms_config: &MicrosoftConnector,
+    firm_id: i64,
+    user_id: i64,
+    drive_id: Option<&str>,
+    query: &str,
+) -> Result<Vec<ExternalItem>, ToolExecutionOutput> {
+    let token = oauth::get_valid_access_token(transport.as_ref(), ms_config, firm_id, user_id).await;
+    let access_token = token.map_err(token_error_output)?;
+    let connector = MicrosoftGraphConnector::new(transport);
+    connector
+        .list_items(&access_token, drive_id, None, Some(query))
+        .await
+        .map_err(list_error_output)
+}
+
+fn not_configured_output() -> ToolExecutionOutput {
+    ToolExecutionOutput::bare(
+        "not_configured",
+        json!({
+            "connected": false,
+            "message": "Conector Microsoft 365 não configurado para este escritório.",
+        }),
+    )
+}
+
+fn transport_or_default(
+    given: Option<std::sync::Arc<dyn ConnectorTransport>>,
+) -> std::sync::Arc<dyn ConnectorTransport> {
+    match given {
         Some(t) => t,
-        None if config.app.env == laravel::config::app::Environment::Testing => {
+        None if laravel::config().app.env == laravel::config::app::Environment::Testing => {
             std::sync::Arc::new(NoNetworkConnectorTransport)
         }
         None => std::sync::Arc::new(ReqwestConnectorTransport),
-    };
+    }
+}
 
-    let token = oauth::get_valid_access_token(transport.as_ref(), ms_config, firm_id, user.id).await;
-    let access_token = match token {
-        Ok(token) => token,
-        Err(err) => return Ok(token_error_output(err)),
-    };
-
-    let connector = MicrosoftGraphConnector::new(transport);
-    let items = match connector.list_items(&access_token, drive_id, None, Some(query)).await {
-        Ok(items) => items,
-        Err(err) => return Ok(list_error_output(err)),
-    };
-
-    let _ = ConnectorAuditLog::record(
-        firm_id,
-        user.id,
-        PROVIDER_MICROSOFT_365,
-        AUDIT_EVENT_AGENT_SEARCH,
-        drive_id.map(str::to_string),
-        None,
-        None,
-        None,
-    )
-    .await;
-
-    let metadata: Vec<Value> = items.into_iter().take(25).map(external_item_json).collect();
-    Ok(ToolExecutionOutput::bare("ok", json!({ "connected": true, "items": metadata })))
+async fn audit_agent_search(firm_id: i64, user_id: i64, drive_id: Option<&str>) {
+    let event = AUDIT_EVENT_AGENT_SEARCH;
+    let drive = drive_id.map(str::to_string);
+    let _ = ConnectorAuditLog::record(firm_id, user_id, PROVIDER_MICROSOFT_365, event, drive, None, None, None).await;
 }
 
 fn not_connected_output() -> ToolExecutionOutput {
@@ -199,7 +228,7 @@ fn list_error_output(err: ConnectorError) -> ToolExecutionOutput {
     }
 }
 
-fn external_item_json(item: crate::services::connectors::ExternalItem) -> Value {
+fn external_item_json(item: ExternalItem) -> Value {
     json!({
         "opaque_ref": format!("{}:{}", item.drive_id, item.item_id),
         "name": item.name,

@@ -14,8 +14,8 @@ use crate::services::vault;
 use super::locks::{document_is_sendable, lock_document, lock_request, log_event, read_request};
 use super::send::{mark_failed, mark_failed_in_tx};
 use super::{
-    PDF_MIME, ProviderState, SIGNED_REASON, STALE_SENDING_MINUTES, SUBJECT_TYPE, Signer, check_revision, conflict,
-    sha256_hex,
+    DocumentLock, PDF_MIME, ProviderState, RequestRow, SIGNED_REASON, STALE_SENDING_MINUTES, SUBJECT_TYPE, Signer,
+    check_revision, conflict, sha256_hex,
 };
 
 /// Cancels a pending or sent request. A sent request is cancelled locally only: the provider-side cancellation is a
@@ -170,15 +170,35 @@ async fn attach_signed_version(
         mark_failed_in_tx(firm_id, id, &row.status, "documento_removido", None).await?;
         return Ok(SignedOutcome::Unchanged(STATUS_FAILED.to_string()));
     };
-    let unchanged = doc.lifecycle_state == STATE_APROVADO
-        && doc.current_version_number == row.vault_version_number
-        && doc.sha256 == row.pre_sign_sha256
-        && document_is_sendable(&doc).await?;
-    if !unchanged {
+    if !still_pinned(&row, &doc).await? {
         mark_failed_in_tx(firm_id, id, &row.status, "documento_alterado", None).await?;
         return Ok(SignedOutcome::Unchanged(STATUS_FAILED.to_string()));
     }
 
+    let version_id = store_signed_version(firm_id, id, document_id, &doc, &row, prepared, signed_sha).await?;
+    let details = json!({ "document_id": document_id, "version_id": version_id });
+    record_activity(
+        Some(firm_id),
+        None,
+        "signature.signed",
+        Some(SUBJECT_TYPE),
+        Some(id),
+        details,
+    )
+    .await?;
+    Ok(SignedOutcome::Attached { document_id })
+}
+
+/// Writes the signed bytes as the document's next version and marks the request signed; returns the version id.
+async fn store_signed_version(
+    firm_id: i64,
+    id: i64,
+    document_id: i64,
+    doc: &DocumentLock,
+    row: &RequestRow,
+    prepared: &vault::PreparedVersion,
+    signed_sha: &str,
+) -> laravel::Result<i64> {
     let new_title = vault::rewrap_title_for_new_data_key(
         firm_id,
         document_id,
@@ -192,16 +212,15 @@ async fn attach_signed_version(
     promote_document(firm_id, document_id, next_version, &new_title, prepared).await?;
     log_signed_transition(firm_id, document_id, actor, &doc.lifecycle_state).await?;
     mark_request_signed(firm_id, id, signed_sha, version_id).await?;
-    record_activity(
-        Some(firm_id),
-        None,
-        "signature.signed",
-        Some(SUBJECT_TYPE),
-        Some(id),
-        json!({ "document_id": document_id, "version_id": version_id }),
-    )
-    .await?;
-    Ok(SignedOutcome::Attached { document_id })
+    Ok(version_id)
+}
+
+/// The document is still the approved, sendable version the request was pinned to.
+async fn still_pinned(row: &RequestRow, doc: &DocumentLock) -> laravel::Result<bool> {
+    Ok(doc.lifecycle_state == STATE_APROVADO
+        && doc.current_version_number == row.vault_version_number
+        && doc.sha256 == row.pre_sign_sha256
+        && document_is_sendable(doc).await?)
 }
 
 async fn insert_signed_version(

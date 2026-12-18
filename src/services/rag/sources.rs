@@ -14,25 +14,21 @@ pub async fn index_legal_case(
     model: &str,
     dimensions: u16,
 ) -> laravel::Result<usize> {
-    let case = LegalCase::query()
+    let Some(case) = LegalCase::query()
         .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
         .first()
         .await?
-        .filter(|case| !case.is_sealed);
-    let Some(case) = case else {
+    else {
         purge_case(firm_id, case_id).await?;
         return Ok(0);
     };
 
-    let text = case.text();
-    let mut parts = vec![text.title];
-    parts.extend(
-        [text.subject, text.opposing_party, text.description]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.trim().is_empty()),
-    );
-    let full_text = parts.join("\n\n");
+    if case.is_sealed {
+        purge_case(firm_id, case_id).await?;
+        return Ok(0);
+    }
+
+    let full_text = case_index_text(&case);
     upsert_source_chunks(
         firm_id,
         SOURCE_LEGAL_CASE,
@@ -44,6 +40,19 @@ pub async fn index_legal_case(
         dimensions,
     )
     .await
+}
+
+/// Title, subject, opposing party and description of an unsealed case, as one indexable text.
+fn case_index_text(case: &LegalCase) -> String {
+    let text = case.text();
+    let mut parts = vec![text.title];
+    parts.extend(
+        [text.subject, text.opposing_party, text.description]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.trim().is_empty()),
+    );
+    parts.join("\n\n")
 }
 
 /// Indexes an active publication if not linked to a sealed case.

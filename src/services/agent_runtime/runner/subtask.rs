@@ -20,6 +20,14 @@ struct StepTotals {
     tokens: u64,
 }
 
+/// What every step of one attempt needs to call the model.
+struct StepCtx<'a> {
+    subtask_id: i64,
+    decision: &'a RoutingDecision,
+    purpose_str: &'a str,
+    can_escalate: bool,
+}
+
 /// Why an attempt ended without an outcome.
 struct AttemptStop {
     should_escalate: bool,
@@ -53,15 +61,13 @@ fn run_subtask_attempt<'a>(
 ) -> Pin<Box<dyn Future<Output = AttemptResult> + Send + 'a>> {
     Box::pin(async move {
         let mut totals = StepTotals::default();
-        let steps = attempt_steps(
-            env,
+        let step = StepCtx {
             subtask_id,
-            user_prompt,
             decision,
             purpose_str,
             can_escalate,
-            &mut totals,
-        );
+        };
+        let steps = attempt_steps(env, &step, user_prompt, &mut totals);
         let (outcome, should_escalate, failure_reason) = match Box::pin(steps).await {
             Ok(outcome) => (Some(outcome), false, String::new()),
             Err(stop) => (None, stop.should_escalate, stop.reason),
@@ -76,50 +82,41 @@ fn run_subtask_attempt<'a>(
     })
 }
 
-/// The tool-use loop of one attempt: LLM call, then tool calls, until a final answer or a limit.
-async fn attempt_steps(
-    env: &SubtaskEnv<'_>,
-    subtask_id: i64,
-    user_prompt: &str,
-    decision: &RoutingDecision,
-    purpose_str: &str,
-    can_escalate: bool,
-    totals: &mut StepTotals,
-) -> Result<SubtaskOutcome, AttemptStop> {
-    let mut turns = vec![
+fn initial_turns(env: &SubtaskEnv<'_>, user_prompt: &str) -> Vec<AgentTurn> {
+    vec![
         AgentTurn::Message(AgentMessage::text(MessageRole::System, env.agent_type.system_prompt())),
         AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt.to_string())),
-    ];
-    let tools = if env.allow_proposals {
+    ]
+}
+
+fn available_tools(env: &SubtaskEnv<'_>) -> Vec<crate::services::agents::ToolDefinition> {
+    if env.allow_proposals {
         tool_definitions_for(env.agent_type)
     } else {
         read_only_tool_definitions_for(env.agent_type)
-    };
+    }
+}
+
+/// The tool-use loop of one attempt: LLM call, then tool calls, until a final answer or a limit.
+async fn attempt_steps(
+    env: &SubtaskEnv<'_>,
+    step: &StepCtx<'_>,
+    user_prompt: &str,
+    totals: &mut StepTotals,
+) -> Result<SubtaskOutcome, AttemptStop> {
+    let (subtask_id, can_escalate) = (step.subtask_id, step.can_escalate);
+    let mut turns = initial_turns(env, user_prompt);
+    let tools = available_tools(env);
     let mut citations = Vec::new();
-    for step in 0..env.budgets.max_tool_steps {
-        let remaining = attempt_remaining(env)?;
-        let llm = call_subtask_llm(
-            env.provider,
-            env.run,
-            subtask_id,
-            decision,
-            purpose_str,
-            turns.clone(),
-            tools.clone(),
-            remaining,
-            env.run_tokens_used,
-            can_escalate,
-        );
-        let completion = llm
-            .await
-            .map_err(|f| AttemptStop::escalatable(f.should_escalate, &f.reason))?;
+    for n in 0..env.budgets.max_tool_steps {
+        let completion = next_completion(env, step, &turns, &tools).await?;
         totals.tokens += completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
         totals.steps += 1;
 
         if completion.tool_calls.is_empty() {
             return final_outcome(env, subtask_id, completion, citations, can_escalate);
         }
-        if step + 1 >= env.budgets.max_tool_steps {
+        if n + 1 >= env.budgets.max_tool_steps {
             break;
         }
         let calls = completion.tool_calls.clone();
@@ -130,6 +127,30 @@ async fn attempt_steps(
         can_escalate,
         "Limite de passos de ferramentas atingido.",
     ))
+}
+
+/// One model call within the remaining token and time budget.
+async fn next_completion(
+    env: &SubtaskEnv<'_>,
+    step: &StepCtx<'_>,
+    turns: &[AgentTurn],
+    tools: &[crate::services::agents::ToolDefinition],
+) -> Result<AgentCompletion, AttemptStop> {
+    let remaining = attempt_remaining(env)?;
+    let llm = call_subtask_llm(
+        env.provider,
+        env.run,
+        step.subtask_id,
+        step.decision,
+        step.purpose_str,
+        turns.to_vec(),
+        tools.to_vec(),
+        remaining,
+        env.run_tokens_used,
+        step.can_escalate,
+    );
+    llm.await
+        .map_err(|f| AttemptStop::escalatable(f.should_escalate, &f.reason))
 }
 
 fn attempt_remaining(env: &SubtaskEnv<'_>) -> Result<Duration, AttemptStop> {
