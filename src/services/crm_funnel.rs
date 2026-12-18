@@ -137,12 +137,8 @@ pub async fn move_to_stage(
     if opportunity.stage_id == stage.id {
         return Ok(None);
     }
-    let actor_user_id = actor.id;
-    let firm_id = opportunity.firm_id;
-    let opportunity_id = opportunity.id;
-    let contact_id = opportunity.contact_id;
+    let (firm_id, contact_id) = (opportunity.firm_id, opportunity.contact_id);
     let status = stage.kind.as_str();
-    let stage_id = stage.id;
     // Lock order: firm (lock_funnel), then contact. Consent revocation locks the same contact row, so a
     // conversion or its reversal and a revocation never see each other half done.
     query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
@@ -156,6 +152,24 @@ pub async fn move_to_stage(
             return Ok(Some(screening.report));
         }
     }
+    update_stage(&opportunity, &stage, loss_reason).await?;
+    if status == "won" {
+        convert_contact(&opportunity, actor.id).await?;
+    } else if status == "open" && opportunity.status == "won" {
+        revert_contact(&opportunity, actor.id).await?;
+    }
+    announce_stage_change(&opportunity, &stage, actor.id).await?;
+    Ok(None)
+}
+
+async fn update_stage(
+    opportunity: &Opportunity,
+    stage: &FunnelStage,
+    loss_reason: Option<&str>,
+) -> laravel::Result<()> {
+    let (firm_id, opportunity_id) = (opportunity.firm_id, opportunity.id);
+    let status = stage.kind.as_str();
+    let stage_id = stage.id;
     // TODO(#113): lost_at starts the six-month retention clock for a lost lead (rule 4).
     query!(
         "UPDATE opportunities
@@ -167,50 +181,59 @@ pub async fn move_to_stage(
     )
     .update()
     .await?;
+    Ok(())
+}
 
-    if status == "won" {
-        // Rule 1: a client's engagement rests on LGPD art. 7º V, recorded as in #117; art. 7º VI and
-        // art. 11 II "d" cover the proceedings activity (ADR 0021).
-        let converted = query!(
-            "UPDATE contacts
-                SET contact_type = 'client', status = 'converted', legal_basis = 'lgpd_7_v', updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {contact_id} AND contact_type = 'lead'"
-        )
-        .update()
-        .await?;
-        if converted > 0 {
-            log_contact(firm_id, actor_user_id, contact_id, "contact.converted", opportunity_id).await?;
-        }
-    } else if status == "open" && opportunity.status == "won" {
-        // Only a funnel conversion sets `converted`, so clients registered otherwise are never demoted. The
-        // lead's earlier status isn't stored; `active` reflects a lead already in service.
-        let reverted = query!(
-            "UPDATE contacts
-                SET contact_type = 'lead', status = 'active', legal_basis = 'lgpd_7_v', updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {contact_id}
-                    AND contact_type = 'client' AND status = 'converted'
-                    AND NOT EXISTS (
-                        SELECT 1 FROM opportunities
-                        WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'won'
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-                    )"
-        )
-        .update()
-        .await?;
-        if reverted > 0 {
-            log_contact(
-                firm_id,
-                actor_user_id,
-                contact_id,
-                "contact.reverted_to_lead",
-                opportunity_id,
-            )
-            .await?;
-        }
+/// Rule 1: a client's engagement rests on LGPD art. 7º V, recorded as in #117; art. 7º VI and
+/// art. 11 II "d" cover the proceedings activity (ADR 0021).
+async fn convert_contact(opportunity: &Opportunity, actor_user_id: i64) -> laravel::Result<()> {
+    let (firm_id, contact_id) = (opportunity.firm_id, opportunity.contact_id);
+    let converted = query!(
+        "UPDATE contacts
+            SET contact_type = 'client', status = 'converted', legal_basis = 'lgpd_7_v', updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {contact_id} AND contact_type = 'lead'"
+    )
+    .update()
+    .await?;
+    if converted > 0 {
+        log_contact(firm_id, actor_user_id, contact_id, "contact.converted", opportunity.id).await?;
     }
+    Ok(())
+}
 
+/// Only a funnel conversion sets `converted`, so clients registered otherwise are never demoted. The
+/// lead's earlier status isn't stored; `active` reflects a lead already in service.
+async fn revert_contact(opportunity: &Opportunity, actor_user_id: i64) -> laravel::Result<()> {
+    let (firm_id, contact_id) = (opportunity.firm_id, opportunity.contact_id);
+    let reverted = query!(
+        "UPDATE contacts
+            SET contact_type = 'lead', status = 'active', legal_basis = 'lgpd_7_v', updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {contact_id}
+                AND contact_type = 'client' AND status = 'converted'
+                AND NOT EXISTS (
+                    SELECT 1 FROM opportunities
+                    WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'won'
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+                )"
+    )
+    .update()
+    .await?;
+    if reverted > 0 {
+        let action = "contact.reverted_to_lead";
+        log_contact(firm_id, actor_user_id, contact_id, action, opportunity.id).await?;
+    }
+    Ok(())
+}
+
+async fn announce_stage_change(
+    opportunity: &Opportunity,
+    stage: &FunnelStage,
+    actor_user_id: i64,
+) -> laravel::Result<()> {
+    let (firm_id, opportunity_id) = (opportunity.firm_id, opportunity.id);
+    let status = stage.kind.as_str();
     record_activity(
         Some(firm_id),
         Some(actor_user_id),
@@ -219,7 +242,7 @@ pub async fn move_to_stage(
         Some(opportunity_id),
         json!({
             "from_stage_id": opportunity.stage_id,
-            "to_stage_id": stage_id,
+            "to_stage_id": stage.id,
             "reopened": opportunity.status != "open" && status == "open",
         }),
     )
@@ -228,43 +251,43 @@ pub async fn move_to_stage(
         firm_id,
         opportunity_id,
         from_stage_id: opportunity.stage_id,
-        to_stage_id: stage_id,
+        to_stage_id: stage.id,
     }
     .dispatch()
     .await?;
-
     if status != "open" {
-        let action = if status == "won" {
-            "opportunity.won"
-        } else {
-            "opportunity.lost"
-        };
-        record_activity(
-            Some(firm_id),
-            Some(actor_user_id),
-            action,
-            Some("Opportunity"),
-            Some(opportunity_id),
-            json!({}),
-        )
-        .await?;
-        if status == "won" {
-            OpportunityWon {
-                firm_id,
-                opportunity_id,
-            }
-            .dispatch()
-            .await?;
-        } else {
-            OpportunityLost {
-                firm_id,
-                opportunity_id,
-            }
-            .dispatch()
-            .await?;
-        }
+        announce_outcome(firm_id, opportunity_id, actor_user_id, status == "won").await?;
     }
-    Ok(None)
+    Ok(())
+}
+
+async fn announce_outcome(firm_id: i64, opportunity_id: i64, actor_user_id: i64, won: bool) -> laravel::Result<()> {
+    let action = if won { "opportunity.won" } else { "opportunity.lost" };
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        action,
+        Some("Opportunity"),
+        Some(opportunity_id),
+        json!({}),
+    )
+    .await?;
+    if won {
+        OpportunityWon {
+            firm_id,
+            opportunity_id,
+        }
+        .dispatch()
+        .await?;
+    } else {
+        OpportunityLost {
+            firm_id,
+            opportunity_id,
+        }
+        .dispatch()
+        .await?;
+    }
+    Ok(())
 }
 
 async fn log_contact(

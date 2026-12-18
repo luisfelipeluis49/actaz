@@ -124,6 +124,32 @@ pub fn conversion_bp(won: i64, lost: i64) -> Option<i64> {
 /// Parses and validates the filters. Errors are keyed by field and carry pt-BR messages.
 pub fn parse_filters(raw: &RawFilters, current_month: Date) -> Result<Filters, InvalidInput> {
     let mut errors = InvalidInput::new();
+    let (from, to) = parse_months(raw, current_month, &mut errors);
+    let area = pick(
+        raw.area.as_deref(),
+        &PRACTICE_AREAS,
+        ("area", "Selecione uma área de atuação válida."),
+        &mut errors,
+    );
+    let channel = pick(
+        raw.canal.as_deref(),
+        &CHANNELS,
+        ("canal", "Selecione uma origem válida."),
+        &mut errors,
+    );
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(Filters {
+        from,
+        to,
+        area,
+        channel,
+    })
+}
+
+/// The `(from, to)` months; a bad value is reported and replaced by its default so the span check can still run.
+fn parse_months(raw: &RawFilters, current_month: Date, errors: &mut InvalidInput) -> (Date, Date) {
     let mut months_valid = true;
     let to = match raw.ate.as_deref() {
         None => current_month,
@@ -150,31 +176,22 @@ pub fn parse_filters(raw: &RawFilters, current_month: Date) -> Result<Filters, I
             errors.add("de", "Escolha um período de até 36 meses.");
         }
     }
-    let area = match raw.area.as_deref() {
-        None => None,
-        Some(value) if PRACTICE_AREAS.contains(&value) => Some(value.to_owned()),
-        Some(_) => {
-            errors.add("area", "Selecione uma área de atuação válida.");
-            None
-        }
-    };
-    let channel = match raw.canal.as_deref() {
-        None => None,
-        Some(value) if CHANNELS.contains(&value) => Some(value.to_owned()),
-        Some(_) => {
-            errors.add("canal", "Selecione uma origem válida.");
-            None
-        }
-    };
-    if !errors.is_empty() {
-        return Err(errors);
+    (from, to)
+}
+
+/// `value` when it is one of `allowed`; otherwise the error is reported under `field`.
+fn pick(
+    value: Option<&str>,
+    allowed: &[&str],
+    (field, message): (&str, &str),
+    errors: &mut InvalidInput,
+) -> Option<String> {
+    let value = value?;
+    if allowed.contains(&value) {
+        return Some(value.to_owned());
     }
-    Ok(Filters {
-        from,
-        to,
-        area,
-        channel,
-    })
+    errors.add(field, message);
+    None
 }
 
 /// The current month in America/Sao_Paulo, the default `ate`.
@@ -234,48 +251,127 @@ pub async fn summary(firm_id: i64, filters: &Filters) -> laravel::Result<Summary
     Ok(fold(filters, &rows, &members))
 }
 
+/// The running totals of one report while its rows are folded in.
+struct Tally {
+    months: Vec<Date>,
+    total: Counts,
+    by_month: Vec<Counts>,
+    by_area: Vec<Counts>,
+    by_reason: Vec<i64>,
+    by_lawyer: Vec<(Option<i64>, Counts)>,
+    /// Counts of every membership that no longer belongs to the firm, reported as one "removed" row.
+    removed: Option<Counts>,
+    by_channel: Vec<(Option<String>, Counts)>,
+}
+
 fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary {
     let months = month_range(filters.from, filters.to);
-    let mut total = Counts::default();
-    let mut by_month = vec![Counts::default(); months.len()];
-    let mut by_area = vec![Counts::default(); PRACTICE_AREAS.len()];
-    let mut by_reason = vec![0_i64; LOSS_REASONS.len()];
-    let mut by_lawyer: Vec<(Option<i64>, Counts)> = Vec::new();
-    // Counts of every membership that no longer belongs to the firm, reported as one "removed" row.
-    let mut removed = Counts::default();
-    let mut has_removed = false;
-    let mut by_channel: Vec<(Option<String>, Counts)> = Vec::new();
-
+    let mut tally = Tally {
+        total: Counts::default(),
+        by_month: vec![Counts::default(); months.len()],
+        by_area: vec![Counts::default(); PRACTICE_AREAS.len()],
+        by_reason: vec![0_i64; LOSS_REASONS.len()],
+        by_lawyer: Vec::new(),
+        removed: None,
+        by_channel: Vec::new(),
+        months,
+    };
     for row in rows {
+        tally.add_row(row, members);
+    }
+    tally.into_summary(members)
+}
+
+impl Tally {
+    fn add_row(&mut self, row: &ReportRow, members: &[MemberRow]) {
         let counts = Counts {
             created: row.count,
             won: i64::from(row.status == "won") * row.count,
             lost: i64::from(row.status == "lost") * row.count,
             open: i64::from(row.status == "open") * row.count,
         };
-        add(&mut total, counts);
-        if let Some(index) = months.iter().position(|month| *month == row.period_month) {
-            add(&mut by_month[index], counts);
+        add(&mut self.total, counts);
+        if let Some(index) = self.months.iter().position(|month| *month == row.period_month) {
+            add(&mut self.by_month[index], counts);
         }
         if let Some(index) = PRACTICE_AREAS.iter().position(|area| *area == row.practice_area) {
-            add(&mut by_area[index], counts);
+            add(&mut self.by_area[index], counts);
         }
         if counts.lost > 0
             && let Some(reason) = &row.loss_reason
             && let Some(index) = LOSS_REASONS.iter().position(|value| value == reason)
         {
-            by_reason[index] += row.count;
+            self.by_reason[index] += row.count;
         }
         match row.assignee_membership_id {
             Some(id) if !members.iter().any(|member| member.id == id) => {
-                add(&mut removed, counts);
-                has_removed = true;
+                add(self.removed.get_or_insert_with(Counts::default), counts);
             }
-            assignee => entry(&mut by_lawyer, assignee, counts),
+            assignee => entry(&mut self.by_lawyer, assignee, counts),
         }
-        entry(&mut by_channel, row.source_channel.clone(), counts);
+        entry(&mut self.by_channel, row.source_channel.clone(), counts);
     }
 
+    fn into_summary(self, members: &[MemberRow]) -> Summary {
+        let total = self.total;
+        Summary {
+            totals: Totals {
+                created: total.created,
+                won: total.won,
+                lost: total.lost,
+                open: total.open,
+                conversion_bp: conversion_bp(total.won, total.lost),
+            },
+            by_month: month_rows(&self.months, self.by_month),
+            by_area: area_rows(self.by_area),
+            by_loss_reason: loss_reason_rows(self.by_reason),
+            by_lawyer: lawyer_rows(&self.by_lawyer, self.removed, members),
+            by_channel: channel_rows(self.by_channel),
+        }
+    }
+}
+
+fn month_rows(months: &[Date], by_month: Vec<Counts>) -> Vec<MonthRow> {
+    months
+        .iter()
+        .zip(by_month)
+        .map(|(month, counts)| MonthRow {
+            month: month_label(*month),
+            created: counts.created,
+            won: counts.won,
+            lost: counts.lost,
+        })
+        .collect()
+}
+
+fn area_rows(by_area: Vec<Counts>) -> Vec<AreaRow> {
+    PRACTICE_AREAS
+        .iter()
+        .zip(by_area)
+        .filter(|(_, counts)| counts.created > 0)
+        .map(|(area, counts)| AreaRow {
+            area: (*area).to_owned(),
+            created: counts.created,
+            won: counts.won,
+            lost: counts.lost,
+            conversion_bp: conversion_bp(counts.won, counts.lost),
+        })
+        .collect()
+}
+
+fn loss_reason_rows(by_reason: Vec<i64>) -> Vec<LossReasonRow> {
+    LOSS_REASONS
+        .iter()
+        .zip(by_reason)
+        .filter(|(_, count)| *count > 0)
+        .map(|(reason, count)| LossReasonRow {
+            loss_reason: (*reason).to_owned(),
+            count,
+        })
+        .collect()
+}
+
+fn lawyer_rows(by_lawyer: &[(Option<i64>, Counts)], removed: Option<Counts>, members: &[MemberRow]) -> Vec<LawyerRow> {
     let mut lawyers: Vec<LawyerRow> = by_lawyer
         .iter()
         .map(|(id, counts)| {
@@ -295,7 +391,7 @@ fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary
             }
         })
         .collect();
-    if has_removed {
+    if let Some(removed) = removed {
         lawyers.push(LawyerRow {
             kind: "removed",
             name: None,
@@ -313,7 +409,10 @@ fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary
         };
         rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name))
     });
+    lawyers
+}
 
+fn channel_rows(by_channel: Vec<(Option<String>, Counts)>) -> Vec<ChannelRow> {
     let mut channels: Vec<ChannelRow> = by_channel
         .into_iter()
         .map(|(channel, counts)| ChannelRow {
@@ -330,49 +429,7 @@ fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary
             .and_then(|value| CHANNELS.iter().position(|known| *known == value))
             .unwrap_or(CHANNELS.len())
     });
-
-    Summary {
-        totals: Totals {
-            created: total.created,
-            won: total.won,
-            lost: total.lost,
-            open: total.open,
-            conversion_bp: conversion_bp(total.won, total.lost),
-        },
-        by_month: months
-            .iter()
-            .zip(by_month)
-            .map(|(month, counts)| MonthRow {
-                month: month_label(*month),
-                created: counts.created,
-                won: counts.won,
-                lost: counts.lost,
-            })
-            .collect(),
-        by_area: PRACTICE_AREAS
-            .iter()
-            .zip(by_area)
-            .filter(|(_, counts)| counts.created > 0)
-            .map(|(area, counts)| AreaRow {
-                area: (*area).to_owned(),
-                created: counts.created,
-                won: counts.won,
-                lost: counts.lost,
-                conversion_bp: conversion_bp(counts.won, counts.lost),
-            })
-            .collect(),
-        by_loss_reason: LOSS_REASONS
-            .iter()
-            .zip(by_reason)
-            .filter(|(_, count)| *count > 0)
-            .map(|(reason, count)| LossReasonRow {
-                loss_reason: (*reason).to_owned(),
-                count,
-            })
-            .collect(),
-        by_lawyer: lawyers,
-        by_channel: channels,
-    }
+    channels
 }
 
 fn add(target: &mut Counts, other: Counts) {
