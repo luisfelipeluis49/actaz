@@ -106,21 +106,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let tasks: Vec<TaskView> = Task::query()
-        .filter(Task::firm_id.eq(ctx.firm.id) & Task::legal_case_id.eq(legal_case.id) & Task::completed_at.is_null())
-        .filter(Task::status.ne("done"))
-        .order_by(Task::due_on.asc())
-        .order_by(Task::id.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|t| TaskView {
-            id: t.id,
-            title: t.title,
-            status: t.status,
-            due_on: t.due_on,
-        })
-        .collect();
+    let tasks = open_tasks(ctx.firm.id, legal_case.id).await?;
 
     let correction = correction_view(&review, &deadline, &publication).await?;
     let suggested_trigger_date = correction
@@ -128,7 +114,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         .map(|c| c.trigger_date)
         .or_else(|| suggested_trigger_date(&deadline, &publication));
     let can_decide = PublicationReviewPolicy::decide(&user, &review).await;
-    let text = legal_case.text();
 
     Ok(inertia::render(
         "Erp/Law/PublicationReviews/Show",
@@ -136,20 +121,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             firm => ctx.firm,
             review => review_view(&review).await?,
             deadline => deadline_view(deadline).await?,
-            publication => PublicationView {
-                cancelled: publication.is_cancelled(),
-                id: publication.id,
-                tribunal: publication.tribunal,
-                availability_date: publication.availability_date,
-                publication_date: publication.publication_date,
-                cancelled_on: publication.cancelled_on,
-                cancellation_reason: publication.cancellation_reason,
-            },
-            legal_case => CaseView {
-                id: legal_case.id,
-                title: text.title,
-                case_number: text.case_number,
-            },
+            publication => publication_view(publication),
+            legal_case => case_view(&legal_case),
             tasks => tasks,
             suggested_trigger_date => suggested_trigger_date,
             correction => correction,
@@ -157,6 +130,46 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         },
     )
     .without_ssr())
+}
+
+async fn open_tasks(firm_id: i64, case_id: i64) -> laravel::Result<Vec<TaskView>> {
+    let tasks = Task::query()
+        .filter(Task::firm_id.eq(firm_id) & Task::legal_case_id.eq(case_id) & Task::completed_at.is_null())
+        .filter(Task::status.ne("done"))
+        .order_by(Task::due_on.asc())
+        .order_by(Task::id.asc())
+        .get()
+        .await?;
+    Ok(tasks
+        .into_iter()
+        .map(|t| TaskView {
+            id: t.id,
+            title: t.title,
+            status: t.status,
+            due_on: t.due_on,
+        })
+        .collect())
+}
+
+fn case_view(legal_case: &LegalCase) -> CaseView {
+    let text = legal_case.text();
+    CaseView {
+        id: legal_case.id,
+        title: text.title,
+        case_number: text.case_number,
+    }
+}
+
+fn publication_view(publication: Publication) -> PublicationView {
+    PublicationView {
+        cancelled: publication.is_cancelled(),
+        id: publication.id,
+        tribunal: publication.tribunal,
+        availability_date: publication.availability_date,
+        publication_date: publication.publication_date,
+        cancelled_on: publication.cancelled_on,
+        cancellation_reason: publication.cancellation_reason,
+    }
 }
 
 /// Pending reviews the user may see (sealed cases, #28), with case labels read through `LegalCase::text()`.
@@ -210,20 +223,23 @@ struct CorrectionView {
     error: Option<String>,
 }
 
+fn needs_correction(review: &PublicationReview, deadline: &Deadline, publication: &Publication) -> bool {
+    let open = deadline.completed_at.is_none() && deadline.cancelled_at.is_none();
+    review.kind == crate::models::publication_review::KIND_CHANGED
+        && review.status == crate::models::publication_review::STATUS_PENDING
+        && !publication.is_cancelled()
+        && open
+        // Only a deadline counted from the DJEN availability date moves with the communication; other triggers
+        // (publication, intimation, manual) keep the old suggestion.
+        && deadline.trigger_kind == Some(TriggerKind::Availability)
+}
+
 async fn correction_view(
     review: &PublicationReview,
     deadline: &Deadline,
     publication: &Publication,
 ) -> laravel::Result<Option<CorrectionView>> {
-    let open = deadline.completed_at.is_none() && deadline.cancelled_at.is_none();
-    if review.kind != crate::models::publication_review::KIND_CHANGED
-        || review.status != crate::models::publication_review::STATUS_PENDING
-        || publication.is_cancelled()
-        || !open
-        // Only a deadline counted from the DJEN availability date moves with the communication; other triggers
-        // (publication, intimation, manual) keep the old suggestion.
-        || deadline.trigger_kind != Some(TriggerKind::Availability)
-    {
+    if !needs_correction(review, deadline, publication) {
         return Ok(None);
     }
     let Some(mut request) = crate::models::deadline::request_for(deadline) else {
@@ -239,21 +255,16 @@ async fn correction_view(
     request.trigger_date = trigger_date;
 
     let calendar = crate::models::deadline::court_calendar(deadline.firm_id, &request.court, trigger_date).await?;
-    Ok(Some(match calendar.calculate(&request) {
-        Ok(calculation) => CorrectionView {
-            trigger_date,
-            from_new_availability,
-            fatal_deadline: Some(calculation.fatal_date),
-            calculation: serde_json::to_value(&calculation).ok(),
-            error: None,
-        },
-        Err(error) => CorrectionView {
-            trigger_date,
-            from_new_availability,
-            fatal_deadline: None,
-            calculation: None,
-            error: Some(error.to_string()),
-        },
+    let (fatal_deadline, calculation, error) = match calendar.calculate(&request) {
+        Ok(c) => (Some(c.fatal_date), serde_json::to_value(&c).ok(), None),
+        Err(e) => (None, None, Some(e.to_string())),
+    };
+    Ok(Some(CorrectionView {
+        trigger_date,
+        from_new_availability,
+        fatal_deadline,
+        calculation,
+        error,
     }))
 }
 
