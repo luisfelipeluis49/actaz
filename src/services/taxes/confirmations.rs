@@ -1,10 +1,10 @@
-use laravel::db::{self, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{SUBJECT_CONFIRMATION, cents_str};
-use super::{compute, current_month, profile};
+use super::{TaxComputation, compute, current_month, profile};
 use crate::models::record_activity;
 
 #[derive(Clone, Debug, Serialize, FromRow)]
@@ -85,84 +85,124 @@ pub async fn confirm(
     }
     profile(firm_id).await?;
     db::transaction(async |tx| {
-        let revision = tx
-            .query("SELECT revision FROM firm_tax_profiles WHERE firm_id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        if revision != expected_profile_revision {
-            return Err(laravel::abort_with(
-                409,
-                "O perfil tributário foi alterado em outra aba. Recarregue a página e tente novamente.",
-            ));
-        }
-        let computation = compute(firm_id, month).await?;
-        if computation.digest() != expected_sha256 {
-            return Err(laravel::abort_with(
-                409,
-                "Os valores mudaram desde que você abriu a página. Recarregue e confira novamente.",
-            ));
-        }
-        let month_text = month.to_string();
-        let latest = tx
-            .query(
-                "SELECT sequence, computed_sha256 FROM tax_period_confirmations
+        confirm_tx(tx, firm_id, user_id, month, expected_profile_revision, expected_sha256).await
+    })
+    .await
+}
+
+/// Recomputes the month, checks it still matches what the member saw, and stores the new snapshot.
+async fn confirm_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    user_id: i64,
+    month: Date,
+    expected_profile_revision: i64,
+    expected_sha256: &str,
+) -> laravel::Result<i64> {
+    check_profile_revision_tx(tx, firm_id, expected_profile_revision).await?;
+    let computation = compute(firm_id, month).await?;
+    if computation.digest() != expected_sha256 {
+        return Err(laravel::abort_with(
+            409,
+            "Os valores mudaram desde que você abriu a página. Recarregue e confira novamente.",
+        ));
+    }
+    let month_text = month.to_string();
+    let sequence = next_sequence_tx(tx, firm_id, &month_text, &computation.digest()).await?;
+    let id = insert_confirmation_tx(tx, firm_id, user_id, &month_text, sequence, &computation).await?;
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        "tax.period.confirmed",
+        Some(SUBJECT_CONFIRMATION),
+        Some(id),
+        json!({"period": computation.period, "sequence": sequence}),
+    )
+    .await?;
+    Ok(id)
+}
+
+/// Locks the profile row and fails when the member is looking at an older revision.
+async fn check_profile_revision_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    expected_revision: i64,
+) -> laravel::Result<()> {
+    let revision = tx
+        .query("SELECT revision FROM firm_tax_profiles WHERE firm_id = $1 FOR UPDATE")
+        .bind(firm_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if revision != expected_revision {
+        return Err(laravel::abort_with(
+            409,
+            "O perfil tributário foi alterado em outra aba. Recarregue a página e tente novamente.",
+        ));
+    }
+    Ok(())
+}
+
+/// The sequence number of the next snapshot of the month; refuses when the latest one has the same digest.
+async fn next_sequence_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    month_text: &str,
+    digest: &str,
+) -> laravel::Result<i32> {
+    let latest = tx
+        .query(
+            "SELECT sequence, computed_sha256 FROM tax_period_confirmations
                  WHERE firm_id = $1 AND period_month = $2::date ORDER BY sequence DESC LIMIT 1",
-            )
-            .bind(firm_id)
-            .bind(&month_text)
-            .select_as::<(i32, String)>()
-            .await?
-            .into_iter()
-            .next();
-        if latest
-            .as_ref()
-            .is_some_and(|(_, digest)| *digest == computation.digest())
-        {
-            return Err(laravel::abort_with(
-                409,
-                "Este mês já foi conferido com estes mesmos valores.",
-            ));
-        }
-        let sequence = latest.map_or(1, |(sequence, _)| sequence + 1);
-        let computed = serde_json::to_string(&computation).map_err(|_| laravel::abort(500))?;
-        let id = tx
-            .query(
-                "INSERT INTO tax_period_confirmations (firm_id, period_month, sequence, regime, basis, rule_version,
+        )
+        .bind(firm_id)
+        .bind(month_text)
+        .select_as::<(i32, String)>()
+        .await?
+        .into_iter()
+        .next();
+    if latest.as_ref().is_some_and(|(_, stored)| stored.as_str() == digest) {
+        return Err(laravel::abort_with(
+            409,
+            "Este mês já foi conferido com estes mesmos valores.",
+        ));
+    }
+    Ok(latest.map_or(1, |(sequence, _)| sequence + 1))
+}
+
+/// Stores the serialized computation as a new snapshot and returns its id.
+async fn insert_confirmation_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    user_id: i64,
+    month_text: &str,
+    sequence: i32,
+    computation: &TaxComputation,
+) -> laravel::Result<i64> {
+    let computed = serde_json::to_string(computation).map_err(|_| laravel::abort(500))?;
+    tx.query(
+        "INSERT INTO tax_period_confirmations (firm_id, period_month, sequence, regime, basis, rule_version,
                     profile_revision, gross_revenue_cents, estimated_cents, credits_cents, net_due_cents, computed,
                     computed_sha256, confirmed_by_user_id)
                  VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14) RETURNING id",
-            )
-            .bind(firm_id)
-            .bind(&month_text)
-            .bind(sequence)
-            .bind(&computation.regime)
-            .bind(&computation.basis)
-            .bind(&computation.rule_version)
-            .bind(computation.profile_revision)
-            .bind(computation.gross_revenue_cents)
-            .bind(computation.estimated_cents)
-            .bind(computation.credits_applied_cents)
-            .bind(computation.net_due_cents)
-            .bind(&computed)
-            .bind(computation.digest())
-            .bind(user_id)
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(500))?;
-        record_activity(
-            Some(firm_id),
-            Some(user_id),
-            "tax.period.confirmed",
-            Some(SUBJECT_CONFIRMATION),
-            Some(id),
-            json!({"period": computation.period, "sequence": sequence}),
-        )
-        .await?;
-        Ok(id)
-    })
-    .await
+    )
+    .bind(firm_id)
+    .bind(month_text)
+    .bind(sequence)
+    .bind(&computation.regime)
+    .bind(&computation.basis)
+    .bind(&computation.rule_version)
+    .bind(computation.profile_revision)
+    .bind(computation.gross_revenue_cents)
+    .bind(computation.estimated_cents)
+    .bind(computation.credits_applied_cents)
+    .bind(computation.net_due_cents)
+    .bind(&computed)
+    .bind(computation.digest())
+    .bind(user_id)
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

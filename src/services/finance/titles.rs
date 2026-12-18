@@ -157,37 +157,38 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
     )
     .select_as::<StoredFinanceTitle>()
     .await?;
-    rows.into_iter()
-        .map(|row| {
-            let outstanding = row
-                .amount_cents
-                .checked_sub(row.paid_cents)
-                .ok_or_else(|| laravel::abort(500))?;
-            Ok(FinanceTitle {
-                id: row.id,
-                kind: row.kind,
-                category_id: row.category_id,
-                category_name: row.category_name,
-                default_account_id: row.default_account_id,
-                description: row.description.as_str().to_owned(),
-                document_number: row.document_number,
-                issued_on: row.issued_on,
-                due_on: row.due_on,
-                competence_month: row.competence_month,
-                amount_cents: row.amount_cents.to_string(),
-                paid_cents: row.paid_cents.to_string(),
-                outstanding_cents: outstanding.to_string(),
-                status: row.status,
-                overdue: row.overdue,
-                installment_index: row.installment_index,
-                installment_total: row.installment_total,
-                contact_id: row.contact_id,
-                contact_name: row.contact_name,
-                contact_email_available: row.contact_email_available,
-                contact_phone_available: row.contact_phone_available,
-                legal_case_id: row.legal_case_id,
-                case_reference: row.case_reference,
-            })
-        })
-        .collect()
+    rows.into_iter().map(to_finance_title).collect()
+}
+
+/// Converts a stored title to its response shape; the description is decrypted and the outstanding amount computed.
+fn to_finance_title(row: StoredFinanceTitle) -> laravel::Result<FinanceTitle> {
+    let outstanding = row
+        .amount_cents
+        .checked_sub(row.paid_cents)
+        .ok_or_else(|| laravel::abort(500))?;
+    Ok(FinanceTitle {
+        id: row.id,
+        kind: row.kind,
+        category_id: row.category_id,
+        category_name: row.category_name,
+        default_account_id: row.default_account_id,
+        description: row.description.as_str().to_owned(),
+        document_number: row.document_number,
+        issued_on: row.issued_on,
+        due_on: row.due_on,
+        competence_month: row.competence_month,
+        amount_cents: row.amount_cents.to_string(),
+        paid_cents: row.paid_cents.to_string(),
+        outstanding_cents: outstanding.to_string(),
+        status: row.status,
+        overdue: row.overdue,
+        installment_index: row.installment_index,
+        installment_total: row.installment_total,
+        contact_id: row.contact_id,
+        contact_name: row.contact_name,
+        contact_email_available: row.contact_email_available,
+        contact_phone_available: row.contact_phone_available,
+        legal_case_id: row.legal_case_id,
+        case_reference: row.case_reference,
+    })
 }

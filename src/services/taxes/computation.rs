@@ -1,10 +1,11 @@
-use laravel::db::{self};
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::calc;
 use super::calc::{PresumidoRates, RULE_VERSION};
+use super::profile::TaxProfile;
+use super::revenue::{first_revenue_month, revenue};
 use super::{REGIME_PRESUMIDO, REGIME_SIMPLES, cents_str, invalid};
 use super::{firm_fiscal, profile};
 use crate::services::signing::sha256_hex;
@@ -122,123 +123,6 @@ fn months_before(date: Date, months: i32) -> laravel::Result<Date> {
         .map_err(|_| laravel::abort(422))
 }
 
-#[derive(Clone, Debug, Default)]
-struct Revenue {
-    gross_cents: i64,
-    credits: Credits,
-}
-
-/// Revenue and withholdings of `[from, until)`. Reimbursements, client funds, transfers and personal items never count.
-async fn revenue(firm_id: i64, basis: &str, from: Date, until: Date) -> laravel::Result<Revenue> {
-    let (from, until) = (from.to_string(), until.to_string());
-    if basis == "caixa" {
-        let received = db::query!(
-            "SELECT COALESCE(sum(CASE WHEN e.direction = 'entrada' THEN e.amount_cents ELSE -e.amount_cents END), 0)::bigint
-             FROM finance_entries e JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
-             WHERE e.firm_id = {firm_id} AND e.occurred_on >= {from}::date AND e.occurred_on < {until}::date
-               AND c.nature = 'receita' AND c.code <> 'reembolso_despesas'"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-        // The cash received is net of the withholdings. Each settled part of an invoice's fee title carries the same
-        // share of the withheld amounts, taken from the cumulative settled total so the parts add up exactly.
-        let invoices = db::query!(
-            "SELECT i.irrf_cents, i.csrf_cents, i.iss_cents, t.amount_cents AS fee_net,
-                COALESCE(sum(ev.principal) FILTER (WHERE ev.d < {from}::date), 0)::bigint AS settled_before,
-                COALESCE(sum(ev.principal) FILTER (WHERE ev.d < {until}::date), 0)::bigint AS settled_until
-             FROM invoices i
-             JOIN finance_titles t ON t.firm_id = i.firm_id AND t.id = i.receivable_title_id
-             LEFT JOIN LATERAL (
-                SELECT e.occurred_on AS d, s.principal_cents AS principal
-                  FROM finance_title_settlements s JOIN finance_entries e ON e.firm_id = s.firm_id AND e.id = s.entry_id
-                 WHERE s.firm_id = i.firm_id AND s.title_id = i.receivable_title_id
-                UNION ALL
-                SELECT r.occurred_on, -s.principal_cents
-                  FROM finance_title_settlements s JOIN finance_entries r ON r.firm_id = s.firm_id AND r.id = s.reversed_by_entry_id
-                 WHERE s.firm_id = i.firm_id AND s.title_id = i.receivable_title_id
-             ) ev ON TRUE
-             WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND (i.irrf_cents + i.csrf_cents + i.iss_cents) > 0
-             GROUP BY i.id, t.amount_cents"
-        )
-        .select_as::<(i64, i64, i64, i64, i64, i64)>()
-        .await?;
-        let mut credits = Credits::default();
-        for (irrf, csrf, iss, fee_net, before, until_sum) in invoices {
-            let part = |total: i64| {
-                calc::round_div(i128::from(until_sum.max(0)) * i128::from(total), i128::from(fee_net))
-                    - calc::round_div(i128::from(before.max(0)) * i128::from(total), i128::from(fee_net))
-            };
-            credits.irrf_cents += part(irrf);
-            credits.csrf_cents += part(csrf);
-            credits.iss_cents += part(iss);
-        }
-        let withheld = credits.irrf_cents + credits.csrf_cents + credits.iss_cents;
-        Ok(Revenue {
-            gross_cents: received + withheld,
-            credits,
-        })
-    } else {
-        // Same recognition as the accrual book: invoices by competence, titles without an issued invoice, and entries
-        // that are not settlements of a title.
-        let gross = db::query!(
-            "SELECT (
-                COALESCE((SELECT sum(CASE WHEN e.direction = 'entrada' THEN e.amount_cents ELSE -e.amount_cents END)
-                   FROM finance_entries e JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
-                  WHERE e.firm_id = {firm_id} AND e.competence_month >= {from}::date AND e.competence_month < {until}::date
-                    AND c.nature = 'receita' AND c.code <> 'reembolso_despesas'
-                    AND NOT EXISTS (SELECT 1 FROM finance_title_settlements s
-                                     WHERE s.firm_id = e.firm_id AND (s.entry_id = e.id OR s.reversed_by_entry_id = e.id))), 0)
-              + COALESCE((SELECT sum(i.gross_cents) FROM invoices i
-                  WHERE i.firm_id = {firm_id} AND i.status = 'emitida'
-                    AND i.competence_month >= {from}::date AND i.competence_month < {until}::date), 0)
-              + COALESCE((SELECT sum(t.amount_cents) FROM finance_titles t
-                   JOIN finance_categories c ON c.firm_id = t.firm_id AND c.id = t.category_id
-                  WHERE t.firm_id = {firm_id} AND t.kind = 'receber' AND t.status <> 'cancelado'
-                    AND t.competence_month >= {from}::date AND t.competence_month < {until}::date
-                    AND c.nature = 'receita' AND c.code <> 'reembolso_despesas'
-                    AND NOT EXISTS (SELECT 1 FROM invoices i
-                                     WHERE i.firm_id = t.firm_id AND i.receivable_title_id = t.id AND i.status = 'emitida')), 0)
-             )::bigint"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-        let (irrf, csrf, iss) = db::query!(
-            "SELECT COALESCE(sum(irrf_cents), 0)::bigint, COALESCE(sum(csrf_cents), 0)::bigint, COALESCE(sum(iss_cents), 0)::bigint
-             FROM invoices WHERE firm_id = {firm_id} AND status = 'emitida'
-               AND competence_month >= {from}::date AND competence_month < {until}::date"
-        )
-        .select_one_as::<(i64, i64, i64)>()
-        .await?
-        .unwrap_or((0, 0, 0));
-        Ok(Revenue {
-            gross_cents: gross,
-            credits: Credits {
-                irrf_cents: irrf,
-                csrf_cents: csrf,
-                iss_cents: iss,
-            },
-        })
-    }
-}
-
-/// First competence month with any revenue, to tell whether the 12 months before a period are fully known.
-async fn first_revenue_month(firm_id: i64) -> laravel::Result<Option<Date>> {
-    let first = db::query!(
-        "SELECT LEAST(
-            (SELECT min(e.competence_month) FROM finance_entries e JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
-              WHERE e.firm_id = {firm_id} AND c.nature = 'receita' AND c.code <> 'reembolso_despesas'),
-            (SELECT min(i.competence_month) FROM invoices i WHERE i.firm_id = {firm_id} AND i.status = 'emitida'),
-            (SELECT min(t.competence_month) FROM finance_titles t WHERE t.firm_id = {firm_id} AND t.kind = 'receber' AND t.status <> 'cancelado')
-         )::text"
-    )
-    .scalar::<Option<String>>()
-    .await?
-    .flatten();
-    Ok(first.and_then(|value| value.parse::<Date>().ok()))
-}
-
 fn line(tribute: &str, base_cents: i64, rate_ppm: i64, estimated_cents: i64, due_on: Option<Date>) -> TaxLine {
     TaxLine {
         tribute: tribute.to_owned(),
@@ -271,153 +155,21 @@ pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputatio
     })?;
     let profile = profile(firm_id).await?;
     let basis = fiscal.revenue_recognition.clone();
-    let until = next_month(month)?;
-    let current = revenue(firm_id, &basis, month, until).await?;
-    let mut warnings = Vec::new();
-    let mut lines = Vec::new();
-    let mut rbt12 = None;
-    let mut simples_info = None;
-    let mut credits = current.credits.clone();
+    let current = revenue(firm_id, &basis, month, next_month(month)?).await?;
     let gross = current.gross_cents.max(0);
-
-    match regime {
-        REGIME_SIMPLES => {
-            let window_start = months_before(month, 12)?;
-            let overridden = match (&profile.rbt12_override_cents, &profile.rbt12_override_month) {
-                (Some(cents), Some(override_month)) if *override_month == month.to_string() => Some(*cents),
-                _ => None,
-            };
-            let rbt = if let Some(cents) = overridden {
-                Rbt12 {
-                    cents,
-                    source: "informado".to_owned(),
-                }
-            } else {
-                let computed = revenue(firm_id, &basis, window_start, month).await?.gross_cents.max(0);
-                if computed == 0 && gross > 0 {
-                    Rbt12 {
-                        cents: gross.saturating_mul(12),
-                        source: "proporcional".to_owned(),
-                    }
-                } else {
-                    let known_since = first_revenue_month(firm_id).await?;
-                    if known_since.is_none_or(|first| first > window_start) {
-                        warnings.push("rbt12_historico_curto".to_owned());
-                    }
-                    Rbt12 {
-                        cents: computed,
-                        source: "calculado".to_owned(),
-                    }
-                }
-            };
-            let result = calc::simples_das(&profile.simples_annex, rbt.cents, gross)
-                .ok_or_else(|| invalid("simples_annex", "Selecione o anexo III, IV ou V."))?;
-            if result.above_limit {
-                warnings.push("acima_limite_simples".to_owned());
-            }
-            if profile.simples_annex == "IV" {
-                warnings.push("cpp_fora_do_das".to_owned());
-            }
-            simples_info = Some(SimplesInfo {
-                annex: profile.simples_annex.clone(),
-                bracket: result.bracket,
-                nominal_ppm: result.nominal_ppm,
-                deduction_cents: result.deduction_cents,
-                effective_ppm: result.effective_ppm,
-            });
-            lines.push(line(
-                "das",
-                gross,
-                result.effective_ppm,
-                result.das_cents,
-                calc::due_date(month, profile.das_due_day),
-            ));
-            rbt12 = Some(rbt);
-            // The Simples Nacional collects everything in the DAS: clients do not withhold, so nothing is credited.
-            credits = Credits::default();
-        }
-        REGIME_PRESUMIDO => {
-            let rates = PresumidoRates {
-                presumption_bps: profile.presumption_bps,
-                irpj_bps: profile.irpj_bps,
-                irpj_additional_bps: profile.irpj_additional_bps,
-                irpj_additional_threshold_cents: profile.irpj_additional_threshold_cents,
-                csll_bps: profile.csll_bps,
-                pis_bps: profile.pis_bps,
-                cofins_bps: profile.cofins_bps,
-            };
-            let result = calc::presumido(gross, &rates);
-            let darf = calc::due_date(month, profile.darf_due_day);
-            let ppm = |bps: i32| i64::from(bps) * 100;
-            let iss_estimated = calc::iss(
-                gross,
-                &profile.iss_mode,
-                profile.iss_rate_bps,
-                profile.iss_fixed_per_professional_cents,
-                profile.iss_professionals_count,
-            );
-            let mut irpj = line(
-                "irpj",
-                result.base_cents,
-                ppm(profile.irpj_bps),
-                result.irpj_cents,
-                darf,
-            );
-            let mut additional = line(
-                "irpj_adicional",
-                (result.base_cents - profile.irpj_additional_threshold_cents).max(0),
-                ppm(profile.irpj_additional_bps),
-                result.irpj_additional_cents,
-                darf,
-            );
-            let mut csll = line(
-                "csll",
-                result.base_cents,
-                ppm(profile.csll_bps),
-                result.csll_cents,
-                darf,
-            );
-            let mut pis = line("pis", gross, ppm(profile.pis_bps), result.pis_cents, darf);
-            let mut cofins = line("cofins", gross, ppm(profile.cofins_bps), result.cofins_cents, darf);
-            let (iss_base, iss_rate) = if profile.iss_mode == "aliquota" {
-                (gross, ppm(profile.iss_rate_bps))
-            } else {
-                (0, 0)
-            };
-            let mut iss_line = line(
-                "iss",
-                iss_base,
-                iss_rate,
-                iss_estimated,
-                calc::due_date(month, profile.iss_due_day),
-            );
-            // Withholdings are credits: IRRF against IRPJ, CSRF split into CSLL / PIS / COFINS, ISS against ISS.
-            let rest = credit_line(&mut irpj, credits.irrf_cents);
-            let rest = credit_line(&mut additional, rest);
-            let irrf_excess = rest;
-            let (csll_part, pis_part, cofins_part) = calc::split_csrf(credits.csrf_cents);
-            let csll_excess = credit_line(&mut csll, csll_part);
-            let pis_excess = credit_line(&mut pis, pis_part);
-            let cofins_excess = credit_line(&mut cofins, cofins_part);
-            let iss_excess = credit_line(&mut iss_line, credits.iss_cents);
-            // The excess is shown on the first line of its tribute; it is not carried to the next month (known gap).
-            irpj.excess_credit_cents = irrf_excess;
-            csll.excess_credit_cents = csll_excess;
-            pis.excess_credit_cents = pis_excess;
-            cofins.excess_credit_cents = cofins_excess;
-            iss_line.excess_credit_cents = iss_excess;
-            lines.extend([irpj, additional, csll, pis, cofins, iss_line]);
-            warnings.push("irpj_csll_trimestral".to_owned());
-        }
+    let mut warnings = Vec::new();
+    let draft = match regime {
+        REGIME_SIMPLES => simples_draft(firm_id, &basis, month, gross, &profile, &mut warnings).await?,
+        REGIME_PRESUMIDO => presumido_draft(month, gross, &profile, current.credits, &mut warnings),
         _ => {
             warnings.push("apuracao_manual".to_owned());
+            Draft {
+                credits: current.credits,
+                ..Draft::default()
+            }
         }
-    }
-
-    let estimated_cents = lines.iter().map(|l| l.estimated_cents).sum();
-    let credits_applied_cents = lines.iter().map(|l| l.credit_cents).sum();
-    let net_due_cents = lines.iter().map(|l| l.net_due_cents).sum();
-    let excess_credit_cents = lines.iter().map(|l| l.excess_credit_cents).sum();
+    };
+    let (estimated_cents, credits_applied_cents, net_due_cents, excess_credit_cents) = draft.totals();
     Ok(TaxComputation {
         rule_version: RULE_VERSION.to_owned(),
         period: month_label(month),
@@ -425,16 +177,222 @@ pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputatio
         basis,
         profile_revision: profile.revision,
         gross_revenue_cents: gross,
-        rbt12,
-        simples: simples_info,
-        lines,
-        credits,
+        rbt12: draft.rbt12,
+        simples: draft.simples,
+        lines: draft.lines,
+        credits: draft.credits,
         estimated_cents,
         credits_applied_cents,
         net_due_cents,
         excess_credit_cents,
         warnings,
     })
+}
+
+/// The estimate of one regime before the totals are added up.
+#[derive(Default)]
+struct Draft {
+    lines: Vec<TaxLine>,
+    rbt12: Option<Rbt12>,
+    simples: Option<SimplesInfo>,
+    credits: Credits,
+}
+
+impl Draft {
+    /// Totals of the lines, in cents: estimate, credits applied, net due and excess credit.
+    fn totals(&self) -> (i64, i64, i64, i64) {
+        self.lines
+            .iter()
+            .fold((0, 0, 0, 0), |(estimated, credits, net_due, excess), line| {
+                (
+                    estimated + line.estimated_cents,
+                    credits + line.credit_cents,
+                    net_due + line.net_due_cents,
+                    excess + line.excess_credit_cents,
+                )
+            })
+    }
+}
+
+/// Basis points to parts per million (1 bp = 100 ppm).
+fn bps_to_ppm(bps: i32) -> i64 {
+    i64::from(bps) * 100
+}
+
+/// Simples Nacional: one DAS on the month's revenue at the annex rate for the trailing 12 months (RBT12).
+async fn simples_draft(
+    firm_id: i64,
+    basis: &str,
+    month: Date,
+    gross: i64,
+    profile: &TaxProfile,
+    warnings: &mut Vec<String>,
+) -> laravel::Result<Draft> {
+    let rbt = simples_rbt12(firm_id, basis, month, gross, profile, warnings).await?;
+    let result = calc::simples_das(&profile.simples_annex, rbt.cents, gross)
+        .ok_or_else(|| invalid("simples_annex", "Selecione o anexo III, IV ou V."))?;
+    if result.above_limit {
+        warnings.push("acima_limite_simples".to_owned());
+    }
+    if profile.simples_annex == "IV" {
+        warnings.push("cpp_fora_do_das".to_owned());
+    }
+    let simples = SimplesInfo {
+        annex: profile.simples_annex.clone(),
+        bracket: result.bracket,
+        nominal_ppm: result.nominal_ppm,
+        deduction_cents: result.deduction_cents,
+        effective_ppm: result.effective_ppm,
+    };
+    let das = line(
+        "das",
+        gross,
+        result.effective_ppm,
+        result.das_cents,
+        calc::due_date(month, profile.das_due_day),
+    );
+    // The Simples Nacional collects everything in the DAS: clients do not withhold, so nothing is credited.
+    Ok(Draft {
+        lines: vec![das],
+        rbt12: Some(rbt),
+        simples: Some(simples),
+        credits: Credits::default(),
+    })
+}
+
+/// The profile's RBT12 override, when it was entered for this same `month`.
+fn rbt12_override(profile: &TaxProfile, month: Date) -> Option<i64> {
+    match (&profile.rbt12_override_cents, &profile.rbt12_override_month) {
+        (Some(cents), Some(override_month)) if *override_month == month.to_string() => Some(*cents),
+        _ => None,
+    }
+}
+
+/// RBT12: the profile override, else the revenue of the 12 months before `month`, else the month's revenue x 12.
+async fn simples_rbt12(
+    firm_id: i64,
+    basis: &str,
+    month: Date,
+    gross: i64,
+    profile: &TaxProfile,
+    warnings: &mut Vec<String>,
+) -> laravel::Result<Rbt12> {
+    let window_start = months_before(month, 12)?;
+    if let Some(cents) = rbt12_override(profile, month) {
+        return Ok(Rbt12 {
+            cents,
+            source: "informado".to_owned(),
+        });
+    }
+    let computed = revenue(firm_id, basis, window_start, month).await?.gross_cents.max(0);
+    if computed == 0 && gross > 0 {
+        return Ok(Rbt12 {
+            cents: gross.saturating_mul(12),
+            source: "proporcional".to_owned(),
+        });
+    }
+    let known_since = first_revenue_month(firm_id).await?;
+    if known_since.is_none_or(|first| first > window_start) {
+        warnings.push("rbt12_historico_curto".to_owned());
+    }
+    Ok(Rbt12 {
+        cents: computed,
+        source: "calculado".to_owned(),
+    })
+}
+
+/// Lucro Presumido: IRPJ, CSLL, PIS, COFINS and ISS, with the withholdings applied as credits.
+fn presumido_draft(
+    month: Date,
+    gross: i64,
+    profile: &TaxProfile,
+    credits: Credits,
+    warnings: &mut Vec<String>,
+) -> Draft {
+    let result = calc::presumido(gross, &presumido_rates(profile));
+    let lines = presumido_lines(month, gross, profile, &result, &credits);
+    warnings.push("irpj_csll_trimestral".to_owned());
+    Draft {
+        lines,
+        credits,
+        ..Draft::default()
+    }
+}
+
+fn presumido_rates(profile: &TaxProfile) -> PresumidoRates {
+    PresumidoRates {
+        presumption_bps: profile.presumption_bps,
+        irpj_bps: profile.irpj_bps,
+        irpj_additional_bps: profile.irpj_additional_bps,
+        irpj_additional_threshold_cents: profile.irpj_additional_threshold_cents,
+        csll_bps: profile.csll_bps,
+        pis_bps: profile.pis_bps,
+        cofins_bps: profile.cofins_bps,
+    }
+}
+
+/// The six Lucro Presumido lines in order: IRPJ, IRPJ adicional, CSLL, PIS, COFINS, ISS.
+fn presumido_lines(
+    month: Date,
+    gross: i64,
+    profile: &TaxProfile,
+    result: &calc::PresumidoResult,
+    credits: &Credits,
+) -> Vec<TaxLine> {
+    let darf = calc::due_date(month, profile.darf_due_day);
+    let irpj_additional_base = (result.base_cents - profile.irpj_additional_threshold_cents).max(0);
+    let iss_estimated = calc::iss(
+        gross,
+        &profile.iss_mode,
+        profile.iss_rate_bps,
+        profile.iss_fixed_per_professional_cents,
+        profile.iss_professionals_count,
+    );
+    let (iss_base, iss_rate) = if profile.iss_mode == "aliquota" {
+        (gross, bps_to_ppm(profile.iss_rate_bps))
+    } else {
+        (0, 0)
+    };
+    let iss_due = calc::due_date(month, profile.iss_due_day);
+    let mut lines = [
+        tribute("irpj", result.base_cents, profile.irpj_bps, result.irpj_cents, darf),
+        tribute(
+            "irpj_adicional",
+            irpj_additional_base,
+            profile.irpj_additional_bps,
+            result.irpj_additional_cents,
+            darf,
+        ),
+        tribute("csll", result.base_cents, profile.csll_bps, result.csll_cents, darf),
+        tribute("pis", gross, profile.pis_bps, result.pis_cents, darf),
+        tribute("cofins", gross, profile.cofins_bps, result.cofins_cents, darf),
+        line("iss", iss_base, iss_rate, iss_estimated, iss_due),
+    ];
+    apply_presumido_credits(&mut lines, credits);
+    Vec::from(lines)
+}
+
+/// A line whose rate is given in basis points.
+fn tribute(name: &str, base_cents: i64, bps: i32, estimated_cents: i64, due_on: Option<Date>) -> TaxLine {
+    line(name, base_cents, bps_to_ppm(bps), estimated_cents, due_on)
+}
+
+/// Withholdings are credits: IRRF against IRPJ, CSRF split into CSLL / PIS / COFINS, ISS against ISS.
+/// The excess is shown on the first line of its tribute; it is not carried to the next month (known gap).
+fn apply_presumido_credits(lines: &mut [TaxLine; 6], credits: &Credits) {
+    let [irpj, additional, csll, pis, cofins, iss] = lines;
+    let rest = credit_line(irpj, credits.irrf_cents);
+    let irrf_excess = credit_line(additional, rest);
+    let (csll_part, pis_part, cofins_part) = calc::split_csrf(credits.csrf_cents);
+    let csll_excess = credit_line(csll, csll_part);
+    let pis_excess = credit_line(pis, pis_part);
+    let cofins_excess = credit_line(cofins, cofins_part);
+    let iss_excess = credit_line(iss, credits.iss_cents);
+    irpj.excess_credit_cents = irrf_excess;
+    csll.excess_credit_cents = csll_excess;
+    pis.excess_credit_cents = pis_excess;
+    cofins.excess_credit_cents = cofins_excess;
+    iss.excess_credit_cents = iss_excess;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
