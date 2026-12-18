@@ -9,6 +9,7 @@ mod fake;
 mod helpers;
 mod inbox;
 mod provider;
+mod receipt;
 mod rotation;
 mod status;
 mod tasks;
