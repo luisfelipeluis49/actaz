@@ -33,9 +33,7 @@ pub(super) async fn create_split_agreement(
         .first()
         .ok_or_else(|| laravel::abort(404))?;
     let input: SplitInput = request.parse()?;
-    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let member = active_member(&user, ctx.firm.id).await?;
     case_fees::create_split_agreement(
         ctx.firm.id,
         case_fees::NewSplitAgreement {

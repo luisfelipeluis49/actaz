@@ -188,3 +188,60 @@ fn value_id(value: &Value) -> Option<i64> {
 fn case_fees_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}/honorarios")
 }
+
+/// The firm context and the visible case, for an actor who may manage finance.
+async fn finance_case(user: &User, case_id: i64) -> laravel::Result<(FirmContext, LegalCase)> {
+    let ctx = FirmContext::resolve_for_user(user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    Ok((ctx, legal_case))
+}
+
+async fn active_member(user: &User, firm_id: i64) -> laravel::Result<FirmUser> {
+    FirmUser::active_in_firm(user.id, firm_id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn ensure_hourly_config(firm_id: i64, case_id: i64, id: i64) -> laravel::Result<()> {
+    db::query!("SELECT id FROM case_billing_configs WHERE firm_id={firm_id} AND legal_case_id={case_id} AND id={id}")
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .map(|_| ())
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn ensure_agreement(firm_id: i64, case_id: i64, id: i64) -> laravel::Result<()> {
+    db::query!("SELECT id FROM case_fee_agreements WHERE firm_id={firm_id} AND legal_case_id={case_id} AND id={id}")
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .map(|_| ())
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn ensure_contact(firm_id: i64, id: i64) -> laravel::Result<()> {
+    db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .map(|_| ())
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn ensure_membership(firm_id: i64, id: i64) -> laravel::Result<()> {
+    db::query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND id={id} AND active")
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .map(|_| ())
+        .ok_or_else(|| laravel::abort(404))
+}
+
+fn positive_cents(value: &str, field: &str, message: &str) -> laravel::Result<i64> {
+    finance::parse_brl_cents(value)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| field_error(field, message))
+}
