@@ -78,43 +78,17 @@ mod tests {
         assert_eq!(normalize_hex(" #1E2E45 ").as_deref(), Some("#1e2e45"));
 
         // Low contrast text on surface
-        let err = validate_theme_colors(
-            "custom",
-            Some("#1e2e45"),
-            Some("#7a6830"),
-            Some("#ffffff"),
-            Some("#cccccc"),
-        );
-        assert!(err.is_err());
-
+        assert_rejected("#1e2e45", "#7a6830", "#ffffff", "#cccccc");
         // Low contrast white on primary
-        let err = validate_theme_colors(
-            "custom",
-            Some("#eeeeee"),
-            Some("#7a6830"),
-            Some("#ffffff"),
-            Some("#1a1a1a"),
-        );
-        assert!(err.is_err());
-
+        assert_rejected("#eeeeee", "#7a6830", "#ffffff", "#1a1a1a");
         // Low contrast accent on surface
-        let err = validate_theme_colors(
-            "custom",
-            Some("#1e2e45"),
-            Some("#eeeeee"),
-            Some("#ffffff"),
-            Some("#1a1a1a"),
-        );
-        assert!(err.is_err());
-
+        assert_rejected("#1e2e45", "#eeeeee", "#ffffff", "#1a1a1a");
         // Low contrast: dark accent on light surface (passes >= 3.0 on surface, fails text_strong on accent >= 4.5)
-        let err = validate_theme_colors(
-            "custom",
-            Some("#1e2e45"),
-            Some("#3a3a38"),
-            Some("#ffffff"),
-            Some("#1a1a1a"),
-        );
+        assert_rejected("#1e2e45", "#3a3a38", "#ffffff", "#1a1a1a");
+    }
+
+    fn assert_rejected(primary: &str, accent: &str, surface: &str, text: &str) {
+        let err = validate_theme_colors("custom", Some(primary), Some(accent), Some(surface), Some(text));
         assert!(err.is_err());
     }
 

@@ -45,39 +45,7 @@ impl ResolvedSiteTheme {
 
     pub fn from_model(theme: &FirmSiteTheme, public_routes: bool, firm_id: i64) -> Self {
         let font = find_font_pair(&theme.font_pair_key).unwrap_or(&FONT_PAIR_PRESETS[0]);
-        let colors = if let (
-            Some(primary),
-            Some(primary_deep),
-            Some(accent),
-            Some(accent_on_primary),
-            Some(surface),
-            Some(text),
-            Some(text_strong),
-            Some(field),
-            Some(muted),
-        ) = (
-            normalize_hex(&theme.primary_color),
-            normalize_hex(&theme.primary_deep_color),
-            normalize_hex(&theme.accent_color),
-            normalize_hex(&theme.accent_on_primary_color),
-            normalize_hex(&theme.surface_color),
-            normalize_hex(&theme.text_color),
-            normalize_hex(&theme.text_strong_color),
-            normalize_hex(&theme.field_color),
-            normalize_hex(&theme.muted_color),
-        ) {
-            ThemeColors {
-                primary,
-                primary_deep,
-                accent,
-                accent_on_primary,
-                surface,
-                text,
-                text_strong,
-                field,
-                muted,
-            }
-        } else {
+        let Some(colors) = stored_colors(theme) else {
             return Self::default_theme();
         };
 
@@ -110,6 +78,21 @@ impl ResolvedSiteTheme {
             updated_on: theme.updated_on.clone(),
         }
     }
+}
+
+/// The stored colors, or `None` when any of them is not a valid hex color.
+fn stored_colors(theme: &FirmSiteTheme) -> Option<ThemeColors> {
+    Some(ThemeColors {
+        primary: normalize_hex(&theme.primary_color)?,
+        primary_deep: normalize_hex(&theme.primary_deep_color)?,
+        accent: normalize_hex(&theme.accent_color)?,
+        accent_on_primary: normalize_hex(&theme.accent_on_primary_color)?,
+        surface: normalize_hex(&theme.surface_color)?,
+        text: normalize_hex(&theme.text_color)?,
+        text_strong: normalize_hex(&theme.text_strong_color)?,
+        field: normalize_hex(&theme.field_color)?,
+        muted: normalize_hex(&theme.muted_color)?,
+    })
 }
 
 fn asset_url(kind: AssetKind, public_routes: bool, firm_id: i64, revision: i64) -> String {
