@@ -38,6 +38,50 @@ pub struct StallPeriodsInput {
     pub plaintiff_pending_since: Option<civil::Date>,
 }
 
+fn changed_fields(
+    legal_case: &LegalCase,
+    input: &StallPeriodsInput,
+    milestone: Option<civil::Date>,
+    years: Option<i32>,
+) -> Vec<&'static str> {
+    let checks = [
+        (
+            "enforcement_kind",
+            legal_case.enforcement_kind != input.enforcement_kind,
+        ),
+        (
+            "unsuccessful_attempt_known_on",
+            legal_case.unsuccessful_attempt_known_on != milestone,
+        ),
+        ("prescription_years", legal_case.prescription_years != years),
+        (
+            "plaintiff_pending_since",
+            legal_case.plaintiff_pending_since != input.plaintiff_pending_since,
+        ),
+    ];
+    checks
+        .into_iter()
+        .filter(|(_, differs)| *differs)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+async fn save(
+    legal_case: &mut LegalCase,
+    input: &StallPeriodsInput,
+    milestone: Option<civil::Date>,
+    years: Option<i32>,
+) -> laravel::Result<()> {
+    update!(legal_case {
+        enforcement_kind: input.enforcement_kind.clone(),
+        unsuccessful_attempt_known_on: milestone,
+        prescription_years: years,
+        plaintiff_pending_since: input.plaintiff_pending_since,
+    })
+    .await?;
+    Ok(())
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
@@ -52,30 +96,12 @@ pub async fn update(
     let milestone = input.unsuccessful_attempt_known_on.filter(|_| enforcement);
     let years = input.prescription_years.filter(|_| enforcement);
 
-    let mut changed = Vec::new();
-    if legal_case.enforcement_kind != input.enforcement_kind {
-        changed.push("enforcement_kind");
-    }
-    if legal_case.unsuccessful_attempt_known_on != milestone {
-        changed.push("unsuccessful_attempt_known_on");
-    }
-    if legal_case.prescription_years != years {
-        changed.push("prescription_years");
-    }
-    if legal_case.plaintiff_pending_since != input.plaintiff_pending_since {
-        changed.push("plaintiff_pending_since");
-    }
+    let changed = changed_fields(&legal_case, &input, milestone, years);
     if changed.is_empty() {
         return Ok(Redirect::back());
     }
 
-    update!(legal_case {
-        enforcement_kind: input.enforcement_kind,
-        unsuccessful_attempt_known_on: milestone,
-        prescription_years: years,
-        plaintiff_pending_since: input.plaintiff_pending_since,
-    })
-    .await?;
+    save(&mut legal_case, &input, milestone, years).await?;
 
     // Field names only: dates of a sealed case are not text, but nothing here needs more than the names.
     record_activity(

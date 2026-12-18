@@ -54,6 +54,13 @@ impl ValidatesRequest for ExaminationForm {
     }
 }
 
+fn parse_examination_at(form: &ExaminationForm) -> laravel::Result<Option<laravel::time::Timestamp>> {
+    form.examination_at
+        .as_deref()
+        .map(|value| parse_local_instant(value, "examination_at"))
+        .transpose()
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<ExaminationForm>,
@@ -61,11 +68,7 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(ExpertExaminationPolicy::create, ctx.firm.id).await?;
     let legal_case = linkable_case(&user, ctx.firm.id, form.legal_case_id).await?;
-    let examination_at = form
-        .examination_at
-        .as_deref()
-        .map(|value| parse_local_instant(value, "examination_at"))
-        .transpose()?;
+    let examination_at = parse_examination_at(&form)?;
     ensure_responsible(ctx.firm.id, form.responsible_user_id, None).await?;
 
     let examination = create!(ExpertExamination {
@@ -87,6 +90,12 @@ pub async fn store(
     })
     .await?;
 
+    record_created(&ctx, &user, &examination).await?;
+
+    Ok(Redirect::back().with("status", "Perícia cadastrada."))
+}
+
+async fn record_created(ctx: &FirmContext, user: &User, examination: &ExpertExamination) -> laravel::Result<()> {
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),
@@ -101,8 +110,7 @@ pub async fn store(
         }),
     )
     .await?;
-
-    Ok(Redirect::back().with("status", "Perícia cadastrada."))
+    Ok(())
 }
 
 pub async fn update(
@@ -114,11 +122,7 @@ pub async fn update(
     let mut examination = find_for_user(&user, ctx.firm.id, examination_id).await?;
     user.authorize(ExpertExaminationPolicy::update, &examination).await?;
     let legal_case = linkable_case(&user, ctx.firm.id, form.legal_case_id).await?;
-    let examination_at = form
-        .examination_at
-        .as_deref()
-        .map(|value| parse_local_instant(value, "examination_at"))
-        .transpose()?;
+    let examination_at = parse_examination_at(&form)?;
     ensure_responsible(ctx.firm.id, form.responsible_user_id, examination.responsible_user_id).await?;
 
     let before = examination.clone();
@@ -178,6 +182,37 @@ pub async fn find_for_user(user: &User, firm_id: i64, examination_id: i64) -> la
     Ok(examination)
 }
 
+fn changed_fields(before: &ExpertExamination, after: &ExpertExamination) -> Vec<&'static str> {
+    let checks = [
+        ("legal_case_id", before.legal_case_id != after.legal_case_id),
+        ("expert_name", before.expert_name != after.expert_name),
+        ("specialty", before.specialty != after.specialty),
+        (
+            "appointment_order_date",
+            before.appointment_order_date != after.appointment_order_date,
+        ),
+        ("examination_at", before.examination_at != after.examination_at),
+        ("examination_place", before.examination_place != after.examination_place),
+        ("report_due_on", before.report_due_on != after.report_due_on),
+        (
+            "assistant_expert_name",
+            before.assistant_expert_name != after.assistant_expert_name,
+        ),
+        ("fee_cents", before.fee_cents != after.fee_cents),
+        ("status", before.status != after.status),
+        (
+            "responsible_user_id",
+            before.responsible_user_id != after.responsible_user_id,
+        ),
+        ("notes", before.notes != after.notes),
+    ];
+    checks
+        .into_iter()
+        .filter(|(_, differs)| *differs)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// Logs `expert_examination.updated` with changed field names (never values) and `*.status_changed`.
 async fn log_changes(
     ctx: &FirmContext,
@@ -185,34 +220,7 @@ async fn log_changes(
     before: &ExpertExamination,
     after: &ExpertExamination,
 ) -> laravel::Result<()> {
-    let mut fields = Vec::new();
-    let mut check = |name: &'static str, differs: bool| {
-        if differs {
-            fields.push(name);
-        }
-    };
-    check("legal_case_id", before.legal_case_id != after.legal_case_id);
-    check("expert_name", before.expert_name != after.expert_name);
-    check("specialty", before.specialty != after.specialty);
-    check(
-        "appointment_order_date",
-        before.appointment_order_date != after.appointment_order_date,
-    );
-    check("examination_at", before.examination_at != after.examination_at);
-    check("examination_place", before.examination_place != after.examination_place);
-    check("report_due_on", before.report_due_on != after.report_due_on);
-    check(
-        "assistant_expert_name",
-        before.assistant_expert_name != after.assistant_expert_name,
-    );
-    check("fee_cents", before.fee_cents != after.fee_cents);
-    check("status", before.status != after.status);
-    check(
-        "responsible_user_id",
-        before.responsible_user_id != after.responsible_user_id,
-    );
-    check("notes", before.notes != after.notes);
-
+    let fields = changed_fields(before, after);
     if !fields.is_empty() {
         record_activity(
             Some(ctx.firm.id),
