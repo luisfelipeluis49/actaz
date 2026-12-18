@@ -65,6 +65,10 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 | `clippy --all-targets` (warm) | not measured | 32 s |
 | Second worktree, cold | waits on the first worktree's lock | 157 s, 98.8% of crates from kache |
 
+## Optimized dependencies
+
+`.cargo/cranelift.toml` builds every dependency at `opt-level = 3` and only the `app` crate at 0. An edit still rebuilds just `app`, but code that runs in dependencies (crypto on portable backends, multipart parsing, PDF) is fast: a 10 MiB receipt upload test went from 64 s to 15 s and the maximum-size Vault document test from 12.5 s to 8 s. The cost is one cold dependency build of about 6 minutes, which kache then shares with every worktree.
+
 ## Cranelift limits that matter here
 
 - **Panics abort.** The rustup Cranelift component ships without unwinding support (rustc_codegen_cranelift#1567), so `catch_unwind` does not catch. Code that depends on a caught panic behaves differently in dev than in a release. Tests must not depend on it either: the test-only `NoNetworkGeminiTransport` returns a network error instead of panicking for this reason. A handler panic kills the dev server instead of returning a 500.
