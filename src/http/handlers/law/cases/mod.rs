@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
 use laravel::db;
-use laravel::inertia::{self, Page, props};
+use laravel::inertia::{self, Page, Props, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil};
