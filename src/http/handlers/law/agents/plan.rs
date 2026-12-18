@@ -40,18 +40,72 @@ pub async fn update_plan(
     Box::pin(update_plan_inner(user, session_id, run_id, request)).await
 }
 
-async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Request) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
+/// Resolves the firm and the caller's own session, checking the policy.
+async fn owned_session(user: &User, session_id: i64) -> laravel::Result<(FirmContext, AgentSession)> {
+    let ctx = FirmContext::resolve_for_user(user).await?;
     let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
     user.authorize(AgentSessionPolicy::view, &session).await?;
+    Ok((ctx, session))
+}
 
-    let input: UpdatePlanInput = request.validate().await?;
-    if input.subtasks.is_empty() || input.subtasks.len() > MAX_SUBTASKS {
+async fn lock_run(
+    tx: &mut db::Transaction<'_>,
+    firm_id: i64,
+    session_id: i64,
+    run_id: i64,
+) -> laravel::Result<AgentRun> {
+    tx.query("SELECT * FROM agent_runs WHERE firm_id = $1 AND session_id = $2 AND id = $3 FOR UPDATE")
+        .bind(firm_id)
+        .bind(session_id)
+        .bind(run_id)
+        .select_one_as::<AgentRun>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// Rejects runs that are no longer awaiting approval or whose plan changed since the page loaded.
+fn ensure_decidable(run: &AgentRun, expected_revision: Option<i64>, messages: [&str; 2]) -> laravel::Result<()> {
+    if run.status != RUN_STATUS_AWAITING_APPROVAL {
+        return Err(invalid_field("plan", messages[0]));
+    }
+    if expected_revision != Some(run.plan_revision) {
+        return Err(invalid_field("plan", messages[1]));
+    }
+    Ok(())
+}
+
+struct RevisionEntry<'a> {
+    firm_id: i64,
+    user_id: i64,
+    run_id: i64,
+    revision: i64,
+    action: &'a str,
+    before: Option<String>,
+    after: String,
+    now: laravel::time::Timestamp,
+}
+
+async fn record_revision(entry: RevisionEntry<'_>) -> laravel::Result<()> {
+    create!(AgentPlanRevision {
+        firm_id: entry.firm_id,
+        run_id: entry.run_id,
+        user_id: entry.user_id,
+        revision: entry.revision,
+        action: entry.action.to_string(),
+        before_plan_encrypted: entry.before,
+        after_plan_encrypted: entry.after,
+        created_at: entry.now,
+    })
+    .await?;
+    Ok(())
+}
+
+fn validate_plan(subtasks: Vec<PlanSubtaskInput>) -> laravel::Result<Vec<SubtaskPlan>> {
+    if subtasks.is_empty() || subtasks.len() > MAX_SUBTASKS {
         return Err(invalid_field("plan", "O plano deve conter entre 1 e 4 subtarefas."));
     }
-
-    let mut validated_plan = Vec::with_capacity(input.subtasks.len());
-    for item in input.subtasks {
+    let mut validated_plan = Vec::with_capacity(subtasks.len());
+    for item in subtasks {
         let Some(agent_type) = SubagentType::from_str_name(&item.agent_type) else {
             return Err(invalid_field("plan", "Tipo de agente inválido no plano."));
         };
@@ -64,49 +118,36 @@ async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Re
         }
         validated_plan.push(SubtaskPlan { agent_type, objective });
     }
+    Ok(validated_plan)
+}
+
+async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Request) -> laravel::Result<Redirect> {
+    let (ctx, session) = owned_session(&user, session_id).await?;
+    let input: UpdatePlanInput = request.validate().await?;
+    let validated_plan = validate_plan(input.subtasks)?;
     let after_json = serde_json::to_string(&validated_plan).map_err(|_| laravel::abort(500))?;
     let firm_id = ctx.firm.id;
-    let user_id = user.id;
 
     db::transaction(async |tx| {
-        let mut run = tx
-            .query("SELECT * FROM agent_runs WHERE firm_id = $1 AND session_id = $2 AND id = $3 FOR UPDATE")
-            .bind(firm_id)
-            .bind(session.id)
-            .bind(run_id)
-            .select_one_as::<AgentRun>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-
-        if run.status != RUN_STATUS_AWAITING_APPROVAL {
-            return Err(invalid_field(
-                "plan",
-                "Apenas planos aguardando aprovação podem ser editados.",
-            ));
-        }
-        if input.plan_revision != Some(run.plan_revision) {
-            return Err(invalid_field(
-                "plan",
-                "O plano foi alterado em outra aba. Recarregue a página antes de salvar.",
-            ));
-        }
-
-        let before_json = run.plan_json_encrypted.as_deref().map(|s| s.to_string());
+        let mut run = lock_run(tx, firm_id, session.id, run_id).await?;
+        let messages = [
+            "Apenas planos aguardando aprovação podem ser editados.",
+            "O plano foi alterado em outra aba. Recarregue a página antes de salvar.",
+        ];
+        ensure_decidable(&run, input.plan_revision, messages)?;
         let next_revision = run.plan_revision + 1;
         let now = laravel::now().timestamp();
-
-        create!(AgentPlanRevision {
-            firm_id: firm_id,
+        record_revision(RevisionEntry {
+            firm_id,
+            user_id: user.id,
             run_id: run.id,
-            user_id: user_id,
             revision: next_revision,
-            action: "edited".to_string(),
-            before_plan_encrypted: before_json,
-            after_plan_encrypted: after_json.clone(),
-            created_at: now,
+            action: "edited",
+            before: run.plan_json_encrypted.as_deref().map(|s| s.to_string()),
+            after: after_json.clone(),
+            now,
         })
         .await?;
-
         update!(run {
             plan_json_encrypted: Some(after_json),
             plan_revision: next_revision,
@@ -136,10 +177,7 @@ async fn approve_plan_inner(
     gemini: Section<Gemini>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
-    user.authorize(AgentSessionPolicy::view, &session).await?;
-
+    let (ctx, session) = owned_session(&user, session_id).await?;
     if !effective_erp_ai_enabled(&gemini, Some(&ctx.firm)) {
         return Err(invalid_field(
             "plan",
@@ -149,54 +187,41 @@ async fn approve_plan_inner(
 
     let input: PlanDecisionInput = request.validate().await?;
     let firm_id = ctx.firm.id;
-    let user_id = user.id;
+    approve_run(firm_id, user.id, session.id, run_id, input.plan_revision).await?;
 
+    Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
+
+    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano aprovado e enviado para execução."))
+}
+
+async fn approve_run(
+    firm_id: i64,
+    user_id: i64,
+    session_id: i64,
+    run_id: i64,
+    expected_revision: Option<i64>,
+) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        let mut run = tx
-            .query("SELECT * FROM agent_runs WHERE firm_id = $1 AND session_id = $2 AND id = $3 FOR UPDATE")
-            .bind(firm_id)
-            .bind(session.id)
-            .bind(run_id)
-            .select_one_as::<AgentRun>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-
-        if run.status != RUN_STATUS_AWAITING_APPROVAL {
-            return Err(invalid_field("plan", "Este plano não está mais aguardando aprovação."));
-        }
-        if input.plan_revision != Some(run.plan_revision) {
-            return Err(invalid_field(
-                "plan",
-                "Este plano já foi alterado ou aprovado em outra aba. Recarregue a página.",
-            ));
-        }
-
-        let plan_json = run
-            .plan_json_encrypted
-            .as_deref()
-            .map(|s| s.to_string())
-            .ok_or_else(|| invalid_field("plan", "Plano ausente para execução."))?;
-        let parsed = serde_json::from_str::<Vec<SubtaskPlan>>(&plan_json)
-            .map_err(|_| invalid_field("plan", "Plano inválido para execução."))?;
-        if parsed.is_empty() || parsed.len() > MAX_SUBTASKS {
-            return Err(invalid_field("plan", "O plano deve conter entre 1 e 4 subtarefas."));
-        }
-
+        let mut run = lock_run(tx, firm_id, session_id, run_id).await?;
+        let messages = [
+            "Este plano não está mais aguardando aprovação.",
+            "Este plano já foi alterado ou aprovado em outra aba. Recarregue a página.",
+        ];
+        ensure_decidable(&run, expected_revision, messages)?;
+        let plan_json = executable_plan_json(&run)?;
         let next_revision = run.plan_revision + 1;
         let now = laravel::now().timestamp();
-
-        create!(AgentPlanRevision {
-            firm_id: firm_id,
+        record_revision(RevisionEntry {
+            firm_id,
+            user_id,
             run_id: run.id,
-            user_id: user_id,
             revision: next_revision,
-            action: "approved".to_string(),
-            before_plan_encrypted: Some(plan_json.clone()),
-            after_plan_encrypted: plan_json,
-            created_at: now,
+            action: "approved",
+            before: Some(plan_json.clone()),
+            after: plan_json,
+            now,
         })
         .await?;
-
         update!(run {
             status: RUN_STATUS_QUEUED.to_string(),
             plan_revision: next_revision,
@@ -207,11 +232,22 @@ async fn approve_plan_inner(
         .await?;
         Ok(())
     })
-    .await?;
+    .await
+}
 
-    Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
-
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano aprovado e enviado para execução."))
+/// The stored plan of a run about to execute; it must exist and be valid.
+fn executable_plan_json(run: &AgentRun) -> laravel::Result<String> {
+    let plan_json = run
+        .plan_json_encrypted
+        .as_deref()
+        .map(|s| s.to_string())
+        .ok_or_else(|| invalid_field("plan", "Plano ausente para execução."))?;
+    let parsed = serde_json::from_str::<Vec<SubtaskPlan>>(&plan_json)
+        .map_err(|_| invalid_field("plan", "Plano inválido para execução."))?;
+    if parsed.is_empty() || parsed.len() > MAX_SUBTASKS {
+        return Err(invalid_field("plan", "O plano deve conter entre 1 e 4 subtarefas."));
+    }
+    Ok(plan_json)
 }
 
 pub async fn cancel_plan(
@@ -219,54 +255,41 @@ pub async fn cancel_plan(
     Params((session_id, run_id)): Params<(i64, i64)>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
-    user.authorize(AgentSessionPolicy::view, &session).await?;
-
+    let (ctx, session) = owned_session(&user, session_id).await?;
     let input: PlanDecisionInput = request.validate().await?;
-    let firm_id = ctx.firm.id;
-    let user_id = user.id;
+    cancel_run(ctx.firm.id, user.id, session.id, run_id, input.plan_revision).await?;
 
+    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano cancelado."))
+}
+
+async fn cancel_run(
+    firm_id: i64,
+    user_id: i64,
+    session_id: i64,
+    run_id: i64,
+    expected_revision: Option<i64>,
+) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        let mut run = tx
-            .query("SELECT * FROM agent_runs WHERE firm_id = $1 AND session_id = $2 AND id = $3 FOR UPDATE")
-            .bind(firm_id)
-            .bind(session.id)
-            .bind(run_id)
-            .select_one_as::<AgentRun>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-
-        if run.status != RUN_STATUS_AWAITING_APPROVAL {
-            return Err(invalid_field("plan", "Este plano não está mais aguardando aprovação."));
-        }
-        if input.plan_revision != Some(run.plan_revision) {
-            return Err(invalid_field(
-                "plan",
-                "Este plano já foi alterado em outra aba. Recarregue a página.",
-            ));
-        }
-
-        let plan_json = run
-            .plan_json_encrypted
-            .as_deref()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "[]".to_string());
+        let mut run = lock_run(tx, firm_id, session_id, run_id).await?;
+        let messages = [
+            "Este plano não está mais aguardando aprovação.",
+            "Este plano já foi alterado em outra aba. Recarregue a página.",
+        ];
+        ensure_decidable(&run, expected_revision, messages)?;
+        let plan_json = run.plan_json_encrypted.as_deref().unwrap_or("[]").to_string();
         let next_revision = run.plan_revision + 1;
         let now = laravel::now().timestamp();
-
-        create!(AgentPlanRevision {
-            firm_id: firm_id,
+        record_revision(RevisionEntry {
+            firm_id,
+            user_id,
             run_id: run.id,
-            user_id: user_id,
             revision: next_revision,
-            action: "cancelled".to_string(),
-            before_plan_encrypted: Some(plan_json.clone()),
-            after_plan_encrypted: plan_json,
-            created_at: now,
+            action: "cancelled",
+            before: Some(plan_json.clone()),
+            after: plan_json,
+            now,
         })
         .await?;
-
         update!(run {
             status: RUN_STATUS_CANCELLED.to_string(),
             plan_revision: next_revision,
@@ -278,9 +301,7 @@ pub async fn cancel_plan(
         .await?;
         Ok(())
     })
-    .await?;
-
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano cancelado."))
+    .await
 }
 
 pub async fn approve_proposal(

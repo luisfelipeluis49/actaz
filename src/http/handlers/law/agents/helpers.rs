@@ -152,3 +152,125 @@ pub(super) fn invalid_field(field: &str, message: &str) -> laravel::Error {
     errors.add(field, message);
     errors.into()
 }
+
+/// A validated prompt submission: form fields, attachments, prompt text and routing mode.
+pub(super) struct RunRequest {
+    pub upload: secure_upload::SecureMultiUpload,
+    pub prompt: String,
+    pub routing_mode: UserRoutingMode,
+}
+
+#[inline(never)]
+pub(super) async fn parse_run_request(
+    firm: &crate::models::Firm,
+    request: SecureMultipartRequest,
+    missing_prompt_msg: &str,
+) -> laravel::Result<RunRequest> {
+    let upload = Box::pin(secure_upload::parse_multi(
+        request,
+        "attachments",
+        MAX_DOCUMENT_BYTES,
+        MAX_ATTACHMENTS_PER_RUN,
+        MAX_INLINE_REQUEST_RAW_BYTES,
+    ))
+    .await?;
+    let prompt = validate_prompt(
+        upload.fields.get("prompt").map(String::as_str).unwrap_or(""),
+        missing_prompt_msg,
+    )?;
+    let routing_mode = parse_routing_mode(upload.fields.get("routing_mode").map(String::as_str))?;
+    Box::pin(ensure_new_run_allowed(
+        firm,
+        prompt.len(),
+        !upload.files.is_empty(),
+        routing_mode,
+    ))
+    .await?;
+    Ok(RunRequest {
+        upload,
+        prompt,
+        routing_mode,
+    })
+}
+
+/// Where and for whom a new run is created.
+pub(super) struct NewRun<'a> {
+    pub firm_id: i64,
+    pub user_id: i64,
+    pub session_id: i64,
+    pub legal_case_id: Option<i64>,
+    pub prompt: String,
+    pub routing_mode: UserRoutingMode,
+    pub prepared_docs: &'a [vault::PreparedDocument],
+}
+
+async fn create_run(new: &NewRun<'_>) -> laravel::Result<AgentRun> {
+    create!(AgentRun {
+        firm_id: new.firm_id,
+        session_id: new.session_id,
+        user_id: new.user_id,
+        legal_case_id: new.legal_case_id,
+        status: RUN_STATUS_QUEUED.to_string(),
+        prompt_encrypted: new.prompt.clone(),
+        routing_mode: new.routing_mode.as_str().to_string(),
+        token_budget: DEFAULT_TOKEN_BUDGET as i64,
+        tokens_used: 0,
+    })
+    .await
+}
+
+/// Inserts the queued run, its attachments and the user message; returns the run and document ids.
+#[inline(never)]
+pub(super) async fn insert_run(tx: &mut db::Transaction<'_>, new: NewRun<'_>) -> laravel::Result<(i64, Vec<i64>)> {
+    let run = create_run(&new).await?;
+    let doc_ids = Box::pin(insert_run_attachments(
+        tx,
+        new.firm_id,
+        new.user_id,
+        new.session_id,
+        run.id,
+        new.legal_case_id,
+        new.prepared_docs,
+    ))
+    .await?;
+    create!(AgentMessageRecord {
+        firm_id: new.firm_id,
+        session_id: new.session_id,
+        run_id: run.id,
+        subtask_id: None,
+        role: "user".to_string(),
+        content_encrypted: new.prompt,
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    Ok((run.id, doc_ids))
+}
+
+/// Checks the attachments against the linked case, then stores them ready for the transaction.
+pub(super) async fn prepare_attachments(
+    firm_id: i64,
+    files: Vec<SecureFile>,
+    linked_case: Option<&LegalCase>,
+) -> laravel::Result<Vec<vault::PreparedDocument>> {
+    validate_attachments_for_case(&files, linked_case)?;
+    Box::pin(prepare_run_attachments(firm_id, files)).await
+}
+
+/// Cleans up prepared objects when the transaction failed, otherwise queues RAG indexing.
+pub(super) async fn finish_run_transaction<T>(
+    firm_id: i64,
+    prepared_docs: &[vault::PreparedDocument],
+    tx_result: laravel::Result<(T, Vec<i64>)>,
+) -> laravel::Result<T> {
+    let (created, doc_ids) = match tx_result {
+        Ok(ids) => ids,
+        Err(err) => {
+            cleanup_prepared_objects(prepared_docs).await;
+            return Err(err);
+        }
+    };
+    for doc_id in doc_ids {
+        Box::pin(vault::dispatch_rag_index(firm_id, doc_id)).await;
+    }
+    Ok(created)
+}
