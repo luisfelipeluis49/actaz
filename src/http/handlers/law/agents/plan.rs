@@ -262,6 +262,18 @@ pub async fn cancel_plan(
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano cancelado."))
 }
 
+const CANCEL_MESSAGES: [&str; 2] = [
+    "Este plano não está mais aguardando aprovação.",
+    "Este plano já foi alterado em outra aba. Recarregue a página.",
+];
+
+fn stored_plan_or_empty(run: &AgentRun) -> String {
+    run.plan_json_encrypted
+        .as_deref()
+        .map_or("[]", |s| s.as_str())
+        .to_string()
+}
+
 async fn cancel_run(
     firm_id: i64,
     user_id: i64,
@@ -271,16 +283,8 @@ async fn cancel_run(
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
         let mut run = lock_run(tx, firm_id, session_id, run_id).await?;
-        let messages = [
-            "Este plano não está mais aguardando aprovação.",
-            "Este plano já foi alterado em outra aba. Recarregue a página.",
-        ];
-        ensure_decidable(&run, expected_revision, messages)?;
-        let plan_json = run
-            .plan_json_encrypted
-            .as_deref()
-            .map_or("[]", |s| s.as_str())
-            .to_string();
+        ensure_decidable(&run, expected_revision, CANCEL_MESSAGES)?;
+        let plan_json = stored_plan_or_empty(&run);
         let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,

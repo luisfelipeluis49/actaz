@@ -16,29 +16,24 @@ pub(super) async fn build_run_audit(
     is_owner: bool,
     case_access_cache: &mut HashMap<i64, bool>,
 ) -> laravel::Result<RunAuditView> {
-    let llm_calls = load_llm_calls(firm_id, run.id).await?;
     let tools = load_tool_calls(firm_id, run.id).await?;
     let (proposals, is_redacted) = load_proposals(firm_id, user, session_case_id, run, case_access_cache).await?;
     let allow_prose = is_owner && !is_redacted;
-    let plan_revisions = load_plan_revisions(firm_id, run.id).await?;
+    let (prompt, answer) = visible_prose(run, allow_prose);
     let (citations, has_uncited_claims, fabricated_citations) =
         audited_citations(run, tools.has_legacy, tools.valid_refs, is_owner, is_redacted);
     Ok(RunAuditView {
         id: run.id,
         status: run.status.clone(),
         legal_case_id: run.legal_case_id,
-        prompt: allow_prose.then(|| run.prompt_encrypted.as_str().to_string()),
+        prompt,
         plan: plan_steps(run, allow_prose),
         plan_auto_approved: run.plan_auto_approved,
-        plan_revisions,
+        plan_revisions: load_plan_revisions(firm_id, run.id).await?,
         proposals,
-        llm_calls,
+        llm_calls: load_llm_calls(firm_id, run.id).await?,
         tool_calls: tools.calls,
-        answer: run
-            .answer_encrypted
-            .as_deref()
-            .filter(|_| allow_prose)
-            .map(|s| s.to_string()),
+        answer,
         citations,
         has_uncited_claims,
         fabricated_citations,
@@ -50,6 +45,17 @@ pub(super) async fn build_run_audit(
         finished_at: run.finished_at.map(|t| t.to_string()),
         created_at: run.created_at.to_string(),
     })
+}
+
+/// The prompt and answer text, only for the run's owner when no linked case is inaccessible.
+fn visible_prose(run: &AgentRun, allow_prose: bool) -> (Option<String>, Option<String>) {
+    let prompt = allow_prose.then(|| run.prompt_encrypted.as_str().to_string());
+    let answer = run
+        .answer_encrypted
+        .as_deref()
+        .filter(|_| allow_prose)
+        .map(|s| s.to_string());
+    (prompt, answer)
 }
 
 async fn load_llm_calls(firm_id: i64, run_id: i64) -> laravel::Result<Vec<LlmCallAudit>> {
