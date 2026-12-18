@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
@@ -49,81 +51,15 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
     if file_kind == "ofx_xml" && extract_blocks(text, "OFX")?.len() != 1 {
         return Err(StatementParseError);
     }
-    let statement_count = count_aggregate_tags(&upper, "STMTRS") + count_aggregate_tags(&upper, "CCSTMTRS");
-    if statement_count != 1 {
-        return Err(StatementParseError);
-    }
-    let statement_block = if count_aggregate_tags(&upper, "STMTRS") == 1 {
-        find_block(text, "STMTRS")
-    } else {
-        find_block(text, "CCSTMTRS")
-    }
-    .ok_or(StatementParseError)?;
-    let currency = tag_value(text, "CURDEF")
-        .map(|value| decode_entities(&value))
-        .transpose()?
-        .unwrap_or_else(|| "BRL".to_owned());
-    if !currency.eq_ignore_ascii_case("BRL") {
-        return Err(StatementParseError);
-    }
+    let statement_block = ofx_statement_block(text, &upper)?;
+    let currency = ofx_currency(text)?;
     if file_kind == "ofx_sgml" && !upper.starts_with("OFXHEADER:") {
         return Err(StatementParseError);
     }
-    let bank_account_id = find_block(text, "BANKACCTFROM")
-        .or_else(|| find_block(text, "CCACCTFROM"))
-        .and_then(|block| tag_value(block, "ACCTID"))
-        .map(|value| decode_entities(&value))
-        .transpose()?;
-    let list_blocks = extract_blocks(statement_block, "BANKTRANLIST")?;
-    let blocks = list_blocks
-        .iter()
-        .flat_map(|block| extract_blocks(block, "STMTTRN").unwrap_or_default())
-        .collect::<Vec<_>>();
-    if blocks.is_empty() || blocks.len() > MAX_STATEMENT_LINES {
-        return Err(StatementParseError);
-    }
-    let mut lines = Vec::with_capacity(blocks.len());
-    for (index, block) in blocks.iter().enumerate() {
-        let posted_on =
-            parse_ofx_date(&tag_value(block, "DTPOSTED").ok_or(StatementParseError)?).ok_or(StatementParseError)?;
-        let amount_cents =
-            parse_ofx_amount(&tag_value(block, "TRNAMT").ok_or(StatementParseError)?).ok_or(StatementParseError)?;
-        if amount_cents == 0 {
-            return Err(StatementParseError);
-        }
-        let bank_txn_id = decode_entities(&tag_value(block, "FITID").ok_or(StatementParseError)?)?
-            .trim()
-            .to_owned();
-        if bank_txn_id.is_empty() || bank_txn_id.len() > 255 {
-            return Err(StatementParseError);
-        }
-        let memo = ["MEMO", "NAME", "PAYEE"]
-            .iter()
-            .find_map(|tag| tag_value(block, tag))
-            .unwrap_or_default();
-        let memo = decode_entities(&memo)?;
-        lines.push(StatementLine {
-            posted_on,
-            amount_cents,
-            bank_txn_id,
-            memo: truncate_chars(memo.trim(), 255),
-        });
-        let _ = index;
-    }
+    let bank_account_id = ofx_bank_account_id(text)?;
+    let lines = ofx_statement_lines(statement_block)?;
     let ledger = find_block(text, "LEDGERBAL");
-    let closing_balance_cents = ledger
-        .and_then(|block| tag_value(block, "BALAMT"))
-        .and_then(|value| parse_ofx_amount(&value));
-    if ledger.is_some() && closing_balance_cents.is_none() {
-        return Err(StatementParseError);
-    }
-    let closing_balance_date = ledger
-        .and_then(|block| tag_value(block, "DTASOF"))
-        .map(|value| parse_ofx_date(&value).ok_or(StatementParseError))
-        .transpose()?;
-    if ledger.is_some() && closing_balance_date.is_none() {
-        return Err(StatementParseError);
-    }
+    let (closing_balance_cents, closing_balance_date) = ofx_closing_balance(ledger)?;
     if file_kind == "ofx_sgml" && (!has_aggregate_close(&upper, "OFX") || !has_aggregate_close(&upper, "STMTRS")) {
         return Err(StatementParseError);
     }
@@ -140,50 +76,108 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
     })
 }
 
+/// Returns the single checking or credit-card statement block; exactly one must be present.
+fn ofx_statement_block<'a>(text: &'a str, upper: &str) -> Result<&'a str, StatementParseError> {
+    let statement_count = count_aggregate_tags(upper, "STMTRS") + count_aggregate_tags(upper, "CCSTMTRS");
+    if statement_count != 1 {
+        return Err(StatementParseError);
+    }
+    let tag = if count_aggregate_tags(upper, "STMTRS") == 1 {
+        "STMTRS"
+    } else {
+        "CCSTMTRS"
+    };
+    find_block(text, tag).ok_or(StatementParseError)
+}
+
+fn ofx_bank_account_id(text: &str) -> Result<Option<String>, StatementParseError> {
+    find_block(text, "BANKACCTFROM")
+        .or_else(|| find_block(text, "CCACCTFROM"))
+        .and_then(|block| tag_value(block, "ACCTID"))
+        .map(|value| decode_entities(&value))
+        .transpose()
+}
+
+fn ofx_currency(text: &str) -> Result<String, StatementParseError> {
+    let currency = tag_value(text, "CURDEF")
+        .map(|value| decode_entities(&value))
+        .transpose()?
+        .unwrap_or_else(|| "BRL".to_owned());
+    if !currency.eq_ignore_ascii_case("BRL") {
+        return Err(StatementParseError);
+    }
+    Ok(currency)
+}
+
+fn ofx_statement_lines(statement_block: &str) -> Result<Vec<StatementLine>, StatementParseError> {
+    let list_blocks = extract_blocks(statement_block, "BANKTRANLIST")?;
+    let blocks = list_blocks
+        .iter()
+        .flat_map(|block| extract_blocks(block, "STMTTRN").unwrap_or_default())
+        .collect::<Vec<_>>();
+    if blocks.is_empty() || blocks.len() > MAX_STATEMENT_LINES {
+        return Err(StatementParseError);
+    }
+    blocks.iter().map(|block| parse_ofx_transaction(block)).collect()
+}
+
+fn parse_ofx_transaction(block: &str) -> Result<StatementLine, StatementParseError> {
+    let posted_on =
+        parse_ofx_date(&tag_value(block, "DTPOSTED").ok_or(StatementParseError)?).ok_or(StatementParseError)?;
+    let amount_cents =
+        parse_ofx_amount(&tag_value(block, "TRNAMT").ok_or(StatementParseError)?).ok_or(StatementParseError)?;
+    if amount_cents == 0 {
+        return Err(StatementParseError);
+    }
+    let bank_txn_id = decode_entities(&tag_value(block, "FITID").ok_or(StatementParseError)?)?
+        .trim()
+        .to_owned();
+    if bank_txn_id.is_empty() || bank_txn_id.len() > 255 {
+        return Err(StatementParseError);
+    }
+    let memo = ["MEMO", "NAME", "PAYEE"]
+        .iter()
+        .find_map(|tag| tag_value(block, tag))
+        .unwrap_or_default();
+    let memo = decode_entities(&memo)?;
+    Ok(StatementLine {
+        posted_on,
+        amount_cents,
+        bank_txn_id,
+        memo: truncate_chars(memo.trim(), 255),
+    })
+}
+
+/// Reads the ledger balance and its as-of date; a ledger block with either value missing or malformed is rejected.
+fn ofx_closing_balance(ledger: Option<&str>) -> Result<(Option<i64>, Option<String>), StatementParseError> {
+    let closing_balance_cents = ledger
+        .and_then(|block| tag_value(block, "BALAMT"))
+        .and_then(|value| parse_ofx_amount(&value));
+    if ledger.is_some() && closing_balance_cents.is_none() {
+        return Err(StatementParseError);
+    }
+    let closing_balance_date = ledger
+        .and_then(|block| tag_value(block, "DTASOF"))
+        .map(|value| parse_ofx_date(&value).ok_or(StatementParseError))
+        .transpose()?;
+    if ledger.is_some() && closing_balance_date.is_none() {
+        return Err(StatementParseError);
+    }
+    Ok((closing_balance_cents, closing_balance_date))
+}
+
 fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
     let mut rows = text.lines();
     if rows.next().ok_or(StatementParseError)? != "data;descricao;valor" {
         return Err(StatementParseError);
     }
     let mut lines = Vec::new();
-    let mut occurrences = std::collections::HashMap::<(String, i64, String), usize>::new();
+    let mut occurrences = HashMap::<(String, i64, String), usize>::new();
     for row in rows {
         if row.is_empty() || lines.len() >= MAX_STATEMENT_LINES {
             return Err(StatementParseError);
         }
-        let fields = parse_semicolon_row(row)?;
-        if fields.len() != 3 {
-            return Err(StatementParseError);
-        }
-        let posted_on = parse_pt_date(&fields[0]).ok_or(StatementParseError)?;
-        let normalized_description = decode_entities(&fields[1])?
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .nfc()
-            .collect::<String>();
-        let description = truncate_chars(&normalized_description, 255);
-        let amount_cents = parse_signed_brl(&fields[2]).ok_or(StatementParseError)?;
-        if amount_cents == 0 {
-            return Err(StatementParseError);
-        }
-        let key = (posted_on.clone(), amount_cents, normalized_description.clone());
-        let occurrence = occurrences.entry(key.clone()).or_default();
-        let mut hash = Sha256::new();
-        hash.update(key.0.as_bytes());
-        hash.update([0]);
-        hash.update(key.1.to_be_bytes());
-        hash.update([0]);
-        hash.update(key.2.as_bytes());
-        hash.update([0]);
-        hash.update((*occurrence as u64).to_be_bytes());
-        *occurrence += 1;
-        lines.push(StatementLine {
-            posted_on,
-            amount_cents,
-            bank_txn_id: format!("csv:{}", hex::encode(hash.finalize())),
-            memo: description,
-        });
+        lines.push(parse_csv_row(row, &mut occurrences)?);
     }
     if lines.is_empty() || lines.len() > MAX_STATEMENT_LINES {
         return Err(StatementParseError);
@@ -201,6 +195,51 @@ fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
     })
 }
 
+/// Parses one `data;descricao;valor` row. Repeated identical rows get distinct ids via their occurrence index.
+fn parse_csv_row(
+    row: &str,
+    occurrences: &mut HashMap<(String, i64, String), usize>,
+) -> Result<StatementLine, StatementParseError> {
+    let fields = parse_semicolon_row(row)?;
+    if fields.len() != 3 {
+        return Err(StatementParseError);
+    }
+    let posted_on = parse_pt_date(&fields[0]).ok_or(StatementParseError)?;
+    let normalized_description = decode_entities(&fields[1])?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .nfc()
+        .collect::<String>();
+    let description = truncate_chars(&normalized_description, 255);
+    let amount_cents = parse_signed_brl(&fields[2]).ok_or(StatementParseError)?;
+    if amount_cents == 0 {
+        return Err(StatementParseError);
+    }
+    let key = (posted_on.clone(), amount_cents, normalized_description);
+    let occurrence = occurrences.entry(key.clone()).or_default();
+    let bank_txn_id = format!("csv:{}", csv_fingerprint(&key, *occurrence));
+    *occurrence += 1;
+    Ok(StatementLine {
+        posted_on,
+        amount_cents,
+        bank_txn_id,
+        memo: description,
+    })
+}
+
+fn csv_fingerprint(key: &(String, i64, String), occurrence: usize) -> String {
+    let mut hash = Sha256::new();
+    hash.update(key.0.as_bytes());
+    hash.update([0]);
+    hash.update(key.1.to_be_bytes());
+    hash.update([0]);
+    hash.update(key.2.as_bytes());
+    hash.update([0]);
+    hash.update((occurrence as u64).to_be_bytes());
+    hex::encode(hash.finalize())
+}
+
 fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
     let mut fields = Vec::new();
     let mut field = String::new();
@@ -209,16 +248,14 @@ fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
     let mut closed_quote = false;
     while let Some(ch) = chars.next() {
         if quoted {
-            if ch == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    field.push('"');
-                } else {
-                    quoted = false;
-                    closed_quote = true;
-                }
-            } else {
+            if ch != '"' {
                 field.push(ch);
+            } else if chars.peek() == Some(&'"') {
+                chars.next();
+                field.push('"');
+            } else {
+                quoted = false;
+                closed_quote = true;
             }
         } else if ch == ';' {
             fields.push(std::mem::take(&mut field));

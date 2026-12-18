@@ -28,6 +28,8 @@ struct FlowTotals {
     personal_expense: i128,
 }
 
+type GroupedFlows = BTreeMap<(String, String), FlowTotals>;
+
 #[derive(FromRow)]
 struct FlowEntry {
     amount_cents: i64,
@@ -89,7 +91,23 @@ pub async fn cash_flow(
         .scalar::<bool>()
         .await?
         .unwrap_or(false);
-    let entries = db::query!(
+    let entries = load_flow_entries(firm_id, from, until, account_id, personal_allowed).await?;
+    let titles = load_flow_titles(firm_id, from, until, account_id).await?;
+    let current = current_account_balance(firm_id, account_id).await?;
+    let mut grouped = GroupedFlows::new();
+    add_realized_entries(&mut grouped, entries, personal_allowed, grouping)?;
+    add_projected_titles(&mut grouped, titles, personal_allowed, grouping)?;
+    Ok(cash_flow_rows(grouped, current))
+}
+
+async fn load_flow_entries(
+    firm_id: i64,
+    from: &str,
+    until: &str,
+    account_id: Option<i64>,
+    personal_allowed: bool,
+) -> laravel::Result<Vec<FlowEntry>> {
+    db::query!(
         "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
         FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
@@ -98,8 +116,16 @@ pub async fn cash_flow(
           AND (c.nature <> 'despesa_pessoal' OR {personal_allowed})"
     )
     .select_as::<FlowEntry>()
-    .await?;
-    let titles = db::query!("SELECT t.id,t.amount_cents,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS paid_cents,
+    .await
+}
+
+async fn load_flow_titles(
+    firm_id: i64,
+    from: &str,
+    until: &str,
+    account_id: Option<i64>,
+) -> laravel::Result<Vec<FlowTitle>> {
+    db::query!("SELECT t.id,t.amount_cents,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS paid_cents,
         t.kind,t.due_on::text AS due_on,t.status,c.nature,c.code AS category_code
         FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
@@ -107,8 +133,12 @@ pub async fn cash_flow(
           AND ({account_id}::bigint IS NULL OR t.default_account_id={account_id})
           AND c.nature NOT IN ('transferencia','passivo_terceiros')
         GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
-        .select_as::<FlowTitle>().await?;
-    let current = db::query!(
+        .select_as::<FlowTitle>().await
+}
+
+/// Opening balance of the selected accounts, excluding money held for third parties.
+async fn current_account_balance(firm_id: i64, account_id: Option<i64>) -> laravel::Result<i128> {
+    let balance = db::query!(
         "SELECT COALESCE(sum(CASE WHEN a.kind='transitoria_terceiros' THEN 0
                 ELSE b.balance_cents-COALESCE(held.balance_cents,0) END),0)::text
         FROM finance_account_balances b
@@ -121,11 +151,16 @@ pub async fn cash_flow(
         WHERE b.firm_id={firm_id} AND ({account_id}::bigint IS NULL OR b.account_id={account_id})"
     )
     .scalar::<String>()
-    .await?
-    .unwrap_or_else(|| "0".into())
-    .parse::<i128>()
-    .unwrap_or(0);
-    let mut grouped: BTreeMap<(String, String), FlowTotals> = BTreeMap::new();
+    .await?;
+    Ok(balance.unwrap_or_else(|| "0".into()).parse::<i128>().unwrap_or(0))
+}
+
+fn add_realized_entries(
+    grouped: &mut GroupedFlows,
+    entries: Vec<FlowEntry>,
+    personal_allowed: bool,
+    grouping: &str,
+) -> laravel::Result<()> {
     for entry in entries {
         let date = Date::from_str(&entry.occurred_on).map_err(|_| laravel::abort(500))?;
         let key = period_key(date, grouping);
@@ -133,15 +168,24 @@ pub async fn cash_flow(
         let slot = grouped
             .entry((key, if personal { "Pessoal" } else { "Realizado" }.into()))
             .or_default();
+        let amount = i128::from(entry.amount_cents);
         if personal {
-            let amount = i128::from(entry.amount_cents);
             slot.personal_expense += if entry.direction == "entrada" { -amount } else { amount };
         } else if entry.direction == "entrada" {
-            slot.realized_in += i128::from(entry.amount_cents);
+            slot.realized_in += amount;
         } else {
-            slot.realized_out += i128::from(entry.amount_cents);
+            slot.realized_out += amount;
         }
     }
+    Ok(())
+}
+
+fn add_projected_titles(
+    grouped: &mut GroupedFlows,
+    titles: Vec<FlowTitle>,
+    personal_allowed: bool,
+    grouping: &str,
+) -> laravel::Result<()> {
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     for title in titles {
         if !matches!(title.status.as_str(), "aberto" | "parcial") {
@@ -152,11 +196,11 @@ pub async fn cash_flow(
         if outstanding <= 0 {
             continue;
         }
-        let bucket = if due < today { "Vencidos" } else { "Projetado" };
-        let key = if due < today {
-            "Vencidos".to_owned()
+        let overdue = due < today;
+        let (key, bucket) = if overdue {
+            ("Vencidos".to_owned(), "Vencidos")
         } else {
-            period_key(due, grouping)
+            (period_key(due, grouping), "Projetado")
         };
         let slot = grouped.entry((key, bucket.into())).or_default();
         if title.kind == "receber" {
@@ -168,6 +212,11 @@ pub async fn cash_flow(
         }
         let _ = (title.id, title.category_code);
     }
+    Ok(())
+}
+
+/// Sorts overdue buckets first, then walks the running balance across the grouped periods.
+fn cash_flow_rows(grouped: GroupedFlows, current: i128) -> Vec<CashFlowRow> {
     let mut balance = current;
     let mut rows = grouped.into_iter().collect::<Vec<_>>();
     rows.sort_by_key(|((period, bucket), _)| {
@@ -177,8 +226,7 @@ pub async fn cash_flow(
             (1, period.clone())
         }
     });
-    Ok(rows
-        .into_iter()
+    rows.into_iter()
         .map(|((period, bucket), row)| {
             balance += row.projected_in - row.projected_out;
             CashFlowRow {
@@ -192,7 +240,7 @@ pub async fn cash_flow(
                 running_balance_cents: balance.to_string(),
             }
         })
-        .collect())
+        .collect()
 }
 
 fn period_key(date: Date, grouping: &str) -> String {

@@ -15,6 +15,9 @@ mod queries;
 mod receipts;
 mod reversal;
 mod statement;
+mod statement_load;
+mod statement_post;
+mod statement_tx;
 mod support;
 mod types;
 
@@ -25,5 +28,6 @@ pub use queries::*;
 pub use receipts::*;
 pub use reversal::*;
 pub use statement::*;
+use statement_tx::Statement;
 use support::*;
 pub use types::*;
