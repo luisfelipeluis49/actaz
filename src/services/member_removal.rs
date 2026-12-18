@@ -51,184 +51,11 @@ pub fn new_pseudonym() -> String {
 
 /// Removes `membership` from its firm. The caller checked the policy and the firm (404 otherwise).
 pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
-    let firm_id = membership.firm_id;
-    let user_id = membership.user_id;
-    let membership_id = membership.id;
+    let (firm_id, user_id, membership_id) = (membership.firm_id, membership.user_id, membership.id);
     let pseudonym = new_pseudonym();
     let pseudonym_email = format!("{pseudonym}@{PSEUDONYM_EMAIL_DOMAIN}");
-
     let (report, attachment_objects) = Box::pin(with_erasure(async || {
-        db::query!("SELECT id FROM firms WHERE id = {firm_id} FOR UPDATE")
-            .scalar::<i64>()
-            .await?;
-        let mut membership = FirmUser::find_or_fail(membership_id).await?;
-        user_lifecycle::ensure_not_last_active_admin(firm_id, &membership).await?;
-        let next_revision = membership.revision + 1;
-        update!(membership {
-            active: false,
-            status: MEMBER_STATUS_REMOVED.to_string(),
-            removed_at: Some(laravel::now().timestamp()),
-            revision: next_revision,
-        })
-        .await?;
-
-        // Court logins held by the person: no retention, hard delete when the member leaves (#81 F5).
-        let credentials_deleted =
-            db::query!("DELETE FROM court_credentials WHERE firm_id = {firm_id} AND holder_user_id = {user_id}")
-                .delete()
-                .await?;
-        // Domicílio representatives (#82): the person can no longer act for the client company; their CPF goes.
-        db::query!("DELETE FROM domicilio_representatives WHERE firm_id = {firm_id} AND user_id = {user_id}")
-            .delete()
-            .await?;
-        Box::pin(delete_connector_state(firm_id, user_id)).await?;
-        let allow_list_entries_removed =
-            db::query!("DELETE FROM case_members WHERE firm_id = {firm_id} AND user_id = {user_id}")
-                .delete()
-                .await?;
-        let oab_registrations_deactivated = db::query!(
-            "UPDATE member_oab_registrations SET active = false, updated_at = now() AT TIME ZONE 'UTC' \
-             WHERE firm_id = {firm_id} AND user_id = {user_id} AND active = true"
-        )
-        .update()
-        .await?;
-        let views_pseudonymized = db::query!(
-            "UPDATE sealed_case_views SET user_id = NULL, user_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND user_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE confidential_access_logs SET user_id = NULL, user_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND user_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE security_incident_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE vault_document_lifecycle_logs SET user_id = NULL, user_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND user_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE vault_disposal_requests SET requested_by_id = NULL, requested_by_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND requested_by_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE vault_disposal_requests SET decided_by_id = NULL, decided_by_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND decided_by_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE vault_disposal_terms SET requested_by_id = NULL, requested_by_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND requested_by_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE vault_disposal_terms SET approved_by_id = NULL, approved_by_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND approved_by_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            "UPDATE break_glass_requests SET status = 'revoked', updated_at = NOW() \
-             WHERE firm_id = {firm_id} AND requester_user_id = {user_id} AND status IN ('pending', 'approved')"
-        )
-        .update()
-        .await?;
-        // Expiration and obligation alerts (#68): the member leaves responsibility (the sweep then notifies the admins
-        // to reassign), and their actor references become pseudonyms in the history.
-        db::query!(
-            "UPDATE document_obligations SET responsible_user_id = NULL, created_by_user_id = NULL, \
-             updated_by_user_id = NULL, closed_by_user_id = NULL, updated_at = now() AT TIME ZONE 'UTC' \
-             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
-             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
-        )
-        .update()
-        .await?;
-        crate::services::signing::pseudonymize_member_in(firm_id, user_id, &pseudonym).await?;
-        crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
-        crate::services::taxes::pseudonymize_member_in(firm_id, user_id, &pseudonym).await?;
-        db::query!(
-            "UPDATE document_obligation_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
-        )
-        .update()
-        .await?;
-        db::query!("DELETE FROM in_app_notifications WHERE firm_id = {firm_id} AND user_id = {user_id}")
-            .delete()
-            .await?;
-        // The Domicílio opening log keeps who took ciência under the pseudonym (#81 I11): user id and CPF cleared.
-        db::query!(
-            "UPDATE domicilio_openings SET user_id = NULL, cpf = NULL, user_pseudonym = {pseudonym} \
-             WHERE firm_id = {firm_id} AND user_id = {user_id}"
-        )
-        .update()
-        .await?;
-        let activity_entries_pseudonymized = db::query!(
-            "UPDATE activity_log SET metadata = jsonb_set(metadata::jsonb, ARRAY['email'], to_jsonb({pseudonym_email}::text))::json \
-             WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND metadata::jsonb -> 'email' IS NOT NULL"
-        )
-        .update()
-        .await?;
-
-        let attachment_objects = Box::pin(erase_run_attachment_documents(firm_id, user_id)).await?;
-        Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
-        Box::pin(purge_personal_memories(firm_id, user_id)).await?;
-        crate::services::document_validation::scrub_for_member(firm_id, user_id, "[removido]").await?;
-
-        Box::pin(user_lifecycle::revoke_member_access(firm_id, user_id)).await?;
-
-        let still_active = FirmUser::query()
-            .filter(
-                FirmUser::user_id.eq(user_id)
-                    & FirmUser::removed_at.is_null()
-                    & FirmUser::status.ne(MEMBER_STATUS_REMOVED),
-            )
-            .exists()
-            .await?;
-        let user_pseudonymized = !still_active;
-        if user_pseudonymized {
-            let mut user = User::find_or_fail(user_id).await?;
-            update!(user {
-                name: pseudonym.clone(),
-                email: pseudonym_email.clone(),
-                email_verified_at: None,
-                password: str::random(64),
-                remember_token: None,
-                deleted_at: Some(laravel::now().timestamp()),
-            })
-            .await?;
-            db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
-                .delete()
-                .await?;
-            db::query!("DELETE FROM user_two_factor WHERE user_id = {user_id}")
-                .delete()
-                .await?;
-        }
-
-        Ok((
-            RemovalReport {
-                pseudonym: pseudonym.clone(),
-                credentials_deleted,
-                allow_list_entries_removed,
-                oab_registrations_deactivated,
-                views_pseudonymized,
-                activity_entries_pseudonymized,
-                user_pseudonymized,
-            },
-            attachment_objects,
-        ))
+        erase_member(firm_id, user_id, membership_id, &pseudonym, &pseudonym_email).await
     }))
     .await?;
 
@@ -239,6 +66,230 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
     }
 
     Ok(report)
+}
+
+/// Everything the removal writes, inside the erasure transaction. Returns the report and the storage objects to
+/// delete after the commit.
+async fn erase_member(
+    firm_id: i64,
+    user_id: i64,
+    membership_id: i64,
+    pseudonym: &str,
+    pseudonym_email: &str,
+) -> laravel::Result<(RemovalReport, Vec<(String, String)>)> {
+    deactivate_membership(firm_id, membership_id).await?;
+    let (credentials_deleted, allow_list_entries_removed, oab_registrations_deactivated) =
+        drop_member_access(firm_id, user_id).await?;
+    let views_pseudonymized = pseudonymize_audit_logs(firm_id, user_id, pseudonym).await?;
+    pseudonymize_vault_logs(firm_id, user_id, pseudonym).await?;
+    release_member_duties(firm_id, user_id, pseudonym).await?;
+    let activity_entries_pseudonymized = scrub_member_traces(firm_id, user_id, pseudonym, pseudonym_email).await?;
+
+    let attachment_objects = Box::pin(erase_run_attachment_documents(firm_id, user_id)).await?;
+    Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
+    Box::pin(purge_personal_memories(firm_id, user_id)).await?;
+    crate::services::document_validation::scrub_for_member(firm_id, user_id, "[removido]").await?;
+
+    Box::pin(user_lifecycle::revoke_member_access(firm_id, user_id)).await?;
+
+    let user_pseudonymized = pseudonymize_user_if_unused(user_id, pseudonym, pseudonym_email).await?;
+    let report = RemovalReport {
+        pseudonym: pseudonym.to_owned(),
+        credentials_deleted,
+        allow_list_entries_removed,
+        oab_registrations_deactivated,
+        views_pseudonymized,
+        activity_entries_pseudonymized,
+        user_pseudonymized,
+    };
+    Ok((report, attachment_objects))
+}
+
+async fn deactivate_membership(firm_id: i64, membership_id: i64) -> laravel::Result<()> {
+    db::query!("SELECT id FROM firms WHERE id = {firm_id} FOR UPDATE")
+        .scalar::<i64>()
+        .await?;
+    let mut membership = FirmUser::find_or_fail(membership_id).await?;
+    user_lifecycle::ensure_not_last_active_admin(firm_id, &membership).await?;
+    let next_revision = membership.revision + 1;
+    update!(membership {
+        active: false,
+        status: MEMBER_STATUS_REMOVED.to_string(),
+        removed_at: Some(laravel::now().timestamp()),
+        revision: next_revision,
+    })
+    .await?;
+    Ok(())
+}
+
+/// Court logins, Domicílio representatives, connector state, case allow-list entries and OAB registrations.
+/// Returns the credentials deleted, the allow-list entries removed and the OAB registrations deactivated.
+async fn drop_member_access(firm_id: i64, user_id: i64) -> laravel::Result<(u64, u64, u64)> {
+    // Court logins held by the person: no retention, hard delete when the member leaves (#81 F5).
+    let credentials_deleted =
+        db::query!("DELETE FROM court_credentials WHERE firm_id = {firm_id} AND holder_user_id = {user_id}")
+            .delete()
+            .await?;
+    // Domicílio representatives (#82): the person can no longer act for the client company; their CPF goes.
+    db::query!("DELETE FROM domicilio_representatives WHERE firm_id = {firm_id} AND user_id = {user_id}")
+        .delete()
+        .await?;
+    Box::pin(delete_connector_state(firm_id, user_id)).await?;
+    let allow_list_entries_removed =
+        db::query!("DELETE FROM case_members WHERE firm_id = {firm_id} AND user_id = {user_id}")
+            .delete()
+            .await?;
+    let oab_registrations_deactivated = db::query!(
+        "UPDATE member_oab_registrations SET active = false, updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND user_id = {user_id} AND active = true"
+    )
+    .update()
+    .await?;
+    Ok((
+        credentials_deleted,
+        allow_list_entries_removed,
+        oab_registrations_deactivated,
+    ))
+}
+
+async fn pseudonymize_audit_logs(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<u64> {
+    let views_pseudonymized = db::query!(
+        "UPDATE sealed_case_views SET user_id = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE confidential_access_logs SET user_id = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE security_incident_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    Ok(views_pseudonymized)
+}
+
+async fn pseudonymize_vault_logs(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE vault_document_lifecycle_logs SET user_id = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE vault_disposal_requests SET requested_by_id = NULL, requested_by_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND requested_by_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE vault_disposal_requests SET decided_by_id = NULL, decided_by_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND decided_by_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE vault_disposal_terms SET requested_by_id = NULL, requested_by_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND requested_by_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE vault_disposal_terms SET approved_by_id = NULL, approved_by_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND approved_by_id = {user_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE break_glass_requests SET status = 'revoked', updated_at = NOW() \
+             WHERE firm_id = {firm_id} AND requester_user_id = {user_id} AND status IN ('pending', 'approved')"
+    )
+    .update()
+    .await?;
+    // Expiration and obligation alerts (#68): the member leaves responsibility (the sweep then notifies the admins
+    // to reassign), and their actor references become pseudonyms in the history.
+    db::query!(
+        "UPDATE document_obligations SET responsible_user_id = NULL, created_by_user_id = NULL, \
+             updated_by_user_id = NULL, closed_by_user_id = NULL, updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
+             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
+    )
+    .update()
+    .await?;
+    crate::services::signing::pseudonymize_member_in(firm_id, user_id, &pseudonym).await?;
+    crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
+    crate::services::taxes::pseudonymize_member_in(firm_id, user_id, &pseudonym).await?;
+    db::query!(
+        "UPDATE document_obligation_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn scrub_member_traces(
+    firm_id: i64,
+    user_id: i64,
+    pseudonym: &str,
+    pseudonym_email: &str,
+) -> laravel::Result<u64> {
+    db::query!("DELETE FROM in_app_notifications WHERE firm_id = {firm_id} AND user_id = {user_id}")
+        .delete()
+        .await?;
+    // The Domicílio opening log keeps who took ciência under the pseudonym (#81 I11): user id and CPF cleared.
+    db::query!(
+        "UPDATE domicilio_openings SET user_id = NULL, cpf = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    let activity_entries_pseudonymized = db::query!(
+            "UPDATE activity_log SET metadata = jsonb_set(metadata::jsonb, ARRAY['email'], to_jsonb({pseudonym_email}::text))::json \
+             WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND metadata::jsonb -> 'email' IS NOT NULL"
+        )
+        .update()
+        .await?;
+    Ok(activity_entries_pseudonymized)
+}
+
+/// Pseudonymizes the `users` row once the person has no active membership left; returns whether it did.
+async fn pseudonymize_user_if_unused(user_id: i64, pseudonym: &str, pseudonym_email: &str) -> laravel::Result<bool> {
+    let still_active = FirmUser::query()
+        .filter(
+            FirmUser::user_id.eq(user_id) & FirmUser::removed_at.is_null() & FirmUser::status.ne(MEMBER_STATUS_REMOVED),
+        )
+        .exists()
+        .await?;
+    let user_pseudonymized = !still_active;
+    if user_pseudonymized {
+        let mut user = User::find_or_fail(user_id).await?;
+        update!(user {
+            name: pseudonym.to_owned(),
+            email: pseudonym_email.to_owned(),
+            email_verified_at: None,
+            password: str::random(64),
+            remember_token: None,
+            deleted_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+        db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
+            .delete()
+            .await?;
+        db::query!("DELETE FROM user_two_factor WHERE user_id = {user_id}")
+            .delete()
+            .await?;
+    }
+    Ok(user_pseudonymized)
 }
 
 async fn delete_connector_state(firm_id: i64, user_id: i64) -> laravel::Result<()> {
@@ -285,6 +336,10 @@ async fn scrub_agent_runtime(firm_id: i64, user_id: i64) -> laravel::Result<()> 
     )
     .delete()
     .await?;
+    scrub_agent_conversations(firm_id, user_id, &scrubbed_agent_payload).await
+}
+
+async fn scrub_agent_conversations(firm_id: i64, user_id: i64, scrubbed_agent_payload: &str) -> laravel::Result<()> {
     db::query!(
         "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload}, attachments_json = NULL \
          FROM agent_runs r \
@@ -339,7 +394,21 @@ async fn purge_personal_memories(firm_id: i64, user_id: i64) -> laravel::Result<
 }
 
 async fn erase_run_attachment_documents(firm_id: i64, user_id: i64) -> laravel::Result<Vec<(String, String)>> {
-    let doc_ids: Vec<i64> = db::query!(
+    let doc_ids = attachment_document_ids(firm_id, user_id).await?;
+    if doc_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    for doc_id in &doc_ids {
+        crate::services::rag::purge_source(firm_id, crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT, *doc_id).await?;
+    }
+    let version_objects = erase_attachment_versions(firm_id, &doc_ids).await?;
+    let mut objects = erase_attachment_documents(firm_id, user_id).await?;
+    objects.extend(version_objects);
+    Ok(objects)
+}
+
+async fn attachment_document_ids(firm_id: i64, user_id: i64) -> laravel::Result<Vec<i64>> {
+    db::query!(
         "SELECT DISTINCT d.id
          FROM agent_run_attachments a
          JOIN agent_runs r ON r.firm_id = a.firm_id AND r.id = a.run_id
@@ -350,14 +419,10 @@ async fn erase_run_attachment_documents(firm_id: i64, user_id: i64) -> laravel::
            AND d.source_filing_proof_id IS NULL"
     )
     .select_as::<i64>()
-    .await?;
-    if doc_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    for doc_id in &doc_ids {
-        crate::services::rag::purge_source(firm_id, crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT, *doc_id).await?;
-    }
+    .await
+}
 
+async fn erase_attachment_versions(firm_id: i64, doc_ids: &[i64]) -> laravel::Result<Vec<(String, String)>> {
     let version_objects = db::query!(
         "SELECT v.disk, v.storage_path
          FROM vault_document_versions v
@@ -377,8 +442,11 @@ async fn erase_run_attachment_documents(firm_id: i64, user_id: i64) -> laravel::
     )
     .update()
     .await?;
+    Ok(version_objects)
+}
 
-    let mut objects = db::query!(
+async fn erase_attachment_documents(firm_id: i64, user_id: i64) -> laravel::Result<Vec<(String, String)>> {
+    db::query!(
         "WITH eligible AS (
             SELECT DISTINCT d.firm_id, d.id, d.disk, d.storage_path
             FROM agent_run_attachments a
@@ -404,8 +472,5 @@ async fn erase_run_attachment_documents(firm_id: i64, user_id: i64) -> laravel::
          RETURNING e.disk, e.storage_path"
     )
     .select_as::<(String, String)>()
-    .await?;
-
-    objects.extend(version_objects);
-    Ok(objects)
+    .await
 }
