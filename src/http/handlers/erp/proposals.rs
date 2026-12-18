@@ -20,6 +20,9 @@ use crate::support::oab::OAB_SECTIONS;
 const BASE: &str = "/erp/crm/oportunidades/{opportunity}/propostas";
 const VERSION: &str = "/erp/crm/oportunidades/{opportunity}/propostas/{version}";
 
+mod minimums;
+use minimums::{minimums, verify_minimum};
+
 pub fn routes(route: &mut Router) {
     route.get(BASE, index);
     route.post(BASE, store);
@@ -483,20 +486,4 @@ async fn resolve(user: User, opportunity_id: i64, id: i64, accepted: bool) -> la
     proposals::expire(firm_id, opportunity_id, today).await?;
     db::transaction(async |_| proposals::resolve(&proposal, user.id, today, accepted).await).await?;
     Ok(Redirect::to(version_path(opportunity_id, id)))
-}
-
-async fn minimums(firm_id: i64, area: &str) -> laravel::Result<Vec<SeccionalFeeMinimum>> {
-    query!(
-        "SELECT * FROM seccional_fee_minimums WHERE firm_id = {firm_id}
-          AND (practice_area IS NULL OR practice_area = {area}) ORDER BY uf, service, id"
-    )
-    .select_as::<SeccionalFeeMinimum>()
-    .await
-}
-
-async fn verify_minimum(firm_id: i64, terms: &ProposalTerms) -> laravel::Result<()> {
-    if let Some(id) = terms.minimum_id {
-        proposals::find_minimum(firm_id, id).await?;
-    }
-    Ok(())
 }

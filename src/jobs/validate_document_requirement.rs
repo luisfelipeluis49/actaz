@@ -28,10 +28,8 @@ impl ValidateDocumentRequirement {
         transport: Inject<dyn GeminiTransport>,
         override_provider: Inject<RuntimeLlmOverride>,
     ) -> laravel::Result<()> {
-        let Some(firm) = Firm::find(self.firm_id).await? else {
-            return Ok(());
-        };
         let Some(ValidationInputs {
+            firm,
             user,
             mut requirement,
             vault_document,
@@ -67,6 +65,7 @@ impl ValidateDocumentRequirement {
 
 /// Rows loaded for one validation run.
 struct ValidationInputs {
+    firm: Firm,
     user: Option<User>,
     requirement: DocumentRequirement,
     vault_document: VaultDocument,
@@ -75,6 +74,9 @@ struct ValidationInputs {
 impl ValidateDocumentRequirement {
     /// `None` means there is nothing to validate; a vanished acting user or document marks the requirement missing first.
     async fn load_inputs(&self) -> laravel::Result<Option<ValidationInputs>> {
+        let Some(firm) = Firm::find(self.firm_id).await? else {
+            return Ok(None);
+        };
         let user = match self.user_id {
             Some(uid) => match User::find(uid).await? {
                 Some(u) => Some(u),
@@ -101,6 +103,7 @@ impl ValidateDocumentRequirement {
             return Ok(None);
         };
         Ok(Some(ValidationInputs {
+            firm,
             user,
             requirement,
             vault_document,

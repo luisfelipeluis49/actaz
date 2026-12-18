@@ -159,15 +159,13 @@ async fn index(
     route_area: &'static str,
 ) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(TaskPolicy::view_any, ctx.firm.id).await?;
-    let can_manage = user.can(TaskPolicy::create, ctx.firm.id).await?;
-    let can_view_cases = has_permission(user.id, ctx.firm.id, CASES_VIEW_PERMISSION).await;
+    let (can_manage, can_view_cases) = agenda_permissions(&user, ctx.firm.id).await?;
     let today = local_today()?;
     let area = filters.area.clone().unwrap_or_else(|| route_area.to_string());
     let view = filters.view.clone().unwrap_or_else(|| "board".to_string());
     let members = firm_members(ctx.firm.id).await?;
     let (cases, case_titles) = load_cases(user.id, ctx.firm.id, can_view_cases).await?;
-    let scope = agenda_scope(ctx.firm.id, user.id, &area, &filters, can_view_cases, &members, case_titles);
+    let scope = agenda_scope(&ctx, &user, &area, &filters, can_view_cases, &members, case_titles);
     let tasks = board_tasks(&scope, filters.from, filters.to).await?;
     let (start, end) = agenda_range(&view, &filters, today);
     let agenda_items = items::collect(&scope, start, end).await?;
@@ -188,6 +186,14 @@ async fn index(
         },
     )
     .without_ssr())
+}
+
+/// `(can_manage, can_view_cases)` for the viewer; the page itself requires `TaskPolicy::view_any`.
+async fn agenda_permissions(user: &User, firm_id: i64) -> laravel::Result<(bool, bool)> {
+    user.authorize(TaskPolicy::view_any, firm_id).await?;
+    let can_manage = user.can(TaskPolicy::create, firm_id).await?;
+    let can_view_cases = has_permission(user.id, firm_id, CASES_VIEW_PERMISSION).await;
+    Ok((can_manage, can_view_cases))
 }
 
 /// Cases offered in the pickers (open ones only) and the titles of every case the viewer may see.
@@ -220,8 +226,8 @@ fn assignee_filter(assignee: Option<&str>, user_id: i64) -> Option<i64> {
 
 /// What the current request may see; the board and the merged agenda items both use it.
 fn agenda_scope(
-    firm_id: i64,
-    user_id: i64,
+    ctx: &FirmContext,
+    user: &User,
     area: &str,
     filters: &AgendaFilters,
     can_view_cases: bool,
@@ -229,10 +235,10 @@ fn agenda_scope(
     case_titles: HashMap<i64, String>,
 ) -> AgendaScope {
     AgendaScope {
-        firm_id,
-        user_id,
+        firm_id: ctx.firm.id,
+        user_id: user.id,
         area: (area != "all").then(|| area.to_owned()),
-        assignee_id: assignee_filter(filters.assignee.as_deref(), user_id),
+        assignee_id: assignee_filter(filters.assignee.as_deref(), user.id),
         legal_case_id: filters.legal_case_id.filter(|_| can_view_cases),
         can_view_cases,
         member_names: members.iter().map(|m| (m.id, m.name.clone())).collect(),
@@ -248,12 +254,7 @@ fn agenda_range(view: &str, filters: &AgendaFilters, today: civil::Date) -> (civ
     }
 }
 
-fn applied_filters(
-    filters: AgendaFilters,
-    area: String,
-    view: String,
-    legal_case_id: Option<i64>,
-) -> AppliedFilters {
+fn applied_filters(filters: AgendaFilters, area: String, view: String, legal_case_id: Option<i64>) -> AppliedFilters {
     AppliedFilters {
         area,
         view,
