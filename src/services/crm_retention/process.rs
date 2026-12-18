@@ -12,6 +12,34 @@ pub(super) async fn process(
     actor_id: Option<i64>,
 ) -> laravel::Result<()> {
     let previous = enable_erasure().await?;
+    lock_contact_rows(firm_id, contact_id).await?;
+    let client = matches!(basis, Basis::ClientClosed);
+    let kept = if client {
+        keep_client_conflict(firm_id, contact_id, today).await?
+    } else {
+        keep_conflict(firm_id, contact_id, today).await?
+    };
+    close_opportunities(firm_id, contact_id, basis).await?;
+    record_funnel_aggregates(firm_id, contact_id).await?;
+    erase_interactions_and_entry_links(firm_id, contact_id).await?;
+    detach_billing(firm_id, contact_id).await?;
+    erase_consents_and_opportunities(firm_id, contact_id).await?;
+    scrub_related_modules(firm_id, contact_id, client).await?;
+    expire_exports(firm_id, contact_id).await?;
+    let erased_vault_paths = if client {
+        Vec::new()
+    } else {
+        unlink_vault_documents(firm_id, contact_id).await?
+    };
+    let action = remove_contact(firm_id, contact_id, client).await?;
+    restore_erasure(previous).await?;
+    for path in erased_vault_paths.into_iter().filter_map(|(path,)| path) {
+        let _ = crate::services::vault::discard_object(&path).await;
+    }
+    audit(firm_id, contact_id, actor_id, action, basis, kept).await
+}
+
+async fn lock_contact_rows(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!(
         "SELECT m.id FROM firm_user m WHERE m.firm_id = {firm_id} AND EXISTS (
              SELECT 1 FROM opportunities o WHERE o.firm_id = m.firm_id AND o.contact_id = {contact_id}
@@ -28,14 +56,10 @@ pub(super) async fn process(
     query!("SELECT id FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {contact_id} ORDER BY id FOR UPDATE")
         .select()
         .await?;
+    Ok(())
+}
 
-    let client = matches!(basis, Basis::ClientClosed);
-    let kept = if client {
-        keep_client_conflict(firm_id, contact_id, today).await?
-    } else {
-        keep_conflict(firm_id, contact_id, today).await?
-    };
-
+async fn close_opportunities(firm_id: i64, contact_id: i64, basis: Basis) -> laravel::Result<()> {
     let loss_reason = if matches!(basis, Basis::NoReply) {
         "sem_retorno"
     } else {
@@ -48,9 +72,12 @@ pub(super) async fn process(
     )
     .update()
     .await?;
+    Ok(())
+}
 
-    // These rows feed the conversion reports, which add the live opportunities for the same dimensions
-    // (`crm_reports::summary`, ADR 0033).
+/// These rows feed the conversion reports, which add the live opportunities for the same dimensions
+/// (`crm_reports::summary`, ADR 0033).
+async fn record_funnel_aggregates(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!(
         "INSERT INTO crm_funnel_aggregates
              (firm_id, period_month, practice_area, source_channel, outcome, loss_reason, assignee_membership_id, count)
@@ -62,7 +89,10 @@ pub(super) async fn process(
          ON CONFLICT (firm_id, period_month, practice_area, source_channel, outcome, loss_reason, assignee_membership_id)
          DO UPDATE SET count = crm_funnel_aggregates.count + EXCLUDED.count"
     ).insert().await?;
+    Ok(())
+}
 
+async fn erase_interactions_and_entry_links(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     // TODO(#59): Delete Vault files tied to the contact or its opportunities.
     query!("DELETE FROM contact_interactions WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
@@ -76,6 +106,10 @@ pub(super) async fn process(
     query!("UPDATE finance_entry_links SET contact_id = NULL WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .update()
         .await?;
+    Ok(())
+}
+
+async fn detach_billing(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!(
         "UPDATE collection_outbox SET status = 'cancelado'
         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'pendente'"
@@ -101,6 +135,10 @@ pub(super) async fn process(
     query!("DELETE FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={contact_id}")
         .delete()
         .await?;
+    Ok(())
+}
+
+async fn erase_consents_and_opportunities(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!("DELETE FROM contact_consents WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;
@@ -117,6 +155,10 @@ pub(super) async fn process(
     query!("DELETE FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;
+    Ok(())
+}
+
+async fn scrub_related_modules(firm_id: i64, contact_id: i64, client: bool) -> laravel::Result<()> {
     crate::services::document_validation::scrub_for_contact(firm_id, contact_id, !client, "[eliminado]").await?;
     Box::pin(crate::services::portal::scrub_for_contact(
         firm_id,
@@ -133,6 +175,10 @@ pub(super) async fn process(
     ))
     .await?;
     crate::services::channel_capture::scrub_for_contact(firm_id, contact_id).await?;
+    Ok(())
+}
+
+async fn expire_exports(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!(
         "UPDATE data_subject_requests
          SET export_status = CASE WHEN export_status IN ('pending', 'processing', 'ready') THEN 'expired' ELSE export_status END,
@@ -142,10 +188,21 @@ pub(super) async fn process(
     )
     .update()
     .await?;
-    // A document under a legal hold (#65), or whose retention period has not ended, survives the purge: only its link
-    // to the lead is cut, like a document with a retention obligation.
-    let erased_vault_paths = if !client {
-        let version_paths = query!(
+    Ok(())
+}
+
+/// A document under a legal hold (#65), or whose retention period has not ended, survives the purge: only its link
+/// to the lead is cut, like a document with a retention obligation.
+async fn unlink_vault_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<(Option<String>,)>> {
+    let version_paths = select_version_paths(firm_id, contact_id).await?;
+    erase_versions(firm_id, contact_id).await?;
+    let mut doc_paths = unlink_documents(firm_id, contact_id).await?;
+    doc_paths.extend(version_paths);
+    Ok(doc_paths)
+}
+
+async fn select_version_paths(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<(Option<String>,)>> {
+    query!(
             "SELECT v.storage_path
              FROM vault_document_versions v
              JOIN vault_documents d ON d.firm_id = v.firm_id AND d.id = v.document_id
@@ -154,16 +211,19 @@ pub(super) async fn process(
              FOR UPDATE OF v"
         )
         .select_as::<(Option<String>,)>()
+        .await
+}
+
+async fn erase_versions(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let prev_erasure = query!("SELECT current_setting('actaz.erasure', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
+    query!("SELECT set_config('actaz.erasure', 'on', true)")
+        .statement()
         .await?;
-        let prev_erasure = query!("SELECT current_setting('actaz.erasure', true)")
-            .scalar::<Option<String>>()
-            .await?
-            .flatten()
-            .unwrap_or_default();
-        query!("SELECT set_config('actaz.erasure', 'on', true)")
-            .statement()
-            .await?;
-        query!(
+    query!(
             "UPDATE vault_document_versions v
              SET data_key_encrypted = '',
                  change_note_encrypted = NULL,
@@ -176,10 +236,14 @@ pub(super) async fn process(
         )
         .update()
         .await?;
-        query!("SELECT set_config('actaz.erasure', {prev_erasure}, true)")
-            .statement()
-            .await?;
-        let mut doc_paths = query!(
+    query!("SELECT set_config('actaz.erasure', {prev_erasure}, true)")
+        .statement()
+        .await?;
+    Ok(())
+}
+
+async fn unlink_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<(Option<String>,)>> {
+    query!(
             "UPDATE vault_documents
              SET contact_id = NULL,
                  title_encrypted = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN '' ELSE title_encrypted END,
@@ -195,14 +259,12 @@ pub(super) async fn process(
              RETURNING CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN storage_path ELSE NULL END"
         )
         .select_as::<(Option<String>,)>()
-        .await?;
-        doc_paths.extend(version_paths);
-        doc_paths
-    } else {
-        Vec::new()
-    };
+        .await
+}
 
-    let action = if client {
+/// Anonymizes a client or deletes a lead; returns the audit action.
+async fn remove_contact(firm_id: i64, contact_id: i64, client: bool) -> laravel::Result<&'static str> {
+    if client {
         query!(
             "UPDATE contacts SET name = 'Cliente anonimizado', email = NULL, phone = NULL, subject = NULL,
                  description = NULL, privacy_acknowledged_at = NULL, legal_basis = NULL,
@@ -211,20 +273,12 @@ pub(super) async fn process(
         )
         .update()
         .await?;
-        "crm.contact.anonymized"
-    } else {
-        query!("DELETE FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
-            .delete()
-            .await?;
-        "crm.contact.erased"
-    };
-    restore_erasure(previous).await?;
-    for (maybe_path,) in erased_vault_paths {
-        if let Some(path) = maybe_path {
-            let _ = crate::services::vault::discard_object(&path).await;
-        }
+        return Ok("crm.contact.anonymized");
     }
-    audit(firm_id, contact_id, actor_id, action, basis, kept).await
+    query!("DELETE FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
+        .delete()
+        .await?;
+    Ok("crm.contact.erased")
 }
 
 pub(super) async fn enable_erasure() -> laravel::Result<String> {
