@@ -4,6 +4,18 @@ use app::models::{Firm, FirmUser, Permission, Profile, ProfilePermission, User};
 use laravel::db::query;
 use laravel::model::create;
 
+pub const ADMIN_EMAIL: &str = "admin@gammarogoncalves.com.br";
+pub const LAWYER_EMAIL: &str = "autonomo@gammarogoncalves.com.br";
+
+/// The demo firm created by the seeder.
+pub async fn seeded_firm() -> laravel::Result<Firm> {
+    Ok(Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm"))
+}
+
 /// A user created by the demo seeder.
 pub async fn seeded_user(email: &str) -> laravel::Result<User> {
     Ok(User::query()

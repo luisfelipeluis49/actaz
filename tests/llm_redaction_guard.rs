@@ -139,7 +139,7 @@ fn only_the_gate_and_the_factory_decide_what_the_provider_sees() {
         "src/jobs/run_agent_session.rs",
         "src/jobs/process_whatsapp_webhook.rs",
         "src/jobs/validate_document_requirement.rs",
-        "src/http/handlers/site.rs",
+        "src/http/handlers/site/chatbot.rs",
         "src/services/rag/mod.rs",
     ] {
         let text = sources().into_iter().find(|(rel, _)| rel == file).expect(file).1;
