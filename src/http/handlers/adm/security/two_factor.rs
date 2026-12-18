@@ -64,23 +64,43 @@ pub async fn show_two_factor(Authenticated(user): Authenticated<User>, request: 
     .with_header("cache-control", "private, no-store"))
 }
 
+/// Re-checks the current password before any change to the second factor.
+async fn ensure_current_password(auth: &Auth<User>, user: &User, password: &Password) -> laravel::Result<()> {
+    if auth.validate(&user.email, password).await?.is_none() {
+        let mut errors = InvalidInput::new();
+        errors.add("current_password".to_string(), "Senha atual incorreta.".to_string());
+        return Err(errors.into());
+    }
+    Ok(())
+}
+
 pub async fn start_two_factor(
     auth: Auth<User>,
     Authenticated(user): Authenticated<User>,
     input: ValidRequest<StartTwoFactorInput>,
 ) -> laravel::Result<Redirect> {
-    if auth.validate(&user.email, &input.current_password).await?.is_none() {
-        let mut errors = InvalidInput::new();
-        errors.add("current_password".to_string(), "Senha atual incorreta.".to_string());
-        return Err(errors.into());
-    }
+    ensure_current_password(&auth, &user, &input.current_password).await?;
 
     let secret = generate_totp_secret();
     let (plain_codes, hashes) = generate_recovery_codes();
     let hashes_json = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_string());
     let now = laravel::now().timestamp();
-    let user_id = user.id;
+    store_pending_secret(user.id, secret, hashes_json, now).await?;
 
+    if let Ok(session) = input.request().session() {
+        session.put("two_factor_recovery_codes_once", plain_codes);
+    }
+
+    Ok(Redirect::to("/seguranca/2fa").with("status", "Confirme o código gerado no aplicativo autenticador."))
+}
+
+/// Stores a new unconfirmed secret; refused while the second factor is already active.
+async fn store_pending_secret(
+    user_id: i64,
+    secret: String,
+    hashes_json: String,
+    now: Timestamp,
+) -> laravel::Result<()> {
     db::transaction(async |_| {
         if let Some(mut existing) = UserTwoFactor::query()
             .filter(UserTwoFactor::user_id.eq(user_id))
@@ -118,12 +138,7 @@ pub async fn start_two_factor(
         Ok(())
     })
     .await?;
-
-    if let Ok(session) = input.request().session() {
-        session.put("two_factor_recovery_codes_once", plain_codes);
-    }
-
-    Ok(Redirect::to("/seguranca/2fa").with("status", "Confirme o código gerado no aplicativo autenticador."))
+    Ok(())
 }
 
 pub async fn confirm_two_factor(
@@ -131,36 +146,8 @@ pub async fn confirm_two_factor(
     input: ValidRequest<ConfirmTwoFactorInput>,
 ) -> laravel::Result<Redirect> {
     let now = laravel::now().timestamp();
-    let now_secs = now.as_second();
     let user_id = user.id;
-
-    let step = db::transaction(async |_| {
-        let Some(mut row) = UserTwoFactor::query()
-            .filter(UserTwoFactor::user_id.eq(user_id))
-            .lock_for_update()
-            .first()
-            .await?
-        else {
-            return Err(laravel::abort_with(422, "Inicie a configuração do 2FA primeiro."));
-        };
-
-        let Some(step) = verify_totp_code(row.totp_secret_encrypted.as_str(), &input.code, now_secs, None) else {
-            let mut errors = InvalidInput::new();
-            errors.add("code".to_string(), "Código TOTP inválido.".to_string());
-            return Err(errors.into());
-        };
-
-        update!(row {
-            enabled_at: Some(now),
-            failed_attempts: 0,
-            locked_until: None::<Timestamp>,
-            last_used_step: Some(step),
-            updated_at: now,
-        })
-        .await?;
-        Ok(step)
-    })
-    .await?;
+    let step = enable_two_factor(user_id, &input.code, now).await?;
 
     let current_sid = input.request().session().ok().map(|s| s.id().to_string());
     let _ = revoke_other_sessions(user_id, current_sid.as_deref()).await?;
@@ -182,36 +169,45 @@ pub async fn confirm_two_factor(
     Ok(Redirect::to("/seguranca/2fa").with("status", "Autenticação em duas etapas ativada com sucesso."))
 }
 
+/// Confirms the pending secret with a TOTP code and activates the second factor; returns the accepted step.
+async fn enable_two_factor(user_id: i64, code: &str, now: Timestamp) -> laravel::Result<i64> {
+    let step = db::transaction(async |_| {
+        let Some(mut row) = UserTwoFactor::query()
+            .filter(UserTwoFactor::user_id.eq(user_id))
+            .lock_for_update()
+            .first()
+            .await?
+        else {
+            return Err(laravel::abort_with(422, "Inicie a configuração do 2FA primeiro."));
+        };
+
+        let Some(step) = verify_totp_code(row.totp_secret_encrypted.as_str(), code, now.as_second(), None) else {
+            let mut errors = InvalidInput::new();
+            errors.add("code".to_string(), "Código TOTP inválido.".to_string());
+            return Err(errors.into());
+        };
+
+        update!(row {
+            enabled_at: Some(now),
+            failed_attempts: 0,
+            locked_until: None::<Timestamp>,
+            last_used_step: Some(step),
+            updated_at: now,
+        })
+        .await?;
+        Ok(step)
+    })
+    .await?;
+    Ok(step)
+}
+
 pub async fn disable_two_factor(
     auth: Auth<User>,
     Authenticated(user): Authenticated<User>,
     input: ValidRequest<DisableTwoFactorInput>,
 ) -> laravel::Result<Redirect> {
-    if auth.validate(&user.email, &input.current_password).await?.is_none() {
-        let mut errors = InvalidInput::new();
-        errors.add("current_password".to_string(), "Senha atual incorreta.".to_string());
-        return Err(errors.into());
-    }
-
-    let active_firms = db::query!(
-        "SELECT firm_id FROM firm_user
-         WHERE user_id = {user.id} AND active = true AND status = 'ativo' AND removed_at IS NULL"
-    )
-    .select_as::<(i64,)>()
-    .await?;
-    for (firm_id,) in active_firms {
-        if let Some(policy) = FirmSecurityPolicy::for_firm(firm_id).await?
-            && policy.require_2fa_for_admins
-            && is_admin_in_firm(user.id, firm_id).await?
-        {
-            let mut errors = InvalidInput::new();
-            errors.add(
-                "current_password".to_string(),
-                "A política do escritório exige 2FA ativo para administradores.".to_string(),
-            );
-            return Err(errors.into());
-        }
-    }
+    ensure_current_password(&auth, &user, &input.current_password).await?;
+    ensure_not_required_by_firm_policy(user.id).await?;
 
     db::query!("DELETE FROM user_two_factor WHERE user_id = {user.id}")
         .delete()
@@ -230,4 +226,28 @@ pub async fn disable_two_factor(
     .await?;
 
     Ok(Redirect::to("/seguranca/2fa").with("status", "Autenticação em duas etapas desativada."))
+}
+
+/// Refuses to drop 2FA for an administrator of a firm whose policy requires it.
+async fn ensure_not_required_by_firm_policy(user_id: i64) -> laravel::Result<()> {
+    let active_firms = db::query!(
+        "SELECT firm_id FROM firm_user
+         WHERE user_id = {user_id} AND active = true AND status = 'ativo' AND removed_at IS NULL"
+    )
+    .select_as::<(i64,)>()
+    .await?;
+    for (firm_id,) in active_firms {
+        if let Some(policy) = FirmSecurityPolicy::for_firm(firm_id).await?
+            && policy.require_2fa_for_admins
+            && is_admin_in_firm(user_id, firm_id).await?
+        {
+            let mut errors = InvalidInput::new();
+            errors.add(
+                "current_password".to_string(),
+                "A política do escritório exige 2FA ativo para administradores.".to_string(),
+            );
+            return Err(errors.into());
+        }
+    }
+    Ok(())
 }

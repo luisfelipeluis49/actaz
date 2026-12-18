@@ -57,43 +57,53 @@ pub async fn save_rate_band(Authenticated(user): Authenticated<User>, request: R
     let payload: RateBandPayload = request.parse()?;
     let firm_id = ctx.firm.id;
     if let Some(id) = payload.rate_band_id {
-        let exists = query!("SELECT EXISTS(SELECT 1 FROM rate_bands WHERE firm_id = {firm_id} AND id = {id})")
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
-        if !exists {
-            return Err(laravel::abort(404));
-        }
-        let name = clean_required(payload.name.as_deref(), "name", 100)?;
-        query!("UPDATE rate_bands SET name = {name} WHERE firm_id = {firm_id} AND id = {id}")
-            .update()
-            .await?;
+        update_rate_band(firm_id, id, &payload).await?;
     } else {
-        let name = clean_required(payload.name.as_deref(), "name", 100)?;
-        let code = payload.code.as_deref().unwrap_or_default().trim();
-        if code.is_empty()
-            || code.len() > 48
-            || !code
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        {
-            return Err(field_error(
-                "code",
-                "Use um código único com letras minúsculas, números e sublinhado.",
-            ));
-        }
-        let collision = query!("SELECT EXISTS(SELECT 1 FROM rate_bands WHERE firm_id = {firm_id} AND code = {code})")
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
-        if collision {
-            return Err(field_error("code", "Já existe uma faixa com esse código."));
-        }
-        query!("INSERT INTO rate_bands (firm_id, code, name) VALUES ({firm_id}, {code}, {name})")
-            .insert()
-            .await?;
+        insert_rate_band(firm_id, &payload).await?;
     }
     Ok(Redirect::to("/erp/horas/tarifas"))
+}
+
+async fn update_rate_band(firm_id: i64, id: i64, payload: &RateBandPayload) -> laravel::Result<()> {
+    let exists = query!("SELECT EXISTS(SELECT 1 FROM rate_bands WHERE firm_id = {firm_id} AND id = {id})")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if !exists {
+        return Err(laravel::abort(404));
+    }
+    let name = clean_required(payload.name.as_deref(), "name", 100)?;
+    query!("UPDATE rate_bands SET name = {name} WHERE firm_id = {firm_id} AND id = {id}")
+        .update()
+        .await?;
+    Ok(())
+}
+
+async fn insert_rate_band(firm_id: i64, payload: &RateBandPayload) -> laravel::Result<()> {
+    let name = clean_required(payload.name.as_deref(), "name", 100)?;
+    let code = payload.code.as_deref().unwrap_or_default().trim();
+    if code.is_empty()
+        || code.len() > 48
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return Err(field_error(
+            "code",
+            "Use um código único com letras minúsculas, números e sublinhado.",
+        ));
+    }
+    let collision = query!("SELECT EXISTS(SELECT 1 FROM rate_bands WHERE firm_id = {firm_id} AND code = {code})")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if collision {
+        return Err(field_error("code", "Já existe uma faixa com esse código."));
+    }
+    query!("INSERT INTO rate_bands (firm_id, code, name) VALUES ({firm_id}, {code}, {name})")
+        .insert()
+        .await?;
+    Ok(())
 }
 
 #[laravel::input]
@@ -178,8 +188,24 @@ pub async fn save_billing_config(
     SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
     let payload: BillingPayload = request.parse()?;
     let firm_id = ctx.firm.id;
-    let mut overrides = std::collections::BTreeMap::new();
-    for (band_id, value) in payload.overrides.unwrap_or_default() {
+    let overrides = override_rates(firm_id, payload.overrides.unwrap_or_default()).await?;
+    let mode = payload.billing_mode.unwrap_or_default();
+    if !["por_hora", "fixo", "mensal", "blended"].contains(&mode.as_str()) {
+        return Err(field_error("billing_mode", "Modo de cobrança inválido."));
+    }
+    let blended = blended_rate(&mode, payload.blended_rate_cents.as_deref())?;
+    let mask = payload.mask_rates.unwrap_or(false);
+    store_billing_config(firm_id, case_id, mode, blended, mask, overrides).await?;
+    Ok(Redirect::to(format!("/erp/horas/processos/{case_id}/configuracao")))
+}
+
+/// Each override band must exist in this firm; the values are kept as submitted.
+async fn override_rates(
+    firm_id: i64,
+    overrides: std::collections::BTreeMap<String, String>,
+) -> laravel::Result<std::collections::BTreeMap<i64, String>> {
+    let mut checked = std::collections::BTreeMap::new();
+    for (band_id, value) in overrides {
         let band_id = band_id
             .parse::<i64>()
             .map_err(|_| field_error("overrides", "Faixa inválida."))?;
@@ -190,21 +216,28 @@ pub async fn save_billing_config(
         if !exists {
             return Err(laravel::abort(404));
         }
-        overrides.insert(band_id, value);
+        checked.insert(band_id, value);
     }
-    let mode = payload.billing_mode.unwrap_or_default();
-    if !["por_hora", "fixo", "mensal", "blended"].contains(&mode.as_str()) {
-        return Err(field_error("billing_mode", "Modo de cobrança inválido."));
+    Ok(checked)
+}
+
+/// The blended rate is required (and parsed) only in `blended` mode.
+fn blended_rate(mode: &str, rate: Option<&str>) -> laravel::Result<Option<i64>> {
+    if mode != "blended" {
+        return Ok(None);
     }
-    let blended = if mode == "blended" {
-        Some(
-            parse_cents(payload.blended_rate_cents.as_deref())?
-                .ok_or_else(|| field_error("blended_rate_cents", "Informe a tarifa blended."))?,
-        )
-    } else {
-        None
-    };
-    let mask = payload.mask_rates.unwrap_or(false);
+    let cents = parse_cents(rate)?.ok_or_else(|| field_error("blended_rate_cents", "Informe a tarifa blended."))?;
+    Ok(Some(cents))
+}
+
+async fn store_billing_config(
+    firm_id: i64,
+    case_id: i64,
+    mode: String,
+    blended: Option<i64>,
+    mask: bool,
+    overrides: std::collections::BTreeMap<i64, String>,
+) -> laravel::Result<()> {
     db::transaction(async |_| {
         query!(
             "INSERT INTO case_billing_configs (firm_id, legal_case_id, billing_mode, blended_rate_cents, mask_rates)
@@ -233,5 +266,5 @@ pub async fn save_billing_config(
         Ok(())
     })
     .await?;
-    Ok(Redirect::to(format!("/erp/horas/processos/{case_id}/configuracao")))
+    Ok(())
 }

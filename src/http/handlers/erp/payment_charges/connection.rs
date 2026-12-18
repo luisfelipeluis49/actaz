@@ -87,6 +87,26 @@ pub(super) async fn validate_connection(
     Ok(Redirect::to(PATH))
 }
 
+/// Asks the provider whether the new key works in the connection's environment.
+async fn ensure_key_is_valid(
+    config: &Section<Site>,
+    credentials: &payments::Credentials,
+    environment: &String,
+) -> laravel::Result<()> {
+    let valid = if config.uses_fake_payment_provider() {
+        payments::PaymentProvider::validate(payments::configured_test_provider(), credentials, environment).await?
+    } else {
+        payments::PaymentProvider::validate(&payments::AsaasProvider, credentials, environment).await?
+    };
+    if !valid {
+        return Err(field_error(
+            "api_key",
+            "Não foi possível validar a nova chave do Asaas.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn rotate_credentials(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -110,17 +130,7 @@ pub(super) async fn rotate_credentials(
         api_key,
         environment: environment.clone(),
     };
-    let valid = if config.uses_fake_payment_provider() {
-        payments::PaymentProvider::validate(payments::configured_test_provider(), &credentials, &environment).await?
-    } else {
-        payments::PaymentProvider::validate(&payments::AsaasProvider, &credentials, &environment).await?
-    };
-    if !valid {
-        return Err(field_error(
-            "api_key",
-            "Não foi possível validar a nova chave do Asaas.",
-        ));
-    }
+    ensure_key_is_valid(&config, &credentials, &environment).await?;
     let identity = if config.uses_fake_payment_provider() {
         payments::PaymentProvider::account_identity(payments::configured_test_provider(), &credentials).await?
     } else {

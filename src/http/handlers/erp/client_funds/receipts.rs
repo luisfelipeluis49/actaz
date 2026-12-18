@@ -30,27 +30,14 @@ pub(super) async fn store_receipt(
     let contact_id = target_id(targets.contact_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
     ensure_exists(ctx.firm.id, "contacts", contact_id).await?;
     let case_id = target_id(targets.legal_case_id.as_ref());
-    if let Some(case_id) = case_id {
-        let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-        if legal_case.contact_id != Some(contact_id) {
-            return Err(laravel::abort(404));
-        }
-        if legal_case.is_sealed {
-            SealedCaseView::record(user.id, &legal_case, "client_fund_receipt").await?;
-        }
-    }
+    check_receipt_case(&user, &ctx, case_id, contact_id).await?;
     let account_id = target_id(targets.account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
     ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
     let input: ReceiptInput = request.validate().await?;
     if input.contact_id != contact_id || input.legal_case_id != case_id || input.account_id != account_id {
         return Err(laravel::abort(404));
     }
-    let cents = input
-        .gross_cents
-        .parse::<i64>()
-        .ok()
-        .filter(|c| *c > 0)
-        .ok_or_else(|| field_error("gross_cents", "Informe o valor em centavos."))?;
+    let cents = parse_gross_cents(&input.gross_cents)?;
     client_funds::create_receipt(
         ctx.firm.id,
         client_funds::NewReceipt {
@@ -67,6 +54,34 @@ pub(super) async fn store_receipt(
     )
     .await?;
     Ok(Redirect::to(PATH))
+}
+
+/// A receipt may only point at a case of the same contact; sealed cases are recorded as viewed.
+async fn check_receipt_case(
+    user: &User,
+    ctx: &FirmContext,
+    case_id: Option<i64>,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    let Some(case_id) = case_id else {
+        return Ok(());
+    };
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    if legal_case.contact_id != Some(contact_id) {
+        return Err(laravel::abort(404));
+    }
+    if legal_case.is_sealed {
+        SealedCaseView::record(user.id, &legal_case, "client_fund_receipt").await?;
+    }
+    Ok(())
+}
+
+fn parse_gross_cents(value: &str) -> laravel::Result<i64> {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|c| *c > 0)
+        .ok_or_else(|| field_error("gross_cents", "Informe o valor em centavos."))
 }
 
 #[laravel::input]

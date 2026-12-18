@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::json;
 
+use crate::models::firm::PublicSiteIdentity;
 use crate::models::{User, record_activity};
 use crate::services::crm_funnel;
 use crate::support::i18n::*;
@@ -47,7 +48,7 @@ pub async fn set_microsoft_connector(
 
     db::transaction(async |tx| {
         crm_funnel::lock_funnel(tx, firm_id).await?;
-        let mut firm = tx
+        let firm = tx
             .query("SELECT * FROM firms WHERE id = $1")
             .bind(firm_id)
             .select_one_as::<crate::models::Firm>()
@@ -56,59 +57,89 @@ pub async fn set_microsoft_connector(
         let mut identity = firm.public_site_identity.clone().unwrap_or_default();
         let was_enabled = identity.microsoft_connector_enabled;
 
-        if input.microsoft_connector_revision != Some(identity.microsoft_connector_revision) {
-            return Err(invalid(
-                "microsoft_connector_revision",
-                SITE_IDENTITY_MICROSOFT_STALE_PT_BR,
-            ));
-        }
+        ensure_connector_revision(&identity, input.microsoft_connector_revision)?;
 
         if enable && !was_enabled {
-            identity.microsoft_connector_enabled = true;
-            identity.microsoft_connector_confirmed_on = Some(crate::services::retention::today()?.to_string());
-            identity.microsoft_connector_confirmed_by = Some(user.id);
-            identity.microsoft_connector_revision = identity.microsoft_connector_revision.saturating_add(1);
+            enable_microsoft_connector(&mut identity, user.id)?;
         } else if !enable && was_enabled {
-            identity.microsoft_connector_enabled = false;
-            identity.microsoft_connector_revision = identity.microsoft_connector_revision.saturating_add(1);
-            tx.query("DELETE FROM connector_connections WHERE firm_id = $1 AND provider = 'microsoft_365'")
-                .bind(firm_id)
-                .delete()
-                .await?;
-            tx.query("DELETE FROM connector_oauth_states WHERE firm_id = $1 AND provider = 'microsoft_365'")
-                .bind(firm_id)
-                .delete()
-                .await?;
+            disable_microsoft_connector(tx, firm_id, &mut identity).await?;
         } else {
             return Ok(());
         }
-
-        let action = if enable {
-            "firm.microsoft_connector_enabled"
-        } else {
-            "firm.microsoft_connector_disabled"
-        };
-        let kind = if enable {
-            "microsoft_connector_enabled"
-        } else {
-            "microsoft_connector_disabled"
-        };
-        update!(firm {
-            public_site_identity: Some(identity)
-        })
-        .await?;
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            action,
-            Some("Firm"),
-            Some(firm_id),
-            json!({ "kind": kind }),
-        )
-        .await?;
-        Ok(())
+        persist_connector_change(&user, firm_id, firm, identity, enable).await
     })
     .await?;
 
     Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+/// Confirms the connector as enabled today by the acting user and bumps the connector revision.
+fn enable_microsoft_connector(identity: &mut PublicSiteIdentity, user_id: i64) -> laravel::Result<()> {
+    identity.microsoft_connector_enabled = true;
+    identity.microsoft_connector_confirmed_on = Some(crate::services::retention::today()?.to_string());
+    identity.microsoft_connector_confirmed_by = Some(user_id);
+    identity.microsoft_connector_revision = identity.microsoft_connector_revision.saturating_add(1);
+    Ok(())
+}
+
+fn ensure_connector_revision(identity: &PublicSiteIdentity, submitted: Option<u64>) -> laravel::Result<()> {
+    if submitted != Some(identity.microsoft_connector_revision) {
+        return Err(invalid(
+            "microsoft_connector_revision",
+            SITE_IDENTITY_MICROSOFT_STALE_PT_BR,
+        ));
+    }
+    Ok(())
+}
+
+/// Switching the connector off bumps its revision and removes the stored connections and pending OAuth states.
+async fn disable_microsoft_connector(
+    tx: &mut db::Transaction<'_>,
+    firm_id: i64,
+    identity: &mut PublicSiteIdentity,
+) -> laravel::Result<()> {
+    identity.microsoft_connector_enabled = false;
+    identity.microsoft_connector_revision = identity.microsoft_connector_revision.saturating_add(1);
+    tx.query("DELETE FROM connector_connections WHERE firm_id = $1 AND provider = 'microsoft_365'")
+        .bind(firm_id)
+        .delete()
+        .await?;
+    tx.query("DELETE FROM connector_oauth_states WHERE firm_id = $1 AND provider = 'microsoft_365'")
+        .bind(firm_id)
+        .delete()
+        .await?;
+    Ok(())
+}
+
+async fn persist_connector_change(
+    user: &User,
+    firm_id: i64,
+    mut firm: crate::models::Firm,
+    identity: PublicSiteIdentity,
+    enable: bool,
+) -> laravel::Result<()> {
+    let action = if enable {
+        "firm.microsoft_connector_enabled"
+    } else {
+        "firm.microsoft_connector_disabled"
+    };
+    let kind = if enable {
+        "microsoft_connector_enabled"
+    } else {
+        "microsoft_connector_disabled"
+    };
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        action,
+        Some("Firm"),
+        Some(firm_id),
+        json!({ "kind": kind }),
+    )
+    .await?;
+    Ok(())
 }

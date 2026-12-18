@@ -4,49 +4,88 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let mut receipts = client_funds::receipts(ctx.firm.id).await?;
-    for row in &mut receipts {
-        if let Some(case_id) = row.legal_case_id {
-            if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
-                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-                if case.is_sealed {
-                    SealedCaseView::record(user.id, &case, "client_fund_receipt").await?;
-                    row.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
-                } else {
-                    row.case_reference = case.case_number;
-                }
-            } else {
-                row.legal_case_id = None;
-                row.case_reference = Some("Processo restrito".to_owned());
-                row.description = "Processo restrito".to_owned();
-            }
-        }
-    }
+    hide_restricted_receipt_cases(&user, &ctx, &mut receipts).await?;
     let balances = client_funds::client_fund_balances(ctx.firm.id).await?;
-    let mut statements = client_funds::statements(ctx.firm.id).await?;
-    let mut visible_statements = Vec::new();
-    for statement in statements {
-        let items = client_funds::statement_items(ctx.firm.id, statement.id).await?;
-        let mut can_view = true;
-        for item in items {
-            if let Some(case_id) = item.legal_case_id
-                && !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?
-            {
-                can_view = false;
-                break;
+    let statements = visible_statements(&user, &ctx).await?;
+    let authorizations = visible_authorizations(&user, &ctx).await?;
+    let (case_options, retention_agreements) = case_choices(&user, &ctx).await?;
+    let clients = client_choices(&ctx).await?;
+    let accounts = account_choices(&ctx).await?;
+    let expense_options = expense_choices(&user, &ctx).await?;
+    let fee_titles = visible_fee_titles(&user, &ctx).await?;
+    let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
+    let bank_details = bank_details_for_clients(&ctx, &clients, can_manage).await?;
+    Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
+        authorizations=>authorizations,retention_agreements=>retention_agreements,fee_titles=>fee_titles,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
+        .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
+}
+
+/// Receipts on restricted cases keep their amounts but lose the case number and description.
+async fn hide_restricted_receipt_cases(
+    user: &User,
+    ctx: &FirmContext,
+    receipts: &mut [client_funds::ClientFundReceipt],
+) -> laravel::Result<()> {
+    for row in receipts {
+        let Some(case_id) = row.legal_case_id else {
+            continue;
+        };
+        if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_receipt").await?;
+                row.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+            } else {
+                row.case_reference = case.case_number;
             }
-        }
-        for expense in client_funds::statement_expenses(ctx.firm.id, statement.id).await? {
-            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
-                can_view = false;
-                break;
-            }
-        }
-        if can_view {
-            visible_statements.push(statement);
+        } else {
+            row.legal_case_id = None;
+            row.case_reference = Some("Processo restrito".to_owned());
+            row.description = "Processo restrito".to_owned();
         }
     }
-    statements = visible_statements;
-    let mut visible_authorizations = Vec::new();
+    Ok(())
+}
+
+async fn visible_statements(
+    user: &User,
+    ctx: &FirmContext,
+) -> laravel::Result<Vec<client_funds::ClientFundStatementRow>> {
+    let mut visible = Vec::new();
+    for statement in client_funds::statements(ctx.firm.id).await? {
+        if statement_visible(user, ctx, statement.id).await? {
+            visible.push(statement);
+        }
+    }
+    Ok(visible)
+}
+
+/// A statement is visible only when the user can view every case behind its items and expenses.
+async fn statement_visible(user: &User, ctx: &FirmContext, statement_id: i64) -> laravel::Result<bool> {
+    let items = client_funds::statement_items(ctx.firm.id, statement_id).await?;
+    let mut can_view = true;
+    for item in items {
+        if let Some(case_id) = item.legal_case_id
+            && !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?
+        {
+            can_view = false;
+            break;
+        }
+    }
+    for expense in client_funds::statement_expenses(ctx.firm.id, statement_id).await? {
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
+            can_view = false;
+            break;
+        }
+    }
+    Ok(can_view)
+}
+
+async fn visible_authorizations(
+    user: &User,
+    ctx: &FirmContext,
+) -> laravel::Result<Vec<client_funds::FeeAuthorizationRow>> {
+    let mut visible = Vec::new();
     for authorization in client_funds::fee_authorizations(ctx.firm.id).await? {
         if let Some(case_id) = authorization.legal_case_id {
             if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
@@ -57,9 +96,16 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
                 SealedCaseView::record(user.id, &case, "client_fund_authorization").await?;
             }
         }
-        visible_authorizations.push(authorization);
+        visible.push(authorization);
     }
-    let authorizations = visible_authorizations;
+    Ok(visible)
+}
+
+/// Case and retention-agreement choices for the new-statement form.
+async fn case_choices(
+    user: &User,
+    ctx: &FirmContext,
+) -> laravel::Result<(Vec<CaseChoice>, Vec<RetentionAgreementChoice>)> {
     let cases = LegalCase::query()
         .filter(LegalCase::visible_to(user.id, ctx.firm.id))
         .get()
@@ -74,34 +120,52 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
         }
-        for agreement in case_fees::agreements(ctx.firm.id, case.id).await? {
-            if agreement.has_retention_clause
-                && let Some(contact_id) = agreement.client_contact_id
-            {
-                retention_agreements.push(RetentionAgreementChoice {
-                    id: agreement.id,
-                    legal_case_id: agreement.legal_case_id,
-                    contact_id,
-                    version: agreement.version,
-                    case_reference: reference.clone(),
-                    reference: agreement
-                        .contract_reference
-                        .unwrap_or_else(|| format!("Acordo v{}", agreement.version)),
-                });
-            }
-        }
+        push_retention_choices(ctx, &case, &reference, &mut retention_agreements).await?;
         case_options.push(CaseChoice {
             id: case.id,
             contact_id: case.contact_id,
             reference,
         });
     }
+    Ok((case_options, retention_agreements))
+}
+
+async fn push_retention_choices(
+    ctx: &FirmContext,
+    case: &LegalCase,
+    reference: &str,
+    out: &mut Vec<RetentionAgreementChoice>,
+) -> laravel::Result<()> {
+    for agreement in case_fees::agreements(ctx.firm.id, case.id).await? {
+        if agreement.has_retention_clause
+            && let Some(contact_id) = agreement.client_contact_id
+        {
+            out.push(RetentionAgreementChoice {
+                id: agreement.id,
+                legal_case_id: agreement.legal_case_id,
+                contact_id,
+                version: agreement.version,
+                case_reference: reference.to_owned(),
+                reference: agreement
+                    .contract_reference
+                    .unwrap_or_else(|| format!("Acordo v{}", agreement.version)),
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn client_choices(ctx: &FirmContext) -> laravel::Result<Vec<ClientChoice>> {
     let firm_id = ctx.firm.id;
-    let clients =
+    Ok(
         db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id} AND contact_type='client' ORDER BY name,id")
             .select_as::<ClientChoice>()
-            .await?;
-    let accounts = finance::accounts(ctx.firm.id)
+            .await?,
+    )
+}
+
+async fn account_choices(ctx: &FirmContext) -> laravel::Result<Vec<AccountChoice>> {
+    Ok(finance::accounts(ctx.firm.id)
         .await?
         .into_iter()
         .map(|a| AccountChoice {
@@ -110,7 +174,12 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
             kind: a.kind,
             active: a.active,
         })
-        .collect::<Vec<_>>();
+        .collect())
+}
+
+/// Case expenses that are advanced by the firm, reimbursable, have receipts and are not yet in a statement.
+async fn expense_choices(user: &User, ctx: &FirmContext) -> laravel::Result<Vec<ExpenseChoice>> {
+    let firm_id = ctx.firm.id;
     let expenses=db::query!("SELECT e.id,lc.contact_id,c.name AS client_name,e.amount_cents::text AS amount_cents,e.legal_case_id
         FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
@@ -130,33 +199,45 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
             });
         }
     }
+    Ok(expense_options)
+}
+
+async fn visible_fee_titles(
+    user: &User,
+    ctx: &FirmContext,
+) -> laravel::Result<Vec<client_funds::FeeRetentionTitleChoice>> {
     let mut fee_titles = Vec::new();
     for title in client_funds::open_fee_retention_titles(ctx.firm.id).await? {
-        if let Some(case_id) = title.legal_case_id {
-            if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
-                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-                if case.is_sealed {
-                    SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
-                }
-                fee_titles.push(title);
-            }
-        } else {
+        let Some(case_id) = title.legal_case_id else {
             fee_titles.push(title);
+            continue;
+        };
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+            continue;
+        }
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
+        }
+        fee_titles.push(title);
+    }
+    Ok(fee_titles)
+}
+
+/// Bank details are only read for users who can manage client funds.
+async fn bank_details_for_clients(
+    ctx: &FirmContext,
+    clients: &[ClientChoice],
+    can_manage: bool,
+) -> laravel::Result<Vec<(i64, String)>> {
+    if !can_manage {
+        return Ok(Vec::new());
+    }
+    let mut details = Vec::new();
+    for client in clients {
+        if let Some(value) = client_funds::bank_details(ctx.firm.id, client.id).await? {
+            details.push((client.id, value));
         }
     }
-    let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
-    let bank_details = if can_manage {
-        let mut details = Vec::new();
-        for client in &clients {
-            if let Some(value) = client_funds::bank_details(ctx.firm.id, client.id).await? {
-                details.push((client.id, value));
-            }
-        }
-        details
-    } else {
-        Vec::new()
-    };
-    Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
-        authorizations=>authorizations,retention_agreements=>retention_agreements,fee_titles=>fee_titles,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
-        .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
+    Ok(details)
 }

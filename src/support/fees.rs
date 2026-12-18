@@ -85,7 +85,6 @@ fn percentage(cents: i64, bps: u16) -> i64 {
 }
 
 pub fn assess(input: &FeeInput, practice_area: &str, minimum: Option<i64>) -> Assessment {
-    use FeeMode::*;
     let mut result = Assessment {
         minimum_cents: minimum,
         ..Assessment::default()
@@ -98,30 +97,14 @@ pub fn assess(input: &FeeInput, practice_area: &str, minimum: Option<i64>) -> As
         );
         return result;
     };
-    let fixed = input.fixed_cents.filter(|cents| (0..=MAX_CENTS).contains(cents));
     let bps = input.percentage_bps.filter(|bps| (1..=10_000).contains(bps));
-    let units = input.units.filter(|units| (1..=MAX_UNITS).contains(units));
-    let has_success = matches!(mode, Exito | Hibrido);
+    let has_success = matches!(mode, FeeMode::Exito | FeeMode::Hibrido);
 
     if has_success {
         assess_success(input, mode, practice_area, bps, &mut result);
     }
 
-    let contractual = match mode {
-        Fixo => fixed,
-        PercentualSobreValorCausa => input
-            .claim_cents
-            .filter(|cents| (1..=MAX_CENTS).contains(cents))
-            .zip(bps)
-            .map(|(claim, bps)| percentage(claim, bps)),
-        Exito => result.success_cents,
-        PorHora | MensalPartido => fixed.zip(units).map(|(rate, units)| rate * i64::from(units)),
-        Hibrido => fixed
-            .filter(|cents| *cents > 0)
-            .zip(result.success_cents)
-            .map(|(fixed, success)| fixed + success),
-    };
-    let Some(contractual) = contractual else {
+    let Some(contractual) = contractual_cents(input, mode, bps, result.success_cents) else {
         result.block(
             "fee_values",
             "Preencha os valores exigidos para a modalidade de honorários.",
@@ -131,8 +114,36 @@ pub fn assess(input: &FeeInput, practice_area: &str, minimum: Option<i64>) -> As
     };
     result.contractual_cents = Some(contractual);
 
+    assess_pro_bono(input, mode, contractual, has_success, &mut result);
+    assess_minimum(input, contractual, minimum, &mut result);
+    assess_quota_litis(input, contractual, has_success, &mut result);
+    result
+}
+
+/// The contractual fee for the mode, or `None` when its required values are missing or out of range.
+fn contractual_cents(input: &FeeInput, mode: FeeMode, bps: Option<u16>, success_cents: Option<i64>) -> Option<i64> {
+    use FeeMode::*;
+    let fixed = input.fixed_cents.filter(|cents| (0..=MAX_CENTS).contains(cents));
+    let units = input.units.filter(|units| (1..=MAX_UNITS).contains(units));
+    match mode {
+        Fixo => fixed,
+        PercentualSobreValorCausa => input
+            .claim_cents
+            .filter(|cents| (1..=MAX_CENTS).contains(cents))
+            .zip(bps)
+            .map(|(claim, bps)| percentage(claim, bps)),
+        Exito => success_cents,
+        PorHora | MensalPartido => fixed.zip(units).map(|(rate, units)| rate * i64::from(units)),
+        Hibrido => fixed
+            .filter(|cents| *cents > 0)
+            .zip(success_cents)
+            .map(|(fixed, success)| fixed + success),
+    }
+}
+
+fn assess_pro_bono(input: &FeeInput, mode: FeeMode, contractual: i64, has_success: bool, result: &mut Assessment) {
     if input.pro_bono {
-        if mode != Fixo || contractual != 0 {
+        if mode != FeeMode::Fixo || contractual != 0 {
             result.block(
                 "pro_bono_paid",
                 "A atuação pro bono exige honorários fixos de valor zero.",
@@ -152,7 +163,9 @@ pub fn assess(input: &FeeInput, practice_area: &str, minimum: Option<i64>) -> As
             "CED, arts. 30 e 48",
         );
     }
+}
 
+fn assess_minimum(input: &FeeInput, contractual: i64, minimum: Option<i64>, result: &mut Assessment) {
     if minimum.is_some_and(|minimum| contractual < minimum) && !input.pro_bono {
         result.warn(
             "below_minimum",
@@ -160,24 +173,28 @@ pub fn assess(input: &FeeInput, practice_area: &str, minimum: Option<i64>) -> As
             "CED, art. 48, § 6º; EOAB, art. 58, V",
         );
     }
+}
 
-    if has_success
-        && let (Some(benefit), Some(sucumbencia)) = (
-            input.benefit_cents,
-            input.sucumbencia_cents.filter(|cents| (0..=MAX_CENTS).contains(cents)),
-        )
-    {
-        let combined = contractual + sucumbencia;
-        result.combined_cents = Some(combined);
-        if combined * 2 > benefit {
-            result.block(
-                "quota_litis_limit",
-                "Honorários contratuais e sucumbência estimada excedem 50% do benefício econômico estimado.",
-                "CED, art. 50",
-            );
-        }
+/// Contractual fees plus the estimated sucumbência may not exceed half of the estimated economic benefit.
+fn assess_quota_litis(input: &FeeInput, contractual: i64, has_success: bool, result: &mut Assessment) {
+    if !has_success {
+        return;
     }
-    result
+    let (Some(benefit), Some(sucumbencia)) = (
+        input.benefit_cents,
+        input.sucumbencia_cents.filter(|cents| (0..=MAX_CENTS).contains(cents)),
+    ) else {
+        return;
+    };
+    let combined = contractual + sucumbencia;
+    result.combined_cents = Some(combined);
+    if combined * 2 > benefit {
+        result.block(
+            "quota_litis_limit",
+            "Honorários contratuais e sucumbência estimada excedem 50% do benefício econômico estimado.",
+            "CED, art. 50",
+        );
+    }
 }
 
 fn assess_success(input: &FeeInput, mode: FeeMode, practice_area: &str, bps: Option<u16>, result: &mut Assessment) {
@@ -206,6 +223,10 @@ fn assess_success(input: &FeeInput, mode: FeeMode, practice_area: &str, bps: Opt
             "CED, art. 50",
         );
     }
+    warn_success_moderation(practice_area, bps, non_economic, result);
+}
+
+fn warn_success_moderation(practice_area: &str, bps: Option<u16>, non_economic: bool, result: &mut Assessment) {
     if bps.is_some_and(|bps| bps > 3000) {
         result.warn(
             "success_moderation",

@@ -140,6 +140,33 @@ async fn budget_index(Authenticated(user): Authenticated<User>, request: Request
     .with_header("cache-control", "private, no-store"))
 }
 
+/// Checks each submitted line against the line it was loaded from, then parses the planned amounts.
+fn resolve_budget_lines(
+    lines: &[BudgetLineTargets],
+    submitted: Vec<BudgetLineInput>,
+) -> laravel::Result<Vec<(i64, i16, i64)>> {
+    let mut resolved = Vec::with_capacity(submitted.len());
+    for line in submitted {
+        if let Some(line_id) = line.line_id {
+            let target = lines
+                .iter()
+                .find(|target| optional_target_id(target.line_id.as_ref()).ok().flatten() == Some(line_id))
+                .ok_or_else(|| laravel::abort(404))?;
+            if optional_target_id(target.category_id.as_ref())? != Some(line.category_id)
+                || optional_target_id(target.month.as_ref())? != Some(i64::from(line.month))
+            {
+                return Err(laravel::abort(404));
+            }
+        }
+        let cents = line.planned_cents.parse::<i64>().map_err(|_| laravel::abort(422))?;
+        if !(1..=12).contains(&line.month) || cents < 0 {
+            return Err(laravel::abort(422));
+        }
+        resolved.push((line.category_id, line.month, cents));
+    }
+    Ok(resolved)
+}
+
 async fn budget_save(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
@@ -168,25 +195,7 @@ async fn budget_save(Authenticated(user): Authenticated<User>, request: Request)
             return Err(laravel::abort(404));
         }
     }
-    let mut resolved = Vec::with_capacity(input.lines.len());
-    for line in input.lines {
-        if let Some(line_id) = line.line_id {
-            let target = lines
-                .iter()
-                .find(|target| optional_target_id(target.line_id.as_ref()).ok().flatten() == Some(line_id))
-                .ok_or_else(|| laravel::abort(404))?;
-            if optional_target_id(target.category_id.as_ref())? != Some(line.category_id)
-                || optional_target_id(target.month.as_ref())? != Some(i64::from(line.month))
-            {
-                return Err(laravel::abort(404));
-            }
-        }
-        let cents = line.planned_cents.parse::<i64>().map_err(|_| laravel::abort(422))?;
-        if !(1..=12).contains(&line.month) || cents < 0 {
-            return Err(laravel::abort(422));
-        }
-        resolved.push((line.category_id, line.month, cents));
-    }
+    let resolved = resolve_budget_lines(&lines, input.lines)?;
     finance_books::save_budget(
         ctx.firm.id,
         input.year,

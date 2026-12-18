@@ -18,18 +18,8 @@ struct AccessReviewHistoryRow {
     notes: Option<String>,
 }
 
-pub async fn access_review(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
-
-    let report = user_lifecycle::build_access_review(ctx.firm.id).await?;
-    let raw_reviews = AccessReview::query()
-        .filter(AccessReview::firm_id.eq(ctx.firm.id))
-        .order_by(AccessReview::id.desc())
-        .limit(20)
-        .get()
-        .await?;
-
+/// Recent reviews with the reviewer's display name (falls back to the user id when the user is gone).
+async fn review_history_rows(raw_reviews: Vec<AccessReview>) -> laravel::Result<Vec<AccessReviewHistoryRow>> {
     let mut reviews = Vec::with_capacity(raw_reviews.len());
     for rev in raw_reviews {
         let reviewer_name = User::find(rev.reviewed_by_user_id)
@@ -46,6 +36,22 @@ pub async fn access_review(Authenticated(user): Authenticated<User>) -> laravel:
             notes: rev.notes,
         });
     }
+    Ok(reviews)
+}
+
+pub async fn access_review(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+
+    let report = user_lifecycle::build_access_review(ctx.firm.id).await?;
+    let raw_reviews = AccessReview::query()
+        .filter(AccessReview::firm_id.eq(ctx.firm.id))
+        .order_by(AccessReview::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+
+    let reviews = review_history_rows(raw_reviews).await?;
 
     Ok(inertia::render(
         "Erp/Adm/AccessReview",

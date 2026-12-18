@@ -318,12 +318,43 @@ fn firms_with_permission(user_id: i64, firm_id: i64, permission: &'static str) -
         .select_column(FirmUser::firm_id)
 }
 
+/// The columns of a case that change with its sealing, computed before the transaction starts.
+struct SealingFields {
+    strict_seal: bool,
+    portal_enabled: bool,
+    portal_status_summary_encrypted: Option<Encrypted<String>>,
+    confidentiality_level: String,
+}
+
 /// Writing sealed state. Callers log `legal_case.sealed` / `legal_case.unsealed` themselves.
 impl LegalCase {
     /// Stores `text` (and `is_sealed`) through [`CaseText::stored`]: plain columns, or placeholder plus ciphertext.
     pub async fn write_text(&mut self, text: CaseText, sealed: bool) -> laravel::Result<()> {
         let was_sealed = self.is_sealed;
         let stored = text.stored(self.firm_id, sealed)?;
+        // Sealing a case makes it strict by default (owner decision, ADR 0017); a partner or the responsible
+        // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
+        // `legal_case.strict_seal_disabled`.
+        let fields = self.sealing_fields(sealed);
+        Box::pin(db::transaction(async |_| {
+            self.persist_text(stored, fields, sealed).await?;
+            self.follow_sealing(sealed, was_sealed).await
+        }))
+        .await?;
+        if !sealed {
+            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+                firm_id: self.firm_id,
+                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
+                source_id: self.id,
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Columns that follow the sealing: strictness, the client portal and the confidentiality level.
+    fn sealing_fields(&self, sealed: bool) -> SealingFields {
+        let was_sealed = self.is_sealed;
         // Sealing a case makes it strict by default (owner decision, ADR 0017); a partner or the responsible
         // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
         // `legal_case.strict_seal_disabled`.
@@ -341,82 +372,76 @@ impl LegalCase {
         } else {
             self.confidentiality_level.clone()
         };
-        Box::pin(db::transaction(async |_| {
-            if sealed {
-                db::query!(
-                    "UPDATE legal_cases SET portal_enabled = false, portal_status_summary_encrypted = NULL
-                     WHERE firm_id = {self.firm_id} AND id = {self.id} AND portal_enabled = true"
-                )
-                .update()
-                .await?;
-            }
+        SealingFields {
+            strict_seal,
+            portal_enabled,
+            portal_status_summary_encrypted,
+            confidentiality_level,
+        }
+    }
+
+    async fn persist_text(&mut self, stored: StoredText, fields: SealingFields, sealed: bool) -> laravel::Result<()> {
+        let was_sealed = self.is_sealed;
+        if sealed {
+            db::query!(
+                "UPDATE legal_cases SET portal_enabled = false, portal_status_summary_encrypted = NULL
+                 WHERE firm_id = {self.firm_id} AND id = {self.id} AND portal_enabled = true"
+            )
+            .update()
+            .await?;
+        }
+        update!(self {
+            is_sealed: sealed,
+            confidentiality_level: fields.confidentiality_level,
+            strict_seal: fields.strict_seal,
+            portal_enabled: fields.portal_enabled,
+            portal_status_summary_encrypted: fields.portal_status_summary_encrypted,
+            title: stored.title,
+            case_number: stored.case_number,
+            subject: stored.subject,
+            opposing_party: stored.opposing_party,
+            description: stored.description,
+            sealed_text: stored.sealed_text,
+            case_number_index: stored.case_number_index,
+        })
+        .await?;
+        // Sealing again starts a new secrecy: a previous lifting no longer applies (#105).
+        if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
             update!(self {
-                is_sealed: sealed,
-                confidentiality_level: confidentiality_level,
-                strict_seal: strict_seal,
-                portal_enabled: portal_enabled,
-                portal_status_summary_encrypted: portal_status_summary_encrypted,
-                title: stored.title,
-                case_number: stored.case_number,
-                subject: stored.subject,
-                opposing_party: stored.opposing_party,
-                description: stored.description,
-                sealed_text: stored.sealed_text,
-                case_number_index: stored.case_number_index,
+                secrecy_lifted_on: None::<civil::Date>,
+                secrecy_lifted_by_user_id: None::<i64>,
+                secrecy_lift_decision: None::<String>,
             })
             .await?;
-            // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
-            // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
-            // Sealing again starts a new secrecy: a previous lifting no longer applies (#105).
-            if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
-                update!(self {
-                    secrecy_lifted_on: None::<civil::Date>,
-                    secrecy_lifted_by_user_id: None::<i64>,
-                    secrecy_lift_decision: None::<String>,
-                })
-                .await?;
-            }
-            if sealed || was_sealed {
-                Box::pin(crate::models::Publication::reseal_for_case(
-                    self.firm_id,
-                    self.id,
-                    sealed,
-                ))
-                .await?;
-                // Filing proofs of its deadlines follow it too (#29, ADR 0015).
-                Box::pin(crate::models::FilingProof::reseal_for_case(
-                    self.firm_id,
-                    self.id,
-                    sealed,
-                ))
-                .await?;
-                if sealed {
-                    Box::pin(crate::services::rag::purge_case(self.firm_id, self.id)).await?;
-                    Box::pin(crate::services::agent_runtime::scrub_runs_for_case(
-                        self.firm_id,
-                        self.id,
-                        "[sigiloso]",
-                    ))
-                    .await?;
-                    Box::pin(crate::services::document_validation::scrub_for_case(
-                        self.firm_id,
-                        self.id,
-                        "[sigiloso]",
-                    ))
-                    .await?;
-                    Box::pin(crate::services::portal::disable_for_sealed_case(self.firm_id, self.id)).await?;
-                }
-            }
-            Ok(())
-        }))
-        .await?;
-        if !sealed {
-            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
-                firm_id: self.firm_id,
-                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
-                source_id: self.id,
-            })
-            .await;
+        }
+        Ok(())
+    }
+
+    /// The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
+    /// unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
+    async fn follow_sealing(&self, sealed: bool, was_sealed: bool) -> laravel::Result<()> {
+        if !sealed && !was_sealed {
+            return Ok(());
+        }
+        let (firm_id, id) = (self.firm_id, self.id);
+        Box::pin(crate::models::Publication::reseal_for_case(firm_id, id, sealed)).await?;
+        // Filing proofs of its deadlines follow it too (#29, ADR 0015).
+        Box::pin(crate::models::FilingProof::reseal_for_case(firm_id, id, sealed)).await?;
+        if sealed {
+            Box::pin(crate::services::rag::purge_case(firm_id, id)).await?;
+            Box::pin(crate::services::agent_runtime::scrub_runs_for_case(
+                firm_id,
+                id,
+                "[sigiloso]",
+            ))
+            .await?;
+            Box::pin(crate::services::document_validation::scrub_for_case(
+                firm_id,
+                id,
+                "[sigiloso]",
+            ))
+            .await?;
+            Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, id)).await?;
         }
         Ok(())
     }

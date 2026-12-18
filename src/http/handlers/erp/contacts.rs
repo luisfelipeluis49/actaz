@@ -1,6 +1,6 @@
 use laravel::auth::Authenticated;
 use laravel::db::{self, query};
-use laravel::inertia::{self, Page, props};
+use laravel::inertia::{self, Page, Props, props};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
@@ -89,20 +89,7 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(ContactPolicy::view_any, ctx.firm.id).await?;
 
-    let mut condition = Contact::firm_id.eq(ctx.firm.id);
-    if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
-        condition &= search_condition(term);
-    }
-    if let Some(value) = &filters.contact_type {
-        condition &= Contact::contact_type.eq(value);
-    }
-    if let Some(value) = &filters.status {
-        condition &= Contact::status.eq(value);
-    }
-    if let Some(value) = &filters.source {
-        condition &= Contact::source.eq(value);
-    }
-
+    let condition = contact_condition(ctx.firm.id, &filters);
     let contacts = db::table("contacts")
         .select(["id", "name", "email", "phone", "contact_type", "status", "source"])
         .filter(condition)
@@ -133,20 +120,7 @@ pub async fn export_csv(
     user.authorize(ContactPolicy::view_any, ctx.firm.id).await?;
     crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
 
-    let mut condition = Contact::firm_id.eq(ctx.firm.id);
-    if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
-        condition &= search_condition(term);
-    }
-    if let Some(value) = &filters.contact_type {
-        condition &= Contact::contact_type.eq(value);
-    }
-    if let Some(value) = &filters.status {
-        condition &= Contact::status.eq(value);
-    }
-    if let Some(value) = &filters.source {
-        condition &= Contact::source.eq(value);
-    }
-
+    let condition = contact_condition(ctx.firm.id, &filters);
     let contacts = db::table("contacts")
         .select(["id", "name", "email", "phone", "contact_type", "status", "source"])
         .filter(condition)
@@ -156,6 +130,22 @@ pub async fn export_csv(
         .await?;
 
     let row_count = contacts.len();
+    let csv = contacts_csv(&contacts);
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "contacts_csv", row_count).await?;
+
+    Ok(
+        laravel::http::Download::new("contatos.csv", csv.into_bytes())
+            .content_type("text/csv; charset=utf-8")
+            .with_headers([
+                ("cache-control", "private, no-store"),
+                ("x-content-type-options", "nosniff"),
+            ])
+            .into_response(),
+    )
+}
+
+/// CSV body for the contact export: a header row, then one CRLF-terminated line per contact.
+fn contacts_csv(contacts: &[ContactListRow]) -> String {
     let mut csv = vec!["id,nome,email,telefone,tipo,status,origem".to_owned()];
     for c in contacts {
         csv.push(format!(
@@ -169,17 +159,7 @@ pub async fn export_csv(
             crate::services::export_guard::csv_cell(&c.source),
         ));
     }
-    crate::services::export_guard::record_export(ctx.firm.id, user.id, "contacts_csv", row_count).await?;
-
-    Ok(
-        laravel::http::Download::new("contatos.csv", (csv.join("\r\n") + "\r\n").into_bytes())
-            .content_type("text/csv; charset=utf-8")
-            .with_headers([
-                ("cache-control", "private, no-store"),
-                ("x-content-type-options", "nosniff"),
-            ])
-            .into_response(),
-    )
+    csv.join("\r\n") + "\r\n"
 }
 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -211,16 +191,7 @@ pub async fn store(
         newsletter: legal_triage && input.newsletter,
         text_version: input.consent_text_version,
     };
-    if (consents.sensitive_data || consents.newsletter) && input.channel.is_none() {
-        let mut errors = InvalidInput::new();
-        errors.add("channel", "Informe o canal em que a autorização foi dada.");
-        return Err(errors.into());
-    }
-    if consents.newsletter && input.email.is_none() {
-        let mut errors = InvalidInput::new();
-        errors.add("email", "Informe o e-mail autorizado para receber novidades.");
-        return Err(errors.into());
-    }
+    check_consent_evidence(&consents, input.channel.is_some(), input.email.is_some())?;
 
     let consent_channel = input.channel.unwrap_or_else(|| "staff".to_owned());
     channel_capture::capture(
@@ -250,15 +221,67 @@ pub async fn store(
     Ok(Redirect::to("/erp/crm/contacts"))
 }
 
+/// Consents that need evidence are refused without it: a channel for any consent, an e-mail for newsletters.
+fn check_consent_evidence(consents: &ConsentChoices, has_channel: bool, has_email: bool) -> laravel::Result<()> {
+    if (consents.sensitive_data || consents.newsletter) && !has_channel {
+        let mut errors = InvalidInput::new();
+        errors.add("channel", "Informe o canal em que a autorização foi dada.");
+        return Err(errors.into());
+    }
+    if consents.newsletter && !has_email {
+        let mut errors = InvalidInput::new();
+        errors.add("email", "Informe o e-mail autorizado para receber novidades.");
+        return Err(errors.into());
+    }
+    Ok(())
+}
+
 pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let contact = find_contact(ctx.firm.id, contact_id).await?;
     user.authorize(ContactPolicy::view, &contact).await?;
     let legal_triage = can_perform_legal_triage(&ctx).await?;
     let can_revoke = ContactPolicy::create(&user, ctx.firm.id).await;
+    let consents = consent_summaries(&user, ctx.firm.id, contact.id).await?;
+
+    user.authorize(ContactInteractionPolicy::view_any, ctx.firm.id).await?;
+    let member_id = ctx.membership.id;
+    let assisted_ids = assisted_opportunity_ids(ctx.firm.id, contact.id, member_id).await?;
+    let can_log_interactions = !assisted_ids.is_empty()
+        || (ctx.membership.supervision_kind.is_none() && ContactInteractionPolicy::create(&user, ctx.firm.id).await);
+    let related = related_props(&user, &ctx, &contact, legal_triage, can_revoke).await?;
+
+    let mut props = props! {
+        portal_access => crate::models::PortalAccess::find_for_contact(ctx.firm.id, contact.id).await?,
+        can_manage_portal => crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await,
+        firm => &ctx.firm,
+        contact => &contact,
+        subject => contact.subject.as_deref().filter(|_| legal_triage || !assisted_ids.is_empty()),
+        description => contact.description.as_deref().filter(|_| legal_triage || !assisted_ids.is_empty()),
+        consents => consents,
+        can_revoke => can_revoke,
+        can_erase => ContactPolicy::erase(&user, &contact).await,
+        retention_due => crate::services::crm_retention::due(ctx.firm.id, contact.id).await?,
+        can_log_interactions => can_log_interactions,
+        legal_interactions => legal_triage || !assisted_ids.is_empty(),
+        is_supervised => ctx.membership.supervision_kind.is_some(),
+        assisted_ids => assisted_ids,
+        assistant_manager_id => member_id,
+        assistant_options => funnel::assistant_options(&user, ctx.firm.id).await?,
+        can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
+    };
+    props.extend(related);
+    Ok(inertia::render("Erp/Crm/ContactDetail", props)
+        .without_ssr()
+        .encrypt_history(true)
+        .with_header("cache-control", "private, no-store"))
+}
+
+/// Consent summaries for the detail page; only consents the viewer may see are listed.
+async fn consent_summaries(user: &User, firm_id: i64, contact_id: i64) -> laravel::Result<Vec<serde_json::Value>> {
     let mut consents = Vec::new();
     for purpose in ConsentPurpose::ALL {
-        if let Some(consent) = contact_intake::current_consent(ctx.firm.id, contact.id, purpose).await? {
+        if let Some(consent) = contact_intake::current_consent(firm_id, contact_id, purpose).await? {
             user.authorize(ContactConsentPolicy::view, &consent).await?;
             consents.push(json!({
                 "purpose": consent.purpose,
@@ -267,11 +290,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             }));
         }
     }
+    Ok(consents)
+}
 
-    user.authorize(ContactInteractionPolicy::view_any, ctx.firm.id).await?;
-    let firm_id = ctx.firm.id;
-    let member_id = ctx.membership.id;
-    let assisted_ids = query!(
+/// Ids of the opportunities on this contact that the viewing member assists.
+async fn assisted_opportunity_ids(firm_id: i64, contact_id: i64, member_id: i64) -> laravel::Result<Vec<i64>> {
+    let ids = query!(
         "SELECT id FROM opportunities WHERE firm_id = {firm_id}
         AND contact_id = {contact_id} AND assistant_membership_id = {member_id}"
     )
@@ -280,65 +304,43 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     .into_iter()
     .map(|(id,)| id)
     .collect::<Vec<_>>();
-    let can_log_interactions = !assisted_ids.is_empty()
-        || (ctx.membership.supervision_kind.is_none() && ContactInteractionPolicy::create(&user, firm_id).await);
-    let interactions = contact_interactions::timeline(firm_id, contact.id, legal_triage, member_id).await?;
-    let opportunities = funnel::contact_opportunities(ctx.firm.id, contact.id).await?;
-    let follow_ups = follow_ups::for_contact(&user, ctx.firm.id, contact.id).await?;
-    let checklists = intake_checklists::for_contact(ctx.firm.id, contact.id).await?;
+    Ok(ids)
+}
+
+/// Record lists for the contact detail page: interactions, opportunities, follow-ups, checklists and
+/// the pickers they need. Loaded in the same order the page always used.
+async fn related_props(
+    user: &User,
+    ctx: &FirmContext,
+    contact: &Contact,
+    legal_triage: bool,
+    can_revoke: bool,
+) -> laravel::Result<Props> {
+    let firm_id = ctx.firm.id;
+    let interactions = contact_interactions::timeline(firm_id, contact.id, legal_triage, ctx.membership.id).await?;
+    let opportunities = funnel::contact_opportunities(firm_id, contact.id).await?;
+    let follow_ups = follow_ups::for_contact(user, firm_id, contact.id).await?;
+    let checklists = intake_checklists::for_contact(firm_id, contact.id).await?;
     let checklist_templates = if can_revoke {
-        intake_checklists::template_options(ctx.firm.id).await?
+        intake_checklists::template_options(firm_id).await?
     } else {
         Vec::new()
     };
-    let can_edit_opportunities = legal_triage && OpportunityPolicy::manage(&user, ctx.firm.id).await;
+    let can_edit_opportunities = legal_triage && OpportunityPolicy::manage(user, firm_id).await;
     let opportunity_members = if can_edit_opportunities {
-        funnel::eligible_members(ctx.firm.id).await?
+        funnel::eligible_members(firm_id).await?
     } else {
         Vec::new()
     };
-    let subject = contact
-        .subject
-        .as_deref()
-        .filter(|_| legal_triage || !assisted_ids.is_empty());
-    let description = contact
-        .description
-        .as_deref()
-        .filter(|_| legal_triage || !assisted_ids.is_empty());
-    let portal_access = crate::models::PortalAccess::find_for_contact(ctx.firm.id, contact.id).await?;
-    let can_manage_portal = crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await;
-    Ok(inertia::render(
-        "Erp/Crm/ContactDetail",
-        props! {
-            firm => &ctx.firm,
-            contact => &contact,
-            portal_access => portal_access,
-            can_manage_portal => can_manage_portal,
-            subject => subject,
-            description => description,
-            consents => consents,
-            can_revoke => can_revoke,
-            can_erase => ContactPolicy::erase(&user, &contact).await,
-            retention_due => crate::services::crm_retention::due(ctx.firm.id, contact.id).await?,
-            interactions => interactions,
-            can_log_interactions => can_log_interactions,
-            legal_interactions => legal_triage || !assisted_ids.is_empty(),
-            is_supervised => ctx.membership.supervision_kind.is_some(),
-            assisted_ids => assisted_ids,
-            assistant_manager_id => member_id,
-            assistant_options => funnel::assistant_options(&user, firm_id).await?,
-            opportunities => opportunities,
-            opportunity_members => opportunity_members,
-            can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
-            can_edit_opportunities => can_edit_opportunities,
-            follow_ups => follow_ups,
-            checklists => checklists,
-            checklist_templates => checklist_templates,
-        },
-    )
-    .without_ssr()
-    .encrypt_history(true)
-    .with_header("cache-control", "private, no-store"))
+    Ok(props! {
+        interactions => interactions,
+        opportunities => opportunities,
+        follow_ups => follow_ups,
+        checklists => checklists,
+        checklist_templates => checklist_templates,
+        can_edit_opportunities => can_edit_opportunities,
+        opportunity_members => opportunity_members,
+    })
 }
 
 pub async fn revoke(
@@ -384,43 +386,63 @@ async fn update_triage(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
-    let contact_id = db::transaction(async |_| {
-        let opportunity = crate::services::crm_funnel::find_opportunity(firm_id, id).await?;
-        let contact_id = opportunity.contact_id;
-        query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, id).await?;
-        user.authorize(OpportunityPolicy::assist, &opportunity).await?;
-        let mut contact = find_contact(firm_id, contact_id).await?;
-        if contact.anonymized_at.is_some() {
-            return Err(laravel::abort(403));
-        }
-        let input: TriageInput = request.validate().await?;
-        update!(contact {
-            subject: input.subject.filter(|value| !value.trim().is_empty()),
-            description: input.description.filter(|value| !value.trim().is_empty()),
-        })
-        .await?;
-        // The audit records that triage changed, never its content (rule 6, LGPD minimization).
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            "contact.triage_updated",
-            Some("Contact"),
-            Some(contact_id),
-            json!({"contact_id": contact_id, "opportunity_id": id}),
-        )
-        .await?;
-        Ok::<_, laravel::Error>(contact_id)
+    let contact_id = db::transaction(async |_| triage_contact(&user, firm_id, id, request).await).await?;
+    Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
+}
+
+/// Locks the opportunity's contact, replaces its triage text and records that it changed.
+async fn triage_contact(user: &User, firm_id: i64, id: i64, request: Request) -> laravel::Result<i64> {
+    let opportunity = crate::services::crm_funnel::find_opportunity(firm_id, id).await?;
+    let contact_id = opportunity.contact_id;
+    query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, id).await?;
+    user.authorize(OpportunityPolicy::assist, &opportunity).await?;
+    let mut contact = find_contact(firm_id, contact_id).await?;
+    if contact.anonymized_at.is_some() {
+        return Err(laravel::abort(403));
+    }
+    let input: TriageInput = request.validate().await?;
+    update!(contact {
+        subject: input.subject.filter(|value| !value.trim().is_empty()),
+        description: input.description.filter(|value| !value.trim().is_empty()),
     })
     .await?;
-    Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
+    // The audit records that triage changed, never its content (rule 6, LGPD minimization).
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        "contact.triage_updated",
+        Some("Contact"),
+        Some(contact_id),
+        json!({"contact_id": contact_id, "opportunity_id": id}),
+    )
+    .await?;
+    Ok(contact_id)
 }
 
 fn search_condition(term: &str) -> db::Condition {
     Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term)
+}
+
+/// Firm scope plus the list filters shared by the contacts page and its CSV export.
+fn contact_condition(firm_id: i64, filters: &ContactFilters) -> db::Condition {
+    let mut condition = Contact::firm_id.eq(firm_id);
+    if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
+        condition &= search_condition(term);
+    }
+    if let Some(value) = &filters.contact_type {
+        condition &= Contact::contact_type.eq(value);
+    }
+    if let Some(value) = &filters.status {
+        condition &= Contact::status.eq(value);
+    }
+    if let Some(value) = &filters.source {
+        condition &= Contact::source.eq(value);
+    }
+    condition
 }
 
 #[derive(Serialize, db::FromRow)]
