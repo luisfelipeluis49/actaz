@@ -118,6 +118,12 @@ pub async fn store(
     })
     .await?;
 
+    record_created(&ctx, &user, &hearing).await?;
+
+    Ok(Redirect::back().with("status", "Audiência cadastrada."))
+}
+
+async fn record_created(ctx: &FirmContext, user: &User, hearing: &Hearing) -> laravel::Result<()> {
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),
@@ -133,8 +139,7 @@ pub async fn store(
         }),
     )
     .await?;
-
-    Ok(Redirect::back().with("status", "Audiência cadastrada."))
+    Ok(())
 }
 
 pub async fn update(
@@ -205,28 +210,32 @@ pub async fn find_for_user(user: &User, firm_id: i64, hearing_id: i64) -> larave
     Ok(hearing)
 }
 
+fn changed_fields(before: &Hearing, after: &Hearing) -> Vec<&'static str> {
+    let checks = [
+        ("legal_case_id", before.legal_case_id != after.legal_case_id),
+        ("hearing_type", before.hearing_type != after.hearing_type),
+        ("starts_at", before.starts_at != after.starts_at),
+        ("ends_at", before.ends_at != after.ends_at),
+        ("mode", before.mode != after.mode),
+        ("location", before.location != after.location),
+        ("link", before.link != after.link),
+        ("status", before.status != after.status),
+        (
+            "responsible_user_id",
+            before.responsible_user_id != after.responsible_user_id,
+        ),
+        ("outcome_notes", before.outcome_notes != after.outcome_notes),
+    ];
+    checks
+        .into_iter()
+        .filter(|(_, differs)| *differs)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// Logs `hearing.updated` with the changed field names and, separately, `hearing.status_changed`.
 async fn log_changes(ctx: &FirmContext, user: &User, before: &Hearing, after: &Hearing) -> laravel::Result<()> {
-    let mut fields = Vec::new();
-    let mut check = |name: &'static str, differs: bool| {
-        if differs {
-            fields.push(name);
-        }
-    };
-    check("legal_case_id", before.legal_case_id != after.legal_case_id);
-    check("hearing_type", before.hearing_type != after.hearing_type);
-    check("starts_at", before.starts_at != after.starts_at);
-    check("ends_at", before.ends_at != after.ends_at);
-    check("mode", before.mode != after.mode);
-    check("location", before.location != after.location);
-    check("link", before.link != after.link);
-    check("status", before.status != after.status);
-    check(
-        "responsible_user_id",
-        before.responsible_user_id != after.responsible_user_id,
-    );
-    check("outcome_notes", before.outcome_notes != after.outcome_notes);
-
+    let fields = changed_fields(before, after);
     if !fields.is_empty() {
         record_activity(
             Some(ctx.firm.id),

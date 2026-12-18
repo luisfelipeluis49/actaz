@@ -21,17 +21,8 @@ pub struct RepresentativeInput {
     pub cpf: String,
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<i64>,
-    request: Request,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(DomicilioPolicy::manage, ctx.firm.id).await?;
-    let client = DomicilioClient::find_for_firm(ctx.firm.id, id).await?;
-    let input = request.validate::<RepresentativeInput>().await?;
-
-    if FirmUser::active_in_firm(input.user_id, ctx.firm.id).await?.is_none() {
+async fn validated_cpf(client: &DomicilioClient, firm_id: i64, input: &RepresentativeInput) -> laravel::Result<String> {
+    if FirmUser::active_in_firm(input.user_id, firm_id).await?.is_none() {
         return Err(field_error("user_id", "Selecione um membro ativo do escritório."));
     }
     let Some(cpf) = parse_cpf(&input.cpf) else {
@@ -43,6 +34,20 @@ pub async fn store(
     {
         return Err(field_error("user_id", "Este membro já é representante desta empresa."));
     }
+    Ok(cpf)
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(DomicilioPolicy::manage, ctx.firm.id).await?;
+    let client = DomicilioClient::find_for_firm(ctx.firm.id, id).await?;
+    let input = request.validate::<RepresentativeInput>().await?;
+
+    let cpf = validated_cpf(&client, ctx.firm.id, &input).await?;
 
     let hint = cpf[cpf.len() - 2..].to_string();
     let representative = create!(DomicilioRepresentative {

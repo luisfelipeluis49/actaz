@@ -30,6 +30,18 @@ pub struct SecrecyLiftInput {
     pub decision: String,
 }
 
+fn ensure_not_future(lifted_on: civil::Date) -> laravel::Result<()> {
+    if lifted_on > retention::today()? {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "lifted_on".to_string(),
+            "A data da decisão não pode ser futura.".to_string(),
+        );
+        return Err(errors.into());
+    }
+    Ok(())
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
@@ -41,14 +53,7 @@ pub async fn store(
         return Err(laravel::abort(404));
     }
     user.authorize(LegalCasePolicy::lift_secrecy, &legal_case).await?;
-    if input.lifted_on > retention::today()? {
-        let mut errors = InvalidInput::new();
-        errors.add(
-            "lifted_on".to_string(),
-            "A data da decisão não pode ser futura.".to_string(),
-        );
-        return Err(errors.into());
-    }
+    ensure_not_future(input.lifted_on)?;
 
     update!(legal_case {
         secrecy_lifted_on: Some(input.lifted_on),

@@ -27,6 +27,28 @@ pub struct CredentialInput {
     pub client_secret: String,
 }
 
+async fn save_secret(client: &DomicilioClient, user_id: i64, secret: DomicilioSecret) -> laravel::Result<&'static str> {
+    let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
+        create!(DomicilioCredential {
+            firm_id: client.firm_id,
+            domicilio_client_id: client.id,
+            secret: secret,
+            set_by_id: Some(user_id),
+        })
+        .await?;
+        return Ok("credentials_set");
+    };
+    update!(credential {
+        secret: secret,
+        tenant_id: None::<String>,
+        tested_at: None::<laravel::time::Timestamp>,
+        test_ok: None::<bool>,
+        set_by_id: Some(user_id),
+    })
+    .await?;
+    Ok("credentials_rotated")
+}
+
 /// Sets or replaces the credentials. Replacing forgets the tenant and the last test.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
@@ -45,29 +67,7 @@ pub async fn store(
         client_secret: input.client_secret.trim().to_string(),
     };
 
-    let action = match DomicilioCredential::for_client(client.id).await? {
-        Some(mut credential) => {
-            update!(credential {
-                secret: secret,
-                tenant_id: None::<String>,
-                tested_at: None::<laravel::time::Timestamp>,
-                test_ok: None::<bool>,
-                set_by_id: Some(user.id),
-            })
-            .await?;
-            "credentials_rotated"
-        }
-        None => {
-            create!(DomicilioCredential {
-                firm_id: ctx.firm.id,
-                domicilio_client_id: client.id,
-                secret: secret,
-                set_by_id: Some(user.id),
-            })
-            .await?;
-            "credentials_set"
-        }
-    };
+    let action = save_secret(&client, user.id, secret).await?;
     log_admin(&client, user.id, action, json!({})).await?;
 
     Ok(Redirect::back().with("status", "Credenciais salvas. Elas não serão exibidas novamente."))
