@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::models::deadline::{calculate_or_invalid, request_for};
 use crate::models::deadline_review::supersede_pending;
 use crate::models::{Deadline, FirmUser, LegalCase, Publication, PublicationDeadline, User, record_activity};
-use crate::support::deadlines::TriggerKind;
+use crate::support::deadlines::{Calculation, DeadlineRequest, TriggerKind};
 
 /// The source cancelled the publication (`ativo = false`, `data_cancelamento` or `motivo_cancelamento`).
 pub const KIND_CANCELLED: &str = "cancelled";
@@ -217,22 +217,8 @@ impl PublicationReview {
         reason: Option<String>,
     ) -> laravel::Result<PublicationReview> {
         let mut deadline = self.open_deadline().await?;
-        let Some(mut request) = request_for(&deadline) else {
-            return Err(invalid(
-                "decision",
-                "Este prazo foi cadastrado sem os dados do cálculo; mantenha-o ou cancele-o e cadastre um novo.",
-            ));
-        };
-        request.trigger_date = trigger_date;
-
-        // Same rule as the stored deadline; only the trigger date the lawyer confirmed changes (#24 engine)...
-        let calculation = calculate_or_invalid(self.firm_id, &request).await?;
-        if calculation.fatal_date != confirmed_fatal_deadline {
-            return Err(invalid(
-                "trigger_date",
-                "O cálculo mudou desde a pré-visualização. Confira o novo prazo fatal e confirme novamente.",
-            ));
-        }
+        let (request, calculation) =
+            confirmed_recalculation(self.firm_id, &deadline, trigger_date, confirmed_fatal_deadline).await?;
 
         let previous_fatal = deadline.fatal_deadline;
         update!(deadline {
@@ -256,7 +242,20 @@ impl PublicationReview {
             Some(trigger_date),
         )
         .await?;
+        self.log_recalculation(actor, &deadline, previous_fatal, trigger_date, &calculation)
+            .await?;
 
+        Ok(self)
+    }
+
+    async fn log_recalculation(
+        &self,
+        actor: &User,
+        deadline: &Deadline,
+        previous_fatal: Date,
+        trigger_date: Date,
+        calculation: &Calculation,
+    ) -> laravel::Result<()> {
         record_activity(
             Some(self.firm_id),
             Some(actor.id),
@@ -275,8 +274,7 @@ impl PublicationReview {
             }),
         )
         .await?;
-
-        Ok(self)
+        Ok(())
     }
 
     async fn cancel(mut self, actor: &User, reason: String) -> laravel::Result<PublicationReview> {
@@ -406,35 +404,14 @@ async fn flag(
         .await?;
 
     let (review, action) = match pending {
-        Some(mut review) => {
-            // A cancellation outranks a content change; the original "before" hash is kept...
-            let kind = if review.kind == KIND_CANCELLED {
-                KIND_CANCELLED
-            } else {
-                kind
-            };
-            update!(review {
-                kind: kind.to_string(),
-                publication_id: publication.id,
-                current_sha256: publication.content_sha256.clone(),
-            })
-            .await?;
-            (review, "deadline.publication_review_updated")
-        }
-        None => {
-            let review = create!(PublicationReview {
-                firm_id: deadline.firm_id,
-                publication_id: publication.id,
-                deadline_id: deadline.id,
-                kind: kind.to_string(),
-                status: STATUS_PENDING.to_string(),
-                previous_sha256: previous_sha256.to_string(),
-                current_sha256: publication.content_sha256.clone(),
-                fatal_deadline_before: deadline.fatal_deadline,
-            })
-            .await?;
-            (review, "deadline.publication_review_opened")
-        }
+        Some(review) => (
+            refresh_pending_review(review, publication, kind).await?,
+            "deadline.publication_review_updated",
+        ),
+        None => (
+            open_review(publication, deadline, previous_sha256, kind).await?,
+            "deadline.publication_review_opened",
+        ),
     };
 
     record_activity(
@@ -453,6 +430,72 @@ async fn flag(
     .await?;
 
     Ok(())
+}
+
+/// Updates an open review in place; a cancellation outranks a content change, and the original "before" hash is kept.
+async fn refresh_pending_review(
+    mut review: PublicationReview,
+    publication: &Publication,
+    kind: &str,
+) -> laravel::Result<PublicationReview> {
+    let kind = if review.kind == KIND_CANCELLED {
+        KIND_CANCELLED
+    } else {
+        kind
+    };
+    update!(review {
+        kind: kind.to_string(),
+        publication_id: publication.id,
+        current_sha256: publication.content_sha256.clone(),
+    })
+    .await?;
+    Ok(review)
+}
+
+async fn open_review(
+    publication: &Publication,
+    deadline: &Deadline,
+    previous_sha256: &str,
+    kind: &str,
+) -> laravel::Result<PublicationReview> {
+    let review = create!(PublicationReview {
+        firm_id: deadline.firm_id,
+        publication_id: publication.id,
+        deadline_id: deadline.id,
+        kind: kind.to_string(),
+        status: STATUS_PENDING.to_string(),
+        previous_sha256: previous_sha256.to_string(),
+        current_sha256: publication.content_sha256.clone(),
+        fatal_deadline_before: deadline.fatal_deadline,
+    })
+    .await?;
+    Ok(review)
+}
+
+/// Recomputes the deadline with the confirmed trigger date; fails if the fatal date moved since the preview.
+async fn confirmed_recalculation(
+    firm_id: i64,
+    deadline: &Deadline,
+    trigger_date: Date,
+    confirmed_fatal_deadline: Date,
+) -> laravel::Result<(DeadlineRequest, Calculation)> {
+    let Some(mut request) = request_for(deadline) else {
+        return Err(invalid(
+            "decision",
+            "Este prazo foi cadastrado sem os dados do cálculo; mantenha-o ou cancele-o e cadastre um novo.",
+        ));
+    };
+    request.trigger_date = trigger_date;
+
+    // Same rule as the stored deadline; only the trigger date the lawyer confirmed changes (#24 engine)...
+    let calculation = calculate_or_invalid(firm_id, &request).await?;
+    if calculation.fatal_date != confirmed_fatal_deadline {
+        return Err(invalid(
+            "trigger_date",
+            "O cálculo mudou desde a pré-visualização. Confira o novo prazo fatal e confirme novamente.",
+        ));
+    }
+    Ok((request, calculation))
 }
 
 fn invalid(field: &str, message: &str) -> laravel::Error {

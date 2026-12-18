@@ -285,77 +285,75 @@ impl VaultDocument {
         if self.firm_id <= 0 {
             return Ok(false);
         }
-        if let Some(case_id) = self.legal_case_id {
-            let case = LegalCase::query()
-                .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user.id, self.firm_id))
-                .first()
-                .await?;
-            let Some(case) = case else {
-                return Ok(false);
-            };
-            if !LegalCasePolicy::view(user, &case).await {
-                return Ok(false);
-            }
-            if case.is_sealed || self.confidentiality_level == LEVEL_SIGILOSO {
-                return Ok(case.is_sealed
-                    || self.uploaded_by_id == Some(user.id)
-                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
-                        .await
-                        .unwrap_or(false)
-                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.sealed.manage")
-                        .await
-                        .unwrap_or(false));
-            }
-            if self.confidentiality_level == LEVEL_NORMAL {
-                return Ok(true);
-            }
-            if self.confidentiality_level == LEVEL_CONFIDENCIAL {
-                if self.uploaded_by_id == Some(user.id)
-                    || case.responsible_user_id == Some(user.id)
-                    || crate::models::CaseMember::is_member(case.id, user.id)
-                        .await
-                        .unwrap_or(false)
-                    || crate::models::BreakGlassRequest::has_active_grant(self.firm_id, case.id, user.id)
-                        .await
-                        .unwrap_or(false)
-                    || FirmUser::user_has_permission(user.id, self.firm_id, CONFIDENTIAL_VIEW_ALL_PERMISSION)
-                        .await
-                        .unwrap_or(false)
-                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
-                        .await
-                        .unwrap_or(false)
-                {
-                    return Ok(true);
-                }
-                return Ok(false);
-            }
+        if let Some(case_id) = self.legal_case_id
+            && let Some(visible) = self.visible_through_case(user, case_id).await?
+        {
+            return Ok(visible);
         }
+        self.visible_by_level(user).await
+    }
 
+    /// `None` when the case path does not decide and the level-only rules apply.
+    async fn visible_through_case(&self, user: &User, case_id: i64) -> laravel::Result<Option<bool>> {
+        let case = LegalCase::query()
+            .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user.id, self.firm_id))
+            .first()
+            .await?;
+        let Some(case) = case else {
+            return Ok(Some(false));
+        };
+        if !LegalCasePolicy::view(user, &case).await {
+            return Ok(Some(false));
+        }
+        if case.is_sealed || self.confidentiality_level == LEVEL_SIGILOSO {
+            return Ok(Some(
+                case.is_sealed
+                    || self.uploaded_by_id == Some(user.id)
+                    || self.has_permission(user, "law.cases.all.view").await
+                    || self.has_permission(user, "law.cases.sealed.manage").await,
+            ));
+        }
+        if self.confidentiality_level == LEVEL_NORMAL {
+            return Ok(Some(true));
+        }
+        if self.confidentiality_level == LEVEL_CONFIDENCIAL {
+            return Ok(Some(self.confidential_case_access(user, &case).await));
+        }
+        Ok(None)
+    }
+
+    /// Confidential access through the case: uploader, responsible lawyer, case member,
+    /// break-glass grant, or firm-wide case permissions.
+    async fn confidential_case_access(&self, user: &User, case: &LegalCase) -> bool {
+        self.uploaded_by_id == Some(user.id)
+            || case.responsible_user_id == Some(user.id)
+            || crate::models::CaseMember::is_member(case.id, user.id)
+                .await
+                .unwrap_or(false)
+            || crate::models::BreakGlassRequest::has_active_grant(self.firm_id, case.id, user.id)
+                .await
+                .unwrap_or(false)
+            || self.has_permission(user, CONFIDENTIAL_VIEW_ALL_PERMISSION).await
+            || self.has_permission(user, "law.cases.all.view").await
+    }
+
+    /// Level-only rules, used when no case decides the visibility.
+    async fn visible_by_level(&self, user: &User) -> laravel::Result<bool> {
         match self.confidentiality_level.as_str() {
             LEVEL_NORMAL => Ok(true),
-            LEVEL_CONFIDENCIAL => {
-                if self.uploaded_by_id == Some(user.id) {
-                    return Ok(true);
-                }
-                if FirmUser::user_has_permission(user.id, self.firm_id, CONFIDENTIAL_VIEW_ALL_PERMISSION)
-                    .await
-                    .unwrap_or(false)
-                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
-                        .await
-                        .unwrap_or(false)
-                {
-                    return Ok(true);
-                }
-                Ok(false)
-            }
+            LEVEL_CONFIDENCIAL => Ok(self.uploaded_by_id == Some(user.id)
+                || self.has_permission(user, CONFIDENTIAL_VIEW_ALL_PERMISSION).await
+                || self.has_permission(user, "law.cases.all.view").await),
             LEVEL_SIGILOSO => Ok(self.uploaded_by_id == Some(user.id)
-                || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
-                    .await
-                    .unwrap_or(false)
-                || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.sealed.manage")
-                    .await
-                    .unwrap_or(false)),
+                || self.has_permission(user, "law.cases.all.view").await
+                || self.has_permission(user, "law.cases.sealed.manage").await),
             _ => Ok(false),
         }
+    }
+
+    async fn has_permission(&self, user: &User, permission: &str) -> bool {
+        FirmUser::user_has_permission(user.id, self.firm_id, permission)
+            .await
+            .unwrap_or(false)
     }
 }

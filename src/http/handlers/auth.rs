@@ -38,16 +38,16 @@ pub async fn show_login() -> Page {
     inertia::render("Auth/Login", props! {}).without_ssr()
 }
 
-pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel::Result<Redirect> {
-    let client_ip = request_client_ip(input.request());
-    if check_login_locked(&input.email, &client_ip).await?.is_some() {
+/// Checks the lockout and the credentials; failed attempts are counted and audited.
+async fn authenticate(auth: &Auth<User>, email: &str, password: &Password, client_ip: &str) -> laravel::Result<User> {
+    if check_login_locked(email, client_ip).await?.is_some() {
         invalid!(
             email => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
         );
     }
 
-    let Some(user) = auth.validate(&input.email, &input.password).await? else {
-        let locked = record_failed_login(&input.email, &client_ip).await?;
+    let Some(user) = auth.validate(email, password).await? else {
+        let locked = record_failed_login(email, client_ip).await?;
         let _ = record_activity(
             None,
             None,
@@ -64,7 +64,12 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
         }
         invalid!(email => "Essas credenciais não correspondem aos nossos registros.");
     };
+    Ok(user)
+}
 
+pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel::Result<Redirect> {
+    let client_ip = request_client_ip(input.request());
+    let user = authenticate(&auth, &input.email, &input.password, &client_ip).await?;
     clear_login_attempts(&input.email, &client_ip).await?;
 
     if user.deleted_at.is_some() {
@@ -132,6 +137,27 @@ pub async fn show_two_factor_challenge(request: Request) -> laravel::Result<Resp
         .into_response())
 }
 
+async fn check_two_factor_code(user_id: i64, input: &TwoFactorChallengeInput) -> laravel::Result<()> {
+    let has_code = input.code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    let has_recovery = input.recovery_code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    if !has_code && !has_recovery {
+        invalid!(code => "Informe o código do aplicativo autenticador ou um código de recuperação.");
+    }
+
+    match verify_two_factor(user_id, input.code.as_deref(), input.recovery_code.as_deref()).await? {
+        TwoFactorVerifyOutcome::Verified => {}
+        TwoFactorVerifyOutcome::Locked => {
+            invalid!(
+                code => "Muitas tentativas inválidas de 2FA. Aguarde 15 minutos antes de tentar novamente."
+            );
+        }
+        TwoFactorVerifyOutcome::Invalid => {
+            invalid!(code => "Código de verificação ou código de recuperação inválido.");
+        }
+    }
+    Ok(())
+}
+
 pub async fn verify_two_factor_challenge(
     auth: Auth<User>,
     input: ValidRequest<TwoFactorChallengeInput>,
@@ -150,23 +176,7 @@ pub async fn verify_two_factor_challenge(
     let membership_id = session.get::<i64>("pending_2fa_membership_id").unwrap_or(0);
     let remember = session.get::<bool>("pending_2fa_remember").unwrap_or(false);
 
-    let has_code = input.code.as_deref().is_some_and(|c| !c.trim().is_empty());
-    let has_recovery = input.recovery_code.as_deref().is_some_and(|c| !c.trim().is_empty());
-    if !has_code && !has_recovery {
-        invalid!(code => "Informe o código do aplicativo autenticador ou um código de recuperação.");
-    }
-
-    match verify_two_factor(user_id, input.code.as_deref(), input.recovery_code.as_deref()).await? {
-        TwoFactorVerifyOutcome::Verified => {}
-        TwoFactorVerifyOutcome::Locked => {
-            invalid!(
-                code => "Muitas tentativas inválidas de 2FA. Aguarde 15 minutos antes de tentar novamente."
-            );
-        }
-        TwoFactorVerifyOutcome::Invalid => {
-            invalid!(code => "Código de verificação ou código de recuperação inválido.");
-        }
-    }
+    check_two_factor_code(user_id, &input).await?;
 
     clear_pending_2fa(session);
 

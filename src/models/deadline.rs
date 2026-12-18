@@ -188,9 +188,37 @@ pub async fn create_deadline_for_case_by(
     new: NewDeadline,
 ) -> laravel::Result<Deadline> {
     let calculation = Box::pin(calculate_or_invalid(legal_case.firm_id, &new.request)).await?;
+    let deadline = insert_calculated_deadline(legal_case, new, &calculation).await?;
+
+    Box::pin(record_activity(
+        Some(deadline.firm_id),
+        actor_id,
+        "deadline.created",
+        Some("deadline"),
+        Some(deadline.id),
+        json!({
+            "legal_case_id": deadline.legal_case_id,
+            "fatal_deadline": deadline.fatal_deadline,
+            "soft_deadline": deadline.soft_deadline,
+            "workflow_status": deadline.workflow().as_str(),
+            "rule_version": calculation.rule_version,
+            "calendar_entries": calculation.calendar_entries,
+        }),
+    ))
+    .await?;
+
+    Ok(deadline)
+}
+
+/// Stores the new deadline row with the dates and calculation the engine produced for its request.
+async fn insert_calculated_deadline(
+    legal_case: &LegalCase,
+    new: NewDeadline,
+    calculation: &Calculation,
+) -> laravel::Result<Deadline> {
     let request = &new.request;
     let availability_date = (request.trigger_kind == TriggerKind::Availability).then_some(request.trigger_date);
-    let stored_calculation = serde_json::to_value(&calculation)?;
+    let stored_calculation = serde_json::to_value(calculation)?;
 
     let deadline = Box::pin(std::future::IntoFuture::into_future(create!(Deadline {
         firm_id: legal_case.firm_id,
@@ -217,24 +245,6 @@ pub async fn create_deadline_for_case_by(
         soft_offset_days: i32::try_from(request.soft_offset_days).unwrap_or(0),
     })))
     .await?;
-
-    Box::pin(record_activity(
-        Some(deadline.firm_id),
-        actor_id,
-        "deadline.created",
-        Some("deadline"),
-        Some(deadline.id),
-        json!({
-            "legal_case_id": deadline.legal_case_id,
-            "fatal_deadline": deadline.fatal_deadline,
-            "soft_deadline": deadline.soft_deadline,
-            "workflow_status": deadline.workflow().as_str(),
-            "rule_version": calculation.rule_version,
-            "calendar_entries": calculation.calendar_entries,
-        }),
-    ))
-    .await?;
-
     Ok(deadline)
 }
 
@@ -247,15 +257,7 @@ pub async fn add_alternate_trigger(
     alternate: AlternateTrigger,
     actor_id: Option<i64>,
 ) -> laravel::Result<Option<Deadline>> {
-    if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some() {
-        return Ok(None);
-    }
-    let Some(mut request) = request_for(&deadline) else {
-        return Ok(None);
-    };
-    request.alternate_trigger = Some(alternate);
-    let calendar = calendar_for(deadline.firm_id, &request).await?;
-    let Ok(calculation) = calendar.calculate(&request) else {
+    let Some(calculation) = alternate_recalculation(&deadline, alternate).await? else {
         return Ok(None);
     };
 
@@ -286,6 +288,20 @@ pub async fn add_alternate_trigger(
     .await?;
 
     Ok(Some(deadline))
+}
+
+/// The engine's calculation with the portal trigger added; `None` when the deadline is closed, already has a portal
+/// date, or the engine refuses the pair.
+async fn alternate_recalculation(deadline: &Deadline, alternate: AlternateTrigger) -> laravel::Result<Option<Calculation>> {
+    if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some() {
+        return Ok(None);
+    }
+    let Some(mut request) = request_for(deadline) else {
+        return Ok(None);
+    };
+    request.alternate_trigger = Some(alternate);
+    let calendar = calendar_for(deadline.firm_id, &request).await?;
+    Ok(calendar.calculate(&request).ok())
 }
 
 impl Deadline {

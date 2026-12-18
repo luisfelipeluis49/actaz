@@ -274,6 +274,37 @@ struct ItemState {
     waiver_reason: Option<String>,
 }
 
+/// Locks the checklist item and its checklist for the status change.
+async fn load_item_for_update(firm_id: i64, id: i64) -> laravel::Result<ItemState> {
+    query!(
+        "SELECT item.checklist_id, checklist.contact_id, item.status, item.waiver_reason
+        FROM intake_checklist_items AS item
+        JOIN intake_checklists AS checklist ON checklist.firm_id = item.firm_id AND checklist.id = item.checklist_id
+        WHERE item.firm_id = {firm_id} AND item.id = {id}
+        FOR UPDATE OF item"
+    )
+    .select_one_as::<ItemState>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))
+}
+
+/// A waiver needs a reason, and any other status must not carry one. Returns the trimmed reason, if any.
+fn checked_waiver_reason(input: &StatusInput) -> laravel::Result<Option<&str>> {
+    let reason = input
+        .waiver_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty());
+    match (input.status.as_str(), reason) {
+        ("dispensado", None) => Err(field_error("waiver_reason", "Informe um motivo para dispensar o item.")),
+        ("pendente" | "recebido", Some(_)) => Err(field_error(
+            "waiver_reason",
+            "Informe um motivo apenas ao dispensar o item.",
+        )),
+        _ => Ok(reason),
+    }
+}
+
 async fn update_item(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -284,35 +315,10 @@ async fn update_item(
     let member_id = ctx.membership.id;
 
     let contact_id = db::transaction(async |_| {
-        let item = query!(
-            "SELECT item.checklist_id, checklist.contact_id, item.status, item.waiver_reason
-            FROM intake_checklist_items AS item
-            JOIN intake_checklists AS checklist ON checklist.firm_id = item.firm_id AND checklist.id = item.checklist_id
-            WHERE item.firm_id = {firm_id} AND item.id = {id}
-            FOR UPDATE OF item"
-        )
-        .select_one_as::<ItemState>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+        let item = load_item_for_update(firm_id, id).await?;
         user.authorize(IntakeChecklistPolicy::manage, firm_id).await?;
         let input: StatusInput = request.validate().await?;
-        let reason = input
-            .waiver_reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty());
-        match (input.status.as_str(), reason) {
-            ("dispensado", None) => {
-                return Err(field_error("waiver_reason", "Informe um motivo para dispensar o item."));
-            }
-            ("pendente" | "recebido", Some(_)) => {
-                return Err(field_error(
-                    "waiver_reason",
-                    "Informe um motivo apenas ao dispensar o item.",
-                ));
-            }
-            _ => {}
-        }
+        let reason = checked_waiver_reason(&input)?;
         if item.status == input.status && item.waiver_reason.as_deref() == reason {
             return Ok(item.contact_id);
         }

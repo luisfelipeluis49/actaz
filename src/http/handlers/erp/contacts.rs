@@ -133,15 +133,13 @@ pub async fn export_csv(
     let csv = contacts_csv(&contacts);
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "contacts_csv", row_count).await?;
 
-    Ok(
-        laravel::http::Download::new("contatos.csv", csv.into_bytes())
-            .content_type("text/csv; charset=utf-8")
-            .with_headers([
-                ("cache-control", "private, no-store"),
-                ("x-content-type-options", "nosniff"),
-            ])
-            .into_response(),
-    )
+    Ok(laravel::http::Download::new("contatos.csv", csv.into_bytes())
+        .content_type("text/csv; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
 }
 
 /// CSV body for the contact export: a header row, then one CRLF-terminated line per contact.
@@ -192,7 +190,6 @@ pub async fn store(
         text_version: input.consent_text_version,
     };
     check_consent_evidence(&consents, input.channel.is_some(), input.email.is_some())?;
-
     let consent_channel = input.channel.unwrap_or_else(|| "staff".to_owned());
     channel_capture::capture(
         ctx.firm.id,

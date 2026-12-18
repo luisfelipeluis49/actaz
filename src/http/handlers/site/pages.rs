@@ -1,3 +1,4 @@
+use crate::models::Firm;
 use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -52,6 +53,53 @@ pub async fn contact(request: Request) -> laravel::Result<Page> {
     render_site_page(&request, "Site/Contact", "/contato", "Contato").await
 }
 
+fn assistant_transfer_json(firm: &Firm) -> Option<serde_json::Value> {
+    let identity = firm.public_site_identity.as_ref()?;
+    Some(json!({
+        "mechanism": identity.transfer_mechanism.map(crate::models::firm::WebsiteTransferMechanism::key),
+        "destination_countries": identity.transfer_destination_countries.clone(),
+    }))
+}
+
+async fn dpo_json(firm: Option<&Firm>) -> laravel::Result<Option<serde_json::Value>> {
+    let Some(firm) = firm else {
+        return Ok(None);
+    };
+    let record = crate::models::LgpdGovernanceRecord::query()
+        .filter(crate::models::LgpdGovernanceRecord::firm_id.eq(firm.id))
+        .first()
+        .await?;
+    Ok(record.map(|r| {
+        json!({
+            "name": r.dpo_name,
+            "email": r.dpo_email,
+            "phone": r.dpo_phone,
+        })
+    }))
+}
+
+/// The data controller shown on the privacy page, with the contact through which consent can be revoked.
+fn controller_json(firm: Firm) -> serde_json::Value {
+    let legacy_contact = firm.legacy_revocation_contact();
+    let identity = firm.public_site_identity.unwrap_or_default();
+    let email = identity.revocation_email;
+    let mut phone = identity.revocation_phone.as_deref().and_then(normalize_phone);
+    let mut uses_institutional_email = false;
+    if email.is_none() && phone.is_none() {
+        match legacy_contact {
+            Some(LegacyRevocationContact::InstitutionalEmail) => uses_institutional_email = true,
+            Some(LegacyRevocationContact::Phone(number)) => phone = Some(number),
+            None => {}
+        }
+    }
+    json!({
+        "name": firm.name,
+        "email": email,
+        "phone": phone,
+        "uses_institutional_email": uses_institutional_email,
+    })
+}
+
 pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Result<Page> {
     let firm = resolve_public_firm(&request).await?;
     let seo = site_seo(firm.as_ref(), "/privacidade")?;
@@ -59,48 +107,9 @@ pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Resu
     let public_identity = public_identity(firm.as_ref());
     let site_theme = site_theme::resolve_for_firm(firm.as_ref()).await?;
     let assistant_enabled = site_assistant::effective_website_assistant_enabled(&gemini, firm.as_ref());
-    let assistant_transfer = firm.as_ref().and_then(|firm| {
-        let identity = firm.public_site_identity.as_ref()?;
-        Some(json!({
-            "mechanism": identity.transfer_mechanism.map(crate::models::firm::WebsiteTransferMechanism::key),
-            "destination_countries": identity.transfer_destination_countries.clone(),
-        }))
-    });
-    let dpo = if let Some(firm_ref) = firm.as_ref() {
-        crate::models::LgpdGovernanceRecord::query()
-            .filter(crate::models::LgpdGovernanceRecord::firm_id.eq(firm_ref.id))
-            .first()
-            .await?
-            .map(|r| {
-                json!({
-                    "name": r.dpo_name,
-                    "email": r.dpo_email,
-                    "phone": r.dpo_phone,
-                })
-            })
-    } else {
-        None
-    };
-    let controller = firm.map(|firm| {
-        let legacy_contact = firm.legacy_revocation_contact();
-        let identity = firm.public_site_identity.unwrap_or_default();
-        let email = identity.revocation_email;
-        let mut phone = identity.revocation_phone.as_deref().and_then(normalize_phone);
-        let mut uses_institutional_email = false;
-        if email.is_none() && phone.is_none() {
-            match legacy_contact {
-                Some(LegacyRevocationContact::InstitutionalEmail) => uses_institutional_email = true,
-                Some(LegacyRevocationContact::Phone(number)) => phone = Some(number),
-                None => {}
-            }
-        }
-        json!({
-            "name": firm.name,
-            "email": email,
-            "phone": phone,
-            "uses_institutional_email": uses_institutional_email,
-        })
-    });
+    let assistant_transfer = firm.as_ref().and_then(assistant_transfer_json);
+    let dpo = dpo_json(firm.as_ref()).await?;
+    let controller = firm.map(controller_json);
     Ok(inertia::render(
         "Site/Privacy",
         props! {
