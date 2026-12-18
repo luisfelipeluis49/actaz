@@ -6,11 +6,11 @@
 //! eliminados após o término de seu tratamento […], autorizada a conservação para as seguintes finalidades: I -
 //! cumprimento de obrigação legal ou regulatória pelo controlador; […]".
 
+use crate::common::parse::years_ago;
 use app::models::{Firm, LegalCase, Publication, PublicationRevision, SealedCaseView, User};
-use app::services::retention::{self};
 use laravel::db;
 use laravel::model::create;
-use laravel::time::{ToSpan, civil};
+use laravel::time::civil;
 use serde_json::json;
 
 mod erasure;
@@ -33,13 +33,6 @@ async fn admin() -> laravel::Result<User> {
         .first()
         .await?
         .expect("seeded admin"))
-}
-
-fn years_ago(years: i64) -> civil::Date {
-    retention::today()
-        .expect("today")
-        .checked_sub(years.years())
-        .expect("date")
 }
 
 /// A case with this status and closing date.

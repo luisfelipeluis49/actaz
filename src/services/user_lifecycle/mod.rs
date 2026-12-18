@@ -46,9 +46,7 @@ pub fn hash_invite_token(raw: &str) -> String {
 }
 
 pub fn member_error(message: &str) -> laravel::Error {
-    let mut errors = InvalidInput::new();
-    errors.add("member".to_string(), message.to_string());
-    errors.into()
+    field_error("member", message)
 }
 
 pub fn field_error(field: &str, message: &str) -> laravel::Error {

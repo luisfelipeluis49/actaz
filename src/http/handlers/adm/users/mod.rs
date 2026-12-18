@@ -2,12 +2,12 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, query};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FirmUser, FirmUserPolicy, MemberOabRegistration, Profile, User};
 use crate::services::sod::{self, ProfileSodConflict};
+use crate::services::user_lifecycle::member_error;
 use crate::support::oab::OAB_SECTIONS;
 
 mod access_review;
@@ -175,12 +175,6 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     .encrypt_history(true)
     .into_response()
     .with_header("cache-control", "private, no-store"))
-}
-
-fn member_error(message: &str) -> laravel::Error {
-    let mut errors = InvalidInput::new();
-    errors.add("member".to_string(), message.to_string());
-    errors.into()
 }
 
 async fn ensure_firm_member(firm_id: i64, member_id: i64) -> laravel::Result<FirmUser> {

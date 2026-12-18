@@ -11,8 +11,8 @@ Code: `src/models/legal_case.rs` (visibility helper, `CaseText`, sealing), `src/
 `src/http/handlers/law/{cases, case_members, confidentiality, strict_seals, secrecy_liftings, case_releases,
 erasure_requests, court_credentials, court_credential_reveals}.rs`, `src/services/{retention, member_removal}.rs`, `src/console/sealed_keys.rs`, `resources/js/components/law/`,
 `resources/js/pages/Erp/Law/Credentials/Index.tsx`.
-Tests: `tests/sealed_cases.rs`, `tests/sealed_publications.rs`, `tests/strict_secrecy.rs`, `tests/court_credentials.rs`,
-`tests/retention.rs`, `tests/erasure.rs`.
+Tests: `tests/sealed_cases.rs`, `tests/sealed_publications.rs`, `tests/strict_secrecy/`, `tests/court_credentials.rs`,
+`tests/retention/`, `tests/erasure/`.
 
 ## Legal basis
 

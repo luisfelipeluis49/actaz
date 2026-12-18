@@ -6,6 +6,7 @@
 //! is not named in the procuração may be walled off: a strict case is visible to its allow-list only, partners
 //! included. Every view of a sealed case's own pages is logged, with ids only.
 
+use crate::common::members::{seeded_profile, seeded_user};
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::legal_case::ALL_CASES_PERMISSION;
 use app::models::{
@@ -50,9 +51,9 @@ async fn fixture() -> laravel::Result<Fixture> {
         .first()
         .await?
         .expect("seeded firm");
-    let partner_in = user_by_email("admin@gammarogoncalves.com.br").await?;
-    let responsible = user_by_email("autonomo@gammarogoncalves.com.br").await?;
-    let associate = user_by_email("supervisionado@gammarogoncalves.com.br").await?;
+    let partner_in = seeded_user("admin@gammarogoncalves.com.br").await?;
+    let responsible = seeded_user("autonomo@gammarogoncalves.com.br").await?;
+    let associate = seeded_user("supervisionado@gammarogoncalves.com.br").await?;
 
     let partner_out = create!(User::factory() {
         name: "Sócia Fora da Lista",
@@ -76,7 +77,7 @@ async fn fixture() -> laravel::Result<Fixture> {
     create!(FirmUser {
         firm_id: firm_b.id,
         user_id: admin_b.id,
-        profile_id: profile("Administrator").await?.id,
+        profile_id: seeded_profile("Administrator").await?.id,
         active: true,
     })
     .await?;
@@ -112,17 +113,9 @@ async fn make_strict(case: &mut LegalCase) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn user_by_email(email: &str) -> laravel::Result<User> {
-    Ok(User::query()
-        .filter(User::email.eq(email))
-        .first()
-        .await?
-        .expect("seeded user"))
-}
-
 /// A partner who is not a firm administrator: every Administrator permission except `law.cases.all.view`.
 async fn partner_profile() -> laravel::Result<Profile> {
-    let admin = profile("Administrator").await?;
+    let admin = seeded_profile("Administrator").await?;
     let partner = create!(Profile::factory() { name: "Partner" }).await?;
     let all_cases = Permission::query()
         .filter(Permission::key.eq(ALL_CASES_PERMISSION))
@@ -141,14 +134,6 @@ async fn partner_profile() -> laravel::Result<Profile> {
         .await?;
     }
     Ok(partner)
-}
-
-async fn profile(name: &str) -> laravel::Result<Profile> {
-    Ok(Profile::query()
-        .filter(Profile::name.eq(name))
-        .first()
-        .await?
-        .expect("seeded profile"))
 }
 
 fn assert_no_secret(body: &str) {

@@ -1,6 +1,6 @@
 use super::{
     CNJ, CNJ_DIGITS, DESCRIPTION, OPPOSING, SUBJECT, TITLE, assert_no_secret, deadline_with_proof, fixture,
-    linked_publication, make_strict, profile, strict_url, views_of, visible,
+    linked_publication, make_strict, seeded_profile, strict_url, views_of, visible,
 };
 use app::config::filesystems::VAULT_DISK;
 use app::models::legal_case::{CaseText, SEALED_TITLE};
@@ -208,7 +208,7 @@ async fn administrators_see_every_strict_case_and_their_views_are_logged(app: Ap
     create!(FirmUser {
         firm_id: f.firm_a.id,
         user_id: admin.id,
-        profile_id: profile("Administrator").await?.id,
+        profile_id: seeded_profile("Administrator").await?.id,
         active: true,
     })
     .await?;

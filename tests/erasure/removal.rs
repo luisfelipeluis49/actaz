@@ -1,4 +1,4 @@
-use super::{credential, fixture, logs, profile};
+use super::{credential, fixture, logs, seeded_profile};
 use app::models::court_credential::CourtCredential;
 use app::models::{
     ActivityLog, CaseMember, Firm, FirmUser, MemberOabRegistration, SealedCaseView, User, record_activity,
@@ -120,7 +120,7 @@ async fn a_member_of_another_firm_keeps_their_user_row(app: Application) -> lara
     create!(FirmUser {
         firm_id: firm_b.id,
         user_id: f.member.id,
-        profile_id: profile("Collaborator").await?.id,
+        profile_id: seeded_profile("Collaborator").await?.id,
         active: true,
     })
     .await?;
@@ -158,7 +158,7 @@ async fn keeps_user_row_for_other_firm_membership(app: &Application, status: &st
     create!(FirmUser {
         firm_id: firm_b.id,
         user_id: f.member.id,
-        profile_id: profile("Collaborator").await?.id,
+        profile_id: seeded_profile("Collaborator").await?.id,
         active: false,
         status: status.to_string(),
     })
@@ -212,7 +212,7 @@ async fn removal_is_firm_scoped_and_guarded(app: Application) -> laravel::Result
     let second_membership = create!(FirmUser {
         firm_id: f.firm_a.id,
         user_id: second_admin.id,
-        profile_id: profile("Administrator").await?.id,
+        profile_id: seeded_profile("Administrator").await?.id,
         active: true,
     })
     .await?;

@@ -7,11 +7,11 @@
 //! de direitos em processo judicial, administrativo ou arbitral". Art. 18 VI: "eliminação dos dados pessoais tratados
 //! com o consentimento do titular, exceto nas hipóteses previstas no art. 16 desta Lei".
 
+use crate::common::members::{seeded_profile, seeded_user};
+use crate::common::parse::years_ago;
 use app::models::court_credential::CourtCredential;
-use app::models::{ActivityLog, Firm, FirmUser, LegalCase, Profile, User};
-use app::services::retention;
+use app::models::{ActivityLog, Firm, FirmUser, LegalCase, User};
 use laravel::model::create;
-use laravel::time::{ToSpan, civil};
 
 mod lifting;
 mod removal;
@@ -38,9 +38,9 @@ async fn fixture() -> laravel::Result<Fixture> {
         .first()
         .await?
         .expect("seeded firm");
-    let admin_a = user_by_email("admin@gammarogoncalves.com.br").await?;
-    let outsider = user_by_email("autonomo@gammarogoncalves.com.br").await?;
-    let member = user_by_email("supervisionado@gammarogoncalves.com.br").await?;
+    let admin_a = seeded_user("admin@gammarogoncalves.com.br").await?;
+    let outsider = seeded_user("autonomo@gammarogoncalves.com.br").await?;
+    let member = seeded_user("supervisionado@gammarogoncalves.com.br").await?;
     let member_membership = FirmUser::active_in_firm(member.id, firm_a.id)
         .await?
         .expect("membership");
@@ -54,7 +54,7 @@ async fn fixture() -> laravel::Result<Fixture> {
     create!(FirmUser {
         firm_id: firm_b.id,
         user_id: admin_b.id,
-        profile_id: profile("Administrator").await?.id,
+        profile_id: seeded_profile("Administrator").await?.id,
         active: true,
     })
     .await?;
@@ -77,22 +77,6 @@ async fn fixture() -> laravel::Result<Fixture> {
     })
 }
 
-async fn user_by_email(email: &str) -> laravel::Result<User> {
-    Ok(User::query()
-        .filter(User::email.eq(email))
-        .first()
-        .await?
-        .expect("seeded user"))
-}
-
-async fn profile(name: &str) -> laravel::Result<Profile> {
-    Ok(Profile::query()
-        .filter(Profile::name.eq(name))
-        .first()
-        .await?
-        .expect("seeded profile"))
-}
-
 async fn credential(firm_id: i64, holder: Option<i64>, portal: &str) -> laravel::Result<CourtCredential> {
     create!(CourtCredential {
         firm_id: firm_id,
@@ -102,13 +86,6 @@ async fn credential(firm_id: i64, holder: Option<i64>, portal: &str) -> laravel:
         holder_user_id: holder,
     })
     .await
-}
-
-fn years_ago(years: i64) -> civil::Date {
-    retention::today()
-        .expect("today")
-        .checked_sub(years.years())
-        .expect("date")
 }
 
 async fn logs(action: &str) -> laravel::Result<Vec<ActivityLog>> {
