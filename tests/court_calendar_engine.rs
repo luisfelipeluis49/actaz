@@ -242,7 +242,7 @@ fn partial_hours_on_a_weekend_have_no_effect() {
 #[test]
 fn a_year_without_a_complete_calendar_is_flagged() {
     // TJSP recess 20–31/12/2026 (RITJSP Art. 116 §2º). Available Mon 14/12/2026, 15 days, ends in 2027 (see
-    // deadline_engine.rs): the 2027 calendar is not marked complete here, so the result warns.
+    // deadline_engine/): the 2027 calendar is not marked complete here, so the result warns.
     let calendar = CourtCalendar::new(
         vec![entry(
             "recesso-2026",

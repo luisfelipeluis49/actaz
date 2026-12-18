@@ -148,7 +148,7 @@ the CPC (planalto.gov.br, local copy read 2026-12-03):
 - The title always carries the citation; the log row `hearing.deadline_created` has `legal_case_id`, `deadline_id`,
   `rule` and `legal_basis` (never case text).
 
-Tested (`tests/deadline_round2_http.rs`): instruction hearing Thu 18/03/2027 at the TJSP, Art. 477 caput → **Thu
+Tested (`tests/deadline_round2_http/`): instruction hearing Thu 18/03/2027 at the TJSP, Art. 477 caput → **Thu
 18/02/2027** (internal target Tue 16/02); conciliation hearing Thu 28/01/2027, Art. 334 §5º → **Mon 14/12/2026**
 across the recess.
 
