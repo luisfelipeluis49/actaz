@@ -81,38 +81,27 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
     let final_statuses = retention::FINAL_STATUSES;
     query!(
         "SELECT c.anonymized_at IS NOT NULL AS anonymized,
-                (c.contact_type = 'client' OR COALESCE(o.won, false)) AS client,
-                COALESCE(o.open, false) AS open, o.lost_on,
-                GREATEST((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
-                         i.last_on) AS last_activity,
-                l.closed_on,
-                (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
+                (c.contact_type = 'client' OR COALESCE(o.won, false)) AS client, COALESCE(o.open, false) AS open, o.lost_on,
+                GREATEST((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date, i.last_on) AS last_activity, l.closed_on, (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
                     WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)) AS linked
-                ,(
-                    COALESCE((SELECT sum(r.gross_cents) FROM client_fund_receipts r
+                ,( COALESCE((SELECT sum(r.gross_cents) FROM client_fund_receipts r
                         WHERE r.firm_id=c.firm_id AND r.contact_id=c.id
                           AND NOT EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)),0)
-                    -COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i
-                        JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+                    -COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
                         WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
                           AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0)
-                ) <> 0 AS client_fund_balance_outstanding,
-                (EXISTS(SELECT 1 FROM finance_titles t JOIN finance_title_links tl ON tl.firm_id=t.firm_id AND tl.title_id=t.id
+                ) <> 0 AS client_fund_balance_outstanding, (EXISTS(SELECT 1 FROM finance_titles t JOIN finance_title_links tl ON tl.firm_id=t.firm_id AND tl.title_id=t.id
                     LEFT JOIN legal_cases title_case ON title_case.firm_id=tl.firm_id AND title_case.id=tl.legal_case_id
                     WHERE tl.firm_id=c.firm_id AND (tl.contact_id=c.id OR title_case.contact_id=c.id)
-                      AND t.status IN ('aberto','parcial'))
-                 OR EXISTS(SELECT 1 FROM finance_charges ch JOIN finance_title_links tl ON tl.firm_id=ch.firm_id AND tl.title_id=ch.title_id
+                      AND t.status IN ('aberto','parcial')) OR EXISTS(SELECT 1 FROM finance_charges ch JOIN finance_title_links tl ON tl.firm_id=ch.firm_id AND tl.title_id=ch.title_id
                     LEFT JOIN legal_cases charge_case ON charge_case.firm_id=tl.firm_id AND charge_case.id=tl.legal_case_id
                     WHERE tl.firm_id=c.firm_id AND (tl.contact_id=c.id OR charge_case.contact_id=c.id)
                       AND ch.status NOT IN ('recebido','cancelado','refundado','pago_apos_cancelamento','pago_simulado'))
                  OR EXISTS(SELECT 1 FROM case_fee_events e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                     WHERE e.firm_id=c.firm_id AND (e.client_contact_id=c.id OR lc.contact_id=c.id OR e.opposing_contact_id=c.id)
-                      AND e.stage NOT IN ('receita_realizada','cancelado'))) AS finance_obligation_live,
-                finance_document_retention_until(c.firm_id,c.id,NULL) AS finance_retention_until
-         FROM contacts c
-         CROSS JOIN LATERAL (
-             SELECT bool_or(status = 'won') AS won, bool_or(status = 'open') AS open,
-                    max((lost_at AT TIME ZONE 'America/Sao_Paulo')::date) AS lost_on
+                      AND e.stage NOT IN ('receita_realizada','cancelado'))) AS finance_obligation_live, finance_document_retention_until(c.firm_id,c.id,NULL) AS finance_retention_until
+         FROM contacts c CROSS JOIN LATERAL (
+             SELECT bool_or(status = 'won') AS won, bool_or(status = 'open') AS open, max((lost_at AT TIME ZONE 'America/Sao_Paulo')::date) AS lost_on
              FROM opportunities WHERE firm_id = c.firm_id AND contact_id = c.id
          ) o
          CROSS JOIN LATERAL (
@@ -120,9 +109,7 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
              FROM contact_interactions WHERE firm_id = c.firm_id AND contact_id = c.id
          ) i
          CROSS JOIN LATERAL (
-             SELECT count(*) > 0 AS linked,
-                    CASE WHEN bool_and(status IN ({...final_statuses}) AND closed_on IS NOT NULL)
-                         THEN max(closed_on) END AS closed_on
+             SELECT count(*) > 0 AS linked, CASE WHEN bool_and(status IN ({...final_statuses}) AND closed_on IS NOT NULL) THEN max(closed_on) END AS closed_on
              FROM legal_cases WHERE firm_id = c.firm_id AND contact_id = c.id
          ) l
          WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
@@ -205,28 +192,38 @@ pub async fn sweep_firm(firm_id: i64, today: Date) -> laravel::Result<u64> {
         )
         .select_as::<(i64,)>()
         .await?;
-        if ids.is_empty() {
+        let Some(&(last,)) = ids.last() else {
             break;
-        }
+        };
+        cursor = last;
         for (contact_id,) in ids {
-            cursor = contact_id;
-            if !due(firm_id, contact_id).await?.is_some_and(|due| today >= due.on) {
-                continue;
-            }
-            changed += db::transaction(async |tx| {
-                if lock_contact(tx, firm_id, contact_id).await?
-                    && lock_linked_cases(firm_id, contact_id).await?
-                    && let Some(due) = due(firm_id, contact_id).await?
-                    && today >= due.on
-                {
-                    process(firm_id, contact_id, today, due.basis, None).await?;
-                    return Ok(1_u64);
-                }
-                Ok(0)
-            })
-            .await?;
+            changed += purge_contact_if_due(firm_id, contact_id, today).await?;
         }
     }
+    purge_expired_lead_conflicts(firm_id, today).await?;
+    Ok(changed)
+}
+
+/// Purges the contact when its retention period ended; returns how many contacts changed.
+async fn purge_contact_if_due(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<u64> {
+    if !due(firm_id, contact_id).await?.is_some_and(|due| today >= due.on) {
+        return Ok(0);
+    }
+    db::transaction(async |tx| {
+        if lock_contact(tx, firm_id, contact_id).await?
+            && lock_linked_cases(firm_id, contact_id).await?
+            && let Some(due) = due(firm_id, contact_id).await?
+            && today >= due.on
+        {
+            process(firm_id, contact_id, today, due.basis, None).await?;
+            return Ok(1_u64);
+        }
+        Ok(0)
+    })
+    .await
+}
+
+async fn purge_expired_lead_conflicts(firm_id: i64, today: Date) -> laravel::Result<()> {
     db::transaction(async |_| {
         let previous = enable_erasure().await?;
         query!(
@@ -236,8 +233,7 @@ pub async fn sweep_firm(firm_id: i64, today: Date) -> laravel::Result<u64> {
         .await?;
         restore_erasure(previous).await
     })
-    .await?;
-    Ok(changed)
+    .await
 }
 
 async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {

@@ -25,18 +25,7 @@ pub async fn issue(
             "Resolva os bloqueios antes de registrar o envio.",
         ));
     }
-    let warnings = review
-        .assessment
-        .findings
-        .iter()
-        .filter(|finding| finding.severity == Severity::Warn);
-    let expected: Vec<_> = warnings.map(|finding| finding.code).collect();
-    if codes.len() != expected.len() || expected.iter().any(|code| !codes.iter().any(|c| c == code)) {
-        return Err(field_error(
-            "confirmations",
-            "Confirme todos os avisos desta versão antes de registrar o envio.",
-        ));
-    }
+    let expected = confirmed_warnings(review, codes)?;
     let valid_until = valid_until(today, terms.validity_days.unwrap_or_default())?;
     let issuance = crypt::encrypt(json!({
         "review": review,
@@ -49,6 +38,11 @@ pub async fn issue(
     )
     .update()
     .await?;
+    log_sent(proposal, actor, &expected).await
+}
+
+async fn log_sent(proposal: &Proposal, actor: i64, expected: &[&str]) -> laravel::Result<()> {
+    let (id, firm_id, opportunity_id) = (proposal.id, proposal.firm_id, proposal.opportunity_id);
     let metadata = json!({
         "proposal_id": id, "opportunity_id": opportunity_id, "version": proposal.version,
         "status": "sent", "warnings": expected,
@@ -73,6 +67,23 @@ pub async fn issue(
         metadata,
     )
     .await
+}
+
+/// The codes of the review's warnings; every one must be confirmed, and nothing else.
+fn confirmed_warnings(review: &Review, codes: &[String]) -> laravel::Result<Vec<&'static str>> {
+    let warnings = review
+        .assessment
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == Severity::Warn);
+    let expected: Vec<_> = warnings.map(|finding| finding.code).collect();
+    if codes.len() != expected.len() || expected.iter().any(|code| !codes.iter().any(|c| c == code)) {
+        return Err(field_error(
+            "confirmations",
+            "Confirme todos os avisos desta versão antes de registrar o envio.",
+        ));
+    }
+    Ok(expected)
 }
 
 /// A conditional update claims expiry exactly once, including concurrent reads.

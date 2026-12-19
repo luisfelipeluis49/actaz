@@ -23,8 +23,68 @@ pub struct InviteParams<'a> {
     pub base_origin: &'a str,
 }
 
+/// A fresh invite token: the raw value goes to the invitee, only its hash is stored.
+struct InviteToken {
+    raw: String,
+    hash: String,
+    now: laravel::time::ZonedDateTime,
+    expires_at: laravel::time::ZonedDateTime,
+}
+
+impl InviteToken {
+    fn issue() -> laravel::Result<Self> {
+        let raw = str::random(48);
+        let hash = hash_invite_token(&raw);
+        let now = laravel::now();
+        let expires_at = now.checked_add(INVITE_TTL_DAYS.days())?;
+        Ok(Self {
+            raw,
+            hash,
+            now,
+            expires_at,
+        })
+    }
+}
+
 pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUser, String)> {
     let firm_id = params.firm.id;
+    let (normalized_email, trimmed_name) = validated_identity(&params)?;
+    let supervision_kind = validated_supervision(&params).await?;
+    let token = InviteToken::issue()?;
+
+    let expires_at_str = token.expires_at.to_string();
+    let membership = db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let target_user = invitee_user(firm_id, trimmed_name, &normalized_email).await?;
+        create_invited_membership(&params, target_user.id, supervision_kind, &token).await
+    })
+    .await?;
+
+    record_activity(
+        Some(firm_id),
+        Some(params.actor_user_id),
+        "firm_user.invited",
+        Some("User"),
+        Some(membership.user_id),
+        json!({
+            "membership_id": membership.id,
+            "profile_id": params.profile_id,
+            "expires_at": expires_at_str,
+        }),
+    )
+    .await?;
+    send_invite_mail(
+        &normalized_email,
+        &params.firm.name,
+        trimmed_name,
+        params.base_origin,
+        &token.raw,
+    )
+    .await?;
+    Ok((membership, token.raw))
+}
+
+fn validated_identity<'a>(params: &InviteParams<'a>) -> laravel::Result<(String, &'a str)> {
     let normalized_email = params.email.trim().to_ascii_lowercase();
     let trimmed_name = params.name.trim();
     if trimmed_name.is_empty() {
@@ -33,7 +93,34 @@ pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUse
     if normalized_email.is_empty() {
         return Err(field_error("email", "Informe o e-mail do membro."));
     }
+    Ok((normalized_email, trimmed_name))
+}
 
+async fn create_invited_membership(
+    params: &InviteParams<'_>,
+    user_id: i64,
+    supervision_kind: Option<String>,
+    token: &InviteToken,
+) -> laravel::Result<FirmUser> {
+    create!(FirmUser {
+        firm_id: params.firm.id,
+        user_id: user_id,
+        profile_id: params.profile_id,
+        active: false,
+        status: MEMBER_STATUS_INVITED.to_string(),
+        invited_by_user_id: Some(params.actor_user_id),
+        invited_at: Some(token.now.clone()),
+        invite_expires_at: Some(token.expires_at.clone()),
+        invite_token_hash: Some(token.hash.clone()),
+        supervision_kind: supervision_kind,
+        supervisor_membership_id: params.supervisor_membership_id,
+        revision: 1,
+    })
+    .await
+}
+
+/// The supervision kind of a supervised profile (`None` for any other), after checking the kind and the supervisor.
+async fn validated_supervision(params: &InviteParams<'_>) -> laravel::Result<Option<String>> {
     let profile = Profile::find_or_fail(params.profile_id).await?;
     let supervised = profile.name == "SupervisedLawyer";
     let supervision_kind = if supervised {
@@ -48,8 +135,8 @@ pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUse
     } else {
         None
     };
-
     if let Some(supervisor_id) = params.supervisor_membership_id {
+        let firm_id = params.firm.id;
         let eligible = db::query!(
             "SELECT fu.id FROM firm_user fu
              JOIN profiles p ON p.id = fu.profile_id
@@ -67,84 +154,51 @@ pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUse
             ));
         }
     }
+    Ok(supervision_kind)
+}
 
-    let raw_token = str::random(48);
-    let token_hash = hash_invite_token(&raw_token);
-    let now = laravel::now();
-    let expires_at = now.checked_add(INVITE_TTL_DAYS.days())?;
-    let expires_at_str = expires_at.to_string();
-
-    let membership = db::transaction(async |tx| {
-        crm_funnel::lock_funnel(tx, firm_id).await?;
-        let target_user =
-            if let Some(existing) = User::query().filter(User::email.eq(&normalized_email)).first().await? {
-                let already_in_firm = FirmUser::query()
-                    .filter(FirmUser::firm_id.eq(firm_id) & FirmUser::user_id.eq(existing.id))
-                    .first()
-                    .await?;
-                if already_in_firm.is_some() {
-                    return Err(field_error(
-                        "email",
-                        "Este e-mail já possui vínculo ou convite registrado neste escritório.",
-                    ));
-                }
-                existing
-            } else {
-                let random_password = str::random(64);
-                create!(User {
-                    name: trimmed_name.to_string(),
-                    email: normalized_email.clone(),
-                    email_verified_at: None::<Timestamp>,
-                    password: random_password,
-                })
-                .await?
-            };
-
-        let membership = create!(FirmUser {
-            firm_id: firm_id,
-            user_id: target_user.id,
-            profile_id: params.profile_id,
-            active: false,
-            status: MEMBER_STATUS_INVITED.to_string(),
-            invited_by_user_id: Some(params.actor_user_id),
-            invited_at: Some(now),
-            invite_expires_at: Some(expires_at),
-            invite_token_hash: Some(token_hash.clone()),
-            supervision_kind: supervision_kind.clone(),
-            supervisor_membership_id: params.supervisor_membership_id,
-            revision: 1,
+/// The existing account for `email` (rejected when it already has a membership in the firm), or a new one.
+async fn invitee_user(firm_id: i64, name: &str, email: &str) -> laravel::Result<User> {
+    let Some(existing) = User::query().filter(User::email.eq(email)).first().await? else {
+        let random_password = str::random(64);
+        return create!(User {
+            name: name.to_string(),
+            email: email.to_owned(),
+            email_verified_at: None::<Timestamp>,
+            password: random_password,
         })
+        .await;
+    };
+    let already_in_firm = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm_id) & FirmUser::user_id.eq(existing.id))
+        .first()
         .await?;
+    if already_in_firm.is_some() {
+        return Err(field_error(
+            "email",
+            "Este e-mail já possui vínculo ou convite registrado neste escritório.",
+        ));
+    }
+    Ok(existing)
+}
 
-        Ok::<_, laravel::Error>(membership)
-    })
-    .await?;
-
-    record_activity(
-        Some(firm_id),
-        Some(params.actor_user_id),
-        "firm_user.invited",
-        Some("User"),
-        Some(membership.user_id),
-        json!({
-            "membership_id": membership.id,
-            "profile_id": params.profile_id,
-            "expires_at": expires_at_str,
-        }),
-    )
-    .await?;
-
-    let accept_url = format!("{}/convites/{raw_token}", params.base_origin.trim_end_matches('/'));
-    mail::to(normalized_email)
+async fn send_invite_mail(
+    email: &str,
+    firm_name: &str,
+    invitee_name: &str,
+    base_origin: &str,
+    raw_token: &str,
+) -> laravel::Result<()> {
+    let accept_url = format!("{}/convites/{raw_token}", base_origin.trim_end_matches('/'));
+    mail::to(email.to_owned())
         .send(MemberInviteMail {
-            firm_name: params.firm.name.clone(),
-            invitee_name: trimmed_name.to_string(),
+            firm_name: firm_name.to_owned(),
+            invitee_name: invitee_name.to_owned(),
             accept_url,
             ttl_days: INVITE_TTL_DAYS,
         })
         .await?;
-
-    Ok((membership, raw_token))
+    Ok(())
 }
 
 pub async fn resend_invite(
@@ -155,13 +209,40 @@ pub async fn resend_invite(
     base_origin: &str,
 ) -> laravel::Result<String> {
     let firm_id = firm.id;
-    let raw_token = str::random(48);
-    let token_hash = hash_invite_token(&raw_token);
-    let now = laravel::now();
-    let expires_at = now.checked_add(INVITE_TTL_DAYS.days())?;
-    let expires_at_str = expires_at.to_string();
+    let token = InviteToken::issue()?;
+    let target_user_id = replace_invite_token((firm_id, member_id), (actor_user_id, expected_revision), &token).await?;
 
-    let target_user_id = db::query!(
+    let target_user = User::find_or_fail(target_user_id).await?;
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        "firm_user.invite_resent",
+        Some("User"),
+        Some(target_user_id),
+        json!({
+            "membership_id": member_id,
+            "expires_at": token.expires_at.to_string(),
+        }),
+    )
+    .await?;
+    send_invite_mail(
+        &target_user.email,
+        &firm.name,
+        &target_user.name,
+        base_origin,
+        &token.raw,
+    )
+    .await?;
+    Ok(token.raw)
+}
+
+async fn replace_invite_token(
+    (firm_id, member_id): (i64, i64),
+    (actor_user_id, expected_revision): (i64, i64),
+    token: &InviteToken,
+) -> laravel::Result<i64> {
+    let (token_hash, now, expires_at) = (&token.hash, &token.now, &token.expires_at);
+    db::query!(
         "UPDATE firm_user
          SET invite_token_hash = {token_hash}, invited_at = {now}, invite_expires_at = {expires_at},
              invited_by_user_id = {actor_user_id}, revision = revision + 1, updated_at = {now}
@@ -171,35 +252,10 @@ pub async fn resend_invite(
     )
     .scalar::<i64>()
     .await?
-    .ok_or_else(|| member_error("O convite foi alterado em outra aba ou não está mais pendente. Atualize a página."))?;
-
-    let target_user = User::find_or_fail(target_user_id).await?;
-
-    record_activity(
-        Some(firm_id),
-        Some(actor_user_id),
-        "firm_user.invite_resent",
-        Some("User"),
-        Some(target_user_id),
-        json!({
-            "membership_id": member_id,
-            "expires_at": expires_at_str,
-        }),
-    )
-    .await?;
-
-    let accept_url = format!("{}/convites/{raw_token}", base_origin.trim_end_matches('/'));
-    mail::to(target_user.email)
-        .send(MemberInviteMail {
-            firm_name: firm.name.clone(),
-            invitee_name: target_user.name,
-            accept_url,
-            ttl_days: INVITE_TTL_DAYS,
-        })
-        .await?;
-
-    Ok(raw_token)
+    .ok_or_else(|| member_error(STALE_INVITE))
 }
+
+const STALE_INVITE: &str = "O convite foi alterado em outra aba ou não está mais pendente. Atualize a página.";
 
 pub async fn cancel_invite(
     firm_id: i64,
@@ -215,20 +271,8 @@ pub async fn cancel_invite(
     )
     .scalar::<i64>()
     .await?
-    .ok_or_else(|| member_error("O convite foi alterado em outra aba ou não está mais pendente. Atualize a página."))?;
-
-    let has_other_memberships = FirmUser::query()
-        .filter(FirmUser::user_id.eq(deleted_user_id))
-        .exists()
-        .await?;
-    if !has_other_memberships {
-        let user = User::find(deleted_user_id).await?;
-        if user.is_some_and(|u| u.email_verified_at.is_none() && u.deleted_at.is_none()) {
-            db::query!("DELETE FROM users WHERE id = {deleted_user_id}")
-                .delete()
-                .await?;
-        }
-    }
+    .ok_or_else(|| member_error(STALE_INVITE))?;
+    delete_unused_invitee(deleted_user_id).await?;
 
     record_activity(
         Some(firm_id),
@@ -242,6 +286,19 @@ pub async fn cancel_invite(
     )
     .await?;
 
+    Ok(())
+}
+
+/// Deletes the account created for an invite when it has no other membership and never signed in.
+async fn delete_unused_invitee(user_id: i64) -> laravel::Result<()> {
+    let has_other_memberships = FirmUser::query().filter(FirmUser::user_id.eq(user_id)).exists().await?;
+    if has_other_memberships {
+        return Ok(());
+    }
+    let user = User::find(user_id).await?;
+    if user.is_some_and(|u| u.email_verified_at.is_none() && u.deleted_at.is_none()) {
+        db::query!("DELETE FROM users WHERE id = {user_id}").delete().await?;
+    }
     Ok(())
 }
 
@@ -285,21 +342,7 @@ pub async fn accept_new_user_invite(
         ));
     }
 
-    let claimed = db::query!(
-        "UPDATE firm_user
-         SET status = {MEMBER_STATUS_ACTIVE}, active = true, accepted_at = {now},
-             invite_token_hash = NULL, invite_expires_at = NULL,
-             last_accessed_at = {now}, revision = revision + 1, updated_at = {now}
-         WHERE id = {membership.id} AND status = {MEMBER_STATUS_INVITED}
-           AND invite_token_hash = {token_hash} AND invite_expires_at > {now}
-         RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?;
-
-    if claimed.is_none() {
-        return Err(field_error("token", "Este convite já foi utilizado ou expirou."));
-    }
+    claim_new_user_invite(&membership, &token_hash, &now).await?;
 
     let next_name = name
         .map(str::trim)
@@ -314,19 +357,7 @@ pub async fn accept_new_user_invite(
         email_verified_at: Some(verified_at),
     })
     .await?;
-
-    record_activity(
-        Some(membership.firm_id),
-        Some(user.id),
-        "firm_user.invite_accepted",
-        Some("User"),
-        Some(user.id),
-        json!({
-            "membership_id": membership.id,
-        }),
-    )
-    .await?;
-
+    record_invite_accepted(&membership, user.id).await?;
     Ok(user)
 }
 
@@ -344,6 +375,42 @@ pub async fn accept_existing_user_invite(raw_token: &str, authenticated_user_id:
         ));
     }
 
+    claim_existing_user_invite(&membership, authenticated_user_id, &token_hash, &now).await?;
+
+    let user = User::find_or_fail(authenticated_user_id).await?;
+    record_invite_accepted(&membership, user.id).await?;
+    Ok(user)
+}
+
+async fn claim_new_user_invite(
+    membership: &FirmUser,
+    token_hash: &str,
+    now: &laravel::time::ZonedDateTime,
+) -> laravel::Result<()> {
+    let claimed = db::query!(
+        "UPDATE firm_user
+         SET status = {MEMBER_STATUS_ACTIVE}, active = true, accepted_at = {now},
+             invite_token_hash = NULL, invite_expires_at = NULL,
+             last_accessed_at = {now}, revision = revision + 1, updated_at = {now}
+         WHERE id = {membership.id} AND status = {MEMBER_STATUS_INVITED}
+           AND invite_token_hash = {token_hash} AND invite_expires_at > {now}
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    if claimed.is_none() {
+        return Err(field_error("token", "Este convite já foi utilizado ou expirou."));
+    }
+    Ok(())
+}
+
+async fn claim_existing_user_invite(
+    membership: &FirmUser,
+    authenticated_user_id: i64,
+    token_hash: &str,
+    now: &laravel::time::ZonedDateTime,
+) -> laravel::Result<()> {
     let claimed = db::query!(
         "UPDATE firm_user
          SET status = {MEMBER_STATUS_ACTIVE}, active = true, accepted_at = {now},
@@ -360,20 +427,20 @@ pub async fn accept_existing_user_invite(raw_token: &str, authenticated_user_id:
     if claimed.is_none() {
         return Err(field_error("token", "Este convite já foi utilizado ou expirou."));
     }
+    Ok(())
+}
 
-    let user = User::find_or_fail(authenticated_user_id).await?;
-
+async fn record_invite_accepted(membership: &FirmUser, user_id: i64) -> laravel::Result<()> {
     record_activity(
         Some(membership.firm_id),
-        Some(user.id),
+        Some(user_id),
         "firm_user.invite_accepted",
         Some("User"),
-        Some(user.id),
+        Some(user_id),
         json!({
             "membership_id": membership.id,
         }),
     )
     .await?;
-
-    Ok(user)
+    Ok(())
 }

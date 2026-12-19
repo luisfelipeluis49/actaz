@@ -67,29 +67,34 @@ pub async fn last_movement_on(
 
 async fn movements(firm_id: i64, case_id: Option<i64>, now: Timestamp) -> laravel::Result<HashMap<i64, civil::Date>> {
     let today = sao_paulo_date(now)?;
+    let rows = movement_rows(firm_id, case_id, (now, today)).await?;
+    let mut result = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let from_timestamps = row.last_at.map(sao_paulo_date).transpose()?;
+        if let Some(date) = from_timestamps.max(row.last_publication_on) {
+            result.insert(row.legal_case_id, date);
+        }
+    }
+    Ok(result)
+}
+
+/// Recording a milestone or a pending act (#106) is bookkeeping, not movement. A deadline cancelled after a
+/// publication review (#91) counts as movement too.
+async fn movement_rows(
+    firm_id: i64,
+    case_id: Option<i64>,
+    (now, today): (Timestamp, civil::Date),
+) -> laravel::Result<Vec<MovementRow>> {
     let excluded = format!("{ACTIVITY_PREFIX}%");
-    // Recording a milestone or a pending act (#106) is bookkeeping, not movement.
     let settings_action = crate::http::handlers::law::case_stall_periods::UPDATED_ACTION;
     let case_type = CASE_SUBJECT_TYPE;
-
-    // A deadline cancelled after a publication review (#91) counts as movement too.
-    let rows = db::query!(
+    db::query!(
         "WITH moments AS (
             SELECT id AS legal_case_id, created_at AS at FROM legal_cases WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, created_at FROM deadlines WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, completed_at FROM deadlines WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, cancelled_at FROM deadlines WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, created_at FROM tasks WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, completed_at FROM tasks WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, created_at FROM appointments WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, ends_at FROM appointments WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, created_at FROM hearings WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, updated_at FROM hearings WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, starts_at FROM hearings WHERE firm_id = {firm_id} AND status = 'held'
-            UNION ALL SELECT legal_case_id, created_at FROM expert_examinations WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, updated_at FROM expert_examinations WHERE firm_id = {firm_id}
-            UNION ALL SELECT legal_case_id, examination_at FROM expert_examinations WHERE firm_id = {firm_id}
-            UNION ALL SELECT
+            UNION ALL SELECT legal_case_id, created_at FROM deadlines WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, completed_at FROM deadlines WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, cancelled_at FROM deadlines WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, created_at FROM tasks WHERE firm_id = {firm_id}
+            UNION ALL SELECT legal_case_id, completed_at FROM tasks WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, created_at FROM appointments WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, ends_at FROM appointments WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, created_at FROM hearings WHERE firm_id = {firm_id}
+            UNION ALL SELECT legal_case_id, updated_at FROM hearings WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, starts_at FROM hearings WHERE firm_id = {firm_id} AND status = 'held' UNION ALL SELECT legal_case_id, created_at FROM expert_examinations WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, updated_at FROM expert_examinations WHERE firm_id = {firm_id}
+            UNION ALL SELECT legal_case_id, examination_at FROM expert_examinations WHERE firm_id = {firm_id} UNION ALL SELECT
                 CASE WHEN subject_type = {case_type} THEN subject_id
                      ELSE (metadata->>'legal_case_id')::bigint END,
                 created_at
@@ -102,31 +107,18 @@ async fn movements(firm_id: i64, case_id: Option<i64>, now: Timestamp) -> larave
         ),
         latest AS (
             SELECT legal_case_id, MAX(at) AS last_at FROM moments
-            WHERE legal_case_id IS NOT NULL AND at IS NOT NULL AND at <= {now}
-            GROUP BY legal_case_id
-        ),
-        published AS (
+            WHERE legal_case_id IS NOT NULL AND at IS NOT NULL AND at <= {now} GROUP BY legal_case_id
+        ), published AS (
             SELECT legal_case_id, MAX(availability_date) AS last_publication_on FROM publications
-            WHERE firm_id = {firm_id} AND legal_case_id IS NOT NULL AND availability_date <= {today}
-            GROUP BY legal_case_id
+            WHERE firm_id = {firm_id} AND legal_case_id IS NOT NULL AND availability_date <= {today} GROUP BY legal_case_id
         )
         SELECT c.id AS legal_case_id, latest.last_at, published.last_publication_on
         FROM legal_cases c
-        LEFT JOIN latest ON latest.legal_case_id = c.id
-        LEFT JOIN published ON published.legal_case_id = c.id
+        LEFT JOIN latest ON latest.legal_case_id = c.id LEFT JOIN published ON published.legal_case_id = c.id
         WHERE c.firm_id = {firm_id} AND ({case_id}::bigint IS NULL OR c.id = {case_id})"
     )
     .select_as::<MovementRow>()
-    .await?;
-
-    let mut result = HashMap::with_capacity(rows.len());
-    for row in rows {
-        let from_timestamps = row.last_at.map(sao_paulo_date).transpose()?;
-        if let Some(date) = from_timestamps.max(row.last_publication_on) {
-            result.insert(row.legal_case_id, date);
-        }
-    }
-    Ok(result)
+    .await
 }
 
 pub fn sao_paulo_date(at: Timestamp) -> laravel::Result<civil::Date> {
@@ -176,61 +168,125 @@ pub async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) 
         .map(|c| (c.id, c))
         .collect();
 
-    // What every case should have today, keyed by (case, kind).
+    let wanted = wanted_alerts(&cases, &movements, &thresholds, today);
+    let state = SweepState {
+        cases: &cases,
+        movements: &movements,
+        wanted: &wanted,
+        now,
+    };
+    let mut still_open: HashSet<(i64, String)> = HashSet::new();
+    for alert in open_alerts {
+        if let Some(key) = reconcile_alert(alert, &state, report).await? {
+            still_open.insert(key);
+        }
+    }
+    open_missing_alerts(firm_id, &state, &still_open, today, report).await
+}
+
+/// What the sweep compares the stored alerts against.
+struct SweepState<'a> {
+    cases: &'a HashMap<i64, LegalCase>,
+    movements: &'a HashMap<i64, civil::Date>,
+    wanted: &'a HashMap<(i64, String), Wanted>,
+    now: Timestamp,
+}
+
+/// What every case should have today, keyed by (case, kind).
+fn wanted_alerts(
+    cases: &HashMap<i64, LegalCase>,
+    movements: &HashMap<i64, civil::Date>,
+    thresholds: &Thresholds,
+    today: civil::Date,
+) -> HashMap<(i64, String), Wanted> {
     let mut wanted: HashMap<(i64, String), Wanted> = HashMap::new();
     for case in cases.values() {
         let last = movements.get(&case.id).copied();
-        if let Some(stagnant) = assess(case, last, &thresholds, today) {
+        if let Some(stagnant) = assess(case, last, thresholds, today) {
             wanted.insert((case.id, KIND_THRESHOLD.to_string()), Wanted::threshold(stagnant));
         }
         for alert in stall_periods::statutory_alerts(&facts_of(case), last, today) {
             wanted.insert((case.id, alert.kind.to_string()), Wanted::statutory(alert));
         }
     }
+    wanted
+}
 
-    let mut still_open: HashSet<(i64, String)> = HashSet::new();
-    for mut alert in open_alerts {
-        let key = (alert.legal_case_id, alert.kind.clone());
-        let responsible = cases.get(&alert.legal_case_id).and_then(|c| c.responsible_user_id);
-        match wanted.get(&key) {
-            Some(want) if want.same_alert(&alert) => {
-                let days = clamp_days(want.days);
-                let threshold = clamp_days(want.threshold);
-                if alert.days_without_movement != days
-                    || alert.threshold_days != threshold
-                    || alert.responsible_user_id != responsible
-                    || alert.legal_date != want.legal_date
-                {
-                    update!(alert {
-                        days_without_movement: days,
-                        threshold_days: threshold,
-                        responsible_user_id: responsible,
-                        legal_date: want.legal_date,
-                    })
-                    .await?;
-                    report.refreshed += 1;
-                }
-                still_open.insert(key);
+/// Refreshes an open alert that still stands, or resolves it. Returns its key when it stays open.
+async fn reconcile_alert(
+    mut alert: StagnationAlert,
+    state: &SweepState<'_>,
+    report: &mut SweepReport,
+) -> laravel::Result<Option<(i64, String)>> {
+    let key = (alert.legal_case_id, alert.kind.clone());
+    let responsible = state
+        .cases
+        .get(&alert.legal_case_id)
+        .and_then(|c| c.responsible_user_id);
+    match state.wanted.get(&key) {
+        Some(want) if want.same_alert(&alert) => {
+            if refresh_alert(&mut alert, want, responsible).await? {
+                report.refreshed += 1;
             }
-            want => {
-                let moved = movements
-                    .get(&alert.legal_case_id)
-                    .is_some_and(|date| *date > alert.last_movement_on);
-                let reason = match want {
-                    Some(want) if want.reference_on > alert.last_movement_on && counts_movement(&alert.kind) => {
-                        RESOLVED_BY_MOVEMENT
-                    }
-                    Some(want) if want.reference_on != alert.last_movement_on => RESOLVED_NOT_STAGNANT,
-                    Some(_) => RESOLVED_NEXT_STAGE,
-                    None if moved && counts_movement(&alert.kind) => RESOLVED_BY_MOVEMENT,
-                    None => RESOLVED_NOT_STAGNANT,
-                };
-                resolve(&mut alert, reason, now).await?;
-                report.resolved += 1;
-            }
+            Ok(Some(key))
+        }
+        want => {
+            let reason = resolution_reason(want, &alert, state.movements);
+            resolve(&mut alert, reason, state.now).await?;
+            report.resolved += 1;
+            Ok(None)
         }
     }
+}
 
+/// Writes the new counts when they changed; returns whether it did.
+async fn refresh_alert(alert: &mut StagnationAlert, want: &Wanted, responsible: Option<i64>) -> laravel::Result<bool> {
+    let days = clamp_days(want.days);
+    let threshold = clamp_days(want.threshold);
+    if alert.days_without_movement == days
+        && alert.threshold_days == threshold
+        && alert.responsible_user_id == responsible
+        && alert.legal_date == want.legal_date
+    {
+        return Ok(false);
+    }
+    update!(alert {
+        days_without_movement: days,
+        threshold_days: threshold,
+        responsible_user_id: responsible,
+        legal_date: want.legal_date,
+    })
+    .await?;
+    Ok(true)
+}
+
+fn resolution_reason(
+    want: Option<&Wanted>,
+    alert: &StagnationAlert,
+    movements: &HashMap<i64, civil::Date>,
+) -> &'static str {
+    let moved = movements
+        .get(&alert.legal_case_id)
+        .is_some_and(|date| *date > alert.last_movement_on);
+    match want {
+        Some(want) if want.reference_on > alert.last_movement_on && counts_movement(&alert.kind) => {
+            RESOLVED_BY_MOVEMENT
+        }
+        Some(want) if want.reference_on != alert.last_movement_on => RESOLVED_NOT_STAGNANT,
+        Some(_) => RESOLVED_NEXT_STAGE,
+        None if moved && counts_movement(&alert.kind) => RESOLVED_BY_MOVEMENT,
+        None => RESOLVED_NOT_STAGNANT,
+    }
+}
+
+/// Opens the wanted alerts that are not open yet, unless a dismissal still silences them.
+async fn open_missing_alerts(
+    firm_id: i64,
+    state: &SweepState<'_>,
+    still_open: &HashSet<(i64, String)>,
+    today: civil::Date,
+    report: &mut SweepReport,
+) -> laravel::Result<()> {
     let mut latest_dismissed: HashMap<(i64, String), StagnationAlert> = HashMap::new();
     for alert in StagnationAlert::query()
         .filter(StagnationAlert::firm_id.eq(firm_id) & StagnationAlert::status.eq(STATUS_DISMISSED))
@@ -241,7 +297,7 @@ pub async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) 
         latest_dismissed.insert((alert.legal_case_id, alert.kind.clone()), alert);
     }
 
-    let mut ordered: Vec<(&(i64, String), &Wanted)> = wanted.iter().collect();
+    let mut ordered: Vec<(&(i64, String), &Wanted)> = state.wanted.iter().collect();
     ordered.sort_by(|a, b| a.0.cmp(b.0));
     for (key, want) in ordered {
         if still_open.contains(key) {
@@ -254,7 +310,7 @@ pub async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) 
             report.suppressed += 1;
             continue;
         }
-        let Some(case) = cases.get(&key.0) else { continue };
+        let Some(case) = state.cases.get(&key.0) else { continue };
         open(case, &key.1, want).await?;
         report.opened += 1;
     }

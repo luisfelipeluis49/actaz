@@ -189,100 +189,99 @@ const ENFORCEMENT_STATUSES: &[&str] = &["active", "suspended", "archived"];
 /// Every statutory alert the case should have on `today`, at its latest reached stage. `last_movement` is the
 /// #31 movement date (`services::stagnation::last_movements`).
 pub fn statutory_alerts(facts: &CaseFacts<'_>, last_movement: Option<Date>, today: Date) -> Vec<StatutoryAlert> {
-    let mut alerts = Vec::new();
     if !facts.judicial {
-        return alerts;
+        return Vec::new();
     }
-
-    // Art. 485 II: knowledge phase, active, no movement for 300 / 365 days.
-    if facts.status == "active"
-        && facts.phase == Some("knowledge")
-        && let Some(last) = last_movement
-        && let Some(one_year) = add_years(last, 1)
-    {
-        let days = days_between(last, today);
-        if let Some(&threshold) = STALLED_YEAR_DAYS.iter().rev().find(|&&t| days >= t) {
-            alerts.push(StatutoryAlert {
-                kind: KIND_STALLED_YEAR,
-                stage: threshold.to_string(),
-                reference_on: last,
-                days,
-                threshold,
-                legal_date: one_year,
-            });
-        }
-    }
-
-    // Art. 485 III: an act pending on the plaintiff client for 20 / 30 days.
-    // TODO(legal): counted from the date the lawyer enters; Art. 485 §1º also requires personal intimation.
-    if facts.status == "active"
-        && let Some(since) = facts.plaintiff_pending_since
-        && let Some(limit) = add_days(since, 30)
-    {
-        let days = days_between(since, today);
-        if let Some(&threshold) = ABANDONMENT_DAYS.iter().rev().find(|&&t| days >= t) {
-            alerts.push(StatutoryAlert {
-                kind: KIND_ABANDONMENT,
-                stage: threshold.to_string(),
-                reference_on: since,
-                days,
-                threshold,
-                legal_date: limit,
-            });
-        }
-    }
-
-    // CPC Art. 921 and Lei 6.830/1980 Art. 40.
+    let mut alerts = Vec::new();
+    alerts.extend(stalled_year_alert(facts, last_movement, today));
+    alerts.extend(abandonment_alert(facts, today));
     if ENFORCEMENT_STATUSES.contains(&facts.status)
         && !regime_notes(facts).contains(&RegimeNote::BeforeLei14195)
         && let Some(dates) = enforcement_dates(facts)
     {
-        let days = days_between(dates.milestone, today);
-        let suspension = if today >= dates.suspension_end {
-            Some(STAGE_SUSPENSION_END)
-        } else if today >= dates.suspension_warning {
-            Some(STAGE_SUSPENSION_WARNING)
-        } else {
-            None
-        };
-        if let Some(stage) = suspension {
-            let fires_on = if stage == STAGE_SUSPENSION_END {
-                dates.suspension_end
-            } else {
-                dates.suspension_warning
-            };
-            alerts.push(StatutoryAlert {
-                kind: KIND_SUSPENSION,
-                stage: stage.to_string(),
-                reference_on: dates.milestone,
-                days,
-                threshold: days_between(dates.milestone, fires_on),
-                legal_date: dates.suspension_end,
-            });
-        }
-
-        if let Some(prescription) = dates.prescription {
-            let reached = (today >= prescription).then(|| (STAGE_PRESCRIPTION_REACHED.to_string(), prescription));
-            let warning = || {
-                PRESCRIPTION_WARNING_DAYS.iter().rev().find_map(|&before| {
-                    let fires_on = add_days(prescription, -before)?;
-                    (today >= fires_on).then(|| (before.to_string(), fires_on))
-                })
-            };
-            if let Some((stage, fires_on)) = reached.or_else(warning) {
-                alerts.push(StatutoryAlert {
-                    kind: KIND_PRESCRIPTION,
-                    stage,
-                    reference_on: dates.milestone,
-                    days,
-                    threshold: days_between(dates.milestone, fires_on),
-                    legal_date: prescription,
-                });
-            }
-        }
+        alerts.extend(suspension_alert(&dates, today));
+        alerts.extend(prescription_alert(&dates, today));
     }
-
     alerts
+}
+
+/// Art. 485 II: knowledge phase, active, no movement for 300 / 365 days.
+fn stalled_year_alert(facts: &CaseFacts<'_>, last_movement: Option<Date>, today: Date) -> Option<StatutoryAlert> {
+    if facts.status != "active" || facts.phase != Some("knowledge") {
+        return None;
+    }
+    let last = last_movement?;
+    let one_year = add_years(last, 1)?;
+    let days = days_between(last, today);
+    let &threshold = STALLED_YEAR_DAYS.iter().rev().find(|&&t| days >= t)?;
+    Some(StatutoryAlert {
+        kind: KIND_STALLED_YEAR,
+        stage: threshold.to_string(),
+        reference_on: last,
+        days,
+        threshold,
+        legal_date: one_year,
+    })
+}
+
+/// Art. 485 III: an act pending on the plaintiff client for 20 / 30 days.
+/// TODO(legal): counted from the date the lawyer enters; Art. 485 §1º also requires personal intimation.
+fn abandonment_alert(facts: &CaseFacts<'_>, today: Date) -> Option<StatutoryAlert> {
+    if facts.status != "active" {
+        return None;
+    }
+    let since = facts.plaintiff_pending_since?;
+    let limit = add_days(since, 30)?;
+    let days = days_between(since, today);
+    let &threshold = ABANDONMENT_DAYS.iter().rev().find(|&&t| days >= t)?;
+    Some(StatutoryAlert {
+        kind: KIND_ABANDONMENT,
+        stage: threshold.to_string(),
+        reference_on: since,
+        days,
+        threshold,
+        legal_date: limit,
+    })
+}
+
+/// CPC Art. 921 and Lei 6.830/1980 Art. 40: the one-year suspension.
+fn suspension_alert(dates: &EnforcementDates, today: Date) -> Option<StatutoryAlert> {
+    let (stage, fires_on) = if today >= dates.suspension_end {
+        (STAGE_SUSPENSION_END, dates.suspension_end)
+    } else if today >= dates.suspension_warning {
+        (STAGE_SUSPENSION_WARNING, dates.suspension_warning)
+    } else {
+        return None;
+    };
+    Some(StatutoryAlert {
+        kind: KIND_SUSPENSION,
+        stage: stage.to_string(),
+        reference_on: dates.milestone,
+        days: days_between(dates.milestone, today),
+        threshold: days_between(dates.milestone, fires_on),
+        legal_date: dates.suspension_end,
+    })
+}
+
+/// The prescription warning stages, or the stage reached once the prescription date passed.
+fn prescription_alert(dates: &EnforcementDates, today: Date) -> Option<StatutoryAlert> {
+    let prescription = dates.prescription?;
+    let reached = (today >= prescription).then(|| (STAGE_PRESCRIPTION_REACHED.to_string(), prescription));
+    let warning = || {
+        PRESCRIPTION_WARNING_DAYS.iter().rev().find_map(|&before| {
+            let fires_on = add_days(prescription, -before)?;
+            (today >= fires_on).then(|| (before.to_string(), fires_on))
+        })
+    };
+    let (stage, fires_on) = reached.or_else(warning)?;
+    Some(StatutoryAlert {
+        kind: KIND_PRESCRIPTION,
+        stage,
+        reference_on: dates.milestone,
+        days: days_between(dates.milestone, today),
+        threshold: days_between(dates.milestone, fires_on),
+        legal_date: prescription,
+    })
 }
 
 #[cfg(test)]

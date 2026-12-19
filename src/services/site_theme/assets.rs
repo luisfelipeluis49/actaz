@@ -93,6 +93,28 @@ pub fn sanitize_image_upload(bytes: &[u8], kind: AssetKind) -> laravel::Result<S
         return Err(field_error(field, SITE_THEME_IMAGE_DIMENSIONS_PT_BR));
     }
 
+    let img = decode_within_limits(bytes, format, (width, height), kind)?;
+    let mut clean_png = Vec::new();
+    img.write_to(&mut Cursor::new(&mut clean_png), ImageFormat::Png)
+        .map_err(|_| field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR))?;
+
+    Ok(SanitizedImage {
+        bytes: clean_png,
+        mime_type: "image/png",
+        width: width as i32,
+        height: height as i32,
+    })
+}
+
+/// Decodes with allocation limits and rejects an image whose decoded size differs from its header.
+fn decode_within_limits(
+    bytes: &[u8],
+    format: ImageFormat,
+    (width, height): (u32, u32),
+    kind: AssetKind,
+) -> laravel::Result<image::DynamicImage> {
+    let field = kind.field_name();
+    let max_dim = kind.max_dim();
     let mut limits = Limits::default();
     limits.max_image_width = Some(max_dim);
     limits.max_image_height = Some(max_dim);
@@ -106,17 +128,7 @@ pub fn sanitize_image_upload(bytes: &[u8], kind: AssetKind) -> laravel::Result<S
     if decoded_w != width || decoded_h != height {
         return Err(field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR));
     }
-
-    let mut clean_png = Vec::new();
-    img.write_to(&mut Cursor::new(&mut clean_png), ImageFormat::Png)
-        .map_err(|_| field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR))?;
-
-    Ok(SanitizedImage {
-        bytes: clean_png,
-        mime_type: "image/png",
-        width: width as i32,
-        height: height as i32,
-    })
+    Ok(img)
 }
 
 pub async fn store_public_asset(firm_id: i64, kind: AssetKind, bytes: Vec<u8>) -> laravel::Result<String> {

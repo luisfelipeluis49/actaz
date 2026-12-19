@@ -86,16 +86,14 @@ pub enum ErasureDecision {
 
 impl ErasureDecision {
     pub fn for_case(legal_case: &LegalCase, today: civil::Date) -> Self {
-        match archived_on(legal_case) {
-            None => Self::RetentionNotStarted,
-            Some(archived) => {
-                let until = retention_ends_on(archived);
-                if until < today {
-                    Self::RetentionEnded { on: until }
-                } else {
-                    Self::RetentionRunning { until }
-                }
-            }
+        let Some(archived) = archived_on(legal_case) else {
+            return Self::RetentionNotStarted;
+        };
+        let until = retention_ends_on(archived);
+        if until < today {
+            Self::RetentionEnded { on: until }
+        } else {
+            Self::RetentionRunning { until }
         }
     }
 }

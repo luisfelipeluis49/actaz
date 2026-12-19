@@ -18,27 +18,50 @@ fn outcome_label(outcome: &str) -> &'static str {
 
 pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     let mut out = String::new();
+    write_header(&mut out, pkg);
+    write_contact(&mut out, pkg);
+    write_consents(&mut out, pkg);
+    write_counts(&mut out, pkg);
+    write_legal_cases(&mut out, pkg);
+    write_obligations(&mut out, pkg);
+    write_signatures(&mut out, pkg);
+    write_movements(&mut out, pkg);
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "Observação: Processos em segredo de justiça, credenciais de tribunais, notas internas privilegiadas e dados de terceiros não integram este arquivo."
+    );
+
+    out
+}
+
+fn write_header(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "RELATÓRIO DE DADOS PESSOAIS (LGPD — Art. 18)");
     let _ = writeln!(out, "Controlador: {}", pkg.firm_name);
     let _ = writeln!(out, "Gerado em (epoch UTC): {}", pkg.generated_at);
     let _ = writeln!(out);
+}
 
-    if let Some(c) = &pkg.contact {
-        let _ = writeln!(out, "1. DADOS CADASTRAIS");
-        let _ = writeln!(out, "Nome: {}", c.name);
-        if let Some(email) = &c.email {
-            let _ = writeln!(out, "E-mail: {email}");
-        }
-        if let Some(phone) = &c.phone {
-            let _ = writeln!(out, "Telefone: {phone}");
-        }
-        let _ = writeln!(out, "Categoria: {} | Origem: {}", c.contact_type, c.source);
-        if let Some(subject) = &c.subject {
-            let _ = writeln!(out, "Assunto inicial: {subject}");
-        }
-        let _ = writeln!(out);
+fn write_contact(out: &mut String, pkg: &ExportPackage) {
+    let Some(c) = &pkg.contact else {
+        return;
+    };
+    let _ = writeln!(out, "1. DADOS CADASTRAIS");
+    let _ = writeln!(out, "Nome: {}", c.name);
+    if let Some(email) = &c.email {
+        let _ = writeln!(out, "E-mail: {email}");
     }
+    if let Some(phone) = &c.phone {
+        let _ = writeln!(out, "Telefone: {phone}");
+    }
+    let _ = writeln!(out, "Categoria: {} | Origem: {}", c.contact_type, c.source);
+    if let Some(subject) = &c.subject {
+        let _ = writeln!(out, "Assunto inicial: {subject}");
+    }
+    let _ = writeln!(out);
+}
 
+fn write_consents(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "2. CONSENTIMENTOS REGISTRADOS: {}", pkg.consents.len());
     for consent in &pkg.consents {
         let _ = writeln!(
@@ -48,7 +71,9 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
         );
     }
     let _ = writeln!(out);
+}
 
+fn write_counts(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "3. INTERAÇÕES: {}", pkg.interactions.len());
     let _ = writeln!(out, "4. OPORTUNIDADES: {}", pkg.opportunities.len());
     let _ = writeln!(out, "5. PROPOSTAS: {}", pkg.proposals.len());
@@ -65,6 +90,9 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
         "10. DOCUMENTOS NO COFRE (METADADOS): {}",
         pkg.vault_documents.len()
     );
+}
+
+fn write_legal_cases(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
@@ -74,10 +102,16 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
             .map_or_else(String::new, |value| format!(" — desfecho: {}", outcome_label(value)));
         let _ = writeln!(out, "- {} ({number}) — status: {}{outcome}", lc.title, lc.status);
     }
+}
+
+fn write_obligations(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "12. VENCIMENTOS E OBRIGAÇÕES: {}", pkg.obligations.len());
     for ob in &pkg.obligations {
         let _ = writeln!(out, "- {} — vence em {} — status: {}", ob.title, ob.due_on, ob.status);
     }
+}
+
+fn write_signatures(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "13. ASSINATURAS ELETRÔNICAS: {}", pkg.signatures.len());
     for sig in &pkg.signatures {
         let signed = sig.signed_at.as_deref().unwrap_or("não assinado");
@@ -87,6 +121,9 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
             sig.request_status, sig.signer_status
         );
     }
+}
+
+fn write_movements(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(
         out,
         "14. ANDAMENTOS DE PROCESSOS MONITORADOS: {}",
@@ -95,13 +132,6 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     for movement in &pkg.process_movements {
         let _ = writeln!(out, "- {} — {}", movement.occurred_at, movement.description);
     }
-    let _ = writeln!(out);
-    let _ = writeln!(
-        out,
-        "Observação: Processos em segredo de justiça, credenciais de tribunais, notas internas privilegiadas e dados de terceiros não integram este arquivo."
-    );
-
-    out
 }
 
 pub fn build_export_zip(pkg: &ExportPackage) -> laravel::Result<Vec<u8>> {

@@ -1,7 +1,7 @@
 use laravel::crypt;
-use laravel::db;
+use laravel::db::{self, Transaction};
 
-use super::{find_for_firm, record_event_in};
+use super::{RequestAction, find_for_firm, record_event_in, revision_conflict};
 use crate::models::DataSubjectRequest;
 
 pub async fn send_response(
@@ -17,18 +17,7 @@ pub async fn send_response(
     }
 
     let req = find_for_firm(firm_id, request_id).await?;
-    if req.status == "identidade_pendente" {
-        return Err(laravel::abort_with(
-            422,
-            "Verifique a identidade do titular antes de registrar a resposta.",
-        ));
-    }
-    if req.revision != expected_revision {
-        return Err(laravel::abort_with(
-            409,
-            "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
-        ));
-    }
+    ensure_respondable(&req, expected_revision)?;
 
     let response_channel = if req.channel == "client_portal" {
         "portal"
@@ -36,64 +25,94 @@ pub async fn send_response(
         "manual"
     };
     let encrypted = crypt::encrypt_string(trimmed)?;
-    let from_status = req.status.clone();
     let next_status = if matches!(req.status.as_str(), "recebida" | "em_analise") {
         "atendida"
     } else {
         req.status.as_str()
     };
+    let action = RequestAction::new(firm_id, request_id, actor_user_id, expected_revision);
 
     db::transaction(async |tx| {
-        let updated = tx
-            .query(
-                "UPDATE data_subject_requests
-                 SET response_text_encrypted = $4,
-                     response_sent_at = now(),
-                     response_channel = $5,
-                     status = $6,
-                     decided_by_user_id = COALESCE(decided_by_user_id, $7),
-                     decided_at = COALESCE(decided_at, now()),
-                     revision = revision + 1,
-                     updated_at = now()
-                 WHERE firm_id = $1 AND id = $2 AND revision = $3",
-            )
-            .bind(firm_id)
-            .bind(request_id)
-            .bind(expected_revision)
-            .bind(encrypted)
-            .bind(response_channel)
-            .bind(next_status)
-            .bind(actor_user_id)
-            .update()
-            .await?;
-
-        if updated != 1 {
-            return Err(laravel::abort_with(
-                409,
-                "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
-            ));
-        }
-
-        record_event_in(
-            tx,
-            firm_id,
-            request_id,
-            Some(actor_user_id),
-            "staff",
-            "response_sent",
-            Some(&from_status),
-            Some(next_status),
-            Some(if response_channel == "portal" {
-                "Resposta registrada e disponibilizada no Portal do Cliente."
-            } else {
-                "Resposta registrada para envio manual ao titular."
-            }),
-        )
-        .await
+        update_response_in(tx, &action, encrypted, response_channel, next_status).await?;
+        record_response_in(tx, &action, response_channel, next_status, &req.status).await
     })
     .await?;
 
     find_for_firm(firm_id, request_id).await
+}
+
+fn ensure_respondable(req: &DataSubjectRequest, expected_revision: i64) -> laravel::Result<()> {
+    if req.status == "identidade_pendente" {
+        return Err(laravel::abort_with(
+            422,
+            "Verifique a identidade do titular antes de registrar a resposta.",
+        ));
+    }
+    if req.revision != expected_revision {
+        return Err(revision_conflict());
+    }
+    Ok(())
+}
+
+async fn update_response_in(
+    tx: &mut Transaction<'_>,
+    action: &RequestAction,
+    encrypted: String,
+    response_channel: &str,
+    next_status: &str,
+) -> laravel::Result<()> {
+    let updated = tx
+        .query(
+            "UPDATE data_subject_requests
+             SET response_text_encrypted = $4,
+                 response_sent_at = now(),
+                 response_channel = $5,
+                 status = $6,
+                 decided_by_user_id = COALESCE(decided_by_user_id, $7),
+                 decided_at = COALESCE(decided_at, now()),
+                 revision = revision + 1,
+                 updated_at = now()
+             WHERE firm_id = $1 AND id = $2 AND revision = $3",
+        )
+        .bind(action.firm_id)
+        .bind(action.request_id)
+        .bind(action.expected_revision)
+        .bind(encrypted)
+        .bind(response_channel)
+        .bind(next_status)
+        .bind(action.actor_user_id)
+        .update()
+        .await?;
+    if updated != 1 {
+        return Err(revision_conflict());
+    }
+    Ok(())
+}
+
+async fn record_response_in(
+    tx: &mut Transaction<'_>,
+    action: &RequestAction,
+    response_channel: &str,
+    next_status: &str,
+    from_status: &str,
+) -> laravel::Result<()> {
+    let summary = if response_channel == "portal" {
+        "Resposta registrada e disponibilizada no Portal do Cliente."
+    } else {
+        "Resposta registrada para envio manual ao titular."
+    };
+    record_event_in(
+        tx,
+        action.firm_id,
+        action.request_id,
+        Some(action.actor_user_id),
+        "staff",
+        "response_sent",
+        Some(from_status),
+        Some(next_status),
+        Some(summary),
+    )
+    .await
 }
 
 pub fn default_response_template(request_type: &str, status: &str, reason: Option<&str>) -> String {

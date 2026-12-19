@@ -246,42 +246,53 @@ pub async fn enforce_on_field(
     }
 
     let rule_key = rule.key();
-    let active_override = SodOverride::query()
-        .filter(
-            SodOverride::firm_id.eq(firm_id) & SodOverride::rule_key.eq(rule_key) & SodOverride::revoked_at.is_null(),
-        )
-        .first()
-        .await?;
-
-    if let Some(override_row) = active_override {
-        record_activity(
-            Some(firm_id),
-            Some(actor_user_id),
+    let args = (firm_id, actor_user_id);
+    if let Some(override_row) = active_override(firm_id, rule_key).await? {
+        let subject = (subject_type, subject_id);
+        return log_sod(
+            args,
             "sod.override_used",
-            Some(subject_type),
-            Some(subject_id),
-            json!({
-                "rule": rule_key,
-                "override_id": override_row.id,
-            }),
+            subject,
+            json!({"rule": rule_key, "override_id": override_row.id}),
         )
-        .await?;
-        return Ok(());
+        .await;
     }
-
-    record_activity(
-        Some(firm_id),
-        Some(actor_user_id),
+    log_sod(
+        args,
         "sod.refused",
-        Some(subject_type),
-        Some(subject_id),
-        json!({
-            "rule": rule_key,
-        }),
+        (subject_type, subject_id),
+        json!({"rule": rule_key}),
     )
     .await?;
 
     Err(sod_field_error(field, rule.refusal_pt()))
+}
+
+async fn active_override(firm_id: i64, rule_key: &str) -> laravel::Result<Option<SodOverride>> {
+    SodOverride::query()
+        .filter(
+            SodOverride::firm_id.eq(firm_id) & SodOverride::rule_key.eq(rule_key) & SodOverride::revoked_at.is_null(),
+        )
+        .first()
+        .await
+}
+
+async fn log_sod(
+    (firm_id, actor_user_id): (i64, i64),
+    action: &str,
+    (subject_type, subject_id): (&str, i64),
+    metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        action,
+        Some(subject_type),
+        Some(subject_id),
+        metadata,
+    )
+    .await?;
+    Ok(())
 }
 
 pub async fn relax_rule(
@@ -290,22 +301,10 @@ pub async fn relax_rule(
     rule: SodRule,
     justification: &str,
 ) -> laravel::Result<SodOverride> {
-    let trimmed = justification.trim();
-    if trimmed.chars().count() < 10 {
-        return Err(sod_field_error(
-            "sod",
-            "Informe uma justificativa com pelo menos 10 caracteres para flexibilizar a regra.",
-        ));
-    }
-
+    let trimmed = validated_justification(justification)?;
     let rule_key = rule.key();
     let now = laravel::now();
-    db::query!(
-        "UPDATE sod_overrides SET revoked_at = {now}, revoked_by_user_id = {actor_user_id}
-         WHERE firm_id = {firm_id} AND rule_key = {rule_key} AND revoked_at IS NULL"
-    )
-    .update()
-    .await?;
+    revoke_active(firm_id, actor_user_id, rule_key, &now).await?;
 
     let row = create!(SodOverride {
         firm_id,
@@ -330,6 +329,32 @@ pub async fn relax_rule(
     .await?;
 
     Ok(row)
+}
+
+fn validated_justification(justification: &str) -> laravel::Result<&str> {
+    let trimmed = justification.trim();
+    if trimmed.chars().count() < 10 {
+        return Err(sod_field_error(
+            "sod",
+            "Informe uma justificativa com pelo menos 10 caracteres para flexibilizar a regra.",
+        ));
+    }
+    Ok(trimmed)
+}
+
+async fn revoke_active(
+    firm_id: i64,
+    actor_user_id: i64,
+    rule_key: &str,
+    now: &laravel::time::ZonedDateTime,
+) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE sod_overrides SET revoked_at = {now}, revoked_by_user_id = {actor_user_id}
+         WHERE firm_id = {firm_id} AND rule_key = {rule_key} AND revoked_at IS NULL"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 pub async fn restore_rule(firm_id: i64, actor_user_id: i64, rule: SodRule) -> laravel::Result<()> {

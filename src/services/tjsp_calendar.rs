@@ -99,18 +99,27 @@ pub async fn import(config: &TjspCalendar, years: &[i16]) -> laravel::Result<Imp
             &municipality.code.to_string(),
         )
         .await?;
-
         for year in years {
-            for kind in [FeedKind::Holidays, FeedKind::Suspensions] {
-                let rows = fetch(kind, &municipality, *year).await?;
-                for row in rows {
-                    store(kind, &row, &municipality, &tjsp, &comarca, &mut seen, &mut report).await?;
-                }
-            }
+            import_year(*year, &municipality, (&tjsp, &comarca), &mut seen, &mut report).await?;
         }
     }
 
     Ok(report)
+}
+
+async fn import_year(
+    year: i16,
+    municipality: &Municipality,
+    (tjsp, comarca): (&Court, &CourtUnit),
+    seen: &mut HashSet<String>,
+    report: &mut ImportReport,
+) -> laravel::Result<()> {
+    for kind in [FeedKind::Holidays, FeedKind::Suspensions] {
+        for row in fetch(kind, municipality, year).await? {
+            store(kind, &row, municipality, tjsp, comarca, seen, report).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn find_municipality(name: &str) -> laravel::Result<Option<Municipality>> {
@@ -137,6 +146,17 @@ async fn fetch(kind: FeedKind, municipality: &Municipality, year: i16) -> larave
     Ok(envelope.data)
 }
 
+/// A feed row that passed the filters and is worth a suggestion.
+struct NewRow {
+    scope: CalendarScope,
+    court_id: Option<i64>,
+    court_unit_id: Option<i64>,
+    starts_on: Date,
+    ends_on: Date,
+    text: String,
+    external_id: String,
+}
+
 async fn store(
     kind: FeedKind,
     row: &Row,
@@ -146,72 +166,104 @@ async fn store(
     seen: &mut HashSet<String>,
     report: &mut ImportReport,
 ) -> laravel::Result<()> {
+    let Some(new_row) = screen_row(kind, row, municipality, (tjsp, comarca), seen, report).await? else {
+        return Ok(());
+    };
+    insert_suggestion(kind, row, municipality, new_row).await?;
+    report.created += 1;
+    Ok(())
+}
+
+/// Counts and skips rows that cannot be parsed, are Art. 220 windows, were imported, or are already covered.
+async fn screen_row(
+    kind: FeedKind,
+    row: &Row,
+    municipality: &Municipality,
+    (tjsp, comarca): (&Court, &CourtUnit),
+    seen: &mut HashSet<String>,
+    report: &mut ImportReport,
+) -> laravel::Result<Option<NewRow>> {
     let Some((starts_on, ends_on)) = parse_date_range(&row.date) else {
         report.unparseable += 1;
-        return Ok(());
+        return Ok(None);
     };
     let text = normalize(&row.description);
     if kind == FeedKind::Suspensions && is_article_220_window(starts_on, ends_on, &text) {
         report.art_220_dropped += 1;
-        return Ok(());
+        return Ok(None);
     }
 
     let scope = classify_scope(&text);
     let external_id = external_id(kind, scope, municipality.code, &row.date, &text);
     if !seen.insert(external_id.clone()) || already_imported(&external_id).await? {
         report.duplicates += 1;
-        return Ok(());
+        return Ok(None);
     }
-
-    let (court_unit_id, segment) = match scope {
-        CalendarScope::Unit => (Some(comarca.id), None),
-        _ => (None, None),
-    };
+    let court_unit_id = (scope == CalendarScope::Unit).then_some(comarca.id);
     let court_id = (scope != CalendarScope::National).then_some(tjsp.id);
     if covered_by_active_global(scope, court_id, court_unit_id, starts_on, ends_on).await? {
         report.duplicates += 1;
-        return Ok(());
+        return Ok(None);
     }
-    let description = truncate(row.description.trim(), 400);
-    let source_url = row
-        .dje
-        .as_deref()
-        .filter(|url| url.starts_with("http") && !url.contains("Mensagem.pdf"))
-        .unwrap_or(FEED_PAGE);
+    Ok(Some(NewRow {
+        scope,
+        court_id,
+        court_unit_id,
+        starts_on,
+        ends_on,
+        text,
+        external_id,
+    }))
+}
 
+async fn insert_suggestion(
+    kind: FeedKind,
+    row: &Row,
+    municipality: &Municipality,
+    new_row: NewRow,
+) -> laravel::Result<()> {
+    let fields = entry_fields(kind, row, &new_row);
     insert_revision(
         laravel::str::uuid().to_string(),
         1,
         None,
-        EntryFields {
-            scope,
-            segment,
-            court_id,
-            court_unit_id,
-            applies_to: classify_records(&text),
-            entry_type: classify_type(kind, &text),
-            starts_on,
-            ends_on,
-            starts_at: None,
-            ends_at: None,
-            title: description.clone(),
-            legal_basis: format!("Conforme TJSP (Expediente Forense): {description}"),
-            source_url: Some(truncate(source_url, 1000)),
-            // Imported suggestions start court-only; a lawyer marks a civil holiday when approving or editing it.
-            civil_holiday: false,
-        },
+        fields,
         CalendarEntryStatus::Suggested,
         Some(format!(
             "Importado do TJSP para {} ({})",
             municipality.name, municipality.code
         )),
         None,
-        Some((IMPORT_SOURCE.to_string(), external_id)),
+        Some((IMPORT_SOURCE.to_string(), new_row.external_id)),
     )
     .await?;
-    report.created += 1;
-
     Ok(())
+}
+
+fn entry_fields(kind: FeedKind, row: &Row, new_row: &NewRow) -> EntryFields {
+    let description = truncate(row.description.trim(), 400);
+    let source_url = row
+        .dje
+        .as_deref()
+        .filter(|url| url.starts_with("http") && !url.contains("Mensagem.pdf"))
+        .unwrap_or(FEED_PAGE);
+    EntryFields {
+        scope: new_row.scope,
+        segment: None,
+        court_id: new_row.court_id,
+        court_unit_id: new_row.court_unit_id,
+        applies_to: classify_records(&new_row.text),
+        entry_type: classify_type(kind, &new_row.text),
+        starts_on: new_row.starts_on,
+        ends_on: new_row.ends_on,
+        starts_at: None,
+        ends_at: None,
+        title: description.clone(),
+        legal_basis: format!("Conforme TJSP (Expediente Forense): {description}"),
+        source_url: Some(truncate(source_url, 1000)),
+        // Imported suggestions start court-only; a lawyer marks a civil holiday when approving or editing it.
+        civil_holiday: false,
+    }
 }
 
 async fn already_imported(external_id: &str) -> laravel::Result<bool> {

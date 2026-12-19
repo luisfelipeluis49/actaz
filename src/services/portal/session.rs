@@ -1,9 +1,10 @@
 use crate::models::{Contact, Firm, PortalAccess, PortalSession};
 use laravel::model::update;
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
 use super::access::revoke_all_for_contact;
+use super::login::load_login_subject;
 use super::{SESSION_IDLE_MINUTES, ct_eq_str, record_audit, sha256_hex};
 
 pub struct AuthenticatedPortalClient {
@@ -36,27 +37,13 @@ pub async fn authenticate_session(
     }
 
     let now = laravel::now().timestamp();
-    if session.revoked_at.is_some()
-        || session.expires_at < now
-        || session.last_activity_at + SESSION_IDLE_MINUTES.minutes() < now
-    {
+    if !session_is_live(&session, now) {
         return Ok(None);
     }
 
-    let Some(contact) = Contact::query()
-        .filter(Contact::firm_id.eq(firm.id) & Contact::id.eq(session.contact_id) & Contact::anonymized_at.is_null())
-        .first()
-        .await?
-    else {
+    let Some((contact, access)) = load_login_subject(firm.id, session.contact_id).await? else {
         return Ok(None);
     };
-
-    let Some(access) = PortalAccess::find_for_contact(firm.id, contact.id).await? else {
-        return Ok(None);
-    };
-    if !access.is_login_allowed() {
-        return Ok(None);
-    }
 
     update!(session { last_activity_at: now }).await?;
 
@@ -66,6 +53,13 @@ pub async fn authenticate_session(
         access,
         session,
     }))
+}
+
+/// Not revoked, not past its absolute expiry, and not idle for longer than the idle window.
+fn session_is_live(session: &PortalSession, now: Timestamp) -> bool {
+    session.revoked_at.is_none()
+        && session.expires_at >= now
+        && session.last_activity_at + SESSION_IDLE_MINUTES.minutes() >= now
 }
 
 pub async fn logout_session(

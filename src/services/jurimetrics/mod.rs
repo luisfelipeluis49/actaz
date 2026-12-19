@@ -186,45 +186,29 @@ fn phase_label(phase: &str) -> &'static str {
     }
 }
 
+const NO_VALUE: &str = "Não informado";
+
+fn ungrouped() -> (String, String) {
+    ("~".to_owned(), NO_VALUE.to_owned())
+}
+
 /// The group a fact falls in for one dimension, as `(sort key, label)`. `None` drops the fact from the table.
 fn group_of(fact: &Fact, dimension: &str, names: &Names) -> (String, String) {
-    const NONE: &str = "Não informado";
     match dimension {
-        "area" => fact.area.as_deref().map_or_else(
-            || ("~".to_owned(), NONE.to_owned()),
-            |slug| (slug.to_owned(), area_label(slug)),
-        ),
-        "tribunal" => {
-            let parts: Vec<&str> = [fact.court.as_deref(), fact.district.as_deref()]
-                .into_iter()
-                .flatten()
-                .map(str::trim)
-                .filter(|part| !part.is_empty())
-                .collect();
-            if parts.is_empty() {
-                ("~".to_owned(), NONE.to_owned())
-            } else {
-                let label = parts.join(" · ");
-                (label.clone(), label)
-            }
-        }
-        "fase" => fact.phase.as_deref().map_or_else(
-            || ("~".to_owned(), NONE.to_owned()),
-            |phase| (phase.to_owned(), phase_label(phase).to_owned()),
-        ),
-        "responsavel" => fact.responsible.map_or_else(
-            || ("~".to_owned(), "Sem responsável".to_owned()),
-            |id| {
-                (
-                    format!("{id:020}"),
-                    names.get(&id).cloned().unwrap_or_else(|| "Ex-membro".to_owned()),
-                )
-            },
-        ),
+        "area" => fact
+            .area
+            .as_deref()
+            .map_or_else(ungrouped, |slug| (slug.to_owned(), area_label(slug))),
+        "tribunal" => court_group(fact),
+        "fase" => fact
+            .phase
+            .as_deref()
+            .map_or_else(ungrouped, |phase| (phase.to_owned(), phase_label(phase).to_owned())),
+        "responsavel" => responsible_group(fact, names),
         "cliente" => match fact.client_kind {
             Some("pf") => ("pf".to_owned(), "Pessoa física".to_owned()),
             Some(_) => ("pj".to_owned(), "Pessoa jurídica".to_owned()),
-            None => ("~".to_owned(), NONE.to_owned()),
+            None => ungrouped(),
         },
         _ => {
             let key = format!("{:04}-{:02}", fact.outcome_at.year(), fact.outcome_at.month());
@@ -232,6 +216,32 @@ fn group_of(fact: &Fact, dimension: &str, names: &Names) -> (String, String) {
             (key, label)
         }
     }
+}
+
+fn court_group(fact: &Fact) -> (String, String) {
+    let parts: Vec<&str> = [fact.court.as_deref(), fact.district.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return ungrouped();
+    }
+    let label = parts.join(" · ");
+    (label.clone(), label)
+}
+
+fn responsible_group(fact: &Fact, names: &Names) -> (String, String) {
+    fact.responsible.map_or_else(
+        || ("~".to_owned(), "Sem responsável".to_owned()),
+        |id| {
+            (
+                format!("{id:020}"),
+                names.get(&id).cloned().unwrap_or_else(|| "Ex-membro".to_owned()),
+            )
+        },
+    )
 }
 
 /// Groups `facts` by `dimension`, drops every group with fewer than [`MIN_CELL`] cases, and orders the rest by size
