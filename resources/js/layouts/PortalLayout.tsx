@@ -1,6 +1,11 @@
-import { Form, Head, Link, usePage } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import { type ReactNode, useId, useRef, useState } from 'react';
+
+import { GlassSurface, ThemeProvider, ThemeToggle, ToastProvider } from '../components/ui';
 import { portalStrings } from '../i18n/portal';
+import { ShellIcon } from './erp/icons';
+import { MAIN_CONTENT_ID, SkipLink } from './erp/SkipLink';
+import { PortalNav } from './portal/PortalNav';
 
 interface Props {
     title: string;
@@ -10,87 +15,97 @@ interface Props {
     children: ReactNode;
 }
 
-export default function PortalLayout({ title, firmName, authenticated = false, contactName, children }: Props) {
+type HeaderProps = Pick<Props, 'firmName' | 'authenticated' | 'contactName'>;
+
+function PortalBrand({ firmName, authenticated }: HeaderProps) {
+    return (
+        <div className="min-w-0">
+            <p className="truncate text-xs font-semibold tracking-wide text-foreground-muted uppercase">{firmName}</p>
+            <Link
+                href={authenticated ? '/portal' : '/portal/entrar'}
+                className="ax-focus-ring rounded-control font-serif text-xl leading-tight text-foreground"
+            >
+                {portalStrings.brand}
+            </Link>
+        </div>
+    );
+}
+
+/** Below `md` the links collapse behind a Menu disclosure; Escape closes it and refocuses the button. */
+function PortalHeader(props: HeaderProps) {
+    const [open, setOpen] = useState(false);
+    const menuId = useId();
+    const buttonRef = useRef<HTMLButtonElement>(null);
+    const close = () => {
+        setOpen(false);
+        buttonRef.current?.focus();
+    };
+    return (
+        <GlassSurface
+            as="header"
+            level="frosted"
+            radius={0}
+            data-shell="topbar"
+            className="sticky top-0 z-30 rounded-none border-x-0 border-t-0 print:hidden"
+        >
+            <div className="mx-auto flex max-w-4xl min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                <PortalBrand {...props} />
+                <div className="flex shrink-0 items-center gap-2">
+                    <ThemeToggle showLabels={false} />
+                    <button
+                        ref={buttonRef}
+                        type="button"
+                        onClick={() => setOpen(!open)}
+                        aria-expanded={open}
+                        aria-controls={menuId}
+                        data-shell="menu-button"
+                        className="ax-focus-ring inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-sm font-medium text-foreground hover:bg-surface-subtle md:hidden"
+                    >
+                        <ShellIcon name="menu" />
+                        Menu
+                    </button>
+                </div>
+                <PortalNav {...props} id={menuId} open={open} onEscape={close} />
+            </div>
+        </GlassSurface>
+    );
+}
+
+function StatusBanner() {
     const { flash } = usePage<{ flash?: { status?: string } }>().props;
     const status = typeof flash?.status === 'string' ? flash.status : null;
-
+    if (!status) return null;
     return (
-        <div className="min-h-screen bg-slate-50 text-slate-900">
+        <div
+            role="status"
+            className="mb-6 rounded-card border border-border bg-success-subtle px-4 py-3 text-sm text-success-emphasis"
+        >
+            {status}
+        </div>
+    );
+}
+
+/** Client portal shell (#208): glass top bar, solid content, dark mode. Contract kept for portal pages. */
+export default function PortalLayout({ title, firmName, authenticated = false, contactName, children }: Props) {
+    return (
+        <div data-ui-app className="min-h-dvh min-w-0 overflow-x-clip bg-background text-foreground">
             <Head title={`${title} — ${portalStrings.brand}`}>
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
-
-            <header className="border-b border-slate-200 bg-white">
-                <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-                    <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{firmName}</p>
-                        <Link
-                            href={authenticated ? '/portal' : '/portal/entrar'}
-                            className="text-lg font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                        >
-                            {portalStrings.brand}
-                        </Link>
-                    </div>
-
-                    <nav aria-label="Navegação do portal" className="flex flex-wrap items-center gap-3 text-sm">
-                        {authenticated && (
-                            <>
-                                {contactName && <span className="text-slate-600">{contactName}</span>}
-                                <Link
-                                    href="/portal"
-                                    className="rounded-md px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                                >
-                                    {portalStrings.nav.cases}
-                                </Link>
-                                <Link
-                                    href="/portal/meus-dados"
-                                    className="rounded-md px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                                >
-                                    Meus dados
-                                </Link>
-                            </>
-                        )}
-                        <Link
-                            href="/portal/privacidade"
-                            className="rounded-md px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                        >
-                            {portalStrings.nav.privacy}
-                        </Link>
-                        {authenticated && (
-                            <>
-                                <Form action="/portal/sair" method="post" className="inline">
-                                    <button
-                                        type="submit"
-                                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                                    >
-                                        {portalStrings.nav.logout}
-                                    </button>
-                                </Form>
-                                <Form action="/portal/sair-de-todos" method="post" className="inline">
-                                    <button
-                                        type="submit"
-                                        className="rounded-md px-2.5 py-1.5 font-medium text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700"
-                                    >
-                                        {portalStrings.nav.logoutEverywhere}
-                                    </button>
-                                </Form>
-                            </>
-                        )}
-                    </nav>
-                </div>
-            </header>
-
-            <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
-                {status && (
-                    <div
-                        role="status"
-                        className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+            <ThemeProvider>
+                <ToastProvider>
+                    <SkipLink />
+                    <PortalHeader firmName={firmName} authenticated={authenticated} contactName={contactName} />
+                    <main
+                        id={MAIN_CONTENT_ID}
+                        tabIndex={-1}
+                        className="mx-auto max-w-4xl min-w-0 bg-background px-4 py-8 outline-none sm:px-6"
                     >
-                        {status}
-                    </div>
-                )}
-                {children}
-            </main>
+                        <StatusBanner />
+                        {children}
+                    </main>
+                </ToastProvider>
+            </ThemeProvider>
         </div>
     );
 }

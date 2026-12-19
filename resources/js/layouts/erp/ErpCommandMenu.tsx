@@ -1,0 +1,31 @@
+import { router } from '@inertiajs/react';
+import { useMemo } from 'react';
+
+import { CommandMenu, useTheme } from '../../components/ui';
+import { buildCommandGroups } from './commands';
+import type { NavSection } from './nav';
+
+type Props = { sections: NavSection[]; open: boolean; onOpenChange: (open: boolean) => void };
+
+/** ⌘K / Ctrl+K search over the same permission-filtered links as the sidebar, plus quick actions. */
+export function ErpCommandMenu({ sections, open, onOpenChange }: Props) {
+    const { resolvedTheme, setPreference } = useTheme();
+    const groups = useMemo(
+        () =>
+            buildCommandGroups(sections, {
+                navigate: (href) => router.visit(href),
+                setTheme: setPreference,
+                resolvedTheme,
+            }),
+        [sections, setPreference, resolvedTheme],
+    );
+    return (
+        <CommandMenu
+            groups={groups}
+            open={open}
+            onOpenChange={onOpenChange}
+            label="Buscar no ActaZ"
+            placeholder="Buscar páginas e ações…"
+        />
+    );
+}

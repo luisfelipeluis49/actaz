@@ -7,13 +7,15 @@ import { rolldown } from 'vite/rolldown';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-export async function bundle(entry, name) {
+/** `alias` maps bare imports to files under the repo root (e.g. a stub for `@inertiajs/react`). */
+export async function bundle(entry, name, alias = {}) {
     const dir = `${root}node_modules/.cache/ui-tests/${name}`;
     await mkdir(dir, { recursive: true });
     const build = await rolldown({
         input: `${root}${entry}`,
         external: [/^react(\/|$)/, /^react-dom(\/|$)/],
         platform: 'browser',
+        resolve: { alias: Object.fromEntries(Object.entries(alias).map(([from, to]) => [from, `${root}${to}`])) },
         logLevel: 'silent',
         transform: { jsx: { runtime: 'automatic' } },
     });
