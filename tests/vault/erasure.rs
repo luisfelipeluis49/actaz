@@ -1,4 +1,4 @@
-use super::{PDF, fixture};
+use super::{Fixture, PDF, fixture};
 use app::config::filesystems::{FILING_PROOFS_DISK, VAULT_DISK};
 use app::models::filing_proof::NewFilingProof;
 use app::models::{Deadline, FilingProof, LegalCase, VaultAccessLog, VaultDocument};
@@ -19,14 +19,29 @@ async fn eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_
         title: "Caso de retenção concluída",
     })
     .await?;
-    let firm_id = f.firm.id;
-    let case_id = legal_case.id;
+    close_long_ago(f.firm.id, legal_case.id).await?;
+    let document = store_document_to_erase(&f, &legal_case).await?;
+
+    let report = app::services::retention::purge_case(app::services::retention::today()?, &legal_case).await?;
+    assert_eq!(report.vault_documents_erased, 1);
+    disk.assert_missing(&document.storage_path).await;
+    assert_document_tombstoned(&f, &document).await?;
+    Ok(())
+}
+
+/// Marks a case closed in 2020, past its retention period.
+async fn close_long_ago(firm_id: i64, case_id: i64) -> laravel::Result<()> {
     db::query!(
         "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm_id} AND id={case_id}"
     )
     .update()
     .await?;
-    let document = vault::store_bytes(
+    Ok(())
+}
+
+/// A vault document of the case, with its upload in the access log.
+async fn store_document_to_erase(f: &Fixture, legal_case: &LegalCase) -> laravel::Result<VaultDocument> {
+    vault::store_bytes(
         f.firm.id,
         NewDocument {
             title: "Documento a eliminar",
@@ -40,11 +55,11 @@ async fn eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_
         },
         PDF.to_vec(),
     )
-    .await?;
+    .await
+}
 
-    let report = app::services::retention::purge_case(app::services::retention::today()?, &legal_case).await?;
-    assert_eq!(report.vault_documents_erased, 1);
-    disk.assert_missing(&document.storage_path).await;
+/// The erased document keeps only its id and log trail: its keys and links are gone.
+async fn assert_document_tombstoned(f: &Fixture, document: &VaultDocument) -> laravel::Result<()> {
     let erased = VaultDocument::find_or_fail(document.id).await?;
     assert!(erased.erased_at.is_some());
     assert!(erased.deleted_at.is_some());
@@ -78,9 +93,31 @@ async fn filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cl
         title: "Prazo com comprovante",
     })
     .await?;
+    let (proof, document, source_path) =
+        store_proof_with_pending_cleanup(&f, &legal_case, &deadline, &source_disk).await?;
+    close_long_ago(f.firm.id, legal_case.id).await?;
+
+    let report = app::services::retention::purge_case(app::services::retention::today()?, &legal_case).await?;
+    assert_eq!(report.vault_documents_erased, 1);
+    source_disk.assert_missing(&source_path).await;
+    vault_disk.assert_missing(&document.storage_path).await;
+    assert!(vault::by_filing_proof(f.firm.id, proof.id).await?.is_none());
+
+    assert_proof_tombstoned(&app, &f, &deadline, &proof).await?;
+    Ok(())
+}
+
+/// A filing proof of the deadline whose legacy source file still awaits cleanup. Returns the proof, its vault
+/// copy and the source path.
+async fn store_proof_with_pending_cleanup(
+    f: &Fixture,
+    legal_case: &LegalCase,
+    deadline: &Deadline,
+    source_disk: &storage::FakeDisk,
+) -> laravel::Result<(FilingProof, VaultDocument, String)> {
     let proof = FilingProof::store(
-        &deadline,
-        &legal_case,
+        deadline,
+        legal_case,
         &f.admin,
         NewFilingProof {
             bytes: PDF.to_vec(),
@@ -101,19 +138,17 @@ async fn filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cl
     )
     .update()
     .await?;
-    let case_id = legal_case.id;
-    db::query!(
-        "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm_id} AND id={case_id}"
-    )
-    .update()
-    .await?;
+    Ok((proof, document, source_path))
+}
 
-    let report = app::services::retention::purge_case(app::services::retention::today()?, &legal_case).await?;
-    assert_eq!(report.vault_documents_erased, 1);
-    source_disk.assert_missing(&source_path).await;
-    vault_disk.assert_missing(&document.storage_path).await;
-    assert!(vault::by_filing_proof(f.firm.id, proof.id).await?.is_none());
-
+/// The erased proof is a tombstone: its text reads as deleted, its bytes answer 410, and the leftover cleanup and
+/// key rotation find nothing left to do.
+async fn assert_proof_tombstoned(
+    app: &Application,
+    f: &Fixture,
+    deadline: &Deadline,
+    proof: &FilingProof,
+) -> laravel::Result<()> {
     let erased = FilingProof::find_or_fail(proof.id).await?;
     assert!(erased.erased_at.is_some());
     assert_eq!(erased.protocol_number_text()?, "Documento eliminado");

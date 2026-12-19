@@ -5,8 +5,25 @@ async fn a_deadline_from_a_publication_runs_the_engine_from_the_availability_dat
     app: Application,
 ) -> laravel::Result<()> {
     let w = world().await?;
-    // No CNJ number, so no court: the dates rely on the national calendar only, independent of the per-court
-    // calendars of #25.
+    let (case, publication) = seed_unlinked_publication(&w).await?;
+    file_deadline_for(&app, &w, &publication).await;
+
+    assert_engine_dates(&app, &w, &case).await;
+    let deadline = assert_deadline_linked(&app, &w, &case, &publication).await?;
+
+    app.get(path(&publication))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .has_count("deadlines", 1)
+        .equals("deadlines.0.id", deadline.id);
+
+    Ok(())
+}
+
+/// A case with no CNJ number, so no court: the dates rely on the national calendar only, independent of the
+/// per-court calendars of #25.
+async fn seed_unlinked_publication(w: &World) -> laravel::Result<(LegalCase, Publication)> {
     let case = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
         title: "Consulta pré-processual",
@@ -21,17 +38,23 @@ async fn a_deadline_from_a_publication_runs_the_engine_from_the_availability_dat
         status: "matched",
     })
     .await?;
+    Ok((case, publication))
+}
+
+async fn file_deadline_for(app: &Application, w: &World, publication: &Publication) {
     let mut form = deadline_form();
     form.push(("assignee_id", w.admin_a.id.to_string()));
 
-    app.post(format!("{}/prazos", path(&publication)))
+    app.post(format!("{}/prazos", path(publication)))
         .acting_as(&w.admin_a)
         .form(form)
         .await
         .assert_redirect();
+}
 
-    // Availability Fri 04/09/2026, Mon 07/09 holiday → publication Tue 08/09 → 15 business days → Tue 29/09/2026
-    // (Art. 219, Art. 224 §§2º-3º CPC). Soft target: 2 business days before → Fri 25/09/2026.
+/// Availability Fri 04/09/2026, Mon 07/09 holiday → publication Tue 08/09 → 15 business days → Tue 29/09/2026
+/// (Art. 219, Art. 224 §§2º-3º CPC). Soft target: 2 business days before → Fri 25/09/2026.
+async fn assert_engine_dates(app: &Application, w: &World, case: &LegalCase) {
     app.assert_database_has(
         "deadlines",
         json!({
@@ -47,7 +70,15 @@ async fn a_deadline_from_a_publication_runs_the_engine_from_the_availability_dat
         }),
     )
     .await;
+}
 
+/// The deadline is linked to the publication, which is processed and logged. Returns the deadline.
+async fn assert_deadline_linked(
+    app: &Application,
+    w: &World,
+    case: &LegalCase,
+    publication: &Publication,
+) -> laravel::Result<Deadline> {
     let deadline = Deadline::query()
         .filter(Deadline::legal_case_id.eq(case.id))
         .first()
@@ -69,15 +100,7 @@ async fn a_deadline_from_a_publication_runs_the_engine_from_the_availability_dat
         json!({ "action": "publication.deadline_created", "subject_id": publication.id }),
     )
     .await;
-
-    app.get(path(&publication))
-        .acting_as(&w.admin_a)
-        .await
-        .assert_inertia()
-        .has_count("deadlines", 1)
-        .equals("deadlines.0.id", deadline.id);
-
-    Ok(())
+    Ok(deadline)
 }
 
 #[laravel::test]
@@ -144,6 +167,23 @@ async fn viewers_cannot_triage(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn the_inbox_works_for_a_firm_without_cases(app: Application) -> laravel::Result<()> {
+    let (admin, publication) = seed_firm_without_cases().await?;
+
+    app.get("/erp/juridico/publicacoes")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("publications.data", 1)
+        .equals("publications.data.0.id", publication.id);
+    app.get(path(&publication)).acting_as(&admin).await.assert_ok();
+
+    Ok(())
+}
+
+/// A new firm with an administrator and one publication. The OAB numbers are registered but no cases exist yet, so
+/// every publication arrives unmatched.
+async fn seed_firm_without_cases() -> laravel::Result<(User, Publication)> {
     let firm = create!(Firm::factory() {
         name: "Escritório Novo",
         slug: "escritorio-novo",
@@ -166,22 +206,11 @@ async fn the_inbox_works_for_a_firm_without_cases(app: Application) -> laravel::
         active: true,
     })
     .await?;
-    // First day: OAB numbers registered, no cases yet, so every publication arrives unmatched.
     let publication = create!(Publication::factory() {
         firm_id: firm.id,
         source_id: "900000010",
         match_reason: Some("oab".to_string()),
     })
     .await?;
-
-    app.get("/erp/juridico/publicacoes")
-        .acting_as(&admin)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .has_count("publications.data", 1)
-        .equals("publications.data.0.id", publication.id);
-    app.get(path(&publication)).acting_as(&admin).await.assert_ok();
-
-    Ok(())
+    Ok((admin, publication))
 }

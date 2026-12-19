@@ -1,9 +1,12 @@
 use crate::common::agents::app_with_ai_disabled;
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
-use app::models::{Firm, FirmUser, Profile, User};
+use app::models::firm_memory::STATUS_APPROVED;
+use app::models::{Firm, FirmMemory, FirmUser, Profile, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider,
 };
+use laravel::crypt;
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -67,23 +70,30 @@ async fn setup_fixture() -> laravel::Result<RagFixture> {
         .first()
         .await?
         .expect("seeded firm");
-    let admin_a = User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("admin_a");
-    let outsider_a = User::query()
-        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("outsider_a");
-    let collaborator_a = User::query()
-        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("collaborator_a");
+    let admin_a = seeded_user("admin@gammarogoncalves.com.br", "admin_a").await?;
+    let outsider_a = seeded_user("autonomo@gammarogoncalves.com.br", "outsider_a").await?;
+    let collaborator_a = seeded_user("colaborador@gammarogoncalves.com.br", "collaborator_a").await?;
+    let (mut firm_b, admin_b) = seed_other_firm().await?;
 
-    let mut firm_b = create!(Firm::factory() {
+    enable_erp_ai(&mut firm_a, &admin_a).await?;
+    enable_erp_ai(&mut firm_b, &admin_b).await?;
+
+    Ok(RagFixture {
+        firm_a,
+        admin_a,
+        outsider_a,
+        collaborator_a,
+        firm_b,
+        admin_b,
+    })
+}
+
+async fn seeded_user(email: &str, label: &str) -> laravel::Result<User> {
+    Ok(User::query().filter(User::email.eq(email)).first().await?.expect(label))
+}
+
+async fn seed_other_firm() -> laravel::Result<(Firm, User)> {
+    let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-rag",
     })
@@ -104,18 +114,7 @@ async fn setup_fixture() -> laravel::Result<RagFixture> {
         active: true,
     })
     .await?;
-
-    enable_erp_ai(&mut firm_a, &admin_a).await?;
-    enable_erp_ai(&mut firm_b, &admin_b).await?;
-
-    Ok(RagFixture {
-        firm_a,
-        admin_a,
-        outsider_a,
-        collaborator_a,
-        firm_b,
-        admin_b,
-    })
+    Ok((firm_b, admin_b))
 }
 
 async fn enable_erp_ai(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
@@ -130,4 +129,47 @@ async fn enable_erp_ai(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+/// An approved memory owned by `owner_id`; `title`/`content` are encrypted before storing.
+async fn seed_approved_memory(
+    firm_id: i64,
+    owner_id: i64,
+    legal_case_id: Option<i64>,
+    scope: &str,
+    (title, content): (&str, &str),
+) -> laravel::Result<FirmMemory> {
+    let now = laravel::now().timestamp();
+    create!(FirmMemory {
+        firm_id: firm_id,
+        user_id: Some(owner_id),
+        legal_case_id: legal_case_id,
+        scope: scope.to_string(),
+        status: STATUS_APPROVED.to_string(),
+        title_encrypted: crypt::encrypt_string(title)?,
+        content_encrypted: crypt::encrypt_string(content)?,
+        proposed_by_agent: None::<String>,
+        approved_by_id: Some(owner_id),
+        approved_at: Some(now),
+        created_at: now,
+        updated_at: now,
+    })
+    .await
+}
+
+async fn firm_memory_chunk_count(firm_id: i64, source_id: i64) -> laravel::Result<i64> {
+    Ok(db::query!(
+        "SELECT COUNT(*) FROM rag_chunks WHERE firm_id = {firm_id} AND source_type = 'firm_memory' AND source_id = {source_id}"
+    )
+    .scalar()
+    .await?
+    .unwrap_or(0))
+}
+
+async fn memory_exists(id: i64) -> laravel::Result<bool> {
+    Ok(FirmMemory::query()
+        .filter(FirmMemory::id.eq(id))
+        .first()
+        .await?
+        .is_some())
 }

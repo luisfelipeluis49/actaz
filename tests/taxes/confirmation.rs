@@ -1,4 +1,4 @@
-use super::{date, fixture, issue_invoice, profile_update, set_regime};
+use super::{Fixture, date, fixture, issue_invoice, profile_update, set_regime};
 use app::services::retention::with_erasure;
 use app::services::taxes::calc::{self};
 use app::services::taxes::{self};
@@ -13,25 +13,7 @@ async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> la
     let month = date(2026, 10, 1);
     let live = taxes::compute(f.firm.id, month).await?;
     let revision = taxes::profile(f.firm.id).await?.revision;
-
-    // A stale profile revision and a digest the member never saw are both 409s.
-    assert!(
-        taxes::confirm(f.firm.id, f.admin.id, month, revision + 1, &live.digest())
-            .await
-            .is_err()
-    );
-    assert!(
-        taxes::confirm(f.firm.id, f.admin.id, month, revision, &"0".repeat(64))
-            .await
-            .is_err()
-    );
-    // The month in progress cannot be conferido.
-    let current = taxes::current_month()?;
-    assert!(
-        taxes::confirm(f.firm.id, f.admin.id, current, revision, &live.digest())
-            .await
-            .is_err()
-    );
+    assert_unconfirmable_values_are_rejected(&f, revision, &live.digest()).await?;
 
     let id = taxes::confirm(f.firm.id, f.admin.id, month, revision, &live.digest()).await?;
     let rows = taxes::confirmations(f.firm.id, month).await?;
@@ -48,6 +30,46 @@ async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> la
             .is_err()
     );
 
+    assert_snapshot_is_immutable(id).await;
+
+    // New data makes the live values differ; a second conferência adds sequence 2 and keeps the first.
+    issue_invoice(&f, 500_000, "2026-10-20").await?;
+    let changed = taxes::compute(f.firm.id, month).await?;
+    assert_ne!(changed.digest(), live.digest());
+    taxes::confirm(f.firm.id, f.admin.id, month, revision, &changed.digest()).await?;
+    let rows = taxes::confirmations(f.firm.id, month).await?;
+    assert_eq!(rows.iter().map(|row| row.sequence).collect::<Vec<_>>(), vec![2, 1]);
+    assert_eq!(
+        rows[1].computed_sha256,
+        live.digest(),
+        "the first snapshot is untouched"
+    );
+    Ok(())
+}
+
+async fn assert_unconfirmable_values_are_rejected(f: &Fixture, revision: i64, digest: &str) -> laravel::Result<()> {
+    // A stale profile revision and a digest the member never saw are both 409s.
+    assert!(
+        taxes::confirm(f.firm.id, f.admin.id, date(2026, 10, 1), revision + 1, digest)
+            .await
+            .is_err()
+    );
+    assert!(
+        taxes::confirm(f.firm.id, f.admin.id, date(2026, 10, 1), revision, &"0".repeat(64))
+            .await
+            .is_err()
+    );
+    // The month in progress cannot be conferido.
+    let current = taxes::current_month()?;
+    assert!(
+        taxes::confirm(f.firm.id, f.admin.id, current, revision, digest)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+async fn assert_snapshot_is_immutable(id: i64) {
     // The database refuses to change or remove a snapshot, even with raw SQL.
     assert!(
         query!("UPDATE tax_period_confirmations SET net_due_cents = 0 WHERE id = {id}")
@@ -68,20 +90,6 @@ async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> la
             .is_err()
     );
     assert!(query!("TRUNCATE tax_period_confirmations").statement().await.is_err());
-
-    // New data makes the live values differ; a second conferência adds sequence 2 and keeps the first.
-    issue_invoice(&f, 500_000, "2026-10-20").await?;
-    let changed = taxes::compute(f.firm.id, month).await?;
-    assert_ne!(changed.digest(), live.digest());
-    taxes::confirm(f.firm.id, f.admin.id, month, revision, &changed.digest()).await?;
-    let rows = taxes::confirmations(f.firm.id, month).await?;
-    assert_eq!(rows.iter().map(|row| row.sequence).collect::<Vec<_>>(), vec![2, 1]);
-    assert_eq!(
-        rows[1].computed_sha256,
-        live.digest(),
-        "the first snapshot is untouched"
-    );
-    Ok(())
 }
 
 #[laravel::test]
@@ -108,11 +116,7 @@ async fn member_removal_keeps_the_snapshots_and_drops_the_user_id(_: Application
         .await?
         .expect("snapshot survives");
     assert_eq!(row, (None, Some("membro-removido".to_owned()), 101_800));
-    let editor = query!("SELECT updated_by_user_id FROM firm_tax_profiles WHERE firm_id = {f.firm.id}")
-        .scalar::<Option<i64>>()
-        .await?
-        .flatten();
-    assert_eq!(editor, None);
+    assert_profile_editor_is_erased(&f).await?;
     assert_eq!(
         taxes::confirmations(f.firm.id, month).await?[0].confirmed_by.as_deref(),
         Some("membro-removido")
@@ -124,5 +128,14 @@ async fn member_removal_keeps_the_snapshots_and_drops_the_user_id(_: Application
             .await
             .is_err()
     );
+    Ok(())
+}
+
+async fn assert_profile_editor_is_erased(f: &Fixture) -> laravel::Result<()> {
+    let editor = query!("SELECT updated_by_user_id FROM firm_tax_profiles WHERE firm_id = {f.firm.id}")
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+    assert_eq!(editor, None);
     Ok(())
 }

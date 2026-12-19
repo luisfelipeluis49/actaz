@@ -110,6 +110,18 @@ async fn import_creates_global_suggestions_and_dedupes(_: Application) -> larave
             && request.url().contains("ano=2026")
     });
 
+    assert_all_global_suggestions_without_the_article_220_window().await?;
+    assert_imported_entries(tjsp.id).await?;
+
+    // Re-running is idempotent.
+    let second = tjsp_calendar::import(&enabled(), &[2026]).await?;
+    assert_eq!(second.created, 0);
+    assert_eq!(second.duplicates, 9);
+
+    Ok(())
+}
+
+async fn assert_all_global_suggestions_without_the_article_220_window() -> laravel::Result<()> {
     let all = CalendarEntry::query()
         .filter(CalendarEntry::import_source.eq(tjsp_calendar::IMPORT_SOURCE))
         .get()
@@ -119,7 +131,10 @@ async fn import_creates_global_suggestions_and_dedupes(_: Application) -> larave
             .all(|e| e.status == CalendarEntryStatus::Suggested && e.firm_id.is_none())
     );
     assert!(!all.iter().any(|e| e.starts_on == d("2026-01-07")));
+    Ok(())
+}
 
+async fn assert_imported_entries(tjsp_id: i64) -> laravel::Result<()> {
     let data_magna = imported("DATA MAGNA").await?;
     assert_eq!(
         data_magna.starts_on,
@@ -127,7 +142,7 @@ async fn import_creates_global_suggestions_and_dedupes(_: Application) -> larave
         "the Data text wins over a bogus epoch"
     );
     assert_eq!(data_magna.scope, CalendarScope::Tribunal);
-    assert_eq!(data_magna.court_id, Some(tjsp.id));
+    assert_eq!(data_magna.court_id, Some(tjsp_id));
 
     let municipal = imported("FUNDAÇÃO DA CIDADE").await?;
     assert_eq!(municipal.scope, CalendarScope::Unit);
@@ -144,12 +159,6 @@ async fn import_creates_global_suggestions_and_dedupes(_: Application) -> larave
     let cnj = imported("551/2026").await?;
     assert_eq!(cnj.scope, CalendarScope::National);
     assert_eq!(cnj.court_id, None);
-
-    // Re-running is idempotent.
-    let second = tjsp_calendar::import(&enabled(), &[2026]).await?;
-    assert_eq!(second.created, 0);
-    assert_eq!(second.duplicates, 9);
-
     Ok(())
 }
 

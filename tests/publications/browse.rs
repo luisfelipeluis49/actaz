@@ -36,6 +36,29 @@ async fn the_inbox_lists_only_the_firms_publications(app: Application) -> larave
 #[laravel::test]
 async fn each_inbox_filter_selects_its_own_set(app: Application) -> laravel::Result<()> {
     let w = world().await?;
+    let (seen, dismissed, processed) = seed_filter_publications(&w).await?;
+    let expectations: [(&str, Vec<i64>); 7] = [
+        ("pending", vec![w.matched_a.id, w.unmatched_a.id, seen.id]),
+        ("new", vec![w.matched_a.id, w.unmatched_a.id]),
+        ("matched", vec![w.matched_a.id]),
+        ("unmatched", vec![w.unmatched_a.id, seen.id]),
+        ("dismissed", vec![dismissed.id]),
+        ("processed", vec![processed.id]),
+        (
+            "all",
+            vec![w.matched_a.id, w.unmatched_a.id, seen.id, dismissed.id, processed.id],
+        ),
+    ];
+
+    for (filter, expected) in expectations {
+        assert_inbox_filter(&app, &w, filter, expected).await;
+    }
+
+    Ok(())
+}
+
+/// One seen, one dismissed and one processed publication of firm A, besides the world's own.
+async fn seed_filter_publications(w: &World) -> laravel::Result<(Publication, Publication, Publication)> {
     let seen = create!(Publication::factory() {
         firm_id: w.firm_a.id,
         source_id: "900000003",
@@ -54,35 +77,22 @@ async fn each_inbox_filter_selects_its_own_set(app: Application) -> laravel::Res
         status: "processed",
     })
     .await?;
+    Ok((seen, dismissed, processed))
+}
 
-    let expectations: [(&str, Vec<i64>); 7] = [
-        ("pending", vec![w.matched_a.id, w.unmatched_a.id, seen.id]),
-        ("new", vec![w.matched_a.id, w.unmatched_a.id]),
-        ("matched", vec![w.matched_a.id]),
-        ("unmatched", vec![w.unmatched_a.id, seen.id]),
-        ("dismissed", vec![dismissed.id]),
-        ("processed", vec![processed.id]),
-        (
-            "all",
-            vec![w.matched_a.id, w.unmatched_a.id, seen.id, dismissed.id, processed.id],
-        ),
-    ];
-
-    for (filter, mut expected) in expectations {
-        expected.sort_unstable();
-        app.get(format!("/erp/juridico/publicacoes?status={filter}"))
-            .acting_as(&w.admin_a)
-            .await
-            .assert_ok()
-            .assert_inertia()
-            .satisfies("publications.data", |rows: Vec<serde_json::Value>| {
-                let mut ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
-                ids.sort_unstable();
-                ids == expected
-            });
-    }
-
-    Ok(())
+/// The inbox under `filter` lists exactly the publication ids in `expected`, in any order.
+async fn assert_inbox_filter(app: &Application, w: &World, filter: &str, mut expected: Vec<i64>) {
+    expected.sort_unstable();
+    app.get(format!("/erp/juridico/publicacoes?status={filter}"))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("publications.data", |rows: Vec<serde_json::Value>| {
+            let mut ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+            ids.sort_unstable();
+            ids == expected
+        });
 }
 
 #[laravel::test]

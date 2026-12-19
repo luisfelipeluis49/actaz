@@ -1,5 +1,5 @@
 use app::config::filesystems::PUBLIC_SITE_ASSETS_DISK;
-use app::models::FirmSiteTheme;
+use app::models::{Firm, FirmSiteTheme, User};
 use laravel::http::client::Attachment;
 use laravel::storage;
 use laravel::testing::prelude::*;
@@ -13,72 +13,77 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
     let _disk = storage::fake(PUBLIC_SITE_ASSETS_DISK)?;
     let (second_firm, second_admin) = second_firm_with_admin().await?;
 
-    // Cross-site CSRF rejected with 403 and X-CSRF-Error
-    app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
-        .acting_as(&second_admin)
+    assert_cross_site_upload_is_csrf_rejected(&app, &second_firm, &second_admin).await;
+    // SVG rejected
+    assert_logo_invalid(
+        &app,
+        &second_firm,
+        &second_admin,
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec(),
+        "logo.svg",
+    )
+    .await;
+    // Mismatched MIME / corrupt PNG rejected
+    assert_logo_invalid(&app, &second_firm, &second_admin, corrupt_png(), "fake.png").await;
+    // Undersized image (<16x16) rejected
+    assert_logo_invalid(&app, &second_firm, &second_admin, valid_png_bytes(8, 8), "tiny.png").await;
+    // Oversized upload (>2 MiB) rejected
+    assert_logo_invalid(
+        &app,
+        &second_firm,
+        &second_admin,
+        vec![0u8; 2 * 1024 * 1024 + 10],
+        "huge.png",
+    )
+    .await;
+
+    let stored_theme = store_logo_with_metadata(&app, &second_firm, &second_admin).await?;
+    assert_logo_served_to_host(&app, &stored_theme).await;
+    assert_theme_isolated_per_host(&app, &second_firm, &second_admin, &stored_theme).await?;
+
+    assert_reset_clears_theme_and_logo(&app, &second_firm, &second_admin).await?;
+    Ok(())
+}
+
+/// Cross-site CSRF is rejected with 403 and X-CSRF-Error.
+async fn assert_cross_site_upload_is_csrf_rejected(app: &Application, firm: &Firm, admin: &User) {
+    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
+        .acting_as(admin)
         .header("sec-fetch-site", "cross-site")
         .form([("theme_revision", "0")])
         .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
         .await
         .assert_status(403)
         .assert_header("x-csrf-error", "token-mismatch");
+}
 
-    // SVG rejected
-    app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
-        .acting_as(&second_admin)
+/// A same-origin logo upload that must be rejected with a validation error on the `logo` field.
+async fn assert_logo_invalid(app: &Application, firm: &Firm, admin: &User, bytes: Vec<u8>, file_name: &str) {
+    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
+        .acting_as(admin)
         .from(SETTINGS)
         .header("sec-fetch-site", "same-origin")
         .form([("theme_revision", "0")])
-        .attach(
-            "logo",
-            Attachment::from_data(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec(), "logo.svg"),
-        )
+        .attach("logo", Attachment::from_data(bytes, file_name))
         .await
         .assert_redirect()
         .assert_invalid(&["logo"]);
+}
 
-    // Mismatched MIME / corrupt PNG rejected
+/// A PNG signature followed by a body that is not a real PNG.
+fn corrupt_png() -> Vec<u8> {
     let mut fake_png = b"\x89PNG\r\n\x1a\n".to_vec();
     fake_png.extend_from_slice(b"not-a-real-png-body");
-    app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
-        .acting_as(&second_admin)
-        .from(SETTINGS)
-        .header("sec-fetch-site", "same-origin")
-        .form([("theme_revision", "0")])
-        .attach("logo", Attachment::from_data(fake_png, "fake.png"))
-        .await
-        .assert_redirect()
-        .assert_invalid(&["logo"]);
+    fake_png
+}
 
-    // Undersized image (<16x16) rejected
-    app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
-        .acting_as(&second_admin)
-        .from(SETTINGS)
-        .header("sec-fetch-site", "same-origin")
-        .form([("theme_revision", "0")])
-        .attach("logo", Attachment::from_data(valid_png_bytes(8, 8), "tiny.png"))
-        .await
-        .assert_redirect()
-        .assert_invalid(&["logo"]);
-
-    // Oversized upload (>2 MiB) rejected
-    let too_big = vec![0u8; 2 * 1024 * 1024 + 10];
-    app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
-        .acting_as(&second_admin)
-        .from(SETTINGS)
-        .header("sec-fetch-site", "same-origin")
-        .form([("theme_revision", "0")])
-        .attach("logo", Attachment::from_data(too_big, "huge.png"))
-        .await
-        .assert_redirect()
-        .assert_invalid(&["logo"]);
-
-    // Valid PNG with embedded metadata succeeds and strips metadata
+/// A valid PNG with embedded metadata is accepted, and the stored copy has the metadata stripped and a neutral name.
+async fn store_logo_with_metadata(app: &Application, firm: &Firm, admin: &User) -> laravel::Result<FirmSiteTheme> {
     let with_meta = png_with_metadata(64, 64, "SecretGPSLat-23.5505");
     assert!(with_meta.windows(b"SecretGPSLat".len()).any(|w| w == b"SecretGPSLat"));
 
-    app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
-        .acting_as(&second_admin)
+    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
+        .acting_as(admin)
         .from(SETTINGS)
         .header("sec-fetch-site", "same-origin")
         .form([("theme_revision", "0")])
@@ -87,7 +92,7 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
         .assert_redirect_back_without_errors();
 
     let stored_theme = FirmSiteTheme::query()
-        .filter(FirmSiteTheme::firm_id.eq(second_firm.id))
+        .filter(FirmSiteTheme::firm_id.eq(firm.id))
         .first_or_fail()
         .await?;
     let logo_path = stored_theme.logo_path.as_deref().unwrap();
@@ -98,8 +103,12 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
             .windows(b"SecretGPSLat".len())
             .any(|w| w == b"SecretGPSLat")
     );
+    Ok(stored_theme)
+}
 
-    // Host-scoped public serving returns stripped PNG for second firm's host
+/// Host-scoped public serving returns the stripped PNG for the second firm's host, with an immutable cache only
+/// for the matching `?v=`; the default host has no custom logo.
+async fn assert_logo_served_to_host(app: &Application, stored_theme: &FirmSiteTheme) {
     app.get(format!("/site-assets/logo?v={}", stored_theme.revision))
         .header("Host", SECOND_HOST)
         .await
@@ -117,10 +126,17 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
 
     // Default host has no custom logo -> 404
     app.get("/site-assets/logo").await.assert_status(404);
+}
 
-    // Save theme for second firm and verify SSR/Inertia props are isolated per host
-    app.put(format!("{SETTINGS}/{}/theme", second_firm.id))
-        .acting_as(&second_admin)
+/// Saves a theme for the second firm and checks that the SSR/Inertia props are isolated per host.
+async fn assert_theme_isolated_per_host(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    stored_theme: &FirmSiteTheme,
+) -> laravel::Result<()> {
+    app.put(format!("{SETTINGS}/{}/theme", firm.id))
+        .acting_as(admin)
         .from(SETTINGS)
         .form([
             ("palette_key", "forest_ochre"),
@@ -150,15 +166,18 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
         .equals("siteTheme.palette_key", "default")
         .equals("siteTheme.colors.primary", "#1e2e45");
     assert!(!default_site.text().contains("#1a332a"));
+    Ok(())
+}
 
-    // Reset to default clears theme and deletes logo
+/// Reset to default clears the theme and deletes the logo.
+async fn assert_reset_clears_theme_and_logo(app: &Application, firm: &Firm, admin: &User) -> laravel::Result<()> {
     let current_rev = FirmSiteTheme::query()
-        .filter(FirmSiteTheme::firm_id.eq(second_firm.id))
+        .filter(FirmSiteTheme::firm_id.eq(firm.id))
         .first_or_fail()
         .await?
         .revision;
-    app.post(format!("{SETTINGS}/{}/theme/reset", second_firm.id))
-        .acting_as(&second_admin)
+    app.post(format!("{SETTINGS}/{}/theme/reset", firm.id))
+        .acting_as(admin)
         .from(SETTINGS)
         .form([("theme_revision", &current_rev.to_string())])
         .await

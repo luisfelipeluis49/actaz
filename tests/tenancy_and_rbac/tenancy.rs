@@ -1,5 +1,5 @@
 use super::seed_two_firms_and_users;
-use app::models::{Contact, FirmUser, LegalCase, Profile, User};
+use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
 use app::services::agents::{
     AgentMessage, AgentTurn, CompletionRequest, FakeLlmProvider, LlmProvider, MessageRole, ModelTier,
 };
@@ -34,16 +34,7 @@ async fn cross_tenant_reads_and_writes_are_blocked(app: Application) -> laravel:
         .await?
         .expect("collaborator profile");
 
-    // Firm A admin cannot read Firm B contact or legal case
-    app.get(format!("/erp/crm/contacts/{}", contact_b.id))
-        .acting_as(&admin_a)
-        .await
-        .assert_not_found();
-
-    app.get(format!("/erp/juridico/cases/{}", case_b.id))
-        .acting_as(&admin_a)
-        .await
-        .assert_not_found();
+    assert_firm_b_records_are_hidden(&app, &admin_a, &contact_b, &case_b).await;
 
     // Firm A admin cannot mutate Firm B membership
     app.patch(format!("/adm/users/{}", membership_b.id))
@@ -78,46 +69,18 @@ async fn rbac_restricts_admin_users_page_and_logs_profile_updates(app: Applicati
         .await?
         .expect("supervised profile");
 
-    // Collaborator cannot access /adm/users
-    app.get("/adm/users").acting_as(&collaborator).await.assert_forbidden();
-
-    // Administrator can view /adm/users
-    app.get("/adm/users")
-        .acting_as(&admin_a)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .component("Erp/Adm/Users")
-        .has("members")
-        .has("profiles");
+    assert_users_page_is_admin_only(&app, &admin_a, &collaborator).await;
 
     // Administrator can update collaborator's profile and activity_log is written
-    app.patch(format!("/adm/users/{}", collaborator_membership.id))
-        .acting_as(&admin_a)
-        .form([
-            ("profile_id", supervised_profile.id.to_string()),
-            ("revision", collaborator_membership.revision.to_string()),
-        ])
-        .await
-        .assert_redirect();
+    update_collaborator_profile(&app, &admin_a, &collaborator_membership, &supervised_profile).await;
 
-    app.assert_database_has(
-        "firm_user",
-        json!({
-            "id": collaborator_membership.id,
-            "profile_id": supervised_profile.id,
-        }),
-    )
-    .await;
-
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "firm_id": firm_a.id,
-            "user_id": admin_a.id,
-            "action": "firm_user.profile_updated",
-            "subject_id": collaborator.id,
-        }),
+    assert_profile_update_is_logged(
+        &app,
+        &firm_a,
+        &admin_a,
+        &collaborator,
+        &collaborator_membership,
+        &supervised_profile,
     )
     .await;
 
@@ -181,6 +144,74 @@ async fn login_dispatches_activity_log_event(app: Application) -> laravel::Resul
     .await;
 
     Ok(())
+}
+
+async fn assert_firm_b_records_are_hidden(app: &Application, admin_a: &User, contact_b: &Contact, case_b: &LegalCase) {
+    // Firm A admin cannot read Firm B contact or legal case
+    app.get(format!("/erp/crm/contacts/{}", contact_b.id))
+        .acting_as(admin_a)
+        .await
+        .assert_not_found();
+
+    app.get(format!("/erp/juridico/cases/{}", case_b.id))
+        .acting_as(admin_a)
+        .await
+        .assert_not_found();
+}
+
+async fn assert_users_page_is_admin_only(app: &Application, admin_a: &User, collaborator: &User) {
+    // Collaborator cannot access /adm/users
+    app.get("/adm/users").acting_as(collaborator).await.assert_forbidden();
+
+    // Administrator can view /adm/users
+    app.get("/adm/users")
+        .acting_as(admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Adm/Users")
+        .has("members")
+        .has("profiles");
+}
+
+async fn update_collaborator_profile(app: &Application, admin_a: &User, membership: &FirmUser, profile: &Profile) {
+    app.patch(format!("/adm/users/{}", membership.id))
+        .acting_as(admin_a)
+        .form([
+            ("profile_id", profile.id.to_string()),
+            ("revision", membership.revision.to_string()),
+        ])
+        .await
+        .assert_redirect();
+}
+
+async fn assert_profile_update_is_logged(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    collaborator: &User,
+    membership: &FirmUser,
+    profile: &Profile,
+) {
+    app.assert_database_has(
+        "firm_user",
+        json!({
+            "id": membership.id,
+            "profile_id": profile.id,
+        }),
+    )
+    .await;
+
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": firm.id,
+            "user_id": admin.id,
+            "action": "firm_user.profile_updated",
+            "subject_id": collaborator.id,
+        }),
+    )
+    .await;
 }
 
 #[laravel::test]

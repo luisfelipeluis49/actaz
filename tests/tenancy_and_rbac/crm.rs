@@ -1,5 +1,5 @@
 use super::seed_two_firms_and_users;
-use app::models::{Contact, FirmUser, Profile, User};
+use app::models::{Contact, Firm, FirmUser, Profile, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -19,14 +19,7 @@ async fn crm_lists_only_matching_contacts_from_the_active_firm(app: Application)
     })
     .await?;
 
-    app.get("/erp/crm/contacts")
-        .acting_as(&viewer_without_permissions)
-        .await
-        .assert_forbidden();
-    app.get(format!("/erp/crm/contacts/{}", contact.id))
-        .acting_as(&viewer_without_permissions)
-        .await
-        .assert_forbidden();
+    assert_without_permissions_is_forbidden(&app, &viewer_without_permissions, &contact).await;
 
     // The list projection can still read contact metadata when triage ciphertext cannot be opened.
     laravel::db::query!("UPDATE contacts SET subject = 'unreadable' WHERE firm_id = {firm.id} AND id = {contact.id}")
@@ -47,30 +40,25 @@ async fn crm_lists_only_matching_contacts_from_the_active_firm(app: Application)
     Ok(())
 }
 
-#[laravel::test]
-async fn legal_triage_fields_are_restricted_to_lawyer_profiles(app: Application) -> laravel::Result<()> {
-    let (firm, _, _, _) = seed_two_firms_and_users().await?;
-    let collaborator = User::query()
-        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .unwrap();
-    let supervised = User::query()
-        .filter(User::email.eq("supervisionado@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .unwrap();
+async fn assert_without_permissions_is_forbidden(app: &Application, viewer: &User, contact: &Contact) {
+    app.get("/erp/crm/contacts").acting_as(viewer).await.assert_forbidden();
+    app.get(format!("/erp/crm/contacts/{}", contact.id))
+        .acting_as(viewer)
+        .await
+        .assert_forbidden();
+}
 
+async fn assert_collaborator_registers_basic_contact(app: &Application, firm: &Firm, collaborator: &User) {
     // EOAB arts. 1º II and 3º §2º: collaborators only register basic contact details.
     app.get("/erp/crm/triagem")
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Erp/Crm/Triage")
         .equals("legal_triage", false);
     app.post("/erp/crm/contacts")
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .form([
             ("name", "Ana"),
             ("email", "ana@example.com"),
@@ -90,6 +78,23 @@ async fn legal_triage_fields_are_restricted_to_lawyer_profiles(app: Application)
     .await;
     app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
         .await;
+}
+
+#[laravel::test]
+async fn legal_triage_fields_are_restricted_to_lawyer_profiles(app: Application) -> laravel::Result<()> {
+    let (firm, _, _, _) = seed_two_firms_and_users().await?;
+    let collaborator = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .unwrap();
+    let supervised = User::query()
+        .filter(User::email.eq("supervisionado@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .unwrap();
+
+    assert_collaborator_registers_basic_contact(&app, &firm, &collaborator).await;
 
     app.get("/erp/crm/triagem")
         .acting_as(&supervised)

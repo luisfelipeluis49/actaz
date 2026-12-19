@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use super::{
-    APP_URL, PDF, PDF_SIGNED, approved_pdf, as_signer, fixture, provider_ref, request, secret_from, send_pending,
-    signers,
+    APP_URL, Fixture, PDF, PDF_SIGNED, approved_pdf, as_signer, fixture, provider_ref, request, secret_from,
+    send_pending, signers,
 };
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, VaultDocument};
@@ -29,7 +31,15 @@ async fn a_signed_callback_attaches_a_new_version_and_replays_change_nothing(app
         .json(serde_json::json!({ "token": token }))
         .await
         .assert_ok();
+    assert_signed_version_attached(id, &doc).await?;
 
+    assert_replay_appends_nothing(&app, &secret, &token, id, doc.id).await?;
+    assert_terminal_rejects_actions(&f, &fake, id, &doc).await?;
+    Ok(())
+}
+
+/// The signed callback made the request `signed` and attached the signed PDF as version 2 of the document.
+async fn assert_signed_version_attached(id: i64, doc: &VaultDocument) -> laravel::Result<()> {
     let req = request(id).await?;
     assert_eq!(req.status, "signed");
     assert_eq!(req.signed_sha256.as_deref(), Some(sha256_hex(PDF_SIGNED).as_str()));
@@ -38,7 +48,17 @@ async fn a_signed_callback_attaches_a_new_version_and_replays_change_nothing(app
     assert_eq!(after.current_version_number, 2);
     assert_eq!(after.sha256, sha256_hex(PDF_SIGNED));
     assert_eq!(vault::contents(&after).await?, PDF_SIGNED);
+    Ok(())
+}
 
+/// Replaying the same callback appends no signature event and attaches no new version.
+async fn assert_replay_appends_nothing(
+    app: &Application,
+    secret: &str,
+    token: &str,
+    id: i64,
+    doc_id: i64,
+) -> laravel::Result<()> {
     let events_before = db::query!("SELECT COUNT(*) FROM signature_events WHERE request_id = {id}")
         .scalar::<i64>()
         .await?;
@@ -50,9 +70,17 @@ async fn a_signed_callback_attaches_a_new_version_and_replays_change_nothing(app
         .scalar::<i64>()
         .await?;
     assert_eq!(events_before, events_after, "a replayed callback appends no event");
-    assert_eq!(VaultDocument::find_or_fail(doc.id).await?.current_version_number, 2);
+    assert_eq!(VaultDocument::find_or_fail(doc_id).await?.current_version_number, 2);
+    Ok(())
+}
 
-    // Terminal requests reject every further action with a conflict.
+/// Terminal requests reject every further cancel or send with a conflict.
+async fn assert_terminal_rejects_actions(
+    f: &Fixture,
+    fake: &Arc<FakeSigner>,
+    id: i64,
+    doc: &VaultDocument,
+) -> laravel::Result<()> {
     let revision = request(id).await?.revision;
     assert!(
         signing::cancel(f.firm.id, f.admin.id, id, revision).await.is_err(),
@@ -65,7 +93,7 @@ async fn a_signed_callback_attaches_a_new_version_and_replays_change_nothing(app
             id,
             revision,
             &doc.sha256,
-            as_signer(&fake),
+            as_signer(fake),
             APP_URL
         )
         .await
@@ -166,7 +194,12 @@ async fn erasure_merge_export_and_member_removal_cover_the_signature_records(_: 
     assert_eq!(views[0].name, "[removido]");
     assert_eq!(views[0].email, "[removido]");
 
-    // Member removal pseudonymizes actor references in the trail; the trail itself survives.
+    assert_member_removal_keeps_trail(&f, id).await?;
+    Ok(())
+}
+
+/// Member removal pseudonymizes actor references in the trail; the trail itself survives.
+async fn assert_member_removal_keeps_trail(f: &Fixture, id: i64) -> laravel::Result<()> {
     with_erasure(async || {
         signing::pseudonymize_member_in(f.firm.id, f.admin.id, "membro-removido").await?;
         Ok(())

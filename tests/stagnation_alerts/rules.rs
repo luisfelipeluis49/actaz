@@ -11,16 +11,7 @@ async fn the_responsible_lawyer_dismisses_with_a_reason_and_snooze(app: Applicat
             .expect("timestamp"),
     );
 
-    app.post(dismiss_path(&fx.alert_mine))
-        .acting_as(&fx.lawyer)
-        .form([("reason", ""), ("dismissed_until", "")])
-        .await
-        .assert_invalid_messages(&[("reason", "Informe o motivo do descarte.")]);
-    app.post(dismiss_path(&fx.alert_mine))
-        .acting_as(&fx.lawyer)
-        .form([("reason", "Aguardando sentença"), ("dismissed_until", "2026-06-30")])
-        .await
-        .assert_invalid_messages(&[("dismissed_until", "A data de retorno deve ser posterior a hoje.")]);
+    assert_dismissal_validation(&app, &fx).await;
 
     app.post(dismiss_path(&fx.alert_mine))
         .acting_as(&fx.lawyer)
@@ -34,7 +25,33 @@ async fn the_responsible_lawyer_dismisses_with_a_reason_and_snooze(app: Applicat
     assert_eq!(alert.dismissed_reason.as_deref(), Some("Aguardando sentença"));
     assert_eq!(alert.dismissed_until, Some(civil::date(2026, 8, 1)));
     assert!(alert.dismissed_at.is_some());
+    assert_dismissal_logged(&fx, &alert).await?;
 
+    // A second dismissal is a validation error, not a 500.
+    app.post(dismiss_path(&fx.alert_mine))
+        .acting_as(&fx.lawyer)
+        .form([("reason", "De novo")])
+        .await
+        .assert_invalid_messages(&[("reason", "Este alerta já foi descartado ou resolvido.")]);
+    Ok(())
+}
+
+/// A missing reason and a return date that is not after today are rejected.
+async fn assert_dismissal_validation(app: &Application, fx: &Fixture) {
+    app.post(dismiss_path(&fx.alert_mine))
+        .acting_as(&fx.lawyer)
+        .form([("reason", ""), ("dismissed_until", "")])
+        .await
+        .assert_invalid_messages(&[("reason", "Informe o motivo do descarte.")]);
+    app.post(dismiss_path(&fx.alert_mine))
+        .acting_as(&fx.lawyer)
+        .form([("reason", "Aguardando sentença"), ("dismissed_until", "2026-06-30")])
+        .await
+        .assert_invalid_messages(&[("dismissed_until", "A data de retorno deve ser posterior a hoje.")]);
+}
+
+/// The dismissal is logged against the alert and its case, without the free-text reason.
+async fn assert_dismissal_logged(fx: &Fixture, alert: &StagnationAlert) -> laravel::Result<()> {
     let log = ActivityLog::query()
         .filter(ActivityLog::action.eq("stagnation_alert.dismissed") & ActivityLog::subject_id.eq(alert.id))
         .first()
@@ -46,13 +63,6 @@ async fn the_responsible_lawyer_dismisses_with_a_reason_and_snooze(app: Applicat
         !log.metadata.to_string().contains("Aguardando"),
         "the reason stays out of the log"
     );
-
-    // A second dismissal is a validation error, not a 500.
-    app.post(dismiss_path(&fx.alert_mine))
-        .acting_as(&fx.lawyer)
-        .form([("reason", "De novo")])
-        .await
-        .assert_invalid_messages(&[("reason", "Este alerta já foi descartado ou resolvido.")]);
     Ok(())
 }
 
@@ -141,7 +151,14 @@ async fn rules_need_law_stagnation_manage(app: Application) -> laravel::Result<(
 #[laravel::test]
 async fn admins_add_update_and_delete_area_overrides(app: Application) -> laravel::Result<()> {
     let fx = seed().await?;
+    assert_override_validation(&app, &fx).await;
+    let rule = add_update_and_delete_override(&app, &fx).await?;
+    assert_override_actions(&rule).await?;
+    Ok(())
+}
 
+/// Days outside 7..=730, an unknown area and a duplicate area are all rejected.
+async fn assert_override_validation(app: &Application, fx: &Fixture) {
     for (days, message) in [
         ("6", "Informe no mínimo 7 dias."),
         ("731", "Informe no máximo 730 dias."),
@@ -165,7 +182,10 @@ async fn admins_add_update_and_delete_area_overrides(app: Application) -> larave
             "practice_area",
             "Já existe uma regra para esta área. Altere a regra existente.",
         )]);
+}
 
+/// Creates a 7-day override for labour law, changes it to 730 days, then deletes it. Returns the deleted rule.
+async fn add_update_and_delete_override(app: &Application, fx: &Fixture) -> laravel::Result<StagnationRule> {
     app.post(RULES)
         .acting_as(&fx.admin_a)
         .form([("practice_area", "direito-do-trabalho"), ("days", "7")])
@@ -190,7 +210,11 @@ async fn admins_add_update_and_delete_area_overrides(app: Application) -> larave
         .await
         .assert_redirect();
     assert!(StagnationRule::find(rule.id).await?.is_none());
+    Ok(rule)
+}
 
+/// The rule's activity log records its create, update and delete, in that order.
+async fn assert_override_actions(rule: &StagnationRule) -> laravel::Result<()> {
     let actions: Vec<String> = ActivityLog::query()
         .filter(ActivityLog::subject_type.eq("StagnationRule") & ActivityLog::subject_id.eq(rule.id))
         .order_by(ActivityLog::id.asc())

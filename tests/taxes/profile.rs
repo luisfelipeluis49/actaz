@@ -107,55 +107,56 @@ async fn profile_saves_need_the_current_revision_and_valid_values(_: Application
     Ok(())
 }
 
+fn profile_form(revision: i64, iss: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("revision", revision.to_string()),
+        ("simples_annex", "IV".to_owned()),
+        ("rbt12_override_brl", String::new()),
+        ("rbt12_override_month", String::new()),
+        ("iss_mode", "aliquota".to_owned()),
+        ("iss_rate_percent", iss.to_owned()),
+        ("iss_fixed_per_professional_brl", "0,00".to_owned()),
+        ("iss_professionals_count", "1".to_owned()),
+        ("presumption_percent", "32".to_owned()),
+        ("irpj_percent", "15".to_owned()),
+        ("irpj_additional_percent", "10".to_owned()),
+        ("irpj_additional_threshold_brl", "20.000,00".to_owned()),
+        ("csll_percent", "9".to_owned()),
+        ("pis_percent", "0,65".to_owned()),
+        ("cofins_percent", "3".to_owned()),
+        ("das_due_day", "20".to_owned()),
+        ("darf_due_day", "25".to_owned()),
+        ("iss_due_day", "10".to_owned()),
+        ("pessoa_juridica_irrf_percent", "1,5".to_owned()),
+        ("pessoa_juridica_csrf_percent", "4,65".to_owned()),
+        ("pessoa_juridica_iss_retido", "false".to_owned()),
+        ("pessoa_fisica_irrf_percent", "0".to_owned()),
+        ("pessoa_fisica_csrf_percent", "0".to_owned()),
+        ("pessoa_fisica_iss_retido", "false".to_owned()),
+        ("orgao_publico_irrf_percent", "1,5".to_owned()),
+        ("orgao_publico_csrf_percent", "4,65".to_owned()),
+        ("orgao_publico_iss_retido", "false".to_owned()),
+    ]
+}
+
 #[laravel::test]
 async fn profile_form_saves_and_a_stale_tab_is_a_409(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
-    let form = |revision: i64, iss: &str| -> Vec<(&'static str, String)> {
-        vec![
-            ("revision", revision.to_string()),
-            ("simples_annex", "IV".to_owned()),
-            ("rbt12_override_brl", String::new()),
-            ("rbt12_override_month", String::new()),
-            ("iss_mode", "aliquota".to_owned()),
-            ("iss_rate_percent", iss.to_owned()),
-            ("iss_fixed_per_professional_brl", "0,00".to_owned()),
-            ("iss_professionals_count", "1".to_owned()),
-            ("presumption_percent", "32".to_owned()),
-            ("irpj_percent", "15".to_owned()),
-            ("irpj_additional_percent", "10".to_owned()),
-            ("irpj_additional_threshold_brl", "20.000,00".to_owned()),
-            ("csll_percent", "9".to_owned()),
-            ("pis_percent", "0,65".to_owned()),
-            ("cofins_percent", "3".to_owned()),
-            ("das_due_day", "20".to_owned()),
-            ("darf_due_day", "25".to_owned()),
-            ("iss_due_day", "10".to_owned()),
-            ("pessoa_juridica_irrf_percent", "1,5".to_owned()),
-            ("pessoa_juridica_csrf_percent", "4,65".to_owned()),
-            ("pessoa_juridica_iss_retido", "false".to_owned()),
-            ("pessoa_fisica_irrf_percent", "0".to_owned()),
-            ("pessoa_fisica_csrf_percent", "0".to_owned()),
-            ("pessoa_fisica_iss_retido", "false".to_owned()),
-            ("orgao_publico_irrf_percent", "1,5".to_owned()),
-            ("orgao_publico_csrf_percent", "4,65".to_owned()),
-            ("orgao_publico_iss_retido", "false".to_owned()),
-        ]
-    };
     app.post("/erp/adm/impostos/config")
         .acting_as(&f.admin)
-        .form(form(1, "2,5"))
+        .form(profile_form(1, "2,5"))
         .await
         .assert_redirect();
     assert_eq!(taxes::profile(f.firm.id).await?.iss_rate_bps, 250);
     app.post("/erp/adm/impostos/config")
         .acting_as(&f.admin)
-        .form(form(1, "3"))
+        .form(profile_form(1, "3"))
         .await
         .assert_status(409);
     assert_eq!(taxes::profile(f.firm.id).await?.iss_rate_bps, 250);
     app.post("/erp/adm/impostos/config")
         .acting_as(&f.colaborador)
-        .form(form(2, "3"))
+        .form(profile_form(2, "3"))
         .await
         .assert_status(403);
     Ok(())

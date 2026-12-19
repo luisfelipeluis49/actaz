@@ -1,4 +1,4 @@
-use super::{account, category, date, fixture, issue_invoice, line, profile_update, set_regime, settle};
+use super::{Fixture, account, category, date, fixture, issue_invoice, line, profile_update, set_regime, settle};
 use app::services::finance;
 use app::services::taxes::{self};
 use laravel::db::query;
@@ -29,30 +29,35 @@ async fn presumido_on_cash_basis_adds_back_the_withholding_and_credits_it(_: App
         (15_000, 46_500, 0)
     );
 
+    assert_presumido_breakdown(&computation);
+    Ok(())
+}
+
+fn assert_presumido_breakdown(computation: &taxes::TaxComputation) {
     // Base 32 % = 3.200,00. IRPJ 480,00 − IRRF 150,00; CSLL 288,00 − 100,00; PIS 65,00 − 65,00; COFINS 300,00 − 300,00;
     // ISS 5 % = 500,00 (nothing withheld).
-    let irpj = line(&computation, "irpj");
+    let irpj = line(computation, "irpj");
     assert_eq!(
         (irpj.estimated_cents, irpj.credit_cents, irpj.net_due_cents),
         (48_000, 15_000, 33_000)
     );
-    assert_eq!(line(&computation, "irpj_adicional").estimated_cents, 0);
-    let csll = line(&computation, "csll");
+    assert_eq!(line(computation, "irpj_adicional").estimated_cents, 0);
+    let csll = line(computation, "csll");
     assert_eq!(
         (csll.estimated_cents, csll.credit_cents, csll.net_due_cents),
         (28_800, 10_000, 18_800)
     );
-    let pis = line(&computation, "pis");
+    let pis = line(computation, "pis");
     assert_eq!(
         (pis.estimated_cents, pis.credit_cents, pis.net_due_cents),
         (6_500, 6_500, 0)
     );
-    let cofins = line(&computation, "cofins");
+    let cofins = line(computation, "cofins");
     assert_eq!(
         (cofins.estimated_cents, cofins.credit_cents, cofins.net_due_cents),
         (30_000, 30_000, 0)
     );
-    let iss = line(&computation, "iss");
+    let iss = line(computation, "iss");
     assert_eq!(
         (iss.estimated_cents, iss.credit_cents, iss.net_due_cents),
         (50_000, 0, 50_000)
@@ -65,7 +70,6 @@ async fn presumido_on_cash_basis_adds_back_the_withholding_and_credits_it(_: App
     // DARF lines are due on the 25th of the following month (Friday 25/11/2026); the ISS on the 10th (Tuesday).
     assert_eq!(irpj.due_on.as_deref(), Some("2026-11-25"));
     assert_eq!(iss.due_on.as_deref(), Some("2026-11-10"));
-    Ok(())
 }
 
 #[laravel::test]
@@ -88,13 +92,7 @@ async fn partial_settlements_carry_a_proportional_share_that_adds_up(_: Applicat
     Ok(())
 }
 
-#[laravel::test]
-async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding(
-    _: Application,
-) -> laravel::Result<()> {
-    let f = fixture().await?;
-    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+async fn record_reimbursement_title(f: &Fixture) -> laravel::Result<()> {
     // A reimbursement title is not revenue.
     let reimbursement = category(f.firm.id, "reembolso_despesas").await?;
     finance::create_titles(
@@ -120,6 +118,17 @@ async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding
         },
     )
     .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding(
+    _: Application,
+) -> laravel::Result<()> {
+    let f = fixture().await?;
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    record_reimbursement_title(&f).await?;
 
     let computation = taxes::compute(f.firm.id, date(2026, 10, 1)).await?;
     assert_eq!(computation.basis, "competencia");

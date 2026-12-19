@@ -13,7 +13,36 @@ async fn the_view_log_stays_append_only_outside_the_erasure_writes(_: Applicatio
     let old = view(&legal_case, admin.id, 6).await?;
     let recent = view(&legal_case, admin.id, 1).await?;
 
-    // Ordinary writes are refused, even of an expired row.
+    assert_ordinary_writes_refused(old).await;
+    assert_erasure_setting_refuses(recent).await;
+
+    // The pseudonymization itself is accepted.
+    let pseudonymized = retention::with_erasure(async || {
+        db::query!(
+            "UPDATE sealed_case_views SET user_id = NULL, user_pseudonym = 'usuario_removido_x' WHERE id = {recent}"
+        )
+        .update()
+        .await
+    })
+    .await?;
+    assert_eq!(pseudonymized, 1);
+    assert_pseudonym_is_never_rewritten(recent).await;
+
+    // The job's transaction-local setting doesn't leak: after a run, a plain delete is refused again.
+    let report = retention::purge(retention::today()?).await?;
+    assert_eq!(report.views_deleted, 1);
+    assert!(
+        db::query!("DELETE FROM sealed_case_views WHERE id = {recent}")
+            .delete()
+            .await
+            .is_err()
+    );
+
+    Ok(())
+}
+
+/// Ordinary writes are refused, even of an expired row.
+async fn assert_ordinary_writes_refused(old: i64) {
     assert!(
         db::query!("DELETE FROM sealed_case_views WHERE id = {old}")
             .delete()
@@ -26,7 +55,11 @@ async fn the_view_log_stays_append_only_outside_the_erasure_writes(_: Applicatio
             .await
             .is_err()
     );
+}
 
+/// With the erasure setting, a row still within its period can't be deleted, can't have its time rewritten, and
+/// can't be pseudonymized with a name that is not the removed-user marker.
+async fn assert_erasure_setting_refuses(recent: i64) {
     // With the erasure setting, a row still within its period can't be deleted…
     let refused = retention::with_erasure(async || {
         db::query!("DELETE FROM sealed_case_views WHERE id = {recent}")
@@ -50,18 +83,10 @@ async fn the_view_log_stays_append_only_outside_the_erasure_writes(_: Applicatio
     })
     .await;
     assert!(refused.is_err(), "only a usuario_removido_ pseudonym");
+}
 
-    // The pseudonymization itself is accepted.
-    let pseudonymized = retention::with_erasure(async || {
-        db::query!(
-            "UPDATE sealed_case_views SET user_id = NULL, user_pseudonym = 'usuario_removido_x' WHERE id = {recent}"
-        )
-        .update()
-        .await
-    })
-    .await?;
-    assert_eq!(pseudonymized, 1);
-    // A pseudonym is never rewritten.
+/// A pseudonym is never rewritten once it is set.
+async fn assert_pseudonym_is_never_rewritten(recent: i64) {
     let refused = retention::with_erasure(async || {
         db::query!("UPDATE sealed_case_views SET user_pseudonym = 'usuario_removido_y' WHERE id = {recent}")
             .update()
@@ -69,18 +94,6 @@ async fn the_view_log_stays_append_only_outside_the_erasure_writes(_: Applicatio
     })
     .await;
     assert!(refused.is_err());
-
-    // The job's transaction-local setting doesn't leak: after a run, a plain delete is refused again.
-    let report = retention::purge(retention::today()?).await?;
-    assert_eq!(report.views_deleted, 1);
-    assert!(
-        db::query!("DELETE FROM sealed_case_views WHERE id = {recent}")
-            .delete()
-            .await
-            .is_err()
-    );
-
-    Ok(())
 }
 
 #[laravel::test]
