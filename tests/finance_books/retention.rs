@@ -3,7 +3,7 @@ use super::{
 };
 use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
-use app::models::{Contact, LegalCase};
+use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{case_expenses, finance_books, invoicing};
 use laravel::db::query;
 use laravel::model::create;
@@ -50,12 +50,19 @@ async fn receipt_retention_cutoff_is_first_day_after_year_plus_five_in_sao_paulo
 async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let (legal_case_id, invoice_draft) = draft_with_time_entry(&firm, &admin).await?;
+    let (expense, fresh, old, expired) = seed_expense_receipts(&firm, &admin, legal_case_id).await?;
+    assert_held_by_tax_proceeding(&app, &firm, &admin, invoice_draft, fresh, expired).await?;
+    assert_released_after_proceeding_closed(&firm, &admin, (expense, invoice_draft), (fresh, old, expired)).await
+}
+
+async fn draft_with_time_entry(firm: &Firm, admin: &User) -> laravel::Result<(i64, i64)> {
     let client =
         create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente despesa" })
             .await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Despesa" }).await?;
-    let time_entry = approved_time_entry(firm.id, &admin, legal_case.id, 10_000).await?;
+    let time_entry = approved_time_entry(firm.id, admin, legal_case.id, 10_000).await?;
     let invoice_draft = invoicing::create_draft(
         firm.id,
         client.id,
@@ -67,10 +74,14 @@ async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(ap
         admin.id,
     )
     .await?;
+    Ok((legal_case.id, invoice_draft))
+}
+
+async fn seed_expense_receipts(firm: &Firm, admin: &User, case_id: i64) -> laravel::Result<(i64, i64, i64, i64)> {
     let expense = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
-            legal_case_id: legal_case.id,
+            legal_case_id: case_id,
             incurred_on: "2027-04-01",
             amount_cents: 1000,
             category_id: category(firm.id, "custas_adiantadas").await?,
@@ -88,6 +99,17 @@ async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(ap
     let fresh = stored_receipt(firm.id, expense, 0).await?;
     let old = stored_receipt(firm.id, expense, 25).await?;
     let expired = stored_receipt(firm.id, expense, 100_000).await?;
+    Ok((expense, fresh, old, expired))
+}
+
+async fn assert_held_by_tax_proceeding(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    invoice_draft: i64,
+    fresh: i64,
+    expired: i64,
+) -> laravel::Result<()> {
     finance_books::set_tax_proceeding(firm.id, true, Some("Fiscalização em curso"), admin.id).await?;
     assert!(case_expenses::delete_receipt(firm.id, fresh, admin.id).await.is_err());
     assert!(case_expenses::delete_receipt(firm.id, expired, admin.id).await.is_err());
@@ -101,7 +123,7 @@ async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(ap
     app.delete(format!(
         "/erp/financeiro/faturamento/{invoice_draft}/itens/{draft_item}"
     ))
-    .acting_as(&admin)
+    .acting_as(admin)
     .await
     .assert_status(500);
     let open_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.tax_proceeding_updated' ORDER BY id DESC LIMIT 1")
@@ -115,6 +137,15 @@ async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(ap
         .await?
         .unwrap();
     assert!(!stored_note.contains("Fiscalização em curso"));
+    Ok(())
+}
+
+async fn assert_released_after_proceeding_closed(
+    firm: &Firm,
+    admin: &User,
+    (expense, invoice_draft): (i64, i64),
+    (fresh, old, expired): (i64, i64, i64),
+) -> laravel::Result<()> {
     finance_books::rotate_encrypted_fields().await?;
     finance_books::set_tax_proceeding(firm.id, false, None, admin.id).await?;
     assert!(case_expenses::delete_receipt(firm.id, old, admin.id).await.is_err());
@@ -146,6 +177,28 @@ async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(ap
 async fn concurrent_tax_hold_is_seen_before_receipt_deletion(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let receipt = seed_held_receipt(&firm, &admin).await?;
+    let firm_id = firm.id;
+    let user_id = admin.id;
+    let hold = async move {
+        laravel::db::transaction(async |tx| {
+            tx.query("UPDATE firms SET finance_tax_proceeding_open=true,finance_tax_proceeding_note_encrypted='encrypted-test-note' WHERE id=$1")
+                .bind(firm_id).update().await?;
+            tx.query("SELECT pg_sleep(0.15)").statement().await?;
+            Ok(())
+        }).await
+    };
+    let delete = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        case_expenses::delete_receipt(firm_id, receipt, user_id).await
+    };
+    let (hold_result, delete_result) = tokio::join!(hold, delete);
+    hold_result?;
+    assert!(delete_result.is_err());
+    Ok(())
+}
+
+async fn seed_held_receipt(firm: &Firm, admin: &User) -> laravel::Result<i64> {
     let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente hold concorrente" }).await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Despesa sob hold" }).await?;
@@ -167,25 +220,7 @@ async fn concurrent_tax_hold_is_seen_before_receipt_deletion(_: Application) -> 
         },
     )
     .await?;
-    let receipt = stored_receipt(firm.id, expense, 100_000).await?;
-    let firm_id = firm.id;
-    let user_id = admin.id;
-    let hold = async move {
-        laravel::db::transaction(async |tx| {
-            tx.query("UPDATE firms SET finance_tax_proceeding_open=true,finance_tax_proceeding_note_encrypted='encrypted-test-note' WHERE id=$1")
-                .bind(firm_id).update().await?;
-            tx.query("SELECT pg_sleep(0.15)").statement().await?;
-            Ok(())
-        }).await
-    };
-    let delete = async move {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        case_expenses::delete_receipt(firm_id, receipt, user_id).await
-    };
-    let (hold_result, delete_result) = tokio::join!(hold, delete);
-    hold_result?;
-    assert!(delete_result.is_err());
-    Ok(())
+    stored_receipt(firm.id, expense, 100_000).await
 }
 
 #[laravel::test]
@@ -213,17 +248,36 @@ async fn receipt_storage_deletion_outbox_retries_pending_objects(_: Application)
 #[laravel::test]
 async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app: Application) -> laravel::Result<()> {
     let (firm, admin, collaborator) = setup().await?;
+    let (first_id, second_id) = create_retention_clients(&firm, &admin).await?;
+    let bank = account(firm.id, &admin, "Retenção clientes").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    seed_client_receipts(&firm, &admin, bank, revenue, first_id, second_id).await?;
+    cancel_client_invoice(&firm, &admin, revenue, first_id).await?;
+    assert_retention_rows(&firm, first_id, second_id).await?;
+    assert_retention_write_path(&app, &firm, &admin, &collaborator, first_id).await
+}
+
+async fn create_retention_clients(firm: &Firm, admin: &User) -> laravel::Result<(i64, i64)> {
     let first = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Cliente atividade" }).await?;
     let second = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente mandato" }).await?;
     finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("12345678901"), admin.id)
         .await?;
     finance_books::update_client_retention(firm.id, second.id, Some("2026-08-15"), Some("12345678000199"), admin.id)
         .await?;
-    let bank = account(firm.id, &admin, "Retenção clientes").await?;
-    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    Ok((first.id, second.id))
+}
+
+async fn seed_client_receipts(
+    firm: &Firm,
+    admin: &User,
+    bank: i64,
+    revenue: i64,
+    first_id: i64,
+    second_id: i64,
+) -> laravel::Result<()> {
     entry(
         firm.id,
-        &admin,
+        admin,
         bank,
         revenue,
         "entrada",
@@ -231,13 +285,13 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
         "2026-07-01",
         1000,
         "Pagamento direto",
-        Some(first.id),
+        Some(first_id),
         None,
     )
     .await?;
     entry(
         firm.id,
-        &admin,
+        admin,
         bank,
         revenue,
         "entrada",
@@ -245,14 +299,18 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
         "2024-03-01",
         1000,
         "Pagamento direto",
-        Some(second.id),
+        Some(second_id),
         None,
     )
     .await?;
+    Ok(())
+}
+
+async fn cancel_client_invoice(firm: &Firm, admin: &User, revenue: i64, client_id: i64) -> laravel::Result<()> {
     let invoice_case =
-        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(first.id),title:"Fatura cancelada" }).await?;
+        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client_id),title:"Fatura cancelada" }).await?;
     let cancelled_invoice =
-        issue_invoice(firm.id, &admin, first.id, invoice_case.id, revenue, "2027-07-20", 1000).await?;
+        issue_invoice(firm.id, admin, client_id, invoice_case.id, revenue, "2027-07-20", 1000).await?;
     invoicing::cancel(
         firm.id,
         cancelled_invoice,
@@ -260,47 +318,61 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
         admin.id,
     )
     .await?;
+    Ok(())
+}
+
+async fn assert_retention_rows(firm: &Firm, first_id: i64, second_id: i64) -> laravel::Result<()> {
     let clients = finance_books::retention_clients(firm.id).await?;
-    let first_row = clients.iter().find(|client| client.contact_id == first.id).unwrap();
+    let first_row = clients.iter().find(|client| client.contact_id == first_id).unwrap();
     assert_eq!(first_row.last_billing_or_payment_on.as_deref(), Some("2027-07-20"));
     assert_eq!(first_row.retention_ends_on.as_deref(), Some("2033-01-01"));
     assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••8901"));
-    let second_row = clients.iter().find(|client| client.contact_id == second.id).unwrap();
+    let second_row = clients.iter().find(|client| client.contact_id == second_id).unwrap();
     assert_eq!(second_row.last_billing_or_payment_on.as_deref(), Some("2024-03-01"));
     assert_eq!(second_row.retention_ends_on.as_deref(), Some("2031-08-15"));
     let encrypted_document =
-        query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id={firm.id} AND id={first.id}")
+        query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id={firm.id} AND id={first_id}")
             .scalar::<String>()
             .await?
             .unwrap();
     assert!(!encrypted_document.contains("12345678901"));
-    let metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.client_updated' AND subject_id={first.id}")
+    let metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.client_updated' AND subject_id={first_id}")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(metadata, json!({"kind":"client_retention"}));
-    app.post(format!("/erp/financeiro/retencao/clientes/{}", first.id))
-        .acting_as(&admin)
+    Ok(())
+}
+
+async fn assert_retention_write_path(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    collaborator: &User,
+    first_id: i64,
+) -> laravel::Result<()> {
+    app.post(format!("/erp/financeiro/retencao/clientes/{first_id}"))
+        .acting_as(admin)
         .json(json!({"contract_mandate_ended_on":"2025-02-01","tax_document":""}))
         .await
         .assert_redirect();
     assert_eq!(
-        query!("SELECT contract_mandate_ended_on::text FROM contacts WHERE firm_id={firm.id} AND id={first.id}")
+        query!("SELECT contract_mandate_ended_on::text FROM contacts WHERE firm_id={firm.id} AND id={first_id}")
             .scalar::<String>()
             .await?
             .as_deref(),
         Some("2025-02-01")
     );
     grant_permission(firm.id, collaborator.id, "finance.view").await?;
-    app.post(format!("/erp/financeiro/retencao/clientes/{}", first.id))
-        .acting_as(&collaborator)
+    app.post(format!("/erp/financeiro/retencao/clientes/{first_id}"))
+        .acting_as(collaborator)
         .json(json!({"contract_mandate_ended_on":"2025-02-01"}))
         .await
         .assert_forbidden();
-    let (other, _) = foreign_firm(&firm, &admin).await?;
+    let (other, _) = foreign_firm(firm, admin).await?;
     let foreign_contact =
         create!(Contact::factory() { firm_id:other,contact_type:"client",status:"active",name:"Outro cliente" })
             .await?;
     app.post(format!("/erp/financeiro/retencao/clientes/{}", foreign_contact.id))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"contract_mandate_ended_on":"2025-02-01"}))
         .await
         .assert_not_found();

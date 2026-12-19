@@ -24,3 +24,24 @@ pub async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
             .unwrap(),
     )
 }
+
+/// A draft invoice for `client_id` that bills the given reimbursable expenses and no time entries.
+pub async fn invoice_draft_with_expenses(
+    firm_id: i64,
+    admin_id: i64,
+    client_id: i64,
+    expense_ids: &[i64],
+) -> laravel::Result<i64> {
+    app::services::invoicing::create_draft_with_expenses(
+        firm_id,
+        client_id,
+        &[],
+        expense_ids,
+        "2027-02-01",
+        false,
+        None,
+        None,
+        admin_id,
+    )
+    .await
+}

@@ -1,5 +1,75 @@
 use super::*;
 
+async fn racing_statement(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    accounts: (i64, i64),
+    receipt_ids: &[i64],
+    expense_ids: &[i64],
+) -> laravel::Result<i64> {
+    let statement_id = client_funds::create_statement(
+        firm_id,
+        client_funds::NewStatement {
+            receipt_ids,
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids,
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: accounts.0,
+            firm_account_id: accounts.1,
+            destination_account_id: accounts.1,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-corrida",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    Ok(statement_id)
+}
+
+async fn racing_invoice(firm_id: i64, admin: &User, contact: i64, expense_ids: &[i64]) -> laravel::Result<i64> {
+    let invoice_id = invoicing::create_draft_with_expenses(
+        firm_id,
+        contact,
+        &[],
+        expense_ids,
+        "2027-05-01",
+        false,
+        None,
+        None,
+        admin.id,
+    )
+    .await?;
+    Ok(invoice_id)
+}
+
+async fn assert_one_racing_winner(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    contact: i64,
+    accounts: (i64, i64),
+    ids: (i64, i64),
+) {
+    let receipt_ids = [ids.0];
+    let expense_ids = [ids.1];
+    let statement = racing_statement(firm_id, admin, member_id, accounts, &receipt_ids, &expense_ids);
+    let invoice = racing_invoice(firm_id, admin, contact, &expense_ids);
+    let (statement, invoice) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(statement, invoice)
+    })
+    .await
+    .expect("invoice and statement locking must not deadlock");
+    assert_ne!(
+        statement.is_ok(),
+        invoice.is_ok(),
+        "exactly one competing reservation may commit"
+    );
+}
+
 #[laravel::test]
 async fn invoice_reservation_racing_client_fund_deduction_has_one_winner(_: Application) -> laravel::Result<()> {
     let (firm, admin, member_id) = setup().await?;
@@ -19,46 +89,104 @@ async fn invoice_reservation_racing_client_fund_deduction_has_one_winner(_: Appl
         8_000,
     )
     .await?;
-    let receipt_ids = [receipt_id];
-    let expense_ids = [expense_id];
-    let statement = client_funds::create_statement(
+    assert_one_racing_winner(
         firm.id,
+        &admin,
+        member_id,
+        contact,
+        (holding, office),
+        (receipt_id, expense_id),
+    )
+    .await;
+    Ok(())
+}
+
+async fn reversal_statement(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    accounts: (i64, i64),
+    receipt_id: i64,
+) -> laravel::Result<i64> {
+    let statement_id = client_funds::create_statement(
+        firm_id,
         client_funds::NewStatement {
-            receipt_ids: &receipt_ids,
+            receipt_ids: &[receipt_id],
             fee_cents: 0,
             authorization_id: None,
-            expense_ids: &expense_ids,
+            expense_ids: &[],
             tax_cents: 0,
             tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: office,
-            destination_account_id: office,
+            holding_account_id: accounts.0,
+            firm_account_id: accounts.1,
+            destination_account_id: accounts.1,
             transferred_on: "2027-05-18",
-            proof_reference: "TRF-corrida",
+            proof_reference: "TRF-reversal",
             created_by: member_id,
             audit_user_id: admin.id,
         },
-    );
-    let invoice = invoicing::create_draft_with_expenses(
-        firm.id,
-        contact,
-        &[],
-        &expense_ids,
-        "2027-05-01",
-        false,
-        None,
-        None,
+    )
+    .await?;
+    Ok(statement_id)
+}
+
+async fn assert_generic_reversals_blocked(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    statement_id: i64,
+    receipt_id: i64,
+) -> laravel::Result<i64> {
+    let payout_entry_id = query!("SELECT payout_entry_id FROM client_fund_statement_items WHERE firm_id={firm_id} AND statement_id={statement_id}")
+        .scalar::<i64>().await?.unwrap();
+    let generic_payout_reversal = finance::reverse_entry(
+        firm_id,
+        payout_entry_id,
+        "Tentativa genérica",
+        member_id,
         admin.id,
-    );
-    let (statement, invoice) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        tokio::join!(statement, invoice)
-    })
-    .await
-    .expect("invoice and statement locking must not deadlock");
-    assert_ne!(
-        statement.is_ok(),
-        invoice.is_ok(),
-        "exactly one competing reservation may commit"
+        "2027-05-19",
+    )
+    .await;
+    assert_eq!(generic_payout_reversal.unwrap_err().status(), 422);
+    let receipt_entry_id =
+        query!("SELECT entry_id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={receipt_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let generic_receipt_reversal = finance::reverse_entry(
+        firm_id,
+        receipt_entry_id,
+        "Tentativa genérica",
+        member_id,
+        admin.id,
+        "2027-05-19",
+    )
+    .await;
+    assert_eq!(generic_receipt_reversal.unwrap_err().status(), 422);
+    Ok(payout_entry_id)
+}
+
+async fn reverse_receipt_fund(firm_id: i64, admin: &User, member_id: i64, receipt_id: i64) -> laravel::Result<()> {
+    client_funds::reverse_receipt(
+        firm_id,
+        receipt_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-20",
+            reason: "Crédito cancelado",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert!(client_funds::client_fund_balances(firm_id).await?.is_empty());
+    assert_eq!(
+        query!(
+            "SELECT count(*) FROM client_fund_receipt_reversals WHERE firm_id={firm_id} AND receipt_id={receipt_id}"
+        )
+        .scalar::<i64>()
+        .await?,
+        Some(1)
     );
     Ok(())
 }
@@ -70,53 +198,9 @@ async fn client_fund_statement_and_receipt_reversals_are_the_only_reversal_path(
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 6_500).await?;
-    let statement_id = client_funds::create_statement(
-        firm.id,
-        client_funds::NewStatement {
-            receipt_ids: &[receipt_id],
-            fee_cents: 0,
-            authorization_id: None,
-            expense_ids: &[],
-            tax_cents: 0,
-            tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: office,
-            destination_account_id: office,
-            transferred_on: "2027-05-18",
-            proof_reference: "TRF-reversal",
-            created_by: member_id,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
-    let payout_entry_id = query!("SELECT payout_entry_id FROM client_fund_statement_items WHERE firm_id={firm.id} AND statement_id={statement_id}")
-        .scalar::<i64>().await?.unwrap();
-    let generic_payout_reversal = finance::reverse_entry(
-        firm.id,
-        payout_entry_id,
-        "Tentativa genérica",
-        member_id,
-        admin.id,
-        "2027-05-19",
-    )
-    .await;
-    assert_eq!(generic_payout_reversal.unwrap_err().status(), 422);
-    let receipt_entry_id =
-        query!("SELECT entry_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap();
-    let generic_receipt_reversal = finance::reverse_entry(
-        firm.id,
-        receipt_entry_id,
-        "Tentativa genérica",
-        member_id,
-        admin.id,
-        "2027-05-19",
-    )
-    .await;
-    assert_eq!(generic_receipt_reversal.unwrap_err().status(), 422);
-
+    let statement_id = reversal_statement(firm.id, &admin, member_id, (holding, office), receipt_id).await?;
+    let payout_entry_id =
+        assert_generic_reversals_blocked(firm.id, &admin, member_id, statement_id, receipt_id).await?;
     client_funds::reverse_statement(
         firm.id,
         statement_id,
@@ -138,26 +222,91 @@ async fn client_fund_statement_and_receipt_reversals_are_the_only_reversal_path(
             .await?,
         Some(1)
     );
+    reverse_receipt_fund(firm.id, &admin, member_id, receipt_id).await
+}
 
-    client_funds::reverse_receipt(
-        firm.id,
-        receipt_id,
-        client_funds::NewReversal {
-            reversed_on: "2027-05-20",
-            reason: "Crédito cancelado",
+async fn seed_merge_records(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    source: i64,
+    accounts: (i64, i64),
+) -> laravel::Result<(i64, i64, i64)> {
+    let receipt_id = receipt(firm_id, admin, member_id, source, accounts.0, None, "2027-05-10", 500).await?;
+    let open_receipt_id = receipt(firm_id, admin, member_id, source, accounts.0, None, "2027-05-11", 700).await?;
+    let statement_id = client_funds::create_statement(
+        firm_id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: accounts.0,
+            firm_account_id: accounts.1,
+            destination_account_id: accounts.1,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-merge",
             created_by: member_id,
             audit_user_id: admin.id,
         },
     )
     .await?;
-    assert!(client_funds::client_fund_balances(firm.id).await?.is_empty());
+    Ok((receipt_id, open_receipt_id, statement_id))
+}
+
+async fn assert_authorization_and_statement_moved(
+    firm_id: i64,
+    target: i64,
+    authorization: i64,
+    statement_id: i64,
+) -> laravel::Result<()> {
     assert_eq!(
-        query!(
-            "SELECT count(*) FROM client_fund_receipt_reversals WHERE firm_id={firm.id} AND receipt_id={receipt_id}"
-        )
-        .scalar::<i64>()
-        .await?,
-        Some(1)
+        query!("SELECT contact_id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={authorization}")
+            .scalar::<i64>()
+            .await?,
+        Some(target)
+    );
+    assert_eq!(
+        query!("SELECT contact_id FROM client_fund_statements WHERE firm_id={firm_id} AND id={statement_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(target)
+    );
+    Ok(())
+}
+
+async fn assert_merged_fund_records(
+    firm_id: i64,
+    target: i64,
+    receipts: (i64, i64),
+    ids: (i64, i64),
+) -> laravel::Result<()> {
+    let (receipt_id, open_receipt_id) = receipts;
+    let (authorization, statement_id) = ids;
+    assert_eq!(
+        query!("SELECT contact_id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={receipt_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(target)
+    );
+    assert_authorization_and_statement_moved(firm_id, target, authorization, statement_id).await?;
+    assert_eq!(
+        query!("SELECT contact_id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={open_receipt_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(target)
+    );
+    assert_eq!(
+        client_funds::bank_details(firm_id, target).await?.as_deref(),
+        Some("pix-merge@example.test")
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM client_fund_receipts WHERE firm_id={firm_id} AND contact_id={target}")
+            .scalar::<i64>()
+            .await?,
+        Some(2)
     );
     Ok(())
 }
@@ -168,8 +317,9 @@ async fn contact_merge_moves_fund_records_and_anonymization_keeps_them(app: Appl
     let source = client(firm.id, "Cliente origem").await?;
     let target = client(firm.id, "Cliente destino").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
-    let receipt_id = receipt(firm.id, &admin, member_id, source, holding, None, "2027-05-10", 500).await?;
-    let open_receipt_id = receipt(firm.id, &admin, member_id, source, holding, None, "2027-05-11", 700).await?;
+    let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
+    let (receipt_id, open_receipt_id, statement_id) =
+        seed_merge_records(firm.id, &admin, member_id, source, (holding, office)).await?;
     let authorization = client_funds::create_fee_authorization(
         firm.id,
         source,
@@ -182,26 +332,6 @@ async fn contact_merge_moves_fund_records_and_anonymization_keeps_them(app: Appl
         admin.id,
     )
     .await?;
-    let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
-    let statement_id = client_funds::create_statement(
-        firm.id,
-        client_funds::NewStatement {
-            receipt_ids: &[receipt_id],
-            fee_cents: 0,
-            authorization_id: None,
-            expense_ids: &[],
-            tax_cents: 0,
-            tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: office,
-            destination_account_id: office,
-            transferred_on: "2027-05-18",
-            proof_reference: "TRF-merge",
-            created_by: member_id,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
     client_funds::set_bank_details(firm.id, source, "pix-merge@example.test", admin.id).await?;
     let actor = admin.clone();
     app.post(format!("/erp/crm/contatos/{source}/mesclar"))
@@ -209,41 +339,13 @@ async fn contact_merge_moves_fund_records_and_anonymization_keeps_them(app: Appl
         .form([("target_contact_id", target.to_string())])
         .await
         .assert_redirect();
-    assert_eq!(
-        query!("SELECT contact_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
-            .scalar::<i64>()
-            .await?,
-        Some(target)
-    );
-    assert_eq!(
-        query!("SELECT contact_id FROM fee_retention_authorizations WHERE firm_id={firm.id} AND id={authorization}")
-            .scalar::<i64>()
-            .await?,
-        Some(target)
-    );
-    assert_eq!(
-        query!("SELECT contact_id FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}")
-            .scalar::<i64>()
-            .await?,
-        Some(target)
-    );
-    assert_eq!(
-        query!("SELECT contact_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={open_receipt_id}")
-            .scalar::<i64>()
-            .await?,
-        Some(target)
-    );
-    assert_eq!(
-        client_funds::bank_details(firm.id, target).await?.as_deref(),
-        Some("pix-merge@example.test")
-    );
-    assert_eq!(
-        query!("SELECT count(*) FROM client_fund_receipts WHERE firm_id={firm.id} AND contact_id={target}")
-            .scalar::<i64>()
-            .await?,
-        Some(2)
-    );
-    Ok(())
+    assert_merged_fund_records(
+        firm.id,
+        target,
+        (receipt_id, open_receipt_id),
+        (authorization, statement_id),
+    )
+    .await
 }
 
 #[laravel::test]
