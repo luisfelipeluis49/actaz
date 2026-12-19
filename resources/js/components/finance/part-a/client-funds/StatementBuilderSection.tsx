@@ -1,0 +1,245 @@
+import { clientFundsText as text } from '../../../../i18n/client-funds';
+import { formatFinanceCents } from '../../../../i18n/finance-money.js';
+import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
+import { checkboxClass, MutedText, SectionTitle } from '../shared';
+import { AccountSelect, SelectField } from './FundsFields';
+import { authorizationKindLabel, type ClientFundsProps } from './funds-types';
+import type { StatementBuilder } from './useStatementBuilder';
+
+type Props = { props: ClientFundsProps; builder: StatementBuilder };
+const money = formatFinanceCents;
+const optionClass = 'flex min-h-11 items-center gap-3 rounded-control border border-border bg-surface p-3 text-sm';
+
+function ReceiptSelection({ props, builder }: Props) {
+    return (
+        <fieldset className="space-y-2">
+            <legend className="font-medium text-foreground">{text.receiptSelection}</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+                {props.receipts
+                    .filter((receipt) => BigInt(receipt.balance_cents) > 0n)
+                    .map((receipt) => (
+                        <label key={receipt.id} className={optionClass}>
+                            <input
+                                className={checkboxClass}
+                                type="checkbox"
+                                checked={builder.selectedReceipts.includes(receipt.id)}
+                                onChange={(event) => builder.toggleReceipt(receipt.id, event.target.checked)}
+                            />
+                            {receipt.client_name} ·{' '}
+                            {text.originLabels[receipt.origin as keyof typeof text.originLabels] ?? receipt.origin} ·{' '}
+                            {money(receipt.balance_cents)}
+                        </label>
+                    ))}
+            </div>
+        </fieldset>
+    );
+}
+
+function ExpenseSelection({ builder }: { builder: StatementBuilder }) {
+    const { eligibleExpenses } = builder;
+    return (
+        <fieldset className="space-y-2">
+            <legend className="font-medium text-foreground">{text.clientExpenseSelection}</legend>
+            {eligibleExpenses.length ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                    {eligibleExpenses.map((expense) => (
+                        <label key={expense.id} className={optionClass}>
+                            <input
+                                className={checkboxClass}
+                                type="checkbox"
+                                checked={builder.selectedExpenses.includes(expense.id)}
+                                onChange={(event) => builder.toggleExpense(expense.id, event.target.checked)}
+                            />
+                            {text.expenseLabel} #{expense.id} · {money(expense.amount_cents)}
+                        </label>
+                    ))}
+                </div>
+            ) : (
+                <MutedText>{text.noEligibleExpenses}</MutedText>
+            )}
+        </fieldset>
+    );
+}
+
+function AuthorizationUsedField({ builder }: { builder: StatementBuilder }) {
+    const { statementForm: form } = builder;
+    const onChange = (value: string) => {
+        form.setData('authorization_id', value);
+        if (value) form.setData('case_fee_agreement_id', '');
+    };
+    return (
+        <SelectField
+            label={text.authorizationUsed}
+            required={builder.retentionBasisMissing}
+            value={form.data.authorization_id}
+            onChange={onChange}
+        >
+            <option value="">{text.selectIfRetained}</option>
+            {builder.authorizationsForClient.map((authorization) => (
+                <option key={authorization.id} value={authorization.id}>
+                    {authorizationKindLabel(authorization.kind)} · {authorization.document_reference}
+                </option>
+            ))}
+        </SelectField>
+    );
+}
+
+function CaseFeeAgreementField({ builder }: { builder: StatementBuilder }) {
+    const { statementForm: form } = builder;
+    const onChange = (value: string) => {
+        form.setData('case_fee_agreement_id', value);
+        if (value) form.setData('authorization_id', '');
+    };
+    return (
+        <FormField id="case-fee-retention" label={text.caseFeeAgreementUsed} hint={text.caseFeeAgreementExplanation}>
+            <Select
+                required={builder.retentionBasisMissing}
+                value={form.data.case_fee_agreement_id}
+                onChange={(event) => onChange(event.target.value)}
+            >
+                <option value="">{text.selectIfRetained}</option>
+                {builder.retentionAgreementsForSelection.map((agreement) => (
+                    <option key={agreement.id} value={agreement.id}>
+                        {agreement.reference} · v{agreement.version} · {agreement.case_reference}
+                    </option>
+                ))}
+            </Select>
+        </FormField>
+    );
+}
+
+function MoneyFields({ builder }: { builder: StatementBuilder }) {
+    const { statementForm: form } = builder;
+    return (
+        <>
+            <FormField label={text.feeRetained}>
+                <Input
+                    inputMode="decimal"
+                    value={form.data.fee_brl}
+                    onChange={(event) => form.setData('fee_brl', event.target.value)}
+                />
+            </FormField>
+            <AuthorizationUsedField builder={builder} />
+            {builder.retentionAgreementsForSelection.length > 0 && <CaseFeeAgreementField builder={builder} />}
+            <FormField label={text.taxRetained}>
+                <Input
+                    inputMode="decimal"
+                    value={form.data.tax_brl}
+                    onChange={(event) => form.setData('tax_brl', event.target.value)}
+                />
+            </FormField>
+            <FormField label={text.taxDescription}>
+                <Input
+                    maxLength={160}
+                    value={form.data.tax_description}
+                    onChange={(event) => form.setData('tax_description', event.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function TransferDateProofFields({ builder }: { builder: StatementBuilder }) {
+    const { statementForm: form } = builder;
+    return (
+        <>
+            <FormField label={text.transferDate}>
+                <Input
+                    type="date"
+                    required
+                    value={form.data.transferred_on}
+                    onChange={(event) => form.setData('transferred_on', event.target.value)}
+                />
+            </FormField>
+            <FormField label={text.proofReference}>
+                <Input
+                    maxLength={120}
+                    required
+                    value={form.data.proof_reference}
+                    onChange={(event) => form.setData('proof_reference', event.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function TransferFields({ props, builder }: Props) {
+    const { statementForm: form } = builder;
+    const onHolding = (value: string) => {
+        form.setData('holding_account_id', value);
+        builder.setHoldingAccount(value);
+    };
+    return (
+        <>
+            <AccountSelect
+                label={text.custodyAccount}
+                accounts={props.accounts}
+                value={form.data.holding_account_id}
+                onChange={onHolding}
+                custody
+                warnAccountId={builder.holdingAccount}
+            />
+            <AccountSelect
+                label={text.companyAccount}
+                accounts={props.accounts}
+                value={form.data.firm_account_id}
+                onChange={(value) => form.setData('firm_account_id', value)}
+            />
+            <AccountSelect
+                label={text.destinationAccount}
+                accounts={props.accounts}
+                value={form.data.destination_account_id}
+                onChange={(value) => form.setData('destination_account_id', value)}
+            />
+            <TransferDateProofFields builder={builder} />
+        </>
+    );
+}
+
+/** Live totals of the statement being built; the net amount can never be negative. */
+function StatementSummary({ builder }: { builder: StatementBuilder }) {
+    const { gross, fees, expenses, tax, net } = builder;
+    return (
+        <div
+            className="rounded-card border border-border bg-surface-subtle p-4 text-sm tabular-nums sm:col-span-2 lg:col-span-4"
+            aria-live="polite"
+        >
+            <p>
+                {text.gross}: <strong>{money(gross.toString())}</strong> · {text.fees}:{' '}
+                <strong>{money(fees.toString())}</strong> · {text.expenses}:{' '}
+                <strong>{money(expenses.toString())}</strong> · {text.taxes}: <strong>{money(tax.toString())}</strong>
+            </p>
+            <p className={cn('mt-1 font-serif text-xl', net < 0n ? 'text-danger' : 'text-success')}>
+                {text.netToPassOn}: {money(net.toString())}
+            </p>
+            {net < 0n && (
+                <p role="alert" className="mt-1 font-medium text-danger">
+                    {text.netCannotBeNegative}
+                </p>
+            )}
+        </div>
+    );
+}
+
+/** "Prestação de contas" builder: pick receipts and expenses, set retentions, issue the statement. */
+export function StatementBuilderSection({ props, builder }: Props) {
+    const { statementForm, picked, net } = builder;
+    return (
+        <Card as="section" aria-labelledby="statement-heading" className="space-y-4 p-5">
+            <SectionTitle id="statement-heading" size="lg">
+                {text.statementBuilder}
+            </SectionTitle>
+            <MutedText>{text.statementExplanation}</MutedText>
+            <ReceiptSelection props={props} builder={builder} />
+            {builder.pickedClient && <ExpenseSelection builder={builder} />}
+            <form onSubmit={builder.submitStatement} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <MoneyFields builder={builder} />
+                <TransferFields props={props} builder={builder} />
+                <StatementSummary builder={builder} />
+                <Button type="submit" disabled={statementForm.processing || !picked.length || net < 0n}>
+                    {text.generateStatement}
+                </Button>
+            </form>
+        </Card>
+    );
+}
