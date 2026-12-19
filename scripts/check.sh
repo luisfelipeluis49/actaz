@@ -14,6 +14,9 @@ if [ -s "$NVM_DIR/nvm.sh" ]; then
     . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
     nvm use 24 >/dev/null 2>&1 || true
 fi
+if [ -d "$NVM_DIR/versions/node/v24.15.0/bin" ]; then
+    export PATH="$NVM_DIR/versions/node/v24.15.0/bin:$PATH"
+fi
 
 failed=()
 
