@@ -23,7 +23,7 @@ export default function MarketingLayout({ faqs, children }: MarketingLayoutProps
         <div
             data-ui-app
             data-marketing="root"
-            className="flex min-h-dvh flex-col bg-background font-sans text-foreground"
+            className="flex min-h-dvh flex-col overflow-x-clip bg-background font-sans text-foreground"
         >
             <MarketingHead seo={props.seo} origin={props.origin} faqs={faqs} />
             <a

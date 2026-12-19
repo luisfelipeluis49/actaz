@@ -26,7 +26,7 @@ function PreviewAction({ label }: { label: string }) {
 
 function TablePreviewCard({ preview }: { preview: TablePreview }) {
     return (
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3">
             <Table caption={preview.caption}>
                 <TableHead>
                     <TableRow>
@@ -59,7 +59,7 @@ function TablePreviewCard({ preview }: { preview: TablePreview }) {
 
 function StepsPreviewCard({ preview }: { preview: StepsPreview }) {
     return (
-        <Card>
+        <Card className="min-w-0">
             <CardHeader>
                 <CardTitle as="h4" className="text-lg">
                     {preview.heading}

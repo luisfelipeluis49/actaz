@@ -5,7 +5,7 @@ import { Container, SectionHeading } from './sections';
 
 function ModuleCopy({ module }: { module: ProductModule }) {
     return (
-        <div className="flex flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
             <h3 className="font-serif text-3xl leading-tight text-balance text-foreground">{module.title}</h3>
             <p className="leading-relaxed text-foreground-muted">{module.summary}</p>
             <ul className="flex flex-col gap-4">
@@ -31,7 +31,7 @@ export default function Showcase() {
                     title="Um sistema para o escritório inteiro"
                     lead="Cada módulo usa os mesmos dados e as mesmas permissões. Os exemplos abaixo são a interface real do ActaZ com dados fictícios."
                 />
-                <Tabs defaultValue={MODULES[0].id} variant="glass">
+                <Tabs defaultValue={MODULES[0].id} variant="glass" className="min-w-0">
                     <div className="max-w-full overflow-x-auto pb-1">
                         <TabList label="Módulos do ActaZ">
                             {MODULES.map((module) => (
@@ -45,7 +45,7 @@ export default function Showcase() {
                         <TabPanel
                             key={module.id}
                             value={module.id}
-                            className="grid gap-8 pt-4 lg:grid-cols-[1fr_1.35fr] lg:items-start"
+                            className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-8 pt-4 lg:grid-cols-[1fr_1.35fr] lg:items-start"
                         >
                             <ModuleCopy module={module} />
                             <ModulePreview module={module} />
