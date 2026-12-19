@@ -1,3 +1,4 @@
+mod media;
 mod process;
 mod receive;
 
@@ -20,4 +21,12 @@ pub(crate) struct NormalizedWebhookMessage {
     message_type: String,
     body: String,
     profile_name: Option<String>,
+    #[serde(default)]
+    pub(crate) media_id: Option<String>,
+    #[serde(default)]
+    pub(crate) media_mime_type: Option<String>,
+    #[serde(default)]
+    pub(crate) media_filename: Option<String>,
+    #[serde(default)]
+    pub(crate) media_caption: Option<String>,
 }

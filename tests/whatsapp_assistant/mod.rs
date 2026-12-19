@@ -3,6 +3,8 @@ mod intake;
 mod known_clients;
 mod operations;
 mod portal_access;
+mod security_hardening;
+mod templates_media;
 mod turn_limits;
 
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};

@@ -47,3 +47,33 @@ export function Link({ href, children, ...rest }) {
 export function Form({ action, method, children, ...rest }) {
     return createElement('form', { action, method, ...rest }, children);
 }
+
+// useForm: real React state for data/errors; post() records [method, url, payload] in __INERTIA_CALLS__
+// and, when globalThis.__INERTIA_ERRORS__ is set, reports those errors instead of succeeding.
+export function useForm(initial) {
+    const [data, setDataState] = useState(initial);
+    const [errors, setErrors] = useState({});
+    const transformRef = useRef((value) => value);
+    const setData = (keyOrData, value) =>
+        setDataState((prev) => (typeof keyOrData === 'string' ? { ...prev, [keyOrData]: value } : keyOrData));
+    const post = (url, options = {}) => {
+        globalThis.__INERTIA_CALLS__.push(['post', url, transformRef.current(data)]);
+        const failure = globalThis.__INERTIA_ERRORS__;
+        if (failure) setErrors(failure);
+        else options.onSuccess?.();
+    };
+    return {
+        data,
+        errors,
+        processing: false,
+        setData,
+        post,
+        transform: (fn) => {
+            transformRef.current = fn;
+        },
+        setError: (key, message) =>
+            setErrors((prev) => ({ ...prev, ...(typeof key === 'string' ? { [key]: message } : key) })),
+        clearErrors: () => setErrors({}),
+        reset: () => setDataState(initial),
+    };
+}

@@ -6,10 +6,12 @@ mod consent;
 mod pipeline;
 mod resolve;
 
-pub(crate) use consent::mirror_whatsapp_opt_out_tx;
 pub use consent::{
     export_for_contact, is_whatsapp_opted_out, load_consent_state, mirror_whatsapp_opt_in, mirror_whatsapp_opt_out,
-    scrub_for_contact, scrub_for_contact_in,
+    record_whatsapp_opt_in_regrant, scrub_for_contact, scrub_for_contact_in,
+};
+pub(crate) use consent::{
+    is_whatsapp_opted_out_tx, mirror_whatsapp_opt_in_tx, mirror_whatsapp_opt_out_tx, record_whatsapp_opt_in_regrant_tx,
 };
 pub use pipeline::capture;
 

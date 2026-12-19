@@ -1,8 +1,11 @@
 pub mod assistant;
 pub mod meta;
+pub mod opt_in;
 pub mod retention;
+pub mod templates;
 pub mod webhook;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -64,6 +67,7 @@ pub trait WhatsappClient: Send + Sync {
 pub struct FakeWhatsappClient {
     pub sent: Arc<Mutex<Vec<OutboundWhatsappMessage>>>,
     pub sent_templates: Arc<Mutex<Vec<OutboundWhatsappTemplate>>>,
+    pub media_files: Arc<Mutex<HashMap<String, Result<DownloadedWhatsappMedia, String>>>>,
     pub verify_token: String,
 }
 
@@ -72,8 +76,29 @@ impl FakeWhatsappClient {
         Self {
             sent: Arc::new(Mutex::new(Vec::new())),
             sent_templates: Arc::new(Mutex::new(Vec::new())),
+            media_files: Arc::new(Mutex::new(HashMap::new())),
             verify_token: verify_token.into(),
         }
+    }
+
+    pub fn stub_media(&self, media_id: impl Into<String>, mime_type: impl Into<String>, bytes: Vec<u8>) {
+        self.media_files
+            .lock()
+            .expect("whatsapp fake media mutex poisoned")
+            .insert(
+                media_id.into(),
+                Ok(DownloadedWhatsappMedia {
+                    mime_type: mime_type.into(),
+                    bytes,
+                }),
+            );
+    }
+
+    pub fn stub_media_error(&self, media_id: impl Into<String>, message: impl Into<String>) {
+        self.media_files
+            .lock()
+            .expect("whatsapp fake media mutex poisoned")
+            .insert(media_id.into(), Err(message.into()));
     }
 }
 
@@ -114,11 +139,21 @@ impl WhatsappClient for FakeWhatsappClient {
 
     fn download_media<'a>(&'a self, media_id: &'a str) -> BoxFuture<'a, laravel::Result<DownloadedWhatsappMedia>> {
         let media_id = media_id.to_string();
+        let media_files = Arc::clone(&self.media_files);
         Box::pin(async move {
-            Ok(DownloadedWhatsappMedia {
-                mime_type: "application/octet-stream".to_string(),
-                bytes: format!("fake-media:{media_id}").into_bytes(),
-            })
+            let stub = media_files
+                .lock()
+                .expect("whatsapp fake media mutex poisoned")
+                .get(&media_id)
+                .cloned();
+            match stub {
+                Some(Ok(media)) => Ok(media),
+                Some(Err(msg)) => Err(laravel::abort_with(502, msg)),
+                None => Ok(DownloadedWhatsappMedia {
+                    mime_type: "application/octet-stream".to_string(),
+                    bytes: format!("fake-media:{media_id}").into_bytes(),
+                }),
+            }
         })
     }
 

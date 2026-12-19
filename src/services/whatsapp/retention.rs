@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::models::{WhatsappConnection, WhatsappMessage, WhatsappThread, record_activity};
 
 use super::WhatsappClient;
+use super::templates;
 
 mod rotation;
 mod scrub;
@@ -23,6 +24,8 @@ pub struct ExportedWhatsappMessage {
     pub sender_kind: String,
     pub body: String,
     pub template_name: Option<String>,
+    pub media_mime_type: Option<String>,
+    pub media_status: Option<String>,
     pub event_timestamp: i64,
 }
 
@@ -88,6 +91,9 @@ async fn store_outbound(
         event_timestamp: now.clone(),
         delivery_status: "sent".to_string(),
         error_code: None,
+        vault_document_id: None,
+        media_mime_type: None,
+        media_status: None,
     })
     .await
 }
@@ -178,21 +184,32 @@ async fn ensure_template_allowed(firm_id: i64, thread: &WhatsappThread) -> larav
     Ok(())
 }
 
-fn validated_template_name<'a>(template_name: &'a str, language_code: &str) -> laravel::Result<&'a str> {
-    if language_code != "pt_BR" {
-        return Err(laravel::abort_with(
-            422,
-            "Somente modelos aprovados no idioma pt_BR são permitidos.",
-        ));
-    }
-    let template_name = template_name.trim();
-    if template_name.is_empty() {
-        return Err(laravel::abort_with(422, "Informe o nome do modelo aprovado."));
-    }
-    Ok(template_name)
+async fn log_template_sent(
+    firm_id: i64,
+    user_id: Option<i64>,
+    thread: &WhatsappThread,
+    message: &WhatsappMessage,
+    template_name: &str,
+) -> laravel::Result<()> {
+    let details = serde_json::json!({
+        "thread_id": thread.id,
+        "message_id": message.id,
+        "template_name": template_name,
+        "language": templates::TEMPLATE_LANGUAGE_PT_BR,
+    });
+    record_activity(
+        Some(firm_id),
+        user_id,
+        "whatsapp.template.sent",
+        Some("whatsapp_thread"),
+        Some(thread.id),
+        details,
+    )
+    .await?;
+    Ok(())
 }
 
-/// Sends an approved `pt_BR` template message (requires active opt-in and no opt-out).
+/// Sends an approved `pt_BR` Utility template message (requires active opt-in and no opt-out).
 pub async fn send_template_message(
     firm_id: i64,
     thread_id: i64,
@@ -203,34 +220,39 @@ pub async fn send_template_message(
     client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<WhatsappMessage> {
     ensure_connection_active(firm_id).await?;
-    let template_name = validated_template_name(template_name, language_code)?;
+    let (spec, sanitized_params) = templates::validate_template_send(template_name, language_code, body_params)?;
     let mut thread = find_thread(firm_id, thread_id).await?;
     ensure_template_allowed(firm_id, &thread).await?;
 
     let to_phone = thread.phone_encrypted.as_str().to_string();
     let wamid = client
-        .send_template(&to_phone, template_name, language_code, body_params)
+        .send_template(&to_phone, spec.name, spec.language, &sanitized_params)
         .await?;
     let now = laravel::now();
-    let summary = if body_params.is_empty() {
-        format!("[Modelo: {template_name}]")
-    } else {
-        format!("[Modelo: {template_name}] {}", body_params.join(" | "))
-    };
+    let summary = format_template_summary(spec.name, &sanitized_params);
     let outbound = Outbound {
         wamid,
         message_type: "template",
         sender_kind: if user_id.is_some() { "staff" } else { "system" },
         sender_user_id: user_id,
         body: summary,
-        template_name: Some(template_name.to_string()),
+        template_name: Some(spec.name.to_string()),
     };
     let message = store_outbound(firm_id, &thread, outbound, &now).await?;
     update!(thread {
         last_message_at: Some(now),
     })
     .await?;
+    log_template_sent(firm_id, user_id, &thread, &message, spec.name).await?;
     Ok(message)
+}
+
+fn format_template_summary(template_name: &str, params: &[String]) -> String {
+    if params.is_empty() {
+        format!("[Modelo: {template_name}]")
+    } else {
+        format!("[Modelo: {template_name}] {}", params.join(" | "))
+    }
 }
 
 /// LGPD data-subject portability export for a contact's WhatsApp threads and messages.
@@ -257,6 +279,8 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
                 sender_kind: m.sender_kind,
                 body: m.body_encrypted.as_str().to_string(),
                 template_name: m.template_name,
+                media_mime_type: m.media_mime_type,
+                media_status: m.media_status,
                 event_timestamp: m.event_timestamp.as_second(),
             })
             .collect();
