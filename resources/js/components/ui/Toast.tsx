@@ -87,10 +87,9 @@ function ToastCard({ toast, dismiss }: { toast: ToastItem; dismiss: (id: number)
     return (
         <GlassSurface
             {...pauseHandlers}
-            as="section"
+            as="div"
             level="frosted"
             radius={12}
-            aria-label={toast.title}
             data-tone={toast.tone}
             onKeyDown={onKeyDown}
             className="ax-toast pointer-events-auto flex w-full gap-3 overflow-hidden rounded-card py-3 pr-3 pl-0"

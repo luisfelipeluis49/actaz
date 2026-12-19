@@ -171,6 +171,9 @@ function CommandPalette({ groups, label, placeholder, onClose }: PaletteProps) {
     };
     const onKeyDown = useListKeys(flat, active, setActive, pick);
     const activeId = flat.length > 0 ? optionId(active) : undefined;
+    useEffect(() => {
+        if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+    }, [activeId]);
     return (
         <>
             <CommandInput

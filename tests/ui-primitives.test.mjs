@@ -235,7 +235,7 @@ await test('Toast: polite status vs assertive alert regions, dismiss button, Esc
     assert.match(alert.textContent, /Falha ao protocolar/);
     await act(() => status.querySelector('button[aria-label="Fechar notificação"]').click());
     assert.equal(status.textContent, '');
-    await act(() => key(alert.querySelector('section'), 'Escape'));
+    await act(() => key(alert.querySelector('[data-tone="danger"]'), 'Escape'));
     assert.equal(alert.textContent, '', 'Escape dismisses the focused toast');
     await act(() => api.notify({ title: 'Rápido', duration: 5 }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));

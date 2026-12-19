@@ -53,7 +53,7 @@ export function FormField({ label, hint, error, required = false, id, className,
                     </p>
                 )}
                 {error && (
-                    <p id={errorId} className="text-sm font-medium text-danger">
+                    <p id={errorId} role="alert" className="text-sm font-medium text-danger">
                         {error}
                     </p>
                 )}
