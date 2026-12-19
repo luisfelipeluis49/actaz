@@ -31,6 +31,10 @@ fn withholding_uses_integer_rounding_and_the_month_threshold() {
         ),
         (1_395, 1_395)
     );
+    assert_withholding_exemptions();
+}
+
+fn assert_withholding_exemptions() {
     assert_eq!(
         invoicing::calculate_withholding(1_000_000, 0, 0, "sociedade", "simples_nacional", true, 500, false).iss_cents,
         0
@@ -65,13 +69,7 @@ struct Flow {
 }
 
 async fn assert_reservation_is_released_on_draft_deletion(f: &Flow) -> laravel::Result<i64> {
-    let Flow {
-        firm_id,
-        admin_id,
-        client_id,
-        entry,
-        ..
-    } = *f;
+    let (firm_id, admin_id, client_id, entry) = (f.firm_id, f.admin_id, f.client_id, f.entry);
     let first =
         invoicing::create_draft(firm_id, client_id, &[entry], "2027-02-01", false, None, None, admin_id).await?;
     let reserved = query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm_id} AND id={entry}")
@@ -105,13 +103,8 @@ async fn assert_reservation_is_released_on_draft_deletion(f: &Flow) -> laravel::
     Ok(draft)
 }
 
-async fn assert_draft_items_can_be_added_and_removed(f: &Flow, draft: i64) -> laravel::Result<()> {
-    let Flow {
-        firm_id,
-        admin_id,
-        case_id,
-        ..
-    } = *f;
+async fn assert_time_items_can_be_added_and_removed(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let (firm_id, admin_id, case_id) = (f.firm_id, f.admin_id, f.case_id);
     let additional_entry = approved_entry(firm_id, admin_id, case_id, 20_000).await?;
     invoicing::add_time_entry(firm_id, draft, additional_entry, admin_id).await?;
     let additional_item = query!("SELECT id FROM invoice_items WHERE firm_id={firm_id} AND invoice_id={draft} AND time_entry_id={additional_entry}")
@@ -130,6 +123,11 @@ async fn assert_draft_items_can_be_added_and_removed(f: &Flow, draft: i64) -> la
             .flatten(),
         None
     );
+    Ok(())
+}
+
+async fn assert_manual_item_is_encrypted_and_removable(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let (firm_id, admin_id) = (f.firm_id, f.admin_id);
     let manual_item = invoicing::add_manual_item(firm_id, draft, "Custas judiciais", "50,00", admin_id).await?;
     assert!(
         invoicing::invoices(firm_id)
@@ -156,7 +154,7 @@ async fn assert_draft_items_can_be_added_and_removed(f: &Flow, draft: i64) -> la
 }
 
 async fn emit_first_invoice(f: &Flow, draft: i64) -> laravel::Result<(i64, String)> {
-    let Flow { firm_id, admin_id, .. } = *f;
+    let (firm_id, admin_id) = (f.firm_id, f.admin_id);
     let category =
         query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
@@ -211,7 +209,7 @@ async fn assert_invoice_amounts_and_texts(f: &Flow, draft: i64) -> laravel::Resu
 }
 
 async fn assert_client_classification_and_ciphertext(f: &Flow, draft: i64) -> laravel::Result<()> {
-    let Flow { firm_id, client_id, .. } = *f;
+    let (firm_id, client_id) = (f.firm_id, f.client_id);
     let classification = query!("SELECT subject_type,metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={client_id} AND action='finance.invoice.client_classified'")
         .select_one_as::<(String,serde_json::Value)>().await?.unwrap();
     assert_eq!(classification.0, "Contact");
@@ -231,7 +229,7 @@ async fn assert_client_classification_and_ciphertext(f: &Flow, draft: i64) -> la
 }
 
 async fn assert_title_and_billing_state(f: &Flow, number: &str) -> laravel::Result<()> {
-    let Flow { firm_id, entry, .. } = *f;
+    let (firm_id, entry) = (f.firm_id, f.entry);
     let title =
         query!("SELECT t.amount_cents FROM finance_titles t WHERE t.firm_id={firm_id} AND t.document_number={number}")
             .scalar::<i64>()
@@ -256,7 +254,7 @@ async fn assert_title_and_billing_state(f: &Flow, number: &str) -> laravel::Resu
 }
 
 async fn assert_issued_invoice_is_immutable(f: &Flow, draft: i64) -> laravel::Result<()> {
-    let Flow { firm_id, entry, .. } = *f;
+    let (firm_id, entry) = (f.firm_id, f.entry);
     assert!(
         query!("UPDATE invoices SET gross_cents=gross_cents+1 WHERE firm_id={firm_id} AND id={draft}")
             .update()
@@ -275,6 +273,11 @@ async fn assert_issued_invoice_is_immutable(f: &Flow, draft: i64) -> laravel::Re
             .await
             .is_err()
     );
+    assert_unbilling_needs_the_cancellation_transaction(f, draft).await
+}
+
+async fn assert_unbilling_needs_the_cancellation_transaction(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let (firm_id, entry) = (f.firm_id, f.entry);
     let unbill_outside_cancellation = db::transaction(async |tx| {
         tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
             .statement()
@@ -307,12 +310,7 @@ async fn assert_cancellation_exception_rejects(
     tamper_sql: &'static str,
     message: &str,
 ) {
-    let Flow {
-        firm_id,
-        admin_id,
-        entry,
-        ..
-    } = *f;
+    let (firm_id, admin_id, entry) = (f.firm_id, f.admin_id, f.entry);
     let abuse = db::transaction(async |tx| {
         tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
             .statement()
@@ -344,13 +342,7 @@ async fn assert_cancellation_exception_rejects(
 }
 
 async fn assert_cancellation_and_reissue(f: &Flow, draft: i64, category: i64, number: &str) -> laravel::Result<()> {
-    let Flow {
-        firm_id,
-        admin_id,
-        client_id,
-        entry,
-        ..
-    } = *f;
+    let (firm_id, admin_id, client_id, entry) = (f.firm_id, f.admin_id, f.client_id, f.entry);
     invoicing::cancel(firm_id, draft, "Cancelamento de teste", admin_id).await?;
     assert_eq!(
         query!("SELECT status FROM time_entries WHERE firm_id={firm_id} AND id={entry}")
@@ -387,27 +379,32 @@ async fn assert_cancellation_and_reissue(f: &Flow, draft: i64, category: i64, nu
     Ok(())
 }
 
+async fn make_company_presumido(firm_id: i64, client_id: i64) -> laravel::Result<()> {
+    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm_id} AND id={client_id}")
+        .update()
+        .await?;
+    query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm_id}")
+        .update()
+        .await?;
+    Ok(())
+}
+
 #[laravel::test]
 async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoice_number(
     app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
-    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
-        .update()
-        .await?;
-    query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
-        .update()
-        .await?;
-    let entry = approved_entry(firm.id, admin.id, case.id, 1_000_000).await?;
+    make_company_presumido(firm.id, client.id).await?;
     let flow = Flow {
         firm_id: firm.id,
         admin_id: admin.id,
         client_id: client.id,
         case_id: case.id,
-        entry,
+        entry: approved_entry(firm.id, admin.id, case.id, 1_000_000).await?,
     };
     let draft = assert_reservation_is_released_on_draft_deletion(&flow).await?;
-    assert_draft_items_can_be_added_and_removed(&flow, draft).await?;
+    assert_time_items_can_be_added_and_removed(&flow, draft).await?;
+    assert_manual_item_is_encrypted_and_removable(&flow, draft).await?;
     let (category, number) = emit_first_invoice(&flow, draft).await?;
     assert_invoice_listing_flags_free_text(&app, &admin, draft).await;
     assert_invoice_amounts_and_texts(&flow, draft).await?;
@@ -457,41 +454,61 @@ async fn invoice_routes_accept_select_strings_and_blank_optional_text(app: Appli
             .flatten(),
         None
     );
+    add_second_time_entry_through_the_route(&app, &admin, firm.id, draft, second_entry).await?;
+    emit_and_set_nsfe_through_the_routes(&app, &admin, firm.id, draft).await
+}
+
+async fn add_second_time_entry_through_the_route(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    draft: i64,
+    second_entry: i64,
+) -> laravel::Result<()> {
     app.post(format!("/erp/financeiro/faturamento/{draft}/itens/tempo"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"time_entry_id":second_entry.to_string()}))
         .await
         .assert_redirect();
     assert_eq!(
-        query!("SELECT count(*)::bigint FROM invoice_items WHERE firm_id={firm.id} AND invoice_id={draft}")
+        query!("SELECT count(*)::bigint FROM invoice_items WHERE firm_id={firm_id} AND invoice_id={draft}")
             .scalar::<i64>()
             .await?,
         Some(2)
     );
+    Ok(())
+}
+
+async fn emit_and_set_nsfe_through_the_routes(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    draft: i64,
+) -> laravel::Result<()> {
     let category =
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
+        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
             .await?
             .unwrap();
     app.post(format!("/erp/financeiro/faturamento/{draft}/emissao"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"category_id":category.to_string(),"issued_on":"2027-05-01","due_on":"2027-05-31"}))
         .await
         .assert_redirect();
     assert_eq!(
-        query!("SELECT status FROM invoices WHERE firm_id={firm.id} AND id={draft}")
+        query!("SELECT status FROM invoices WHERE firm_id={firm_id} AND id={draft}")
             .scalar::<String>()
             .await?
             .as_deref(),
         Some("emitida")
     );
     app.patch(format!("/erp/financeiro/faturamento/{draft}/nsfe"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"nsfe_number":"NFS-45-UI","nsfe_issued_on":"2027-05-10"}))
         .await
         .assert_redirect();
     assert_eq!(
-        query!("SELECT nsfe_number,nsfe_issued_on::text FROM invoices WHERE firm_id={firm.id} AND id={draft}")
+        query!("SELECT nsfe_number,nsfe_issued_on::text FROM invoices WHERE firm_id={firm_id} AND id={draft}")
             .select_one_as::<(Option<String>, Option<String>)>()
             .await?
             .unwrap(),

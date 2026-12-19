@@ -1,4 +1,5 @@
 use super::*;
+use crate::common::finance::category;
 
 /// One payer and case in one firm, plus the revenue category invoices are emitted under.
 #[derive(Clone, Copy)]
@@ -17,7 +18,7 @@ impl Scene {
             admin_id: admin.id,
             client_id: client.id,
             case_id: case.id,
-            category: honorarios_category(firm.id).await?,
+            category: category(firm.id, "honorarios_contratuais").await?,
         })
     }
 
@@ -75,15 +76,6 @@ impl Scene {
         let case = create!(LegalCase::factory(){firm_id:firm_id,contact_id:Some(client.id),responsible_user_id:Some(self.admin_id)}).await?;
         Ok(self.payer(client.id, case.id))
     }
-}
-
-async fn honorarios_category(firm_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code='honorarios_contratuais'")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn csrf_cents(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<i64>> {
