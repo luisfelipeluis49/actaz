@@ -52,7 +52,7 @@ async fn enqueue_whatsapp_text(
         firm_id,
         wamid: wamid.to_string(),
         phone_number_id: phone_id.to_string(),
-        phone_hash: Some(phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(from))),
+        phone_hash: Some(phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(from))?),
         event_timestamp: ts,
         payload_encrypted: payload.to_string(),
         status: "queued".to_string(),

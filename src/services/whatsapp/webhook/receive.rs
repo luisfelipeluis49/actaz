@@ -7,7 +7,7 @@ use laravel::db;
 use laravel::model::update;
 use laravel::time::{Timestamp, ZonedDateTime};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::{HashMap, HashSet};
 use subtle::ConstantTimeEq;
 
@@ -20,12 +20,8 @@ pub fn normalize_whatsapp_phone(raw: &str) -> String {
     raw.chars().filter(char::is_ascii_digit).collect()
 }
 
-pub fn phone_hash_for_firm(firm_id: i64, normalized_phone: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(firm_id.to_string().as_bytes());
-    hasher.update(b":");
-    hasher.update(normalized_phone.as_bytes());
-    hex::encode(hasher.finalize())
+pub fn phone_hash_for_firm(firm_id: i64, normalized_phone: &str) -> laravel::Result<String> {
+    crate::support::blind_index::whatsapp_phone_index(firm_id, normalized_phone)
 }
 
 pub async fn verify_challenge(mode: &str, token: &str, fallback_token: Option<&str>) -> laravel::Result<bool> {
@@ -243,7 +239,7 @@ async fn insert_event(
     let wamid = &normalized.wamid;
     let payload_encrypted = crypt::encrypt_string(&serde_json::to_string(normalized).unwrap_or_default())?;
     let event_ts = Timestamp::from_second(normalized.timestamp).unwrap_or_else(|_| now.timestamp());
-    let phone_hash = phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(&normalized.from));
+    let phone_hash = phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(&normalized.from))?;
 
     let inserted = db::query!(
         "INSERT INTO whatsapp_webhook_events

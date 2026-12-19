@@ -75,10 +75,10 @@ async fn assert_views_and_login_pseudonymized(f: &Fixture, login_id: i64, user: 
     assert_eq!(views[0].user_pseudonym.as_deref(), Some(user.name.as_str()));
     assert_eq!(views[1].user_id, Some(f.admin_a.id));
 
-    // The activity log keeps the entry, with the pseudonym instead of the e-mail.
+    // The activity log keeps the entry, with any legacy e-mail key stripped.
     let login = ActivityLog::find_or_fail(login_id).await?;
     assert_eq!(login.user_id, Some(f.member.id));
-    assert_eq!(login.metadata["email"], json!(user.email));
+    assert!(login.metadata.get("email").is_none());
     Ok(())
 }
 

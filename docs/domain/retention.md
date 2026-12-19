@@ -113,8 +113,8 @@ In one transaction (`services::member_removal::remove`), with a fresh pseudonym 
 5. The sealed-case view log: `user_id` → `NULL`, `user_pseudonym` → the pseudonym, on all their rows of this firm.
    The Domicílio opening log (#82) gets the same treatment: `user_id` and the encrypted `cpf` → `NULL`,
    `user_pseudonym` → the pseudonym, so the record of the ciência stays for its retention period without the CPF.
-6. The activity log keeps every row and its `user_id`; an `email` in the metadata (`auth.login`) becomes
-   `<pseudonym>@removido.invalid`.
+6. The activity log keeps every row and its `user_id`; new `auth.login` entries log `user_id` only, and any legacy
+   `email` key in metadata is stripped on removal.
 7. If they have no active membership left in any firm, the `users` row is pseudonymized: name = the pseudonym, e-mail
    = `<pseudonym>@removido.invalid`, password scrambled, remember token and sessions removed, `deleted_at` set. Every
    log and workflow record (deadline assignments and double checks, filing proofs, publication and deadline reviews,

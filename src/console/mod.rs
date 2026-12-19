@@ -3,6 +3,7 @@ mod inspire;
 mod receipt_deletions;
 mod sealed_keys;
 pub mod vault;
+mod whatsapp_phone_hashes;
 
 use laravel::config::Section;
 use laravel::schedule::{self, Schedule};

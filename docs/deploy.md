@@ -9,6 +9,7 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 - **Health check route:** `GET /up` (registered in `src/app.rs`)
 - **Deploy migration command:** `./target/release/app migrate --force`
 - **Backfill contact match keys (once on the #174 deploy, before traffic):** `./target/release/app contacts:backfill-match-keys`. It is idempotent and batched per firm; run it right after `migrate --force` and before opening traffic because capture, WhatsApp, and client-portal lookups read only from `contact_match_keys` (no fallback scan).
+- **Recompute WhatsApp phone hashes (once on the #228 deploy, before traffic):** `./target/release/app whatsapp:recompute-phone-hashes`. It is idempotent and batched; it recomputes keyed `phone_hash` blind indexes on non-erased `whatsapp_threads` and non-null `whatsapp_webhook_events` from their encrypted phone/payload columns (`whatsapp_hourly_turn_caps` is ephemeral and expires within 24h).
 - **Seed after migrating:** `./target/release/app db:seed --force`. It's idempotent, and it grants new permissions to the access profiles. Without it, users get 403 on modules that add permissions. See README, "Seeding after migrations".
 - **Queue worker command:** `./target/release/app queue:work`
 - **Scheduler command:** `./target/release/app schedule:work`
@@ -100,7 +101,7 @@ A backup is only useful together with the key material that opens it. Back up al
 
 **Keys are stored apart from the backups.** Keep `APP_KEY` and `APP_PREVIOUS_KEYS` in the platform's secret store and in an offline copy held by the owner (a password manager or sealed record). Never put them in the same bucket, account or archive as the database dump or the Vault copy, and never in git.
 
-**`APP_KEY` rotation order.** Set the new `APP_KEY`, move the old key into `APP_PREVIOUS_KEYS`, and run `./target/release/app sealed:rotate-keys` **before serving traffic** under the new key. `sealed:rotate-keys` re-encrypts ciphertexts still under a previous key and recomputes every blind index — including `contact_match_keys` (required for capture, WhatsApp, and portal lookups under the new key). Keep the old key in `APP_PREVIOUS_KEYS` until every backup that needs it has expired.
+**`APP_KEY` rotation order.** Set the new `APP_KEY`, move the old key into `APP_PREVIOUS_KEYS`, and run `./target/release/app sealed:rotate-keys` **before serving traffic** under the new key. `sealed:rotate-keys` re-encrypts ciphertexts still under a previous key and recomputes every blind index — including `contact_match_keys` and WhatsApp `phone_hash` (required for capture, WhatsApp, and portal lookups under the new key). Keep the old key in `APP_PREVIOUS_KEYS` until every backup that needs it has expired.
 
 ### Targets
 

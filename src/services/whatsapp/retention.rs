@@ -12,7 +12,7 @@ mod rotation;
 mod scrub;
 mod sweep;
 
-pub use rotation::rotate_encrypted_fields;
+pub use rotation::{recompute_phone_hashes, rotate_encrypted_fields};
 pub use scrub::scrub_for_contact;
 pub use sweep::{SweepWhatsappResult, sweep_expired};
 

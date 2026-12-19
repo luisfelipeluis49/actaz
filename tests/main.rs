@@ -108,3 +108,4 @@ mod tribunal_freshness;
 mod user_lifecycle;
 mod vault;
 mod whatsapp_assistant;
+mod whatsapp_phone_hash;

@@ -142,7 +142,10 @@ async fn seed_queued_event(firm_id: i64) -> laravel::Result<WhatsappWebhookEvent
         firm_id: firm_id,
         wamid: "wamid.retry.1".to_string(),
         phone_number_id: "pn-r".to_string(),
-        phone_hash: Some(phone_hash_for_firm(firm_id, &normalize_whatsapp_phone("5511933332222"))),
+        phone_hash: Some(phone_hash_for_firm(
+            firm_id,
+            &normalize_whatsapp_phone("5511933332222")
+        )?),
         payload_encrypted: payload.to_string(),
         event_timestamp: laravel::now().timestamp(),
         status: "queued".to_string(),
@@ -229,7 +232,7 @@ async fn seed_traffic(
     body: &str,
     event: (&str, &str),
 ) -> laravel::Result<Traffic> {
-    let phone_hash = phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(phone_digits));
+    let phone_hash = phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(phone_digits))?;
     let thread = create!(WhatsappThread {
         firm_id: firm_id,
         contact_id: Some(contact_id),
