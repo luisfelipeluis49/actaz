@@ -1,4 +1,6 @@
 import { Form, Head } from '@inertiajs/react';
+import { Notice, PageTitle } from '../../../components/finance/part-b/Notice';
+import { Button, Card, FormField, Input, Select } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { billingModeLabels } from '../../../i18n/timesheets';
 
@@ -7,90 +9,100 @@ type Case = { id: number; title: string };
 type Config = { billing_mode?: string; blended_rate_cents?: string | null; mask_rates?: boolean } | null;
 type Override = { rate_band_id: number; rate_cents: string };
 
-export default function BillingConfig({
-    firm,
-    legal_case,
-    config,
-    bands,
-    overrides,
-    warning,
-}: {
+type Props = {
     firm: { name: string };
     legal_case: Case;
     config: Config;
     bands: Band[];
     overrides: Override[];
     warning: boolean;
-}) {
+};
+
+const modeOptions = Object.entries(billingModeLabels).map(([value, label]) => ({ value, label }));
+
+function BandOverrides({ bands, overrides }: { bands: Band[]; overrides: Override[] }) {
+    return (
+        <fieldset className="space-y-3">
+            <legend className="font-semibold text-foreground">Tarifas contratadas por faixa (centavos por hora)</legend>
+            {bands.map((band) => (
+                <FormField key={band.id} label={band.name}>
+                    <Input
+                        className="h-12 text-base"
+                        inputMode="numeric"
+                        name={`overrides[${band.id}]`}
+                        defaultValue={overrides.find((item) => item.rate_band_id === band.id)?.rate_cents ?? ''}
+                    />
+                </FormField>
+            ))}
+        </fieldset>
+    );
+}
+
+function ModeFields({ config }: { config: Config }) {
+    return (
+        <>
+            <FormField label="Modalidade">
+                <Select
+                    className="h-12 text-base"
+                    name="billing_mode"
+                    defaultValue={config?.billing_mode ?? 'por_hora'}
+                    options={modeOptions}
+                />
+            </FormField>
+            <FormField label="Tarifa blended (centavos por hora)">
+                <Input
+                    className="h-12 text-base"
+                    inputMode="numeric"
+                    name="blended_rate_cents"
+                    defaultValue={config?.blended_rate_cents ?? ''}
+                />
+            </FormField>
+            <label className="flex min-h-12 items-center gap-2 text-sm text-foreground">
+                <input
+                    type="checkbox"
+                    className="ax-focus-ring size-4 accent-primary"
+                    name="mask_rates"
+                    value="true"
+                    defaultChecked={config?.mask_rates ?? false}
+                />
+                Mascarar tarifas individuais no relatório do cliente
+            </label>
+        </>
+    );
+}
+
+function ConfigForm({ legal_case, config, bands, overrides }: Omit<Props, 'firm' | 'warning'>) {
+    return (
+        <Card>
+            <Form
+                action={`/erp/horas/processos/${legal_case.id}/configuracao`}
+                method="post"
+                aria-label="Configurar cobrança do processo"
+                className="space-y-5 p-5"
+            >
+                <ModeFields config={config} />
+                <BandOverrides bands={bands} overrides={overrides} />
+                <Button type="submit" size="lg">
+                    Salvar configuração
+                </Button>
+            </Form>
+        </Card>
+    );
+}
+
+export default function BillingConfig({ firm, legal_case, config, bands, overrides, warning }: Props) {
     return (
         <ErpLayout firmName={firm.name} title="Cobrança do processo" compact>
             <Head title="Cobrança do processo" />
             <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-                <h1 className="text-2xl font-semibold">Cobrança: {legal_case.title}</h1>
+                <PageTitle>Cobrança: {legal_case.title}</PageTitle>
                 {warning && (
-                    <p role="status" className="rounded border border-amber-500 bg-amber-50 p-3 text-amber-950">
+                    <Notice role="status" tone="warning">
                         Atenção: há mais de uma tarifa contratada. O relatório mascarado deve mostrar subtotais por
                         faixa.
-                    </p>
+                    </Notice>
                 )}
-                <Form
-                    action={`/erp/horas/processos/${legal_case.id}/configuracao`}
-                    method="post"
-                    aria-label="Configurar cobrança do processo"
-                    className="space-y-5 rounded-lg border bg-white p-5"
-                >
-                    <label className="block text-sm font-medium">
-                        Modalidade
-                        <select
-                            className="mt-1 block min-h-12 w-full rounded border p-2 text-base"
-                            name="billing_mode"
-                            defaultValue={config?.billing_mode ?? 'por_hora'}
-                        >
-                            {Object.entries(billingModeLabels).map(([value, label]) => (
-                                <option key={value} value={value}>
-                                    {label}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    <label className="block text-sm font-medium">
-                        Tarifa blended (centavos por hora)
-                        <input
-                            className="mt-1 block min-h-12 w-full rounded border p-2 text-base"
-                            inputMode="numeric"
-                            name="blended_rate_cents"
-                            defaultValue={config?.blended_rate_cents ?? ''}
-                        />
-                    </label>
-                    <label className="flex min-h-12 items-center gap-2 text-sm">
-                        <input
-                            type="checkbox"
-                            name="mask_rates"
-                            value="true"
-                            defaultChecked={config?.mask_rates ?? false}
-                        />
-                        Mascarar tarifas individuais no relatório do cliente
-                    </label>
-                    <fieldset className="space-y-3">
-                        <legend className="font-semibold">Tarifas contratadas por faixa (centavos por hora)</legend>
-                        {bands.map((band) => (
-                            <label key={band.id} className="block text-sm">
-                                {band.name}
-                                <input
-                                    className="mt-1 block min-h-12 w-full rounded border p-2 text-base"
-                                    inputMode="numeric"
-                                    name={`overrides[${band.id}]`}
-                                    defaultValue={
-                                        overrides.find((item) => item.rate_band_id === band.id)?.rate_cents ?? ''
-                                    }
-                                />
-                            </label>
-                        ))}
-                    </fieldset>
-                    <button className="min-h-12 rounded bg-blue-700 px-4 py-2 font-semibold text-white">
-                        Salvar configuração
-                    </button>
-                </Form>
+                <ConfigForm legal_case={legal_case} config={config} bands={bands} overrides={overrides} />
             </main>
         </ErpLayout>
     );
