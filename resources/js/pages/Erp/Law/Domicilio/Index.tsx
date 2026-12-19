@@ -171,6 +171,22 @@ function NewClientSection({ contacts }: { contacts: Props['contacts'] }) {
     );
 }
 
+function ClientsSection({ clients }: { clients: ClientRow[] }) {
+    return (
+        <SectionCard id="domicilio-clients" title="Empresas clientes" className="mb-6">
+            {clients.length === 0 ? (
+                <p className="text-sm text-foreground-muted">Nenhuma empresa cadastrada.</p>
+            ) : (
+                <ul className="divide-y divide-border">
+                    {clients.map((client) => (
+                        <ClientItem key={client.id} client={client} />
+                    ))}
+                </ul>
+            )}
+        </SectionCard>
+    );
+}
+
 /** Jurídico > Domicílio Eletrônico: client companies and their communications (#82). */
 export default function DomicilioIndex({
     firm,
@@ -185,30 +201,15 @@ export default function DomicilioIndex({
         <ErpLayout firmName={firm.name} title="Domicílio Judicial Eletrônico">
             <Head title="Domicílio Judicial Eletrônico — ActaZ" />
             <Toast />
-
             <p className="mb-6 max-w-3xl text-sm text-foreground-muted">
                 Acompanhe as citações e intimações enviadas às empresas clientes pelo Domicílio Judicial Eletrônico. A
                 listagem traz só os dados da comunicação; abrir o teor registra ciência em nome da empresa e inicia o
                 prazo.
                 {!sync_enabled && ' A consulta automática está desligada neste ambiente.'}
             </p>
-
             <AlertsSection alerts={alerts} />
-
-            <SectionCard id="domicilio-clients" title="Empresas clientes" className="mb-6">
-                {clients.length === 0 ? (
-                    <p className="text-sm text-foreground-muted">Nenhuma empresa cadastrada.</p>
-                ) : (
-                    <ul className="divide-y divide-border">
-                        {clients.map((client) => (
-                            <ClientItem key={client.id} client={client} />
-                        ))}
-                    </ul>
-                )}
-            </SectionCard>
-
+            <ClientsSection clients={clients} />
             {can_manage && <NewClientSection contacts={contacts} />}
-
             <SectionCard id="domicilio-communications" title="Comunicações">
                 <CommunicationsTable rows={communications} caption="Comunicações do Domicílio" showClient />
             </SectionCard>

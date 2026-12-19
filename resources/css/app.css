@@ -362,3 +362,28 @@
         scroll-behavior: auto !important;
     }
 }
+
+@media print {
+    :root[data-theme='dark'] {
+        color-scheme: light;
+        --ax-background: #ffffff;
+        --ax-surface: #ffffff;
+        --ax-surface-elevated: #ffffff;
+        --ax-surface-subtle: #f5f5f4;
+        --ax-foreground: #141c27;
+        --ax-foreground-muted: #4b5563;
+        --ax-border: #d6d3d1;
+        --ax-border-strong: #a8a29e;
+    }
+
+    .ax-glass:is([data-glass], [data-glass-mode]) {
+        background-color: #ffffff;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        box-shadow: none;
+    }
+
+    .ax-glass-canvas {
+        display: none;
+    }
+}

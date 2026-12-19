@@ -84,14 +84,11 @@ export const APPLIES_TO_LABEL: Record<AppliesTo, string> = {
     physical: 'Somente autos físicos',
 };
 
-export const STATUS_LABEL: Record<EntryStatus, { label: string; badge: string }> = {
-    suggested: { label: 'Sugestão', badge: 'bg-sky-100 text-sky-900' },
-    active: { label: 'Vigente', badge: 'bg-emerald-100 text-emerald-900' },
-    revoked: {
-        label: 'Revogada',
-        badge: 'bg-slate-200 text-slate-700 line-through',
-    },
-    rejected: { label: 'Rejeitada', badge: 'bg-slate-200 text-slate-700' },
+export const STATUS_LABEL: Record<EntryStatus, { label: string }> = {
+    suggested: { label: 'Sugestão' },
+    active: { label: 'Vigente' },
+    revoked: { label: 'Revogada' },
+    rejected: { label: 'Rejeitada' },
 };
 
 export function formatPeriod(entry: Pick<CalendarEntryRow, 'starts_on' | 'ends_on' | 'starts_time' | 'ends_time'>) {
