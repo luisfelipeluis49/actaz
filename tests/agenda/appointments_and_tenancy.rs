@@ -2,10 +2,7 @@ use super::*;
 
 // --- Appointments ---------------------------------------------------------------------------
 
-#[laravel::test]
-async fn appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-
+async fn create_utc_appointment(app: &Application, fx: &Fixture) -> laravel::Result<Appointment> {
     app.post("/erp/agenda/appointments")
         .acting_as(&fx.admin_a)
         .form([
@@ -33,6 +30,13 @@ async fn appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day(app: Appl
     assert_eq!(appointment.firm_id, fx.firm_a.id);
     assert_eq!(appointment.created_by_id, Some(fx.admin_a.id));
     assert!(!appointment.all_day);
+    Ok(appointment)
+}
+
+#[laravel::test]
+async fn appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let appointment = create_utc_appointment(&app, &fx).await?;
 
     app.assert_database_has(
         "activity_log",
@@ -118,12 +122,8 @@ async fn all_day_appointments_cover_the_whole_sao_paulo_day(app: Application) ->
     Ok(())
 }
 
-#[laravel::test]
-async fn updating_and_deleting_appointments_are_logged(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-    let appointment = create!(Appointment::factory() { firm_id: fx.firm_a.id }).await?;
-
-    app.put(format!("/erp/agenda/appointments/{}", appointment.id))
+async fn update_appointment_form(app: &Application, fx: &Fixture, appointment_id: i64) -> laravel::Result<()> {
+    app.put(format!("/erp/agenda/appointments/{}", appointment_id))
         .acting_as(&fx.admin_a)
         .form([
             ("title", "Reunião remarcada".to_string()),
@@ -135,12 +135,21 @@ async fn updating_and_deleting_appointments_are_logged(app: Application) -> lara
         .await
         .assert_redirect();
 
-    let updated = Appointment::find_or_fail(appointment.id).await?;
+    let updated = Appointment::find_or_fail(appointment_id).await?;
     assert_eq!(updated.title, "Reunião remarcada");
     assert_eq!(updated.area, "adm");
     assert_eq!(updated.location.as_deref(), Some("Sala 2"));
     let start: Timestamp = "2026-12-10T17:00:00Z".parse().expect("timestamp");
     assert_eq!(updated.starts_at, start);
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_and_deleting_appointments_are_logged(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let appointment = create!(Appointment::factory() { firm_id: fx.firm_a.id }).await?;
+
+    update_appointment_form(&app, &fx, appointment.id).await?;
 
     app.assert_database_has(
         "activity_log",
@@ -200,9 +209,14 @@ async fn appointments_reject_a_case_from_another_firm(app: Application) -> larav
 
 // --- Tenant isolation -----------------------------------------------------------------------
 
-#[laravel::test]
-async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
+struct FirmBRows {
+    task_b: Task,
+    appointment_b: Appointment,
+    case_b: LegalCase,
+    deadline_b: Deadline,
+}
+
+async fn seed_firm_b_rows(fx: &Fixture) -> laravel::Result<FirmBRows> {
     let task_b = create!(Task::factory() {
         firm_id: fx.firm_b.id,
         due_on: Some(date("2026-12-03")),
@@ -222,28 +236,38 @@ async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(ap
         fatal_deadline: date("2026-12-04"),
     })
     .await?;
+    Ok(FirmBRows {
+        task_b,
+        appointment_b,
+        case_b,
+        deadline_b,
+    })
+}
 
+async fn assert_foreign_task_writes_404(app: &Application, fx: &Fixture, task_id: i64) {
     let task_form = [
         ("title", "Sequestro".to_string()),
         ("area", "law".to_string()),
         ("priority", "normal".to_string()),
     ];
-    app.put(format!("/erp/agenda/tasks/{}", task_b.id))
+    app.put(format!("/erp/agenda/tasks/{}", task_id))
         .acting_as(&fx.admin_a)
         .form(task_form.clone())
         .await
         .assert_not_found();
-    app.patch(format!("/erp/agenda/tasks/{}/status", task_b.id))
+    app.patch(format!("/erp/agenda/tasks/{}/status", task_id))
         .acting_as(&fx.admin_a)
         .form([("status", "done".to_string())])
         .await
         .assert_not_found();
-    app.delete(format!("/erp/agenda/tasks/{}", task_b.id))
+    app.delete(format!("/erp/agenda/tasks/{}", task_id))
         .acting_as(&fx.admin_a)
         .await
         .assert_not_found();
+}
 
-    app.put(format!("/erp/agenda/appointments/{}", appointment_b.id))
+async fn assert_foreign_appointment_writes_404(app: &Application, fx: &Fixture, appointment_id: i64) {
+    app.put(format!("/erp/agenda/appointments/{}", appointment_id))
         .acting_as(&fx.admin_a)
         .form([
             ("title", "Sequestro".to_string()),
@@ -253,15 +277,13 @@ async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(ap
         ])
         .await
         .assert_not_found();
-    app.delete(format!("/erp/agenda/appointments/{}", appointment_b.id))
+    app.delete(format!("/erp/agenda/appointments/{}", appointment_id))
         .acting_as(&fx.admin_a)
         .await
         .assert_not_found();
+}
 
-    app.assert_database_has("tasks", json!({ "id": task_b.id, "status": "todo" }))
-        .await;
-    app.assert_model_exists(&appointment_b).await;
-
+async fn assert_foreign_rows_unlisted(app: &Application, fx: &Fixture, rows: &FirmBRows) {
     for view in ["board", "week", "list"] {
         app.get(format!(
             "/erp/juridico/agenda?area=all&view={view}&week=2026-12-03&from=2026-12-01&to=2026-12-31"
@@ -269,17 +291,36 @@ async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(ap
         .acting_as(&fx.admin_a)
         .await
         .assert_inertia()
-        .satisfies("tasks", |tasks: Vec<Value>| tasks.iter().all(|t| t["id"] != task_b.id))
-        .satisfies("items", |items: Vec<Value>| {
-            !ids_of(&items, "task").contains(&task_b.id)
-                && !ids_of(&items, "appointment").contains(&appointment_b.id)
-                && !ids_of(&items, "deadline").contains(&deadline_b.id)
+        .satisfies("tasks", |tasks: Vec<Value>| {
+            tasks.iter().all(|t| t["id"] != rows.task_b.id)
         })
-        .satisfies("cases", |cases: Vec<Value>| cases.iter().all(|c| c["id"] != case_b.id))
+        .satisfies("items", |items: Vec<Value>| {
+            !ids_of(&items, "task").contains(&rows.task_b.id)
+                && !ids_of(&items, "appointment").contains(&rows.appointment_b.id)
+                && !ids_of(&items, "deadline").contains(&rows.deadline_b.id)
+        })
+        .satisfies("cases", |cases: Vec<Value>| {
+            cases.iter().all(|c| c["id"] != rows.case_b.id)
+        })
         .satisfies("members", |members: Vec<Value>| {
             members.iter().all(|m| m["id"] != fx.admin_b.id)
         });
     }
+}
+
+#[laravel::test]
+async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let rows = seed_firm_b_rows(&fx).await?;
+
+    assert_foreign_task_writes_404(&app, &fx, rows.task_b.id).await;
+    assert_foreign_appointment_writes_404(&app, &fx, rows.appointment_b.id).await;
+
+    app.assert_database_has("tasks", json!({ "id": rows.task_b.id, "status": "todo" }))
+        .await;
+    app.assert_model_exists(&rows.appointment_b).await;
+
+    assert_foreign_rows_unlisted(&app, &fx, &rows).await;
 
     Ok(())
 }

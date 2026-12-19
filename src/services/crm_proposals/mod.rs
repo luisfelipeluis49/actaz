@@ -125,9 +125,26 @@ pub async fn review(
     terms: &ProposalTerms,
 ) -> laravel::Result<Review> {
     let (mut assessment, minimum, service_uf) = calculate(firm.id, opportunity, terms).await?;
-    let (firm_id, contact_id) = (firm.id, opportunity.contact_id);
+    let mut parties = load_parties(firm.id, opportunity, author, service_uf.as_deref()).await?;
+    apply_site_identity(&mut parties, firm, service_uf.as_deref());
+    terms.check_required(&parties, &mut assessment);
+    Ok(Review {
+        parties,
+        assessment,
+        minimum,
+        service_uf,
+    })
+}
+
+async fn load_parties(
+    firm_id: i64,
+    opportunity: &Opportunity,
+    author: i64,
+    service_uf: Option<&str>,
+) -> laravel::Result<Parties> {
+    let contact_id = opportunity.contact_id;
     let member_id = opportunity.responsible_member_id;
-    let mut parties = query!(
+    query!(
         "SELECT contact.name AS client, firm.name AS firm, lawyer.name AS lawyer, registration.oab
          FROM contacts AS contact JOIN firms AS firm ON firm.id = contact.firm_id
          LEFT JOIN LATERAL (
@@ -144,24 +161,26 @@ pub async fn review(
              ORDER BY (state = {service_uf}) DESC NULLS LAST, (kind = 'principal') DESC, id LIMIT 1
          ) AS registration ON true
          WHERE contact.firm_id = {firm_id} AND contact.id = {contact_id}"
-    ).select_as::<Parties>().await?.into_iter().next().ok_or_else(|| laravel::abort(404))?;
+    )
+    .select_as::<Parties>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(404))
+}
+
+/// The published site identity overrides the lawyer and the OAB registration of the proposal.
+fn apply_site_identity(parties: &mut Parties, firm: &Firm, service_uf: Option<&str>) {
     if let Some(identity) = firm.published_site_identity()
         && let Some(registration) = identity
             .registrations
             .iter()
-            .find(|registration| Some(registration.state.as_str()) == service_uf.as_deref())
+            .find(|registration| Some(registration.state.as_str()) == service_uf)
             .or_else(|| identity.registrations.first())
     {
         parties.lawyer = identity.responsible_name.clone();
         parties.oab = Some(format!("OAB/{} {}", registration.state, registration.number));
     }
-    terms.check_required(&parties, &mut assessment);
-    Ok(Review {
-        parties,
-        assessment,
-        minimum,
-        service_uf,
-    })
 }
 
 pub fn review_digest(proposal: &Proposal, opportunity: &Opportunity, review: &Review) -> String {
@@ -179,28 +198,7 @@ pub async fn create_draft(
     terms: &ProposalTerms,
     source: Option<&Proposal>,
 ) -> laravel::Result<i64> {
-    let (series_id, version) = match source {
-        Some(source) => {
-            let series_id = source.series_id.unwrap_or(source.id);
-            let latest = query!(
-                "SELECT id FROM proposals WHERE firm_id = {firm_id} AND opportunity_id = {opportunity_id}
-                   AND COALESCE(series_id, id) = {series_id} ORDER BY version DESC LIMIT 1"
-            )
-            .scalar::<i64>()
-            .await?;
-            if source.status == "draft" || latest != Some(source.id) {
-                return Err(field_error(
-                    "proposal",
-                    "Crie a revisão a partir da última versão emitida.",
-                ));
-            }
-            (
-                Some(series_id),
-                source.version.checked_add(1).ok_or_else(|| laravel::abort(409))?,
-            )
-        }
-        None => (None, 1),
-    };
+    let (series_id, version) = next_version(firm_id, opportunity_id, source).await?;
     let terms = crypt::encrypt(terms)?;
     let id = query!(
         "INSERT INTO proposals (firm_id, opportunity_id, created_by, terms, series_id, version)
@@ -219,4 +217,30 @@ pub async fn create_draft(
     )
     .await?;
     Ok(id)
+}
+
+/// The series and version of a new draft: a revision continues the series of the latest issued proposal.
+async fn next_version(
+    firm_id: i64,
+    opportunity_id: i64,
+    source: Option<&Proposal>,
+) -> laravel::Result<(Option<i64>, i32)> {
+    let Some(source) = source else {
+        return Ok((None, 1));
+    };
+    let series_id = source.series_id.unwrap_or(source.id);
+    let latest = query!(
+        "SELECT id FROM proposals WHERE firm_id = {firm_id} AND opportunity_id = {opportunity_id}
+                   AND COALESCE(series_id, id) = {series_id} ORDER BY version DESC LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?;
+    if source.status == "draft" || latest != Some(source.id) {
+        return Err(field_error(
+            "proposal",
+            "Crie a revisão a partir da última versão emitida.",
+        ));
+    }
+    let version = source.version.checked_add(1).ok_or_else(|| laravel::abort(409))?;
+    Ok((Some(series_id), version))
 }

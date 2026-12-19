@@ -1,7 +1,7 @@
 use super::{account, entry, foreign_firm, grant_permission, setup};
 use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
-use app::models::{Contact, LegalCase};
+use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{client_funds, finance, finance_books};
 use laravel::db::query;
 use laravel::model::create;
@@ -17,9 +17,27 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
     let revenue = category(firm.id, "honorarios_contratuais").await?;
     let case = create!(LegalCase::factory() { firm_id:firm.id,title:"Caso confidencial" }).await?;
     query!("UPDATE legal_cases SET is_sealed=true,case_number='0001234-56.2027.8.26.0000' WHERE firm_id={firm.id} AND id={case.id}").update().await?;
+    let (original_entry, reversal_entry) =
+        seed_sealed_entry_and_reversal(&firm, &admin, bank, revenue, case.id).await?;
+    seed_sealed_title(&firm, &admin, revenue, case.id).await?;
+    let ledger = assert_ledger_redacted(&firm, &admin, bank, original_entry, reversal_entry).await?;
+    assert_titles_and_accounts_redacted(&firm, &admin, &ledger).await?;
+    assert_all_exports_non_empty(&firm, &admin).await?;
+    assert_foreign_entry_not_exported(&app, &firm, &admin).await?;
+    assert_legacy_export(&app, &firm, &admin).await?;
+    assert_export_permissions(&app, &firm, &admin, &collaborator).await
+}
+
+async fn seed_sealed_entry_and_reversal(
+    firm: &Firm,
+    admin: &User,
+    bank: i64,
+    revenue: i64,
+    case_id: i64,
+) -> laravel::Result<(i64, i64)> {
     let original_entry = entry(
         firm.id,
-        &admin,
+        admin,
         bank,
         revenue,
         "entrada",
@@ -28,7 +46,7 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         100,
         "=SUM(1,1)",
         None,
-        Some(case.id),
+        Some(case_id),
     )
     .await?;
     let reversal_entry = finance::reverse_entry(
@@ -40,6 +58,10 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         "2027-04-02",
     )
     .await?;
+    Ok((original_entry, reversal_entry))
+}
+
+async fn seed_sealed_title(firm: &Firm, admin: &User, revenue: i64, case_id: i64) -> laravel::Result<()> {
     finance::create_titles(
         firm.id,
         finance::NewTitle {
@@ -47,7 +69,7 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
             category_id: revenue,
             default_account_id: None,
             contact_id: None,
-            legal_case_id: Some(case.id),
+            legal_case_id: Some(case_id),
             description: "=TITLESECRET(1,1)",
             document_number: Some("DOC-SEALED"),
             issued_on: "2027-04-01",
@@ -60,6 +82,17 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         },
     )
     .await?;
+    Ok(())
+}
+
+/// Returns the redacted ledger CSV so later exports can be cross-checked against it.
+async fn assert_ledger_redacted(
+    firm: &Firm,
+    admin: &User,
+    bank: i64,
+    original_entry: i64,
+    reversal_entry: i64,
+) -> laravel::Result<String> {
     let ledger = finance_books::accountant_csv(firm.id, admin.id, "ledger", "2027-04", "2027-04").await?;
     assert!(ledger.contains("Processo restrito"));
     assert!(ledger.starts_with("id,conta_id,estorna_lancamento_id,"));
@@ -72,6 +105,10 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
     assert!(!ledger.contains("0001234-56"));
     assert!(!ledger.contains("=SUM"));
     assert_eq!(finance_books::csv_text("=1+1"), "\"'=1+1\"");
+    Ok(ledger)
+}
+
+async fn assert_titles_and_accounts_redacted(firm: &Firm, admin: &User, ledger: &str) -> laravel::Result<()> {
     let titles = finance_books::accountant_csv(firm.id, admin.id, "titles", "2027-04", "2027-04").await?;
     assert!(titles.contains("Processo restrito"));
     assert!(!titles.contains("DOC-SEALED"));
@@ -82,6 +119,10 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
     assert_eq!(ledger_fields[1], account_fields[0]);
     assert_eq!(account_fields[7], "100");
     assert_eq!(account_fields[8], "100");
+    Ok(())
+}
+
+async fn assert_all_exports_non_empty(firm: &Firm, admin: &User) -> laravel::Result<()> {
     assert!(
         finance_books::accountant_csv(firm.id, admin.id, "budget_actual", "2027-04", "2027-04")
             .await?
@@ -105,11 +146,15 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
                 .is_empty()
         );
     }
-    let (other, _) = foreign_firm(&firm, &admin).await?;
-    let foreign_account = account(other, &admin, "Foreign export account").await?;
+    Ok(())
+}
+
+async fn assert_foreign_entry_not_exported(app: &Application, firm: &Firm, admin: &User) -> laravel::Result<()> {
+    let (other, _) = foreign_firm(firm, admin).await?;
+    let foreign_account = account(other, admin, "Foreign export account").await?;
     entry(
         other,
-        &admin,
+        admin,
         foreign_account,
         category(other, "honorarios_contratuais").await?,
         "entrada",
@@ -123,7 +168,7 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
     .await?;
     let response = app
         .get("/erp/financeiro/exportacao/arquivos/ledger?from=2027-04&until=2027-04")
-        .acting_as(&admin)
+        .acting_as(admin)
         .await;
     response
         .assert_ok()
@@ -136,9 +181,13 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         export_audit,
         json!({"kind":"accountant_export","file":"ledger","from":"2027-04","until":"2027-04"})
     );
+    Ok(())
+}
+
+async fn assert_legacy_export(app: &Application, firm: &Firm, admin: &User) -> laravel::Result<()> {
     let legacy_response = app
         .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
-        .acting_as(&admin)
+        .acting_as(admin)
         .await;
     legacy_response
         .assert_ok()
@@ -150,21 +199,27 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         legacy_audit,
         json!({"kind":"accountant_export","file":"legacy_book","from":"2027-04","until":"2027-04"})
     );
-    app.get("/erp/financeiro/exportacao")
-        .acting_as(&admin)
-        .await
-        .assert_ok();
+    Ok(())
+}
+
+async fn assert_export_permissions(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    collaborator: &User,
+) -> laravel::Result<()> {
+    app.get("/erp/financeiro/exportacao").acting_as(admin).await.assert_ok();
     grant_permission(firm.id, collaborator.id, "finance.view").await?;
     app.get("/erp/financeiro/exportacao")
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_forbidden();
     app.get("/erp/financeiro/exportacao/arquivos/ledger?from=2027-04&until=2027-04")
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_forbidden();
     app.get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_forbidden();
     Ok(())
@@ -175,6 +230,15 @@ async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountan
     _: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, collaborator) = setup().await?;
+    let (client_id, case_id) = create_subledger_client_case(&firm).await?;
+    let account_id = create_transitory_account(&firm, &admin).await?;
+    receive_client_funds(&firm, &admin, client_id, case_id, account_id).await?;
+    assert_liability_in_books(&firm, &collaborator).await?;
+    assert_liability_hidden_from_autonomo(&firm, &collaborator).await?;
+    assert_restricted_subledger_csv(&firm, &admin, &collaborator).await
+}
+
+async fn create_subledger_client_case(firm: &Firm) -> laravel::Result<(i64, i64)> {
     let client =
         create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente subledger" })
             .await?;
@@ -183,7 +247,11 @@ async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountan
     query!("UPDATE legal_cases SET is_sealed=true,strict_seal=true,case_number='0001234-56.2027.8.26.0000' WHERE firm_id={firm.id} AND id={legal_case.id}")
         .update()
         .await?;
-    let account_id = finance::create_account(
+    Ok((client.id, legal_case.id))
+}
+
+async fn create_transitory_account(firm: &Firm, admin: &User) -> laravel::Result<i64> {
+    finance::create_account(
         firm.id,
         finance::NewAccount {
             kind: "transitoria_terceiros",
@@ -196,12 +264,21 @@ async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountan
             audit_user_id: admin.id,
         },
     )
-    .await?;
+    .await
+}
+
+async fn receive_client_funds(
+    firm: &Firm,
+    admin: &User,
+    client_id: i64,
+    case_id: i64,
+    account_id: i64,
+) -> laravel::Result<()> {
     client_funds::create_receipt(
         firm.id,
         client_funds::NewReceipt {
-            contact_id: client.id,
-            legal_case_id: Some(legal_case.id),
+            contact_id: client_id,
+            legal_case_id: Some(case_id),
             origin: "levantamento",
             gross_cents: 27_500,
             cleared_on: "2027-05-10",
@@ -212,7 +289,10 @@ async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountan
         },
     )
     .await?;
+    Ok(())
+}
 
+async fn assert_liability_in_books(firm: &Firm, collaborator: &User) -> laravel::Result<()> {
     let report = finance_books::books_report(firm.id, collaborator.id, "2027-05", "2027-05").await?;
     assert_eq!(report.third_party_subledger.len(), 1);
     let liability = &report.third_party_subledger[0];
@@ -229,7 +309,10 @@ async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountan
     assert!(report.cash_basis.is_empty());
     assert!(report.accrual_basis.is_empty());
     assert!(report.autonomo.is_empty());
+    Ok(())
+}
 
+async fn assert_liability_hidden_from_autonomo(firm: &Firm, collaborator: &User) -> laravel::Result<()> {
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}")
         .update()
         .await?;
@@ -241,7 +324,10 @@ async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountan
             .iter()
             .all(|row| row.total_cents != "27500")
     );
+    Ok(())
+}
 
+async fn assert_restricted_subledger_csv(firm: &Firm, admin: &User, collaborator: &User) -> laravel::Result<()> {
     let restricted_csv =
         finance_books::accountant_csv(firm.id, collaborator.id, "third_party_subledger", "2027-05", "2027-05").await?;
     assert!(restricted_csv.starts_with("natureza,categoria,cliente,processo,recebimentos_abertos,saldo_centavos\r\n"));

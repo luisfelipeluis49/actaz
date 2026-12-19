@@ -1,5 +1,53 @@
 use super::*;
 
+const SYSTEM_PROMPT: &str = "Você é um assistente de triagem documental de um escritório de advocacia brasileiro. \
+     Analise o documento enviado em português (pt-BR). Extraia apenas o que estiver visível. \
+     Para qualquer informação ilegível ou ausente, informe \"indeterminado\" (ou null em datas) e nunca invente dados.";
+
+/// Why a validation run ended without an AI result.
+enum Stop {
+    /// The requirement is no longer waiting for this document; nothing is recorded.
+    Stale,
+    /// Recorded as an `error` result needing attention.
+    Error(&'static str),
+    /// Recorded as a `sealed` result needing manual review.
+    Sealed(&'static str),
+}
+
+/// Pipeline failure: either a recorded stop condition or a real error.
+enum Halt {
+    Stop(Stop),
+    Failed(laravel::Error),
+}
+
+impl From<laravel::Error> for Halt {
+    fn from(error: laravel::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<Stop> for Halt {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+type Step<T> = Result<T, Halt>;
+
+/// Everything the model call needs, loaded from the contact and the Vault.
+struct ModelInput {
+    contact_name: String,
+    byte_len: usize,
+    media_part: ContentPart,
+}
+
+/// One validation run for a requirement and its Vault document.
+struct Run<'a> {
+    requirement: &'a mut DocumentRequirement,
+    vault_document: &'a VaultDocument,
+    user: Option<&'a User>,
+}
+
 /// Executes the LLM validation inside the background job.
 #[inline(never)]
 pub async fn execute_validation(
@@ -9,155 +57,193 @@ pub async fn execute_validation(
     vault_document: &VaultDocument,
     today: civil::Date,
 ) -> laravel::Result<()> {
-    let requested_by_id = user.map(|u| u.id);
-    if requirement.status != "em_validacao" || requirement.vault_document_id != Some(vault_document.id) {
-        return Ok(());
-    }
-
-    if vault_document.firm_id != requirement.firm_id
-        || vault_document.deleted_at.is_some()
-        || vault_document.erased_at.is_some()
-    {
-        record_non_ai_result_if_current(
-            requirement,
-            vault_document.id,
-            requested_by_id,
-            "error",
-            "requer_atencao",
-            false,
-            "Documento removido ou eliminado do Cofre.",
-        )
-        .await?;
-        return Ok(());
-    }
-
-    let case_access = match user {
-        Some(u) => resolve_case(u, requirement.firm_id, requirement.legal_case_id).await?,
-        None => resolve_case_for_portal(requirement.firm_id, requirement.legal_case_id).await?,
+    let mut run = Run {
+        requirement,
+        vault_document,
+        user,
     };
-    match case_access {
-        CaseAccess::NotFound => {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                requested_by_id,
-                "error",
-                "requer_atencao",
-                false,
-                "Processo não encontrado ou sem permissão de visualização.",
-            )
-            .await?;
-            return Ok(());
-        }
-        CaseAccess::Sealed { .. } => {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                requested_by_id,
-                "sealed",
-                "requer_atencao",
-                true,
-                "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
-            )
-            .await?;
-            return Ok(());
-        }
-        CaseAccess::Open(_) => {}
+    match run.pipeline(provider, today).await {
+        Ok(()) | Err(Halt::Stop(Stop::Stale)) => Ok(()),
+        Err(Halt::Stop(stop)) => run.record_stop(stop).await,
+        Err(Halt::Failed(error)) => Err(error),
+    }
+}
+
+impl Run<'_> {
+    async fn pipeline(&mut self, provider: &dyn LlmProvider, today: civil::Date) -> Step<()> {
+        self.ensure_pending()?;
+        self.ensure_document_available()?;
+        self.ensure_case_open().await?;
+        self.ensure_document_case_open().await?;
+        let input = self.load_input().await?;
+        let (completion, parsed) = self.ask_model(provider, &input).await?;
+        let eval = evaluate_findings(
+            &self.requirement.expected_kind,
+            self.requirement.max_age_days,
+            &parsed,
+            today,
+        );
+        Ok(self.persist(eval, completion).await?)
     }
 
-    if let Some(doc_case_id) = vault_document.legal_case_id
-        && doc_case_id != requirement.legal_case_id
-    {
-        if let Some(u) = user {
-            match resolve_case(u, vault_document.firm_id, doc_case_id).await? {
-                CaseAccess::Open(_) => {}
-                CaseAccess::Sealed { .. } => {
-                    record_non_ai_result_if_current(
-                        requirement,
-                        vault_document.id,
-                        requested_by_id,
-                        "sealed",
-                        "requer_atencao",
-                        true,
-                        "Documento vinculado a processo em segredo de justiça.",
-                    )
-                    .await?;
-                    return Ok(());
-                }
-                CaseAccess::NotFound => {
-                    record_non_ai_result_if_current(
-                        requirement,
-                        vault_document.id,
-                        requested_by_id,
-                        "error",
-                        "requer_atencao",
-                        false,
-                        "Processo vinculado ao documento não encontrado ou sem permissão.",
-                    )
-                    .await?;
-                    return Ok(());
-                }
+    fn ensure_pending(&self) -> Step<()> {
+        let waiting = self.requirement.status == "em_validacao"
+            && self.requirement.vault_document_id == Some(self.vault_document.id);
+        if waiting { Ok(()) } else { Err(Stop::Stale.into()) }
+    }
+
+    fn ensure_document_available(&self) -> Step<()> {
+        let doc = self.vault_document;
+        if doc.firm_id != self.requirement.firm_id || doc.deleted_at.is_some() || doc.erased_at.is_some() {
+            return Err(Stop::Error("Documento removido ou eliminado do Cofre.").into());
+        }
+        Ok(())
+    }
+
+    async fn ensure_case_open(&self) -> Step<()> {
+        let (firm_id, case_id) = (self.requirement.firm_id, self.requirement.legal_case_id);
+        let access = match self.user {
+            Some(u) => resolve_case(u, firm_id, case_id).await?,
+            None => resolve_case_for_portal(firm_id, case_id).await?,
+        };
+        match access {
+            CaseAccess::Open(_) => Ok(()),
+            CaseAccess::NotFound => {
+                Err(Stop::Error("Processo não encontrado ou sem permissão de visualização.").into())
             }
-        } else {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                requested_by_id,
-                "error",
-                "requer_atencao",
-                false,
-                "Documento vinculado a processo divergente.",
-            )
-            .await?;
-            return Ok(());
+            CaseAccess::Sealed { .. } => Err(Stop::Sealed(SEALED_CASE_MESSAGE).into()),
         }
     }
 
-    let contact = Contact::query()
-        .filter(Contact::firm_id.eq(requirement.firm_id) & Contact::id.eq(requirement.contact_id))
-        .first()
-        .await?;
-    let Some(contact) = contact else {
-        record_non_ai_result_if_current(
-            requirement,
-            vault_document.id,
-            requested_by_id,
-            "error",
-            "requer_atencao",
-            false,
-            "Contato vinculado não encontrado para conferência de titularidade.",
-        )
-        .await?;
-        return Ok(());
-    };
+    /// A document attached to a different case needs that case to be open for the same user.
+    async fn ensure_document_case_open(&self) -> Step<()> {
+        let Some(doc_case_id) = self.vault_document.legal_case_id else {
+            return Ok(());
+        };
+        if doc_case_id == self.requirement.legal_case_id {
+            return Ok(());
+        }
+        let Some(user) = self.user else {
+            return Err(Stop::Error("Documento vinculado a processo divergente.").into());
+        };
+        match resolve_case(user, self.vault_document.firm_id, doc_case_id).await? {
+            CaseAccess::Open(_) => Ok(()),
+            CaseAccess::Sealed { .. } => {
+                Err(Stop::Sealed("Documento vinculado a processo em segredo de justiça.").into())
+            }
+            CaseAccess::NotFound => {
+                Err(Stop::Error("Processo vinculado ao documento não encontrado ou sem permissão.").into())
+            }
+        }
+    }
 
-    let Ok(bytes) = vault::contents(vault_document).await else {
-        record_non_ai_result_if_current(
-            requirement,
-            vault_document.id,
-            requested_by_id,
-            "error",
-            "requer_atencao",
-            false,
-            "Falha ao ler ou descriptografar o documento no Cofre.",
-        )
-        .await?;
-        return Ok(());
-    };
-    let Some(media_part) = content_part_for_document(&vault_document.mime_type, &bytes) else {
-        record_non_ai_result_if_current(
-            requirement,
-            vault_document.id,
-            requested_by_id,
-            "error",
-            "requer_atencao",
-            false,
+    async fn load_input(&self) -> Step<ModelInput> {
+        let contact = Contact::query()
+            .filter(Contact::firm_id.eq(self.requirement.firm_id) & Contact::id.eq(self.requirement.contact_id))
+            .first()
+            .await?
+            .ok_or(Stop::Error(
+                "Contato vinculado não encontrado para conferência de titularidade.",
+            ))?;
+        let bytes = vault::contents(self.vault_document)
+            .await
+            .map_err(|_| Stop::Error("Falha ao ler ou descriptografar o documento no Cofre."))?;
+        let media_part = content_part_for_document(&self.vault_document.mime_type, &bytes).ok_or(Stop::Error(
             "Formato de arquivo não suportado para validação automática por IA.",
+        ))?;
+        Ok(ModelInput {
+            contact_name: contact.name,
+            byte_len: bytes.len(),
+            media_part,
+        })
+    }
+
+    /// Routes, calls the provider and parses its answer.
+    async fn ask_model(
+        &self,
+        provider: &dyn LlmProvider,
+        input: &ModelInput,
+    ) -> Step<(AgentCompletion, ModelValidationOutput)> {
+        let tier = self.route(input.byte_len).await?;
+        let request = completion_request(
+            tier,
+            user_prompt(self.requirement, &input.contact_name),
+            input.media_part.clone(),
+        );
+        let completion = provider
+            .complete(&request)
+            .await
+            .map_err(|_| Stop::Error("Falha ao consultar o provedor de IA para validação do documento."))?;
+        let call_tokens = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+        agent_routing::record_usage_event(
+            self.requirement.firm_id,
+            &RoutingPurpose::ValidacaoDocumento,
+            tier,
+            Some(&completion.model),
+            call_tokens,
         )
         .await?;
-        return Ok(());
-    };
+        if completion.content.len() > MAX_MODEL_OUTPUT_BYTES {
+            return Err(Stop::Error("Resposta do provedor de IA excedeu o tamanho máximo permitido.").into());
+        }
+        let parsed = serde_json::from_str::<ModelValidationOutput>(completion.content.trim()).map_err(|_| {
+            Stop::Error("Resposta do provedor de IA em formato inesperado; realize conferência manual.")
+        })?;
+        Ok((completion, parsed))
+    }
 
+    async fn route(&self, input_chars: usize) -> Step<ModelTier> {
+        let firm = Firm::find(self.requirement.firm_id).await?;
+        let firm_settings = firm.as_ref().map(FirmRoutingSettings::from_firm).unwrap_or_default();
+        let usage = FirmMonthlyUsage::load(self.requirement.firm_id).await?;
+        let features = RoutingFeatures {
+            estimated_input_chars: input_chars,
+            has_attachments: true,
+            is_read_only: true,
+            ..Default::default()
+        };
+        match agent_routing::select(&RoutingPurpose::ValidacaoDocumento, &features, &firm_settings, &usage) {
+            Ok(decision) => Ok(decision.tier),
+            Err(blocked) => Err(Stop::Error(blocked.pt_br_message()).into()),
+        }
+    }
+
+    async fn record_stop(&mut self, stop: Stop) -> laravel::Result<()> {
+        let (outcome, manual, message) = match stop {
+            Stop::Stale => return Ok(()),
+            Stop::Error(message) => ("error", false, message),
+            Stop::Sealed(message) => ("sealed", true, message),
+        };
+        record_non_ai_result_if_current(
+            self.requirement,
+            self.vault_document.id,
+            self.user.map(|u| u.id),
+            outcome,
+            "requer_atencao",
+            manual,
+            message,
+        )
+        .await
+    }
+
+    async fn persist(&mut self, eval: DeterministicEvaluation, completion: AgentCompletion) -> laravel::Result<()> {
+        let result = NewResult {
+            vault_document_id: self.vault_document.id,
+            requested_by_id: self.user.map(|u| u.id),
+            next_status: if eval.outcome == "ok" {
+                "recebido"
+            } else {
+                "requer_atencao"
+            },
+            manual_validation: false,
+            eval,
+            meta: ResultMeta::from_completion(completion),
+        };
+        record_result(self.requirement, result, true).await
+    }
+}
+
+fn user_prompt(requirement: &DocumentRequirement, contact_name: &str) -> String {
     let expected_label = expected_kind_label_pt(&requirement.expected_kind);
     let age_hint = match requirement.max_age_days {
         Some(days) => format!(
@@ -165,59 +251,27 @@ pub async fn execute_validation(
         ),
         None => "Sem limite específico de idade.".to_string(),
     };
-    let user_prompt = format!(
+    format!(
         "Analise o documento anexado para conferência cadastral.\n\
          Tipo esperado: {expected_label} ({}).\n\
-         Nome do titular esperado (contato): {}\n\
+         Nome do titular esperado (contato): {contact_name}\n\
          {age_hint}\n\
          Responda estritamente conforme o esquema JSON. Para qualquer campo que não possa ser determinado com clareza, use \"indeterminado\" (ou null para datas), nunca adivinhe.",
-        requirement.expected_kind, contact.name
-    );
+        requirement.expected_kind
+    )
+}
 
-    let firm = Firm::find(requirement.firm_id).await?;
-    let firm_settings = firm.as_ref().map(FirmRoutingSettings::from_firm).unwrap_or_default();
-    let usage = FirmMonthlyUsage::load(requirement.firm_id).await?;
-    let decision = match agent_routing::select(
-        &RoutingPurpose::ValidacaoDocumento,
-        &RoutingFeatures {
-            estimated_input_chars: bytes.len(),
-            has_attachments: true,
-            is_read_only: true,
-            ..Default::default()
-        },
-        &firm_settings,
-        &usage,
-    ) {
-        Ok(decision) => decision,
-        Err(blocked) => {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                requested_by_id,
-                "error",
-                "requer_atencao",
-                false,
-                blocked.pt_br_message(),
-            )
-            .await?;
-            return Ok(());
-        }
+fn completion_request(tier: ModelTier, user_prompt: String, media_part: ContentPart) -> CompletionRequest {
+    let user_message = AgentMessage {
+        role: MessageRole::User,
+        content: user_prompt.clone(),
+        parts: vec![ContentPart::Text { text: user_prompt }, media_part],
     };
-
-    let request = CompletionRequest {
-        tier: decision.tier,
+    CompletionRequest {
+        tier,
         turns: vec![
-            AgentTurn::Message(AgentMessage::text(
-                MessageRole::System,
-                "Você é um assistente de triagem documental de um escritório de advocacia brasileiro. \
-                 Analise o documento enviado em português (pt-BR). Extraia apenas o que estiver visível. \
-                 Para qualquer informação ilegível ou ausente, informe \"indeterminado\" (ou null em datas) e nunca invente dados.",
-            )),
-            AgentTurn::Message(AgentMessage {
-                role: MessageRole::User,
-                content: user_prompt.clone(),
-                parts: vec![ContentPart::Text { text: user_prompt }, media_part],
-            }),
+            AgentTurn::Message(AgentMessage::text(MessageRole::System, SYSTEM_PROMPT)),
+            AgentTurn::Message(user_message),
         ],
         tools: Vec::new(),
         options: CompletionOptions {
@@ -227,179 +281,34 @@ pub async fn execute_validation(
             response_mime_type: Some("application/json".to_string()),
             response_schema: Some(validation_response_schema()),
         },
-    };
-
-    let completion = match provider.complete(&request).await {
-        Ok(completion) => completion,
-        Err(_) => {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                requested_by_id,
-                "error",
-                "requer_atencao",
-                false,
-                "Falha ao consultar o provedor de IA para validação do documento.",
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-    let call_tokens = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
-    agent_routing::record_usage_event(
-        requirement.firm_id,
-        &RoutingPurpose::ValidacaoDocumento,
-        decision.tier,
-        Some(&completion.model),
-        call_tokens,
-    )
-    .await?;
-
-    if completion.content.len() > MAX_MODEL_OUTPUT_BYTES {
-        record_non_ai_result_if_current(
-            requirement,
-            vault_document.id,
-            requested_by_id,
-            "error",
-            "requer_atencao",
-            false,
-            "Resposta do provedor de IA excedeu o tamanho máximo permitido.",
-        )
-        .await?;
-        return Ok(());
     }
+}
 
-    let Ok(parsed) = serde_json::from_str::<ModelValidationOutput>(completion.content.trim()) else {
-        record_non_ai_result_if_current(
-            requirement,
-            vault_document.id,
-            requested_by_id,
-            "error",
-            "requer_atencao",
-            false,
-            "Resposta do provedor de IA em formato inesperado; realize conferência manual.",
-        )
-        .await?;
-        return Ok(());
-    };
+fn string_enum(values: &[&str]) -> serde_json::Value {
+    json!({ "type": "string", "enum": values })
+}
 
-    let eval = evaluate_findings(&requirement.expected_kind, requirement.max_age_days, &parsed, today);
-    let next_status = if eval.outcome == "ok" {
-        "recebido"
-    } else {
-        "requer_atencao"
-    };
+fn string_array() -> serde_json::Value {
+    json!({ "type": "array", "items": { "type": "string" } })
+}
 
-    let issues_json = serde_json::to_string(&eval.issues)?;
-    let issues_encrypted = crypt::encrypt_string(&issues_json)?;
-    let summary_encrypted = crypt::encrypt_string(&eval.summary)?;
-    let firm_id = requirement.firm_id;
-    let requirement_id = requirement.id;
-    let vault_document_id = vault_document.id;
-
-    let (input_tokens, output_tokens, thought_tokens, total_tokens) = match completion.usage {
-        Some(u) => (
-            u.input_tokens.map(|v| v as i64),
-            u.output_tokens.map(|v| v as i64),
-            u.thought_tokens.map(|v| v as i64),
-            u.total_tokens.map(|v| v as i64),
-        ),
-        None => (None, None, None, None),
-    };
-
-    db::transaction(async |tx| {
-        if lock_is_current(tx, firm_id, requirement_id, vault_document_id).await? {
-            update!(requirement {
-                vault_document_id: Some(vault_document_id),
-                status: next_status.to_string(),
-                manual_validation: false,
-            })
-            .await?;
-        }
-
-        create!(DocumentValidationResult {
-            firm_id: firm_id,
-            requirement_id: requirement_id,
-            vault_document_id: vault_document_id,
-            requested_by_id: requested_by_id,
-            outcome: eval.outcome.to_string(),
-            detected_kind: eval.detected_kind,
-            kind_matches: eval.kind_matches,
-            legibility: eval.legibility,
-            detected_issue_date: eval.detected_issue_date,
-            detected_expiry_date: eval.detected_expiry_date,
-            age_days: eval.age_days,
-            within_max_age: eval.within_max_age,
-            holder_name_matches: eval.holder_name_matches,
-            completeness: eval.completeness,
-            confidence: eval.confidence,
-            issues_json_encrypted: issues_encrypted,
-            summary_encrypted: Some(summary_encrypted),
-            provider: Some(completion.provider),
-            model: Some(completion.model),
-            finish_reason: completion.finish_reason,
-            input_tokens: input_tokens,
-            output_tokens: output_tokens,
-            thought_tokens: thought_tokens,
-            total_tokens: total_tokens,
-            request_id: completion.request_id,
-        })
-        .await?;
-
-        Ok(())
-    })
-    .await
+fn nullable_date() -> serde_json::Value {
+    json!({ "type": ["string", "null"], "description": "YYYY-MM-DD ou null" })
 }
 
 fn validation_response_schema() -> serde_json::Value {
     json!({
         "type": "object",
         "properties": {
-            "detected_kind": {
-                "type": "string",
-                "enum": [
-                    "rg_cnh",
-                    "cpf",
-                    "comprovante_residencia",
-                    "procuracao",
-                    "contrato_social",
-                    "certidao",
-                    "comprovante_renda",
-                    "outro",
-                    "indeterminado"
-                ]
-            },
-            "legibility": {
-                "type": "string",
-                "enum": ["ok", "poor", "unreadable", "indeterminado"]
-            },
-            "detected_issue_date": {
-                "type": ["string", "null"],
-                "description": "YYYY-MM-DD ou null"
-            },
-            "detected_expiry_date": {
-                "type": ["string", "null"],
-                "description": "YYYY-MM-DD ou null"
-            },
-            "holder_name_matches": {
-                "type": "string",
-                "enum": ["match", "mismatch", "indeterminado"]
-            },
-            "completeness": {
-                "type": "string",
-                "enum": ["complete", "incomplete", "indeterminado"]
-            },
-            "confidence": {
-                "type": "string",
-                "enum": ["high", "medium", "low", "indeterminado"]
-            },
-            "issues": {
-                "type": "array",
-                "items": { "type": "string" }
-            },
-            "summary": {
-                "type": "string"
-            }
+            "detected_kind": string_enum(&DETECTED_KINDS),
+            "legibility": string_enum(&LEGIBILITY),
+            "detected_issue_date": nullable_date(),
+            "detected_expiry_date": nullable_date(),
+            "holder_name_matches": string_enum(&HOLDER_MATCH),
+            "completeness": string_enum(&COMPLETENESS),
+            "confidence": string_enum(&CONFIDENCE),
+            "issues": string_array(),
+            "summary": { "type": "string" }
         },
         "required": [
             "detected_kind",

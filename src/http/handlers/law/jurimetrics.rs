@@ -55,46 +55,23 @@ pub async fn index(
     let firm_id = ctx.firm.id;
     user.authorize(FirmUserPolicy::view_jurimetrics, firm_id).await?;
 
-    let report_query = ReportQuery {
-        de: raw.de.clone(),
-        ate: raw.ate.clone(),
-        responsavel: raw.responsavel.clone(),
-        aba: None,
-    };
-    let period = reports::parse_period(&report_query, crate::services::crm_reports::current_month()?)?;
-    let responsible = reports::parse_responsible(&report_query)?;
+    let (period, responsible) = parse_filters(&raw)?;
 
     let all_facts = jurimetrics::load_facts(user.id, firm_id).await?;
     let members = reports::members(firm_id).await?;
     let names = members.iter().cloned().collect();
 
-    let estimate = match raw.processo.as_deref() {
-        None => None,
-        Some(text) => {
-            let case_id = text
-                .parse::<i64>()
-                .map_err(|_| field_error("processo", "Selecione um processo válido."))?;
-            Some(estimate_for(&user, firm_id, case_id, &all_facts).await?)
-        }
-    };
+    let estimate = requested_estimate(&user, firm_id, raw.processo.as_deref(), &all_facts).await?;
     let open_cases = open_cases(&user, firm_id).await?;
     let facts = jurimetrics::filter(all_facts, period.from, period.until, responsible);
     let overview = jurimetrics::overview(&facts, &names);
 
-    let members: Vec<_> = members
-        .into_iter()
-        .map(|(id, name)| json!({ "id": id, "name": name }))
-        .collect();
+    let members = member_options(members);
     Ok(inertia::render(
         "Erp/Law/Jurimetria/Index",
         props! {
             firm => ctx.firm,
-            filters => json!({
-                "de": period.filters.de(),
-                "ate": period.filters.ate(),
-                "responsavel": responsible,
-                "processo": estimate.as_ref().map(|view| view.case_id),
-            }),
+            filters => filters_json(&period, responsible, estimate.as_ref()),
             members => members,
             overview => overview,
             open_cases => open_cases,
@@ -106,6 +83,52 @@ pub async fn index(
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+fn filters_json(
+    period: &reports::Period,
+    responsible: Option<i64>,
+    estimate: Option<&EstimateView>,
+) -> serde_json::Value {
+    json!({
+        "de": period.filters.de(),
+        "ate": period.filters.ate(),
+        "responsavel": responsible,
+        "processo": estimate.map(|view| view.case_id),
+    })
+}
+
+fn parse_filters(raw: &JurimetricsQuery) -> laravel::Result<(reports::Period, Option<i64>)> {
+    let report_query = ReportQuery {
+        de: raw.de.clone(),
+        ate: raw.ate.clone(),
+        responsavel: raw.responsavel.clone(),
+        aba: None,
+    };
+    let period = reports::parse_period(&report_query, crate::services::crm_reports::current_month()?)?;
+    Ok((period, reports::parse_responsible(&report_query)?))
+}
+
+async fn requested_estimate(
+    user: &User,
+    firm_id: i64,
+    processo: Option<&str>,
+    facts: &[jurimetrics::Fact],
+) -> laravel::Result<Option<EstimateView>> {
+    let Some(text) = processo else {
+        return Ok(None);
+    };
+    let case_id = text
+        .parse::<i64>()
+        .map_err(|_| field_error("processo", "Selecione um processo válido."))?;
+    Ok(Some(estimate_for(user, firm_id, case_id, facts).await?))
+}
+
+fn member_options(members: Vec<(i64, String)>) -> Vec<serde_json::Value> {
+    members
+        .into_iter()
+        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .collect()
 }
 
 /// The estimate for one open case. A case the viewer may not see, another firm's or a missing one is a 404 before any

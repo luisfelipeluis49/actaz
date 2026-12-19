@@ -13,28 +13,7 @@ struct World {
     registration_b: MemberOabRegistration,
 }
 
-async fn world() -> laravel::Result<World> {
-    let firm_a = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first()
-        .await?
-        .expect("seeded firm");
-    let admin_a = User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("seeded admin");
-    let lawyer_a = User::query()
-        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("seeded lawyer");
-    let lawyer_membership = FirmUser::query()
-        .filter(FirmUser::firm_id.eq(firm_a.id) & FirmUser::user_id.eq(lawyer_a.id))
-        .first()
-        .await?
-        .expect("membership");
-
+async fn foreign_firm_with_registration() -> laravel::Result<(User, MemberOabRegistration)> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -64,6 +43,32 @@ async fn world() -> laravel::Result<World> {
         state: "RJ",
     })
     .await?;
+    Ok((admin_b, registration_b))
+}
+
+async fn world() -> laravel::Result<World> {
+    let firm_a = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm");
+    let admin_a = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded admin");
+    let lawyer_a = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded lawyer");
+    let lawyer_membership = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm_a.id) & FirmUser::user_id.eq(lawyer_a.id))
+        .first()
+        .await?
+        .expect("membership");
+
+    let (admin_b, registration_b) = foreign_firm_with_registration().await?;
 
     Ok(World {
         firm_a,
@@ -79,10 +84,7 @@ fn store_path(member: &FirmUser) -> String {
     format!("/adm/users/{}/oab", member.id)
 }
 
-#[laravel::test]
-async fn admins_register_principal_and_supplementary_registrations(app: Application) -> laravel::Result<()> {
-    let w = world().await?;
-
+async fn register_principal_and_supplementary(app: &Application, w: &World) {
     app.post(store_path(&w.lawyer_membership))
         .acting_as(&w.admin_a)
         .form([("number", "0999100"), ("state", "SP"), ("kind", "principal")])
@@ -93,7 +95,9 @@ async fn admins_register_principal_and_supplementary_registrations(app: Applicat
         .form([("number", "999100"), ("state", "RJ"), ("kind", "supplementary")])
         .await
         .assert_redirect();
+}
 
+async fn assert_registrations_listed(app: &Application, w: &World) {
     app.assert_database_has(
         "member_oab_registrations",
         json!({ "firm_id": w.firm_a.id, "user_id": w.lawyer_a.id, "number": "999100", "state": "SP", "kind": "principal", "active": true }),
@@ -119,7 +123,13 @@ async fn admins_register_principal_and_supplementary_registrations(app: Applicat
                 .iter()
                 .any(|m| m["oab_registrations"].as_array().is_some_and(|r| r.len() == 2))
         });
+}
 
+#[laravel::test]
+async fn admins_register_principal_and_supplementary_registrations(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    register_principal_and_supplementary(&app, &w).await;
+    assert_registrations_listed(&app, &w).await;
     Ok(())
 }
 
@@ -230,10 +240,7 @@ async fn registrations_can_be_deactivated_and_removed(app: Application) -> larav
     Ok(())
 }
 
-#[laravel::test]
-async fn other_firms_and_non_admins_are_rejected(app: Application) -> laravel::Result<()> {
-    let w = world().await?;
-
+async fn assert_foreign_mutations_rejected(app: &Application, w: &World) -> laravel::Result<()> {
     app.patch(format!("/adm/oab/{}", w.registration_b.id))
         .acting_as(&w.admin_a)
         .form([("active", "false")])
@@ -249,7 +256,10 @@ async fn other_firms_and_non_admins_are_rejected(app: Application) -> laravel::R
         .await
         .assert_status(404);
     assert!(MemberOabRegistration::find_or_fail(w.registration_b.id).await?.active);
+    Ok(())
+}
 
+async fn non_admin_forbidden_and_listing_scoped(app: &Application, w: &World) {
     // adm.users.manage is required (the autonomous lawyer profile does not have it).
     app.post(store_path(&w.lawyer_membership))
         .acting_as(&w.lawyer_a)
@@ -269,6 +279,12 @@ async fn other_firms_and_non_admins_are_rejected(app: Application) -> laravel::R
                     .is_some_and(|r| r.iter().all(|reg| reg["number"] == "999300"))
             })
         });
+}
 
+#[laravel::test]
+async fn other_firms_and_non_admins_are_rejected(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    assert_foreign_mutations_rejected(&app, &w).await?;
+    non_admin_forbidden_and_listing_scoped(&app, &w).await;
     Ok(())
 }

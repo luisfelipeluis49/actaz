@@ -63,9 +63,9 @@ pub(super) struct ActiveMarketingConsentRow {
     text_hash: String,
 }
 
-pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel::Result<DeletionPreview> {
+async fn load_retention_counts(firm_id: i64, contact_id: i64) -> laravel::Result<ContactRetentionCounts> {
     let finals = retention::FINAL_STATUSES;
-    let counts = db::query!(
+    db::query!(
         "SELECT
             c.anonymized_at IS NOT NULL AS anonymized,
             (c.contact_type = 'client' OR EXISTS (
@@ -93,7 +93,11 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
     )
     .select_one_as::<ContactRetentionCounts>()
     .await?
-    .ok_or_else(|| laravel::abort(404))?;
+    .ok_or_else(|| laravel::abort(404))
+}
+
+pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel::Result<DeletionPreview> {
+    let counts = load_retention_counts(firm_id, contact_id).await?;
 
     let today = retention::today()?;
     let finance_retained = counts.finance_obligation_live
@@ -106,8 +110,27 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
         && !counts.finance_obligation_live
         && !counts.finance_retention_until.is_some_and(|d| today < d);
 
-    let mut categories = Vec::new();
-    categories.push(if can_erase_completely {
+    let mut categories = crm_and_consent_items(&counts, can_erase_completely);
+    categories.extend(channel_and_portal_items(&counts, can_erase_completely));
+    categories.extend(retained_items(&counts, finance_retained));
+    categories.extend(document_requirement_items(&counts, can_erase_completely));
+
+    Ok(DeletionPreview {
+        can_erase_completely,
+        requires_partial_anonymization: !can_erase_completely,
+        categories,
+    })
+}
+
+fn crm_and_consent_items(counts: &ContactRetentionCounts, can_erase_completely: bool) -> Vec<DeletionCategoryItem> {
+    vec![
+        crm_contact_item(counts, can_erase_completely),
+        consents_item(counts, can_erase_completely),
+    ]
+}
+
+fn crm_contact_item(counts: &ContactRetentionCounts, can_erase_completely: bool) -> DeletionCategoryItem {
+    if can_erase_completely {
         DeletionCategoryItem {
             category: "crm_contact",
             label: "Cadastro CRM, oportunidades e interações",
@@ -131,9 +154,11 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
             retained_until: counts.finance_retention_until,
             count: 1 + counts.opportunities_count + counts.interactions_count,
         }
-    });
+    }
+}
 
-    categories.push(if can_erase_completely {
+fn consents_item(counts: &ContactRetentionCounts, can_erase_completely: bool) -> DeletionCategoryItem {
+    if can_erase_completely {
         DeletionCategoryItem {
             category: "consents",
             label: "Consentimentos registrados",
@@ -153,9 +178,11 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
             retained_until: counts.finance_retention_until,
             count: counts.consents_count,
         }
-    });
+    }
+}
 
-    categories.push(DeletionCategoryItem {
+fn channel_and_portal_items(counts: &ContactRetentionCounts, can_erase_completely: bool) -> Vec<DeletionCategoryItem> {
+    let whatsapp = DeletionCategoryItem {
         category: "whatsapp",
         label: "Conversas e eventos de WhatsApp",
         action: if can_erase_completely { "delete" } else { "anonymize" },
@@ -167,9 +194,9 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
         legal_basis: (!can_erase_completely).then_some("Exercício regular de direitos (LGPD art. 7º VI)"),
         retained_until: None,
         count: counts.whatsapp_threads_count,
-    });
+    };
 
-    categories.push(DeletionCategoryItem {
+    let channel_capture = DeletionCategoryItem {
         category: "channel_capture",
         label: "Entradas de captura multicanal",
         action: "delete",
@@ -177,9 +204,13 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
         legal_basis: None,
         retained_until: None,
         count: counts.capture_entries_count,
-    });
+    };
 
-    categories.push(DeletionCategoryItem {
+    vec![whatsapp, channel_capture, portal_item(counts, can_erase_completely)]
+}
+
+fn portal_item(counts: &ContactRetentionCounts, can_erase_completely: bool) -> DeletionCategoryItem {
+    DeletionCategoryItem {
         category: "portal",
         label: "Acesso e sessões do Portal do Cliente",
         action: if can_erase_completely { "delete" } else { "anonymize" },
@@ -191,10 +222,13 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
         legal_basis: (!can_erase_completely).then_some("Auditoria de acesso (LGPD art. 16 I)"),
         retained_until: None,
         count: counts.portal_accesses_count,
-    });
+    }
+}
 
+fn retained_items(counts: &ContactRetentionCounts, finance_retained: bool) -> Vec<DeletionCategoryItem> {
+    let mut items = Vec::new();
     if counts.legal_cases_count > 0 || counts.domicilio_count > 0 {
-        categories.push(DeletionCategoryItem {
+        items.push(DeletionCategoryItem {
             category: "legal_cases",
             label: "Processos, prazos e Domicílio Eletrônico",
             action: "retain",
@@ -206,7 +240,7 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
     }
 
     if finance_retained {
-        categories.push(DeletionCategoryItem {
+        items.push(DeletionCategoryItem {
             category: "finance",
             label: "Registros financeiros e fiscais",
             action: "retain",
@@ -216,26 +250,27 @@ pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel
             count: counts.finance_links_count,
         });
     }
+    items
+}
 
-    if counts.document_requirements_count > 0 {
-        categories.push(DeletionCategoryItem {
-            category: "document_requirements",
-            label: "Documentos exigidos",
-            action: if can_erase_completely { "delete" } else { "retain" },
-            action_label: if can_erase_completely {
-                "Eliminar"
-            } else {
-                "Manter vinculado ao processo"
-            },
-            legal_basis: (!can_erase_completely).then_some("Exercício regular de direitos (LGPD art. 7º VI)"),
-            retained_until: None,
-            count: counts.document_requirements_count,
-        });
+fn document_requirement_items(
+    counts: &ContactRetentionCounts,
+    can_erase_completely: bool,
+) -> Vec<DeletionCategoryItem> {
+    if counts.document_requirements_count == 0 {
+        return Vec::new();
     }
-
-    Ok(DeletionPreview {
-        can_erase_completely,
-        requires_partial_anonymization: !can_erase_completely,
-        categories,
-    })
+    vec![DeletionCategoryItem {
+        category: "document_requirements",
+        label: "Documentos exigidos",
+        action: if can_erase_completely { "delete" } else { "retain" },
+        action_label: if can_erase_completely {
+            "Eliminar"
+        } else {
+            "Manter vinculado ao processo"
+        },
+        legal_basis: (!can_erase_completely).then_some("Exercício regular de direitos (LGPD art. 7º VI)"),
+        retained_until: None,
+        count: counts.document_requirements_count,
+    }]
 }

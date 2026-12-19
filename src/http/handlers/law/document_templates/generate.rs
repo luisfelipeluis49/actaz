@@ -48,6 +48,15 @@ pub struct GenerateQuery {
     pub contact_id: Option<i64>,
 }
 
+fn preview_row(f: generation::PreviewField) -> PreviewFieldRow {
+    PreviewFieldRow {
+        name: f.name,
+        label: f.label,
+        value: f.value,
+        status: f.status,
+    }
+}
+
 pub(super) async fn generate_form(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -64,16 +73,7 @@ pub(super) async fn generate_form(
     ))
     .await?;
     let request_id = uuid::Uuid::new_v4().to_string();
-    let fields: Vec<PreviewFieldRow> = preview
-        .fields
-        .into_iter()
-        .map(|f| PreviewFieldRow {
-            name: f.name,
-            label: f.label,
-            value: f.value,
-            status: f.status,
-        })
-        .collect();
+    let fields: Vec<PreviewFieldRow> = preview.fields.into_iter().map(preview_row).collect();
     Ok(inertia::render(
         "Erp/Law/DocumentTemplateGenerate",
         props! {

@@ -185,34 +185,38 @@ pub async fn screen(opportunity: &Opportunity, actor: &User, redact_sealed: bool
     .await;
     let completed = match result {
         Ok(completed) => completed,
-        Err(error)
-            if error
-                .downcast_ref::<db::DatabaseError>()
-                .and_then(db::DatabaseError::as_server_error)
-                .and_then(|server| server.code.as_deref())
-                .is_some_and(|code| matches!(code, "57014" | "55P03")) =>
-        {
-            None
-        }
+        Err(error) if is_canceled_statement(&error) => None,
         Err(error) => return Err(error),
     };
-    let (screening, metadata) = completed.unwrap_or_else(|| {
-        (
-            Screening {
-                report: Report {
-                    hits: Vec::new(),
-                    snapshot: String::new(),
-                    unresolved: true,
-                    similar_names_available: false,
-                    can_clear: false,
-                    message: Some(INCOMPLETE_MESSAGE),
-                    sealed_disclosures: HashSet::new(),
-                },
-                fingerprints: Vec::new(),
-            },
-            json!({"completed": false}),
-        )
-    });
+    let (screening, metadata) = completed.unwrap_or_else(incomplete_screening);
     log(opportunity, actor, "opportunity.conflict_checked", metadata).await?;
     Ok(screening)
+}
+
+/// A statement canceled by the time limit (57014) or a lock that could not be taken at once (55P03).
+fn is_canceled_statement(error: &laravel::Error) -> bool {
+    error
+        .downcast_ref::<db::DatabaseError>()
+        .and_then(db::DatabaseError::as_server_error)
+        .and_then(|server| server.code.as_deref())
+        .is_some_and(|code| matches!(code, "57014" | "55P03"))
+}
+
+fn incomplete_screening() -> (Screening, serde_json::Value) {
+    let report = Report {
+        hits: Vec::new(),
+        snapshot: String::new(),
+        unresolved: true,
+        similar_names_available: false,
+        can_clear: false,
+        message: Some(INCOMPLETE_MESSAGE),
+        sealed_disclosures: HashSet::new(),
+    };
+    (
+        Screening {
+            report,
+            fingerprints: Vec::new(),
+        },
+        json!({"completed": false}),
+    )
 }

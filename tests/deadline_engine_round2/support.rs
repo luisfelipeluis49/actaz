@@ -35,11 +35,9 @@ pub(super) fn entry(key: &str, entry_type: CalendarEntryType, from: &str, to: &s
     }
 }
 
-/// TJSP 2026–2027 days used below, as seeded (database/seeders/court_calendar.rs), plus the City of São Paulo's
-/// 25/01/2027 (Lei municipal 14.485/2007) when `capital` is set.
-pub(super) fn tjsp(capital: bool) -> CourtCalendar {
-    use CalendarEntryType::{Holiday, NoCourtBusiness, PartialHours, Recess};
-    let mut entries = vec![
+fn tjsp_2026_entries() -> Vec<LocalCalendarEntry> {
+    use CalendarEntryType::{NoCourtBusiness, Recess};
+    vec![
         entry(
             "tjsp-2026-12-07",
             NoCourtBusiness,
@@ -61,6 +59,12 @@ pub(super) fn tjsp(capital: bool) -> CourtCalendar {
             "2026-12-31",
             "Recesso forense",
         ),
+    ]
+}
+
+fn tjsp_2027_recess_and_carnival_entries() -> Vec<LocalCalendarEntry> {
+    use CalendarEntryType::{NoCourtBusiness, PartialHours, Recess};
+    vec![
         entry(
             "tjsp-2027-recesso",
             Recess,
@@ -89,6 +93,12 @@ pub(super) fn tjsp(capital: bool) -> CourtCalendar {
             "2027-02-10",
             "Quarta-feira de Cinzas — a partir das 13h",
         ),
+    ]
+}
+
+fn tjsp_easter_2027_entries() -> Vec<LocalCalendarEntry> {
+    use CalendarEntryType::{Holiday, NoCourtBusiness};
+    vec![
         entry(
             "tjsp-2027-quinta-santa",
             NoCourtBusiness,
@@ -103,11 +113,19 @@ pub(super) fn tjsp(capital: bool) -> CourtCalendar {
             "2027-03-26",
             "Sexta-feira da Paixão",
         ),
-    ];
+    ]
+}
+
+/// TJSP 2026–2027 days used below, as seeded (database/seeders/court_calendar.rs), plus the City of São Paulo's
+/// 25/01/2027 (Lei municipal 14.485/2007) when `capital` is set.
+pub(super) fn tjsp(capital: bool) -> CourtCalendar {
+    let mut entries = tjsp_2026_entries();
+    entries.extend(tjsp_2027_recess_and_carnival_entries());
+    entries.extend(tjsp_easter_2027_entries());
     if capital {
         entries.push(entry(
             "tjsp-2027-sp-aniversario",
-            Holiday,
+            CalendarEntryType::Holiday,
             "2027-01-25",
             "2027-01-25",
             "Fundação da Cidade de São Paulo",

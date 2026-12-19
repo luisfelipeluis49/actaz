@@ -57,41 +57,8 @@ fn eoab_art_22_calculates_all_six_modes_and_rounds_half_a_cent_up() {
 #[test]
 fn ced_arts_30_48_49_50_money_minimum_and_practice_findings() {
     let mut input = success(3000, 0);
-    for (area, code) in [
-        ("trabalhista", "practice_moderation"),
-        ("previdenciario", "practice_moderation"),
-        ("criminal", "pure_success_ethics"),
-        ("familia", "pure_success_ethics"),
-    ] {
-        input.family_without_economic_content = area == "familia";
-        let result = assess(&input, area, Some(3_000_001));
-        assert!(
-            result
-                .findings
-                .iter()
-                .any(|f| f.code == code && f.severity == Severity::Warn)
-        );
-        assert!(result.findings.iter().any(|f| f.code == "below_minimum"));
-    }
-    for area in ["trabalhista", "previdenciario"] {
-        for mode in [FeeMode::Exito, FeeMode::Hibrido] {
-            for (bps, warns) in [(1000, false), (2000, false), (2001, true)] {
-                let fee = FeeInput {
-                    mode: Some(mode),
-                    fixed_cents: Some(100_000),
-                    ..success(bps, 0)
-                };
-                assert_eq!(
-                    assess(&fee, area, None)
-                        .findings
-                        .iter()
-                        .any(|f| f.code == "practice_moderation"),
-                    warns,
-                    "{area} at {bps} bp"
-                );
-            }
-        }
-    }
+    assert_practice_and_minimum_findings(&mut input);
+    assert_practice_moderation_thresholds();
     assert!(assess(&input, "civel", Some(3_000_000)).findings.is_empty());
     input.success_in_money = Some(false);
     assert!(
@@ -100,6 +67,51 @@ fn ced_arts_30_48_49_50_money_minimum_and_practice_findings() {
             .iter()
             .any(|f| f.code == "success_in_money")
     );
+    assert_pro_bono_findings();
+}
+
+fn assert_practice_and_minimum_findings(input: &mut FeeInput) {
+    for (area, code) in [
+        ("trabalhista", "practice_moderation"),
+        ("previdenciario", "practice_moderation"),
+        ("criminal", "pure_success_ethics"),
+        ("familia", "pure_success_ethics"),
+    ] {
+        input.family_without_economic_content = area == "familia";
+        let result = assess(input, area, Some(3_000_001));
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.code == code && f.severity == Severity::Warn)
+        );
+        assert!(result.findings.iter().any(|f| f.code == "below_minimum"));
+    }
+}
+
+fn assert_practice_moderation_thresholds() {
+    for area in ["trabalhista", "previdenciario"] {
+        for mode in [FeeMode::Exito, FeeMode::Hibrido] {
+            for (bps, warns) in [(1000, false), (2000, false), (2001, true)] {
+                assert_eq!(warns_practice_moderation(area, mode, bps), warns, "{area} at {bps} bp");
+            }
+        }
+    }
+}
+
+fn warns_practice_moderation(area: &str, mode: FeeMode, bps: u16) -> bool {
+    let fee = FeeInput {
+        mode: Some(mode),
+        fixed_cents: Some(100_000),
+        ..success(bps, 0)
+    };
+    assess(&fee, area, None)
+        .findings
+        .iter()
+        .any(|f| f.code == "practice_moderation")
+}
+
+fn assert_pro_bono_findings() {
     let free = FeeInput {
         mode: Some(FeeMode::Fixo),
         fixed_cents: Some(0),

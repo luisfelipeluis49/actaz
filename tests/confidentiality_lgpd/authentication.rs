@@ -1,20 +1,18 @@
-use app::models::{EXPORT_DATA_PERMISSION, FirmSecurityPolicy, FirmUser, UserTwoFactor};
+use app::models::{EXPORT_DATA_PERMISSION, FirmSecurityPolicy, FirmUser, User, UserTwoFactor};
 use app::services::member_removal;
 use app::services::security_hardening::compute_totp_code;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{grant_permission_to_user, setup_fixture};
+use super::{find_membership, grant_permission_to_user, setup_fixture};
 
-#[laravel::test]
-async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
-
+/// Starts and confirms 2FA enrolment for `user` and returns the recovery codes and the TOTP secret.
+async fn enrol_two_factor(app: &Application, user: &User) -> laravel::Result<(Vec<String>, String)> {
     // Start 2FA enrolment for lawyer_1 (default test user password is "password").
     let start_res = app
         .post("/seguranca/2fa/iniciar")
-        .acting_as(&lawyer_1)
+        .acting_as(user)
         .form(vec![("current_password", "password")])
         .await;
     start_res.assert_redirect();
@@ -24,7 +22,7 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
     assert_eq!(recovery_codes.len(), 8);
 
     let tfa_row = UserTwoFactor::query()
-        .filter(UserTwoFactor::user_id.eq(lawyer_1.id))
+        .filter(UserTwoFactor::user_id.eq(user.id))
         .first()
         .await?
         .expect("pending 2fa row");
@@ -33,44 +31,88 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
     let code = compute_totp_code(&secret, step).expect("totp code");
 
     app.post("/seguranca/2fa/confirmar")
-        .acting_as(&lawyer_1)
+        .acting_as(user)
         .form(vec![("code", code)])
         .await
         .assert_redirect();
 
     let enabled_row = UserTwoFactor::query()
-        .filter(UserTwoFactor::user_id.eq(lawyer_1.id))
+        .filter(UserTwoFactor::user_id.eq(user.id))
         .first()
         .await?
         .unwrap();
     assert!(enabled_row.enabled_at.is_some());
+    Ok((recovery_codes, secret))
+}
 
-    // Logout, then login: should redirect to /login/2fa and accept single-use recovery code.
-    app.post("/logout").acting_as(&lawyer_1).await.assert_redirect();
-
-    let login_res = app
-        .post("/login")
-        .form(vec![
-            ("email", lawyer_1.email.clone()),
-            ("password", "password".to_string()),
-        ])
-        .await;
-    login_res.assert_redirect_to("/login/2fa");
-
-    let membership = FirmUser::query()
-        .filter(FirmUser::firm_id.eq(firm_a.id) & FirmUser::user_id.eq(lawyer_1.id))
-        .first()
-        .await?
-        .unwrap();
+/// Session state that `/login` leaves behind for a user who still has to pass the 2FA step.
+fn pending_2fa_session(user: &User, firm_id: i64, membership: &FirmUser) -> serde_json::Value {
     let expires = laravel::now().timestamp().as_second() + 600;
-    let pending_session = json!({
-        "pending_2fa_user_id": lawyer_1.id,
-        "pending_2fa_firm_id": firm_a.id,
+    json!({
+        "pending_2fa_user_id": user.id,
+        "pending_2fa_firm_id": firm_id,
         "pending_2fa_membership_id": membership.id,
         "pending_2fa_remember": false,
         "pending_2fa_expires_at": expires,
-    });
+    })
+}
 
+/// A correct password for a 2FA user only gets as far as the 2FA challenge.
+async fn assert_login_requires_2fa(app: &Application, user: &User) {
+    app.post("/login")
+        .form(vec![
+            ("email", user.email.clone()),
+            ("password", "password".to_string()),
+        ])
+        .await
+        .assert_redirect_to("/login/2fa");
+}
+
+/// Verifies `sealed:rotate-keys` keeps the TOTP secret decryptable and records the rotation.
+async fn assert_key_rotation_keeps_secret(
+    app: &Application,
+    firm_id: i64,
+    user: &User,
+    secret: &str,
+) -> laravel::Result<()> {
+    // Verify `sealed:rotate-keys` runs cleanly, updates `last_key_rotation_at`, and keeps TOTP secret decryptable.
+    app.command("sealed:rotate-keys").await.assert_successful();
+    let policy = FirmSecurityPolicy::for_firm(firm_id).await?.expect("policy updated");
+    assert!(policy.last_key_rotation_at.is_some());
+
+    let rotated_row = UserTwoFactor::query()
+        .filter(UserTwoFactor::user_id.eq(user.id))
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(rotated_row.totp_secret_encrypted.as_str(), secret);
+    Ok(())
+}
+
+async fn assert_member_removal_clears_two_factor(firm_id: i64, user: &User) -> laravel::Result<()> {
+    // Member removal deletes the user's 2FA secret.
+    let membership = find_membership(firm_id, user).await?;
+    member_removal::remove(&membership).await?;
+    let after_removal = UserTwoFactor::query()
+        .filter(UserTwoFactor::user_id.eq(user.id))
+        .first()
+        .await?;
+    assert!(after_removal.is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
+
+    let (recovery_codes, secret) = enrol_two_factor(&app, &lawyer_1).await?;
+
+    // Logout, then login: should redirect to /login/2fa and accept single-use recovery code.
+    app.post("/logout").acting_as(&lawyer_1).await.assert_redirect();
+    assert_login_requires_2fa(&app, &lawyer_1).await;
+
+    let membership = find_membership(firm_a.id, &lawyer_1).await?;
+    let pending_session = pending_2fa_session(&lawyer_1, firm_a.id, &membership);
     app.post("/login/2fa")
         .with_session(pending_session.clone())
         .form(vec![("recovery_code", recovery_codes[0].clone())])
@@ -79,13 +121,7 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
 
     // Re-using the same recovery code fails!
     app.post("/logout").acting_as(&lawyer_1).await.assert_redirect();
-    app.post("/login")
-        .form(vec![
-            ("email", lawyer_1.email.clone()),
-            ("password", "password".to_string()),
-        ])
-        .await
-        .assert_redirect_to("/login/2fa");
+    assert_login_requires_2fa(&app, &lawyer_1).await;
     app.post("/login/2fa")
         .with_session(pending_session)
         .from("/login/2fa")
@@ -93,30 +129,8 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
         .await
         .assert_redirect_back_with_errors(&["code"]);
 
-    // Verify `sealed:rotate-keys` runs cleanly, updates `last_key_rotation_at`, and keeps TOTP secret decryptable.
-    app.command("sealed:rotate-keys").await.assert_successful();
-    let policy = FirmSecurityPolicy::for_firm(firm_a.id).await?.expect("policy updated");
-    assert!(policy.last_key_rotation_at.is_some());
-
-    let rotated_row = UserTwoFactor::query()
-        .filter(UserTwoFactor::user_id.eq(lawyer_1.id))
-        .first()
-        .await?
-        .unwrap();
-    assert_eq!(rotated_row.totp_secret_encrypted.as_str(), secret);
-
-    // Member removal deletes the user's 2FA secret.
-    let membership = FirmUser::query()
-        .filter(FirmUser::firm_id.eq(firm_a.id) & FirmUser::user_id.eq(lawyer_1.id))
-        .first()
-        .await?
-        .unwrap();
-    member_removal::remove(&membership).await?;
-    let after_removal = UserTwoFactor::query()
-        .filter(UserTwoFactor::user_id.eq(lawyer_1.id))
-        .first()
-        .await?;
-    assert!(after_removal.is_none());
+    assert_key_rotation_keeps_secret(&app, firm_a.id, &lawyer_1, &secret).await?;
+    assert_member_removal_clears_two_factor(firm_a.id, &lawyer_1).await?;
 
     // Ensure admin_a still has access.
     app.get("/adm/seguranca/postura").acting_as(&admin_a).await.assert_ok();
@@ -165,10 +179,8 @@ async fn login_lockout_is_per_client_so_a_stranger_cannot_lock_the_owner_out(app
     Ok(())
 }
 
-#[laravel::test]
-async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
-
+/// Five failed logins lock the email, and the correct password is refused while the lock holds.
+async fn assert_email_locked_out(app: &Application, lawyer_1: &User) {
     // 5 failed logins lock out the email.
     for _ in 0..5 {
         app.post("/login")
@@ -189,11 +201,13 @@ async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Appli
         ])
         .await
         .assert_redirect_back_with_errors(&["email"]);
+}
 
-    // Admin enables require_2fa_for_admins + idle timeout.
-    app.get("/adm/seguranca").acting_as(&admin_a).await.assert_ok();
+/// Admin enables require_2fa_for_admins together with the idle timeout and session age limits.
+async fn enable_admin_2fa_policy(app: &Application, admin_a: &User) {
+    app.get("/adm/seguranca").acting_as(admin_a).await.assert_ok();
     app.patch("/adm/seguranca")
-        .acting_as(&admin_a)
+        .acting_as(admin_a)
         .json(json!({
             "expected_revision": 1,
             "default_case_confidentiality_level": "confidencial",
@@ -207,6 +221,14 @@ async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Appli
         }))
         .await
         .assert_redirect();
+}
+
+#[laravel::test]
+async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
+
+    assert_email_locked_out(&app, &lawyer_1).await;
+    enable_admin_2fa_policy(&app, &admin_a).await;
 
     // Admin without 2FA is NOT locked out — redirected to /seguranca/2fa to enrol.
     app.get("/erp")

@@ -1,46 +1,55 @@
 use crate::common::members::member;
+use app::models::User;
 use app::services::bank_reconciliation as reconciliation;
 use app::services::finance;
 use laravel::db::query;
 use laravel::http::client::Attachment;
-use laravel::testing::prelude::*;
+use laravel::testing::{TestResponse, prelude::*};
 use serde_json::json;
 
 use super::{PATH, account, import, parsed_csv, setup};
 
-#[laravel::test]
-async fn malformed_upload_returns_422_and_stores_nothing(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
-    let account_id = account(firm.id, "Conta CSV inválido", 0).await?;
+async fn upload_statement(
+    app: &Application,
+    admin: &User,
+    account_id: i64,
+    bytes: Vec<u8>,
+    name: &str,
+) -> TestResponse {
     let account_text = account_id.to_string();
     app.post(format!("{PATH}/importacoes"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .header("accept", "application/json")
-        .attach(
-            "statement",
-            Attachment::from_data("arquivo inválido".as_bytes().to_vec(), "invalid.csv"),
-        )
+        .attach("statement", Attachment::from_data(bytes, name))
         .form([("account_id", account_text.as_str())])
         .await
-        .assert_status(422);
-    let malformed_late = "data;descricao;valor\n01/04/2027;Linha válida;1,00\n31/02/2027;Linha inválida;2,00";
-    app.post(format!("{PATH}/importacoes"))
-        .acting_as(&admin)
-        .header("accept", "application/json")
-        .attach(
-            "statement",
-            Attachment::from_data(malformed_late.as_bytes().to_vec(), "late.csv"),
-        )
-        .form([("account_id", account_text.as_str())])
-        .await
-        .assert_status(422);
+}
+
+async fn assert_no_imports_stored(firm_id: i64) -> laravel::Result<()> {
     assert_eq!(
-        query!("SELECT count(*) FROM bank_statement_imports WHERE firm_id = {firm.id}")
+        query!("SELECT count(*) FROM bank_statement_imports WHERE firm_id = {firm_id}")
             .scalar::<i64>()
             .await?
             .unwrap(),
         0
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn malformed_upload_returns_422_and_stores_nothing(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let account_id = account(firm.id, "Conta CSV inválido", 0).await?;
+    let invalid = "arquivo inválido".as_bytes().to_vec();
+    upload_statement(&app, &admin, account_id, invalid, "invalid.csv")
+        .await
+        .assert_status(422);
+    let malformed_late = "data;descricao;valor\n01/04/2027;Linha válida;1,00\n31/02/2027;Linha inválida;2,00";
+    let late = malformed_late.as_bytes().to_vec();
+    upload_statement(&app, &admin, account_id, late, "late.csv")
+        .await
+        .assert_status(422);
+    assert_no_imports_stored(firm.id).await?;
     assert_eq!(
         query!("SELECT count(*) FROM bank_statement_lines WHERE firm_id = {firm.id}")
             .scalar::<i64>()
@@ -55,7 +64,6 @@ async fn malformed_upload_returns_422_and_stores_nothing(app: Application) -> la
 async fn multipart_upload_accepts_ofx_sgml_xml_and_csv_and_deduplicates_fitid(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta multipart", 0).await?;
-    let account_text = account_id.to_string();
     for (name, bytes) in [
         (
             "statement.ofx",
@@ -74,11 +82,7 @@ async fn multipart_upload_accepts_ofx_sgml_xml_and_csv_and_deduplicates_fitid(ap
             include_bytes!("../fixtures/ofx/statement-1x.ofx").as_slice(),
         ),
     ] {
-        app.post(format!("{PATH}/importacoes"))
-            .acting_as(&admin)
-            .header("accept", "application/json")
-            .attach("statement", Attachment::from_data(bytes.to_vec(), name))
-            .form([("account_id", account_text.as_str())])
+        upload_statement(&app, &admin, account_id, bytes.to_vec(), name)
             .await
             .assert_status(302);
     }
@@ -113,13 +117,7 @@ async fn account_number_and_multiple_statement_checks_do_not_store_imports(app: 
             .await
             .is_err()
     );
-    assert_eq!(
-        query!("SELECT count(*) FROM bank_statement_imports WHERE firm_id = {firm.id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-        0
-    );
+    assert_no_imports_stored(firm.id).await?;
     let matching = source.replace(
         "<BANKMSGSRSV1>",
         "<BANKMSGSRSV1><BANKACCTFROM><ACCTID>00001234</ACCTID></BANKACCTFROM>",
@@ -132,18 +130,8 @@ async fn account_number_and_multiple_statement_checks_do_not_store_imports(app: 
         2
     );
 
-    let account_text = account_id.to_string();
     let multiple = source.replace("<OFX>", "<OFX><STMTRS><STMTRS>");
-    let response = app
-        .post(format!("{PATH}/importacoes"))
-        .acting_as(&admin)
-        .header("accept", "application/json")
-        .attach(
-            "statement",
-            Attachment::from_data(multiple.into_bytes(), "multiple.ofx"),
-        )
-        .form([("account_id", account_text.as_str())])
-        .await;
+    let response = upload_statement(&app, &admin, account_id, multiple.into_bytes(), "multiple.ofx").await;
     response.assert_status(422);
     assert!(response.text().contains("mais de uma conta"));
     Ok(())
@@ -188,12 +176,6 @@ async fn inactive_account_is_rejected_before_import_storage(_: Application) -> l
             .await
             .is_err()
     );
-    assert_eq!(
-        query!("SELECT count(*) FROM bank_statement_imports WHERE firm_id = {firm.id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-        0
-    );
+    assert_no_imports_stored(firm.id).await?;
     Ok(())
 }

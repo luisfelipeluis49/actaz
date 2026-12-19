@@ -17,30 +17,41 @@ pub(super) fn parse_ofx_date(value: &str) -> Option<String> {
         return None;
     }
     let date = date_time.get(..8)?;
-    if !date.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !date.bytes().all(|byte| byte.is_ascii_digit()) || !valid_ofx_time(&date_time[8..]) {
         return None;
-    }
-    let rest = &date_time[8..];
-    if !rest.is_empty() {
-        let time = rest.get(..6)?;
-        if !time.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        let hour = time[..2].parse::<u32>().ok()?;
-        let minute = time[2..4].parse::<u32>().ok()?;
-        let second = time[4..6].parse::<u32>().ok()?;
-        if hour > 23 || minute > 59 || second > 60 {
-            return None;
-        }
-        if rest.len() > 6 {
-            let fraction = rest.strip_prefix(&rest[..6])?.strip_prefix('.')?;
-            if fraction.is_empty() || fraction.len() > 3 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-        }
     }
     let result = format!("{}-{}-{}", &date[..4], &date[4..6], &date[6..8]);
     valid_iso_date(&result).then_some(result)
+}
+
+/// Validates the optional `HHMMSS[.fff]` tail after the date; an empty tail is valid.
+fn valid_ofx_time(rest: &str) -> bool {
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(time) = rest.get(..6) else {
+        return false;
+    };
+    if !time.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let (Ok(hour), Ok(minute), Ok(second)) = (
+        time[..2].parse::<u32>(),
+        time[2..4].parse::<u32>(),
+        time[4..6].parse::<u32>(),
+    ) else {
+        return false;
+    };
+    if hour > 23 || minute > 59 || second > 60 {
+        return false;
+    }
+    if rest.len() <= 6 {
+        return true;
+    }
+    let Some(fraction) = rest[6..].strip_prefix('.') else {
+        return false;
+    };
+    !fraction.is_empty() && fraction.len() <= 3 && fraction.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn valid_ofx_timezone(value: &str) -> bool {

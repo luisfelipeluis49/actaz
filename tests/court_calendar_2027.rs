@@ -196,11 +196,28 @@ async fn sao_paulo_city_holidays_are_covered_at_the_three_courts(app: Applicatio
     Ok(())
 }
 
-#[laravel::test]
-async fn reseeding_turns_the_25_suggestions_into_revisions(_: Application) -> laravel::Result<()> {
-    // The #25 seed stored TRF3 20/04/2026 as an unconfirmed suggestion. Re-seeding after #97 appends an active
-    // revision with the same entry key; the suggestion stays as revision 1.
-    // Tests start from the seeded database: drop the seeded TRF3 20/04 row to stand in for the #25 state.
+/// The #25 suggestion for TRF3 20/04/2026, which the 2026 seed stored as unconfirmed.
+fn trf3_2026_04_20_suggestion(court_id: i64) -> EntryFields {
+    EntryFields {
+        scope: CalendarScope::Tribunal,
+        segment: None,
+        court_id: Some(court_id),
+        court_unit_id: None,
+        applies_to: AppliesTo::All,
+        entry_type: CalendarEntryType::NoCourtBusiness,
+        starts_on: "2026-04-20".parse().expect("date"),
+        ends_on: "2026-04-20".parse().expect("date"),
+        starts_at: None,
+        ends_at: None,
+        title: "Sem expediente forense".to_string(),
+        legal_basis: "Portaria CATRF3R nº 48/2025. Não confirmado".to_string(),
+        source_url: Some("https://www.trf3.jus.br/seju/calendario-dos-feriados".to_string()),
+        civil_holiday: false,
+    }
+}
+
+/// Drops the seeded TRF3 20/04 row and stores the #25 suggestion in its place.
+async fn store_trf3_suggestion_for_25() -> laravel::Result<CalendarEntry> {
     let trf3 = Court::query()
         .filter(Court::acronym.eq("TRF3"))
         .first()
@@ -210,36 +227,20 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(_: Application) -> la
         .filter(CalendarEntry::import_external_id.eq("trf3-2026-04-20"))
         .delete()
         .await?;
-    let old = insert_revision(
+    insert_revision(
         "trf3-2026-04-20-key".to_string(),
         1,
         None,
-        EntryFields {
-            scope: CalendarScope::Tribunal,
-            segment: None,
-            court_id: Some(trf3.id),
-            court_unit_id: None,
-            applies_to: AppliesTo::All,
-            entry_type: CalendarEntryType::NoCourtBusiness,
-            starts_on: "2026-04-20".parse().expect("date"),
-            ends_on: "2026-04-20".parse().expect("date"),
-            starts_at: None,
-            ends_at: None,
-            title: "Sem expediente forense".to_string(),
-            legal_basis: "Portaria CATRF3R nº 48/2025. Não confirmado".to_string(),
-            source_url: Some("https://www.trf3.jus.br/seju/calendario-dos-feriados".to_string()),
-            civil_holiday: false,
-        },
+        trf3_2026_04_20_suggestion(trf3.id),
         CalendarEntryStatus::Suggested,
         None,
         None,
         Some(("seed".to_string(), "trf3-2026-04-20".to_string())),
     )
-    .await?;
+    .await
+}
 
-    seeders::court_calendar::seed().await?;
-    seeders::court_calendar::seed().await?;
-
+async fn assert_trf3_revisions_after_reseed(old: &CalendarEntry) -> laravel::Result<()> {
     let rows = CalendarEntry::query()
         .filter(CalendarEntry::entry_key.eq("trf3-2026-04-20-key"))
         .order_by(CalendarEntry::revision.asc())
@@ -253,20 +254,36 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(_: Application) -> la
     assert_eq!(rows[1].status, CalendarEntryStatus::Active);
     assert!(rows[1].legal_basis.contains("Art. 2º"));
     assert!(rows[1].change_reason.as_deref().is_some_and(|r| r.contains("#97")));
+    Ok(())
+}
+
+#[laravel::test]
+async fn reseeding_turns_the_25_suggestions_into_revisions(_: Application) -> laravel::Result<()> {
+    // The #25 seed stored TRF3 20/04/2026 as an unconfirmed suggestion. Re-seeding after #97 appends an active
+    // revision with the same entry key; the suggestion stays as revision 1.
+    // Tests start from the seeded database: drop the seeded TRF3 20/04 row to stand in for the #25 state.
+    let old = store_trf3_suggestion_for_25().await?;
+
+    seeders::court_calendar::seed().await?;
+    seeders::court_calendar::seed().await?;
+
+    assert_trf3_revisions_after_reseed(&old).await?;
     assert_eq!(Court::query().count().await?, 5, "TJSP, TRF3, TRT2, STF and STJ (#104)");
 
     Ok(())
 }
 
+/// The current revision of a seeded row, identified by its import key.
+async fn current_seed(key: &'static str) -> laravel::Result<CalendarEntry> {
+    Ok(CalendarEntry::query()
+        .filter(CalendarEntry::import_external_id.eq(key) & CalendarEntry::is_current.eq(true))
+        .first()
+        .await?
+        .unwrap_or_else(|| panic!("seeded {key}")))
+}
+
 #[laravel::test]
 async fn seeded_state_and_city_holidays_are_civil_and_old_rows_get_a_revision(_: Application) -> laravel::Result<()> {
-    let current = |key: &'static str| async move {
-        CalendarEntry::query()
-            .filter(CalendarEntry::import_external_id.eq(key) & CalendarEntry::is_current.eq(true))
-            .first()
-            .await
-            .map(|row| row.unwrap_or_else(|| panic!("seeded {key}")))
-    };
     // Data Magna (Lei estadual SP 9.497/1997) and São Paulo's municipal holidays (Lei municipal 14.485/2007) are civil.
     for key in [
         "tjsp-2026-data-magna",
@@ -276,16 +293,16 @@ async fn seeded_state_and_city_holidays_are_civil_and_old_rows_get_a_revision(_:
         "tjsp-2027-sp-sexta-paixao",
         "trf3-2027-sede-09-07",
     ] {
-        assert!(current(key).await?.is_civil_holiday(), "{key} is civil");
+        assert!(current_seed(key).await?.is_civil_holiday(), "{key} is civil");
     }
     // Statewide Corpus Christi varies by city (Lei 9.093/1995, Art. 2º): court-only.
-    assert!(!current("tjsp-2026-corpus-christi").await?.is_civil_holiday());
+    assert!(!current_seed("tjsp-2026-corpus-christi").await?.is_civil_holiday());
 
     // A database seeded before the flag: the current row loses it, and re-seeding appends one marking revision.
-    let mut row = current("tjsp-2026-data-magna").await?;
+    let mut row = current_seed("tjsp-2026-data-magna").await?;
     let key = row.entry_key.clone();
     laravel::model::update!(row { civil_holiday: None }).await?;
-    assert!(!current("tjsp-2026-data-magna").await?.is_civil_holiday());
+    assert!(!current_seed("tjsp-2026-data-magna").await?.is_civil_holiday());
     seeders::court_calendar::seed().await?;
     seeders::court_calendar::seed().await?;
     let rows = CalendarEntry::query()

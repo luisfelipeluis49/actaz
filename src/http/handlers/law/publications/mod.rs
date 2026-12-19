@@ -136,15 +136,7 @@ pub async fn index(
     let cases = visible_cases(user.id, ctx.firm.id).await?;
     let case_ids: Vec<i64> = cases.iter().map(|c| c.id).collect();
 
-    let mut counts = Vec::with_capacity(FILTERS.len());
-    for key in FILTERS {
-        let count = Publication::query()
-            .filter(scope(ctx.firm.id, &case_ids, key))
-            .count()
-            .await?;
-        counts.push(FilterCount { key, count });
-    }
-
+    let counts = filter_counts(ctx.firm.id, &case_ids).await?;
     let page = Publication::query()
         .filter(scope(ctx.firm.id, &case_ids, &filters.status))
         .order_by(Publication::availability_date.desc())
@@ -159,22 +151,7 @@ pub async fn index(
     let can_audit = crate::models::CadernoRunPolicy::view_any(&user, ctx.firm.id).await;
     let case_titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, case_summary(c).title)).collect();
     let names = user_names(page.items().iter().filter_map(|p| p.suggested_user_id)).await?;
-    let publications = page.map(|p| PublicationRow {
-        case_number: p.real_case_number(),
-        case_title: p.legal_case_id.and_then(|id| case_titles.get(&id).cloned()),
-        suggested_user_name: p.suggested_user_id.and_then(|id| names.get(&id).cloned()),
-        cancelled: p.is_cancelled(),
-        is_new: p.seen_at.is_none() && p.is_pending(),
-        id: p.id,
-        tribunal: p.tribunal,
-        court_unit: p.court_unit,
-        communication_type: p.communication_type,
-        availability_date: p.availability_date,
-        publication_date: p.publication_date,
-        status: p.status,
-        match_reason: p.match_reason,
-        legal_case_id: p.legal_case_id,
-    });
+    let publications = page.map(|p| publication_row(p, &case_titles, &names));
 
     Ok(inertia::render(
         "Erp/Law/Publications/Index",
@@ -190,45 +167,57 @@ pub async fn index(
     .without_ssr())
 }
 
+async fn filter_counts(firm_id: i64, case_ids: &[i64]) -> laravel::Result<Vec<FilterCount>> {
+    let mut counts = Vec::with_capacity(FILTERS.len());
+    for key in FILTERS {
+        let count = Publication::query()
+            .filter(scope(firm_id, case_ids, key))
+            .count()
+            .await?;
+        counts.push(FilterCount { key, count });
+    }
+    Ok(counts)
+}
+
+fn publication_row(p: Publication, case_titles: &HashMap<i64, String>, names: &HashMap<i64, String>) -> PublicationRow {
+    PublicationRow {
+        case_number: p.real_case_number(),
+        case_title: p.legal_case_id.and_then(|id| case_titles.get(&id).cloned()),
+        suggested_user_name: p.suggested_user_id.and_then(|id| names.get(&id).cloned()),
+        cancelled: p.is_cancelled(),
+        is_new: p.seen_at.is_none() && p.is_pending(),
+        id: p.id,
+        tribunal: p.tribunal,
+        court_unit: p.court_unit,
+        communication_type: p.communication_type,
+        availability_date: p.availability_date,
+        publication_date: p.publication_date,
+        status: p.status,
+        match_reason: p.match_reason,
+        legal_case_id: p.legal_case_id,
+    }
+}
+
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let mut publication = find_visible_publication(&user, ctx.firm.id, id).await?;
     user.authorize(PublicationPolicy::view, &publication).await?;
 
-    if publication.seen_at.is_none() {
-        update!(publication {
-            seen_at: Some(laravel::now().timestamp()),
-        })
-        .await?;
-    }
+    mark_seen(&mut publication).await?;
 
     let cases = visible_cases(user.id, ctx.firm.id).await?;
-    let linked = publication
-        .legal_case_id
-        .and_then(|id| cases.iter().find(|c| c.id == id));
-    if let Some(case) = linked {
-        // Opening a sealed case's publication is a view of the case (#99).
-        SealedCaseView::record(user.id, case, SURFACE_PUBLICATION).await?;
-    }
-    let linked_case = linked.map(case_summary);
+    let linked_case = record_linked_case(user.id, &publication, &cases).await?;
     let case_options: Vec<CaseSummary> = cases.iter().map(case_summary).collect();
 
-    let suggested_user = match publication.suggested_user_id {
-        Some(id) => User::find(id).await?.map(|u| MemberOption { id: u.id, name: u.name }),
-        None => None,
-    };
+    let suggested_user = suggested_user(&publication).await?;
     let deadlines = linked_deadlines(&publication).await?;
-    let revisions = PublicationRevision::query()
-        .filter(PublicationRevision::firm_id.eq(ctx.firm.id) & PublicationRevision::publication_id.eq(publication.id))
-        .count()
-        .await?;
+    let revisions = revision_count(&publication).await?;
 
     let can_manage = PublicationPolicy::manage(&user, &publication).await;
     let can_create_deadline = can_manage && DeadlinePolicy::create(&user, ctx.firm.id).await;
-    let members = if can_create_deadline {
-        firm_members(ctx.firm.id).await?
-    } else {
-        Vec::new()
+    let members = match can_create_deadline {
+        true => firm_members(ctx.firm.id).await?,
+        false => Vec::new(),
     };
 
     Ok(inertia::render(
@@ -246,6 +235,48 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         },
     )
     .without_ssr())
+}
+
+async fn record_linked_case(
+    user_id: i64,
+    publication: &Publication,
+    cases: &[LegalCase],
+) -> laravel::Result<Option<CaseSummary>> {
+    let linked = publication
+        .legal_case_id
+        .and_then(|id| cases.iter().find(|c| c.id == id));
+    if let Some(case) = linked {
+        // Opening a sealed case's publication is a view of the case (#99).
+        SealedCaseView::record(user_id, case, SURFACE_PUBLICATION).await?;
+    }
+    Ok(linked.map(case_summary))
+}
+
+async fn mark_seen(publication: &mut Publication) -> laravel::Result<()> {
+    if publication.seen_at.is_none() {
+        update!(publication {
+            seen_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+async fn suggested_user(publication: &Publication) -> laravel::Result<Option<MemberOption>> {
+    let Some(id) = publication.suggested_user_id else {
+        return Ok(None);
+    };
+    Ok(User::find(id).await?.map(|u| MemberOption { id: u.id, name: u.name }))
+}
+
+async fn revision_count(publication: &Publication) -> laravel::Result<u64> {
+    PublicationRevision::query()
+        .filter(
+            PublicationRevision::firm_id.eq(publication.firm_id)
+                & PublicationRevision::publication_id.eq(publication.id),
+        )
+        .count()
+        .await
 }
 
 /// The cases this user may see in the publications module (sealed-case allow-list, #28): listing, showing and
@@ -322,12 +353,16 @@ fn case_summary(legal_case: &LegalCase) -> CaseSummary {
 const PURGED_TEXT: &str =
     "Texto eliminado: prazo de retenção de 5 anos após o arquivamento definitivo do processo (LGPD).";
 
-fn view(publication: Publication, revisions: u64) -> PublicationView {
-    let content = publication.content();
-    let lawyers = content.raw_payload["destinatarioadvogados"]
-        .as_array()
-        .into_iter()
-        .flatten()
+fn visible_text(publication: &Publication, raw_text: &str) -> String {
+    match publication.content_purged_at {
+        Some(_) => PURGED_TEXT.to_string(),
+        None => html_to_text(raw_text),
+    }
+}
+
+fn lawyers_of(payload: &serde_json::Value) -> Vec<LawyerView> {
+    let entries = payload["destinatarioadvogados"].as_array().into_iter().flatten();
+    entries
         .map(|entry| {
             let lawyer = &entry["advogado"];
             let number = lawyer["numero_oab"].as_str().and_then(normalize_number);
@@ -337,7 +372,12 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
                 oab: number.zip(state).map(|(n, s)| format!("OAB/{s} {n}")),
             }
         })
-        .collect();
+        .collect()
+}
+
+fn view(publication: Publication, revisions: u64) -> PublicationView {
+    let content = publication.content();
+    let lawyers = lawyers_of(&content.raw_payload);
 
     PublicationView {
         court_ref: content
@@ -347,10 +387,7 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
             .and_then(|c| c.code()),
         cancelled: publication.is_cancelled(),
         // Scrubbed by the retention job (#105, ADR 0019): say why the text is gone.
-        text: match publication.content_purged_at {
-            Some(_) => PURGED_TEXT.to_string(),
-            None => html_to_text(&content.raw_text),
-        },
+        text: visible_text(&publication, &content.raw_text),
         lawyers,
         revisions,
         id: publication.id,

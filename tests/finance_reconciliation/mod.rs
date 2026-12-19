@@ -130,3 +130,30 @@ async fn grant_permission(firm_id: i64, user_id: i64, key: &str) -> laravel::Res
     }
     Ok(())
 }
+
+async fn only_line_of(firm_id: i64, import_id: i64) -> laravel::Result<i64> {
+    Ok(
+        query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm_id} AND import_id = {import_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+    )
+}
+
+/// Imports a one-line statement and returns the id of its only line.
+async fn imported_line(
+    firm_id: i64,
+    account_id: i64,
+    (member, admin_id): (i64, i64),
+    (txn_id, amount_cents): (&str, i64),
+) -> laravel::Result<i64> {
+    let imported = reconciliation::import_statement(
+        firm_id,
+        account_id,
+        one_line_statement(txn_id, amount_cents),
+        member,
+        admin_id,
+    )
+    .await?;
+    only_line_of(firm_id, imported.import_id).await
+}

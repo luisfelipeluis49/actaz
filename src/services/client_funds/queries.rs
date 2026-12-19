@@ -36,25 +36,26 @@ pub async fn statement(firm_id: i64, statement_id: i64) -> laravel::Result<Optio
         .find(|row| row.id == statement_id))
 }
 
+#[derive(FromRow)]
+struct StoredItem {
+    receipt_id: i64,
+    origin: String,
+    cleared_on: String,
+    legal_case_id: Option<i64>,
+    case_reference: Option<String>,
+    gross_cents: String,
+    fee_cents: String,
+    expense_cents: String,
+    tax_cents: String,
+    net_cents: String,
+    case_fee_agreement_id: Option<i64>,
+    authorization_kind: Option<String>,
+    authorization_reference: Option<Encrypted<String>>,
+    authorization_clause: Option<Encrypted<String>>,
+    authorization_signed_on: Option<String>,
+}
+
 pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementItemRow>> {
-    #[derive(FromRow)]
-    struct StoredItem {
-        receipt_id: i64,
-        origin: String,
-        cleared_on: String,
-        legal_case_id: Option<i64>,
-        case_reference: Option<String>,
-        gross_cents: String,
-        fee_cents: String,
-        expense_cents: String,
-        tax_cents: String,
-        net_cents: String,
-        case_fee_agreement_id: Option<i64>,
-        authorization_kind: Option<String>,
-        authorization_reference: Option<Encrypted<String>>,
-        authorization_clause: Option<Encrypted<String>>,
-        authorization_signed_on: Option<String>,
-    }
     let rows = db::query!(
         "SELECT i.receipt_id,i.origin,i.cleared_on::text AS cleared_on,i.legal_case_id,
         CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
@@ -71,56 +72,69 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
     .into_iter();
     let mut items = Vec::new();
     for row in rows {
-        let (authorization_kind, authorization_reference, authorization_clause, authorization_signed_on) =
-            if let Some(agreement_id) = row.case_fee_agreement_id {
-                let agreement = case_fees::agreement(firm_id, agreement_id).await?;
-                let clause = case_fees::retention_clause(firm_id, agreement_id).await?;
-                (
-                    Some("case_fee_agreement".to_owned()),
-                    agreement.contract_reference,
-                    clause,
-                    agreement.contract_reference_date,
-                )
-            } else {
-                (
-                    row.authorization_kind,
-                    row.authorization_reference.map(|value| value.as_str().to_owned()),
-                    row.authorization_clause.map(|value| value.as_str().to_owned()),
-                    row.authorization_signed_on,
-                )
-            };
-        items.push(StatementItemRow {
-            receipt_id: row.receipt_id,
-            origin: row.origin,
-            cleared_on: row.cleared_on,
-            legal_case_id: row.legal_case_id,
-            case_reference: row.case_reference,
-            gross_cents: row.gross_cents,
-            fee_cents: row.fee_cents,
-            expense_cents: row.expense_cents,
-            tax_cents: row.tax_cents,
-            net_cents: row.net_cents,
-            authorization_kind,
-            authorization_reference,
-            authorization_clause,
-            authorization_signed_on,
-        });
+        let basis = fee_basis(firm_id, &row).await?;
+        items.push(item_row(row, basis));
     }
     Ok(items)
 }
 
-pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementExpenseRow>> {
-    #[derive(FromRow)]
-    struct StoredExpense {
-        expense_id: i64,
-        amount_cents: String,
-        legal_case_id: i64,
-        case_reference: Option<String>,
-        category_name: String,
-        description: Encrypted<String>,
-        incurred_on: String,
-        proof_reference: Option<Encrypted<String>>,
+type FeeBasis = (Option<String>, Option<String>, Option<String>, Option<String>);
+
+/// (kind, reference, clause, signed on) of the retention authorization, or of the fee agreement that replaced it.
+async fn fee_basis(firm_id: i64, row: &StoredItem) -> laravel::Result<FeeBasis> {
+    if let Some(agreement_id) = row.case_fee_agreement_id {
+        let agreement = case_fees::agreement(firm_id, agreement_id).await?;
+        let clause = case_fees::retention_clause(firm_id, agreement_id).await?;
+        return Ok((
+            Some("case_fee_agreement".to_owned()),
+            agreement.contract_reference,
+            clause,
+            agreement.contract_reference_date,
+        ));
     }
+    Ok((
+        row.authorization_kind.clone(),
+        row.authorization_reference
+            .as_ref()
+            .map(|value| value.as_str().to_owned()),
+        row.authorization_clause.as_ref().map(|value| value.as_str().to_owned()),
+        row.authorization_signed_on.clone(),
+    ))
+}
+
+fn item_row(row: StoredItem, basis: FeeBasis) -> StatementItemRow {
+    let (authorization_kind, authorization_reference, authorization_clause, authorization_signed_on) = basis;
+    StatementItemRow {
+        receipt_id: row.receipt_id,
+        origin: row.origin,
+        cleared_on: row.cleared_on,
+        legal_case_id: row.legal_case_id,
+        case_reference: row.case_reference,
+        gross_cents: row.gross_cents,
+        fee_cents: row.fee_cents,
+        expense_cents: row.expense_cents,
+        tax_cents: row.tax_cents,
+        net_cents: row.net_cents,
+        authorization_kind,
+        authorization_reference,
+        authorization_clause,
+        authorization_signed_on,
+    }
+}
+
+#[derive(FromRow)]
+struct StoredExpense {
+    expense_id: i64,
+    amount_cents: String,
+    legal_case_id: i64,
+    case_reference: Option<String>,
+    category_name: String,
+    description: Encrypted<String>,
+    incurred_on: String,
+    proof_reference: Option<Encrypted<String>>,
+}
+
+pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementExpenseRow>> {
     db::query!(
         "SELECT se.expense_id,se.amount_cents::text AS amount_cents,e.legal_case_id,
             CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,

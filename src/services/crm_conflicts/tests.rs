@@ -6,18 +6,7 @@ use crate::models::{Contact, Firm, LegalCase};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-#[laravel::test(app = crate::testing::create)]
-async fn sealing_after_candidate_load_redacts_before_disclosure(app: Application) -> laravel::Result<()> {
-    app.seed(crate::seeders::database).await;
-    let firm = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await?;
-    let actor = User::query()
-        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
-        .first_or_fail()
-        .await?;
-    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+async fn create_opportunity(firm: &Firm, contact: &Contact) -> laravel::Result<Opportunity> {
     db::transaction(async |tx| {
         super::super::crm_funnel::lock_funnel(tx, firm.id).await?;
         let firm_id = firm.id;
@@ -36,10 +25,54 @@ async fn sealing_after_candidate_load_redacts_before_disclosure(app: Application
         .await
     })
     .await?;
-    let opportunity = Opportunity::query()
+    Opportunity::query()
         .filter(Opportunity::firm_id.eq(firm.id) & Opportunity::contact_id.eq(contact.id))
         .first_or_fail()
+        .await
+}
+
+async fn firm_and_actor() -> laravel::Result<(Firm, User)> {
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first_or_fail()
         .await?;
+    let actor = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
+    Ok((firm, actor))
+}
+
+async fn seal_case(legal_case: &mut LegalCase, opposing_party: &str) -> laravel::Result<()> {
+    let text = CaseText {
+        title: "Título protegido".into(),
+        opposing_party: Some(opposing_party.into()),
+        ..Default::default()
+    };
+    legal_case.write_text(text, true).await
+}
+
+fn matched_fixture(candidate: &candidates::Candidate) -> MatchedCandidate {
+    MatchedCandidate {
+        id: candidate.id,
+        source: Source::CaseOpponent,
+        label: "case_opponent",
+        was_sealed: candidate.sealed,
+        name: candidate.name.clone().unwrap(),
+        hits: vec![Hit {
+            fingerprints: vec!["fixture".into()],
+            kind: MatchKind::ExactName,
+            cleared: false,
+        }],
+    }
+}
+
+#[laravel::test(app = crate::testing::create)]
+async fn sealing_after_candidate_load_redacts_before_disclosure(app: Application) -> laravel::Result<()> {
+    app.seed(crate::seeders::database).await;
+    let (firm, actor) = firm_and_actor().await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+    let opportunity = create_opportunity(&firm, &contact).await?;
     let name = "Companhia Acácia";
     let mut legal_case = create!(LegalCase::factory() { firm_id: firm.id, opposing_party: name }).await?;
     let candidate = candidate_page(Source::CaseOpponent, firm.id, contact.id, legal_case.id - 1, 1)
@@ -49,37 +82,12 @@ async fn sealing_after_candidate_load_redacts_before_disclosure(app: Application
     assert!(!candidate.sealed);
     let initially_visible = HashSet::from([legal_case.id]);
 
-    legal_case
-        .write_text(
-            CaseText {
-                title: "Título protegido".into(),
-                opposing_party: Some(name.into()),
-                ..Default::default()
-            },
-            true,
-        )
-        .await?;
+    seal_case(&mut legal_case, name).await?;
 
     for redact_sealed in [false, true] {
-        let (screening, metadata) = disclose_hits(
-            &opportunity,
-            &actor,
-            vec![MatchedCandidate {
-                id: candidate.id,
-                source: Source::CaseOpponent,
-                label: "case_opponent",
-                was_sealed: candidate.sealed,
-                name: candidate.name.clone().unwrap(),
-                hits: vec![Hit {
-                    fingerprints: vec!["fixture".into()],
-                    kind: MatchKind::ExactName,
-                    cleared: false,
-                }],
-            }],
-            &initially_visible,
-            redact_sealed,
-        )
-        .await?;
+        let matched = vec![matched_fixture(&candidate)];
+        let (screening, metadata) =
+            disclose_hits(&opportunity, &actor, matched, &initially_visible, redact_sealed).await?;
         assert!(screening.report.unresolved);
         assert!(screening.fingerprints.is_empty());
         assert!(screening.report.sealed_disclosures.is_empty());

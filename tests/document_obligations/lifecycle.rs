@@ -4,7 +4,7 @@ use app::services::document_obligations::{self as ob, Closing, NewObligation};
 use app::services::follow_ups::sao_paulo_date;
 use laravel::db;
 use laravel::testing::prelude::*;
-use laravel::time::ToSpan;
+use laravel::time::{ToSpan, civil};
 
 // --- Lifecycle ------------------------------------------------------------------------------------------------------
 
@@ -86,41 +86,35 @@ async fn one_off_renewal_needs_a_date_and_terminal_replays_are_rejected(_: Appli
     Ok(())
 }
 
-#[laravel::test]
-async fn stale_tabs_and_snooze_bounds_are_enforced(_: Application) -> laravel::Result<()> {
-    let fx = fixture().await?;
-    let firm_id = fx.firm.id;
-    let id = add(firm_id, &fx.admin, "Certidão de regularidade", "2027-03-10", None, None).await?;
-
+/// Stale revisions are refused, and so is a cancel without a reason.
+async fn assert_stale_or_unreasoned_close_refused(firm_id: i64, admin_id: i64, id: i64) {
     assert!(
-        ob::close(firm_id, fx.admin.id, id, 99, Closing::Cumprida, None, None)
+        ob::close(firm_id, admin_id, id, 99, Closing::Cumprida, None, None)
             .await
             .is_err(),
         "stale revision"
     );
     assert!(
-        ob::close(firm_id, fx.admin.id, id, 1, Closing::Cancelada, None, None)
+        ob::close(firm_id, admin_id, id, 1, Closing::Cancelada, None, None)
             .await
             .is_err(),
         "cancel needs a reason"
     );
-    assert!(
-        ob::reassign(firm_id, fx.admin.id, id, 1, fx.colaborador.id)
-            .await
-            .is_ok()
-    );
+}
 
+/// Snoozes stay within the allowed window, need a reason, and must carry the current revision.
+async fn assert_snooze_bounds(firm_id: i64, admin_id: i64, id: i64) -> laravel::Result<()> {
     let today = sao_paulo_date(laravel::now().timestamp())?;
     let too_far = today.checked_add(15_i64.days()).expect("date");
     assert!(
-        ob::snooze(firm_id, fx.admin.id, id, 2, too_far, "Aguardando cartório")
+        ob::snooze(firm_id, admin_id, id, 2, too_far, "Aguardando cartório")
             .await
             .is_err()
     );
     assert!(
         ob::snooze(
             firm_id,
-            fx.admin.id,
+            admin_id,
             id,
             2,
             today.checked_add(3_i64.days()).expect("date"),
@@ -132,7 +126,7 @@ async fn stale_tabs_and_snooze_bounds_are_enforced(_: Application) -> laravel::R
     assert!(
         ob::snooze(
             firm_id,
-            fx.admin.id,
+            admin_id,
             id,
             2,
             today.checked_add(3_i64.days()).expect("date"),
@@ -141,11 +135,15 @@ async fn stale_tabs_and_snooze_bounds_are_enforced(_: Application) -> laravel::R
         .await
         .is_ok()
     );
-    // A snooze with a stale revision is refused.
+    assert_stale_snooze_refused(firm_id, admin_id, id, today).await
+}
+
+/// A snooze with a stale revision is refused.
+async fn assert_stale_snooze_refused(firm_id: i64, admin_id: i64, id: i64, today: civil::Date) -> laravel::Result<()> {
     assert!(
         ob::snooze(
             firm_id,
-            fx.admin.id,
+            admin_id,
             id,
             2,
             today.checked_add(3_i64.days()).expect("date"),
@@ -155,4 +153,19 @@ async fn stale_tabs_and_snooze_bounds_are_enforced(_: Application) -> laravel::R
         .is_err()
     );
     Ok(())
+}
+
+#[laravel::test]
+async fn stale_tabs_and_snooze_bounds_are_enforced(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
+    let firm_id = fx.firm.id;
+    let id = add(firm_id, &fx.admin, "Certidão de regularidade", "2027-03-10", None, None).await?;
+
+    assert_stale_or_unreasoned_close_refused(firm_id, fx.admin.id, id).await;
+    assert!(
+        ob::reassign(firm_id, fx.admin.id, id, 1, fx.colaborador.id)
+            .await
+            .is_ok()
+    );
+    assert_snooze_bounds(firm_id, fx.admin.id, id).await
 }

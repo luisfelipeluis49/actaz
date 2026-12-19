@@ -57,6 +57,17 @@ struct TimelineRow {
     opportunity_id: Option<i64>,
 }
 
+const TIMELINE_COLUMNS: [&str; 8] = [
+    "entry.id",
+    "entry.kind",
+    "entry.direction",
+    "author.name as author",
+    "entry.channel",
+    "entry.occurred_at",
+    "entry.corrects_interaction_id",
+    "entry.opportunity_id",
+];
+
 pub(super) async fn timeline(
     firm_id: i64,
     contact_id: i64,
@@ -80,16 +91,7 @@ pub(super) async fn timeline(
                 & col("correction.corrects_interaction_id").eq(col("entry.id")),
         )
         .filter(col("entry.firm_id").eq(firm_id) & col("entry.contact_id").eq(contact_id))
-        .select([
-            "entry.id",
-            "entry.kind",
-            "entry.direction",
-            "author.name as author",
-            "entry.channel",
-            "entry.occurred_at",
-            "entry.corrects_interaction_id",
-            "entry.opportunity_id",
-        ])
+        .select(TIMELINE_COLUMNS)
         .add_select((
             summary.alias("summary"),
             granted.alias("granted"),
@@ -100,26 +102,29 @@ pub(super) async fn timeline(
         .simple_paginate::<TimelineRow>(20)
         .await?;
 
-    Ok(page.map(|row| {
-        if !row.granted {
-            let mut metadata = json!({ "kind": row.kind, "occurred_at": row.occurred_at, "author": row.author });
-            if let Some(channel) = row.channel {
-                metadata["channel"] = json!(channel);
-            }
-            return metadata;
+    Ok(page.map(timeline_entry))
+}
+
+/// Entries the viewer is not granted keep only their metadata (kind, time, author, channel).
+fn timeline_entry(row: TimelineRow) -> Value {
+    if !row.granted {
+        let mut metadata = json!({ "kind": row.kind, "occurred_at": row.occurred_at, "author": row.author });
+        if let Some(channel) = row.channel {
+            metadata["channel"] = json!(channel);
         }
-        json!({
-            "id": row.id,
-            "kind": row.kind,
-            "direction": row.direction,
-            "occurred_at": row.occurred_at,
-            "channel": row.channel, "author": row.author,
-            "summary": row.summary.as_deref(),
-            "corrects_interaction_id": row.corrects_interaction_id,
-            "corrected": row.corrected,
-            "opportunity_id": row.opportunity_id,
-        })
-    }))
+        return metadata;
+    }
+    json!({
+        "id": row.id,
+        "kind": row.kind,
+        "direction": row.direction,
+        "occurred_at": row.occurred_at,
+        "channel": row.channel, "author": row.author,
+        "summary": row.summary.as_deref(),
+        "corrects_interaction_id": row.corrects_interaction_id,
+        "corrected": row.corrected,
+        "opportunity_id": row.opportunity_id,
+    })
 }
 
 pub async fn store(
@@ -134,7 +139,14 @@ pub async fn store(
     if !supervised {
         user.authorize(ContactInteractionPolicy::create, firm_id).await?;
     }
-    let mut legal_access = can_perform_legal_triage(&ctx).await?;
+    let legal_access = can_perform_legal_triage(&ctx).await?;
+    let target = InteractionTarget {
+        user: &user,
+        request: &request,
+        firm_id,
+        contact_id,
+        supervised,
+    };
     db::transaction(async |tx| {
         // Serialize entries and corrections with the consent disposition for this contact.
         tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
@@ -143,132 +155,217 @@ pub async fn store(
             .scalar::<i64>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-
-        let scope = ContactInteraction::firm_id.eq(firm_id) & ContactInteraction::contact_id.eq(contact_id);
-        let InteractionTargets {
-            corrects_interaction_id,
-            opportunity_id: linked_opportunity,
-        } = request.parse()?;
-        if let Some(id) = linked_opportunity {
-            Opportunity::query()
-                .filter(
-                    Opportunity::firm_id.eq(firm_id) & Opportunity::contact_id.eq(contact_id) & Opportunity::id.eq(id),
-                )
-                .first_or_fail()
-                .await?;
-        }
-        let original = if let Some(original_id) = corrects_interaction_id {
-            let mut original = db::table("contact_interactions")
-                .select(["id", "kind", "direction", "administrative", "opportunity_id"])
-                .filter(scope.clone() & ContactInteraction::id.eq(original_id));
-            if !legal_access && !supervised {
-                original = original.filter(ContactInteraction::administrative.eq(true));
-            }
-            Some(
-                original
-                    .first::<InteractionCategory>()
-                    .await?
-                    .ok_or_else(|| laravel::abort(404))?,
-            )
-        } else {
-            None
-        };
-
-        if supervised {
-            let id = match &original {
-                Some(original) => original.opportunity_id,
-                None => linked_opportunity,
-            }
-            .ok_or_else(|| {
-                field_error(
-                    "opportunity_id",
-                    "Vincule a interação a uma oportunidade em que você atua como assistente.",
-                )
-            })?;
-            let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, id).await?;
-            user.authorize(OpportunityPolicy::assist, &opportunity).await?;
-            legal_access = true;
-        }
-
-        let input: StoreInteractionInput = request.validate().await?;
-        let local_time = civil::DateTime::strptime("%Y-%m-%dT%H:%M", &input.occurred_at)
-            .map_err(|_| field_error("occurred_at", "Informe data e hora válidas."))?;
-        let occurred_at = tz::TimeZone::get(TIME_ZONE)?
-            .to_ambiguous_timestamp(local_time)
-            .unambiguous()
-            .map_err(|_| {
-                field_error(
-                    "occurred_at",
-                    "Escolha um horário que exista e não se repita no fuso de São Paulo.",
-                )
-            })?;
-        let summary = input.summary.trim();
-        if summary.is_empty() {
-            return Err(field_error("summary", "Informe o resumo da interação."));
-        }
-
-        let (kind, direction, administrative, opportunity_id) = if let Some(original) = original {
-            if ContactInteraction::query()
-                .filter(scope & ContactInteraction::corrects_interaction_id.eq(original.id))
-                .exists()
-                .await?
-            {
-                return Err(field_error(
-                    "corrects_interaction_id",
-                    "Este registro já foi corrigido.",
-                ));
-            }
-            (
-                original.kind,
-                original.direction,
-                original.administrative,
-                original.opportunity_id,
-            )
-        } else {
-            let kind = input
-                .kind
-                .ok_or_else(|| field_error("kind", "Selecione o tipo de interação."))?;
-            let direction = input
-                .direction
-                .ok_or_else(|| field_error("direction", "Selecione a direção."))?;
-            let administrative = matches!(kind.as_str(), "agendamento" | "documentos")
-                || (matches!(kind.as_str(), "ligacao" | "email") && direction == "saida" && input.for_scheduling);
-            if !legal_access && !administrative {
-                return Err(field_error("kind", "Registre apenas interações administrativas."));
-            }
-            (kind, direction, administrative, linked_opportunity)
-        };
-
-        let interaction = create!(ContactInteraction {
-            firm_id: firm_id,
-            contact_id: contact_id,
-            author_user_id: Some(user.id),
-            kind: kind,
-            direction: direction,
-            occurred_at: occurred_at,
-            administrative: administrative,
-            summary: Some(summary.to_owned()),
-            corrects_interaction_id: corrects_interaction_id,
-            opportunity_id: opportunity_id,
-        })
-        .await?;
-        ContactInteractionLogged {
-            firm_id,
-            actor_user_id: Some(user.id),
-            contact_id,
-            interaction_id: interaction.id,
-            direction: interaction.direction,
-            corrects_interaction_id: interaction.corrects_interaction_id,
-            opportunity_id: interaction.opportunity_id,
-        }
-        .dispatch()
-        .await
+        record_interaction(&target, legal_access).await
     })
     .await?;
 
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
 }
 
+/// Who is recording an interaction on which contact, shared by the steps of [`store`].
+struct InteractionTarget<'a> {
+    user: &'a User,
+    request: &'a Request,
+    firm_id: i64,
+    contact_id: i64,
+    supervised: bool,
+}
+
+/// The stored shape of a new entry: copied from the original when correcting, else from the form.
+struct InteractionFields {
+    kind: String,
+    direction: String,
+    administrative: bool,
+    opportunity_id: Option<i64>,
+}
+
+impl InteractionTarget<'_> {
+    /// The contact must really be linked to the opportunity (404 otherwise).
+    async fn check_opportunity(&self, id: i64) -> laravel::Result<()> {
+        Opportunity::query()
+            .filter(
+                Opportunity::firm_id.eq(self.firm_id)
+                    & Opportunity::contact_id.eq(self.contact_id)
+                    & Opportunity::id.eq(id),
+            )
+            .first_or_fail()
+            .await?;
+        Ok(())
+    }
+
+    /// The entry being corrected; without legal access only administrative entries are visible.
+    async fn load_original(&self, id: i64, legal_access: bool) -> laravel::Result<InteractionCategory> {
+        let mut original = db::table("contact_interactions")
+            .select(["id", "kind", "direction", "administrative", "opportunity_id"])
+            .filter(
+                ContactInteraction::firm_id.eq(self.firm_id)
+                    & ContactInteraction::contact_id.eq(self.contact_id)
+                    & ContactInteraction::id.eq(id),
+            );
+        if !legal_access && !self.supervised {
+            original = original.filter(ContactInteraction::administrative.eq(true));
+        }
+        original
+            .first::<InteractionCategory>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
+    /// A supervised assistant may only log entries on an opportunity they assist.
+    async fn authorize_assist(
+        &self,
+        original: Option<&InteractionCategory>,
+        linked: Option<i64>,
+    ) -> laravel::Result<()> {
+        let id = match original {
+            Some(original) => original.opportunity_id,
+            None => linked,
+        }
+        .ok_or_else(|| {
+            field_error(
+                "opportunity_id",
+                "Vincule a interação a uma oportunidade em que você atua como assistente.",
+            )
+        })?;
+        let opportunity = crate::services::crm_funnel::lock_opportunity(self.firm_id, id).await?;
+        self.user.authorize(OpportunityPolicy::assist, &opportunity).await
+    }
+
+    /// A correction copies the original and may only happen once; a new entry comes from the form.
+    async fn resolve_fields(
+        &self,
+        original: Option<InteractionCategory>,
+        input: StoreInteractionInput,
+        legal_access: bool,
+        linked_opportunity: Option<i64>,
+    ) -> laravel::Result<InteractionFields> {
+        let Some(original) = original else {
+            return fields_from_form(input, legal_access, linked_opportunity);
+        };
+        let already_corrected = ContactInteraction::query()
+            .filter(
+                ContactInteraction::firm_id.eq(self.firm_id)
+                    & ContactInteraction::contact_id.eq(self.contact_id)
+                    & ContactInteraction::corrects_interaction_id.eq(original.id),
+            )
+            .exists()
+            .await?;
+        if already_corrected {
+            return Err(field_error(
+                "corrects_interaction_id",
+                "Este registro já foi corrigido.",
+            ));
+        }
+        Ok(InteractionFields {
+            kind: original.kind,
+            direction: original.direction,
+            administrative: original.administrative,
+            opportunity_id: original.opportunity_id,
+        })
+    }
+}
+
+fn fields_from_form(
+    input: StoreInteractionInput,
+    legal_access: bool,
+    linked_opportunity: Option<i64>,
+) -> laravel::Result<InteractionFields> {
+    let kind = input
+        .kind
+        .ok_or_else(|| field_error("kind", "Selecione o tipo de interação."))?;
+    let direction = input
+        .direction
+        .ok_or_else(|| field_error("direction", "Selecione a direção."))?;
+    let administrative = matches!(kind.as_str(), "agendamento" | "documentos")
+        || (matches!(kind.as_str(), "ligacao" | "email") && direction == "saida" && input.for_scheduling);
+    if !legal_access && !administrative {
+        return Err(field_error("kind", "Registre apenas interações administrativas."));
+    }
+    Ok(InteractionFields {
+        kind,
+        direction,
+        administrative,
+        opportunity_id: linked_opportunity,
+    })
+}
+
+fn parse_occurred_at(value: &str) -> laravel::Result<Timestamp> {
+    let local_time = civil::DateTime::strptime("%Y-%m-%dT%H:%M", value)
+        .map_err(|_| field_error("occurred_at", "Informe data e hora válidas."))?;
+    tz::TimeZone::get(TIME_ZONE)?
+        .to_ambiguous_timestamp(local_time)
+        .unambiguous()
+        .map_err(|_| {
+            field_error(
+                "occurred_at",
+                "Escolha um horário que exista e não se repita no fuso de São Paulo.",
+            )
+        })
+}
+
+/// Runs inside the contact-locked transaction of [`store`].
+async fn record_interaction(target: &InteractionTarget<'_>, mut legal_access: bool) -> laravel::Result<()> {
+    let InteractionTargets {
+        corrects_interaction_id,
+        opportunity_id: linked_opportunity,
+    } = target.request.parse()?;
+    if let Some(id) = linked_opportunity {
+        target.check_opportunity(id).await?;
+    }
+    let original = match corrects_interaction_id {
+        Some(id) => Some(target.load_original(id, legal_access).await?),
+        None => None,
+    };
+    if target.supervised {
+        target.authorize_assist(original.as_ref(), linked_opportunity).await?;
+        legal_access = true;
+    }
+
+    let input: StoreInteractionInput = target.request.validate().await?;
+    let occurred_at = parse_occurred_at(&input.occurred_at)?;
+    let summary = input.summary.trim().to_owned();
+    if summary.is_empty() {
+        return Err(field_error("summary", "Informe o resumo da interação."));
+    }
+    let fields = target
+        .resolve_fields(original, input, legal_access, linked_opportunity)
+        .await?;
+
+    log_interaction(target, fields, occurred_at, summary, corrects_interaction_id).await
+}
+
+async fn log_interaction(
+    target: &InteractionTarget<'_>,
+    fields: InteractionFields,
+    occurred_at: Timestamp,
+    summary: String,
+    corrects_interaction_id: Option<i64>,
+) -> laravel::Result<()> {
+    let interaction = create!(ContactInteraction {
+        firm_id: target.firm_id,
+        contact_id: target.contact_id,
+        author_user_id: Some(target.user.id),
+        kind: fields.kind,
+        direction: fields.direction,
+        occurred_at: occurred_at,
+        administrative: fields.administrative,
+        summary: Some(summary),
+        corrects_interaction_id: corrects_interaction_id,
+        opportunity_id: fields.opportunity_id,
+    })
+    .await?;
+    ContactInteractionLogged {
+        firm_id: target.firm_id,
+        actor_user_id: Some(target.user.id),
+        contact_id: target.contact_id,
+        interaction_id: interaction.id,
+        direction: interaction.direction,
+        corrects_interaction_id: interaction.corrects_interaction_id,
+        opportunity_id: interaction.opportunity_id,
+    }
+    .dispatch()
+    .await
+}
 #[derive(db::FromRow)]
 struct InteractionCategory {
     id: i64,

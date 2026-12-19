@@ -67,58 +67,77 @@ pub async fn rows(
         .get()
         .await?;
 
-    let clients: HashMap<i64, String> = DomicilioClient::query()
-        .filter(DomicilioClient::firm_id.eq(firm_id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|c| (c.id, c.legal_name))
-        .collect();
-    let case_ids: Vec<i64> = communications.iter().filter_map(|c| c.legal_case_id).collect();
-    let cases: HashMap<i64, LegalCase> = LegalCase::query()
-        .filter(LegalCase::id.is_in(&case_ids) & LegalCase::visible_to(user.id, firm_id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|c| (c.id, c))
-        .collect();
-    let deadline_ids: Vec<i64> = communications.iter().filter_map(|c| c.deadline_id).collect();
-    let deadlines: HashMap<i64, civil::Date> = Deadline::query()
-        .filter(Deadline::id.is_in(&deadline_ids) & Deadline::firm_id.eq(firm_id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|d| (d.id, d.fatal_deadline))
-        .collect();
-
+    let lookups = RowLookups::load(user, firm_id, &communications).await?;
     Ok(communications
         .into_iter()
-        .map(|c| {
-            let case = c.legal_case_id.and_then(|id| cases.get(&id));
-            CommunicationRow {
-                id: c.id,
-                client_id: c.domicilio_client_id,
-                client_name: clients.get(&c.domicilio_client_id).cloned().unwrap_or_default(),
-                legal_case_id: c.legal_case_id,
-                case_title: case.map(|c| c.text().title),
-                case_number: number_for(&c, case, can_manage),
-                type_label: type_label(&c.communication_type),
-                communication_type: c.communication_type,
-                court_name: c.court_name,
-                court_unit: c.court_unit,
-                sent_on: c.sent_on,
-                ciencia_due_on: c.ciencia_due_on,
-                portal_status: c.portal_status,
-                outcome: c.outcome,
-                alert_kind: c.alert_kind,
-                suggested_task_due_on: c.suggested_task_due_on,
-                task_id: c.task_id,
-                deadline_id: c.deadline_id,
-                fatal_deadline: c.deadline_id.and_then(|id| deadlines.get(&id).copied()),
-                opened_at: c.opened_at,
-            }
-        })
+        .map(|c| communication_row(c, &lookups, can_manage))
         .collect())
+}
+
+/// Client names, visible cases and fatal deadlines the listed communications refer to.
+struct RowLookups {
+    clients: HashMap<i64, String>,
+    cases: HashMap<i64, LegalCase>,
+    deadlines: HashMap<i64, civil::Date>,
+}
+
+impl RowLookups {
+    async fn load(user: &User, firm_id: i64, communications: &[DomicilioCommunication]) -> laravel::Result<Self> {
+        let clients = DomicilioClient::query()
+            .filter(DomicilioClient::firm_id.eq(firm_id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|c| (c.id, c.legal_name))
+            .collect();
+        let case_ids: Vec<i64> = communications.iter().filter_map(|c| c.legal_case_id).collect();
+        let cases = LegalCase::query()
+            .filter(LegalCase::id.is_in(&case_ids) & LegalCase::visible_to(user.id, firm_id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|c| (c.id, c))
+            .collect();
+        let deadline_ids: Vec<i64> = communications.iter().filter_map(|c| c.deadline_id).collect();
+        let deadlines = Deadline::query()
+            .filter(Deadline::id.is_in(&deadline_ids) & Deadline::firm_id.eq(firm_id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|d| (d.id, d.fatal_deadline))
+            .collect();
+        Ok(Self {
+            clients,
+            cases,
+            deadlines,
+        })
+    }
+}
+
+fn communication_row(c: DomicilioCommunication, lookups: &RowLookups, can_manage: bool) -> CommunicationRow {
+    let case = c.legal_case_id.and_then(|id| lookups.cases.get(&id));
+    CommunicationRow {
+        id: c.id,
+        client_id: c.domicilio_client_id,
+        client_name: lookups.clients.get(&c.domicilio_client_id).cloned().unwrap_or_default(),
+        legal_case_id: c.legal_case_id,
+        case_title: case.map(|c| c.text().title),
+        case_number: number_for(&c, case, can_manage),
+        type_label: type_label(&c.communication_type),
+        communication_type: c.communication_type,
+        court_name: c.court_name,
+        court_unit: c.court_unit,
+        sent_on: c.sent_on,
+        ciencia_due_on: c.ciencia_due_on,
+        portal_status: c.portal_status,
+        outcome: c.outcome,
+        alert_kind: c.alert_kind,
+        suggested_task_due_on: c.suggested_task_due_on,
+        task_id: c.task_id,
+        deadline_id: c.deadline_id,
+        fatal_deadline: c.deadline_id.and_then(|id| lookups.deadlines.get(&id).copied()),
+        opened_at: c.opened_at,
+    }
 }
 
 /// The linked case's number (through `LegalCase::text`), else the listed number, masked when the court flagged the
@@ -155,59 +174,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     let can_manage = DomicilioPolicy::manage(&user, ctx.firm.id).await;
     let can_work = DomicilioPolicy::work(&user, &communication).await;
 
-    let legal_case = match communication.legal_case_id {
-        Some(case_id) => Some(LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?),
-        None => None,
-    };
-    if let Some(case) = &legal_case {
-        crate::models::SealedCaseView::record(user.id, case, "domicilio_communication").await?;
-    }
-
+    let legal_case = record_case_view(&user, ctx.firm.id, &communication).await?;
     let open_blockers = open_blockers(&user, &client, &communication).await?;
-    let cases: Vec<CaseOption> = if can_work {
-        let mut cases: Vec<CaseOption> = LegalCase::query()
-            .filter(LegalCase::visible_to(user.id, ctx.firm.id))
-            .get()
-            .await?
-            .into_iter()
-            .map(|c| CaseOption {
-                id: c.id,
-                title: c.text().title,
-            })
-            .collect();
-        cases.sort_by_cached_key(|c| (c.title.to_lowercase(), c.id));
-        cases
-    } else {
-        Vec::new()
-    };
-    let publications: Vec<PublicationOption> = match &legal_case {
-        Some(case) if can_work => Publication::query()
-            .filter(
-                Publication::firm_id.eq(ctx.firm.id)
-                    & Publication::legal_case_id.eq(case.id)
-                    & Publication::source.ne("stf_manual"),
-            )
-            .order_by(Publication::availability_date.desc())
-            .limit(50)
-            .get()
-            .await?
-            .into_iter()
-            .map(|p| PublicationOption {
-                id: p.id,
-                availability_date: p.availability_date,
-                tribunal: p.tribunal,
-            })
-            .collect(),
+    let cases = case_options(&user, ctx.firm.id, can_work).await?;
+    let publications = match &legal_case {
+        Some(case) if can_work => publication_options(ctx.firm.id, case.id).await?,
         _ => Vec::new(),
     };
-    let deadline = match communication.deadline_id {
-        Some(id) => Deadline::query()
-            .filter(Deadline::id.eq(id) & Deadline::firm_id.eq(ctx.firm.id))
-            .first()
-            .await?
-            .map(|d| json!({ "id": d.id, "title": d.title, "fatal_deadline": d.fatal_deadline })),
-        None => None,
-    };
+    let deadline = linked_deadline(ctx.firm.id, communication.deadline_id).await?;
     let content = communication.opened_content();
     let row = rows(&user, ctx.firm.id, Some(client.id), can_manage)
         .await?
@@ -219,20 +193,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         props! {
             firm => ctx.firm,
             communication => row,
-            client => json!({
-                "id": client.id,
-                "legal_name": client.legal_name,
-                "cnpj": client.formatted_cnpj(),
-                "legal_nature": client.legal_nature,
-            }),
-            details => json!({
-                "intimation_kind": communication.intimation_kind,
-                "personal": communication.personal,
-                "term_length": communication.term_length,
-                "term_unit": communication.term_unit,
-                "portal_ciencia_on": communication.portal_ciencia_on,
-                "djen_publication_id": communication.djen_publication_id,
-            }),
+            client => client_summary(&client),
+            details => communication_details(&communication),
             content => content.map(|c| json!({ "links": c.links, "additional_links": c.additional_links })),
             deadline => deadline,
             confirmation_text => confirmation_text(&client, &communication),
@@ -243,6 +205,90 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         },
     )
     .without_ssr())
+}
+
+async fn record_case_view(
+    user: &User,
+    firm_id: i64,
+    communication: &DomicilioCommunication,
+) -> laravel::Result<Option<LegalCase>> {
+    let Some(case_id) = communication.legal_case_id else {
+        return Ok(None);
+    };
+    let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+    crate::models::SealedCaseView::record(user.id, &case, "domicilio_communication").await?;
+    Ok(Some(case))
+}
+
+fn client_summary(client: &DomicilioClient) -> serde_json::Value {
+    json!({
+        "id": client.id,
+        "legal_name": client.legal_name,
+        "cnpj": client.formatted_cnpj(),
+        "legal_nature": client.legal_nature,
+    })
+}
+
+fn communication_details(communication: &DomicilioCommunication) -> serde_json::Value {
+    json!({
+        "intimation_kind": communication.intimation_kind,
+        "personal": communication.personal,
+        "term_length": communication.term_length,
+        "term_unit": communication.term_unit,
+        "portal_ciencia_on": communication.portal_ciencia_on,
+        "djen_publication_id": communication.djen_publication_id,
+    })
+}
+
+async fn case_options(user: &User, firm_id: i64, can_work: bool) -> laravel::Result<Vec<CaseOption>> {
+    if !can_work {
+        return Ok(Vec::new());
+    }
+    let cases = LegalCase::query()
+        .filter(LegalCase::visible_to(user.id, firm_id))
+        .get()
+        .await?;
+    let mut cases: Vec<CaseOption> = cases
+        .into_iter()
+        .map(|c| CaseOption {
+            id: c.id,
+            title: c.text().title,
+        })
+        .collect();
+    cases.sort_by_cached_key(|c| (c.title.to_lowercase(), c.id));
+    Ok(cases)
+}
+
+async fn publication_options(firm_id: i64, case_id: i64) -> laravel::Result<Vec<PublicationOption>> {
+    let publications = Publication::query()
+        .filter(
+            Publication::firm_id.eq(firm_id)
+                & Publication::legal_case_id.eq(case_id)
+                & Publication::source.ne("stf_manual"),
+        )
+        .order_by(Publication::availability_date.desc())
+        .limit(50)
+        .get()
+        .await?;
+    Ok(publications
+        .into_iter()
+        .map(|p| PublicationOption {
+            id: p.id,
+            availability_date: p.availability_date,
+            tribunal: p.tribunal,
+        })
+        .collect())
+}
+
+async fn linked_deadline(firm_id: i64, deadline_id: Option<i64>) -> laravel::Result<Option<serde_json::Value>> {
+    let Some(id) = deadline_id else {
+        return Ok(None);
+    };
+    let deadline = Deadline::query()
+        .filter(Deadline::id.eq(id) & Deadline::firm_id.eq(firm_id))
+        .first()
+        .await?;
+    Ok(deadline.map(|d| json!({ "id": d.id, "title": d.title, "fatal_deadline": d.fatal_deadline })))
 }
 
 /// Why this user cannot open the communication now (pt-BR), or an empty list when they can (J3).
@@ -290,6 +336,60 @@ pub struct LinkInput {
 
 /// Links the communication to a case (and optionally to the DJEN publication of the same act). A communication whose
 /// ciência was already taken gets its deadline right away.
+async fn validate_link(
+    user: &User,
+    firm_id: i64,
+    communication: &DomicilioCommunication,
+    input: &LinkInput,
+) -> laravel::Result<()> {
+    if !LegalCase::can_view_id(user.id, firm_id, Some(input.legal_case_id)).await? {
+        return Err(field_error("legal_case_id", "Selecione um processo do escritório."));
+    }
+    if communication.deadline_id.is_some() && communication.legal_case_id != Some(input.legal_case_id) {
+        return Err(field_error(
+            "legal_case_id",
+            "A comunicação já gerou um prazo; o processo não pode mais ser trocado.",
+        ));
+    }
+    let Some(publication_id) = input.djen_publication_id else {
+        return Ok(());
+    };
+    let valid = Publication::query()
+        .filter(
+            Publication::id.eq(publication_id)
+                & Publication::firm_id.eq(firm_id)
+                & Publication::legal_case_id.eq(input.legal_case_id),
+        )
+        .exists()
+        .await?;
+    if valid {
+        Ok(())
+    } else {
+        Err(field_error(
+            "djen_publication_id",
+            "Selecione uma publicação deste processo.",
+        ))
+    }
+}
+
+/// Applies a still-pending outcome now that the case is linked; returns the status message.
+async fn apply_pending_outcome(
+    firm_id: i64,
+    communication: &DomicilioCommunication,
+    user_id: i64,
+) -> laravel::Result<&'static str> {
+    if communication.outcome != OUTCOME_PENDING {
+        return Ok("Comunicação vinculada ao processo.");
+    }
+    let client = DomicilioClient::find_for_firm(firm_id, communication.domicilio_client_id).await?;
+    match outcomes::apply(&client, communication.clone(), Some(user_id)).await? {
+        outcomes::Applied::DeadlineCreated(_) | outcomes::Applied::DeadlineUpdated(_) => {
+            Ok("Comunicação vinculada; o prazo foi criado.")
+        }
+        _ => Ok("Comunicação vinculada ao processo."),
+    }
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -300,31 +400,7 @@ pub async fn update(
     user.authorize(DomicilioPolicy::work, &communication).await?;
     let input = request.validate::<LinkInput>().await?;
 
-    if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(input.legal_case_id)).await? {
-        return Err(field_error("legal_case_id", "Selecione um processo do escritório."));
-    }
-    if communication.deadline_id.is_some() && communication.legal_case_id != Some(input.legal_case_id) {
-        return Err(field_error(
-            "legal_case_id",
-            "A comunicação já gerou um prazo; o processo não pode mais ser trocado.",
-        ));
-    }
-    if let Some(publication_id) = input.djen_publication_id {
-        let valid = Publication::query()
-            .filter(
-                Publication::id.eq(publication_id)
-                    & Publication::firm_id.eq(ctx.firm.id)
-                    & Publication::legal_case_id.eq(input.legal_case_id),
-            )
-            .exists()
-            .await?;
-        if !valid {
-            return Err(field_error(
-                "djen_publication_id",
-                "Selecione uma publicação deste processo.",
-            ));
-        }
-    }
+    validate_link(&user, ctx.firm.id, &communication, &input).await?;
 
     update!(communication {
         legal_case_id: Some(input.legal_case_id),
@@ -341,15 +417,6 @@ pub async fn update(
     )
     .await?;
 
-    let mut message = "Comunicação vinculada ao processo.";
-    if communication.outcome == OUTCOME_PENDING {
-        let client = DomicilioClient::find_for_firm(ctx.firm.id, communication.domicilio_client_id).await?;
-        if let outcomes::Applied::DeadlineCreated(_) | outcomes::Applied::DeadlineUpdated(_) =
-            outcomes::apply(&client, communication.clone(), Some(user.id)).await?
-        {
-            message = "Comunicação vinculada; o prazo foi criado.";
-        }
-    }
-
+    let message = apply_pending_outcome(ctx.firm.id, &communication, user.id).await?;
     Ok(Redirect::to(communication_path(communication.id)).with("status", message))
 }

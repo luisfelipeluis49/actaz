@@ -23,28 +23,19 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     if raw_target_is_present(raw.page.as_ref()) && target_id(raw.page.as_ref()).is_none() {
         return Err(field_error("page", "Informe uma página válida."));
     }
-    if let Some(case_id) = case_id {
-        user.authorize(CaseExpensePolicy::log, ctx.firm.id).await?;
-        let legal_case = visible_case(&user, ctx.firm.id, case_id).await?;
-        let contact_id = resolve_contact_filter(&raw, ctx.firm.id).await?;
-        let (status, funding) = validate_filters(&raw)?;
-        return render(
-            &user,
-            &ctx,
-            Some(legal_case.id),
-            contact_id,
-            status.as_deref(),
-            funding.as_deref(),
-            page,
-        )
-        .await;
-    }
+    let legal_case_id = match case_id {
+        Some(case_id) => {
+            user.authorize(CaseExpensePolicy::log, ctx.firm.id).await?;
+            Some(visible_case(&user, ctx.firm.id, case_id).await?.id)
+        }
+        None => None,
+    };
     let contact_id = resolve_contact_filter(&raw, ctx.firm.id).await?;
     let (status, funding) = validate_filters(&raw)?;
     render(
         &user,
         &ctx,
-        None,
+        legal_case_id,
         contact_id,
         status.as_deref(),
         funding.as_deref(),
@@ -79,16 +70,7 @@ async fn render(
     }
     let can_manage = FinancePolicy::manage(user, ctx.firm.id).await;
     let can_log = CaseExpensePolicy::log(user, ctx.firm.id).await;
-    let accounts = if can_manage {
-        finance::accounts(ctx.firm.id).await?
-    } else {
-        Vec::new()
-    };
-    let categories = finance::categories(ctx.firm.id)
-        .await?
-        .into_iter()
-        .filter(|category| category.nature == "despesa" && category.active)
-        .collect::<Vec<_>>();
+    let (accounts, categories) = lookups(ctx, can_manage).await?;
     Ok(inertia::render(
         "Erp/Finance/Expenses",
         props! {
@@ -110,6 +92,24 @@ async fn render(
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Accounts (finance managers only) and the active expense categories for the filters and forms.
+async fn lookups(
+    ctx: &FirmContext,
+    can_manage: bool,
+) -> laravel::Result<(Vec<finance::Account>, Vec<finance::Category>)> {
+    let accounts = if can_manage {
+        finance::accounts(ctx.firm.id).await?
+    } else {
+        Vec::new()
+    };
+    let categories = finance::categories(ctx.firm.id)
+        .await?
+        .into_iter()
+        .filter(|category| category.nature == "despesa" && category.active)
+        .collect();
+    Ok((accounts, categories))
 }
 
 async fn resolve_contact_filter(raw: &ExpenseFilterTargets, firm_id: i64) -> laravel::Result<Option<i64>> {

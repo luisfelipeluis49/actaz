@@ -15,6 +15,48 @@ struct FiscalProfile {
     revenue_recognition: String,
 }
 
+/// Hides the case behind an entry when the user may not see it (or it is gone); records a view otherwise.
+async fn mask_entry_case(user: &User, firm_id: i64, entry: &mut finance::Entry) -> laravel::Result<()> {
+    let Some(case_id) = entry.legal_case_id else {
+        return Ok(());
+    };
+    if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
+        hide_entry_case(entry);
+        return Ok(());
+    }
+    let legal_case = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+        .first()
+        .await?;
+    let Some(legal_case) = legal_case else {
+        hide_entry_case(entry);
+        return Ok(());
+    };
+    if LegalCasePolicy::view(user, &legal_case).await {
+        SealedCaseView::record(user.id, &legal_case, "finance_entry").await?;
+        let text = legal_case.text();
+        entry.case_reference = Some(text.case_number.unwrap_or(text.title));
+    } else {
+        hide_entry_case(entry);
+    }
+    Ok(())
+}
+
+fn hide_entry_case(entry: &mut finance::Entry) {
+    entry.case_reference = Some("Processo restrito".to_owned());
+    entry.description = "Processo restrito".to_owned();
+    entry.reversal_reason = Some("Processo restrito".to_owned());
+}
+
+async fn fiscal_profile(firm_id: i64) -> laravel::Result<FiscalProfile> {
+    db::query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm_id}")
+        .select_as::<FiscalProfile>()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| laravel::abort(404))
+}
+
 pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
@@ -23,41 +65,9 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let categories = finance::categories(firm_id).await?;
     let mut entries = finance::entries(firm_id).await?;
     for entry in &mut entries {
-        let Some(case_id) = entry.legal_case_id else {
-            continue;
-        };
-        if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
-            entry.case_reference = Some("Processo restrito".to_owned());
-            entry.description = "Processo restrito".to_owned();
-            entry.reversal_reason = Some("Processo restrito".to_owned());
-            continue;
-        }
-        let legal_case = LegalCase::query()
-            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
-            .first()
-            .await?;
-        let Some(legal_case) = legal_case else {
-            entry.case_reference = Some("Processo restrito".to_owned());
-            entry.description = "Processo restrito".to_owned();
-            entry.reversal_reason = Some("Processo restrito".to_owned());
-            continue;
-        };
-        if LegalCasePolicy::view(&user, &legal_case).await {
-            SealedCaseView::record(user.id, &legal_case, "finance_entry").await?;
-            let text = legal_case.text();
-            entry.case_reference = Some(text.case_number.unwrap_or(text.title));
-        } else {
-            entry.case_reference = Some("Processo restrito".to_owned());
-            entry.description = "Processo restrito".to_owned();
-            entry.reversal_reason = Some("Processo restrito".to_owned());
-        }
+        mask_entry_case(&user, firm_id, entry).await?;
     }
-    let fiscal = db::query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm_id}")
-        .select_as::<FiscalProfile>()
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| laravel::abort(404))?;
+    let fiscal = fiscal_profile(firm_id).await?;
     let personal_expense_warning = fiscal.legal_form == "autonomo_pf";
     let client_fund_overdue_count = crate::services::client_funds::receipts(firm_id)
         .await?
@@ -239,13 +249,8 @@ struct FiscalInput {
     revenue_recognition: Option<String>,
 }
 
-pub(super) async fn update_fiscal_profile(
-    Authenticated(user): Authenticated<User>,
-    request: Request,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let input: FiscalInput = request.validate().await?;
+/// Validates the fiscal profile and returns the effective revenue-recognition method.
+fn fiscal_recognition(input: &FiscalInput) -> laravel::Result<&str> {
     if !["autonomo_pf", "sociedade", "sociedade_unipessoal"].contains(&input.legal_form.as_str())
         || !["simples_nacional", "lucro_presumido", "lucro_real", "carne_leao"].contains(&input.tax_regime.as_str())
     {
@@ -271,13 +276,24 @@ pub(super) async fn update_fiscal_profile(
                 _ => "caixa",
             })
     };
-    let explicit_recognition_override = input.revenue_recognition.is_some() && input.legal_form != "autonomo_pf";
     if !["caixa", "competencia"].contains(&revenue_recognition) {
         return Err(field_error(
             "revenue_recognition",
             "Selecione uma forma de reconhecimento válida.",
         ));
     }
+    Ok(revenue_recognition)
+}
+
+pub(super) async fn update_fiscal_profile(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let input: FiscalInput = request.validate().await?;
+    let revenue_recognition = fiscal_recognition(&input)?;
+    let explicit_recognition_override = input.revenue_recognition.is_some() && input.legal_form != "autonomo_pf";
     let firm_id = ctx.firm.id;
     finance::update_fiscal_profile(
         firm_id,

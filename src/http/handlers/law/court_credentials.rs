@@ -80,32 +80,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .await?;
 
     let cases = visible_cases(&user, ctx.firm.id).await?;
-    let titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, c.title.clone())).collect();
-    let mut creator_ids: Vec<i64> = credentials.iter().filter_map(|c| c.created_by_id).collect();
-    creator_ids.extend(credentials.iter().filter_map(|c| c.holder_user_id));
-    let creators: HashMap<i64, String> = User::query()
-        .filter(User::id.is_in(&creator_ids))
-        .get()
-        .await?
-        .into_iter()
-        .map(|u| (u.id, u.name))
-        .collect();
-
-    let rows: Vec<CredentialRow> = credentials
-        .into_iter()
-        .map(|c| CredentialRow {
-            case_title: c.legal_case_id.and_then(|id| titles.get(&id).cloned()),
-            created_by_name: c.created_by_id.and_then(|id| creators.get(&id).cloned()),
-            holder_name: c.holder_user_id.and_then(|id| creators.get(&id).cloned()),
-            holder_user_id: c.holder_user_id,
-            id: c.id,
-            portal_name: c.portal_name,
-            court_ref: c.court_ref,
-            legal_case_id: c.legal_case_id,
-            updated_at: c.updated_at,
-        })
-        .collect();
-
+    let rows = credential_rows(credentials, &cases).await?;
     let can_manage = CourtCredentialPolicy::create(&user, ctx.firm.id).await;
     let members = active_members(ctx.firm.id).await?;
 
@@ -120,6 +95,36 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         },
     )
     .without_ssr())
+}
+
+async fn credential_rows(
+    credentials: Vec<CourtCredential>,
+    cases: &[CaseOption],
+) -> laravel::Result<Vec<CredentialRow>> {
+    let titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, c.title.clone())).collect();
+    let mut creator_ids: Vec<i64> = credentials.iter().filter_map(|c| c.created_by_id).collect();
+    creator_ids.extend(credentials.iter().filter_map(|c| c.holder_user_id));
+    let creators: HashMap<i64, String> = User::query()
+        .filter(User::id.is_in(&creator_ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u.name))
+        .collect();
+    Ok(credentials
+        .into_iter()
+        .map(|c| CredentialRow {
+            case_title: c.legal_case_id.and_then(|id| titles.get(&id).cloned()),
+            created_by_name: c.created_by_id.and_then(|id| creators.get(&id).cloned()),
+            holder_name: c.holder_user_id.and_then(|id| creators.get(&id).cloned()),
+            holder_user_id: c.holder_user_id,
+            id: c.id,
+            portal_name: c.portal_name,
+            court_ref: c.court_ref,
+            legal_case_id: c.legal_case_id,
+            updated_at: c.updated_at,
+        })
+        .collect())
 }
 
 pub async fn store(
@@ -163,6 +168,70 @@ pub async fn store(
     Ok(Redirect::back().with("status", "Credencial salva no cofre."))
 }
 
+/// The new values of a credential and the names of the fields that change. A blank login or password keeps
+/// the stored secret; notes can be cleared explicitly.
+struct CredentialEdit {
+    portal_name: String,
+    court_ref: Option<String>,
+    legal_case_id: Option<i64>,
+    holder_user_id: Option<i64>,
+    login: String,
+    password: String,
+    notes: Option<String>,
+    fields: Vec<&'static str>,
+}
+
+fn next_notes(clear: bool, new: Option<String>, current: &Option<String>) -> Option<String> {
+    match (clear, new.filter(|n| !n.is_empty())) {
+        (true, _) => None,
+        (false, Some(new)) => Some(new),
+        (false, None) => current.clone(),
+    }
+}
+
+impl CredentialEdit {
+    fn plan(credential: &CourtCredential, input: CredentialInput, court_ref: Option<String>) -> Self {
+        let mut fields = Vec::new();
+        if credential.portal_name != input.portal_name {
+            fields.push("portal_name");
+        }
+        if credential.court_ref != court_ref {
+            fields.push("court_ref");
+        }
+        if credential.legal_case_id != input.legal_case_id {
+            fields.push("legal_case_id");
+        }
+        if credential.holder_user_id != input.holder_user_id {
+            fields.push("holder_user_id");
+        }
+        let current_notes = credential.notes.as_deref().cloned();
+        let notes = next_notes(input.portal_clear_notes, input.portal_notes, &current_notes);
+        if notes != current_notes {
+            fields.push("notes");
+        }
+        let new_login = input.portal_login.filter(|l| !l.is_empty());
+        if new_login.as_deref().is_some_and(|l| l != credential.login.as_str()) {
+            fields.push("login");
+        }
+        let login = new_login.unwrap_or_else(|| credential.login.as_str().to_string());
+        let new_password = input.portal_password.filter(|p| !p.is_empty());
+        if new_password.is_some() {
+            fields.push("password");
+        }
+        let password = new_password.unwrap_or_else(|| credential.password.as_str().to_string());
+        Self {
+            portal_name: input.portal_name,
+            court_ref,
+            legal_case_id: input.legal_case_id,
+            holder_user_id: input.holder_user_id,
+            login,
+            password,
+            notes,
+            fields,
+        }
+    }
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(credential_id): Params<i64>,
@@ -174,47 +243,16 @@ pub async fn update(
     let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
     checked_holder(ctx.firm.id, input.holder_user_id).await?;
 
-    let mut fields = Vec::new();
-    if credential.portal_name != input.portal_name {
-        fields.push("portal_name");
-    }
-    if credential.court_ref != court_ref {
-        fields.push("court_ref");
-    }
-    if credential.legal_case_id != input.legal_case_id {
-        fields.push("legal_case_id");
-    }
-    if credential.holder_user_id != input.holder_user_id {
-        fields.push("holder_user_id");
-    }
-    let current_notes = credential.notes.as_deref().cloned();
-    let notes = match (input.portal_clear_notes, input.portal_notes.filter(|n| !n.is_empty())) {
-        (true, _) => None,
-        (false, Some(new)) => Some(new),
-        (false, None) => current_notes.clone(),
-    };
-    if notes != current_notes {
-        fields.push("notes");
-    }
-    let new_login = input.portal_login.filter(|l| !l.is_empty());
-    if new_login.as_deref().is_some_and(|l| l != credential.login.as_str()) {
-        fields.push("login");
-    }
-    let login = new_login.unwrap_or_else(|| credential.login.as_str().to_string());
-    let new_password = input.portal_password.filter(|p| !p.is_empty());
-    if new_password.is_some() {
-        fields.push("password");
-    }
-    let password = new_password.unwrap_or_else(|| credential.password.as_str().to_string());
-
+    let edit = CredentialEdit::plan(&credential, input, court_ref);
+    let fields = edit.fields;
     update!(credential {
-        portal_name: input.portal_name,
-        court_ref: court_ref,
-        legal_case_id: input.legal_case_id,
-        holder_user_id: input.holder_user_id,
-        login: login,
-        password: password,
-        notes: notes,
+        portal_name: edit.portal_name,
+        court_ref: edit.court_ref,
+        legal_case_id: edit.legal_case_id,
+        holder_user_id: edit.holder_user_id,
+        login: edit.login,
+        password: edit.password,
+        notes: edit.notes,
     })
     .await?;
 

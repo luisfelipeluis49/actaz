@@ -10,11 +10,14 @@ use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
+use super::super::court_events::ensure_active_assignee;
 use super::{find_visible_case, find_visible_publication, show_path};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
 use crate::models::publication::STATUS_PROCESSED;
-use crate::models::{DeadlinePolicy, FirmUser, PublicationDeadline, PublicationPolicy, User, record_activity};
+use crate::models::{
+    DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
+};
 use crate::services::publications::import::SUBJECT_TYPE;
 use crate::support::deadlines::{DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind};
 
@@ -56,29 +59,79 @@ pub async fn store(
     user.authorize(PublicationPolicy::manage, &publication).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
+    let case_id = linkable_case_id(&publication)?;
+    let legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    ensure_active_assignee(ctx.firm.id, input.assignee_id).await?;
+
+    let request = deadline_request(&input, &publication, &legal_case);
+    let new_deadline = NewDeadline {
+        title: input.title,
+        assignee_id: input.assignee_id,
+        request,
+    };
+    let deadline = create_deadline_for_case(&legal_case, &user, new_deadline).await?;
+
+    link_publication(ctx.firm.id, user.id, &mut publication, deadline.id).await?;
+
+    let details = json!({ "deadline_id": deadline.id, "legal_case_id": legal_case.id });
+    let (firm_id, user_id) = (Some(ctx.firm.id), Some(user.id));
+    record_activity(
+        firm_id,
+        user_id,
+        "publication.deadline_created",
+        Some(SUBJECT_TYPE),
+        Some(publication.id),
+        details,
+    )
+    .await?;
+
+    Ok(Redirect::to(show_path(publication.id)).with("status", "Prazo cadastrado a partir da publicação."))
+}
+
+async fn link_publication(
+    firm_id: i64,
+    user_id: i64,
+    publication: &mut Publication,
+    deadline_id: i64,
+) -> laravel::Result<()> {
+    create!(PublicationDeadline {
+        firm_id: firm_id,
+        publication_id: publication.id,
+        deadline_id: deadline_id,
+        created_by_id: Some(user_id),
+    })
+    .await?;
+    update!(publication {
+        status: STATUS_PROCESSED
+    })
+    .await?;
+    Ok(())
+}
+
+/// The case a cancelled or unlinked publication cannot give a deadline for.
+fn linkable_case_id(publication: &Publication) -> laravel::Result<i64> {
     if publication.is_cancelled() {
         return Err(invalid(
             "title",
             "A publicação foi cancelada na fonte; não é possível gerar prazo a partir dela.",
         ));
     }
-    let Some(case_id) = publication.legal_case_id else {
-        return Err(invalid(
+    publication.legal_case_id.ok_or_else(|| {
+        invalid(
             "legal_case_id",
             "Vincule a publicação a um processo antes de gerar o prazo.",
-        ));
-    };
-    let legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+        )
+    })
+}
 
-    if let Some(assignee_id) = input.assignee_id
-        && FirmUser::active_in_firm(assignee_id, ctx.firm.id).await?.is_none()
-    {
-        return Err(invalid("assignee_id", "Selecione um responsável ativo do escritório."));
-    }
-
-    let request = DeadlineRequest {
+fn deadline_request(
+    input: &PublicationDeadlineInput,
+    publication: &Publication,
+    legal_case: &LegalCase,
+) -> DeadlineRequest {
+    DeadlineRequest {
         kind: input.kind,
         trigger_kind: TriggerKind::Availability,
         trigger_date: publication.availability_date,
@@ -87,44 +140,10 @@ pub async fn store(
         doubled_reason: input.doubled_reason,
         // Publications create procedural deadlines in practice; a substantive one defaults to judicial (#98).
         substantive_nature: None,
-        court: court_for(publication.real_case_number().as_deref(), &legal_case),
+        court: court_for(publication.real_case_number().as_deref(), legal_case),
         soft_offset_days: input.soft_offset_days,
         alternate_trigger: None,
-    };
-    let deadline = create_deadline_for_case(
-        &legal_case,
-        &user,
-        NewDeadline {
-            title: input.title,
-            assignee_id: input.assignee_id,
-            request,
-        },
-    )
-    .await?;
-
-    create!(PublicationDeadline {
-        firm_id: ctx.firm.id,
-        publication_id: publication.id,
-        deadline_id: deadline.id,
-        created_by_id: Some(user.id),
-    })
-    .await?;
-    update!(publication {
-        status: STATUS_PROCESSED
-    })
-    .await?;
-
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "publication.deadline_created",
-        Some(SUBJECT_TYPE),
-        Some(publication.id),
-        json!({ "deadline_id": deadline.id, "legal_case_id": legal_case.id }),
-    )
-    .await?;
-
-    Ok(Redirect::to(show_path(publication.id)).with("status", "Prazo cadastrado a partir da publicação."))
+    }
 }
 
 fn invalid(field: &str, message: &str) -> laravel::Error {

@@ -4,23 +4,27 @@ use laravel::db::FromRow;
 use serde::Serialize;
 
 mod helpers;
+mod opponent;
 mod queries;
 mod receipts;
 mod reimbursement;
 mod settlement;
 mod write;
+mod write_cancel;
 
+pub use opponent::opponent_reimbursement;
 pub use queries::{has_active_payment_entry, list, list_unbilled_reimbursable, one};
 pub use receipts::{
     delete_receipt, download_receipt, receipt_content_disposition, receipt_mime, receipt_size_valid, receipts,
     retry_receipt_storage_deletions, rotate_encrypted_fields, store_receipt,
 };
-pub use reimbursement::{opponent_reimbursement, request_reimbursement};
+pub use reimbursement::request_reimbursement;
 pub(crate) use settlement::{
     allocate_settlement_tx, lock_title_expenses_tx, restore_client_fund_expense_tx, settle_client_fund_expense_tx,
     sync_title_lifecycle_tx,
 };
-pub use write::{cancel, create, update};
+pub use write::{create, update};
+pub use write_cancel::cancel;
 
 #[derive(Debug, Serialize)]
 pub struct Expense {

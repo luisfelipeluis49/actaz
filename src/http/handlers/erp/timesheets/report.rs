@@ -160,25 +160,26 @@ async fn report_config(firm_id: i64, case_id: i64) -> laravel::Result<ReportConf
         .select_as::<ReportConfig>().await?.into_iter().next().unwrap_or(ReportConfig { billing_mode: "por_hora".into(), mask_rates: false }))
 }
 
-async fn make_report(
-    firm_id: i64,
-    case_id: i64,
-    rows: Vec<ReportRow>,
-    config: &ReportConfig,
-) -> laravel::Result<ReportView> {
-    let mut lines = Vec::new();
-    let mut total_minutes = 0_i64;
-    let mut billable_minutes = 0_i64;
-    let mut non_billable_minutes = 0_i64;
-    let mut total_amount = 0_i64;
-    let mut rate_set = std::collections::BTreeSet::new();
-    let mut subtotal_map: std::collections::BTreeMap<(String, i64), (String, i64, i64)> = Default::default();
+/// Running totals collected while walking the report rows.
+#[derive(Default)]
+struct ReportAccumulator {
+    lines: Vec<ReportLine>,
+    total_minutes: i64,
+    billable_minutes: i64,
+    non_billable_minutes: i64,
+    total_amount: i64,
+    rate_set: std::collections::BTreeSet<i64>,
+    subtotal_map: std::collections::BTreeMap<(String, i64), (String, i64, i64)>,
+}
+
+fn accumulate_rows(rows: Vec<ReportRow>, config: &ReportConfig) -> laravel::Result<ReportAccumulator> {
+    let mut acc = ReportAccumulator::default();
     for row in rows {
-        total_minutes += i64::from(row.minutes);
+        acc.total_minutes += i64::from(row.minutes);
         if row.billable {
-            billable_minutes += i64::from(row.minutes);
+            acc.billable_minutes += i64::from(row.minutes);
         } else {
-            non_billable_minutes += i64::from(row.minutes);
+            acc.non_billable_minutes += i64::from(row.minutes);
         }
         let rate = row.rate_cents;
         let amount = if row.billable {
@@ -187,49 +188,50 @@ async fn make_report(
             0
         };
         if row.billable {
-            total_amount += amount;
-            rate_set.insert(rate);
-            let subtotal = subtotal_map
-                .entry((row.band_code.clone(), rate))
-                .or_insert((row.band_name.clone(), 0, 0));
+            acc.total_amount += amount;
+            acc.rate_set.insert(rate);
+            let subtotal =
+                acc.subtotal_map
+                    .entry((row.band_code.clone(), rate))
+                    .or_insert((row.band_name.clone(), 0, 0));
             subtotal.1 += i64::from(row.minutes);
             subtotal.2 += amount;
         }
-        lines.push(ReportLine {
-            date: row.worked_on,
-            // Rule 17: this print/CSV output is prepared for a third party, so internal work notes stay private.
-            description: "Atividade jurídica".to_string(),
-            minutes: row.minutes,
-            billable: row.billable,
-            hours: timesheets::format_hours(i64::from(row.minutes)),
-            band: if config.mask_rates {
-                String::new()
-            } else {
-                row.band_name
-            },
-            member_name: if config.mask_rates { None } else { Some(row.member_name) },
-            rate_cents: if config.mask_rates {
-                None
-            } else {
-                Some(rate.to_string())
-            },
-            amount_cents: if config.mask_rates {
-                None
-            } else {
-                Some(amount.to_string())
-            },
-        });
+        acc.lines.push(report_line(row, config, rate, amount));
     }
-    if matches!(config.billing_mode.as_str(), "fixo" | "mensal")
-        && let Some(contracted) =
-            query!("SELECT contracted_fee_cents FROM legal_cases WHERE firm_id = {firm_id} AND id = {case_id}")
-                .scalar::<Option<i64>>()
-                .await?
-                .flatten()
-    {
-        total_amount = contracted;
+    Ok(acc)
+}
+
+/// One printed line; band, member and rates are blanked when the case masks rates.
+fn report_line(row: ReportRow, config: &ReportConfig, rate: i64, amount: i64) -> ReportLine {
+    ReportLine {
+        date: row.worked_on,
+        // Rule 17: this print/CSV output is prepared for a third party, so internal work notes stay private.
+        description: "Atividade jurídica".to_string(),
+        minutes: row.minutes,
+        billable: row.billable,
+        hours: timesheets::format_hours(i64::from(row.minutes)),
+        band: if config.mask_rates {
+            String::new()
+        } else {
+            row.band_name
+        },
+        member_name: if config.mask_rates { None } else { Some(row.member_name) },
+        rate_cents: if config.mask_rates {
+            None
+        } else {
+            Some(rate.to_string())
+        },
+        amount_cents: if config.mask_rates {
+            None
+        } else {
+            Some(amount.to_string())
+        },
     }
-    let band_subtotals = subtotal_map
+}
+
+fn band_subtotals(subtotal_map: std::collections::BTreeMap<(String, i64), (String, i64, i64)>) -> Vec<BandSubtotal> {
+    subtotal_map
         .into_iter()
         .map(|((_, rate), (band, minutes, amount))| BandSubtotal {
             band,
@@ -237,129 +239,93 @@ async fn make_report(
             rate_cents: rate.to_string(),
             amount_cents: amount.to_string(),
         })
-        .collect();
-    let warning = config.mask_rates && config.billing_mode == "por_hora" && rate_set.len() > 1;
+        .collect()
+}
+
+async fn make_report(
+    firm_id: i64,
+    case_id: i64,
+    rows: Vec<ReportRow>,
+    config: &ReportConfig,
+) -> laravel::Result<ReportView> {
+    let mut acc = accumulate_rows(rows, config)?;
+    if matches!(config.billing_mode.as_str(), "fixo" | "mensal")
+        && let Some(contracted) =
+            query!("SELECT contracted_fee_cents FROM legal_cases WHERE firm_id = {firm_id} AND id = {case_id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .flatten()
+    {
+        acc.total_amount = contracted;
+    }
+    let warning = config.mask_rates && config.billing_mode == "por_hora" && acc.rate_set.len() > 1;
     Ok(ReportView {
-        lines,
-        subtotals: if warning { band_subtotals } else { Vec::new() },
-        total_minutes,
-        total_hours: timesheets::format_hours(total_minutes),
-        billable_hours: timesheets::format_hours(billable_minutes),
-        non_billable_hours: timesheets::format_hours(non_billable_minutes),
-        total_amount_cents: total_amount.to_string(),
+        lines: acc.lines,
+        subtotals: if warning {
+            band_subtotals(acc.subtotal_map)
+        } else {
+            Vec::new()
+        },
+        total_minutes: acc.total_minutes,
+        total_hours: timesheets::format_hours(acc.total_minutes),
+        billable_hours: timesheets::format_hours(acc.billable_minutes),
+        non_billable_hours: timesheets::format_hours(acc.non_billable_minutes),
+        total_amount_cents: acc.total_amount.to_string(),
         masked: config.mask_rates,
         warning,
     })
 }
 
+/// One CSV line; each cell is escaped by `timesheets::csv_cell`.
+fn csv_line(cells: [String; 8]) -> String {
+    cells
+        .iter()
+        .map(|cell| timesheets::csv_cell(cell))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Summary row: the label, the hours column and the amount column (last).
+fn summary_csv(label: &str, hours: &str, amount: &str) -> String {
+    csv_line([label, "", "", "", "", hours, "", amount].map(str::to_owned))
+}
+
 fn report_to_csv(report: &ReportView) -> String {
     let mut rows = vec!["Data,Atividade,Tipo de hora,Faixa,Integrante,Horas,Valor por hora,Valor".to_string()];
     for line in &report.lines {
-        rows.push(
-            [
-                line.date.to_string(),
-                line.description.clone(),
-                if line.billable {
-                    "Faturável".into()
-                } else {
-                    "Não faturável".into()
-                },
-                line.band.clone(),
-                line.member_name.clone().unwrap_or_default(),
-                line.hours.clone(),
-                line.rate_cents.clone().unwrap_or_default(),
-                line.amount_cents.clone().unwrap_or_default(),
-            ]
-            .iter()
-            .map(|cell| timesheets::csv_cell(cell))
-            .collect::<Vec<_>>()
-            .join(","),
-        );
+        rows.push(csv_line([
+            line.date.to_string(),
+            line.description.clone(),
+            if line.billable {
+                "Faturável".into()
+            } else {
+                "Não faturável".into()
+            },
+            line.band.clone(),
+            line.member_name.clone().unwrap_or_default(),
+            line.hours.clone(),
+            line.rate_cents.clone().unwrap_or_default(),
+            line.amount_cents.clone().unwrap_or_default(),
+        ]));
     }
     if report.warning {
         for subtotal in &report.subtotals {
-            rows.push(
-                [
-                    "Subtotal por faixa".to_string(),
-                    subtotal.band.clone(),
-                    String::new(),
-                    subtotal.band.clone(),
-                    String::new(),
-                    subtotal.hours.clone(),
-                    subtotal.rate_cents.clone(),
-                    subtotal.amount_cents.clone(),
-                ]
-                .iter()
-                .map(|cell| timesheets::csv_cell(cell))
-                .collect::<Vec<_>>()
-                .join(","),
-            );
+            rows.push(csv_line([
+                "Subtotal por faixa".to_string(),
+                subtotal.band.clone(),
+                String::new(),
+                subtotal.band.clone(),
+                String::new(),
+                subtotal.hours.clone(),
+                subtotal.rate_cents.clone(),
+                subtotal.amount_cents.clone(),
+            ]));
         }
     }
-    rows.push(
-        [
-            "Total de horas".to_string(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            report.total_hours.clone(),
-            String::new(),
-            String::new(),
-        ]
-        .iter()
-        .map(|cell| timesheets::csv_cell(cell))
-        .collect::<Vec<_>>()
-        .join(","),
-    );
-    rows.push(
-        [
-            "Horas faturáveis".to_string(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            report.billable_hours.clone(),
-            String::new(),
-            String::new(),
-        ]
-        .iter()
-        .map(|cell| timesheets::csv_cell(cell))
-        .collect::<Vec<_>>()
-        .join(","),
-    );
-    rows.push(
-        [
-            "Horas não faturáveis".to_string(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            report.non_billable_hours.clone(),
-            String::new(),
-            String::new(),
-        ]
-        .iter()
-        .map(|cell| timesheets::csv_cell(cell))
-        .collect::<Vec<_>>()
-        .join(","),
-    );
-    rows.push(
-        [
-            "Valor total".to_string(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            report.total_amount_cents.clone(),
-        ]
-        .iter()
-        .map(|cell| timesheets::csv_cell(cell))
-        .collect::<Vec<_>>()
-        .join(","),
-    );
+    rows.push(summary_csv("Total de horas", &report.total_hours, ""));
+    rows.push(summary_csv("Horas faturáveis", &report.billable_hours, ""));
+    rows.push(summary_csv("Horas não faturáveis", &report.non_billable_hours, ""));
+    rows.push(summary_csv("Valor total", "", &report.total_amount_cents));
     rows.join("\r\n")
 }
 

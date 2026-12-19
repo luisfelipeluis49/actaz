@@ -171,6 +171,36 @@ async fn revoke_contact(
         .with("status", "Acesso ao Portal do Cliente revogado."))
 }
 
+/// Trims a free-text value and drops it when nothing is left.
+fn non_blank(value: Option<&str>) -> Option<String> {
+    value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// Audit entry for switching the client portal on or off for a case.
+async fn record_case_portal_change(
+    firm_id: i64,
+    legal_case: &LegalCase,
+    actor_id: i64,
+    enabled: bool,
+) -> laravel::Result<()> {
+    portal::record_audit(
+        firm_id,
+        legal_case.contact_id,
+        Some(legal_case.id),
+        Some(actor_id),
+        if enabled {
+            "portal.case.enabled"
+        } else {
+            "portal.case.disabled"
+        },
+        None,
+        None,
+        json!({}),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn update_case_portal(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
@@ -188,12 +218,7 @@ async fn update_case_portal(
         ));
     }
 
-    let summary_encrypted = input
-        .portal_status_summary
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let summary_encrypted = non_blank(input.portal_status_summary.as_deref());
 
     update!(legal_case {
         portal_enabled: input.portal_enabled,
@@ -201,24 +226,33 @@ async fn update_case_portal(
     })
     .await?;
 
-    portal::record_audit(
-        ctx.firm.id,
-        legal_case.contact_id,
-        Some(legal_case.id),
-        Some(user.id),
-        if input.portal_enabled {
-            "portal.case.enabled"
-        } else {
-            "portal.case.disabled"
-        },
-        None,
-        None,
-        json!({}),
-    )
-    .await?;
+    record_case_portal_change(ctx.firm.id, &legal_case, user.id, input.portal_enabled).await?;
 
     Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))
         .with("status", "Configurações do Portal do Cliente atualizadas."))
+}
+
+async fn find_publication(firm_id: i64, legal_case_id: i64, pub_id: i64) -> laravel::Result<Publication> {
+    Publication::query()
+        .filter(
+            Publication::firm_id.eq(firm_id)
+                & Publication::legal_case_id.eq(Some(legal_case_id))
+                & Publication::id.eq(pub_id),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// A publication can only be shown to the client with a plain-language summary.
+fn require_summary(portal_visible: bool, summary: Option<&str>) -> laravel::Result<()> {
+    if portal_visible && summary.is_none() {
+        return Err(field_error(
+            "portal_summary",
+            "Informe um resumo em linguagem clara antes de exibir ao cliente.",
+        ));
+    }
+    Ok(())
 }
 
 async fn update_publication_portal(
@@ -238,24 +272,9 @@ async fn update_publication_portal(
         ));
     }
 
-    let mut pub_row = Publication::query()
-        .filter(
-            Publication::firm_id.eq(ctx.firm.id)
-                & Publication::legal_case_id.eq(Some(legal_case.id))
-                & Publication::id.eq(pub_id),
-        )
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-
+    let mut pub_row = find_publication(ctx.firm.id, legal_case.id, pub_id).await?;
     let summary = input.portal_summary.as_deref().map(str::trim).filter(|s| !s.is_empty());
-
-    if input.portal_visible && summary.is_none() {
-        return Err(field_error(
-            "portal_summary",
-            "Informe um resumo em linguagem clara antes de exibir ao cliente.",
-        ));
-    }
+    require_summary(input.portal_visible, summary)?;
 
     let summary_encrypted = summary.map(str::to_owned);
     let (approved_by, approved_at) = if summary_encrypted.is_some() {
@@ -312,6 +331,22 @@ async fn update_deadline_portal(
         .with("status", "Visibilidade do prazo atualizada."))
 }
 
+/// Tells the contact that documents were requested through the portal.
+async fn notify_requested_client(
+    ctx: &FirmContext,
+    req: &mut DocumentRequirement,
+    portal_url: &str,
+) -> laravel::Result<()> {
+    let Some(contact) = Contact::query()
+        .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(req.contact_id))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    portal::notify_document_request(&ctx.firm, &contact, req, portal_url).await
+}
+
 async fn update_requirement_portal(
     Authenticated(user): Authenticated<User>,
     Params((case_id, id)): Params<(i64, i64)>,
@@ -333,19 +368,8 @@ async fn update_requirement_portal(
 
     let mut req = DocumentRequirement::find_in_case(ctx.firm.id, legal_case.id, id).await?;
     let was_requested = req.portal_requested;
-
-    let instruction_encrypted = input
-        .portal_instruction
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let client_message_encrypted = input
-        .portal_client_message
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let instruction_encrypted = non_blank(input.portal_instruction.as_deref());
+    let client_message_encrypted = non_blank(input.portal_client_message.as_deref());
 
     update!(req {
         portal_requested: input.portal_requested,
@@ -354,16 +378,9 @@ async fn update_requirement_portal(
         portal_client_message_encrypted: client_message_encrypted,
     })
     .await?;
-
-    if input.portal_requested
-        && !was_requested
-        && let Some(contact) = Contact::query()
-            .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(req.contact_id))
-            .first()
-            .await?
-    {
+    if input.portal_requested && !was_requested {
         let portal_url = format!("{}/portal/processos/{}", origin.trim_end_matches('/'), legal_case.id);
-        portal::notify_document_request(&ctx.firm, &contact, &mut req, &portal_url).await?;
+        notify_requested_client(&ctx, &mut req, &portal_url).await?;
     }
 
     Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))

@@ -1,22 +1,20 @@
-use app::mail::{PortalDocumentRequestMail, PortalLoginCodeMail};
-use app::models::{Deadline, DocumentRequirement, LegalCase, Publication, VaultDocument};
+use app::mail::PortalDocumentRequestMail;
+use app::models::{Contact, Deadline, DocumentRequirement, LegalCase, Publication, User, VaultDocument};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::support::deadlines::{CourtCalendar, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 use laravel::crypt;
 use laravel::mail;
 use laravel::model::create;
 use laravel::queue;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
 use std::sync::Arc;
 
-use super::{FakeLlmProvider, minimal_pdf, multipart_body, setup_fixture};
+use super::{FakeLlmProvider, invite_contact, login_portal, minimal_pdf, multipart_body, setup_fixture};
 
-#[laravel::test]
-async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, mut case_a) = setup_fixture().await?;
-    let mail = mail::fake();
-
+/// Two deadlines on `case_id`: one visible on the portal and one internal. Returns the visible one.
+async fn seed_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Deadline> {
     // Create deterministic deadline
     let calendar = CourtCalendar::default();
     let calc = calendar
@@ -35,8 +33,8 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
         .expect("calc");
 
     let visible_deadline = create!(Deadline {
-        firm_id: firm_a.id,
-        legal_case_id: case_a.id,
+        firm_id: firm_id,
+        legal_case_id: case_id,
         kind: "procedural".to_string(),
         title: "Contestação visível".to_string(),
         soft_deadline: calc.soft_date,
@@ -44,9 +42,9 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
         portal_visible: true,
     })
     .await?;
-    let _hidden_deadline = create!(Deadline {
-        firm_id: firm_a.id,
-        legal_case_id: case_a.id,
+    create!(Deadline {
+        firm_id: firm_id,
+        legal_case_id: case_id,
         kind: "procedural".to_string(),
         title: "Prazo interno oculto".to_string(),
         soft_deadline: calc.soft_date,
@@ -54,10 +52,13 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
         portal_visible: false,
     })
     .await?;
+    Ok(visible_deadline)
+}
 
-    // Publication: one approved & visible, one unapproved AI draft
-    let _visible_pub = create!(Publication {
-        firm_id: firm_a.id,
+/// A publication whose summary was approved by `admin_id`, so the portal may show it.
+async fn seed_approved_publication(firm_id: i64, case_id: i64, admin_id: i64) -> laravel::Result<()> {
+    create!(Publication {
+        firm_id: firm_id,
         source: "djen".to_string(),
         source_id: "pub-vis-1".to_string(),
         tribunal: "TJSP".to_string(),
@@ -66,17 +67,22 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
         raw_payload: serde_json::json!({}),
         content_sha256: "abc".to_string(),
         status: "matched".to_string(),
-        legal_case_id: Some(case_a.id),
+        legal_case_id: Some(case_id),
         first_seen_at: laravel::now().timestamp(),
         last_seen_at: laravel::now().timestamp(),
         portal_visible: true,
         portal_summary_encrypted: Some("Audiência designada para 20/03.".to_string()),
-        portal_summary_approved_by_id: Some(admin_a.id),
+        portal_summary_approved_by_id: Some(admin_id),
         portal_summary_approved_at: Some(laravel::now().timestamp()),
     })
     .await?;
-    let _unapproved_pub = create!(Publication {
-        firm_id: firm_a.id,
+    Ok(())
+}
+
+/// An unapproved AI draft summary, which the portal must never show.
+async fn seed_draft_publication(firm_id: i64, case_id: i64) -> laravel::Result<()> {
+    create!(Publication {
+        firm_id: firm_id,
         source: "djen".to_string(),
         source_id: "pub-draft-2".to_string(),
         tribunal: "TJSP".to_string(),
@@ -85,18 +91,105 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
         raw_payload: serde_json::json!({}),
         content_sha256: "def".to_string(),
         status: "matched".to_string(),
-        legal_case_id: Some(case_a.id),
+        legal_case_id: Some(case_id),
         first_seen_at: laravel::now().timestamp(),
         last_seen_at: laravel::now().timestamp(),
         portal_visible: true,
         portal_summary_draft_encrypted: Some("Rascunho IA não aprovado".to_string()),
     })
     .await?;
+    Ok(())
+}
 
-    app.post(format!("/erp/crm/contacts/{}/portal/convite", contact_a.id))
-        .acting_as(&admin_a)
+/// The case page shows the approved deadline and summary, and neither the internal deadline nor the draft.
+async fn assert_portal_case_page(app: &Application, login_res: &TestResponse, case_id: i64, deadline: &Deadline) {
+    let res = app
+        .get(format!("/portal/processos/{case_id}"))
+        .with_cookies_from(login_res)
+        .await;
+    res.assert_ok();
+    let body = res.text();
+    assert!(body.contains("Contestação visível"));
+    assert!(!body.contains("Prazo interno oculto"));
+    assert!(body.contains("Audiência designada"));
+    assert!(!body.contains("Rascunho IA não aprovado"));
+    assert!(body.contains(&deadline.fatal_deadline.to_string()));
+}
+
+/// Creates a requirement the client may be asked to satisfy on `case_id`.
+async fn create_requirement(
+    firm_id: i64,
+    case_id: i64,
+    contact_id: i64,
+    label: &str,
+    expected_kind: &str,
+) -> laravel::Result<DocumentRequirement> {
+    create!(DocumentRequirement {
+        firm_id: firm_id,
+        legal_case_id: case_id,
+        contact_id: contact_id,
+        label_encrypted: crypt::encrypt_string(label)?,
+        expected_kind: expected_kind.to_string(),
+        status: "pendente".to_string(),
+        manual_validation: false,
+        portal_requested: false,
+    })
+    .await
+}
+
+/// Invites `contact` and turns the portal on for `case_id`.
+async fn enable_case_portal(app: &Application, admin: &User, contact: &Contact, case_id: i64) {
+    invite_contact(app, admin, contact).await;
+    app.put(format!("/erp/juridico/cases/{case_id}/portal"))
+        .acting_as(admin)
+        .form([("portal_enabled", "1")])
         .await
         .assert_redirect();
+}
+
+/// Asks the portal client to send the requirement `requirement_id`, with an instruction.
+async fn request_document_in_portal(app: &Application, admin: &User, case_id: i64, requirement_id: i64) {
+    app.put(format!(
+        "/erp/juridico/processos/{case_id}/documentos-exigidos/{requirement_id}/portal"
+    ))
+    .acting_as(admin)
+    .form([
+        ("portal_requested", "1"),
+        ("portal_instruction", "Envie conta de luz recente."),
+    ])
+    .await
+    .assert_redirect();
+}
+
+/// Uploads a PDF against `requirement_id` through the portal.
+async fn upload_requirement_file(app: &Application, login_res: &TestResponse, requirement_id: i64) -> TestResponse {
+    let boundary = "----actazportalboundary";
+    let body = multipart_body(boundary, "file", "doc.pdf", "application/pdf", &minimal_pdf());
+    app.post(format!("/portal/solicitacoes/{requirement_id}/upload"))
+        .with_cookies_from(login_res)
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(body)
+        .await
+}
+
+/// Makes the AI document reader answer with a residence-proof reading for the next upload.
+fn swap_residence_reader(app: &Application) {
+    app.swap(RuntimeLlmOverride(Some(Arc::new(FakeLlmProvider::new(
+        r#"{"detected_kind":"comprovante_residencia","legibility":"ok","detected_issue_date":"2026-03-01","detected_expiry_date":null,"holder_name_matches":"match","completeness":"complete","confidence":"high","issues":[],"summary":"RAW_AI_SECRET_SUMMARY"}"#,
+    )))));
+}
+
+#[laravel::test]
+async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Application) -> laravel::Result<()> {
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, mut case_a) = setup_fixture().await?;
+    let mail = mail::fake();
+
+    let visible_deadline = seed_deadlines(firm_a.id, case_a.id).await?;
+    seed_approved_publication(firm_a.id, case_a.id, admin_a.id).await?;
+    seed_draft_publication(firm_a.id, case_a.id).await?;
+
+    invite_contact(&app, &admin_a, &contact_a).await;
     app.put(format!("/erp/juridico/cases/{}/portal", case_a.id))
         .acting_as(&admin_a)
         .form([
@@ -106,25 +199,9 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
         .await
         .assert_redirect();
 
-    app.post("/portal/entrar").form([("email", "ana@cliente.com.br")]).await;
-    let otp = mail.sent::<PortalLoginCodeMail>()[0].mailable().otp_code.clone();
-    let login_res = app
-        .post("/portal/codigo")
-        .form([("email", "ana@cliente.com.br"), ("code", otp.as_str())])
-        .await;
+    let login_res = login_portal(&app, &mail, "ana@cliente.com.br").await;
     login_res.assert_redirect_to("/portal");
-
-    let res = app
-        .get(format!("/portal/processos/{}", case_a.id))
-        .with_cookies_from(&login_res)
-        .await;
-    res.assert_ok();
-    let body = res.text();
-    assert!(body.contains("Contestação visível"));
-    assert!(!body.contains("Prazo interno oculto"));
-    assert!(body.contains("Audiência designada"));
-    assert!(!body.contains("Rascunho IA não aprovado"));
-    assert!(body.contains(&visible_deadline.fatal_deadline.to_string()));
+    assert_portal_case_page(&app, &login_res, case_a.id, &visible_deadline).await;
 
     // Sealing the case immediately disables portal visibility
     case_a.seal(admin_a.id).await?;
@@ -145,104 +222,63 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
     Ok(())
 }
 
+/// The upload created a vault document for the requirement, filed under `firm_id`.
+async fn assert_vault_document_created(firm_id: i64, requirement_id: i64) -> laravel::Result<()> {
+    let requirement = DocumentRequirement::find_or_fail(requirement_id).await?;
+    let vault_id = requirement.vault_document_id.expect("vault doc created");
+    let vault_doc = VaultDocument::find_or_fail(vault_id).await?;
+    assert_eq!(vault_doc.firm_id, firm_id);
+    Ok(())
+}
+
+/// The portal page never leaks the raw AI summary of an upload.
+async fn assert_portal_page_hides_ai_summary(app: &Application, login_res: &TestResponse, case_id: i64) {
+    let case_page = app
+        .get(format!("/portal/processos/{case_id}"))
+        .with_cookies_from(login_res)
+        .await;
+    case_page.assert_ok();
+    assert!(!case_page.text().contains("RAW_AI_SECRET_SUMMARY"));
+}
+
 #[laravel::test]
 async fn document_request_upload_and_validation(app: Application) -> laravel::Result<()> {
     let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, case_a) = Box::pin(setup_fixture()).await?;
     let mail = mail::fake();
     let _queue = queue::fake();
 
-    let mut req_open = create!(DocumentRequirement {
-        firm_id: firm_a.id,
-        legal_case_id: case_a.id,
-        contact_id: contact_a.id,
-        label_encrypted: crypt::encrypt_string("Comprovante de residência")?,
-        expected_kind: "comprovante_residencia".to_string(),
-        status: "pendente".to_string(),
-        manual_validation: false,
-        portal_requested: false,
-    })
+    let req_open = create_requirement(
+        firm_a.id,
+        case_a.id,
+        contact_a.id,
+        "Comprovante de residência",
+        "comprovante_residencia",
+    )
     .await?;
-
-    let req_unrequested = create!(DocumentRequirement {
-        firm_id: firm_a.id,
-        legal_case_id: case_a.id,
-        contact_id: contact_a.id,
-        label_encrypted: crypt::encrypt_string("Documento interno")?,
-        expected_kind: "outro".to_string(),
-        status: "pendente".to_string(),
-        manual_validation: false,
-        portal_requested: false,
-    })
-    .await?;
-
-    app.post(format!("/erp/crm/contacts/{}/portal/convite", contact_a.id))
-        .acting_as(&admin_a)
-        .await
-        .assert_redirect();
-    app.put(format!("/erp/juridico/cases/{}/portal", case_a.id))
-        .acting_as(&admin_a)
-        .form([("portal_enabled", "1")])
-        .await
-        .assert_redirect();
+    let req_unrequested = create_requirement(firm_a.id, case_a.id, contact_a.id, "Documento interno", "outro").await?;
+    enable_case_portal(&app, &admin_a, &contact_a, case_a.id).await;
 
     // Mark req_open as requested in portal -> sends email notification
-    app.put(format!(
-        "/erp/juridico/processos/{}/documentos-exigidos/{}/portal",
-        case_a.id, req_open.id
-    ))
-    .acting_as(&admin_a)
-    .form([
-        ("portal_requested", "1"),
-        ("portal_instruction", "Envie conta de luz recente."),
-    ])
-    .await
-    .assert_redirect();
+    request_document_in_portal(&app, &admin_a, case_a.id, req_open.id).await;
     mail.assert_sent::<PortalDocumentRequestMail>();
 
     // Log in client
-    app.post("/portal/entrar").form([("email", "ana@cliente.com.br")]).await;
-    let otp = mail.sent::<PortalLoginCodeMail>()[0].mailable().otp_code.clone();
-    let login_res = app
-        .post("/portal/codigo")
-        .form([("email", "ana@cliente.com.br"), ("code", otp.as_str())])
-        .await;
+    let login_res = login_portal(&app, &mail, "ana@cliente.com.br").await;
     login_res.assert_redirect_to("/portal");
 
     // Upload against unrequested requirement -> 404
-    let boundary = "----actazportalboundary";
-    let body = multipart_body(boundary, "file", "doc.pdf", "application/pdf", &minimal_pdf());
-    app.post(format!("/portal/solicitacoes/{}/upload", req_unrequested.id))
-        .with_cookies_from(&login_res)
-        .header("sec-fetch-site", "same-origin")
-        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
-        .body(body.clone())
+    upload_requirement_file(&app, &login_res, req_unrequested.id)
         .await
         .assert_status(404);
 
     // Upload against open requested requirement -> Vault + validation
-    app.swap(RuntimeLlmOverride(Some(Arc::new(FakeLlmProvider::new(
-        r#"{"detected_kind":"comprovante_residencia","legibility":"ok","detected_issue_date":"2026-03-01","detected_expiry_date":null,"holder_name_matches":"match","completeness":"complete","confidence":"high","issues":[],"summary":"RAW_AI_SECRET_SUMMARY"}"#,
-    )))));
-    app.post(format!("/portal/solicitacoes/{}/upload", req_open.id))
-        .with_cookies_from(&login_res)
-        .header("sec-fetch-site", "same-origin")
-        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
-        .body(body)
+    swap_residence_reader(&app);
+    upload_requirement_file(&app, &login_res, req_open.id)
         .await
         .assert_redirect();
 
-    req_open = DocumentRequirement::find_or_fail(req_open.id).await?;
-    let vault_id = req_open.vault_document_id.expect("vault doc created");
-    let vault_doc = VaultDocument::find_or_fail(vault_id).await?;
-    assert_eq!(vault_doc.firm_id, firm_a.id);
-
-    // Portal page never leaks raw AI summary
-    let case_page = app
-        .get(format!("/portal/processos/{}", case_a.id))
-        .with_cookies_from(&login_res)
-        .await;
-    case_page.assert_ok();
-    assert!(!case_page.text().contains("RAW_AI_SECRET_SUMMARY"));
+    assert_vault_document_created(firm_a.id, req_open.id).await?;
+    assert_portal_page_hides_ai_summary(&app, &login_res, case_a.id).await;
 
     Ok(())
 }

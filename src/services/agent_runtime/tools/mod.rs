@@ -30,7 +30,7 @@ use crate::services::connectors::{
 use crate::services::rag::{self, SearchFilters};
 use crate::services::vault::DOCUMENT_KINDS;
 
-use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
+use super::case_context::{CaseAccess, OpenCase, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
 use super::proposals::{
     CreateTaskProposalPayload, ImportExternalFileProposalPayload, ProposeMemoryProposalPayload,
     SaveVaultDraftProposalPayload, record_proposal,
@@ -38,11 +38,13 @@ use super::proposals::{
 use super::registry::SubagentType;
 
 mod case_tools;
+mod definitions;
 mod execute;
 mod proposal_tool;
 mod search;
 
 use case_tools::*;
+use definitions::tool_definition;
 pub use execute::*;
 use proposal_tool::*;
 use search::*;
@@ -62,6 +64,30 @@ pub struct ToolExecutionOutput {
     pub citations: Vec<ToolCitation>,
     pub touched_case_ids: Vec<i64>,
     pub touched_sources: Vec<(String, i64, Option<i64>)>,
+}
+
+impl ToolExecutionOutput {
+    /// Output with no citations and no touched cases or sources.
+    fn bare(outcome: &'static str, result: Value) -> Self {
+        Self {
+            outcome,
+            result,
+            citations: Vec::new(),
+            touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
+        }
+    }
+
+    /// Successful output that touched exactly one case.
+    fn for_case(result: Value, citations: Vec<ToolCitation>, case_id: i64) -> Self {
+        Self {
+            outcome: "ok",
+            result,
+            citations,
+            touched_case_ids: vec![case_id],
+            touched_sources: Vec::new(),
+        }
+    }
 }
 
 pub fn is_proposal_tool(name: &str) -> bool {
@@ -86,143 +112,4 @@ pub fn read_only_tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefin
         .filter(|name| !is_proposal_tool(name))
         .filter_map(|name| tool_definition(name))
         .collect()
-}
-
-fn tool_definition(name: &str) -> Option<ToolDefinition> {
-    let case_id_schema = json!({
-        "type": "object",
-        "properties": {
-            "legal_case_id": {
-                "type": "integer",
-                "description": "ID do processo no ERP"
-            }
-        },
-        "required": ["legal_case_id"]
-    });
-
-    match name {
-        "get_case_summary" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Lê o resumo cadastral de um processo visível ao usuário.".to_string(),
-            parameters: case_id_schema,
-        }),
-        "list_case_publications" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Lista publicações/intimações recentes vinculadas ao processo.".to_string(),
-            parameters: case_id_schema,
-        }),
-        "list_case_deadlines" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Lista prazos processuais e materiais já calculados deterministicamente pelo sistema."
-                .to_string(),
-            parameters: case_id_schema,
-        }),
-        "get_case_financial_summary" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas).".to_string(),
-            parameters: case_id_schema,
-        }),
-        "list_case_documents" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Lista apenas os metadados dos documentos do Cofre vinculados ao processo.".to_string(),
-            parameters: case_id_schema,
-        }),
-        "documentos_exigidos" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Lista status e achados de validação dos documentos exigidos do processo (sem conteúdo de arquivos)."
-                .to_string(),
-            parameters: case_id_schema,
-        }),
-        "buscar_documentos" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Busca semântica em documentos do Cofre, processos, publicações e memória do escritório."
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "description": "Consulta semântica" },
-                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo" },
-                    "source_types": { "type": "array", "items": { "type": "string" } }
-                },
-                "required": ["query"]
-            }),
-        }),
-        "propose_case_task" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Propõe a criação de uma tarefa/lembrete vinculada a um processo (requer aprovação humana)."
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "legal_case_id": { "type": "integer", "description": "ID do processo no ERP" },
-                    "title": { "type": "string", "description": "Título da tarefa (até 255 caracteres)" },
-                    "description": { "type": "string", "description": "Descrição opcional da tarefa" },
-                    "priority": { "type": "string", "enum": ["low", "normal", "high"] },
-                    "due_on": { "type": "string", "description": "Data prevista opcional (YYYY-MM-DD)" }
-                },
-                "required": ["legal_case_id", "title"]
-            }),
-        }),
-        "propose_vault_draft" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Propõe salvar um rascunho de texto como documento no Cofre vinculado ao processo (requer aprovação humana)."
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "legal_case_id": { "type": "integer", "description": "ID do processo no ERP" },
-                    "title": { "type": "string", "description": "Título do documento (até 255 caracteres)" },
-                    "kind": { "type": "string", "enum": ["contract", "petition", "power_of_attorney", "evidence", "receipt", "other"] },
-                    "content": { "type": "string", "description": "Texto integral do rascunho" }
-                },
-                "required": ["legal_case_id", "title", "content"]
-            }),
-        }),
-        "propose_firm_memory" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Propõe uma nova entrada na Memória do Escritório (requer aprovação humana)."
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string", "description": "Título da entrada (até 160 caracteres)" },
-                    "content": { "type": "string", "description": "Conteúdo da entrada (até 4000 caracteres)" },
-                    "scope": { "type": "string", "enum": ["firm", "personal"] },
-                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo relacionado" }
-                },
-                "required": ["title", "content"]
-            }),
-        }),
-        "buscar_arquivos_externos" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Busca arquivos externos no Microsoft 365 (OneDrive/SharePoint) conectados pelo usuário, retornando apenas metadados."
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "description": "Termo de busca pelo nome do arquivo" },
-                    "drive_id": { "type": "string", "description": "ID opcional da biblioteca/drive" }
-                },
-                "required": ["query"]
-            }),
-        }),
-        "propose_import_external_file" => Some(ToolDefinition {
-            name: name.to_string(),
-            description: "Propõe importar um arquivo externo do Microsoft 365 para o Cofre (requer aprovação humana)."
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "drive_id": { "type": "string", "description": "ID do drive/biblioteca de origem" },
-                    "item_id": { "type": "string", "description": "ID do arquivo na origem" },
-                    "title": { "type": "string", "description": "Título no Cofre (até 255 caracteres)" },
-                    "kind": { "type": "string", "enum": ["contract", "petition", "power_of_attorney", "evidence", "receipt", "other"] },
-                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo no ERP" },
-                    "contact_id": { "type": "integer", "description": "ID opcional do contato no ERP" }
-                },
-                "required": ["drive_id", "item_id", "title"]
-            }),
-        }),
-        _ => None,
-    }
 }

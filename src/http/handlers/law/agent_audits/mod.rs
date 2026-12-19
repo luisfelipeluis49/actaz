@@ -152,47 +152,15 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): 
     let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
 
     if !is_owner {
-        record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
-            "agent_session.audit_viewed",
-            Some("agent_session"),
-            Some(session.id),
-            json!({
-                "session_id": session.id,
-                "session_user_id": session.user_id,
-            }),
-        )
-        .await?;
+        record_session_view(&user, ctx.firm.id, &session).await?;
     }
-
-    let runs = AgentRun::query()
-        .filter(AgentRun::firm_id.eq(ctx.firm.id) & AgentRun::session_id.eq(session.id))
-        .order_by(AgentRun::id.desc())
-        .limit(20)
-        .get()
-        .await?;
-
-    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
-    let mut run_views = Vec::with_capacity(runs.len());
-    for run in &runs {
-        run_views.push(
-            build_run_audit(
-                ctx.firm.id,
-                &user,
-                session.legal_case_id,
-                run,
-                is_owner,
-                &mut case_access_cache,
-            )
-            .await?,
-        );
-    }
+    let run_views = session_run_views(&user, ctx.firm.id, &session, is_owner).await?;
 
     let session_case_accessible = match session.legal_case_id {
         Some(cid) => matches!(resolve_case(&user, ctx.firm.id, cid).await?, CaseAccess::Open(_)),
         None => true,
     };
+    let title = (is_owner && session_case_accessible).then_some(session.title_encrypted.as_str());
 
     Ok(inertia::render(
         "Erp/Law/AssistenteAudit",
@@ -201,7 +169,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): 
             is_owner => is_owner,
             session => json!({
                 "id": session.id,
-                "title": if is_owner && session_case_accessible { Some(session.title_encrypted.as_str()) } else { None },
+                "title": title,
                 "legal_case_id": session.legal_case_id,
                 "user_id": session.user_id,
                 "created_at": session.created_at.to_string(),
@@ -214,12 +182,54 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): 
     .with_header("cache-control", "private, no-store"))
 }
 
-pub async fn export_json(
-    Authenticated(user): Authenticated<User>,
-    Params((session_id, run_id)): Params<(i64, i64)>,
-) -> laravel::Result<Download> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
+async fn record_session_view(user: &User, firm_id: i64, session: &AgentSession) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        "agent_session.audit_viewed",
+        Some("agent_session"),
+        Some(session.id),
+        json!({
+            "session_id": session.id,
+            "session_user_id": session.user_id,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn session_run_views(
+    user: &User,
+    firm_id: i64,
+    session: &AgentSession,
+    is_owner: bool,
+) -> laravel::Result<Vec<RunAuditView>> {
+    let runs = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(firm_id) & AgentRun::session_id.eq(session.id))
+        .order_by(AgentRun::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
+    let mut run_views = Vec::with_capacity(runs.len());
+    for run in &runs {
+        let cache = &mut case_access_cache;
+        run_views.push(build_run_audit(firm_id, user, session.legal_case_id, run, is_owner, cache).await?);
+    }
+    Ok(run_views)
+}
+
+/// The authorized, rate-limited and audit-logged state shared by the CSV and JSON exports.
+struct PreparedExport {
+    firm_id: i64,
+    session_id: i64,
+    run: AgentRun,
+    view: RunAuditView,
+}
+
+async fn prepare_export(user: &User, session_id: i64, run_id: i64, format: &str) -> laravel::Result<PreparedExport> {
+    let ctx = FirmContext::resolve_for_user(user).await?;
+    let (session, is_owner) = authorize_audit(user, ctx.firm.id, session_id).await?;
     if is_owner {
         crate::services::export_guard::check_rate_limit_only(ctx.firm.id, user.id).await?;
     } else {
@@ -238,27 +248,41 @@ pub async fn export_json(
                 "session_id": session.id,
                 "session_user_id": session.user_id,
                 "run_id": run.id,
-                "format": "json",
+                "format": format,
             }),
         )
         .await?;
     }
 
     let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
-    let view = build_run_audit(
-        ctx.firm.id,
-        &user,
-        session.legal_case_id,
-        &run,
-        is_owner,
-        &mut case_access_cache,
-    )
-    .await?;
-    let export = RunAuditJsonExport {
+    let cache = &mut case_access_cache;
+    let view = build_run_audit(ctx.firm.id, user, session.legal_case_id, &run, is_owner, cache).await?;
+    Ok(PreparedExport {
         firm_id: ctx.firm.id,
         session_id: session.id,
-        run_id: run.id,
-        legal_case_id: run.legal_case_id,
+        run,
+        view,
+    })
+}
+
+fn export_download(filename: String, content_type: &str, body: Vec<u8>) -> Download {
+    Download::new(filename, body).content_type(content_type).with_headers([
+        ("cache-control", "private, no-store"),
+        ("x-content-type-options", "nosniff"),
+    ])
+}
+
+pub async fn export_json(
+    Authenticated(user): Authenticated<User>,
+    Params((session_id, run_id)): Params<(i64, i64)>,
+) -> laravel::Result<Download> {
+    let prepared = prepare_export(&user, session_id, run_id, "json").await?;
+    let view = prepared.view;
+    let export = RunAuditJsonExport {
+        firm_id: prepared.firm_id,
+        session_id: prepared.session_id,
+        run_id: prepared.run.id,
+        legal_case_id: prepared.run.legal_case_id,
         status: view.status,
         error_code: view.error_code,
         token_budget: view.token_budget,
@@ -280,13 +304,12 @@ pub async fn export_json(
     };
 
     let body = serde_json::to_vec_pretty(&export).unwrap_or_else(|_| b"{}".to_vec());
-    crate::services::export_guard::record_export(ctx.firm.id, user.id, "agent_audit_json", 1).await?;
-    Ok(Download::new(format!("auditoria-execucao-{run_id}.json"), body)
-        .content_type("application/json; charset=utf-8")
-        .with_headers([
-            ("cache-control", "private, no-store"),
-            ("x-content-type-options", "nosniff"),
-        ]))
+    crate::services::export_guard::record_export(prepared.firm_id, user.id, "agent_audit_json", 1).await?;
+    Ok(export_download(
+        format!("auditoria-execucao-{run_id}.json"),
+        "application/json; charset=utf-8",
+        body,
+    ))
 }
 
 async fn authorize_audit(user: &User, firm_id: i64, session_id: i64) -> laravel::Result<(AgentSession, bool)> {

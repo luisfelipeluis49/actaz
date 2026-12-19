@@ -1,6 +1,5 @@
 use app::models::{
-    AiUsageEvent, Contact, Deadline, DocumentRequirement, Firm, LegalCase, Publication, Task, WhatsappConnection,
-    WhatsappMessage, WhatsappThread,
+    AiUsageEvent, Contact, Deadline, DocumentRequirement, Firm, Publication, WhatsappMessage, WhatsappThread,
 };
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::services::agents::{AgentCompletion, TokenUsage};
@@ -12,8 +11,8 @@ use laravel::time::civil;
 use std::sync::Arc;
 
 use super::{
-    ScriptedProvider, app_with_whatsapp_and_gemini, enable_firm_ai, seed_user_with_permission, sign_payload,
-    webhook_payload,
+    ScriptedProvider, app_with_whatsapp_and_gemini, completion, connect_whatsapp, crm_task_count, deliver_webhook,
+    enable_firm_ai, seed_case, seed_client, seed_portal_access, seed_user_with_permission, webhook_payload,
 };
 
 #[laravel::test(app = app_with_whatsapp_and_gemini)]
@@ -25,39 +24,13 @@ async fn ai_gate_off_and_budget_exhausted_fallback_with_zero_llm_calls(app: Appl
 
     let mut firm = create!(Firm::factory() {}).await?;
     let admin = seed_user_with_permission(firm.id, "Administrator", None).await?;
-    create!(WhatsappConnection {
-        firm_id: firm.id,
-        waba_id: "waba-fb".to_string(),
-        phone_number_id: "pn-fb".to_string(),
-        access_token_encrypted: "tok".to_string(),
-        verify_token_encrypted: "verify-secret".to_string(),
-        status: "connected".to_string(),
-        revision: 1,
-    })
-    .await?;
+    connect_whatsapp(firm.id, "waba-fb", "pn-fb", "tok", "verify-secret").await?;
 
     // 1. AI gate off -> fallback sent, lead created, 0 LLM calls
     let now_secs = laravel::now().timestamp().as_second();
     let body1 = webhook_payload("pn-fb", "wamid.fb1", "5511977770001", "Preciso de ajuda", now_secs);
-    app.post("/webhooks/whatsapp")
-        .header("content-type", "application/json")
-        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body1))
-        .body(body1)
-        .await
-        .assert_status(200);
-    assert_eq!(scripted.requests().len(), 0);
-    assert_eq!(fake_wa.sent.lock().unwrap().len(), 1);
-    assert!(
-        fake_wa.sent.lock().unwrap()[0]
-            .body
-            .contains("atendimento automático está indisponível")
-    );
-
-    let leads = Contact::query()
-        .filter(Contact::firm_id.eq(firm.id) & Contact::source.eq("whatsapp"))
-        .get()
-        .await?;
-    assert_eq!(leads.len(), 1);
+    deliver_webhook(&app, body1).await;
+    assert_gate_off_fallback_created_one_lead(&scripted, &fake_wa, firm.id).await?;
 
     // 2. Enable AI gate, but set monthly budget = 100 and record 100 tokens used -> fallback, 0 LLM calls
     enable_firm_ai(&mut firm, admin.id, Some(100)).await?;
@@ -71,28 +44,86 @@ async fn ai_gate_off_and_budget_exhausted_fallback_with_zero_llm_calls(app: Appl
     .await?;
 
     let body2 = webhook_payload("pn-fb", "wamid.fb2", "5511977770002", "Outra dúvida", now_secs + 1);
-    app.post("/webhooks/whatsapp")
-        .header("content-type", "application/json")
-        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body2))
-        .body(body2)
-        .await
-        .assert_status(200);
+    deliver_webhook(&app, body2).await;
     assert_eq!(scripted.requests().len(), 0);
     assert_eq!(fake_wa.sent.lock().unwrap().len(), 2);
 
     Ok(())
 }
 
+async fn assert_gate_off_fallback_created_one_lead(
+    scripted: &ScriptedProvider,
+    fake_wa: &FakeWhatsappClient,
+    firm_id: i64,
+) -> laravel::Result<()> {
+    assert_eq!(scripted.requests().len(), 0);
+    assert_eq!(fake_wa.sent.lock().unwrap().len(), 1);
+    assert!(
+        fake_wa.sent.lock().unwrap()[0]
+            .body
+            .contains("atendimento automático está indisponível")
+    );
+
+    let leads = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::source.eq("whatsapp"))
+        .get()
+        .await?;
+    assert_eq!(leads.len(), 1);
+    Ok(())
+}
+
 #[laravel::test(app = app_with_whatsapp_and_gemini)]
 async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Application) -> laravel::Result<()> {
     let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
-    let scripted = Arc::new(ScriptedProvider::new([Ok(AgentCompletion {
-        content: r#"{"reply":"Seu processo visível está em andamento e há 1 documento pendente.","handover":true,"confidence":"high"}"#.to_string(),
-        provider: "fake".to_string(),
-        model: "fake-balanced-v1".to_string(),
-        tool_calls: Vec::new(),
-        citations: Vec::new(),
-        finish_reason: Some("completed".to_string()),
+    let scripted = Arc::new(ScriptedProvider::new([Ok(known_client_completion())]));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    let mut firm = create!(Firm::factory() {}).await?;
+    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
+    enable_firm_ai(&mut firm, admin.id, None).await?;
+    connect_whatsapp(firm.id, "waba-kc", "pn-kc", "tok", "verify-secret").await?;
+
+    seed_portal_client_with_cases(firm.id, admin.id).await?;
+
+    let now_secs = laravel::now().timestamp().as_second();
+    let body = webhook_payload(
+        "pn-kc",
+        "wamid.kc1",
+        "5511966665555",
+        "Como está meu processo?",
+        now_secs,
+    );
+    deliver_webhook(&app, body).await;
+
+    assert_llm_saw_only_the_visible_case(&scripted);
+
+    // Handover task created because handover=true
+    assert_eq!(crm_task_count(firm.id).await?, 1);
+
+    // Usage event recorded
+    let usage = AiUsageEvent::query()
+        .filter(AiUsageEvent::firm_id.eq(firm.id))
+        .get()
+        .await?;
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].total_tokens, 50);
+
+    Ok(())
+}
+
+fn assert_llm_saw_only_the_visible_case(scripted: &ScriptedProvider) {
+    let reqs = scripted.requests();
+    assert_eq!(reqs.len(), 1);
+    let serialized = serde_json::to_string(&reqs[0]).unwrap();
+    assert!(serialized.contains("Ação Cível Portal Visível"));
+    assert!(serialized.contains("RG e CPF atualizados"));
+    assert!(!serialized.contains("Caso Interno Oculto"));
+    assert!(!serialized.contains("SEGREDO_DE_JUSTICA_SECRETO"));
+}
+
+fn known_client_completion() -> AgentCompletion {
+    AgentCompletion {
         usage: Some(TokenUsage {
             input_tokens: Some(20),
             output_tokens: Some(30),
@@ -100,78 +131,32 @@ async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Applica
             total_tokens: Some(50),
         }),
         request_id: Some("req-known".to_string()),
-        continuation: None,
-    })]));
-    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
-    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+        ..completion(
+            r#"{"reply":"Seu processo visível está em andamento e há 1 documento pendente.","handover":true,"confidence":"high"}"#,
+        )
+    }
+}
 
-    let mut firm = create!(Firm::factory() {}).await?;
-    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
-    enable_firm_ai(&mut firm, admin.id, None).await?;
-    create!(WhatsappConnection {
-        firm_id: firm.id,
-        waba_id: "waba-kc".to_string(),
-        phone_number_id: "pn-kc".to_string(),
-        access_token_encrypted: "tok".to_string(),
-        verify_token_encrypted: "verify-secret".to_string(),
-        status: "connected".to_string(),
-        revision: 1,
-    })
-    .await?;
+async fn seed_portal_client_with_cases(firm_id: i64, approver_id: i64) -> laravel::Result<()> {
+    let contact = seed_client(firm_id, "Carlos Cliente", "+55 11 96666-5555").await?;
+    seed_portal_access(firm_id, contact.id, "ativo").await?;
+    seed_visible_case_material(firm_id, contact.id, approver_id).await?;
+    seed_hidden_cases(firm_id, contact.id).await
+}
 
-    let contact = create!(Contact {
-        firm_id: firm.id,
-        contact_type: "client".to_string(),
-        is_company: false,
-        status: "converted".to_string(),
-        source: "manual".to_string(),
-        name: "Carlos Cliente".to_string(),
-        phone: Some("+55 11 96666-5555".to_string()),
-    })
+/// Case 1: portal_enabled = true and unsealed, with a publication, a deadline and a document requirement.
+async fn seed_visible_case_material(firm_id: i64, contact_id: i64, approver_id: i64) -> laravel::Result<()> {
+    let visible_case = seed_case(
+        firm_id,
+        contact_id,
+        "Ação Cível Portal Visível",
+        Some("Aguardando audiência de conciliação."),
+    )
     .await?;
-    create!(app::models::PortalAccess {
-        firm_id: firm.id,
-        contact_id: contact.id,
-        status: "ativo".to_string(),
-        legal_basis: "lgpd_7_v".to_string(),
-    })
-    .await?;
-
-    // Case 1: portal_enabled = true, unsealed
-    let visible_case = create!(LegalCase {
-        firm_id: firm.id,
-        contact_id: Some(contact.id),
-        title: "Ação Cível Portal Visível".to_string(),
-        case_type: "judicial".to_string(),
-        status: "active".to_string(),
-        is_sealed: false,
-        portal_enabled: true,
-        portal_status_summary_encrypted: Some("Aguardando audiência de conciliação.".to_string()),
-    })
-    .await?;
-
-    create!(Publication {
-        firm_id: firm.id,
-        source: "djen".to_string(),
-        source_id: "pub-wa-vis-1".to_string(),
-        tribunal: "TJSP".to_string(),
-        availability_date: civil::date(2026, 12, 1),
-        raw_text: "Texto técnico".to_string(),
-        raw_payload: serde_json::json!({}),
-        content_sha256: "abc-wa".to_string(),
-        status: "matched".to_string(),
-        legal_case_id: Some(visible_case.id),
-        first_seen_at: laravel::now().timestamp(),
-        last_seen_at: laravel::now().timestamp(),
-        portal_visible: true,
-        portal_summary_encrypted: Some("Intimação publicada no DJEN.".to_string()),
-        portal_summary_approved_by_id: Some(admin.id),
-        portal_summary_approved_at: Some(laravel::now().timestamp()),
-    })
-    .await?;
+    seed_portal_publication(firm_id, visible_case.id, approver_id).await?;
 
     create!(Deadline {
-        firm_id: firm.id,
+        firm_id: firm_id,
         legal_case_id: visible_case.id,
         kind: "procedural".to_string(),
         title: "Prazo Portal Visível".to_string(),
@@ -182,9 +167,9 @@ async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Applica
     .await?;
 
     create!(DocumentRequirement {
-        firm_id: firm.id,
+        firm_id: firm_id,
         legal_case_id: visible_case.id,
-        contact_id: contact.id,
+        contact_id: contact_id,
         expected_kind: "comprovante_residencia".to_string(),
         label_encrypted: "RG e CPF atualizados".to_string(),
         status: "pendente".to_string(),
@@ -192,30 +177,37 @@ async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Applica
         portal_requested: true,
     })
     .await?;
+    Ok(())
+}
 
-    // Case 2: portal_enabled = false (must NOT reach LLM)
-    create!(LegalCase {
-        firm_id: firm.id,
-        contact_id: Some(contact.id),
-        title: "Caso Interno Oculto".to_string(),
-        case_type: "judicial".to_string(),
-        status: "active".to_string(),
-        is_sealed: false,
-        portal_enabled: false,
+async fn seed_portal_publication(firm_id: i64, case_id: i64, approver_id: i64) -> laravel::Result<()> {
+    create!(Publication {
+        firm_id: firm_id,
+        source: "djen".to_string(),
+        source_id: "pub-wa-vis-1".to_string(),
+        tribunal: "TJSP".to_string(),
+        availability_date: civil::date(2026, 12, 1),
+        raw_text: "Texto técnico".to_string(),
+        raw_payload: serde_json::json!({}),
+        content_sha256: "abc-wa".to_string(),
+        status: "matched".to_string(),
+        legal_case_id: Some(case_id),
+        first_seen_at: laravel::now().timestamp(),
+        last_seen_at: laravel::now().timestamp(),
+        portal_visible: true,
+        portal_summary_encrypted: Some("Intimação publicada no DJEN.".to_string()),
+        portal_summary_approved_by_id: Some(approver_id),
+        portal_summary_approved_at: Some(laravel::now().timestamp()),
     })
     .await?;
+    Ok(())
+}
 
-    // Case 3: is_sealed = true (must NEVER reach LLM)
-    let mut sealed_case = create!(LegalCase {
-        firm_id: firm.id,
-        contact_id: Some(contact.id),
-        title: "Placeholder".to_string(),
-        case_type: "judicial".to_string(),
-        status: "active".to_string(),
-        is_sealed: false,
-        portal_enabled: false,
-    })
-    .await?;
+/// Case 2 is not portal enabled and case 3 is sealed: neither may reach the LLM.
+async fn seed_hidden_cases(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    seed_case(firm_id, contact_id, "Caso Interno Oculto", None).await?;
+
+    let mut sealed_case = seed_case(firm_id, contact_id, "Placeholder", None).await?;
     sealed_case
         .write_text(
             app::models::legal_case::CaseText {
@@ -228,45 +220,6 @@ async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Applica
             true,
         )
         .await?;
-
-    let now_secs = laravel::now().timestamp().as_second();
-    let body = webhook_payload(
-        "pn-kc",
-        "wamid.kc1",
-        "5511966665555",
-        "Como está meu processo?",
-        now_secs,
-    );
-    app.post("/webhooks/whatsapp")
-        .header("content-type", "application/json")
-        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body))
-        .body(body)
-        .await
-        .assert_status(200);
-
-    let reqs = scripted.requests();
-    assert_eq!(reqs.len(), 1);
-    let serialized = serde_json::to_string(&reqs[0]).unwrap();
-    assert!(serialized.contains("Ação Cível Portal Visível"));
-    assert!(serialized.contains("RG e CPF atualizados"));
-    assert!(!serialized.contains("Caso Interno Oculto"));
-    assert!(!serialized.contains("SEGREDO_DE_JUSTICA_SECRETO"));
-
-    // Handover task created because handover=true
-    let tasks = Task::query()
-        .filter(Task::firm_id.eq(firm.id) & Task::area.eq("crm"))
-        .get()
-        .await?;
-    assert_eq!(tasks.len(), 1);
-
-    // Usage event recorded
-    let usage = AiUsageEvent::query()
-        .filter(AiUsageEvent::firm_id.eq(firm.id))
-        .get()
-        .await?;
-    assert_eq!(usage.len(), 1);
-    assert_eq!(usage[0].total_tokens, 50);
-
     Ok(())
 }
 
@@ -283,26 +236,7 @@ async fn erasure_export_and_key_rotation(_: Application) -> laravel::Result<()> 
         phone: Some("+55 11 95555-4444".to_string()),
     })
     .await?;
-
-    let thread = create!(WhatsappThread {
-        firm_id: firm.id,
-        contact_id: Some(contact.id),
-        phone_hash: "hash-exp".to_string(),
-        phone_encrypted: "+5511955554444".to_string(),
-    })
-    .await?;
-
-    create!(WhatsappMessage {
-        firm_id: firm.id,
-        thread_id: thread.id,
-        contact_id: Some(contact.id),
-        direction: "inbound".to_string(),
-        message_type: "text".to_string(),
-        sender_kind: "contact".to_string(),
-        body_encrypted: "Mensagem LGPD".to_string(),
-        event_timestamp: laravel::now().timestamp(),
-    })
-    .await?;
+    seed_contact_message(firm.id, contact.id).await?;
 
     // Export
     let exported = retention::export_for_contact(firm.id, contact.id).await?;
@@ -318,6 +252,29 @@ async fn erasure_export_and_key_rotation(_: Application) -> laravel::Result<()> 
     let exported_after = retention::export_for_contact(firm.id, contact.id).await?;
     assert!(exported_after.is_empty());
 
+    Ok(())
+}
+
+async fn seed_contact_message(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let thread = create!(WhatsappThread {
+        firm_id: firm_id,
+        contact_id: Some(contact_id),
+        phone_hash: "hash-exp".to_string(),
+        phone_encrypted: "+5511955554444".to_string(),
+    })
+    .await?;
+
+    create!(WhatsappMessage {
+        firm_id: firm_id,
+        thread_id: thread.id,
+        contact_id: Some(contact_id),
+        direction: "inbound".to_string(),
+        message_type: "text".to_string(),
+        sender_kind: "contact".to_string(),
+        body_encrypted: "Mensagem LGPD".to_string(),
+        event_timestamp: laravel::now().timestamp(),
+    })
+    .await?;
     Ok(())
 }
 

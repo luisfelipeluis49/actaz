@@ -1,6 +1,7 @@
 use crate::models::{Contact, Firm, PortalAccess};
 use laravel::db;
 use laravel::model::{create, update};
+use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::{PRIVACY_NOTICE_VERSION, record_audit};
@@ -42,31 +43,8 @@ pub async fn invite_contact(
     let now = laravel::now().timestamp();
     let existing = PortalAccess::find_for_contact(firm.id, contact.id).await?;
     let access = match existing {
-        Some(mut acc) => {
-            update!(acc {
-                status: "convidado".to_string(),
-                invited_by_id: Some(actor_user_id),
-                invited_at: Some(now),
-                suspended_at: None::<laravel::time::Timestamp>,
-                revoked_at: None::<laravel::time::Timestamp>,
-                legal_basis: "lgpd_7_v".to_string(),
-                privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
-            })
-            .await?;
-            acc
-        }
-        None => {
-            create!(PortalAccess {
-                firm_id: firm.id,
-                contact_id: contact.id,
-                status: "convidado".to_string(),
-                invited_by_id: Some(actor_user_id),
-                invited_at: Some(now),
-                legal_basis: "lgpd_7_v".to_string(),
-                privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
-            })
-            .await?
-        }
+        Some(acc) => reinvite_access(acc, actor_user_id, now).await?,
+        None => create_invitation(firm.id, contact.id, actor_user_id, now).await?,
     };
 
     record_audit(
@@ -81,6 +59,39 @@ pub async fn invite_contact(
     )
     .await?;
 
+    Ok(access)
+}
+
+async fn reinvite_access(mut acc: PortalAccess, actor_user_id: i64, now: Timestamp) -> laravel::Result<PortalAccess> {
+    update!(acc {
+        status: "convidado".to_string(),
+        invited_by_id: Some(actor_user_id),
+        invited_at: Some(now),
+        suspended_at: None::<Timestamp>,
+        revoked_at: None::<Timestamp>,
+        legal_basis: "lgpd_7_v".to_string(),
+        privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
+    })
+    .await?;
+    Ok(acc)
+}
+
+async fn create_invitation(
+    firm_id: i64,
+    contact_id: i64,
+    actor_user_id: i64,
+    now: Timestamp,
+) -> laravel::Result<PortalAccess> {
+    let access = create!(PortalAccess {
+        firm_id,
+        contact_id,
+        status: "convidado".to_string(),
+        invited_by_id: Some(actor_user_id),
+        invited_at: Some(now),
+        legal_basis: "lgpd_7_v".to_string(),
+        privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
+    })
+    .await?;
     Ok(access)
 }
 

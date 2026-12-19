@@ -143,3 +143,27 @@ async fn direct_transfer_pair_with_group(
     })
     .await
 }
+
+/// An `entrada` on 2027-04-01 with no contact or case; override fields with `..`.
+fn new_entry<'a>(
+    account_id: i64,
+    category_id: i64,
+    amount_cents: i64,
+    description: &'a str,
+    created_by: i64,
+    audit_user_id: i64,
+) -> finance::NewEntry<'a> {
+    finance::NewEntry {
+        account_id,
+        category_id,
+        amount_cents,
+        direction: "entrada",
+        occurred_on: "2027-04-01",
+        competence_month: "2027-04-01",
+        description,
+        contact_id: None,
+        legal_case_id: None,
+        created_by,
+        audit_user_id,
+    }
+}

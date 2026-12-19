@@ -1,37 +1,25 @@
 use super::*;
 
+fn optional_cents(value: Option<&str>, field: &str) -> laravel::Result<Option<i64>> {
+    value
+        .map(|v| finance::parse_brl_cents(v).ok_or_else(|| field_error(field, "Informe um valor em reais válido.")))
+        .transpose()
+}
+
 pub(super) async fn create_agreement(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, legal_case) = finance_case(&user, case_id).await?;
     let targets: AgreementTargets = request.parse()?;
     if let Some(hourly_config_id) = targets.hourly_config_id.as_ref().and_then(value_id) {
-        db::query!("SELECT id FROM case_billing_configs WHERE firm_id={ctx.firm.id} AND legal_case_id={case_id} AND id={hourly_config_id}")
-            .select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
+        ensure_hourly_config(ctx.firm.id, case_id, hourly_config_id).await?;
     }
     let input: AgreementInput = request.parse()?;
-    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let amount = input
-        .amount_brl
-        .as_deref()
-        .map(|v| {
-            finance::parse_brl_cents(v).ok_or_else(|| field_error("amount_brl", "Informe um valor em reais válido."))
-        })
-        .transpose()?;
-    let minimum = input
-        .minimum_brl
-        .as_deref()
-        .map(|v| {
-            finance::parse_brl_cents(v).ok_or_else(|| field_error("minimum_brl", "Informe um valor em reais válido."))
-        })
-        .transpose()?;
+    let member = active_member(&user, ctx.firm.id).await?;
+    let amount = optional_cents(input.amount_brl.as_deref(), "amount_brl")?;
+    let minimum = optional_cents(input.minimum_brl.as_deref(), "minimum_brl")?;
     case_fees::create_agreement(
         ctx.firm.id,
         case_fees::NewAgreement {
@@ -55,42 +43,30 @@ pub(super) async fn create_agreement(
     Ok(Redirect::to(case_fees_path(case_id)).with("status", "Acordo de honorários salvo como nova versão."))
 }
 
+async fn ensure_event_targets(firm_id: i64, case_id: i64, targets: &FeeEventTargets) -> laravel::Result<()> {
+    if let Some(agreement_id) = targets.agreement_id {
+        ensure_agreement(firm_id, case_id, agreement_id).await?;
+    }
+    if let Some(contact_id) = targets.opposing_contact_id {
+        ensure_contact(firm_id, contact_id).await?;
+    }
+    if let Some(membership_id) = targets.responsible_membership_id {
+        ensure_membership(firm_id, membership_id).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn create_event(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, legal_case) = finance_case(&user, case_id).await?;
     let targets: FeeEventTargets = request.parse()?;
-    let firm_id = ctx.firm.id;
-    if let Some(agreement_id) = targets.agreement_id {
-        db::query!("SELECT id FROM case_fee_agreements WHERE firm_id={firm_id} AND legal_case_id={case_id} AND id={agreement_id}")
-            .select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
-    }
-    if let Some(contact_id) = targets.opposing_contact_id {
-        db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={contact_id}")
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
-    }
-    if let Some(membership_id) = targets.responsible_membership_id {
-        db::query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND id={membership_id} AND active")
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
-    }
+    ensure_event_targets(ctx.firm.id, case_id, &targets).await?;
     let input: FeeEventInput = request.parse()?;
-    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let amount = finance::parse_brl_cents(&input.amount_brl)
-        .filter(|n| *n > 0)
-        .ok_or_else(|| field_error("amount_brl", "Informe um valor positivo."))?;
+    let member = active_member(&user, ctx.firm.id).await?;
+    let amount = positive_cents(&input.amount_brl, "amount_brl", "Informe um valor positivo.")?;
     case_fees::create_event(
         ctx.firm.id,
         case_fees::NewFeeEvent {
@@ -120,10 +96,7 @@ pub(super) async fn transition_event(
     Params((case_id, event_id)): Params<(i64, i64)>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, _) = finance_case(&user, case_id).await?;
     if !case_fees::events(ctx.firm.id, case_id)
         .await?
         .iter()
@@ -135,9 +108,7 @@ pub(super) async fn transition_event(
     if input.stage == "cancelado" {
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
-    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let member = active_member(&user, ctx.firm.id).await?;
     case_fees::transition_event(
         ctx.firm.id,
         event_id,
@@ -156,10 +127,7 @@ pub(super) async fn reclassify_pending_event(
     Authenticated(user): Authenticated<User>,
     Params((case_id, event_id)): Params<(i64, i64)>,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, _) = finance_case(&user, case_id).await?;
     if !case_fees::events(ctx.firm.id, case_id)
         .await?
         .iter()

@@ -97,21 +97,7 @@ pub async fn new_clause_version(
         }
         let number = next_clause_version_number(tx, clause_id).await?;
         let version_id = insert_clause_version(tx, firm_id, clause_id, number, &input, &title, actor_id).await?;
-        tx.query(
-            "UPDATE document_clauses
-             SET category = $1, title = $2, tags = $3, applies_to = $4, current_version_id = $5,
-                 revision = revision + 1, updated_at = now()
-             WHERE firm_id = $6 AND id = $7",
-        )
-        .bind(input.category)
-        .bind(&title)
-        .bind(input.tags)
-        .bind(input.applies_to)
-        .bind(version_id)
-        .bind(firm_id)
-        .bind(clause_id)
-        .update()
-        .await?;
+        update_clause_header(tx, firm_id, clause_id, &input, &title, version_id).await?;
         Ok(version_id)
     })
     .await?;
@@ -125,6 +111,32 @@ pub async fn new_clause_version(
     )
     .await;
     Ok(version_id)
+}
+
+async fn update_clause_header(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    clause_id: i64,
+    input: &ClauseInput<'_>,
+    title: &str,
+    version_id: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE document_clauses
+         SET category = $1, title = $2, tags = $3, applies_to = $4, current_version_id = $5,
+             revision = revision + 1, updated_at = now()
+         WHERE firm_id = $6 AND id = $7",
+    )
+    .bind(input.category)
+    .bind(title)
+    .bind(input.tags)
+    .bind(input.applies_to)
+    .bind(version_id)
+    .bind(firm_id)
+    .bind(clause_id)
+    .update()
+    .await?;
+    Ok(())
 }
 
 /// Switches a clause on or off. Inactive clauses cannot be pinned by a new template version or publication.

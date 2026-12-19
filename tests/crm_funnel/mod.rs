@@ -1,6 +1,6 @@
-use app::models::{Contact, Firm, User};
-use laravel::db;
+use app::models::{Contact, Firm, FirmUser, Permission, ProfilePermission, User};
 use laravel::testing::prelude::*;
+use laravel::{db, model::create};
 
 use crate::common::crm::stage;
 
@@ -44,4 +44,19 @@ async fn intake(app: &Application, firm_id: i64, user: &User, name: &str) -> lar
             .await?
             .unwrap();
     Ok((contact_id, opportunity))
+}
+
+/// Grants the Collaborator's profile `crm.funnel.manage` and returns their membership.
+async fn grant_funnel_manage(collaborator: &User, firm_id: i64) -> laravel::Result<FirmUser> {
+    let membership = FirmUser::active_in_firm(collaborator.id, firm_id).await?.unwrap();
+    let permission = Permission::query()
+        .filter(Permission::key.eq("crm.funnel.manage"))
+        .first_or_fail()
+        .await?;
+    create!(ProfilePermission {
+        profile_id: membership.profile_id,
+        permission_id: permission.id
+    })
+    .await?;
+    Ok(membership)
 }

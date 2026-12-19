@@ -80,7 +80,12 @@ pub async fn record_failed_login(email: &str, client_ip: &str) -> laravel::Resul
     .await?
     .unwrap_or(false);
 
-    // The per-email counter never sets `locked_until`; it restarts when the last failure is older than the window.
+    bump_email_counter(email).await?;
+    Ok(locked)
+}
+
+/// The per-email counter never sets `locked_until`; it restarts when the last failure is older than the window.
+async fn bump_email_counter(email: &str) -> laravel::Result<()> {
     let global = login_global_key(email);
     db::query!(
         "INSERT INTO login_attempts (email_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
@@ -95,7 +100,7 @@ pub async fn record_failed_login(email: &str, client_ip: &str) -> laravel::Resul
     )
     .update()
     .await?;
-    Ok(locked)
+    Ok(())
 }
 
 /// Clears the (e-mail, client IP) lock after a successful login. The per-email slowdown counter ages out on its own.
@@ -139,59 +144,82 @@ pub async fn verify_two_factor(
             return Ok(TwoFactorVerifyOutcome::Locked);
         }
 
-        if let Some(code) = totp_code.map(str::trim).filter(|c| !c.is_empty())
-            && let Some(step) = verify_totp_code(row.totp_secret_encrypted.as_str(), code, now_secs, row.last_used_step)
-        {
-            update!(row {
-                failed_attempts: 0,
-                locked_until: None,
-                last_used_step: Some(step),
-            })
-            .await?;
+        let accepted =
+            accept_totp(&mut row, totp_code, now_secs).await? || accept_recovery(&mut row, recovery_code).await?;
+        if accepted {
             return Ok(TwoFactorVerifyOutcome::Verified);
         }
-
-        if let Some(rec) = recovery_code.map(str::trim).filter(|c| !c.is_empty()) {
-            let target_hash = hash_recovery_code(rec);
-            let mut hashes: Vec<String> =
-                serde_json::from_str(row.recovery_codes_hashes_encrypted.as_str()).unwrap_or_default();
-            if let Some(pos) = hashes
-                .iter()
-                .position(|h| bool::from(h.as_bytes().ct_eq(target_hash.as_bytes())))
-            {
-                hashes.remove(pos);
-                let updated_json = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_string());
-                update!(row {
-                    recovery_codes_hashes_encrypted: updated_json,
-                    failed_attempts: 0,
-                    locked_until: None::<Timestamp>,
-                })
-                .await?;
-                return Ok(TwoFactorVerifyOutcome::Verified);
-            }
-        }
-
-        let next_attempts = if row.locked_until.is_some_and(|until| until.as_second() <= now_secs) {
-            1
-        } else {
-            row.failed_attempts + 1
-        };
-        let next_locked = if next_attempts >= MAX_2FA_ATTEMPTS {
-            Some(Timestamp::from_second(now_secs + TWO_FACTOR_LOCKOUT_MINUTES * 60).unwrap_or(now))
-        } else {
-            None
-        };
-        update!(row {
-            failed_attempts: next_attempts,
-            locked_until: next_locked,
-        })
-        .await?;
-
-        Ok(if next_locked.is_some() {
-            TwoFactorVerifyOutcome::Locked
-        } else {
-            TwoFactorVerifyOutcome::Invalid
-        })
+        record_failed_two_factor(row, now, now_secs).await
     })
     .await
+}
+
+/// A valid, unused TOTP code resets the counters and records its step.
+async fn accept_totp(row: &mut UserTwoFactor, totp_code: Option<&str>, now_secs: i64) -> laravel::Result<bool> {
+    let Some(code) = totp_code.map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(false);
+    };
+    let Some(step) = verify_totp_code(row.totp_secret_encrypted.as_str(), code, now_secs, row.last_used_step) else {
+        return Ok(false);
+    };
+    update!(row {
+        failed_attempts: 0,
+        locked_until: None,
+        last_used_step: Some(step),
+    })
+    .await?;
+    Ok(true)
+}
+
+/// A valid recovery code is consumed and resets the counters.
+async fn accept_recovery(row: &mut UserTwoFactor, recovery_code: Option<&str>) -> laravel::Result<bool> {
+    let Some(rec) = recovery_code.map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(false);
+    };
+    let target_hash = hash_recovery_code(rec);
+    let mut hashes: Vec<String> =
+        serde_json::from_str(row.recovery_codes_hashes_encrypted.as_str()).unwrap_or_default();
+    let Some(pos) = hashes
+        .iter()
+        .position(|h| bool::from(h.as_bytes().ct_eq(target_hash.as_bytes())))
+    else {
+        return Ok(false);
+    };
+    hashes.remove(pos);
+    let updated_json = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_string());
+    update!(row {
+        recovery_codes_hashes_encrypted: updated_json,
+        failed_attempts: 0,
+        locked_until: None::<Timestamp>,
+    })
+    .await?;
+    Ok(true)
+}
+
+async fn record_failed_two_factor(
+    mut row: UserTwoFactor,
+    now: Timestamp,
+    now_secs: i64,
+) -> laravel::Result<TwoFactorVerifyOutcome> {
+    let next_attempts = if row.locked_until.is_some_and(|until| until.as_second() <= now_secs) {
+        1
+    } else {
+        row.failed_attempts + 1
+    };
+    let next_locked = if next_attempts >= MAX_2FA_ATTEMPTS {
+        Some(Timestamp::from_second(now_secs + TWO_FACTOR_LOCKOUT_MINUTES * 60).unwrap_or(now))
+    } else {
+        None
+    };
+    update!(row {
+        failed_attempts: next_attempts,
+        locked_until: next_locked,
+    })
+    .await?;
+
+    Ok(if next_locked.is_some() {
+        TwoFactorVerifyOutcome::Locked
+    } else {
+        TwoFactorVerifyOutcome::Invalid
+    })
 }

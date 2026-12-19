@@ -133,24 +133,7 @@ pub(super) async fn create_charge(
     ensure_exists(ctx.firm.id, "finance_titles", title_id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, title_id).await?;
     let input: RawChargeInput = request.parse()?;
-    let kind = input
-        .kind
-        .as_deref()
-        .filter(|value| matches!(*value, "boleto" | "pix"))
-        .ok_or_else(|| field_error("kind", "Selecione boleto ou PIX."))?;
-    let amount_cents = match input.amount_brl.as_deref().filter(|value| !value.trim().is_empty()) {
-        Some(value) => Some(
-            finance::parse_brl_cents(value)
-                .ok_or_else(|| field_error("amount_brl", "Informe um valor em reais válido."))?,
-        ),
-        None => None,
-    };
-    let due_on = input
-        .due_on
-        .as_deref()
-        .and_then(|value| value.parse::<Date>().ok())
-        .ok_or_else(|| field_error("due_on", "Informe uma data válida."))?
-        .to_string();
+    let (kind, amount_cents, due_on) = parse_charge_input(&input)?;
     if config.uses_fake_payment_provider() {
         payments::create_charge(
             ctx.firm.id,
@@ -175,6 +158,29 @@ pub(super) async fn create_charge(
         .await?;
     }
     Ok(Redirect::to(PATH))
+}
+
+/// Validates the charge kind (boleto or PIX), the optional amount in cents and the due date.
+fn parse_charge_input(input: &RawChargeInput) -> laravel::Result<(&str, Option<i64>, String)> {
+    let kind = input
+        .kind
+        .as_deref()
+        .filter(|value| matches!(*value, "boleto" | "pix"))
+        .ok_or_else(|| field_error("kind", "Selecione boleto ou PIX."))?;
+    let amount_cents = match input.amount_brl.as_deref().filter(|value| !value.trim().is_empty()) {
+        Some(value) => Some(
+            finance::parse_brl_cents(value)
+                .ok_or_else(|| field_error("amount_brl", "Informe um valor em reais válido."))?,
+        ),
+        None => None,
+    };
+    let due_on = input
+        .due_on
+        .as_deref()
+        .and_then(|value| value.parse::<Date>().ok())
+        .ok_or_else(|| field_error("due_on", "Informe uma data válida."))?
+        .to_string();
+    Ok((kind, amount_cents, due_on))
 }
 
 pub(super) async fn cancel_charge(

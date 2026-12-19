@@ -29,6 +29,69 @@ pub struct ChecklistInput {
     pub signed_by: Option<String>,
 }
 
+/// A recorded item needs a date that is not in the future, a reference and, for the authorization, who signed.
+fn validate_entry(
+    item: &str,
+    on: Option<civil::Date>,
+    reference: Option<&str>,
+    signed_by: Option<&str>,
+) -> laravel::Result<()> {
+    let Some(on) = on else {
+        return Ok(());
+    };
+    if on > laravel::now().in_tz("America/Sao_Paulo")?.date() {
+        return Err(field_error("on", "A data não pode estar no futuro."));
+    }
+    if reference.is_none() {
+        return Err(field_error("reference", "Informe a referência do documento."));
+    }
+    if item == "authorization" && signed_by.is_none() {
+        return Err(field_error(
+            "signed_by",
+            "Informe quem assinou a autorização ou procuração.",
+        ));
+    }
+    Ok(())
+}
+
+struct ChecklistEntry {
+    on: Option<civil::Date>,
+    reference: Option<String>,
+    signed_by: Option<String>,
+    recorded_by: Option<i64>,
+}
+
+async fn save_entry(client: &mut DomicilioClient, item: &str, entry: ChecklistEntry) -> laravel::Result<()> {
+    match item {
+        "representation" => {
+            update!(client {
+                representation_confirmed_on: entry.on,
+                representation_reference: entry.reference,
+                representation_recorded_by_id: entry.recorded_by,
+            })
+            .await?
+        }
+        "authorization" => {
+            update!(client {
+                authorization_signed_on: entry.on,
+                authorization_signed_by: entry.signed_by,
+                authorization_reference: entry.reference,
+                authorization_recorded_by_id: entry.recorded_by,
+            })
+            .await?
+        }
+        _ => {
+            update!(client {
+                dpa_signed_on: entry.on,
+                dpa_reference: entry.reference,
+                dpa_recorded_by_id: entry.recorded_by,
+            })
+            .await?
+        }
+    }
+    Ok(())
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -41,52 +104,15 @@ pub async fn update(
 
     let reference = input.reference.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
     let signed_by = input.signed_by.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
-    if let Some(on) = input.on {
-        if on > today {
-            return Err(field_error("on", "A data não pode estar no futuro."));
-        }
-        if reference.is_none() {
-            return Err(field_error("reference", "Informe a referência do documento."));
-        }
-        if input.item == "authorization" && signed_by.is_none() {
-            return Err(field_error(
-                "signed_by",
-                "Informe quem assinou a autorização ou procuração.",
-            ));
-        }
-    }
+    validate_entry(&input.item, input.on, reference.as_deref(), signed_by.as_deref())?;
     let recorded_by = input.on.map(|_| user.id);
-    let reference = input.on.and(reference);
-
-    match input.item.as_str() {
-        "representation" => {
-            update!(client {
-                representation_confirmed_on: input.on,
-                representation_reference: reference,
-                representation_recorded_by_id: recorded_by,
-            })
-            .await?
-        }
-        "authorization" => {
-            update!(client {
-                authorization_signed_on: input.on,
-                authorization_signed_by: input.on.and(signed_by),
-                authorization_reference: reference,
-                authorization_recorded_by_id: recorded_by,
-            })
-            .await?
-        }
-        _ => {
-            update!(client {
-                dpa_signed_on: input.on,
-                dpa_reference: reference,
-                dpa_recorded_by_id: recorded_by,
-            })
-            .await?
-        }
-    }
-
+    let entry = ChecklistEntry {
+        on: input.on,
+        reference: input.on.and(reference),
+        signed_by: input.on.and(signed_by),
+        recorded_by,
+    };
+    save_entry(&mut client, &input.item, entry).await?;
     let mut message = "Checklist atualizado.";
     if client.monitoring_enabled && !client.checklist_complete() {
         update!(client {

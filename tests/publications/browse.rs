@@ -36,51 +36,9 @@ async fn the_inbox_lists_only_the_firms_publications(app: Application) -> larave
 #[laravel::test]
 async fn each_inbox_filter_selects_its_own_set(app: Application) -> laravel::Result<()> {
     let w = world().await?;
-    let seen = create!(Publication::factory() {
-        firm_id: w.firm_a.id,
-        source_id: "900000003",
-        seen_at: Some(laravel::now().timestamp()),
-    })
-    .await?;
-    let dismissed = create!(Publication::factory().dismissed() {
-        firm_id: w.firm_a.id,
-        source_id: "900000004",
-    })
-    .await?;
-    let processed = create!(Publication::factory() {
-        firm_id: w.firm_a.id,
-        source_id: "900000005",
-        legal_case_id: Some(w.case_a.id),
-        status: "processed",
-    })
-    .await?;
+    let (seen, dismissed, processed) = seed_inbox_publications(&w).await?;
 
-    let expectations: [(&str, Vec<i64>); 7] = [
-        ("pending", vec![w.matched_a.id, w.unmatched_a.id, seen.id]),
-        ("new", vec![w.matched_a.id, w.unmatched_a.id]),
-        ("matched", vec![w.matched_a.id]),
-        ("unmatched", vec![w.unmatched_a.id, seen.id]),
-        ("dismissed", vec![dismissed.id]),
-        ("processed", vec![processed.id]),
-        (
-            "all",
-            vec![w.matched_a.id, w.unmatched_a.id, seen.id, dismissed.id, processed.id],
-        ),
-    ];
-
-    for (filter, mut expected) in expectations {
-        expected.sort_unstable();
-        app.get(format!("/erp/juridico/publicacoes?status={filter}"))
-            .acting_as(&w.admin_a)
-            .await
-            .assert_ok()
-            .assert_inertia()
-            .satisfies("publications.data", |rows: Vec<serde_json::Value>| {
-                let mut ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
-                ids.sort_unstable();
-                ids == expected
-            });
-    }
+    assert_each_inbox_filter(&app, &w, &seen, &dismissed, &processed).await;
 
     Ok(())
 }
@@ -212,4 +170,61 @@ async fn dismissing_needs_a_reason_and_can_be_undone(app: Application) -> larave
         .await;
 
     Ok(())
+}
+
+async fn seed_inbox_publications(w: &World) -> laravel::Result<(Publication, Publication, Publication)> {
+    let seen = create!(Publication::factory() {
+        firm_id: w.firm_a.id,
+        source_id: "900000003",
+        seen_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    let dismissed = create!(Publication::factory().dismissed() {
+        firm_id: w.firm_a.id,
+        source_id: "900000004",
+    })
+    .await?;
+    let processed = create!(Publication::factory() {
+        firm_id: w.firm_a.id,
+        source_id: "900000005",
+        legal_case_id: Some(w.case_a.id),
+        status: "processed",
+    })
+    .await?;
+    Ok((seen, dismissed, processed))
+}
+
+async fn assert_each_inbox_filter(
+    app: &Application,
+    w: &World,
+    seen: &Publication,
+    dismissed: &Publication,
+    processed: &Publication,
+) {
+    let expectations: [(&str, Vec<i64>); 7] = [
+        ("pending", vec![w.matched_a.id, w.unmatched_a.id, seen.id]),
+        ("new", vec![w.matched_a.id, w.unmatched_a.id]),
+        ("matched", vec![w.matched_a.id]),
+        ("unmatched", vec![w.unmatched_a.id, seen.id]),
+        ("dismissed", vec![dismissed.id]),
+        ("processed", vec![processed.id]),
+        (
+            "all",
+            vec![w.matched_a.id, w.unmatched_a.id, seen.id, dismissed.id, processed.id],
+        ),
+    ];
+
+    for (filter, mut expected) in expectations {
+        expected.sort_unstable();
+        app.get(format!("/erp/juridico/publicacoes?status={filter}"))
+            .acting_as(&w.admin_a)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .satisfies("publications.data", |rows: Vec<serde_json::Value>| {
+                let mut ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+                ids.sort_unstable();
+                ids == expected
+            });
+    }
 }

@@ -20,6 +20,9 @@ use crate::support::oab::OAB_SECTIONS;
 const BASE: &str = "/erp/crm/oportunidades/{opportunity}/propostas";
 const VERSION: &str = "/erp/crm/oportunidades/{opportunity}/propostas/{version}";
 
+mod minimums;
+use minimums::{minimums, verify_minimum};
+
 pub fn routes(route: &mut Router) {
     route.get(BASE, index);
     route.post(BASE, store);
@@ -75,6 +78,23 @@ struct TemplateChoice {
     name: String,
 }
 
+/// Templates a manager can pick from for this practice area; everyone else gets none.
+async fn template_choices(
+    firm_id: i64,
+    opportunity: &Opportunity,
+    can_manage: bool,
+) -> laravel::Result<Vec<TemplateChoice>> {
+    if !can_manage {
+        return Ok(Vec::new());
+    }
+    query!(
+        "SELECT id, name FROM proposal_templates WHERE firm_id = {firm_id}
+         AND (practice_area IS NULL OR practice_area = {opportunity.practice_area}) ORDER BY name, id"
+    )
+    .select_as::<TemplateChoice>()
+    .await
+}
+
 async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
     let (ctx, opportunity) = context(&user, id).await?;
     let firm_id = ctx.firm.id;
@@ -88,16 +108,7 @@ async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>
     )
     .select_as::<Summary>()
     .await?;
-    let templates = if can_manage {
-        query!(
-            "SELECT id, name FROM proposal_templates WHERE firm_id = {firm_id}
-             AND (practice_area IS NULL OR practice_area = {opportunity.practice_area}) ORDER BY name, id"
-        )
-        .select_as::<TemplateChoice>()
-        .await?
-    } else {
-        Vec::new()
-    };
+    let templates = template_choices(firm_id, &opportunity, can_manage).await?;
     let default_uf = proposals::default_uf(firm_id).await?;
     let minimums = if can_manage {
         minimums(firm_id, &opportunity.practice_area).await?
@@ -157,6 +168,42 @@ struct CreateInput {
     pricing: Option<ProposalTerms>,
 }
 
+/// The terms a new draft starts from: the chosen template's defaults, or blank terms.
+async fn base_terms(
+    firm_id: i64,
+    template_id: Option<i64>,
+    opportunity: &Opportunity,
+) -> laravel::Result<ProposalTerms> {
+    let Some(template_id) = template_id else {
+        return Ok(ProposalTerms::default());
+    };
+    let template = super::proposal_settings::find_template(firm_id, template_id).await?;
+    if template
+        .practice_area
+        .as_deref()
+        .is_some_and(|area| area != opportunity.practice_area)
+    {
+        return Err(field_error(
+            "template_id",
+            "Selecione um modelo para a área desta oportunidade.",
+        ));
+    }
+    laravel::crypt::decrypt(&template.defaults)
+}
+
+/// Layers the pricing the user entered over the starting terms, and defaults the service UF.
+async fn apply_pricing(firm_id: i64, terms: &mut ProposalTerms, pricing: Option<ProposalTerms>) -> laravel::Result<()> {
+    if let Some(pricing) = pricing {
+        terms.fee = pricing.fee;
+        terms.service_uf = pricing.service_uf;
+        terms.minimum_id = pricing.minimum_id;
+    }
+    if terms.service_uf.is_none() {
+        terms.service_uf = proposals::default_uf(firm_id).await?;
+    }
+    Ok(())
+}
+
 async fn store(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -178,30 +225,8 @@ async fn store(
     )
     .await?;
     let input: CreateInput = request.validate().await?;
-    let mut terms = if let Some(template_id) = input.template_id {
-        let template = super::proposal_settings::find_template(firm_id, template_id).await?;
-        if template
-            .practice_area
-            .as_deref()
-            .is_some_and(|area| area != opportunity.practice_area)
-        {
-            return Err(field_error(
-                "template_id",
-                "Selecione um modelo para a área desta oportunidade.",
-            ));
-        }
-        laravel::crypt::decrypt(&template.defaults)?
-    } else {
-        ProposalTerms::default()
-    };
-    if let Some(pricing) = input.pricing {
-        terms.fee = pricing.fee;
-        terms.service_uf = pricing.service_uf;
-        terms.minimum_id = pricing.minimum_id;
-    }
-    if terms.service_uf.is_none() {
-        terms.service_uf = proposals::default_uf(firm_id).await?;
-    }
+    let mut terms = base_terms(firm_id, input.template_id, &opportunity).await?;
+    apply_pricing(firm_id, &mut terms, input.pricing).await?;
     terms.validate_size()?;
     verify_minimum(firm_id, &terms).await?;
     let version = db::transaction(async |_| {
@@ -258,6 +283,38 @@ async fn viewable(
     Ok((ctx, opportunity, proposal, can_manage))
 }
 
+/// The read-only page for an issued proposal; managers also see the issuance audit.
+async fn issued_page(
+    ctx: FirmContext,
+    (opportunity_id, id): (i64, i64),
+    opportunity: Opportunity,
+    proposal: Proposal,
+    terms: ProposalTerms,
+    can_manage: bool,
+) -> laravel::Result<Page> {
+    let issuance = issuance(&proposal)?;
+    let series_id = proposal.series_id.unwrap_or(proposal.id);
+    let latest = query!(
+        "SELECT id FROM proposals WHERE firm_id = {ctx.firm.id} AND opportunity_id = {opportunity_id}
+         AND COALESCE(series_id, id) = {series_id} ORDER BY version DESC LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?;
+    Ok(inertia::render(
+        "Erp/Crm/Proposals/Show",
+        props! {
+            firm => ctx.firm, opportunity => opportunity, proposal => proposal, terms => terms,
+            parties => &issuance["review"]["parties"],
+            contractual_cents => &issuance["review"]["assessment"]["contractual_cents"],
+            audit => can_manage.then_some(issuance),
+            can_manage => can_manage, can_revise => can_manage && latest == Some(id),
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
 async fn show(
     Authenticated(user): Authenticated<User>,
     Params((opportunity_id, id)): Params<(i64, i64)>,
@@ -265,27 +322,7 @@ async fn show(
     let (ctx, opportunity, proposal, can_manage) = viewable(&user, opportunity_id, id).await?;
     let terms: ProposalTerms = laravel::crypt::decrypt(&proposal.terms)?;
     if proposal.status != "draft" {
-        let issuance = issuance(&proposal)?;
-        let series_id = proposal.series_id.unwrap_or(proposal.id);
-        let latest = query!(
-            "SELECT id FROM proposals WHERE firm_id = {ctx.firm.id} AND opportunity_id = {opportunity_id}
-             AND COALESCE(series_id, id) = {series_id} ORDER BY version DESC LIMIT 1"
-        )
-        .scalar::<i64>()
-        .await?;
-        return Ok(inertia::render(
-            "Erp/Crm/Proposals/Show",
-            props! {
-                firm => ctx.firm, opportunity => opportunity, proposal => proposal, terms => terms,
-                parties => &issuance["review"]["parties"],
-                contractual_cents => &issuance["review"]["assessment"]["contractual_cents"],
-                audit => can_manage.then_some(issuance),
-                can_manage => can_manage, can_revise => can_manage && latest == Some(id),
-            },
-        )
-        .without_ssr()
-        .encrypt_history(true)
-        .with_header("cache-control", "private, no-store"));
+        return issued_page(ctx, (opportunity_id, id), opportunity, proposal, terms, can_manage).await;
     }
 
     let review = proposals::review(&ctx.firm, &opportunity, proposal.created_by, &terms).await?;
@@ -449,20 +486,4 @@ async fn resolve(user: User, opportunity_id: i64, id: i64, accepted: bool) -> la
     proposals::expire(firm_id, opportunity_id, today).await?;
     db::transaction(async |_| proposals::resolve(&proposal, user.id, today, accepted).await).await?;
     Ok(Redirect::to(version_path(opportunity_id, id)))
-}
-
-async fn minimums(firm_id: i64, area: &str) -> laravel::Result<Vec<SeccionalFeeMinimum>> {
-    query!(
-        "SELECT * FROM seccional_fee_minimums WHERE firm_id = {firm_id}
-          AND (practice_area IS NULL OR practice_area = {area}) ORDER BY uf, service, id"
-    )
-    .select_as::<SeccionalFeeMinimum>()
-    .await
-}
-
-async fn verify_minimum(firm_id: i64, terms: &ProposalTerms) -> laravel::Result<()> {
-    if let Some(id) = terms.minimum_id {
-        proposals::find_minimum(firm_id, id).await?;
-    }
-    Ok(())
 }

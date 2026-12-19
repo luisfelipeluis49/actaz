@@ -92,6 +92,13 @@ pub async fn scrub_for_contact(
         .delete()
         .await?;
 
+    scrub_audit_logs_for_contact(firm_id, contact_id, erase_completely).await?;
+
+    let encrypted_placeholder = crypt::encrypt_string(placeholder)?;
+    scrub_requirement_texts(firm_id, contact_id, encrypted_placeholder).await
+}
+
+async fn scrub_audit_logs_for_contact(firm_id: i64, contact_id: i64, erase_completely: bool) -> laravel::Result<()> {
     if erase_completely {
         db::query!("DELETE FROM portal_audit_logs WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
             .delete()
@@ -104,8 +111,10 @@ pub async fn scrub_for_contact(
         .update()
         .await?;
     }
+    Ok(())
+}
 
-    let encrypted_placeholder = crypt::encrypt_string(placeholder)?;
+async fn scrub_requirement_texts(firm_id: i64, contact_id: i64, encrypted_placeholder: String) -> laravel::Result<()> {
     db::query!(
         "UPDATE document_requirements
          SET portal_requested = false,
@@ -115,12 +124,27 @@ pub async fn scrub_for_contact(
     )
     .update()
     .await?;
-
     Ok(())
+}
+
+#[derive(db::FromRow)]
+struct EncRow {
+    id: i64,
+    firm_id: i64,
+    val: Option<Encrypted<String>>,
 }
 
 /// Re-wraps encrypted portal columns after `APP_KEY` rotation (`sealed:rotate-keys`).
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
+    let mut rotated = rotate_portal_sessions().await?;
+    rotated += rotate_portal_audit_logs().await?;
+    rotated += rotate_legal_case_summaries().await?;
+    rotated += rotate_publication_summaries().await?;
+    rotated += rotate_document_requirement_texts().await?;
+    Ok(rotated)
+}
+
+async fn rotate_portal_sessions() -> laravel::Result<u64> {
     let mut rotated = 0_u64;
 
     let mut sessions = PortalSession::query().get().await?;
@@ -154,7 +178,10 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         .await?;
         rotated += 1;
     }
+    Ok(rotated)
+}
 
+async fn rotate_portal_audit_logs() -> laravel::Result<u64> {
     let audit_rows = db::transaction(async |tx| {
         let previous: String = tx
             .query("SELECT COALESCE(current_setting('actaz.portal_key_rotation', true), '')")
@@ -190,15 +217,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         Ok::<_, laravel::Error>(count)
     })
     .await?;
-    rotated += audit_rows;
+    Ok(audit_rows)
+}
 
-    #[derive(db::FromRow)]
-    struct EncRow {
-        id: i64,
-        firm_id: i64,
-        val: Option<Encrypted<String>>,
-    }
-
+async fn rotate_legal_case_summaries() -> laravel::Result<u64> {
+    let mut rotated = 0_u64;
     for r in db::query!("SELECT id, firm_id, portal_status_summary_encrypted AS val FROM legal_cases WHERE portal_status_summary_encrypted IS NOT NULL")
         .select_as::<EncRow>()
         .await?
@@ -213,7 +236,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             rotated += 1;
         }
     }
+    Ok(rotated)
+}
 
+async fn rotate_publication_summaries() -> laravel::Result<u64> {
+    let mut rotated = 0_u64;
     for r in db::query!("SELECT id, firm_id, portal_summary_encrypted AS val FROM publications WHERE portal_summary_encrypted IS NOT NULL")
         .select_as::<EncRow>()
         .await?
@@ -243,7 +270,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             rotated += 1;
         }
     }
+    Ok(rotated)
+}
 
+async fn rotate_document_requirement_texts() -> laravel::Result<u64> {
+    let mut rotated = 0_u64;
     for r in db::query!("SELECT id, firm_id, portal_instruction_encrypted AS val FROM document_requirements WHERE portal_instruction_encrypted IS NOT NULL")
         .select_as::<EncRow>()
         .await?
@@ -273,6 +304,5 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             rotated += 1;
         }
     }
-
     Ok(rotated)
 }

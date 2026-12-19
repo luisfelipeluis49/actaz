@@ -3,10 +3,21 @@ use app::models::{LegalCase, Publication};
 use app::services::retention;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::civil;
 use serde_json::json;
 
 fn erasure_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}/pedidos-eliminacao")
+}
+
+/// A case archived on `closed_on`, so its retention period runs from that date.
+async fn seed_archived_case(firm_id: i64, closed_on: civil::Date) -> laravel::Result<LegalCase> {
+    create!(LegalCase::factory() {
+        firm_id: firm_id,
+        status: "archived",
+        closed_on: Some(closed_on),
+    })
+    .await
 }
 
 #[laravel::test]
@@ -14,12 +25,7 @@ async fn an_erasure_request_is_refused_and_logged_while_the_period_runs(app: App
     let f = fixture().await?;
     let open = create!(LegalCase::factory() { firm_id: f.firm_a.id }).await?;
     let closed_on = years_ago(2);
-    let archived = create!(LegalCase::factory() {
-        firm_id: f.firm_a.id,
-        status: "archived",
-        closed_on: Some(closed_on),
-    })
-    .await?;
+    let archived = seed_archived_case(f.firm_a.id, closed_on).await?;
 
     for legal_case in [&open, &archived, &f.sealed] {
         app.post(erasure_path(legal_case.id))

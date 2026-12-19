@@ -9,50 +9,40 @@ pub struct EncryptedEntryDescription {
     pub description: Encrypted<String>,
 }
 
+fn all_digits(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `H:MM` or `HhMM` components: the minute part is exactly two digits below 60.
+fn hours_and_minutes(hours: &str, minutes: &str) -> Option<i32> {
+    if minutes.len() != 2 || !all_digits(hours) || !all_digits(minutes) {
+        return None;
+    }
+    let minute_component = minutes.parse::<i32>().ok()?;
+    if minute_component >= 60 {
+        return None;
+    }
+    hours
+        .parse::<i32>()
+        .ok()?
+        .checked_mul(60)?
+        .checked_add(minute_component)
+}
+
 /// Strict duration grammar: minutes, H:MM, or HhMM (the minute component is exactly two digits).
 pub fn parse_duration(value: &str) -> Option<i32> {
     let value = value.trim();
     let minutes = if let Some((hours, minutes)) = value.split_once(':') {
-        if minutes.len() != 2
-            || !hours.bytes().all(|byte| byte.is_ascii_digit())
-            || !minutes.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        hours_and_minutes(hours, minutes)?
+    } else if let Some((hours, "")) = value.split_once('h') {
+        if hours.is_empty() || !all_digits(hours) {
             return None;
         }
-        let minute_component = minutes.parse::<i32>().ok()?;
-        if minute_component >= 60 {
-            return None;
-        }
-        hours
-            .parse::<i32>()
-            .ok()?
-            .checked_mul(60)?
-            .checked_add(minute_component)?
+        hours.parse::<i32>().ok()?.checked_mul(60)?
     } else if let Some((hours, minutes)) = value.split_once('h') {
-        if minutes.is_empty() {
-            if hours.is_empty() || !hours.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            hours.parse::<i32>().ok()?.checked_mul(60)?
-        } else {
-            if minutes.len() != 2
-                || !hours.bytes().all(|byte| byte.is_ascii_digit())
-                || !minutes.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return None;
-            }
-            let minute_component = minutes.parse::<i32>().ok()?;
-            if minute_component >= 60 {
-                return None;
-            }
-            hours
-                .parse::<i32>()
-                .ok()?
-                .checked_mul(60)?
-                .checked_add(minute_component)?
-        }
+        hours_and_minutes(hours, minutes)?
     } else {
-        if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        if !all_digits(value) {
             return None;
         }
         value.parse::<i32>().ok()?
@@ -103,23 +93,21 @@ pub async fn rotate_descriptions() -> laravel::Result<u64> {
                 .bind(after_id)
                 .select_as::<EncryptedEntryDescription>()
                 .await?;
-            if rows.is_empty() {
+            let Some(last_id) = rows.last().map(|row| row.id) else {
                 return Ok(rotated);
+            };
+            for row in rows.into_iter().filter(|row| row.description.uses_previous_key()) {
+                let plaintext = row.description.as_str().to_string();
+                let ciphertext = encrypt_description(&plaintext)?;
+                tx.query("UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(ciphertext)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
             }
-            for row in rows {
-                after_id = row.id;
-                if row.description.uses_previous_key() {
-                    let plaintext = row.description.as_str().to_string();
-                    let ciphertext = encrypt_description(&plaintext)?;
-                    tx.query("UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3")
-                        .bind(ciphertext)
-                        .bind(row.firm_id)
-                        .bind(row.id)
-                        .update()
-                        .await?;
-                    rotated += 1;
-                }
-            }
+            after_id = last_id;
         }
     })
     .await

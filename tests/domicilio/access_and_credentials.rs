@@ -73,6 +73,41 @@ async fn another_firm_gets_404_for_every_client_and_communication(app: Applicati
 #[laravel::test]
 async fn monitoring_needs_the_complete_checklist(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
+    let client = client_without_checklist(&app, &w).await?;
+    let path = format!("/erp/juridico/domicilio/{}", client.id);
+
+    app.put(format!("{path}/monitoramento"))
+        .acting_as(&w.admin)
+        .json(json!({ "enabled": true }))
+        .await
+        .assert_invalid(&["enabled"]);
+    complete_checklist_and_representation(&app, &w, &path).await;
+    enable_monitoring_once_complete(&app, &w, client.id, &path).await?;
+
+    // Clearing an item turns monitoring off.
+    app.put(format!("{path}/checklist"))
+        .acting_as(&w.admin)
+        .json(json!({ "item": "dpa" }))
+        .await
+        .assert_redirect();
+    assert!(!DomicilioClient::find_or_fail(client.id).await?.monitoring_enabled);
+
+    app.assert_database_has(
+        "activity_log",
+        json!({ "action": "domicilio.admin.checklist_updated", "subject_id": client.id }),
+    )
+    .await;
+    app.assert_database_has(
+        "activity_log",
+        json!({ "action": "domicilio.admin.monitoring_changed", "subject_id": client.id }),
+    )
+    .await;
+
+    Ok(())
+}
+
+/// A new client company with no checklist; the CNJ-invalid CNPJ is refused first.
+async fn client_without_checklist(app: &Application, w: &World) -> laravel::Result<DomicilioClient> {
     let contact = create!(Contact::factory() {
         firm_id: w.firm_a.id,
         contact_type: "client",
@@ -105,14 +140,10 @@ async fn monitoring_needs_the_complete_checklist(app: Application) -> laravel::R
         .await?
         .expect("client");
     assert!(!client.monitoring_enabled, "off by default");
-    let path = format!("/erp/juridico/domicilio/{}", client.id);
+    Ok(client)
+}
 
-    app.put(format!("{path}/monitoramento"))
-        .acting_as(&w.admin)
-        .json(json!({ "enabled": true }))
-        .await
-        .assert_invalid(&["enabled"]);
-
+async fn complete_checklist_and_representation(app: &Application, w: &World, path: &str) {
     for (item, signed_by) in [
         ("representation", None),
         ("authorization", Some("Sócio")),
@@ -140,6 +171,15 @@ async fn monitoring_needs_the_complete_checklist(app: Application) -> laravel::R
         .json(json!({ "user_id": w.autonomous.id, "cpf": "529.982.247-25" }))
         .await
         .assert_redirect();
+}
+
+/// Monitoring can be switched on only once the credentials are stored and the checklist is complete.
+async fn enable_monitoring_once_complete(
+    app: &Application,
+    w: &World,
+    client_id: i64,
+    path: &str,
+) -> laravel::Result<()> {
     app.put(format!("{path}/credenciais"))
         .acting_as(&w.admin)
         .json(json!({ "client_id": "cliente-api", "client_secret": SECRET }))
@@ -150,27 +190,7 @@ async fn monitoring_needs_the_complete_checklist(app: Application) -> laravel::R
         .json(json!({ "enabled": true }))
         .await
         .assert_redirect();
-    assert!(DomicilioClient::find_or_fail(client.id).await?.monitoring_enabled);
-
-    // Clearing an item turns monitoring off.
-    app.put(format!("{path}/checklist"))
-        .acting_as(&w.admin)
-        .json(json!({ "item": "dpa" }))
-        .await
-        .assert_redirect();
-    assert!(!DomicilioClient::find_or_fail(client.id).await?.monitoring_enabled);
-
-    app.assert_database_has(
-        "activity_log",
-        json!({ "action": "domicilio.admin.checklist_updated", "subject_id": client.id }),
-    )
-    .await;
-    app.assert_database_has(
-        "activity_log",
-        json!({ "action": "domicilio.admin.monitoring_changed", "subject_id": client.id }),
-    )
-    .await;
-
+    assert!(DomicilioClient::find_or_fail(client_id).await?.monitoring_enabled);
     Ok(())
 }
 
@@ -191,32 +211,8 @@ async fn credentials_are_never_shown_and_revoking_deletes_them(app: Application)
         .equals("credential.present", true)
         .equals("representatives.0.cpf", "***.***.***-25");
 
-    // At rest the secret and the CPF are encrypted.
-    let raw: String = db::query!("SELECT coalesce(string_agg(secret, ' | '), '') FROM domicilio_credentials")
-        .scalar()
-        .await?
-        .unwrap_or_default();
-    assert!(!raw.contains(SECRET));
-    let raw: String = db::query!("SELECT coalesce(string_agg(cpf, ' | '), '') FROM domicilio_representatives")
-        .scalar()
-        .await?
-        .unwrap_or_default();
-    assert!(!raw.contains(CPF));
-
-    // Testing the connection stores the tenant and logs only the result.
-    app.post(format!("{path}/teste-conexao"))
-        .acting_as(&w.admin)
-        .await
-        .assert_redirect();
-    let credential = DomicilioCredential::for_client(w.client.id).await?.expect("credential");
-    assert_eq!(credential.test_ok, Some(true));
-    assert!(credential.tenant_id.is_some());
-    assert_eq!(
-        w.fake.calls(),
-        vec![FakeCall::Whoami {
-            on_behalf_of: CPF.to_string()
-        }]
-    );
+    assert_secrets_encrypted_at_rest().await?;
+    assert_connection_test_stores_tenant_only(&app, &w, &path).await?;
 
     app.delete(format!("{path}/credenciais"))
         .acting_as(&w.admin)
@@ -234,6 +230,39 @@ async fn credentials_are_never_shown_and_revoking_deletes_them(app: Application)
     assert!(!logs.is_empty());
     assert!(!logs.contains(SECRET) && !logs.contains(CPF));
 
+    Ok(())
+}
+
+/// At rest the secret and the CPF are encrypted.
+async fn assert_secrets_encrypted_at_rest() -> laravel::Result<()> {
+    let raw: String = db::query!("SELECT coalesce(string_agg(secret, ' | '), '') FROM domicilio_credentials")
+        .scalar()
+        .await?
+        .unwrap_or_default();
+    assert!(!raw.contains(SECRET));
+    let raw: String = db::query!("SELECT coalesce(string_agg(cpf, ' | '), '') FROM domicilio_representatives")
+        .scalar()
+        .await?
+        .unwrap_or_default();
+    assert!(!raw.contains(CPF));
+    Ok(())
+}
+
+/// Testing the connection stores the tenant and logs only the result.
+async fn assert_connection_test_stores_tenant_only(app: &Application, w: &World, path: &str) -> laravel::Result<()> {
+    app.post(format!("{path}/teste-conexao"))
+        .acting_as(&w.admin)
+        .await
+        .assert_redirect();
+    let credential = DomicilioCredential::for_client(w.client.id).await?.expect("credential");
+    assert_eq!(credential.test_ok, Some(true));
+    assert!(credential.tenant_id.is_some());
+    assert_eq!(
+        w.fake.calls(),
+        vec![FakeCall::Whoami {
+            on_behalf_of: CPF.to_string()
+        }]
+    );
     Ok(())
 }
 

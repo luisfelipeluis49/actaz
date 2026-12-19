@@ -11,6 +11,7 @@ pub mod calc;
 mod computation;
 mod confirmations;
 mod profile;
+mod revenue;
 
 pub use computation::{
     Credits, Rbt12, SimplesInfo, TaxComputation, TaxLine, compute, current_month, month_label, parse_month, today,

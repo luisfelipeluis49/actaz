@@ -39,3 +39,23 @@ pub fn field_error(field: &str, message: &str) -> laravel::Error {
 pub(super) fn validation_error<T>(field: &str, message: &str) -> laravel::Result<T> {
     Err(field_error(field, message))
 }
+
+pub(super) async fn lock_firm_share_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}
+
+pub(super) async fn lock_firm_update_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}

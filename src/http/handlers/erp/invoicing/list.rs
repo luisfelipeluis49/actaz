@@ -7,6 +7,7 @@ use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::field_error;
 
@@ -21,78 +22,10 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
-    let mut queue = if can_manage {
-        invoicing::queue(ctx.firm.id).await?
-    } else {
-        vec![]
-    };
-    let mut queue_visible = Vec::new();
-    let mut restricted = std::collections::BTreeMap::<i64, (String, usize, i128)>::new();
-    for row in queue.drain(..) {
-        if LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
-            let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
-            if case.is_sealed {
-                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
-            }
-            queue_visible.push(
-                json!({"time_entry_id":row.time_entry_id,"client_id":row.client_id,"client_name":row.client_name,
-                "case_label":row.case_label,"minutes":row.minutes,"band_code":row.band_code,
-                "amount_cents":row.amount_cents}),
-            );
-        } else {
-            let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
-            let entry = restricted.entry(row.client_id).or_insert((row.client_name, 0, 0));
-            entry.1 += 1;
-            entry.2 += amount;
-        }
-    }
-    let restricted=restricted.into_iter().map(|(client_id,(client_name,count,amount))| json!({
-        "client_id":client_id,"client_name":client_name,"case_label":"Processo restrito","count":count,"amount_cents":amount.to_string()
-    })).collect::<Vec<_>>();
-    let mut expense_queue = Vec::new();
-    let mut restricted_expenses = std::collections::BTreeMap::<i64, (String, usize, i128)>::new();
-    if can_manage {
-        for row in invoicing::expense_queue(ctx.firm.id).await? {
-            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
-                let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
-                let group = restricted_expenses
-                    .entry(row.client_id)
-                    .or_insert((row.client_name, 0, 0));
-                group.1 += 1;
-                group.2 += amount;
-                continue;
-            }
-            let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
-            if case.is_sealed {
-                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
-            }
-            expense_queue.push(
-                json!({"expense_id":row.expense_id,"client_id":row.client_id,"client_name":row.client_name,
-                "case_label":if case.is_sealed {"Processo restrito"} else {row.case_label.as_str()},
-                "incurred_on":row.incurred_on,"amount_cents":row.amount_cents}),
-            );
-        }
-    }
-    let restricted_expenses = restricted_expenses
-        .into_iter()
-        .map(|(client_id, (client_name, count, amount))| {
-            json!({
-                "client_id":client_id,"client_name":client_name,"count":count,"amount_cents":amount.to_string()
-            })
-        })
-        .collect::<Vec<_>>();
+    let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage).await?;
+    let (expense_queue, restricted_expenses) = expense_queue_rows(&user, &ctx, can_manage).await?;
     let (invoices, filters) = filtered_invoices(ctx.firm.id, &request).await?;
-    let mut drafts = std::collections::BTreeMap::<i64, Vec<invoicing::InvoiceItemRow>>::new();
-    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
-        drafts.insert(invoice.id, invoicing::draft_items(ctx.firm.id, invoice.id).await?);
-    }
-    // Read-only withholding preview of each draft (#72): the same rules and inputs emission applies.
-    let mut withholding_previews = std::collections::BTreeMap::<i64, invoicing::WithholdingPreview>::new();
-    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
-        if let Some(preview) = invoicing::preview_withholding(ctx.firm.id, invoice.id).await? {
-            withholding_previews.insert(invoice.id, preview);
-        }
-    }
+    let (drafts, withholding_previews) = draft_details(&ctx, &invoices).await?;
     let can_add_manual = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let categories = finance::categories(ctx.firm.id).await?;
     let fiscal =
@@ -111,6 +44,119 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Time entries waiting to be invoiced; entries on restricted cases are summarised per client.
+async fn time_queue_rows(
+    user: &User,
+    ctx: &FirmContext,
+    can_manage: bool,
+) -> laravel::Result<(Vec<Value>, Vec<Value>)> {
+    let queue = if can_manage {
+        invoicing::queue(ctx.firm.id).await?
+    } else {
+        vec![]
+    };
+    let mut queue_visible = Vec::new();
+    let mut restricted = BTreeMap::<i64, (String, usize, i128)>::new();
+    for row in queue {
+        if LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+            }
+            queue_visible.push(
+                json!({"time_entry_id":row.time_entry_id,"client_id":row.client_id,"client_name":row.client_name,
+                "case_label":row.case_label,"minutes":row.minutes,"band_code":row.band_code,
+                "amount_cents":row.amount_cents}),
+            );
+        } else {
+            let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
+            let entry = restricted.entry(row.client_id).or_insert((row.client_name, 0, 0));
+            entry.1 += 1;
+            entry.2 += amount;
+        }
+    }
+    let restricted = restricted
+        .into_iter()
+        .map(|(client_id, (client_name, count, amount))| {
+            json!({
+                "client_id":client_id,"client_name":client_name,"case_label":"Processo restrito","count":count,"amount_cents":amount.to_string()
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok((queue_visible, restricted))
+}
+
+/// Expenses waiting to be invoiced, for managers only; restricted ones are summarised per client.
+async fn expense_queue_rows(
+    user: &User,
+    ctx: &FirmContext,
+    can_manage: bool,
+) -> laravel::Result<(Vec<Value>, Vec<Value>)> {
+    let mut expense_queue = Vec::new();
+    let mut restricted_expenses = BTreeMap::<i64, (String, usize, i128)>::new();
+    if can_manage {
+        for row in invoicing::expense_queue(ctx.firm.id).await? {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
+                let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
+                let group = restricted_expenses
+                    .entry(row.client_id)
+                    .or_insert((row.client_name, 0, 0));
+                group.1 += 1;
+                group.2 += amount;
+                continue;
+            }
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+            }
+            let case_label = if case.is_sealed {
+                "Processo restrito"
+            } else {
+                row.case_label.as_str()
+            };
+            expense_queue.push(
+                json!({"expense_id":row.expense_id,"client_id":row.client_id,"client_name":row.client_name,
+                "case_label":case_label,
+                "incurred_on":row.incurred_on,"amount_cents":row.amount_cents}),
+            );
+        }
+    }
+    Ok((expense_queue, restricted_expense_json(restricted_expenses)))
+}
+
+fn restricted_expense_json(groups: BTreeMap<i64, (String, usize, i128)>) -> Vec<Value> {
+    groups
+        .into_iter()
+        .map(|(client_id, (client_name, count, amount))| {
+            json!({
+                "client_id":client_id,"client_name":client_name,"count":count,"amount_cents":amount.to_string()
+            })
+        })
+        .collect()
+}
+
+/// Items and withholding preview of every draft invoice in the list.
+async fn draft_details(
+    ctx: &FirmContext,
+    invoices: &[invoicing::InvoiceRow],
+) -> laravel::Result<(
+    BTreeMap<i64, Vec<invoicing::InvoiceItemRow>>,
+    BTreeMap<i64, invoicing::WithholdingPreview>,
+)> {
+    let mut drafts = BTreeMap::<i64, Vec<invoicing::InvoiceItemRow>>::new();
+    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
+        drafts.insert(invoice.id, invoicing::draft_items(ctx.firm.id, invoice.id).await?);
+    }
+    // Read-only withholding preview of each draft (#72): the same rules and inputs emission applies.
+    let mut withholding_previews = BTreeMap::<i64, invoicing::WithholdingPreview>::new();
+    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
+        if let Some(preview) = invoicing::preview_withholding(ctx.firm.id, invoice.id).await? {
+            withholding_previews.insert(invoice.id, preview);
+        }
+    }
+    Ok((drafts, withholding_previews))
 }
 
 pub(super) async fn export_csv(
@@ -153,25 +199,40 @@ pub(super) async fn export_csv(
 
 async fn filtered_invoices(firm_id: i64, request: &Request) -> laravel::Result<(Vec<invoicing::InvoiceRow>, Value)> {
     let targets: InvoiceFilterTargets = request.query().await?;
-    let client_id = match targets.client_id.as_ref() {
-        Some(value) => {
-            let id = value
-                .as_i64()
-                .or_else(|| value.as_str().and_then(|v| v.parse().ok()))
-                .ok_or_else(|| field_error("client_id", "Cliente inválido."))?;
-            if !db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
-                .scalar::<i64>()
-                .await?
-                .is_some()
-            {
-                return Err(laravel::abort(404));
-            }
-            Some(id)
-        }
-        None => None,
+    let client_id = client_filter(firm_id, targets.client_id.as_ref()).await?;
+    let status = status_filter(targets.status)?;
+    let month = month_filter(targets.month)?;
+    let mut rows = invoicing::invoices(firm_id).await?;
+    rows.retain(|row| {
+        status.as_ref().is_none_or(|value| &row.status == value)
+            && client_id.is_none_or(|value| row.client_contact_id == value)
+            && month
+                .as_ref()
+                .is_none_or(|value| row.competence_month.starts_with(value))
+    });
+    Ok((rows, json!({"status":status,"client_id":client_id,"month":month})))
+}
+
+async fn client_filter(firm_id: i64, client_id: Option<&Value>) -> laravel::Result<Option<i64>> {
+    let Some(value) = client_id else {
+        return Ok(None);
     };
-    let status = targets
-        .status
+    let id = value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|v| v.parse().ok()))
+        .ok_or_else(|| field_error("client_id", "Cliente inválido."))?;
+    if !db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
+        .scalar::<i64>()
+        .await?
+        .is_some()
+    {
+        return Err(laravel::abort(404));
+    }
+    Ok(Some(id))
+}
+
+fn status_filter(status: Option<Value>) -> laravel::Result<Option<String>> {
+    let status = status
         .and_then(|value| value.as_str().map(str::to_owned))
         .filter(|value| !value.is_empty());
     if status
@@ -180,8 +241,11 @@ async fn filtered_invoices(firm_id: i64, request: &Request) -> laravel::Result<(
     {
         return Err(field_error("status", "Selecione um status válido."));
     }
-    let month = targets
-        .month
+    Ok(status)
+}
+
+fn month_filter(month: Option<Value>) -> laravel::Result<Option<String>> {
+    let month = month
         .and_then(|value| value.as_str().map(str::to_owned))
         .filter(|value| !value.is_empty());
     if month.as_deref().is_some_and(|value| {
@@ -193,13 +257,5 @@ async fn filtered_invoices(firm_id: i64, request: &Request) -> laravel::Result<(
     }) {
         return Err(field_error("month", "Informe uma competência válida."));
     }
-    let mut rows = invoicing::invoices(firm_id).await?;
-    rows.retain(|row| {
-        status.as_ref().is_none_or(|value| &row.status == value)
-            && client_id.is_none_or(|value| row.client_contact_id == value)
-            && month
-                .as_ref()
-                .is_none_or(|value| row.competence_month.starts_with(value))
-    });
-    Ok((rows, json!({"status":status,"client_id":client_id,"month":month})))
+    Ok(month)
 }

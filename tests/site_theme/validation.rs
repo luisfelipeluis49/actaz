@@ -1,4 +1,4 @@
-use app::models::FirmSiteTheme;
+use app::models::{Firm, FirmSiteTheme, User};
 use laravel::testing::prelude::*;
 
 use super::SETTINGS;
@@ -9,37 +9,61 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
     let firm = seeded_firm().await?;
     let admin = seeded_user(ADMIN_EMAIL).await?;
 
-    // Invalid preset key
+    assert_unknown_keys_refused(&app, &firm, &admin).await;
+    assert_css_injection_refused(&app, &firm, &admin).await;
+    assert_low_text_contrast_refused(&app, &firm, &admin).await;
+    assert_low_accent_contrast_refused(&app, &firm, &admin).await;
+    assert_valid_save_records_revision(&app, &firm, &admin).await?;
+    assert_stale_revision_refused(&app, &firm, &admin).await;
+    Ok(())
+}
+
+/// A save sent to the theme endpoint is refused with a redirect and a validation error on `field`.
+async fn assert_theme_refused(app: &Application, firm: &Firm, admin: &User, fields: Vec<(&str, &str)>, field: &str) {
     app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
+        .acting_as(admin)
         .from(SETTINGS)
-        .form([
+        .form(fields)
+        .await
+        .assert_redirect()
+        .assert_invalid(&[field]);
+}
+
+/// Unknown preset and font keys are refused.
+async fn assert_unknown_keys_refused(app: &Application, firm: &Firm, admin: &User) {
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "nonexistent"),
             ("font_pair_key", "dm_serif_dm_sans"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["palette_key"]);
-
-    // Invalid font key
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+        ],
+        "palette_key",
+    )
+    .await;
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "forest_ochre"),
             ("font_pair_key", "comic_sans"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["font_pair_key"]);
+        ],
+        "font_pair_key",
+    )
+    .await;
+}
 
-    // CSS injection in hex color
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+/// CSS injection in a hex colour is refused.
+async fn assert_css_injection_refused(app: &Application, firm: &Firm, admin: &User) {
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "custom"),
             ("font_pair_key", "dm_serif_dm_sans"),
             ("primary_color", "#1e2e45; background: url(evil)"),
@@ -47,16 +71,19 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
             ("surface_color", "#ffffff"),
             ("text_color", "#1a1a1a"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["primary_color"]);
+        ],
+        "primary_color",
+    )
+    .await;
+}
 
-    // Low contrast: light text on white surface
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+/// Light text on a white surface, and a light primary with white-on-primary text, are refused.
+async fn assert_low_text_contrast_refused(app: &Application, firm: &Firm, admin: &User) {
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "custom"),
             ("font_pair_key", "dm_serif_dm_sans"),
             ("primary_color", "#1e2e45"),
@@ -64,16 +91,15 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
             ("surface_color", "#ffffff"),
             ("text_color", "#cccccc"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["text_color"]);
-
-    // Low contrast: light primary with white text
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+        ],
+        "text_color",
+    )
+    .await;
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "custom"),
             ("font_pair_key", "dm_serif_dm_sans"),
             ("primary_color", "#f0f0f0"),
@@ -81,16 +107,19 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
             ("surface_color", "#ffffff"),
             ("text_color", "#1a1a1a"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["primary_color"]);
+        ],
+        "primary_color",
+    )
+    .await;
+}
 
-    // Low contrast: accent on surface
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+/// An accent that is too light on the surface, and a dark accent that fails text-on-accent, are refused.
+async fn assert_low_accent_contrast_refused(app: &Application, firm: &Firm, admin: &User) {
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "custom"),
             ("font_pair_key", "dm_serif_dm_sans"),
             ("primary_color", "#1e2e45"),
@@ -98,16 +127,16 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
             ("surface_color", "#ffffff"),
             ("text_color", "#1a1a1a"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["accent_color"]);
-
-    // Low contrast: dark accent on light surface (passes >= 3.0 on surface, fails text_strong on accent >= 4.5)
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+        ],
+        "accent_color",
+    )
+    .await;
+    // Dark accent on light surface (passes >= 3.0 on surface, fails text_strong on accent >= 4.5)
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "custom"),
             ("font_pair_key", "dm_serif_dm_sans"),
             ("primary_color", "#1e2e45"),
@@ -115,14 +144,16 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
             ("surface_color", "#ffffff"),
             ("text_color", "#1a1a1a"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["accent_color"]);
+        ],
+        "accent_color",
+    )
+    .await;
+}
 
-    // Valid save increments revision and records who/when
+/// A valid save increments the revision and records who saved it and when.
+async fn assert_valid_save_records_revision(app: &Application, firm: &Firm, admin: &User) -> laravel::Result<()> {
     app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
+        .acting_as(admin)
         .from(SETTINGS)
         .form([
             ("palette_key", "forest_ochre"),
@@ -139,18 +170,21 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
     assert_eq!(saved.revision, 1);
     assert_eq!(saved.updated_by, Some(admin.id));
     assert!(saved.updated_on.is_some());
+    Ok(())
+}
 
-    // Stale revision rejected
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&admin)
-        .from(SETTINGS)
-        .form([
+/// A save against an outdated revision is refused.
+async fn assert_stale_revision_refused(app: &Application, firm: &Firm, admin: &User) {
+    assert_theme_refused(
+        app,
+        firm,
+        admin,
+        vec![
             ("palette_key", "charcoal_sage"),
             ("font_pair_key", "instrument"),
             ("theme_revision", "0"),
-        ])
-        .await
-        .assert_redirect()
-        .assert_invalid(&["theme_revision"]);
-    Ok(())
+        ],
+        "theme_revision",
+    )
+    .await;
 }

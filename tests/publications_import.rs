@@ -279,9 +279,7 @@ async fn an_unmatched_publication_is_linked_once_its_case_is_registered(_: Appli
     Ok(())
 }
 
-#[laravel::test]
-async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(_: Application) -> laravel::Result<()> {
-    let w = world().await?;
+async fn seed_former_member_with_oab(firm_id: i64) -> laravel::Result<()> {
     let profile = Profile::query()
         .filter(Profile::name.eq("AutonomousLawyer"))
         .first()
@@ -289,19 +287,26 @@ async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(_: 
         .expect("profile");
     let former = create!(User::factory() { name: "Ex-membro" }).await?;
     create!(FirmUser {
-        firm_id: w.firm_a.id,
+        firm_id: firm_id,
         user_id: former.id,
         profile_id: profile.id,
         active: false,
     })
     .await?;
     create!(MemberOabRegistration::factory() {
-        firm_id: w.firm_a.id,
+        firm_id: firm_id,
         user_id: former.id,
         number: "999555",
         state: "MG",
     })
     .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    seed_former_member_with_oab(w.firm_a.id).await?;
     let source = FakePublicationSource::new(items());
 
     import_for_firm(&source, w.firm_a.id, &plan(false)).await?;

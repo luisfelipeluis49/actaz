@@ -13,6 +13,18 @@ pub async fn reciprocal_obligations(firm_id: i64, case_id: i64) -> laravel::Resu
 }
 
 pub async fn create_reciprocal(firm_id: i64, input: NewReciprocal<'_>) -> laravel::Result<i64> {
+    validate_reciprocal(&input)?;
+    let evidence = input
+        .evidence_reference
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(crypt::encrypt_string)
+        .transpose()?;
+    db::transaction(async |tx| create_reciprocal_tx(tx, firm_id, &input, evidence).await).await
+}
+
+/// Field-level checks for a reciprocal sucumbência, run before any encryption or DB access.
+fn validate_reciprocal(input: &NewReciprocal<'_>) -> laravel::Result<()> {
     if input.amount_to_firm_cents <= 0
         || input.amount_from_client_cents <= 0
         || !valid_date(input.recorded_on)
@@ -23,39 +35,119 @@ pub async fn create_reciprocal(firm_id: i64, input: NewReciprocal<'_>) -> larave
             "Informe separadamente dois valores positivos. A sucumbência recíproca não pode ser compensada.",
         ));
     }
-    let evidence = input
-        .evidence_reference
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(crypt::encrypt_string)
-        .transpose()?;
-    db::transaction(async |tx|{
-        lock_firm(tx,firm_id).await?;
-        let (case_contact,case_responsible_user_id)=tx.query("SELECT contact_id,responsible_user_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(input.case_id).select_one_as::<(Option<i64>,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
-        let client=case_contact.ok_or_else(||laravel::abort(422))?;
-        let responsible_membership_id = if let Some(member_id)=input.responsible_membership_id {
-            require_member(tx,firm_id,member_id).await?;
-            member_id
-        } else if let Some(user_id)=case_responsible_user_id {
-            tx.query("SELECT id FROM firm_user WHERE firm_id=$1 AND user_id=$2 AND active")
-                .bind(firm_id).bind(user_id).scalar::<i64>().await?.ok_or_else(||field_error("responsible_membership_id","Informe um advogado responsável ativo neste escritório."))?
-        } else {
-            return Err(field_error("responsible_membership_id","Informe o advogado responsável pela sucumbência recíproca."));
-        };
-        require_member(tx,firm_id,input.membership_id).await?;
-        require_contact(tx,firm_id,client,"client").await?;
-        require_contact(tx,firm_id,input.opposing_contact_id,"any").await?;
-        let event=tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,event_kind,amount_cents,recognition_on,opposing_contact_id,responsible_membership_id,evidence_reference_encrypted,created_by)
+    Ok(())
+}
+
+async fn create_reciprocal_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewReciprocal<'_>,
+    evidence: Option<String>,
+) -> laravel::Result<i64> {
+    lock_firm(tx, firm_id).await?;
+    let (client, responsible_membership_id) = resolve_reciprocal_parties(tx, firm_id, input).await?;
+    require_member(tx, firm_id, input.membership_id).await?;
+    require_contact(tx, firm_id, client, "client").await?;
+    require_contact(tx, firm_id, input.opposing_contact_id, "any").await?;
+    let event = insert_reciprocal_event(tx, firm_id, input, responsible_membership_id, evidence).await?;
+    insert_reciprocal_obligation(tx, firm_id, event, client, input).await?;
+    record_transition(
+        tx,
+        firm_id,
+        event,
+        None,
+        "previsao_condicional",
+        input.recorded_on,
+        input.evidence_reference,
+        input.membership_id,
+    )
+    .await?;
+    audit_tx(
+        tx,
+        firm_id,
+        input.actor_id,
+        "finance.case_fee_reciprocal.created",
+        "CaseFeeEvent",
+        event,
+        json!({"kind":"sucumbencia_reciproca"}),
+    )
+    .await?;
+    Ok(event)
+}
+
+/// Reads the case's client and returns it with the responsible member for the event.
+async fn resolve_reciprocal_parties(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewReciprocal<'_>,
+) -> laravel::Result<(i64, i64)> {
+    let (case_contact, case_responsible_user_id) = tx
+        .query("SELECT contact_id,responsible_user_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(input.case_id)
+        .select_one_as::<(Option<i64>, Option<i64>)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let client = case_contact.ok_or_else(|| laravel::abort(422))?;
+    let responsible = resolve_responsible_member(tx, firm_id, input, case_responsible_user_id).await?;
+    Ok((client, responsible))
+}
+
+/// Uses the explicit responsible member when given, otherwise the case's responsible user's active membership.
+async fn resolve_responsible_member(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewReciprocal<'_>,
+    case_responsible_user_id: Option<i64>,
+) -> laravel::Result<i64> {
+    if let Some(member_id) = input.responsible_membership_id {
+        require_member(tx, firm_id, member_id).await?;
+        return Ok(member_id);
+    }
+    let Some(user_id) = case_responsible_user_id else {
+        return Err(field_error(
+            "responsible_membership_id",
+            "Informe o advogado responsável pela sucumbência recíproca.",
+        ));
+    };
+    tx.query("SELECT id FROM firm_user WHERE firm_id=$1 AND user_id=$2 AND active")
+        .bind(firm_id)
+        .bind(user_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| {
+            field_error(
+                "responsible_membership_id",
+                "Informe um advogado responsável ativo neste escritório.",
+            )
+        })
+}
+
+/// Inserts the sucumbência event row and returns its id.
+async fn insert_reciprocal_event(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewReciprocal<'_>,
+    responsible_membership_id: i64,
+    evidence: Option<String>,
+) -> laravel::Result<i64> {
+    tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,event_kind,amount_cents,recognition_on,opposing_contact_id,responsible_membership_id,evidence_reference_encrypted,created_by)
             VALUES($1,$2,'sucumbencia',$3,$4::date,$5,$6,$7,$8) RETURNING id").bind(firm_id).bind(input.case_id).bind(input.amount_to_firm_cents)
-            .bind(input.recorded_on).bind(input.opposing_contact_id).bind(responsible_membership_id).bind(evidence).bind(input.membership_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
-        tx.query("INSERT INTO case_fee_reciprocal_obligations(firm_id,event_id,client_contact_id,amount_cents,recorded_on,evidence_reference_encrypted,created_by)
+            .bind(input.recorded_on).bind(input.opposing_contact_id).bind(responsible_membership_id).bind(evidence).bind(input.membership_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))
+}
+
+/// Inserts the client-side obligation amount for the event; its evidence is encrypted here.
+async fn insert_reciprocal_obligation(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    event: i64,
+    client: i64,
+    input: &NewReciprocal<'_>,
+) -> laravel::Result<()> {
+    tx.query("INSERT INTO case_fee_reciprocal_obligations(firm_id,event_id,client_contact_id,amount_cents,recorded_on,evidence_reference_encrypted,created_by)
             VALUES($1,$2,$3,$4,$5::date,$6,$7)").bind(firm_id).bind(event).bind(client).bind(input.amount_from_client_cents).bind(input.recorded_on)
             .bind(input.evidence_reference.map(str::trim).filter(|v|!v.is_empty()).map(crypt::encrypt_string).transpose()?).bind(input.membership_id).insert().await?;
-        record_transition(tx,firm_id,event,None,"previsao_condicional",input.recorded_on,input.evidence_reference,input.membership_id).await?;
-        audit_tx(tx,firm_id,input.actor_id,"finance.case_fee_reciprocal.created","CaseFeeEvent",event,json!({"kind":"sucumbencia_reciproca"})).await?;
-        Ok(event)
-    }).await
+    Ok(())
 }
 
 pub async fn destaque_requests(firm_id: i64, case_id: i64) -> laravel::Result<Vec<DestaqueRequest>> {

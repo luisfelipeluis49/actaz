@@ -1,4 +1,4 @@
-use super::{approved_entry, category, fixture, set_regime};
+use super::{Fixture, approved_entry, category, fixture, set_regime};
 use app::services::invoicing;
 use app::services::taxes::{self};
 use laravel::db::query;
@@ -11,25 +11,39 @@ async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> la
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
     // Today's date decides the preview; emit with today's date so the CSRF accumulation month matches.
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-    let entry = approved_entry(f.firm.id, f.admin.id, f.case.id, 1_000_000).await?;
     let competence = format!("{}-01", &today[..7]);
-    let draft = invoicing::create_draft(
+    let draft = draft_for(&f, 1_000_000, &competence).await?;
+    assert_preview_equals_stored(&f, draft, &today).await?;
+    // Once issued, a draft preview no longer exists.
+    assert!(invoicing::preview_withholding(f.firm.id, draft).await?.is_none());
+
+    // The invoicing page carries the preview of a new draft.
+    let second = draft_for(&f, 200_000, &competence).await?;
+    assert_invoicing_page_previews(&app, &f, second).await;
+    Ok(())
+}
+
+async fn draft_for(f: &Fixture, cents: i64, competence: &str) -> laravel::Result<i64> {
+    let entry = approved_entry(f.firm.id, f.admin.id, f.case.id, cents).await?;
+    invoicing::create_draft(
         f.firm.id,
         f.client.id,
         &[entry],
-        &competence,
+        competence,
         false,
         None,
         None,
         f.admin.id,
     )
-    .await?;
+    .await
+}
 
+async fn assert_preview_equals_stored(f: &Fixture, draft: i64, today: &str) -> laravel::Result<()> {
     let preview = invoicing::preview_withholding(f.firm.id, draft)
         .await?
         .expect("draft preview");
     let category_id = category(f.firm.id, "honorarios_contratuais").await?;
-    invoicing::emit(f.firm.id, draft, category_id, "2099-12-31", &today, f.admin.id).await?;
+    invoicing::emit(f.firm.id, draft, category_id, "2099-12-31", today, f.admin.id).await?;
     let stored = query!(
         "SELECT gross_cents,irrf_cents,csrf_cents,iss_cents FROM invoices WHERE firm_id = {f.firm.id} AND id = {draft}"
     )
@@ -51,22 +65,10 @@ async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> la
         )
     );
     assert_eq!((stored.1, stored.2), (15_000, 46_500));
-    // Once issued, a draft preview no longer exists.
-    assert!(invoicing::preview_withholding(f.firm.id, draft).await?.is_none());
+    Ok(())
+}
 
-    // The invoicing page carries the preview of a new draft.
-    let entry = approved_entry(f.firm.id, f.admin.id, f.case.id, 200_000).await?;
-    let second = invoicing::create_draft(
-        f.firm.id,
-        f.client.id,
-        &[entry],
-        &competence,
-        false,
-        None,
-        None,
-        f.admin.id,
-    )
-    .await?;
+async fn assert_invoicing_page_previews(app: &Application, f: &Fixture, second: i64) {
     let page = app
         .get("/erp/financeiro/faturamento")
         .acting_as(&f.admin)
@@ -78,7 +80,6 @@ async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> la
             .unwrap(),
         "200000"
     );
-    Ok(())
 }
 
 #[laravel::test]

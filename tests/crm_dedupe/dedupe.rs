@@ -30,19 +30,7 @@ async fn duplicate_form_preserves_response_and_stores_evidence(app: Application)
             .scalar::<i64>()
             .await?;
     assert_eq!(victim_consents, Some(0));
-    for purpose in ["newsletter", "service_sensitive_data"] {
-        let (ip, agent, hash) = query!(
-            "SELECT ip_address, user_agent, text_hash FROM contact_consents
-             WHERE firm_id = {firm_id} AND contact_id = {second.id} AND purpose = {purpose}
-             AND text_version = '2026-12-04.v1' AND status = 'active' AND recorded_at IS NOT NULL"
-        )
-        .select_one_as::<(String, String, String)>()
-        .await?
-        .unwrap();
-        assert_eq!(laravel::crypt::decrypt_string(&ip)?, "192.0.2.42");
-        assert_eq!(laravel::crypt::decrypt_string(&agent)?, "CRM integration test");
-        assert_eq!(hash.len(), 64);
-    }
+    assert_consent_evidence(firm_id, second.id).await?;
     app.assert_database_has(
         "channel_capture_entries",
         json!({
@@ -53,6 +41,23 @@ async fn duplicate_form_preserves_response_and_stores_evidence(app: Application)
         }),
     )
     .await;
+    Ok(())
+}
+
+async fn assert_consent_evidence(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    for purpose in ["newsletter", "service_sensitive_data"] {
+        let (ip, agent, hash) = query!(
+            "SELECT ip_address, user_agent, text_hash FROM contact_consents
+             WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND purpose = {purpose}
+             AND text_version = '2026-12-04.v1' AND status = 'active' AND recorded_at IS NOT NULL"
+        )
+        .select_one_as::<(String, String, String)>()
+        .await?
+        .unwrap();
+        assert_eq!(laravel::crypt::decrypt_string(&ip)?, "192.0.2.42");
+        assert_eq!(laravel::crypt::decrypt_string(&agent)?, "CRM integration test");
+        assert_eq!(hash.len(), 64);
+    }
     Ok(())
 }
 
@@ -70,6 +75,41 @@ async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> la
     let by_email = contact(firm_id, "email@example.test").await?.id;
 
     // Anonymous chatbot submission creates a separate flagged contact without touching existing leads
+    post_chatbot_lead(&app).await;
+    let flagged = contact(firm_id, "new@example.test").await?;
+    app.assert_database_has(
+        "channel_capture_entries",
+        json!({
+            "firm_id": firm_id,
+            "contact_id": flagged.id,
+            "channel": "website_chatbot",
+            "potential_duplicate": true,
+        }),
+    )
+    .await;
+    assert_no_interactions(firm_id, by_phone).await?;
+
+    // Verified staff entry matches email over phone
+    capture_verified_staff_entry(firm_id, admin.id).await?;
+    app.assert_database_has(
+        "contact_interactions",
+        json!({ "firm_id": firm_id, "contact_id": by_email, "channel": "manual" }),
+    )
+    .await;
+    Ok(())
+}
+
+async fn assert_no_interactions(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    assert_eq!(
+        query!("SELECT count(*) FROM contact_interactions WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    Ok(())
+}
+
+async fn post_chatbot_lead(app: &Application) {
     app.post("/chatbot/leads")
         .from("/")
         .form([
@@ -82,25 +122,9 @@ async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> la
         ])
         .await
         .assert_redirect_back_without_errors();
-    let flagged = contact(firm_id, "new@example.test").await?;
-    app.assert_database_has(
-        "channel_capture_entries",
-        json!({
-            "firm_id": firm_id,
-            "contact_id": flagged.id,
-            "channel": "website_chatbot",
-            "potential_duplicate": true,
-        }),
-    )
-    .await;
-    assert_eq!(
-        query!("SELECT count(*) FROM contact_interactions WHERE firm_id = {firm_id} AND contact_id = {by_phone}")
-            .scalar::<i64>()
-            .await?,
-        Some(0)
-    );
+}
 
-    // Verified staff entry matches email over phone
+async fn capture_verified_staff_entry(firm_id: i64, admin_id: i64) -> laravel::Result<()> {
     app::services::channel_capture::capture(
         firm_id,
         app::services::channel_capture::CaptureChannel::Manual,
@@ -113,47 +137,28 @@ async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> la
             ..Default::default()
         },
         app::services::channel_capture::CapturePayload {
-            actor_user_id: Some(admin.id),
+            actor_user_id: Some(admin_id),
             ..Default::default()
         },
     )
     .await?;
-    app.assert_database_has(
-        "contact_interactions",
-        json!({ "firm_id": firm_id, "contact_id": by_email, "channel": "manual" }),
-    )
-    .await;
     Ok(())
 }
 
 #[laravel::test]
 async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Application) -> laravel::Result<()> {
     let firm_id = seed().await?;
-    let identity = Firm::find_or_fail(firm_id).await?.public_site_identity;
-    let other = create!(Firm::factory() {
-        domain: Some("second.example.test".to_owned()),
-        public_site_identity: identity,
-    })
-    .await?
-    .id;
+    let other = second_firm(firm_id).await?;
     let email = "eligibility@example.test";
     let phone = "11999876543";
-    submission(&app, email, phone, "0")
-        .await
-        .assert_redirect_back_without_errors();
+    resubmit(&app, email, phone).await;
     let id = contact(firm_id, email).await?.id;
-    submission(&app, email, phone, "0")
-        .header("Host", "second.example.test")
-        .from("http://second.example.test/contato")
-        .await
-        .assert_redirect_back_without_errors();
+    submit_to_second_firm(&app, email, phone).await;
     contact(other, email).await?;
     query!("UPDATE contacts SET contact_type = 'client' WHERE firm_id = {firm_id} AND id = {id}")
         .update()
         .await?;
-    submission(&app, email, phone, "0")
-        .await
-        .assert_redirect_back_without_errors();
+    resubmit(&app, email, phone).await;
     let (second,) = query!("SELECT max(id) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
         .select_one_as::<(i64,)>()
         .await?
@@ -162,21 +167,13 @@ async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Applica
     query!("UPDATE contacts SET anonymized_at = now() WHERE firm_id = {firm_id} AND id = {second}")
         .update()
         .await?;
-    submission(&app, email, phone, "0")
-        .await
-        .assert_redirect_back_without_errors();
+    resubmit(&app, email, phone).await;
     let third = query!("SELECT max(id) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
         .scalar::<i64>()
         .await?
         .unwrap();
     assert!(third > second);
-    query!(
-        "UPDATE opportunities SET status = 'lost', lost_at = now(), loss_reason = 'preco',
-            stage_id = (SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'lost')
-            WHERE firm_id = {firm_id} AND contact_id = {third}"
-    )
-    .update()
-    .await?;
+    lose_opportunities(firm_id, third).await?;
     submission(&app, email, phone, "0")
         .with_ip(std::net::Ipv4Addr::new(192, 0, 2, 43))
         .await
@@ -185,6 +182,41 @@ async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Applica
         .scalar::<i64>()
         .await?;
     assert_eq!(count, Some(4));
+    Ok(())
+}
+
+async fn resubmit(app: &Application, email: &str, phone: &str) {
+    submission(app, email, phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+}
+
+async fn submit_to_second_firm(app: &Application, email: &str, phone: &str) {
+    submission(app, email, phone, "0")
+        .header("Host", "second.example.test")
+        .from("http://second.example.test/contato")
+        .await
+        .assert_redirect_back_without_errors();
+}
+
+async fn second_firm(firm_id: i64) -> laravel::Result<i64> {
+    let identity = Firm::find_or_fail(firm_id).await?.public_site_identity;
+    Ok(create!(Firm::factory() {
+        domain: Some("second.example.test".to_owned()),
+        public_site_identity: identity,
+    })
+    .await?
+    .id)
+}
+
+async fn lose_opportunities(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    query!(
+        "UPDATE opportunities SET status = 'lost', lost_at = now(), loss_reason = 'preco',
+            stage_id = (SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'lost')
+            WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .update()
+    .await?;
     Ok(())
 }
 

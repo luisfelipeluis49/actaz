@@ -55,6 +55,23 @@ async fn fixture() -> laravel::Result<Fixture> {
     let responsible = seeded_user("autonomo@gammarogoncalves.com.br").await?;
     let associate = seeded_user("supervisionado@gammarogoncalves.com.br").await?;
 
+    let partner_out = seed_partner_out(&firm_a).await?;
+    let admin_b = seed_firm_b().await?;
+    let sealed = seed_sealed_case(&firm_a, &partner_in, &responsible).await?;
+
+    Ok(Fixture {
+        firm_a,
+        partner_in,
+        partner_out,
+        responsible,
+        associate,
+        admin_b,
+        sealed,
+    })
+}
+
+/// A partner of firm A who is not on the allow-list of the sealed case.
+async fn seed_partner_out(firm_a: &Firm) -> laravel::Result<User> {
     let partner_out = create!(User::factory() {
         name: "Sócia Fora da Lista",
         email: "socia@gammarogoncalves.com.br",
@@ -67,7 +84,11 @@ async fn fixture() -> laravel::Result<Fixture> {
         active: true,
     })
     .await?;
+    Ok(partner_out)
+}
 
+/// A second firm with its own administrator, who must never see firm A's sealed case.
+async fn seed_firm_b() -> laravel::Result<User> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -81,7 +102,11 @@ async fn fixture() -> laravel::Result<Fixture> {
         active: true,
     })
     .await?;
+    Ok(admin_b)
+}
 
+/// A sealed case of firm A, sealed by `partner_in`, with strict secrecy off.
+async fn seed_sealed_case(firm_a: &Firm, partner_in: &User, responsible: &User) -> laravel::Result<LegalCase> {
     let mut sealed = create!(LegalCase::factory() {
         firm_id: firm_a.id,
         title: TITLE,
@@ -95,16 +120,7 @@ async fn fixture() -> laravel::Result<Fixture> {
     sealed.seal(partner_in.id).await?;
     // Sealing makes a case strict by default (ADR 0017); this fixture case starts relaxed.
     update!(sealed { strict_seal: false }).await?;
-
-    Ok(Fixture {
-        firm_a,
-        partner_in,
-        partner_out,
-        responsible,
-        associate,
-        admin_b,
-        sealed,
-    })
+    Ok(sealed)
 }
 
 /// Makes the case strict directly (the HTTP toggle has its own tests).

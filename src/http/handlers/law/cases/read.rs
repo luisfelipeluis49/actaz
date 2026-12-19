@@ -7,24 +7,7 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::view_any, ctx.firm.id).await?;
 
-    let mut condition = LegalCase::visible_to(user.id, ctx.firm.id);
-    let term = filters.q.trim();
-    if !term.is_empty() {
-        condition &= search_condition(ctx.firm.id, term)?;
-    }
-    if let Some(status) = &filters.status {
-        condition &= LegalCase::status.eq(status.clone());
-    }
-    if let Some(case_type) = &filters.case_type {
-        condition &= LegalCase::case_type.eq(case_type.clone());
-    }
-    if let Some(area) = &filters.practice_area {
-        condition &= LegalCase::practice_area.eq(area.clone());
-    }
-    if let Some(responsible) = filters.responsible_user_id {
-        condition &= LegalCase::responsible_user_id.eq(responsible);
-    }
-
+    let condition = filter_condition(&user, ctx.firm.id, &filters)?;
     let page = LegalCase::query()
         .filter(condition)
         .order_by(LegalCase::updated_at.desc())
@@ -35,25 +18,7 @@ pub async fn index(
 
     let client_names = contact_names(ctx.firm.id, page.items().iter().filter_map(|c| c.contact_id)).await?;
     let user_names = user_names(page.items().iter().filter_map(|c| c.responsible_user_id)).await?;
-    let cases = page.map(|c| {
-        let confidentiality_level = c.effective_confidentiality_level().to_string();
-        let text = c.text();
-        CaseRow {
-            client_name: c.contact_id.and_then(|id| client_names.get(&id).cloned()),
-            responsible_name: c.responsible_user_id.and_then(|id| user_names.get(&id).cloned()),
-            id: c.id,
-            title: text.title,
-            case_type: c.case_type,
-            case_number: text.case_number,
-            subject: text.subject,
-            is_sealed: c.is_sealed,
-            confidentiality_level,
-            status: c.status,
-            practice_area: c.practice_area,
-            court: c.court,
-            updated_at: c.updated_at,
-        }
-    });
+    let cases = page.map(|c| case_row(c, &client_names, &user_names));
 
     let members = firm_members(ctx.firm.id).await?;
     let can_manage = LegalCasePolicy::create(&user, ctx.firm.id).await;
@@ -72,6 +37,47 @@ pub async fn index(
     .without_ssr())
 }
 
+fn filter_condition(user: &User, firm_id: i64, filters: &CaseFilters) -> laravel::Result<laravel::db::Condition> {
+    let mut condition = LegalCase::visible_to(user.id, firm_id);
+    let term = filters.q.trim();
+    if !term.is_empty() {
+        condition &= search_condition(firm_id, term)?;
+    }
+    if let Some(status) = &filters.status {
+        condition &= LegalCase::status.eq(status.clone());
+    }
+    if let Some(case_type) = &filters.case_type {
+        condition &= LegalCase::case_type.eq(case_type.clone());
+    }
+    if let Some(area) = &filters.practice_area {
+        condition &= LegalCase::practice_area.eq(area.clone());
+    }
+    if let Some(responsible) = filters.responsible_user_id {
+        condition &= LegalCase::responsible_user_id.eq(responsible);
+    }
+    Ok(condition)
+}
+
+fn case_row(c: LegalCase, client_names: &HashMap<i64, String>, user_names: &HashMap<i64, String>) -> CaseRow {
+    let confidentiality_level = c.effective_confidentiality_level().to_string();
+    let text = c.text();
+    CaseRow {
+        client_name: c.contact_id.and_then(|id| client_names.get(&id).cloned()),
+        responsible_name: c.responsible_user_id.and_then(|id| user_names.get(&id).cloned()),
+        id: c.id,
+        title: text.title,
+        case_type: c.case_type,
+        case_number: text.case_number,
+        subject: text.subject,
+        is_sealed: c.is_sealed,
+        confidentiality_level,
+        status: c.status,
+        practice_area: c.practice_area,
+        court: c.court,
+        updated_at: c.updated_at,
+    }
+}
+
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
@@ -86,11 +92,36 @@ pub async fn show(
         ConfidentialAccessLog::record_case_open(ctx.firm.id, legal_case.id, user.id, None).await?;
     }
 
+    let mut props = Props::new();
+    insert_records(&mut props, ctx.firm.id, &legal_case).await?;
+    insert_permissions(&mut props, &user, &ctx.firm, &legal_case).await;
+    insert_portal(&mut props, ctx.firm.id, &legal_case).await?;
+    insert_sections(&mut props, &user, &legal_case).await?;
+    // Court movements (#70): boxed, because this handler's future is already large.
+    let process_monitoring = Box::pin(super::super::process_monitoring::dossier_section(
+        &user,
+        &legal_case,
+        &process_config,
+        &process_override,
+    ))
+    .await?;
+    props.insert("process_monitoring", process_monitoring);
+    props.insert("practice_areas", practice_area_options());
+    props.insert("firm", ctx.firm);
+    props.insert("legal_case", CaseView::from(legal_case));
+    Ok(inertia::render("Erp/Law/Cases/Show", props)
+        .without_ssr()
+        .encrypt_history(true)
+        .with_header("cache-control", "private, no-store"))
+}
+
+/// The client, responsible lawyer, deadlines, tasks and activity of the case.
+async fn insert_records(props: &mut Props, firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {
     let client = match legal_case.contact_id {
         Some(id) => {
             db::table("contacts")
                 .select(["id", "name", "email", "phone"])
-                .filter(Contact::id.eq(id) & Contact::firm_id.eq(ctx.firm.id))
+                .filter(Contact::id.eq(id) & Contact::firm_id.eq(firm_id))
                 .first::<ClientSummary>()
                 .await?
         }
@@ -100,14 +131,23 @@ pub async fn show(
         Some(id) => User::find(id).await?.map(|u| PersonSummary { id: u.id, name: u.name }),
         None => None,
     };
+    props.insert("client", client);
+    props.insert("responsible", responsible);
+    props.insert("deadlines", deadline_rows(firm_id, legal_case.id).await?);
+    props.insert("tasks", task_rows(firm_id, legal_case.id).await?);
+    props.insert("activity", activity_rows(firm_id, legal_case.id).await?);
+    Ok(())
+}
 
-    let under_review = crate::models::PublicationReview::pending_by_deadline(ctx.firm.id).await?;
-    let deadlines: Vec<DeadlineRow> = Deadline::query()
-        .filter(Deadline::firm_id.eq(ctx.firm.id) & Deadline::legal_case_id.eq(legal_case.id))
+async fn deadline_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<DeadlineRow>> {
+    let under_review = crate::models::PublicationReview::pending_by_deadline(firm_id).await?;
+    let deadlines = Deadline::query()
+        .filter(Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id))
         .order_by(Deadline::fatal_deadline.asc())
         .order_by(Deadline::id.asc())
         .get()
-        .await?
+        .await?;
+    Ok(deadlines
         .into_iter()
         .map(|d| DeadlineRow {
             id: d.id,
@@ -120,16 +160,18 @@ pub async fn show(
             publication_review_id: under_review.get(&d.id).copied(),
             portal_visible: d.portal_visible,
         })
-        .collect();
+        .collect())
+}
 
+async fn task_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<TaskRow>> {
     let tasks = Task::query()
-        .filter(Task::firm_id.eq(ctx.firm.id) & Task::legal_case_id.eq(legal_case.id))
+        .filter(Task::firm_id.eq(firm_id) & Task::legal_case_id.eq(case_id))
         .order_by(Task::due_on.asc())
         .order_by(Task::id.asc())
         .get()
         .await?;
     let assignee_names = user_names(tasks.iter().filter_map(|t| t.assignee_id)).await?;
-    let tasks: Vec<TaskRow> = tasks
+    Ok(tasks
         .into_iter()
         .map(|t| TaskRow {
             assignee_name: t.assignee_id.and_then(|id| assignee_names.get(&id).cloned()),
@@ -139,13 +181,15 @@ pub async fn show(
             area: t.area,
             due_on: t.due_on,
         })
-        .collect();
+        .collect())
+}
 
+async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<ActivityRow>> {
     let logs = ActivityLog::query()
         .filter(
-            ActivityLog::firm_id.eq(ctx.firm.id)
+            ActivityLog::firm_id.eq(firm_id)
                 & ActivityLog::subject_type.eq(SUBJECT_TYPE)
-                & ActivityLog::subject_id.eq(legal_case.id),
+                & ActivityLog::subject_id.eq(case_id),
         )
         .order_by(ActivityLog::created_at.desc())
         .order_by(ActivityLog::id.desc())
@@ -153,7 +197,7 @@ pub async fn show(
         .get()
         .await?;
     let actor_names = user_names(logs.iter().filter_map(|l| l.user_id)).await?;
-    let activity: Vec<ActivityRow> = logs
+    Ok(logs
         .into_iter()
         .map(|l| ActivityRow {
             user_name: l.user_id.and_then(|id| actor_names.get(&id).cloned()),
@@ -162,92 +206,97 @@ pub async fn show(
             metadata: l.metadata,
             created_at: l.created_at,
         })
-        .collect();
+        .collect())
+}
 
-    let confidentiality: Confidentiality = confidentiality::for_case(&user, &legal_case).await?;
-
-    let court_events = super::super::court_events::dossier_section(&user, &legal_case).await?;
-    let stall_periods = super::super::case_stall_periods::dossier_section(&user, &legal_case).await?;
-    let can_log_expenses = crate::models::CaseExpensePolicy::log(&user, ctx.firm.id).await;
-    let can_view_fees = crate::models::FinancePolicy::view(&user, ctx.firm.id).await;
-    let can_validate_documents = crate::models::DocumentRequirementPolicy::manage(&user, ctx.firm.id).await;
-    let (document_requirements, case_contacts, case_vault_documents) =
-        super::super::document_requirements::dossier_section(&user, &legal_case).await?;
-    let ai_validation_enabled = crate::services::agent_runtime::effective_erp_ai_enabled(
-        laravel::config().section::<crate::config::services::Gemini>(),
-        Some(&ctx.firm),
+async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models::Firm, legal_case: &LegalCase) {
+    let firm_id = firm.id;
+    props.insert("can_manage", LegalCasePolicy::update(user, legal_case).await);
+    props.insert(
+        "can_log_expenses",
+        crate::models::CaseExpensePolicy::log(user, firm_id).await,
     );
-    let can_manage_portal = crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await;
-    // Court movements (#70): boxed, because this handler's future is already large.
-    let process_monitoring = Box::pin(super::super::process_monitoring::dossier_section(
-        &user,
-        &legal_case,
-        &process_config,
-        &process_override,
-    ))
-    .await?;
-    let portal_publications = if !legal_case.is_sealed {
-        crate::models::Publication::query()
-            .filter(
-                crate::models::Publication::firm_id.eq(ctx.firm.id)
-                    & crate::models::Publication::legal_case_id.eq(Some(legal_case.id)),
-            )
-            .order_by(crate::models::Publication::availability_date.desc())
-            .order_by(crate::models::Publication::id.desc())
-            .limit(30)
-            .get()
-            .await?
-            .into_iter()
-            .map(|p| {
-                json!({
-                    "id": p.id,
-                    "availability_date": p.availability_date,
-                    "document_type": p.document_type,
-                    "portal_visible": p.portal_visible,
-                    "portal_summary": p.portal_summary_encrypted.as_ref().map(|s| s.as_str().to_string()),
-                    "portal_summary_approved_at": p.portal_summary_approved_at,
-                })
-            })
-            .collect::<Vec<_>>()
-    } else {
+    props.insert("can_view_fees", crate::models::FinancePolicy::view(user, firm_id).await);
+    props.insert(
+        "can_validate_documents",
+        crate::models::DocumentRequirementPolicy::manage(user, firm_id).await,
+    );
+    props.insert(
+        "can_manage_portal",
+        crate::models::PortalAccessPolicy::manage(user, firm_id).await,
+    );
+    props.insert(
+        "ai_validation_enabled",
+        crate::services::agent_runtime::effective_erp_ai_enabled(
+            laravel::config().section::<crate::config::services::Gemini>(),
+            Some(firm),
+        ),
+    );
+}
+
+/// Client-portal settings and the publications shown there (never for sealed cases).
+async fn insert_portal(props: &mut Props, firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {
+    props.insert("portal_enabled", legal_case.portal_enabled);
+    props.insert(
+        "portal_status_summary",
+        legal_case
+            .portal_status_summary_encrypted
+            .as_ref()
+            .map(|s| s.as_str().to_string()),
+    );
+    let publications = if legal_case.is_sealed {
         Vec::new()
+    } else {
+        portal_publications(firm_id, legal_case.id).await?
     };
-    let portal_enabled = legal_case.portal_enabled;
-    let portal_status_summary = legal_case
-        .portal_status_summary_encrypted
-        .as_ref()
-        .map(|s| s.as_str().to_string());
-    Ok(inertia::render(
-        "Erp/Law/Cases/Show",
-        props! {
-            firm => ctx.firm,
-            can_manage_portal => can_manage_portal,
-            portal_enabled => portal_enabled,
-            portal_status_summary => portal_status_summary,
-            portal_publications => portal_publications,
-            confidentiality => confidentiality,
-            can_manage => LegalCasePolicy::update(&user, &legal_case).await,
-            can_log_expenses => can_log_expenses,
-            can_view_fees => can_view_fees,
-            can_validate_documents => can_validate_documents,
-            ai_validation_enabled => ai_validation_enabled,
-            document_expected_kinds => super::super::document_requirements::expected_kind_options(),
-            document_requirements => document_requirements,
-            case_contacts => case_contacts,
-            case_vault_documents => case_vault_documents,
-            practice_areas => practice_area_options(),
-            legal_case => CaseView::from(legal_case),
-            client => client,
-            responsible => responsible,
-            deadlines => deadlines,
-            tasks => tasks,
-            activity => activity,
-            court_events => court_events,
-            stall_periods => stall_periods,
-            process_monitoring => process_monitoring,
-        },
-    )
-    .without_ssr()
-    .encrypt_history(true)
-    .with_header("cache-control", "private, no-store"))
+    props.insert("portal_publications", publications);
+    Ok(())
+}
+
+async fn portal_publications(firm_id: i64, case_id: i64) -> laravel::Result<Vec<serde_json::Value>> {
+    use crate::models::Publication;
+    let publications = Publication::query()
+        .filter(Publication::firm_id.eq(firm_id) & Publication::legal_case_id.eq(Some(case_id)))
+        .order_by(Publication::availability_date.desc())
+        .order_by(Publication::id.desc())
+        .limit(30)
+        .get()
+        .await?;
+    Ok(publications
+        .into_iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "availability_date": p.availability_date,
+                "document_type": p.document_type,
+                "portal_visible": p.portal_visible,
+                "portal_summary": p.portal_summary_encrypted.as_ref().map(|s| s.as_str().to_string()),
+                "portal_summary_approved_at": p.portal_summary_approved_at,
+            })
+        })
+        .collect())
+}
+
+/// Sections owned by other modules: confidentiality, court events, stalls and document requirements.
+async fn insert_sections(props: &mut Props, user: &User, legal_case: &LegalCase) -> laravel::Result<()> {
+    let confidentiality: Confidentiality = confidentiality::for_case(user, legal_case).await?;
+    props.insert("confidentiality", confidentiality);
+    props.insert(
+        "court_events",
+        super::super::court_events::dossier_section(user, legal_case).await?,
+    );
+    props.insert(
+        "stall_periods",
+        super::super::case_stall_periods::dossier_section(user, legal_case).await?,
+    );
+    let (requirements, contacts, vault_documents) =
+        super::super::document_requirements::dossier_section(user, legal_case).await?;
+    props.insert("document_requirements", requirements);
+    props.insert("case_contacts", contacts);
+    props.insert("case_vault_documents", vault_documents);
+    props.insert(
+        "document_expected_kinds",
+        super::super::document_requirements::expected_kind_options(),
+    );
+    Ok(())
 }

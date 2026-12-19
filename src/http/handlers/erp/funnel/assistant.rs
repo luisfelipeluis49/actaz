@@ -32,54 +32,81 @@ pub(super) async fn set_assistant(
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         let input: AssistantInput = request.parse()?;
-        let assistant = if let Some(member_id) = input.assistant_membership_id {
-            Some(
-                tx.query("SELECT * FROM firm_user WHERE firm_id = $1 AND id = $2 FOR SHARE")
-                    .bind(firm_id)
-                    .bind(member_id)
-                    .select_one_as::<crate::models::FirmUser>()
-                    .await?
-                    .ok_or_else(|| laravel::abort(404))?,
-            )
-        } else {
-            None
-        };
+        let assistant = load_assistant(tx, firm_id, input.assistant_membership_id).await?;
         let _: AssistantInput = request.validate().await?;
         let opportunity = crm_funnel::lock_opportunity(firm_id, id).await?;
         user.authorize(OpportunityPolicy::set_assistant, &opportunity).await?;
-        if assistant.is_some_and(|member| {
-            !member.active
-                || member.removed_at.is_some()
-                || member.supervision_kind.is_none()
-                || member.supervisor_membership_id.is_none()
-                || member.supervisor_membership_id != opportunity.responsible_member_id
-        }) {
-            return Err(field_error(
-                "assistant_membership_id",
-                "Selecione um membro ativo supervisionado pelo responsável.",
-            ));
-        }
-
-        let assistant_membership_id = input.assistant_membership_id;
-        query!(
-            "UPDATE opportunities SET assistant_membership_id = {assistant_membership_id}, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {id}"
-        )
-        .update()
-        .await?;
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            "opportunity.assistant_set",
-            Some("Opportunity"),
-            Some(id),
-            json!({"opportunity_id": id, "assistant_membership_id": assistant_membership_id}),
-        )
-        .await?;
+        ensure_supervised(assistant.as_ref(), opportunity.responsible_member_id)?;
+        save_assistant(firm_id, user.id, id, input.assistant_membership_id).await?;
         Ok::<_, laravel::Error>(opportunity.contact_id)
     })
     .await?;
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
+}
+
+/// Loads the member to assign, locked for share, or `None` when the assistant is being cleared.
+async fn load_assistant(
+    tx: &mut db::Transaction<'_>,
+    firm_id: i64,
+    member_id: Option<i64>,
+) -> laravel::Result<Option<crate::models::FirmUser>> {
+    let Some(member_id) = member_id else {
+        return Ok(None);
+    };
+    let member = tx
+        .query("SELECT * FROM firm_user WHERE firm_id = $1 AND id = $2 FOR SHARE")
+        .bind(firm_id)
+        .bind(member_id)
+        .select_one_as::<crate::models::FirmUser>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Some(member))
+}
+
+/// The assistant must be an active member supervised by the opportunity's responsible member.
+fn ensure_supervised(
+    assistant: Option<&crate::models::FirmUser>,
+    responsible_member_id: Option<i64>,
+) -> laravel::Result<()> {
+    let Some(member) = assistant else {
+        return Ok(());
+    };
+    if !member.active
+        || member.removed_at.is_some()
+        || member.supervision_kind.is_none()
+        || member.supervisor_membership_id.is_none()
+        || member.supervisor_membership_id != responsible_member_id
+    {
+        return Err(field_error(
+            "assistant_membership_id",
+            "Selecione um membro ativo supervisionado pelo responsável.",
+        ));
+    }
+    Ok(())
+}
+
+async fn save_assistant(
+    firm_id: i64,
+    user_id: i64,
+    id: i64,
+    assistant_membership_id: Option<i64>,
+) -> laravel::Result<()> {
+    query!(
+        "UPDATE opportunities SET assistant_membership_id = {assistant_membership_id}, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .update()
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        "opportunity.assistant_set",
+        Some("Opportunity"),
+        Some(id),
+        json!({"opportunity_id": id, "assistant_membership_id": assistant_membership_id}),
+    )
+    .await?;
+    Ok(())
 }
 
 pub(in super::super) async fn contact_opportunities(

@@ -146,48 +146,71 @@ pub async fn import_for_firm(
 
     for query in matcher.queries(plan) {
         summary.queries += 1;
-        let started_at = laravel::now().timestamp();
-        let result = source.fetch(&query).await;
-        let (from, to) = query.range();
-
-        let mut counts = QueryCounts::default();
-        let (http_status, requests, error) = match result {
-            Ok(fetched) => {
-                for item in &fetched.items {
-                    counts.seen += 1;
-                    store(source.key(), firm_id, &matcher, item, &mut counts).await?;
-                }
-                (fetched.http_status, fetched.requests, None)
-            }
-            Err(error) => {
-                summary.failed_queries += 1;
-                (error.http_status, 0, Some(error.to_string()))
-            }
-        };
-        summary.add(&counts);
-
-        create!(PublicationImportRun {
-            firm_id,
-            source: source.key(),
-            query_kind: query.kind(),
-            query_key: query.redacted_key(),
-            date_from: from,
-            date_to: to,
-            started_at,
-            finished_at: Some(laravel::now().timestamp()),
-            http_status: http_status.map(i32::from),
-            requests: count(requests),
-            items_seen: count(counts.seen),
-            items_kept: count(counts.kept),
-            items_new: count(counts.new),
-            items_changed: count(counts.changed),
-            items_cancelled: count(counts.cancelled),
-            error,
-        })
-        .await?;
+        run_query(source, firm_id, &matcher, &query, &mut summary).await?;
     }
 
     Ok(summary)
+}
+
+/// Fetches one query, stores its items, and audits the run.
+async fn run_query(
+    source: &dyn PublicationSource,
+    firm_id: i64,
+    matcher: &Matcher,
+    query: &SourceQuery,
+    summary: &mut ImportSummary,
+) -> laravel::Result<()> {
+    let started_at = laravel::now().timestamp();
+    let result = source.fetch(query).await;
+
+    let mut counts = QueryCounts::default();
+    let outcome = match result {
+        Ok(fetched) => {
+            for item in &fetched.items {
+                counts.seen += 1;
+                store(source.key(), firm_id, matcher, item, &mut counts).await?;
+            }
+            (fetched.http_status, fetched.requests, None)
+        }
+        Err(error) => {
+            summary.failed_queries += 1;
+            (error.http_status, 0, Some(error.to_string()))
+        }
+    };
+    summary.add(&counts);
+
+    record_run(firm_id, source.key(), query, started_at, outcome, &counts).await
+}
+
+async fn record_run(
+    firm_id: i64,
+    source_key: &str,
+    query: &SourceQuery,
+    started_at: Timestamp,
+    (http_status, requests, error): (Option<u16>, u32, Option<String>),
+    counts: &QueryCounts,
+) -> laravel::Result<()> {
+    let (from, to) = query.range();
+    create!(PublicationImportRun {
+        firm_id,
+        source: source_key,
+        query_kind: query.kind(),
+        query_key: query.redacted_key(),
+        date_from: from,
+        date_to: to,
+        started_at,
+        finished_at: Some(laravel::now().timestamp()),
+        http_status: http_status.map(i32::from),
+        requests: count(requests),
+        items_seen: count(counts.seen),
+        items_kept: count(counts.kept),
+        items_new: count(counts.new),
+        items_changed: count(counts.changed),
+        items_cancelled: count(counts.cancelled),
+        error,
+    })
+    .await?;
+    Ok(())
 }
 
 /// Stores items found outside the targeted queries (the caderno reconciliation, #89) through the same matching,

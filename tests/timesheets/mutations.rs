@@ -9,85 +9,16 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{DAY, create_http_entry, direct_entry, set_rate, setup};
+use super::{DAY, Fixture, create_http_entry, direct_entry, set_rate, setup};
 
 #[laravel::test]
 async fn entry_mutations_require_visibility_to_current_and_destination_cases(app: Application) -> laravel::Result<()> {
     let f = setup().await?;
     let membership = member(f.firm.id, f.collaborator.id).await?;
-    let mut hidden_for_author = create!(LegalCase::factory() {
-        firm_id: f.firm.id,
-        responsible_user_id: None,
-    })
-    .await?;
-    hidden_for_author.seal(f.autonomous.id).await?;
-    let mut hidden_for_approver = create!(LegalCase::factory() {
-        firm_id: f.firm.id,
-        responsible_user_id: None,
-    })
-    .await?;
-    hidden_for_approver.seal(f.collaborator.id).await?;
-
-    let edit_id = direct_entry(
-        f.firm.id,
-        membership,
-        hidden_for_author.id,
-        DAY,
-        20,
-        "entry hidden from author",
-        "rascunho",
-        None,
-        None,
-    )
-    .await?;
-    let delete_id = direct_entry(
-        f.firm.id,
-        membership,
-        hidden_for_author.id,
-        DAY,
-        20,
-        "entry hidden from author",
-        "rascunho",
-        None,
-        None,
-    )
-    .await?;
-    let submit_id = direct_entry(
-        f.firm.id,
-        membership,
-        hidden_for_author.id,
-        DAY,
-        20,
-        "entry hidden from author",
-        "rascunho",
-        None,
-        None,
-    )
-    .await?;
-    let reopen_id = direct_entry(
-        f.firm.id,
-        membership,
-        hidden_for_author.id,
-        DAY,
-        20,
-        "entry hidden from author",
-        "aprovado",
-        Some(25_000),
-        Some("associado_pleno"),
-    )
-    .await?;
-    let approve_id = direct_entry(
-        f.firm.id,
-        membership,
-        hidden_for_approver.id,
-        DAY,
-        20,
-        "entry hidden from approver",
-        "enviado",
-        None,
-        None,
-    )
-    .await?;
+    let hidden_for_author = sealed_case_hidden_from(&f, f.autonomous.id).await?;
+    let hidden_for_approver = sealed_case_hidden_from(&f, f.collaborator.id).await?;
+    let (edit_id, delete_id, submit_id, reopen_id, approve_id) =
+        seed_hidden_entries(&f, membership, hidden_for_author.id, hidden_for_approver.id).await?;
     create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "20")
         .await
         .assert_redirect();
@@ -103,6 +34,68 @@ async fn entry_mutations_require_visibility_to_current_and_destination_cases(app
     .delete()
     .await?;
 
+    assert_hidden_entry_mutations_404(&app, &f, [edit_id, delete_id, submit_id, reopen_id, approve_id]).await;
+    app.put(format!("/erp/horas/{destination_id}"))
+        .acting_as(&f.collaborator)
+        .json(json!({
+            "legal_case_id":hidden_for_author.id,
+            "worked_on":DAY,
+            "duration":"25",
+            "description":"Destino não visível",
+            "billable":true
+        }))
+        .await
+        .assert_status(404);
+    Ok(())
+}
+
+async fn sealed_case_hidden_from(f: &Fixture, viewer_id: i64) -> laravel::Result<LegalCase> {
+    let mut legal_case = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        responsible_user_id: None,
+    })
+    .await?;
+    legal_case.seal(viewer_id).await?;
+    Ok(legal_case)
+}
+
+async fn hidden_entry(
+    f: &Fixture,
+    membership: i64,
+    case_id: i64,
+    description: &str,
+    status: &str,
+) -> laravel::Result<i64> {
+    direct_entry(f.firm.id, membership, case_id, DAY, 20, description, status, None, None).await
+}
+
+async fn seed_hidden_entries(
+    f: &Fixture,
+    membership: i64,
+    author_case_id: i64,
+    approver_case_id: i64,
+) -> laravel::Result<(i64, i64, i64, i64, i64)> {
+    let edit_id = hidden_entry(f, membership, author_case_id, "entry hidden from author", "rascunho").await?;
+    let delete_id = hidden_entry(f, membership, author_case_id, "entry hidden from author", "rascunho").await?;
+    let submit_id = hidden_entry(f, membership, author_case_id, "entry hidden from author", "rascunho").await?;
+    let reopen_id = direct_entry(
+        f.firm.id,
+        membership,
+        author_case_id,
+        DAY,
+        20,
+        "entry hidden from author",
+        "aprovado",
+        Some(25_000),
+        Some("associado_pleno"),
+    )
+    .await?;
+    let approve_id = hidden_entry(f, membership, approver_case_id, "entry hidden from approver", "enviado").await?;
+    Ok((edit_id, delete_id, submit_id, reopen_id, approve_id))
+}
+
+async fn assert_hidden_entry_mutations_404(app: &Application, f: &Fixture, ids: [i64; 5]) {
+    let [edit_id, delete_id, submit_id, reopen_id, approve_id] = ids;
     app.put(format!("/erp/horas/{edit_id}"))
         .acting_as(&f.collaborator)
         .json(json!({"worked_on":DAY,"duration":"25","description":"Mudança"}))
@@ -124,18 +117,6 @@ async fn entry_mutations_require_visibility_to_current_and_destination_cases(app
         .acting_as(&f.admin)
         .await
         .assert_status(404);
-    app.put(format!("/erp/horas/{destination_id}"))
-        .acting_as(&f.collaborator)
-        .json(json!({
-            "legal_case_id":hidden_for_author.id,
-            "worked_on":DAY,
-            "duration":"25",
-            "description":"Destino não visível",
-            "billable":true
-        }))
-        .await
-        .assert_status(404);
-    Ok(())
 }
 
 #[laravel::test]
@@ -144,7 +125,13 @@ async fn only_author_edits_or_deletes_draft_and_sent_entries_and_approval_is_sco
 ) -> laravel::Result<()> {
     let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 25_000).await?;
-    create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "30")
+    assert_draft_is_author_only(&app, &f).await?;
+    assert_sent_entry_is_scoped(&app, &f).await?;
+    Ok(())
+}
+
+async fn assert_draft_is_author_only(app: &Application, f: &Fixture) -> laravel::Result<()> {
+    create_http_entry(app, &f.collaborator, f.legal_case.id, DAY, "30")
         .await
         .assert_redirect();
     let id = query!("SELECT id FROM time_entries WHERE firm_id = {f.firm.id} ORDER BY id DESC LIMIT 1")
@@ -169,7 +156,11 @@ async fn only_author_edits_or_deletes_draft_and_sent_entries_and_approval_is_sco
         .acting_as(&f.collaborator)
         .await
         .assert_redirect();
-    create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "30")
+    Ok(())
+}
+
+async fn assert_sent_entry_is_scoped(app: &Application, f: &Fixture) -> laravel::Result<()> {
+    create_http_entry(app, &f.collaborator, f.legal_case.id, DAY, "30")
         .await
         .assert_redirect();
     let id = query!("SELECT id FROM time_entries WHERE firm_id = {f.firm.id} ORDER BY id DESC LIMIT 1")
@@ -221,14 +212,33 @@ async fn faturado_rows_reject_sql_update_and_delete(_: Application) -> laravel::
         Some(band),
     )
     .await?;
-    let draft =
-        invoicing::create_draft(f.firm.id, client.id, &[id], "2026-12-01", false, None, None, f.admin.id).await?;
+    bill_entry(&f, client.id, id).await?;
+    assert_billed_minutes_are_immutable(&f, id).await?;
+    Ok(())
+}
+
+async fn bill_entry(f: &Fixture, client_id: i64, entry_id: i64) -> laravel::Result<()> {
+    let draft = invoicing::create_draft(
+        f.firm.id,
+        client_id,
+        &[entry_id],
+        "2026-12-01",
+        false,
+        None,
+        None,
+        f.admin.id,
+    )
+    .await?;
     let category =
         query!("SELECT id FROM finance_categories WHERE firm_id={f.firm.id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
             .await?
             .unwrap();
     invoicing::emit(f.firm.id, draft, category, "2026-12-31", DAY, f.admin.id).await?;
+    Ok(())
+}
+
+async fn rotate_description_ciphertext(f: &Fixture, id: i64) -> laravel::Result<()> {
     let rotated_description = timesheets::encrypt_description("Ciphertext rotated")?;
     db::transaction(async |tx| {
         tx.query("SET LOCAL actaz.timesheets_key_rotation = 'on'")
@@ -243,6 +253,11 @@ async fn faturado_rows_reject_sql_update_and_delete(_: Application) -> laravel::
         Ok(())
     })
     .await?;
+    Ok(())
+}
+
+async fn assert_billed_minutes_are_immutable(f: &Fixture, id: i64) -> laravel::Result<()> {
+    rotate_description_ciphertext(f, id).await?;
     assert!(
         query!("UPDATE time_entries SET minutes = 21 WHERE firm_id = {f.firm.id} AND id = {id}")
             .update()
@@ -318,9 +333,20 @@ async fn cross_firm_case_entry_and_membership_ids_return_404_before_other_valida
         None,
     )
     .await?;
+    assert_cross_firm_ids_return_404(&app, &f, other_case.id, other_entry, other_member).await;
+    Ok(())
+}
+
+async fn assert_cross_firm_ids_return_404(
+    app: &Application,
+    f: &Fixture,
+    other_case_id: i64,
+    other_entry: i64,
+    other_member: i64,
+) {
     app.post("/erp/horas")
         .acting_as(&f.admin)
-        .json(json!({"legal_case_id":other_case.id,"duration":"invalid","billable":"not-a-bool"}))
+        .json(json!({"legal_case_id":other_case_id,"duration":"invalid","billable":"not-a-bool"}))
         .await
         .assert_status(404);
     app.put(format!("/erp/horas/{other_entry}"))
@@ -333,5 +359,4 @@ async fn cross_firm_case_entry_and_membership_ids_return_404_before_other_valida
         .json(json!({"membership_id":other_member,"hourly_rate_cents":"bad"}))
         .await
         .assert_status(404);
-    Ok(())
 }

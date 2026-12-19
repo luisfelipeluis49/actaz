@@ -9,7 +9,7 @@ use serde_json::json;
 use super::{find_visible_case, find_visible_publication, show_path};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::publication::{MATCH_MANUAL, STATUS_MATCHED, STATUS_UNMATCHED};
-use crate::models::{PublicationPolicy, User, record_activity};
+use crate::models::{LegalCase, Publication, PublicationPolicy, User, record_activity};
 use crate::services::publications::import::SUBJECT_TYPE;
 
 #[laravel::input]
@@ -17,6 +17,35 @@ use crate::services::publications::import::SUBJECT_TYPE;
 pub struct LinkInput {
     #[validate(required.message("Selecione o processo."))]
     pub legal_case_id: i64,
+}
+
+async fn link_case(publication: &mut Publication, legal_case: &LegalCase, user_id: i64) -> laravel::Result<()> {
+    let status = if publication.status == STATUS_UNMATCHED {
+        STATUS_MATCHED.to_string()
+    } else {
+        publication.status.clone()
+    };
+    update!(publication {
+        legal_case_id: Some(legal_case.id),
+        match_reason: Some(MATCH_MANUAL.to_string()),
+        matched_by_user_id: Some(user_id),
+        status: status,
+    })
+    .await?;
+    // Linking to (or away from) a sealed case encrypts (or decrypts) the publication (#28).
+    publication.sync_sealing().await
+}
+
+async fn reindex_if_readable(publication: &Publication, firm_id: i64) {
+    if publication.sealed_content.is_some() || publication.status == "discarded" {
+        return;
+    }
+    let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+        firm_id,
+        source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
+        source_id: publication.id,
+    })
+    .await;
 }
 
 pub async fn store(
@@ -35,28 +64,8 @@ pub async fn store(
     };
 
     let previous_case_id = publication.legal_case_id;
-    let status = if publication.status == STATUS_UNMATCHED {
-        STATUS_MATCHED.to_string()
-    } else {
-        publication.status.clone()
-    };
-    update!(publication {
-        legal_case_id: Some(legal_case.id),
-        match_reason: Some(MATCH_MANUAL.to_string()),
-        matched_by_user_id: Some(user.id),
-        status: status,
-    })
-    .await?;
-    // Linking to (or away from) a sealed case encrypts (or decrypts) the publication (#28).
-    publication.sync_sealing().await?;
-    if publication.sealed_content.is_none() && publication.status != "discarded" {
-        let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
-            firm_id: ctx.firm.id,
-            source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
-            source_id: publication.id,
-        })
-        .await;
-    }
+    link_case(&mut publication, &legal_case, user.id).await?;
+    reindex_if_readable(&publication, ctx.firm.id).await;
 
     record_activity(
         Some(ctx.firm.id),

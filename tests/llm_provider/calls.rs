@@ -1,9 +1,9 @@
 use super::{FakeTransport, configured_provider, fake_response};
 use app::services::agents::LlmProvider;
-use app::services::agents::gemini::GeminiProvider;
+use app::services::agents::gemini::{GeminiProvider, ProviderHttpRequest, ProviderHttpResponse};
 use app::services::agents::{
-    AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, EmbeddingPurpose, EmbeddingRequest,
-    LlmError, MessageRole, ModelTier, ToolDefinition,
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, EmbeddingPurpose,
+    EmbeddingRequest, LlmError, MessageRole, ModelTier, ToolDefinition,
 };
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -45,8 +45,27 @@ async fn gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options(_: 
     Ok(())
 }
 
-#[laravel::test]
-async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime(_: Application) {
+fn file_part(uri: &str, mime_type: &str) -> ContentPart {
+    ContentPart::File {
+        uri: uri.into(),
+        mime_type: Some(mime_type.into()),
+    }
+}
+
+fn fast_request(parts: Vec<ContentPart>) -> CompletionRequest {
+    CompletionRequest {
+        tier: ModelTier::Fast,
+        turns: vec![AgentTurn::Message(AgentMessage {
+            role: MessageRole::User,
+            content: String::new(),
+            parts,
+        })],
+        tools: vec![],
+        options: CompletionOptions::default(),
+    }
+}
+
+async fn assert_file_parts_use_interactions_content_types() {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
         json!({
@@ -57,37 +76,16 @@ async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported
         }),
     )]));
     let provider = configured_provider(transport.clone(), vec![]);
-    let message = AgentMessage {
-        role: MessageRole::User,
-        content: String::new(),
-        parts: vec![
-            ContentPart::File {
-                uri: "gs://bucket/report.pdf".into(),
-                mime_type: Some("application/pdf".into()),
-            },
-            ContentPart::File {
-                uri: "gs://bucket/photo.jpg".into(),
-                mime_type: Some("image/jpeg".into()),
-            },
-            ContentPart::File {
-                uri: "gs://bucket/recording.mp3".into(),
-                mime_type: Some("audio/mp3".into()),
-            },
-            ContentPart::File {
-                uri: "https://generativelanguage.googleapis.com/v1beta/files/testvideo0001".into(),
-                mime_type: Some("video/mp4".into()),
-            },
-        ],
-    };
-    provider
-        .complete(&CompletionRequest {
-            tier: ModelTier::Fast,
-            turns: vec![AgentTurn::Message(message)],
-            tools: vec![],
-            options: CompletionOptions::default(),
-        })
-        .await
-        .unwrap();
+    let parts = vec![
+        file_part("gs://bucket/report.pdf", "application/pdf"),
+        file_part("gs://bucket/photo.jpg", "image/jpeg"),
+        file_part("gs://bucket/recording.mp3", "audio/mp3"),
+        file_part(
+            "https://generativelanguage.googleapis.com/v1beta/files/testvideo0001",
+            "video/mp4",
+        ),
+    ];
+    provider.complete(&fast_request(parts)).await.unwrap();
 
     let requests = transport.requests();
     assert_eq!(requests.len(), 1);
@@ -100,32 +98,25 @@ async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported
             { "type": "video", "uri": "https://generativelanguage.googleapis.com/v1beta/files/testvideo0001", "mime_type": "video/mp4" },
         ])
     );
+}
 
+async fn assert_unsupported_mime_is_rejected() {
     let transport = Arc::new(FakeTransport::default());
     let provider = configured_provider(transport.clone(), vec![]);
-    let error = provider
-        .complete(&CompletionRequest {
-            tier: ModelTier::Fast,
-            turns: vec![AgentTurn::Message(AgentMessage {
-                role: MessageRole::User,
-                content: String::new(),
-                parts: vec![ContentPart::File {
-                    uri: "gs://bucket/archive.zip".into(),
-                    mime_type: Some("application/zip".into()),
-                }],
-            })],
-            tools: vec![],
-            options: CompletionOptions::default(),
-        })
-        .await
-        .unwrap_err();
+    let request = fast_request(vec![file_part("gs://bucket/archive.zip", "application/zip")]);
+    let error = provider.complete(&request).await.unwrap_err();
     assert_eq!(error, LlmError::UnsupportedContentType);
     assert!(transport.requests().is_empty());
 }
 
 #[laravel::test]
-async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_: Application) -> laravel::Result<()> {
-    let transport = Arc::new(FakeTransport::new([
+async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime(_: Application) {
+    assert_file_parts_use_interactions_content_types().await;
+    assert_unsupported_mime_is_rejected().await;
+}
+
+fn tool_call_responses() -> [ProviderHttpResponse; 2] {
+    [
         fake_response(
             200,
             json!({
@@ -149,57 +140,27 @@ async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_: Ap
                 "usage": { "total_input_tokens": 18, "total_output_tokens": 5, "total_tokens": 23 }
             }),
         ),
-    ]));
-    let provider = configured_provider(transport.clone(), vec![]);
-    let original = AgentTurn::Message(AgentMessage::text(MessageRole::User, "Find this contact"));
-    let tool = ToolDefinition {
+    ]
+}
+
+fn find_contact_tool() -> ToolDefinition {
+    let parameters = json!({ "type": "object", "properties": { "email": { "type": "string" } } });
+    ToolDefinition {
         name: "find_contact".into(),
         description: "Find a contact by email".into(),
-        parameters: json!({ "type": "object", "properties": { "email": { "type": "string" } } }),
-    };
-    let first = provider
-        .complete(&CompletionRequest {
-            tier: ModelTier::Reasoning,
-            turns: vec![original.clone()],
-            tools: vec![tool.clone()],
-            options: CompletionOptions::default(),
-        })
-        .await
-        .unwrap();
+        parameters,
+    }
+}
+
+fn assert_requires_action_turn(first: &AgentCompletion) {
     assert_eq!(first.model, "reasoning-model-test");
     assert_eq!(first.finish_reason.as_deref(), Some("requires_action"));
     assert_eq!(first.request_id.as_deref(), Some("interaction-1"));
     assert_eq!(first.usage.as_ref().and_then(|usage| usage.total_tokens), Some(19));
     assert_eq!(first.tool_calls[0].id, "call-1");
+}
 
-    let continuation = first.continuation.clone().unwrap();
-    let second = provider
-        .complete(&CompletionRequest {
-            tier: ModelTier::Fast,
-            turns: vec![
-                original,
-                AgentTurn::AssistantToolCalls {
-                    content: first.content,
-                    calls: first.tool_calls,
-                    continuation,
-                },
-                AgentTurn::ToolResult {
-                    call_id: "call-1".into(),
-                    name: "find_contact".into(),
-                    result: json!({ "contact_id": 7 }),
-                },
-            ],
-            tools: vec![tool],
-            options: CompletionOptions::default(),
-        })
-        .await
-        .unwrap();
-
-    assert_eq!(second.content, "Contato localizado.");
-    assert_eq!(second.model, "reasoning-model-test");
-    assert_eq!(second.request_id.as_deref(), Some("interaction-2"));
-    assert_eq!(second.finish_reason.as_deref(), Some("completed"));
-    let sent = transport.requests();
+fn assert_tool_round_trip_requests(sent: &[ProviderHttpRequest]) {
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].body["model"], "reasoning-model-test");
     assert_eq!(sent[0].body["generation_config"]["thinking_level"], "high");
@@ -212,6 +173,57 @@ async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_: Ap
     assert_eq!(second_input[2]["id"], "call-1");
     assert_eq!(second_input[3]["call_id"], "call-1");
     assert_eq!(second_input[3]["name"], "find_contact");
+}
+
+fn tool_result_request(original: AgentTurn, first: AgentCompletion, tool: ToolDefinition) -> CompletionRequest {
+    let continuation = first.continuation.clone().unwrap();
+    CompletionRequest {
+        tier: ModelTier::Fast,
+        turns: vec![
+            original,
+            AgentTurn::AssistantToolCalls {
+                content: first.content,
+                calls: first.tool_calls,
+                continuation,
+            },
+            AgentTurn::ToolResult {
+                call_id: "call-1".into(),
+                name: "find_contact".into(),
+                result: json!({ "contact_id": 7 }),
+            },
+        ],
+        tools: vec![tool],
+        options: CompletionOptions::default(),
+    }
+}
+
+#[laravel::test]
+async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_: Application) -> laravel::Result<()> {
+    let transport = Arc::new(FakeTransport::new(tool_call_responses()));
+    let provider = configured_provider(transport.clone(), vec![]);
+    let original = AgentTurn::Message(AgentMessage::text(MessageRole::User, "Find this contact"));
+    let tool = find_contact_tool();
+    let first = provider
+        .complete(&CompletionRequest {
+            tier: ModelTier::Reasoning,
+            turns: vec![original.clone()],
+            tools: vec![tool.clone()],
+            options: CompletionOptions::default(),
+        })
+        .await
+        .unwrap();
+    assert_requires_action_turn(&first);
+
+    let second = provider
+        .complete(&tool_result_request(original, first, tool))
+        .await
+        .unwrap();
+
+    assert_eq!(second.content, "Contato localizado.");
+    assert_eq!(second.model, "reasoning-model-test");
+    assert_eq!(second.request_id.as_deref(), Some("interaction-2"));
+    assert_eq!(second.finish_reason.as_deref(), Some("completed"));
+    assert_tool_round_trip_requests(&transport.requests());
     Ok(())
 }
 

@@ -72,62 +72,19 @@ pub fn validate_theme_colors(
         return Ok(ThemeColors::from(&preset.colors));
     }
 
-    let primary = primary_input
-        .and_then(normalize_hex)
-        .ok_or_else(|| field_error("primary_color", SITE_THEME_INVALID_HEX_PT_BR))?;
-    let accent = accent_input
-        .and_then(normalize_hex)
-        .ok_or_else(|| field_error("accent_color", SITE_THEME_INVALID_HEX_PT_BR))?;
-    let surface = surface_input
-        .and_then(normalize_hex)
-        .ok_or_else(|| field_error("surface_color", SITE_THEME_INVALID_HEX_PT_BR))?;
-    let text = text_input
-        .and_then(normalize_hex)
-        .ok_or_else(|| field_error("text_color", SITE_THEME_INVALID_HEX_PT_BR))?;
+    let primary = required_hex(primary_input, "primary_color")?;
+    let accent = required_hex(accent_input, "accent_color")?;
+    let surface = required_hex(surface_input, "surface_color")?;
+    let text = required_hex(text_input, "text_color")?;
 
-    let primary_rgb = parse_hex_rgb(&primary).expect("validated hex");
-    let accent_rgb = parse_hex_rgb(&accent).expect("validated hex");
-    let surface_rgb = parse_hex_rgb(&surface).expect("validated hex");
-    let text_rgb = parse_hex_rgb(&text).expect("validated hex");
-    let white = (255, 255, 255);
-
-    if contrast_ratio(text_rgb, surface_rgb) < 4.5 {
-        return Err(field_error("text_color", SITE_THEME_CONTRAST_TEXT_SURFACE_PT_BR));
-    }
-    if contrast_ratio(white, primary_rgb) < 4.5 {
-        return Err(field_error("primary_color", SITE_THEME_CONTRAST_TEXT_PRIMARY_PT_BR));
-    }
-    if contrast_ratio(accent_rgb, surface_rgb) < 3.0 {
-        return Err(field_error("accent_color", SITE_THEME_CONTRAST_ACCENT_SURFACE_PT_BR));
-    }
-
+    let [primary_rgb, accent_rgb, surface_rgb, text_rgb] =
+        [&primary, &accent, &surface, &text].map(|hex| parse_hex_rgb(hex).expect("validated hex"));
+    ensure_base_contrast(primary_rgb, accent_rgb, surface_rgb, text_rgb)?;
     let primary_deep = darken_rgb(primary_rgb, 0.78);
     let field = darken_rgb(primary_rgb, 0.85);
-    let text_strong = darken_rgb(text_rgb, 0.5);
-    let text_strong_rgb = parse_hex_rgb(&text_strong).expect("derived hex");
-    if contrast_ratio(text_strong_rgb, accent_rgb) < 4.5 {
-        return Err(field_error("accent_color", SITE_THEME_CONTRAST_TEXT_ACCENT_PT_BR));
-    }
-    let muted = {
-        let mut candidate = lighten_towards_white(text_rgb, 0.35);
-        if contrast_ratio(candidate, surface_rgb) < 4.5 {
-            candidate = text_rgb;
-        }
-        format!("#{:02x}{:02x}{:02x}", candidate.0, candidate.1, candidate.2)
-    };
-    let accent_on_primary = {
-        let mut chosen = accent_rgb;
-        if contrast_ratio(chosen, primary_rgb) < 4.5 {
-            for step in 1..=10 {
-                let candidate = lighten_towards_white(accent_rgb, f64::from(step) * 0.1);
-                if contrast_ratio(candidate, primary_rgb) >= 4.5 {
-                    chosen = candidate;
-                    break;
-                }
-            }
-        }
-        format!("#{:02x}{:02x}{:02x}", chosen.0, chosen.1, chosen.2)
-    };
+    let text_strong = strong_text(text_rgb, accent_rgb)?;
+    let muted = hex_of(muted_rgb(text_rgb, surface_rgb));
+    let accent_on_primary = hex_of(accent_on_primary_rgb(accent_rgb, primary_rgb));
 
     Ok(ThemeColors {
         primary,
@@ -140,4 +97,63 @@ pub fn validate_theme_colors(
         field,
         muted,
     })
+}
+
+/// The text color darkened for headings; it must still read on the accent color.
+fn strong_text(text_rgb: (u8, u8, u8), accent_rgb: (u8, u8, u8)) -> laravel::Result<String> {
+    let text_strong = darken_rgb(text_rgb, 0.5);
+    let text_strong_rgb = parse_hex_rgb(&text_strong).expect("derived hex");
+    if contrast_ratio(text_strong_rgb, accent_rgb) < 4.5 {
+        return Err(field_error("accent_color", SITE_THEME_CONTRAST_TEXT_ACCENT_PT_BR));
+    }
+    Ok(text_strong)
+}
+
+fn ensure_base_contrast(
+    primary_rgb: (u8, u8, u8),
+    accent_rgb: (u8, u8, u8),
+    surface_rgb: (u8, u8, u8),
+    text_rgb: (u8, u8, u8),
+) -> laravel::Result<()> {
+    let white = (255, 255, 255);
+    if contrast_ratio(text_rgb, surface_rgb) < 4.5 {
+        return Err(field_error("text_color", SITE_THEME_CONTRAST_TEXT_SURFACE_PT_BR));
+    }
+    if contrast_ratio(white, primary_rgb) < 4.5 {
+        return Err(field_error("primary_color", SITE_THEME_CONTRAST_TEXT_PRIMARY_PT_BR));
+    }
+    if contrast_ratio(accent_rgb, surface_rgb) < 3.0 {
+        return Err(field_error("accent_color", SITE_THEME_CONTRAST_ACCENT_SURFACE_PT_BR));
+    }
+    Ok(())
+}
+
+fn required_hex(input: Option<&str>, field: &str) -> laravel::Result<String> {
+    input
+        .and_then(normalize_hex)
+        .ok_or_else(|| field_error(field, SITE_THEME_INVALID_HEX_PT_BR))
+}
+
+fn hex_of(rgb: (u8, u8, u8)) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
+}
+
+/// The text color lightened for secondary copy, unless that loses AA contrast on the surface.
+fn muted_rgb(text_rgb: (u8, u8, u8), surface_rgb: (u8, u8, u8)) -> (u8, u8, u8) {
+    let candidate = lighten_towards_white(text_rgb, 0.35);
+    if contrast_ratio(candidate, surface_rgb) < 4.5 {
+        return text_rgb;
+    }
+    candidate
+}
+
+/// The accent, lightened step by step until it reads on the primary color.
+fn accent_on_primary_rgb(accent_rgb: (u8, u8, u8), primary_rgb: (u8, u8, u8)) -> (u8, u8, u8) {
+    if contrast_ratio(accent_rgb, primary_rgb) >= 4.5 {
+        return accent_rgb;
+    }
+    (1..=10)
+        .map(|step| lighten_towards_white(accent_rgb, f64::from(step) * 0.1))
+        .find(|candidate| contrast_ratio(*candidate, primary_rgb) >= 4.5)
+        .unwrap_or(accent_rgb)
 }

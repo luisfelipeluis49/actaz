@@ -1,4 +1,4 @@
-use super::support::{deadline_form, world};
+use super::support::{World, deadline_form, world};
 use app::models::Deadline;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -12,9 +12,47 @@ async fn storing_a_deadline_runs_the_engine_and_keeps_the_trail(app: Application
         .form(deadline_form(w.case_a.id, w.admin_a.id))
         .await
         .assert_redirect();
+    assert_stored_deadline_row(&app, &w).await;
 
-    // Availability Fri 04/09/2026, Mon 07/09 holiday → publication Tue 08/09 → 15 business days → Tue 29/09/2026
-    // (Art. 219, Art. 224 §§2º-3º CPC). Soft target: 2 business days before → Fri 25/09/2026.
+    let deadline = Deadline::query()
+        .filter(Deadline::legal_case_id.eq(w.case_a.id))
+        .first()
+        .await?
+        .expect("stored deadline");
+    assert_calculation_trail(&deadline);
+
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": w.firm_a.id,
+            "user_id": w.admin_a.id,
+            "action": "deadline.created",
+            "subject_id": deadline.id,
+        }),
+    )
+    .await;
+
+    Ok(())
+}
+
+fn assert_calculation_trail(deadline: &Deadline) {
+    let calculation = deadline.calculation.as_ref().expect("calculation stored");
+    assert_eq!(calculation["rule_version"], app::support::deadlines::RULE_VERSION);
+    assert!(calculation["trail"].as_array().is_some_and(|t| !t.is_empty()));
+    // TJSP 2026 is a seeded, complete court calendar year (#25), so the "not configured" warning is gone and no
+    // TJSP day falls between 08/09 and 29/09/2026 (Provimento CSM nº 2.813/2025).
+    assert!(
+        !calculation["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["code"] == "court_calendar_missing")
+    );
+}
+
+// Availability Fri 04/09/2026, Mon 07/09 holiday → publication Tue 08/09 → 15 business days → Tue 29/09/2026
+// (Art. 219, Art. 224 §§2º-3º CPC). Soft target: 2 business days before → Fri 25/09/2026.
+async fn assert_stored_deadline_row(app: &Application, w: &World) {
     app.assert_database_has(
         "deadlines",
         json!({
@@ -34,37 +72,6 @@ async fn storing_a_deadline_runs_the_engine_and_keeps_the_trail(app: Application
         }),
     )
     .await;
-
-    let deadline = Deadline::query()
-        .filter(Deadline::legal_case_id.eq(w.case_a.id))
-        .first()
-        .await?
-        .expect("stored deadline");
-    let calculation = deadline.calculation.expect("calculation stored");
-    assert_eq!(calculation["rule_version"], app::support::deadlines::RULE_VERSION);
-    assert!(calculation["trail"].as_array().is_some_and(|t| !t.is_empty()));
-    // TJSP 2026 is a seeded, complete court calendar year (#25), so the "not configured" warning is gone and no
-    // TJSP day falls between 08/09 and 29/09/2026 (Provimento CSM nº 2.813/2025).
-    assert!(
-        !calculation["warnings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|w| w["code"] == "court_calendar_missing")
-    );
-
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "firm_id": w.firm_a.id,
-            "user_id": w.admin_a.id,
-            "action": "deadline.created",
-            "subject_id": deadline.id,
-        }),
-    )
-    .await;
-
-    Ok(())
 }
 
 #[laravel::test]

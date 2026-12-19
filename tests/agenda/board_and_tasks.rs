@@ -49,9 +49,15 @@ async fn the_board_requires_agenda_view(app: Application) -> laravel::Result<()>
     Ok(())
 }
 
-#[laravel::test]
-async fn the_board_filters_tasks_by_area_assignee_due_range_and_case(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
+struct BoardRows {
+    case_a: LegalCase,
+    law_mine: Task,
+    law_admin: Task,
+    crm_task: Task,
+    other_firm: Task,
+}
+
+async fn seed_board_rows(fx: &Fixture) -> laravel::Result<BoardRows> {
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
 
     let law_mine = create!(Task::factory() {
@@ -79,45 +85,63 @@ async fn the_board_filters_tasks_by_area_assignee_due_range_and_case(app: Applic
         area: "law",
     })
     .await?;
+    Ok(BoardRows {
+        case_a,
+        law_mine,
+        law_admin,
+        crm_task,
+        other_firm,
+    })
+}
 
-    let by_area = task_ids(&app, &fx.collaborator_a, "/erp/juridico/agenda").await;
-    assert!(by_area.contains(&law_mine.id) && by_area.contains(&law_admin.id));
-    assert!(!by_area.contains(&crm_task.id), "area filter keeps CRM tasks out");
-    assert!(!by_area.contains(&other_firm.id), "never lists another firm's task");
+async fn assert_area_filters(app: &Application, fx: &Fixture, rows: &BoardRows) {
+    let by_area = task_ids(app, &fx.collaborator_a, "/erp/juridico/agenda").await;
+    assert!(by_area.contains(&rows.law_mine.id) && by_area.contains(&rows.law_admin.id));
+    assert!(!by_area.contains(&rows.crm_task.id), "area filter keeps CRM tasks out");
+    assert!(
+        !by_area.contains(&rows.other_firm.id),
+        "never lists another firm's task"
+    );
 
-    let all_areas = task_ids(&app, &fx.collaborator_a, "/erp/juridico/agenda?area=all").await;
-    assert!(all_areas.contains(&crm_task.id));
-    assert!(!all_areas.contains(&other_firm.id));
+    let all_areas = task_ids(app, &fx.collaborator_a, "/erp/juridico/agenda?area=all").await;
+    assert!(all_areas.contains(&rows.crm_task.id));
+    assert!(!all_areas.contains(&rows.other_firm.id));
+}
 
-    let mine = task_ids(&app, &fx.collaborator_a, "/erp/juridico/agenda?assignee=me").await;
-    assert_eq!(mine, vec![law_mine.id]);
+async fn assert_assignee_range_and_case_filters(app: &Application, fx: &Fixture, rows: &BoardRows) {
+    let mine = task_ids(app, &fx.collaborator_a, "/erp/juridico/agenda?assignee=me").await;
+    assert_eq!(mine, vec![rows.law_mine.id]);
 
     let in_range = task_ids(
-        &app,
+        app,
         &fx.collaborator_a,
         "/erp/juridico/agenda?from=2026-12-01&to=2026-12-31",
     )
     .await;
-    assert_eq!(in_range, vec![law_mine.id]);
+    assert_eq!(in_range, vec![rows.law_mine.id]);
 
     let by_case = task_ids(
-        &app,
+        app,
         &fx.collaborator_a,
-        &format!("/erp/juridico/agenda?legal_case_id={}", case_a.id),
+        &format!("/erp/juridico/agenda?legal_case_id={}", rows.case_a.id),
     )
     .await;
-    assert_eq!(by_case, vec![law_mine.id]);
+    assert_eq!(by_case, vec![rows.law_mine.id]);
+}
+
+#[laravel::test]
+async fn the_board_filters_tasks_by_area_assignee_due_range_and_case(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let rows = seed_board_rows(&fx).await?;
+    assert_area_filters(&app, &fx, &rows).await;
+    assert_assignee_range_and_case_filters(&app, &fx, &rows).await;
 
     Ok(())
 }
 
 // --- Tasks ----------------------------------------------------------------------------------
 
-#[laravel::test]
-async fn members_create_tasks_in_their_firm_and_the_creation_is_logged(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-    let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
-
+async fn post_new_task(app: &Application, fx: &Fixture, case_id: i64) {
     app.post("/erp/agenda/tasks")
         .acting_as(&fx.collaborator_a)
         .form([
@@ -127,10 +151,18 @@ async fn members_create_tasks_in_their_firm_and_the_creation_is_logged(app: Appl
             ("priority", "high".to_string()),
             ("assignee_id", fx.admin_a.id.to_string()),
             ("due_on", "2026-12-15".to_string()),
-            ("legal_case_id", case_a.id.to_string()),
+            ("legal_case_id", case_id.to_string()),
         ])
         .await
         .assert_redirect();
+}
+
+#[laravel::test]
+async fn members_create_tasks_in_their_firm_and_the_creation_is_logged(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
+
+    post_new_task(&app, &fx, case_a.id).await;
 
     let task = Task::query()
         .filter(Task::title.eq("Protocolar petição inicial"))
@@ -215,6 +247,29 @@ async fn tasks_reject_a_case_or_assignee_from_another_firm(app: Application) -> 
     Ok(())
 }
 
+async fn assert_writes_forbidden(app: &Application, viewer: &User, task_id: i64, appointment_id: i64) {
+    app.post("/erp/agenda/tasks")
+        .acting_as(viewer)
+        .form([
+            ("title", "Sem permissão".to_string()),
+            ("area", "law".to_string()),
+            ("priority", "normal".to_string()),
+        ])
+        .await
+        .assert_forbidden();
+
+    app.patch(format!("/erp/agenda/tasks/{}/status", task_id))
+        .acting_as(viewer)
+        .form([("status", "done".to_string())])
+        .await
+        .assert_forbidden();
+
+    app.delete(format!("/erp/agenda/appointments/{}", appointment_id))
+        .acting_as(viewer)
+        .await
+        .assert_forbidden();
+}
+
 #[laravel::test]
 async fn members_without_agenda_manage_cannot_write(app: Application) -> laravel::Result<()> {
     let fx = seed().await?;
@@ -229,26 +284,7 @@ async fn members_without_agenda_manage_cannot_write(app: Application) -> laravel
         .assert_inertia()
         .equals("permissions.can_manage", false);
 
-    app.post("/erp/agenda/tasks")
-        .acting_as(&viewer)
-        .form([
-            ("title", "Sem permissão".to_string()),
-            ("area", "law".to_string()),
-            ("priority", "normal".to_string()),
-        ])
-        .await
-        .assert_forbidden();
-
-    app.patch(format!("/erp/agenda/tasks/{}/status", task.id))
-        .acting_as(&viewer)
-        .form([("status", "done".to_string())])
-        .await
-        .assert_forbidden();
-
-    app.delete(format!("/erp/agenda/appointments/{}", appointment.id))
-        .acting_as(&viewer)
-        .await
-        .assert_forbidden();
+    assert_writes_forbidden(&app, &viewer, task.id, appointment.id).await;
 
     app.assert_database_missing("tasks", json!({ "title": "Sem permissão" }))
         .await;
@@ -256,6 +292,20 @@ async fn members_without_agenda_manage_cannot_write(app: Application) -> laravel
         .await;
 
     Ok(())
+}
+
+async fn update_task_form(app: &Application, fx: &Fixture, task_id: i64) {
+    app.put(format!("/erp/agenda/tasks/{}", task_id))
+        .acting_as(&fx.admin_a)
+        .form([
+            ("title", "Ligar para cliente (retorno)".to_string()),
+            ("area", "crm".to_string()),
+            ("priority", "low".to_string()),
+            ("assignee_id", fx.collaborator_a.id.to_string()),
+            ("due_on", "2026-12-20".to_string()),
+        ])
+        .await
+        .assert_redirect();
 }
 
 #[laravel::test]
@@ -267,17 +317,7 @@ async fn updating_and_deleting_a_task_are_logged(app: Application) -> laravel::R
     })
     .await?;
 
-    app.put(format!("/erp/agenda/tasks/{}", task.id))
-        .acting_as(&fx.admin_a)
-        .form([
-            ("title", "Ligar para cliente (retorno)".to_string()),
-            ("area", "crm".to_string()),
-            ("priority", "low".to_string()),
-            ("assignee_id", fx.collaborator_a.id.to_string()),
-            ("due_on", "2026-12-20".to_string()),
-        ])
-        .await
-        .assert_redirect();
+    update_task_form(&app, &fx, task.id).await;
 
     let updated = Task::find_or_fail(task.id).await?;
     assert_eq!(updated.title, "Ligar para cliente (retorno)");
@@ -307,35 +347,29 @@ async fn updating_and_deleting_a_task_are_logged(app: Application) -> laravel::R
     Ok(())
 }
 
+async fn move_card(app: &Application, fx: &Fixture, task_id: i64, status: &str) -> laravel::Result<Task> {
+    app.patch(format!("/erp/agenda/tasks/{}/status", task_id))
+        .acting_as(&fx.collaborator_a)
+        .form([("status", status.to_string())])
+        .await
+        .assert_redirect();
+    Task::find_or_fail(task_id).await
+}
+
 #[laravel::test]
 async fn moving_a_card_tracks_completion_and_logs_the_move(app: Application) -> laravel::Result<()> {
     let fx = seed().await?;
     let task = create!(Task::factory() { firm_id: fx.firm_a.id }).await?;
 
-    app.patch(format!("/erp/agenda/tasks/{}/status", task.id))
-        .acting_as(&fx.collaborator_a)
-        .form([("status", "in_progress".to_string())])
-        .await
-        .assert_redirect();
-    let moved = Task::find_or_fail(task.id).await?;
+    let moved = move_card(&app, &fx, task.id, "in_progress").await?;
     assert_eq!(moved.status, "in_progress");
     assert!(moved.completed_at.is_none());
 
-    app.patch(format!("/erp/agenda/tasks/{}/status", task.id))
-        .acting_as(&fx.collaborator_a)
-        .form([("status", "done".to_string())])
-        .await
-        .assert_redirect();
-    let done = Task::find_or_fail(task.id).await?;
+    let done = move_card(&app, &fx, task.id, "done").await?;
     assert_eq!(done.status, "done");
     assert!(done.completed_at.is_some());
 
-    app.patch(format!("/erp/agenda/tasks/{}/status", task.id))
-        .acting_as(&fx.collaborator_a)
-        .form([("status", "todo".to_string())])
-        .await
-        .assert_redirect();
-    let reopened = Task::find_or_fail(task.id).await?;
+    let reopened = move_card(&app, &fx, task.id, "todo").await?;
     assert_eq!(reopened.status, "todo");
     assert!(reopened.completed_at.is_none(), "reopening clears completed_at");
 

@@ -78,17 +78,49 @@ pub(super) async fn eligible_members(firm_id: i64) -> laravel::Result<Vec<Eligib
     .await
 }
 
-async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let firm_id = ctx.firm.id;
-    user.authorize(OpportunityPolicy::view_any, firm_id).await?;
-    let stages = FunnelStage::query()
+async fn board_stages(firm_id: i64) -> laravel::Result<Vec<FunnelStage>> {
+    FunnelStage::query()
         .filter(FunnelStage::firm_id.eq(firm_id))
         .order_by(db::raw!("CASE kind WHEN 'open' THEN 0 WHEN 'won' THEN 1 ELSE 2 END").asc())
         .order_by(FunnelStage::position.asc())
         .get()
-        .await?;
-    let opportunities = db::table("opportunities as opportunity")
+        .await
+}
+
+/// Computed card columns: age, next follow-up, whether one is due, and pending required checklist items.
+fn card_selections() -> [db::Selection; 4] {
+    [
+        // Card age counts calendar days in the firm's time zone (AGENTS.md §1).
+        db::raw!(
+            "((now() AT TIME ZONE 'America/Sao_Paulo')::date
+              - (opportunity.created_at AT TIME ZONE 'America/Sao_Paulo')::date)::int"
+        )
+        .alias("age_days"),
+        db::raw!(
+            "(SELECT min(follow_up.due_on) FROM follow_ups AS follow_up
+                  WHERE follow_up.firm_id = opportunity.firm_id AND follow_up.opportunity_id = opportunity.id
+                    AND follow_up.status IN ('pending', 'due'))"
+        )
+        .alias("next_follow_up_on"),
+        db::raw!(
+            "EXISTS (SELECT 1 FROM follow_ups AS follow_up
+                  WHERE follow_up.firm_id = opportunity.firm_id AND follow_up.opportunity_id = opportunity.id
+                    AND follow_up.status = 'due')"
+        )
+        .alias("follow_up_due"),
+        db::raw!(
+            "(SELECT count(*) FROM intake_checklists AS checklist
+                   JOIN intake_checklist_items AS item
+                     ON item.firm_id = checklist.firm_id AND item.checklist_id = checklist.id
+                  WHERE checklist.firm_id = opportunity.firm_id AND checklist.opportunity_id = opportunity.id
+                    AND item.required AND item.status = 'pendente')"
+        )
+        .alias("required_checklist_pending_count"),
+    ]
+}
+
+async fn board_cards(firm_id: i64) -> laravel::Result<Vec<Card>> {
+    db::table("opportunities as opportunity")
         .join(
             "contacts as contact",
             col("contact.firm_id").eq(col("opportunity.firm_id")) & col("contact.id").eq(col("opportunity.contact_id")),
@@ -116,40 +148,16 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             "opportunity.assistant_membership_id",
             "responsible.name as responsible_name",
         ])
-        // Card age counts calendar days in the firm's time zone (AGENTS.md §1).
-        .add_select((db::raw!(
-            "((now() AT TIME ZONE 'America/Sao_Paulo')::date
-              - (opportunity.created_at AT TIME ZONE 'America/Sao_Paulo')::date)::int"
-        )
-        .alias("age_days"),
-            db::raw!(
-                "(SELECT min(follow_up.due_on) FROM follow_ups AS follow_up
-                  WHERE follow_up.firm_id = opportunity.firm_id AND follow_up.opportunity_id = opportunity.id
-                    AND follow_up.status IN ('pending', 'due'))"
-            )
-            .alias("next_follow_up_on"),
-            db::raw!(
-                "EXISTS (SELECT 1 FROM follow_ups AS follow_up
-                  WHERE follow_up.firm_id = opportunity.firm_id AND follow_up.opportunity_id = opportunity.id
-                    AND follow_up.status = 'due')"
-            )
-            .alias("follow_up_due"),
-            db::raw!(
-                "(SELECT count(*) FROM intake_checklists AS checklist
-                   JOIN intake_checklist_items AS item
-                     ON item.firm_id = checklist.firm_id AND item.checklist_id = checklist.id
-                  WHERE checklist.firm_id = opportunity.firm_id AND checklist.opportunity_id = opportunity.id
-                    AND item.required AND item.status = 'pendente')"
-            )
-            .alias("required_checklist_pending_count"),
-        ))
+        .add_select(card_selections())
         .order_by(col("opportunity.created_at").desc())
         .order_by(col("opportunity.id").desc())
         .get::<Card>()
-        .await?;
+        .await
+}
 
+async fn older_outcomes(firm_id: i64) -> laravel::Result<Vec<OlderOutcomes>> {
     // Grouped by the board's filters so the browser can apply them to these counts too.
-    let older_outcomes = query!(
+    query!(
         "SELECT stage_id, practice_area, responsible_member_id, count(*) AS count
             FROM opportunities
             WHERE firm_id = {firm_id} AND status <> 'open'
@@ -158,8 +166,16 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             ORDER BY stage_id, practice_area, responsible_member_id NULLS FIRST"
     )
     .select_as::<OlderOutcomes>()
-    .await?;
+    .await
+}
 
+async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    user.authorize(OpportunityPolicy::view_any, firm_id).await?;
+    let stages = board_stages(firm_id).await?;
+    let opportunities = board_cards(firm_id).await?;
+    let older_outcomes = older_outcomes(firm_id).await?;
     let can_perform_legal_triage = can_perform_legal_triage(&ctx).await?;
     Ok(inertia::render(
         "Erp/Crm/Funnel",

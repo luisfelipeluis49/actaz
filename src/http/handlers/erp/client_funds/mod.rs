@@ -130,6 +130,17 @@ async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::R
                 .await?
                 .is_empty()
         }
+        _ => ensure_client_fund_row_exists(firm_id, table, id).await?,
+    };
+    if !found {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}
+
+/// Authorization, expense and statement rows of the client funds module; other tables are reported as missing.
+async fn ensure_client_fund_row_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<bool> {
+    let found = match table {
         "fee_retention_authorizations" => {
             !db::query!("SELECT id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
                 .select_as::<(i64,)>()
@@ -148,8 +159,5 @@ async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::R
         }
         _ => false,
     };
-    if !found {
-        return Err(laravel::abort(404));
-    }
-    Ok(())
+    Ok(found)
 }

@@ -13,6 +13,13 @@ use crate::http::middleware::resolve_firm::require_public_intake;
 use crate::http::middleware::{portal_security_headers, require_portal_session, secure_upload_csrf};
 
 pub fn routes(route: &mut Router) {
+    site_routes(route);
+    portal_routes(route);
+    account_routes(route);
+    route.fallback(async || laravel::abort(404));
+}
+
+fn site_routes(route: &mut Router) {
     // Public institutional website
     route.get("/", site::home);
     route.get("/escritorio", site::office);
@@ -42,7 +49,9 @@ pub fn routes(route: &mut Router) {
         .post("/chatbot/leads", site::store_chatbot_lead)
         .middleware(require_public_intake)
         .middleware(Throttle::per_minute(5));
+}
 
+fn portal_routes(route: &mut Router) {
     // Client portal (#62, ADR 0058): isolated auth realm, noindex, no-store, encrypted history.
     route
         .prefix("/portal")
@@ -76,7 +85,9 @@ pub fn routes(route: &mut Router) {
                 route.post("/sair-de-todos", portal::logout_everywhere);
             });
         });
+}
 
+fn account_routes(route: &mut Router) {
     route
         .get("/convites/{token}", invites::show)
         .middleware(Throttle::per_minute(10).bucket("invite-accept"));
@@ -110,6 +121,4 @@ pub fn routes(route: &mut Router) {
         law_secrecy::routes(route);
         adm_admin::routes(route);
     });
-
-    route.fallback(async || laravel::abort(404));
 }

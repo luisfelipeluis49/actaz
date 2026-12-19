@@ -97,6 +97,16 @@ impl ProposalTerms {
                 "scope",
                 "Informe o alcance do patrocínio e, quando limitada, a instância.",
             ),
+        ] {
+            if missing {
+                assessment.block(code, message, REQUIRED_TERMS);
+            }
+        }
+        self.check_payment_terms(assessment);
+    }
+
+    fn check_payment_terms(&self, assessment: &mut Assessment) {
+        for (missing, code, message) in [
             (
                 self.payment.trim().is_empty(),
                 "payment",
@@ -132,6 +142,10 @@ impl ProposalTerms {
                 assessment.block(code, message, REQUIRED_TERMS);
             }
         }
+        self.check_validity(assessment);
+    }
+
+    fn check_validity(&self, assessment: &mut Assessment) {
         if !self
             .validity_days
             .is_some_and(|days| (1..=MAX_VALIDITY).contains(&days))

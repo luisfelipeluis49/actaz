@@ -73,69 +73,82 @@ pub async fn execute_tool_with_mode_and_connector(
     call: &ToolCall,
     allow_proposals: bool,
 ) -> laravel::Result<ToolExecutionOutput> {
-    let requested_case_id = call
-        .arguments
+    let requested_case_id = requested_case_id(call, default_case_id);
+    let argument_ids_json = argument_ids_json(requested_case_id);
+
+    let output = match denied_by_policy(agent_type, call, allow_proposals) {
+        Some(denied) => denied,
+        None if call.name == "buscar_documentos" => {
+            let search = execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call);
+            Box::pin(search).await?
+        }
+        None if call.name == "buscar_arquivos_externos" => {
+            Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await?
+        }
+        None if is_proposal_tool(&call.name) => {
+            let proposal =
+                execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call);
+            Box::pin(proposal).await?
+        }
+        None => Box::pin(execute_case_call(user, firm_id, call, requested_case_id)).await?,
+    };
+
+    let tool_call_id = record_tool_call(firm_id, run_id, subtask_id, call, argument_ids_json, &output).await?;
+    record_touched_cases(firm_id, tool_call_id, run_id, &output).await?;
+    record_touched_sources(firm_id, tool_call_id, run_id, &output).await?;
+    Ok(output)
+}
+
+fn requested_case_id(call: &ToolCall, default_case_id: Option<i64>) -> Option<i64> {
+    call.arguments
         .get("legal_case_id")
         .and_then(|v| v.as_i64())
-        .or(default_case_id);
-    let argument_ids_json = match requested_case_id {
+        .or(default_case_id)
+}
+
+fn argument_ids_json(requested_case_id: Option<i64>) -> String {
+    match requested_case_id {
         Some(id) => json!({ "legal_case_id": id }).to_string(),
         None => json!({}).to_string(),
-    };
+    }
+}
 
-    let output = if !agent_type.allowed_tools().contains(&call.name.as_str()) {
-        ToolExecutionOutput {
-            outcome: "denied",
-            result: json!({ "error": "Ferramenta não permitida para este agente." }),
-            citations: Vec::new(),
-            touched_case_ids: Vec::new(),
-            touched_sources: Vec::new(),
-        }
-    } else if is_proposal_tool(&call.name) && !allow_proposals {
-        ToolExecutionOutput {
-            outcome: "denied",
-            result: json!({
-                "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
-            }),
-            citations: Vec::new(),
-            touched_case_ids: Vec::new(),
-            touched_sources: Vec::new(),
-        }
-    } else if call.name == "buscar_documentos" {
-        Box::pin(execute_rag_search(
-            user,
-            firm_id,
-            provider,
-            embedding_model,
-            requested_case_id,
-            call,
-        ))
-        .await?
-    } else if call.name == "buscar_arquivos_externos" {
-        Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await?
-    } else if is_proposal_tool(&call.name) {
-        Box::pin(execute_proposal_tool(
-            user,
-            firm_id,
-            run_id,
-            subtask_id,
-            agent_type,
-            requested_case_id,
-            call,
-        ))
-        .await?
-    } else if let Some(case_id) = requested_case_id {
-        Box::pin(execute_case_tool(user, firm_id, &call.name, case_id)).await?
-    } else {
-        ToolExecutionOutput {
-            outcome: "error",
-            result: json!({ "error": "Informe legal_case_id para consultar o processo." }),
-            citations: Vec::new(),
-            touched_case_ids: Vec::new(),
-            touched_sources: Vec::new(),
-        }
-    };
+async fn execute_case_call(
+    user: &User,
+    firm_id: i64,
+    call: &ToolCall,
+    requested_case_id: Option<i64>,
+) -> laravel::Result<ToolExecutionOutput> {
+    match requested_case_id {
+        Some(case_id) => execute_case_tool(user, firm_id, &call.name, case_id).await,
+        None => Ok(ToolExecutionOutput::bare(
+            "error",
+            json!({ "error": "Informe legal_case_id para consultar o processo." }),
+        )),
+    }
+}
 
+/// Returns a `denied` output when the agent may not call this tool in the current mode.
+fn denied_by_policy(agent_type: SubagentType, call: &ToolCall, allow_proposals: bool) -> Option<ToolExecutionOutput> {
+    if !agent_type.allowed_tools().contains(&call.name.as_str()) {
+        return Some(denied_output("Ferramenta não permitida para este agente."));
+    }
+    if is_proposal_tool(&call.name) && !allow_proposals {
+        return Some(denied_output(
+            "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura.",
+        ));
+    }
+    None
+}
+
+async fn record_tool_call(
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    call: &ToolCall,
+    argument_ids_json: String,
+    output: &ToolExecutionOutput,
+) -> laravel::Result<i64> {
     let mut cited_refs: Vec<String> = output.citations.iter().map(|c| c.ref_key.clone()).collect();
     cited_refs.sort();
     cited_refs.dedup();
@@ -153,11 +166,18 @@ pub async fn execute_tool_with_mode_and_connector(
         created_at: laravel::now().timestamp(),
     })
     .await?;
+    Ok(tool_call.id)
+}
 
+async fn record_touched_cases(
+    firm_id: i64,
+    tool_call_id: i64,
+    run_id: i64,
+    output: &ToolExecutionOutput,
+) -> laravel::Result<()> {
     let mut touched_cases = output.touched_case_ids.clone();
     touched_cases.sort_unstable();
     touched_cases.dedup();
-    let tool_call_id = tool_call.id;
     for case_id in touched_cases {
         db::query!(
             "INSERT INTO agent_tool_call_cases (firm_id, tool_call_id, run_id, legal_case_id, created_at)
@@ -167,7 +187,15 @@ pub async fn execute_tool_with_mode_and_connector(
         .statement()
         .await?;
     }
+    Ok(())
+}
 
+async fn record_touched_sources(
+    firm_id: i64,
+    tool_call_id: i64,
+    run_id: i64,
+    output: &ToolExecutionOutput,
+) -> laravel::Result<()> {
     let mut touched_sources = output.touched_sources.clone();
     touched_sources.sort();
     touched_sources.dedup();
@@ -180,8 +208,7 @@ pub async fn execute_tool_with_mode_and_connector(
         .statement()
         .await?;
     }
-
-    Ok(output)
+    Ok(())
 }
 
 #[inline(never)]
@@ -192,127 +219,124 @@ fn execute_case_tool<'a>(
     case_id: i64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = laravel::Result<ToolExecutionOutput>> + Send + 'a>> {
     Box::pin(async move {
-        match tool_name {
-            "get_case_summary" => {
-                if !can_view_cases(user, firm_id).await {
-                    return Ok(denied_output(
-                        "Permissão law.cases.view necessária para consultar processos.",
-                    ));
-                }
-            }
-            "list_case_publications" => {
-                if !PublicationPolicy::view_any(user, firm_id).await {
-                    return Ok(denied_output(
-                        "Permissão law.publications.view necessária para consultar publicações.",
-                    ));
-                }
-            }
-            "list_case_deadlines" => {
-                if !DeadlinePolicy::view_any(user, firm_id).await {
-                    return Ok(denied_output(
-                        "Permissão law.cases.view necessária para consultar prazos.",
-                    ));
-                }
-            }
-            "get_case_financial_summary" => {
-                if !FinancePolicy::view(user, firm_id).await {
-                    return Ok(denied_output(
-                        "Permissão finance.view necessária para consultar dados financeiros.",
-                    ));
-                }
-            }
-            "list_case_documents" => {
-                if !VaultDocumentPolicy::view(user, &firm_id).await {
-                    return Ok(denied_output(
-                        "Permissão law.vault.view necessária para listar documentos do Cofre.",
-                    ));
-                }
-            }
-            "documentos_exigidos" => {
-                if !crate::models::DocumentRequirementPolicy::view_any(user, firm_id).await {
-                    return Ok(denied_output(
-                        "Permissão necessária para consultar documentos exigidos do processo.",
-                    ));
-                }
-            }
-            _ => {
-                return Ok(ToolExecutionOutput {
-                    outcome: "error",
-                    result: json!({ "error": "Ferramenta desconhecida." }),
-                    citations: Vec::new(),
-                    touched_case_ids: Vec::new(),
-                    touched_sources: Vec::new(),
-                });
-            }
+        if let Some(denied) = case_tool_permission_denial(user, firm_id, tool_name).await {
+            return Ok(denied);
         }
-
         match resolve_case(user, firm_id, case_id).await? {
-            CaseAccess::NotFound => Ok(ToolExecutionOutput {
-                outcome: "not_found",
-                result: json!({ "error": "Processo não encontrado." }),
-                citations: Vec::new(),
-                touched_case_ids: Vec::new(),
-                touched_sources: Vec::new(),
-            }),
-            CaseAccess::Sealed { id } => Ok(ToolExecutionOutput {
-                outcome: "sealed_placeholder",
-                result: json!({
-                    "legal_case_id": id,
-                    "sealed": true,
-                    "message": SEALED_PLACEHOLDER,
-                }),
-                citations: vec![ToolCitation {
-                    ref_key: format!("processo:{id}"),
-                    kind: "processo".to_string(),
-                    id,
-                    label: format!("{SEALED_PLACEHOLDER} (#{id})"),
-                    href: format!("/erp/juridico/cases/{id}"),
-                }],
-                touched_case_ids: vec![id],
-                touched_sources: Vec::new(),
-            }),
-            CaseAccess::Open(open_case) => match tool_name {
-                "get_case_summary" => Ok(ToolExecutionOutput {
-                    outcome: "ok",
-                    citations: vec![ToolCitation {
-                        ref_key: format!("processo:{}", open_case.id),
-                        kind: "processo".to_string(),
-                        id: open_case.id,
-                        label: format!("Processo #{}: {}", open_case.id, open_case.title),
-                        href: format!("/erp/juridico/cases/{}", open_case.id),
-                    }],
-                    result: json!({
-                        "source_ref": format!("processo:{}", open_case.id),
-                        "case": open_case,
-                    }),
-                    touched_case_ids: vec![open_case.id],
-                    touched_sources: Vec::new(),
-                }),
-                "list_case_publications" => Box::pin(tool_list_case_publications(user, firm_id, open_case.id)).await,
-                "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
-                "get_case_financial_summary" => Box::pin(tool_get_case_financial_summary(firm_id, &open_case)).await,
-                "list_case_documents" => Box::pin(tool_list_case_documents(user, firm_id, open_case.id)).await,
-                "documentos_exigidos" => Box::pin(tool_documentos_exigidos(firm_id, open_case.id)).await,
-                _ => Ok(ToolExecutionOutput {
-                    outcome: "error",
-                    result: json!({ "error": "Ferramenta desconhecida." }),
-                    citations: Vec::new(),
-                    touched_case_ids: Vec::new(),
-                    touched_sources: Vec::new(),
-                }),
-            },
+            CaseAccess::NotFound => Ok(not_found_case_output()),
+            CaseAccess::Sealed { id } => Ok(sealed_case_output(id)),
+            CaseAccess::Open(open_case) => run_case_tool(user, firm_id, tool_name, &open_case).await,
         }
     })
 }
 
-pub(super) fn denied_output(message: &str) -> ToolExecutionOutput {
+/// Stops a tool call on a missing/hidden or sealed case; `None` means the case is open.
+pub(super) async fn case_gate(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<Option<ToolExecutionOutput>> {
+    Ok(match resolve_case(user, firm_id, case_id).await? {
+        CaseAccess::NotFound => Some(not_found_case_output()),
+        CaseAccess::Sealed { id } => Some(sealed_case_output(id)),
+        CaseAccess::Open(_) => None,
+    })
+}
+
+/// Checks the per-tool permission; `Some(output)` means the call must stop with that output.
+async fn case_tool_permission_denial(user: &User, firm_id: i64, tool_name: &str) -> Option<ToolExecutionOutput> {
+    let (allowed, message) = match tool_name {
+        "get_case_summary" => (
+            can_view_cases(user, firm_id).await,
+            "Permissão law.cases.view necessária para consultar processos.",
+        ),
+        "list_case_publications" => (
+            PublicationPolicy::view_any(user, firm_id).await,
+            "Permissão law.publications.view necessária para consultar publicações.",
+        ),
+        "list_case_deadlines" => (
+            DeadlinePolicy::view_any(user, firm_id).await,
+            "Permissão law.cases.view necessária para consultar prazos.",
+        ),
+        "get_case_financial_summary" => (
+            FinancePolicy::view(user, firm_id).await,
+            "Permissão finance.view necessária para consultar dados financeiros.",
+        ),
+        "list_case_documents" => (
+            VaultDocumentPolicy::view(user, &firm_id).await,
+            "Permissão law.vault.view necessária para listar documentos do Cofre.",
+        ),
+        "documentos_exigidos" => (
+            crate::models::DocumentRequirementPolicy::view_any(user, firm_id).await,
+            "Permissão necessária para consultar documentos exigidos do processo.",
+        ),
+        _ => return Some(unknown_tool_output()),
+    };
+    (!allowed).then(|| denied_output(message))
+}
+
+fn unknown_tool_output() -> ToolExecutionOutput {
+    ToolExecutionOutput::bare("error", json!({ "error": "Ferramenta desconhecida." }))
+}
+
+fn not_found_case_output() -> ToolExecutionOutput {
+    ToolExecutionOutput::bare("not_found", json!({ "error": "Processo não encontrado." }))
+}
+
+fn sealed_case_output(id: i64) -> ToolExecutionOutput {
     ToolExecutionOutput {
-        outcome: "denied",
-        result: json!({ "error": message }),
-        citations: Vec::new(),
-        touched_case_ids: Vec::new(),
+        outcome: "sealed_placeholder",
+        result: json!({
+            "legal_case_id": id,
+            "sealed": true,
+            "message": SEALED_PLACEHOLDER,
+        }),
+        citations: vec![ToolCitation {
+            ref_key: format!("processo:{id}"),
+            kind: "processo".to_string(),
+            id,
+            label: format!("{SEALED_PLACEHOLDER} (#{id})"),
+            href: format!("/erp/juridico/cases/{id}"),
+        }],
+        touched_case_ids: vec![id],
         touched_sources: Vec::new(),
     }
+}
+
+async fn run_case_tool(
+    user: &User,
+    firm_id: i64,
+    tool_name: &str,
+    open_case: &OpenCase,
+) -> laravel::Result<ToolExecutionOutput> {
+    match tool_name {
+        "get_case_summary" => Ok(case_summary_output(open_case)),
+        "list_case_publications" => Box::pin(tool_list_case_publications(user, firm_id, open_case.id)).await,
+        "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
+        "get_case_financial_summary" => Box::pin(tool_get_case_financial_summary(firm_id, open_case)).await,
+        "list_case_documents" => Box::pin(tool_list_case_documents(user, firm_id, open_case.id)).await,
+        "documentos_exigidos" => Box::pin(tool_documentos_exigidos(firm_id, open_case.id)).await,
+        _ => Ok(unknown_tool_output()),
+    }
+}
+
+fn case_summary_output(open_case: &OpenCase) -> ToolExecutionOutput {
+    ToolExecutionOutput {
+        outcome: "ok",
+        citations: vec![ToolCitation {
+            ref_key: format!("processo:{}", open_case.id),
+            kind: "processo".to_string(),
+            id: open_case.id,
+            label: format!("Processo #{}: {}", open_case.id, open_case.title),
+            href: format!("/erp/juridico/cases/{}", open_case.id),
+        }],
+        result: json!({
+            "source_ref": format!("processo:{}", open_case.id),
+            "case": open_case,
+        }),
+        touched_case_ids: vec![open_case.id],
+        touched_sources: Vec::new(),
+    }
+}
+
+pub(super) fn denied_output(message: &str) -> ToolExecutionOutput {
+    ToolExecutionOutput::bare("denied", json!({ "error": message }))
 }
 
 pub(super) fn str_arg(call: &ToolCall, key: &str) -> Option<String> {
@@ -325,11 +349,5 @@ pub(super) fn str_arg(call: &ToolCall, key: &str) -> Option<String> {
 }
 
 pub(super) fn proposal_error(message: &str) -> ToolExecutionOutput {
-    ToolExecutionOutput {
-        outcome: "error",
-        result: json!({ "error": message }),
-        citations: Vec::new(),
-        touched_case_ids: Vec::new(),
-        touched_sources: Vec::new(),
-    }
+    ToolExecutionOutput::bare("error", json!({ "error": message }))
 }

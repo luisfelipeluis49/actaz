@@ -43,7 +43,6 @@ pub async fn store(
     user.authorize(TaskPolicy::create, ctx.firm.id).await?;
     ensure_member(ctx.firm.id, form.assignee_id, "assignee_id").await?;
     ensure_linkable_case(&user, ctx.firm.id, form.legal_case_id).await?;
-
     let task = create!(Task {
         firm_id: ctx.firm.id,
         legal_case_id: form.legal_case_id,
@@ -57,7 +56,6 @@ pub async fn store(
         created_by_id: Some(user.id),
     })
     .await?;
-
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),

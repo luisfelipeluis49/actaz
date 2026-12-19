@@ -17,16 +17,10 @@ pub(super) fn prepare_and_orchestrate<'a>(
         if !Box::pin(persist_run_start(run)).await? {
             return Ok(None);
         }
-
-        let attachments = match Box::pin(load_run_attachments(user, run)).await {
-            Ok(loaded) => loaded,
-            Err(code) => {
-                mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
-                return Ok(None);
-            }
+        let Some(attachments) = Box::pin(attachments_or_fail(user, run, tokens_used)).await? else {
+            return Ok(None);
         };
-
-        let Some(prepared) = Box::pin(prepare_plan(
+        let prepared = Box::pin(prepare_plan(
             provider,
             run,
             prompt,
@@ -37,30 +31,46 @@ pub(super) fn prepare_and_orchestrate<'a>(
             tokens_used,
             deadline,
         ))
-        .await?
-        else {
+        .await?;
+        let Some(prepared) = prepared else {
             return Ok(None);
         };
-
-        let allow_proposals = prepared.allow_proposals;
-        let plan = prepared.subtasks;
-        let mut subtasks = Vec::with_capacity(plan.len());
-        for item in &plan {
-            let subtask = create!(AgentSubtask {
-                firm_id: run.firm_id,
-                run_id: run.id,
-                agent_type: item.agent_type.as_str().to_string(),
-                status: SUBTASK_STATUS_QUEUED.to_string(),
-                objective_encrypted: item.objective.clone(),
-                steps_used: 0,
-                tokens_used: 0,
-            })
-            .await?;
-            subtasks.push((subtask, item.clone()));
-        }
-
-        Ok(Some((attachments, subtasks, allow_proposals)))
+        let subtasks = create_subtasks(run, prepared.subtasks).await?;
+        Ok(Some((attachments, subtasks, prepared.allow_proposals)))
     })
+}
+
+/// The run's attachments; marks the run failed and returns `None` when they cannot be loaded.
+async fn attachments_or_fail(
+    user: &User,
+    run: &mut AgentRun,
+    tokens_used: &AtomicU64,
+) -> laravel::Result<Option<LoadedAttachments>> {
+    match load_run_attachments(user, run).await {
+        Ok(loaded) => Ok(Some(loaded)),
+        Err(code) => {
+            mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+            Ok(None)
+        }
+    }
+}
+
+async fn create_subtasks(run: &AgentRun, plan: Vec<SubtaskPlan>) -> laravel::Result<Vec<(AgentSubtask, SubtaskPlan)>> {
+    let mut subtasks = Vec::with_capacity(plan.len());
+    for item in plan {
+        let subtask = create!(AgentSubtask {
+            firm_id: run.firm_id,
+            run_id: run.id,
+            agent_type: item.agent_type.as_str().to_string(),
+            status: SUBTASK_STATUS_QUEUED.to_string(),
+            objective_encrypted: item.objective.clone(),
+            steps_used: 0,
+            tokens_used: 0,
+        })
+        .await?;
+        subtasks.push((subtask, item));
+    }
+    Ok(subtasks)
 }
 
 #[inline(never)]
@@ -77,24 +87,11 @@ pub(super) fn synthesize_and_finish<'a>(
     deadline: Instant,
 ) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
     Box::pin(async move {
-        let any_succeeded = outcomes.iter().any(|o| o.succeeded);
-        let any_failed = outcomes.iter().any(|o| !o.succeeded);
-
-        if !any_succeeded {
-            let error_code = if Instant::now() >= deadline || outcomes.iter().any(|o| o.text == "timeout") {
-                "timeout"
-            } else {
-                "all_subtasks_failed"
-            };
+        if !outcomes.iter().any(|o| o.succeeded) {
+            let error_code = no_success_error_code(outcomes, deadline);
             return Box::pin(fail_run(run, error_code, tokens_used.load(Ordering::Relaxed))).await;
         }
-
-        let mut all_citations = Vec::new();
-        for outcome in outcomes {
-            all_citations.extend(outcome.citations.clone());
-        }
-
-        let synthesis = match Box::pin(run_synthesiser(
+        let synthesis = Box::pin(run_synthesiser(
             provider,
             &run,
             prompt,
@@ -105,33 +102,50 @@ pub(super) fn synthesize_and_finish<'a>(
             tokens_used,
             deadline,
         ))
-        .await
-        {
+        .await;
+        let synthesis = match synthesis {
             Ok(text) => text,
-            Err(code) => {
-                return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await;
-            }
+            Err(code) => return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await,
         };
 
-        let stored_citations = extract_citations(&synthesis, &all_citations);
-        let citations_json = serde_json::to_string(&stored_citations).unwrap_or_else(|_| "{}".to_string());
-        let final_status = if any_failed {
-            RUN_STATUS_PARTIAL
-        } else {
-            RUN_STATUS_COMPLETED
-        };
-
-        Box::pin(persist_run_completion(
-            &mut run,
-            final_status,
-            synthesis,
-            citations_json,
-            tokens_used.load(Ordering::Relaxed) as i64,
-        ))
-        .await?;
-
+        complete_run(&mut run, synthesis, outcomes, tokens_used).await?;
         Ok(run)
     })
+}
+
+/// Stores the synthesis with the citations it actually used; `partial` when any subtask failed.
+async fn complete_run(
+    run: &mut AgentRun,
+    synthesis: String,
+    outcomes: &[SubtaskOutcome],
+    tokens_used: &AtomicU64,
+) -> laravel::Result<()> {
+    let total_tokens = tokens_used.load(Ordering::Relaxed) as i64;
+    let all_citations: Vec<ToolCitation> = outcomes.iter().flat_map(|o| o.citations.clone()).collect();
+    let stored_citations = extract_citations(&synthesis, &all_citations);
+    let citations_json = serde_json::to_string(&stored_citations).unwrap_or_else(|_| "{}".to_string());
+    let any_failed = outcomes.iter().any(|o| !o.succeeded);
+    let final_status = if any_failed {
+        RUN_STATUS_PARTIAL
+    } else {
+        RUN_STATUS_COMPLETED
+    };
+    Box::pin(persist_run_completion(
+        run,
+        final_status,
+        synthesis,
+        citations_json,
+        total_tokens,
+    ))
+    .await
+}
+
+fn no_success_error_code(outcomes: &[SubtaskOutcome], deadline: Instant) -> &'static str {
+    if Instant::now() >= deadline || outcomes.iter().any(|o| o.text == "timeout") {
+        "timeout"
+    } else {
+        "all_subtasks_failed"
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -148,25 +162,9 @@ fn prepare_plan<'a>(
 ) -> Pin<Box<dyn Future<Output = laravel::Result<Option<PreparedPlan>>> + Send + 'a>> {
     Box::pin(async move {
         if run.plan_approved_at.is_some() {
-            let Some(raw_plan) = run.plan_json_encrypted.as_deref() else {
-                mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
-                return Ok(None);
-            };
-            let Ok(parsed) = serde_json::from_str::<Vec<SubtaskPlan>>(raw_plan) else {
-                mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
-                return Ok(None);
-            };
-            if parsed.is_empty() || parsed.len() > budgets.max_subtasks {
-                mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
-                return Ok(None);
-            }
-            return Ok(Some(PreparedPlan {
-                subtasks: parsed,
-                allow_proposals: !run.plan_auto_approved,
-            }));
+            return load_approved_plan(run, budgets, tokens_used).await;
         }
-
-        let plan = match Box::pin(run_orchestrator(
+        let orchestrated = Box::pin(run_orchestrator(
             provider,
             run,
             prompt,
@@ -177,55 +175,89 @@ fn prepare_plan<'a>(
             tokens_used,
             deadline,
         ))
-        .await
-        {
-            Ok(plan) => plan,
+        .await;
+        match orchestrated {
+            Ok(plan) => persist_new_plan(run, plan, tokens_used).await,
             Err(code) => {
                 mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
-                return Ok(None);
+                Ok(None)
             }
-        };
-
-        let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
-        let next_revision = run.plan_revision + 1;
-
-        create!(AgentPlanRevision {
-            firm_id: run.firm_id,
-            run_id: run.id,
-            user_id: run.user_id,
-            revision: next_revision,
-            action: "planned".to_string(),
-            before_plan_encrypted: None::<String>,
-            after_plan_encrypted: plan_json.clone(),
-            created_at: laravel::now().timestamp(),
-        })
-        .await?;
-
-        if !firm_auto_run_read_only(run.firm_id).await? {
-            update!(run {
-                status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
-                plan_json_encrypted: Some(plan_json),
-                plan_revision: next_revision,
-                tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
-            })
-            .await?;
-            return Ok(None);
         }
+    })
+}
 
-        let approved_at = laravel::now().timestamp();
+/// Reuses the plan a human already approved; a missing or malformed plan fails the run.
+async fn load_approved_plan(
+    run: &mut AgentRun,
+    budgets: &RuntimeBudgets,
+    tokens_used: &AtomicU64,
+) -> laravel::Result<Option<PreparedPlan>> {
+    let parsed = run
+        .plan_json_encrypted
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<SubtaskPlan>>(raw).ok())
+        .filter(|plan| !plan.is_empty() && plan.len() <= budgets.max_subtasks);
+    let Some(subtasks) = parsed else {
+        mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+        return Ok(None);
+    };
+    Ok(Some(PreparedPlan {
+        subtasks,
+        allow_proposals: !run.plan_auto_approved,
+    }))
+}
+
+async fn record_planned_revision(run: &AgentRun, plan_json: &str, revision: i64) -> laravel::Result<()> {
+    create!(AgentPlanRevision {
+        firm_id: run.firm_id,
+        run_id: run.id,
+        user_id: run.user_id,
+        revision: revision,
+        action: "planned".to_string(),
+        before_plan_encrypted: None::<String>,
+        after_plan_encrypted: plan_json.to_string(),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    Ok(())
+}
+
+/// Stores a freshly orchestrated plan: either parks the run for approval or auto-approves it
+/// (read-only) and returns it for execution.
+async fn persist_new_plan(
+    run: &mut AgentRun,
+    plan: Vec<SubtaskPlan>,
+    tokens_used: &AtomicU64,
+) -> laravel::Result<Option<PreparedPlan>> {
+    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
+    let next_revision = run.plan_revision + 1;
+
+    record_planned_revision(run, &plan_json, next_revision).await?;
+
+    if !firm_auto_run_read_only(run.firm_id).await? {
         update!(run {
+            status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
             plan_json_encrypted: Some(plan_json),
             plan_revision: next_revision,
-            plan_approved_by_id: Some(run.user_id),
-            plan_approved_at: Some(approved_at),
-            plan_auto_approved: true,
+            tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
         })
         .await?;
-        Ok(Some(PreparedPlan {
-            subtasks: plan,
-            allow_proposals: false,
-        }))
+        return Ok(None);
+    }
+
+    let approved_at = laravel::now().timestamp();
+    update!(run {
+        plan_json_encrypted: Some(plan_json),
+        plan_revision: next_revision,
+        plan_approved_by_id: Some(run.user_id),
+        plan_approved_at: Some(approved_at),
+        plan_auto_approved: true,
     })
+    .await?;
+    Ok(Some(PreparedPlan {
+        subtasks: plan,
+        allow_proposals: false,
+    }))
 }
 
 #[inline(never)]

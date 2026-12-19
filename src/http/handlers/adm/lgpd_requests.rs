@@ -140,15 +140,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     .select_as::<RequestListRow>()
     .await?;
 
-    let contacts = db::query!(
-        "SELECT id, name, email, contact_type
-         FROM contacts
-         WHERE firm_id = {ctx.firm.id} AND anonymized_at IS NULL
-         ORDER BY name ASC
-         LIMIT 200"
-    )
-    .select_as::<ContactOption>()
-    .await?;
+    let contacts = load_contact_options(ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Adm/LgpdRequests",
@@ -164,30 +156,36 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     .with_header("cache-control", "private, no-store"))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let req = DataSubjectRequest::query()
-        .filter(DataSubjectRequest::firm_id.eq(ctx.firm.id) & DataSubjectRequest::id.eq(id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    user.authorize(DataSubjectRequestPolicy::view, &req).await?;
+async fn load_contact_options(firm_id: i64) -> laravel::Result<Vec<ContactOption>> {
+    let contacts = db::query!(
+        "SELECT id, name, email, contact_type
+         FROM contacts
+         WHERE firm_id = {firm_id} AND anonymized_at IS NULL
+         ORDER BY name ASC
+         LIMIT 200"
+    )
+    .select_as::<ContactOption>()
+    .await?;
+    Ok(contacts)
+}
 
-    let today = retention::today()?;
-    let contact = if let Some(cid) = req.contact_id {
-        db::query!(
-            "SELECT id, name, email, contact_type
-             FROM contacts
-             WHERE firm_id = {ctx.firm.id} AND id = {cid}"
-        )
-        .select_one_as::<ContactOption>()
-        .await?
-    } else {
-        None
+async fn load_request_contact(firm_id: i64, contact_id: Option<i64>) -> laravel::Result<Option<ContactOption>> {
+    let Some(cid) = contact_id else {
+        return Ok(None);
     };
+    let contact = db::query!(
+        "SELECT id, name, email, contact_type
+         FROM contacts
+         WHERE firm_id = {firm_id} AND id = {cid}"
+    )
+    .select_one_as::<ContactOption>()
+    .await?;
+    Ok(contact)
+}
 
+async fn load_request_events(firm_id: i64, request_id: i64) -> laravel::Result<Vec<EventView>> {
     let events = DataSubjectRequestEvent::query()
-        .filter(DataSubjectRequestEvent::firm_id.eq(ctx.firm.id) & DataSubjectRequestEvent::request_id.eq(req.id))
+        .filter(DataSubjectRequestEvent::firm_id.eq(firm_id) & DataSubjectRequestEvent::request_id.eq(request_id))
         .order_by(DataSubjectRequestEvent::id.asc())
         .get()
         .await?
@@ -203,26 +201,18 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             created_at: ev.created_at.as_second(),
         })
         .collect::<Vec<_>>();
+    Ok(events)
+}
 
-    let deletion_preview = if req.is_deletion_type()
-        && let Some(cid) = req.contact_id
-    {
-        Some(lgpd_requests::deletion::preview_deletion_decision(ctx.firm.id, cid).await?)
-    } else {
-        None
-    };
-
-    let reason = req.decision_reason_encrypted.as_ref().map(|r| r.as_str().to_string());
-    let response_text = req
-        .response_text_encrypted
-        .as_ref()
-        .map(|r| r.as_str().to_string())
-        .unwrap_or_else(|| lgpd_requests::default_response_template(&req.request_type, &req.status, reason.as_deref()));
-
-    let is_overdue = req.due_on < today && req.is_open();
-    let can_decide_deletion = req.created_by_user_id != Some(user.id);
-
-    let request_view = serde_json::json!({
+/// Serialises the request for the detail page; `response_text` and `reason` are resolved by the caller.
+fn build_request_view(
+    req: &DataSubjectRequest,
+    reason: Option<String>,
+    response_text: String,
+    is_overdue: bool,
+    can_decide_deletion: bool,
+) -> serde_json::Value {
+    serde_json::json!({
         "id": req.id,
         "contact_id": req.contact_id,
         "request_type": req.request_type,
@@ -244,7 +234,53 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         "correction_task_id": req.correction_task_id,
         "revision": req.revision,
         "can_decide_deletion": can_decide_deletion,
-    });
+    })
+}
+
+async fn load_request(firm_id: i64, id: i64) -> laravel::Result<DataSubjectRequest> {
+    DataSubjectRequest::query()
+        .filter(DataSubjectRequest::firm_id.eq(firm_id) & DataSubjectRequest::id.eq(id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// The decision reason and the response text shown to the subject (the stored text, or the default template).
+fn resolve_response_text(req: &DataSubjectRequest) -> (Option<String>, String) {
+    let reason = req.decision_reason_encrypted.as_ref().map(|r| r.as_str().to_string());
+    let response_text = req
+        .response_text_encrypted
+        .as_ref()
+        .map(|r| r.as_str().to_string())
+        .unwrap_or_else(|| lgpd_requests::default_response_template(&req.request_type, &req.status, reason.as_deref()));
+    (reason, response_text)
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let req = load_request(ctx.firm.id, id).await?;
+    user.authorize(DataSubjectRequestPolicy::view, &req).await?;
+
+    let today = retention::today()?;
+    let contact = load_request_contact(ctx.firm.id, req.contact_id).await?;
+    let events = load_request_events(ctx.firm.id, req.id).await?;
+    let deletion_preview = if req.is_deletion_type()
+        && let Some(cid) = req.contact_id
+    {
+        Some(lgpd_requests::deletion::preview_deletion_decision(ctx.firm.id, cid).await?)
+    } else {
+        None
+    };
+
+    let (reason, response_text) = resolve_response_text(&req);
+
+    let request_view = build_request_view(
+        &req,
+        reason,
+        response_text,
+        req.due_on < today && req.is_open(),
+        req.created_by_user_id != Some(user.id),
+    );
 
     Ok(inertia::render(
         "Erp/Adm/LgpdRequestShow",

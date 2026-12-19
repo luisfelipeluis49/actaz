@@ -32,22 +32,46 @@ pub async fn classify_prompt(
         is_read_only: true,
         ..Default::default()
     };
-    let decision =
-        select(&RoutingPurpose::Classificador, &features, firm_settings, usage).map_err(|_| ClassifierCallFailure {
-            decision: RoutingDecision {
-                tier: ModelTier::Fast,
-                requested_tier: ModelTier::Fast,
-                reason_code: "default_classifier",
-                capped: false,
-                degraded: false,
-                escalated: false,
-            },
-            latency_ms: 0,
-            error: LlmError::RequestInvalid,
-        })?;
+    let decision = select(&RoutingPurpose::Classificador, &features, firm_settings, usage)
+        .map_err(|_| default_classifier_failure())?;
+    let request = classifier_request(decision.tier, prompt, has_attachments);
 
-    let request = CompletionRequest {
-        tier: decision.tier,
+    let started = Instant::now();
+    let result = Box::pin(provider.complete(&request)).await;
+    let latency_ms = started.elapsed().as_millis() as i64;
+    match result {
+        Ok(completion) => Ok(ClassifierCallOutcome {
+            complexity: parse_complexity(&completion.content),
+            decision,
+            completion,
+            latency_ms,
+        }),
+        Err(error) => Err(ClassifierCallFailure {
+            decision,
+            latency_ms,
+            error,
+        }),
+    }
+}
+
+fn default_classifier_failure() -> ClassifierCallFailure {
+    ClassifierCallFailure {
+        decision: RoutingDecision {
+            tier: ModelTier::Fast,
+            requested_tier: ModelTier::Fast,
+            reason_code: "default_classifier",
+            capped: false,
+            degraded: false,
+            escalated: false,
+        },
+        latency_ms: 0,
+        error: LlmError::RequestInvalid,
+    }
+}
+
+fn classifier_request(tier: ModelTier, prompt: &str, has_attachments: bool) -> CompletionRequest {
+    CompletionRequest {
+        tier,
         turns: vec![
             AgentTurn::Message(AgentMessage::text(
                 MessageRole::System,
@@ -66,46 +90,32 @@ pub async fn classify_prompt(
         options: CompletionOptions {
             max_output_tokens: Some(64),
             response_mime_type: Some("application/json".to_string()),
-            response_schema: Some(json!({
-                "type": "object",
-                "properties": {
-                    "complexity": {
-                        "type": "string",
-                        "enum": ["simples", "moderado", "complexo"]
-                    }
-                },
-                "required": ["complexity"]
-            })),
+            response_schema: Some(complexity_schema()),
             ..Default::default()
         },
-    };
+    }
+}
 
-    let started = Instant::now();
-    let completion = match Box::pin(provider.complete(&request)).await {
-        Ok(c) => c,
-        Err(error) => {
-            return Err(ClassifierCallFailure {
-                decision,
-                latency_ms: started.elapsed().as_millis() as i64,
-                error,
-            });
-        }
-    };
-    let latency_ms = started.elapsed().as_millis() as i64;
+fn complexity_schema() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "complexity": {
+                "type": "string",
+                "enum": ["simples", "moderado", "complexo"]
+            }
+        },
+        "required": ["complexity"]
+    })
+}
 
-    let complexity = match serde_json::from_str::<RawComplexity>(completion.content.trim()) {
+fn parse_complexity(content: &str) -> PromptComplexity {
+    match serde_json::from_str::<RawComplexity>(content.trim()) {
         Ok(parsed) => match parsed.complexity.trim() {
             "simples" => PromptComplexity::Simples,
             "complexo" => PromptComplexity::Complexo,
             _ => PromptComplexity::Moderado,
         },
         Err(_) => PromptComplexity::Moderado,
-    };
-
-    Ok(ClassifierCallOutcome {
-        complexity,
-        decision,
-        completion,
-        latency_ms,
-    })
+    }
 }

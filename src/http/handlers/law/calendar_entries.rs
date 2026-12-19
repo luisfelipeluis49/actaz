@@ -120,28 +120,7 @@ pub async fn index(
     user.authorize(CalendarEntryPolicy::view_any, ctx.firm.id).await?;
 
     let year = filters.year.unwrap_or(laravel::now().in_tz(TIMEZONE)?.date().year());
-    let year_start = civil::Date::new(year, 1, 1).map_err(|_| laravel::abort(404))?;
-    let year_end = civil::Date::new(year, 12, 31).map_err(|_| laravel::abort(404))?;
-
-    let mut query = CalendarEntry::query()
-        .filter(CalendarEntry::is_current.eq(true))
-        .filter(CalendarEntry::status.is_in([CalendarEntryStatus::Active, CalendarEntryStatus::Revoked]))
-        .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(ctx.firm.id))
-        .filter(CalendarEntry::starts_on.le(year_end) & CalendarEntry::ends_on.ge(year_start));
-    if let Some(court_id) = filters.court_id {
-        let court = Court::find_or_fail(court_id).await?;
-        query = query.filter(
-            CalendarEntry::scope.eq(CalendarScope::National)
-                | (CalendarEntry::scope.eq(CalendarScope::Segment) & CalendarEntry::segment.eq(court.segment))
-                | CalendarEntry::court_id.eq(court.id),
-        );
-    }
-    let entries = query
-        .order_by(CalendarEntry::starts_on.asc())
-        .order_by(CalendarEntry::id.asc())
-        .limit(1000)
-        .get()
-        .await?;
+    let entries = year_entries(ctx.firm.id, year, filters.court_id).await?;
 
     let courts = court_options().await?;
     let rows = entries
@@ -163,6 +142,31 @@ pub async fn index(
         },
     )
     .without_ssr())
+}
+
+/// Current entries of the year that apply to the firm, optionally narrowed to one court's calendar.
+async fn year_entries(firm_id: i64, year: i16, court_id: Option<i64>) -> laravel::Result<Vec<CalendarEntry>> {
+    let year_start = civil::Date::new(year, 1, 1).map_err(|_| laravel::abort(404))?;
+    let year_end = civil::Date::new(year, 12, 31).map_err(|_| laravel::abort(404))?;
+    let mut query = CalendarEntry::query()
+        .filter(CalendarEntry::is_current.eq(true))
+        .filter(CalendarEntry::status.is_in([CalendarEntryStatus::Active, CalendarEntryStatus::Revoked]))
+        .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(firm_id))
+        .filter(CalendarEntry::starts_on.le(year_end) & CalendarEntry::ends_on.ge(year_start));
+    if let Some(court_id) = court_id {
+        let court = Court::find_or_fail(court_id).await?;
+        query = query.filter(
+            CalendarEntry::scope.eq(CalendarScope::National)
+                | (CalendarEntry::scope.eq(CalendarScope::Segment) & CalendarEntry::segment.eq(court.segment))
+                | CalendarEntry::court_id.eq(court.id),
+        );
+    }
+    query
+        .order_by(CalendarEntry::starts_on.asc())
+        .order_by(CalendarEntry::id.asc())
+        .limit(1000)
+        .get()
+        .await
 }
 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -299,7 +303,6 @@ fn local_time(value: Option<Timestamp>) -> laravel::Result<Option<String>> {
 /// Validates the cross-field rules and resolves the court references to stored ids.
 pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFields> {
     let mut errors = InvalidInput::new();
-
     if input.ends_on < input.starts_on {
         errors.add("ends_on", "A data final não pode ser anterior à inicial.");
     }
@@ -314,56 +317,8 @@ pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFi
         );
     }
 
-    let (segment, court_id, court_unit_id) = match input.scope {
-        CalendarScope::National => (None, None, None),
-        CalendarScope::Segment => match input.segment {
-            Some(segment) => (Some(segment), None, None),
-            None => {
-                errors.add("segment", "Informe o segmento (J) do número CNJ.");
-                (None, None, None)
-            }
-        },
-        CalendarScope::Tribunal => match input.court_id {
-            Some(id) if Court::query().filter(Court::id.eq(id)).first().await?.is_some() => (None, Some(id), None),
-            _ => {
-                errors.add("court_id", "Selecione o tribunal.");
-                (None, None, None)
-            }
-        },
-        CalendarScope::Unit => {
-            let unit = match input.court_unit_id {
-                Some(id) => CourtUnit::query().filter(CourtUnit::id.eq(id)).first().await?,
-                None => None,
-            };
-            match unit {
-                Some(unit) => (None, Some(unit.court_id), Some(unit.id)),
-                None => {
-                    errors.add("court_unit_id", "Selecione a unidade (comarca, foro ou vara).");
-                    (None, None, None)
-                }
-            }
-        }
-    };
-
-    let starts_at = parse_time(
-        input.starts_on,
-        input.starts_time.as_deref(),
-        "starts_time",
-        &mut errors,
-    )?;
-    let ends_at = parse_time(input.ends_on, input.ends_time.as_deref(), "ends_time", &mut errors)?;
-    if input.entry_type == CalendarEntryType::SystemUnavailability && input.outage_daytime_minutes.is_none() {
-        errors.add(
-            "outage_daytime_minutes",
-            "Informe quantos minutos o sistema ficou indisponível entre 6h e 23h (0 se nenhum).",
-        );
-    }
-    if intraday && starts_at.is_none() && ends_at.is_none() {
-        errors.add(
-            "starts_time",
-            "Informe o horário de início ou de término do expediente ou da indisponibilidade.",
-        );
-    }
+    let (segment, court_id, court_unit_id) = resolve_scope(input, &mut errors).await?;
+    let (starts_at, ends_at) = validate_times(input, intraday, &mut errors)?;
 
     if !errors.is_empty() {
         return Err(errors.into());
@@ -385,6 +340,70 @@ pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFi
         source_url: Some(input.source_url.trim().to_string()),
         civil_holiday: input.entry_type == CalendarEntryType::Holiday && input.civil_holiday.unwrap_or(false),
     })
+}
+
+type ScopeIds = (Option<i32>, Option<i64>, Option<i64>);
+
+/// The segment, court and unit a scope refers to; an unknown reference adds a field error instead.
+async fn resolve_scope(input: &CalendarEntryInput, errors: &mut InvalidInput) -> laravel::Result<ScopeIds> {
+    match input.scope {
+        CalendarScope::National => Ok((None, None, None)),
+        CalendarScope::Segment => Ok(resolve_segment(input, errors)),
+        CalendarScope::Tribunal => resolve_court(input, errors).await,
+        CalendarScope::Unit => resolve_unit(input, errors).await,
+    }
+}
+
+fn resolve_segment(input: &CalendarEntryInput, errors: &mut InvalidInput) -> ScopeIds {
+    if input.segment.is_none() {
+        errors.add("segment", "Informe o segmento (J) do número CNJ.");
+    }
+    (input.segment, None, None)
+}
+
+async fn resolve_court(input: &CalendarEntryInput, errors: &mut InvalidInput) -> laravel::Result<ScopeIds> {
+    if let Some(id) = input.court_id
+        && Court::query().filter(Court::id.eq(id)).first().await?.is_some()
+    {
+        return Ok((None, Some(id), None));
+    }
+    errors.add("court_id", "Selecione o tribunal.");
+    Ok((None, None, None))
+}
+
+async fn resolve_unit(input: &CalendarEntryInput, errors: &mut InvalidInput) -> laravel::Result<ScopeIds> {
+    let unit = match input.court_unit_id {
+        Some(id) => CourtUnit::query().filter(CourtUnit::id.eq(id)).first().await?,
+        None => None,
+    };
+    if let Some(unit) = unit {
+        return Ok((None, Some(unit.court_id), Some(unit.id)));
+    }
+    errors.add("court_unit_id", "Selecione a unidade (comarca, foro ou vara).");
+    Ok((None, None, None))
+}
+
+/// The start and end times of an intraday entry, with the field errors for missing outage or time data.
+fn validate_times(
+    input: &CalendarEntryInput,
+    intraday: bool,
+    errors: &mut InvalidInput,
+) -> laravel::Result<(Option<Timestamp>, Option<Timestamp>)> {
+    let starts_at = parse_time(input.starts_on, input.starts_time.as_deref(), "starts_time", errors)?;
+    let ends_at = parse_time(input.ends_on, input.ends_time.as_deref(), "ends_time", errors)?;
+    if input.entry_type == CalendarEntryType::SystemUnavailability && input.outage_daytime_minutes.is_none() {
+        errors.add(
+            "outage_daytime_minutes",
+            "Informe quantos minutos o sistema ficou indisponível entre 6h e 23h (0 se nenhum).",
+        );
+    }
+    if intraday && starts_at.is_none() && ends_at.is_none() {
+        errors.add(
+            "starts_time",
+            "Informe o horário de início ou de término do expediente ou da indisponibilidade.",
+        );
+    }
+    Ok((starts_at, ends_at))
 }
 
 /// Outage details for a `system_unavailability` entry (#98, item 6); empty for every other type. Unchecked boxes are

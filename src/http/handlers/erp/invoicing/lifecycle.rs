@@ -78,18 +78,7 @@ pub(super) async fn update_nsfe(
         return Err(laravel::abort(404));
     }
     let input: NsfeInput = request.validate().await?;
-    let xml = if let Some(file) = input.nsfe_xml.as_ref() {
-        if file.size() > 1_048_576 {
-            return Err(field_error("nsfe_xml", "O XML deve ter no máximo 1 MB."));
-        }
-        let bytes = file.bytes().await?;
-        Some(
-            String::from_utf8(bytes)
-                .map_err(|_| field_error("nsfe_xml", "O XML deve estar em UTF-8 e ser bem formado."))?,
-        )
-    } else {
-        None
-    };
+    let xml = read_nsfe_xml(&input).await?;
     let changed = invoicing::update_nsfe(
         ctx.firm.id,
         id,
@@ -106,6 +95,20 @@ pub(super) async fn update_nsfe(
         return Ok((StatusCode::OK, Json(json!({"unchanged":true}))).with_header("cache-control", "private, no-store"));
     }
     Ok(Redirect::to(PATH).into_response())
+}
+
+/// Reads the uploaded NFS-e XML (at most 1 MB, UTF-8) when one was sent.
+async fn read_nsfe_xml(input: &NsfeInput) -> laravel::Result<Option<String>> {
+    let Some(file) = input.nsfe_xml.as_ref() else {
+        return Ok(None);
+    };
+    if file.size() > 1_048_576 {
+        return Err(field_error("nsfe_xml", "O XML deve ter no máximo 1 MB."));
+    }
+    let bytes = file.bytes().await?;
+    let xml = String::from_utf8(bytes)
+        .map_err(|_| field_error("nsfe_xml", "O XML deve estar em UTF-8 e ser bem formado."))?;
+    Ok(Some(xml))
 }
 
 pub(super) async fn download_nsfe_xml(

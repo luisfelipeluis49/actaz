@@ -119,6 +119,27 @@ pub(super) async fn revalidate(
     Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
 }
 
+fn decision_status(raw: &str) -> laravel::Result<&str> {
+    let status = raw.trim();
+    if status != "validado" && status != "recusado" {
+        return Err(field_error(
+            "status",
+            "Decisão inválida: escolha 'validado' ou 'recusado'.",
+        ));
+    }
+    Ok(status)
+}
+
+fn encrypted_notes(notes: Option<&str>) -> laravel::Result<Option<String>> {
+    let Some(notes) = notes.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if notes.chars().count() > 1000 {
+        return Err(field_error("notes", "Use até 1000 caracteres."));
+    }
+    Ok(Some(crypt::encrypt_string(notes)?))
+}
+
 pub(super) async fn decide(
     Authenticated(user): Authenticated<User>,
     Params((case_id, id)): Params<(i64, i64)>,
@@ -129,23 +150,8 @@ pub(super) async fn decide(
     let mut req = DocumentRequirement::find_in_case(ctx.firm.id, legal_case.id, id).await?;
     user.authorize(DocumentRequirementPolicy::decide, &req).await?;
 
-    let status = input.status.trim();
-    if status != "validado" && status != "recusado" {
-        return Err(field_error(
-            "status",
-            "Decisão inválida: escolha 'validado' ou 'recusado'.",
-        ));
-    }
-
-    let notes_encrypted = match input.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(notes) => {
-            if notes.chars().count() > 1000 {
-                return Err(field_error("notes", "Use até 1000 caracteres."));
-            }
-            Some(crypt::encrypt_string(notes)?)
-        }
-        None => None,
-    };
+    let status = decision_status(&input.status)?;
+    let notes_encrypted = encrypted_notes(input.notes.as_deref())?;
 
     update!(req {
         status: status.to_string(),

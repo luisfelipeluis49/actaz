@@ -41,22 +41,34 @@ async fn publication_text_is_scrubbed_five_years_after_final_archiving(_: Applic
     assert_eq!(report.revisions_deleted, 2);
 
     for publication in [&p_expired, &p_stf] {
-        let row = Publication::find_or_fail(publication.id).await?;
-        assert!(is_scrubbed(&row), "past its period");
-        // The row stays, so deadlines and reviews keep their link.
-        assert_eq!(row.legal_case_id, Some(expired.id));
-        assert_eq!(revisions(row.id).await?, 0);
+        assert_past_period_scrubbed(publication, expired.id).await?;
     }
-    for publication in &kept {
+    assert_kept_intact(&kept).await?;
+
+    // Idempotent: a second run purges nothing.
+    assert_eq!(retention::purge(retention::today()?).await?, PurgeReport::default());
+
+    Ok(())
+}
+
+/// Past its period: the text is gone, the row stays linked to its case, and its revisions are deleted.
+async fn assert_past_period_scrubbed(publication: &Publication, case_id: i64) -> laravel::Result<()> {
+    let row = Publication::find_or_fail(publication.id).await?;
+    assert!(is_scrubbed(&row), "past its period");
+    // The row stays, so deadlines and reviews keep their link.
+    assert_eq!(row.legal_case_id, Some(case_id));
+    assert_eq!(revisions(row.id).await?, 0);
+    Ok(())
+}
+
+/// Within its period: the text and its one revision are untouched.
+async fn assert_kept_intact(kept: &[Publication]) -> laravel::Result<()> {
+    for publication in kept {
         let row = Publication::find_or_fail(publication.id).await?;
         assert!(row.content_purged_at.is_none());
         assert!(row.raw_text.contains(PUBLICATION_TEXT));
         assert_eq!(revisions(row.id).await?, 1);
     }
-
-    // Idempotent: a second run purges nothing.
-    assert_eq!(retention::purge(retention::today()?).await?, PurgeReport::default());
-
     Ok(())
 }
 
@@ -94,11 +106,8 @@ async fn a_sealed_publication_loses_its_encrypted_content_too(app: Application) 
     Ok(())
 }
 
-#[laravel::test]
-async fn credential_reveals_are_deleted_five_years_after_each_reveal(_: Application) -> laravel::Result<()> {
-    let firm = firm().await?;
-    let admin = admin().await?;
-
+/// Three credential activity rows backdated 6, 4 and 6 years: two reveals and a creation. Returns their ids.
+async fn seed_reveal_logs(firm_id: i64, admin_id: i64) -> laravel::Result<Vec<i64>> {
     let mut ids = Vec::new();
     for (action, years) in [
         ("court_credential.revealed", 6),
@@ -106,8 +115,8 @@ async fn credential_reveals_are_deleted_five_years_after_each_reveal(_: Applicat
         ("court_credential.created", 6),
     ] {
         let log = record_activity(
-            Some(firm.id),
-            Some(admin.id),
+            Some(firm_id),
+            Some(admin_id),
             action,
             Some("CourtCredential"),
             Some(1),
@@ -121,6 +130,15 @@ async fn credential_reveals_are_deleted_five_years_after_each_reveal(_: Applicat
             .await?;
         ids.push(id);
     }
+    Ok(ids)
+}
+
+#[laravel::test]
+async fn credential_reveals_are_deleted_five_years_after_each_reveal(_: Application) -> laravel::Result<()> {
+    let firm = firm().await?;
+    let admin = admin().await?;
+
+    let ids = seed_reveal_logs(firm.id, admin.id).await?;
 
     let report = retention::purge(retention::today()?).await?;
     assert_eq!(report.reveal_logs_deleted, 1);

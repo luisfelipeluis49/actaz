@@ -99,8 +99,14 @@ async fn intake_checklists_copy_templates_and_keep_previous_versions(app: Applic
         .assert_redirect_to(TEMPLATES);
     app.post(&apply).acting_as(&admin).await.assert_redirect_to(&detail);
 
+    assert_both_versions_are_kept(&app, &collaborator, &detail).await;
+    assert_template_logs(&app, firm.id, template).await;
+    Ok(())
+}
+
+async fn assert_both_versions_are_kept(app: &Application, collaborator: &User, detail: &str) {
     app.get(detail)
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_ok()
         .assert_inertia()
@@ -109,17 +115,19 @@ async fn intake_checklists_copy_templates_and_keep_previous_versions(app: Applic
         .equals("checklists.0.items.0.required", true)
         .equals("checklists.0.items.1.kind", "tarefa")
         .equals("checklists.1.items.0.label", "Documento atualizado");
+}
+
+async fn assert_template_logs(app: &Application, firm_id: i64, template: i64) {
     app.assert_database_has(
         "activity_log",
-        json!({"firm_id": firm.id, "action": "intake_checklist.applied"}),
+        json!({"firm_id": firm_id, "action": "intake_checklist.applied"}),
     )
     .await;
     app.assert_database_has(
         "activity_log",
-        json!({"firm_id": firm.id, "action": "intake_checklist_template.updated", "subject_id": template}),
+        json!({"firm_id": firm_id, "action": "intake_checklist_template.updated", "subject_id": template}),
     )
     .await;
-    Ok(())
 }
 
 #[laravel::test]
@@ -128,17 +136,7 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
     let (contact, opportunity) = opportunity(&app, firm.id, &admin).await?;
     let template = template(&app, firm.id, &admin).await?;
     let detail = format!("/erp/crm/contacts/{contact}");
-    app.get(TEMPLATES).acting_as(&collaborator).await.assert_forbidden();
-    app.post(TEMPLATES)
-        .acting_as(&collaborator)
-        .json(template_input("Novo"))
-        .await
-        .assert_forbidden();
-    app.patch(format!("{TEMPLATES}/{template}"))
-        .acting_as(&collaborator)
-        .json(template_input("Edição"))
-        .await
-        .assert_forbidden();
+    assert_collaborator_cannot_manage_templates(&app, &collaborator, template).await;
     app.post(apply_path(opportunity, template))
         .acting_as(&collaborator)
         .await
@@ -146,7 +144,28 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
 
     let item = first_item(firm.id, opportunity).await?;
     let path = item_path(item);
+    assert_invalid_status_changes_are_refused(&app, &collaborator, &path).await;
     let waiver_reason = "Item substituído";
+    change_status_three_times(&app, &collaborator, (firm.id, item), &detail, waiver_reason).await?;
+    assert_status_audit_omits_the_reason(firm.id, item, waiver_reason).await?;
+    Ok(())
+}
+
+async fn assert_collaborator_cannot_manage_templates(app: &Application, collaborator: &User, template: i64) {
+    app.get(TEMPLATES).acting_as(collaborator).await.assert_forbidden();
+    app.post(TEMPLATES)
+        .acting_as(collaborator)
+        .json(template_input("Novo"))
+        .await
+        .assert_forbidden();
+    app.patch(format!("{TEMPLATES}/{template}"))
+        .acting_as(collaborator)
+        .json(template_input("Edição"))
+        .await
+        .assert_forbidden();
+}
+
+async fn assert_invalid_status_changes_are_refused(app: &Application, collaborator: &User, path: &str) {
     for input in [
         json!({"status": "dispensado"}),
         json!({"status": "dispensado", "waiver_reason": "   "}),
@@ -154,38 +173,52 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
         json!({"status": "recebido", "waiver_reason": "Sem justificativa"}),
         json!({"status": "inventado"}),
     ] {
-        app.patch(&path)
-            .acting_as(&collaborator)
+        app.patch(path)
+            .acting_as(collaborator)
             .json(input)
             .await
             .assert_status(422);
     }
+}
+
+async fn change_status_three_times(
+    app: &Application,
+    collaborator: &User,
+    (firm_id, item): (i64, i64),
+    detail: &str,
+    waiver_reason: &str,
+) -> laravel::Result<()> {
+    let path = item_path(item);
     for (status, reason) in [
         ("recebido", None),
         ("dispensado", Some(waiver_reason)),
         ("pendente", None),
     ] {
         app.patch(&path)
-            .acting_as(&collaborator)
+            .acting_as(collaborator)
             .json(json!({"status": status, "waiver_reason": reason}))
             .await
-            .assert_redirect_to(&detail);
-        let member = FirmUser::active_in_firm(collaborator.id, firm.id).await?.unwrap();
+            .assert_redirect_to(detail);
+        let member = FirmUser::active_in_firm(collaborator.id, firm_id).await?.unwrap();
         app.assert_database_has(
             "intake_checklist_items",
-            json!({"firm_id": firm.id, "id": item, "status": status,
+            json!({"firm_id": firm_id, "id": item, "status": status,
             "waiver_reason": reason, "status_member_id": member.id}),
         )
         .await;
     }
+    Ok(())
+}
+
+async fn assert_status_audit_omits_the_reason(firm_id: i64, item: i64, waiver_reason: &str) -> laravel::Result<()> {
     let checklist_id =
-        query!("SELECT checklist_id FROM intake_checklist_items WHERE firm_id = {firm.id} AND id = {item}")
+        query!("SELECT checklist_id FROM intake_checklist_items WHERE firm_id = {firm_id} AND id = {item}")
             .scalar::<i64>()
             .await?
             .unwrap();
     let activity = ActivityLog::query()
         .filter(
-            ActivityLog::firm_id.eq(Some(firm.id))
+            ActivityLog::firm_id.eq(Some(firm_id))
                 & ActivityLog::action.eq("intake_checklist_item.status_changed")
                 & ActivityLog::subject_type.eq(Some("IntakeChecklistItem".to_string()))
                 & ActivityLog::subject_id.eq(Some(item)),
@@ -206,16 +239,7 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
 #[laravel::test]
 async fn intake_checklists_scope_route_ids_before_validation(app: Application) -> laravel::Result<()> {
     let (firm, admin, collaborator) = seeded().await?;
-    let foreign_firm = create!(Firm::factory() {}).await?;
-    let foreign_admin = create!(User::factory() {}).await?;
-    let profile = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap().profile_id;
-    create!(FirmUser {
-        firm_id: foreign_firm.id,
-        user_id: foreign_admin.id,
-        profile_id: profile,
-        active: true
-    })
-    .await?;
+    let (foreign_firm, foreign_admin) = foreign_firm_with_admin(&admin, firm.id).await?;
     let (_, local_opportunity) = opportunity(&app, firm.id, &admin).await?;
     let (foreign_contact, foreign_opportunity) = opportunity(&app, foreign_firm.id, &foreign_admin).await?;
     let local_template = template(&app, firm.id, &admin).await?;
@@ -254,6 +278,20 @@ async fn intake_checklists_scope_route_ids_before_validation(app: Application) -
     Ok(())
 }
 
+async fn foreign_firm_with_admin(admin: &User, firm_id: i64) -> laravel::Result<(Firm, User)> {
+    let foreign_firm = create!(Firm::factory() {}).await?;
+    let foreign_admin = create!(User::factory() {}).await?;
+    let profile = FirmUser::active_in_firm(admin.id, firm_id).await?.unwrap().profile_id;
+    create!(FirmUser {
+        firm_id: foreign_firm.id,
+        user_id: foreign_admin.id,
+        profile_id: profile,
+        active: true
+    })
+    .await?;
+    Ok((foreign_firm, foreign_admin))
+}
+
 #[laravel::test]
 async fn intake_checklist_warns_on_win_without_blocking_conversion(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = seeded().await?;
@@ -269,21 +307,7 @@ async fn intake_checklist_warns_on_win_without_blocking_conversion(app: Applicat
         .assert_ok()
         .assert_inertia()
         .equals("opportunities.0.required_checklist_pending_count", 1);
-    let won = query!("SELECT id FROM funnel_stages WHERE firm_id = {firm.id} AND kind = 'won'")
-        .scalar::<i64>()
-        .await?
-        .unwrap();
-    let response = app
-        .patch(format!("{BOARD}/oportunidades/{opportunity_id}/etapa"))
-        .acting_as(&admin)
-        .form([("stage_id", won.to_string())])
-        .follow_redirects()
-        .await;
-    response
-        .assert_ok()
-        .assert_inertia()
-        .flash("intake_pending_items.0.label", "Documento original")
-        .missing_flash("intake_pending_items.1");
+    win_and_assert_pending_item_flash(&app, &admin, firm.id, opportunity_id).await?;
     app.assert_database_has(
         "opportunities",
         json!({"id": opportunity_id, "firm_id": firm.id, "status": "won"}),
@@ -294,5 +318,29 @@ async fn intake_checklist_warns_on_win_without_blocking_conversion(app: Applicat
         json!({"id": contact_id, "firm_id": firm.id, "contact_type": "client"}),
     )
     .await;
+    Ok(())
+}
+
+async fn win_and_assert_pending_item_flash(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    opportunity_id: i64,
+) -> laravel::Result<()> {
+    let won = query!("SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'won'")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let response = app
+        .patch(format!("{BOARD}/oportunidades/{opportunity_id}/etapa"))
+        .acting_as(admin)
+        .form([("stage_id", won.to_string())])
+        .follow_redirects()
+        .await;
+    response
+        .assert_ok()
+        .assert_inertia()
+        .flash("intake_pending_items.0.label", "Documento original")
+        .missing_flash("intake_pending_items.1");
     Ok(())
 }

@@ -24,17 +24,7 @@ pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, pr
         return Err(invalid("legal_case_id", NOT_MONITORABLE));
     }
     // A sealed case keeps its number in `sealed_text`; the caller already proved visibility.
-    let number = legal_case
-        .text()
-        .case_number
-        .as_deref()
-        .and_then(|raw| CnjNumber::parse(raw).ok())
-        .ok_or_else(|| {
-            invalid(
-                "legal_case_id",
-                "O processo precisa de um número CNJ válido para ser monitorado.",
-            )
-        })?;
+    let number = monitorable_number(legal_case)?;
     let provider_query = query_for(&number);
     let sealed_digits = laravel::crypt::encrypt_string(&provider_query.cnj_digits)?;
     let tribunal = provider_query.tribunal;
@@ -64,6 +54,21 @@ pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, pr
     )
     .await?;
     Ok(id)
+}
+
+/// The case's CNJ number, which the provider needs to be queried.
+fn monitorable_number(legal_case: &LegalCase) -> laravel::Result<CnjNumber> {
+    legal_case
+        .text()
+        .case_number
+        .as_deref()
+        .and_then(|raw| CnjNumber::parse(raw).ok())
+        .ok_or_else(|| {
+            invalid(
+                "legal_case_id",
+                "O processo precisa de um número CNJ válido para ser monitorado.",
+            )
+        })
 }
 
 #[derive(FromRow)]
@@ -154,55 +159,17 @@ pub async fn handle_movement(
     handling: Handling,
 ) -> laravel::Result<()> {
     db::transaction(async |_| {
-        let row = query!(
-            "SELECT movement.status, movement.revision
-                FROM process_movements AS movement
-                JOIN process_monitors AS monitor
-                    ON monitor.firm_id = movement.firm_id AND monitor.id = movement.monitor_id
-                WHERE movement.firm_id = {firm_id} AND movement.id = {movement_id}
-                    AND monitor.legal_case_id = {legal_case_id}
-                FOR UPDATE OF movement"
-        )
-        .select_as::<LockedMovement>()
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| laravel::abort(404))?;
+        let row = lock_movement(firm_id, legal_case_id, movement_id).await?;
         if row.revision != revision {
             return Err(conflict(
                 "Este andamento foi alterado em outra aba. Recarregue a página e tente novamente.",
             ));
         }
-        let allowed = match handling {
-            Handling::Read => row.status == MOVEMENT_NOVA,
-            Handling::Triage => row.status == MOVEMENT_NOVA || row.status == MOVEMENT_LIDA,
-        };
-        if !allowed {
+        if !transition_allowed(&handling, &row.status) {
             return Err(conflict("Este andamento já foi tratado."));
         }
         let target = handling.target();
-        match handling {
-            Handling::Read => {
-                query!(
-                    "UPDATE process_movements
-                        SET status = {target}, read_by_user_id = {actor_user_id}, handled_at = now(),
-                            revision = revision + 1
-                        WHERE firm_id = {firm_id} AND id = {movement_id}"
-                )
-                .update()
-                .await?;
-            }
-            Handling::Triage => {
-                query!(
-                    "UPDATE process_movements
-                        SET status = {target}, triaged_by_user_id = {actor_user_id}, handled_at = now(),
-                            revision = revision + 1
-                        WHERE firm_id = {firm_id} AND id = {movement_id}"
-                )
-                .update()
-                .await?;
-            }
-        }
+        set_handled(&handling, firm_id, movement_id, actor_user_id).await?;
         record_activity(
             Some(firm_id),
             Some(actor_user_id),
@@ -215,6 +182,61 @@ pub async fn handle_movement(
         Ok(())
     })
     .await
+}
+
+/// Locks the movement's row (`FOR UPDATE`) and returns its status and revision. A movement of another case is a 404.
+async fn lock_movement(firm_id: i64, legal_case_id: i64, movement_id: i64) -> laravel::Result<LockedMovement> {
+    let row = query!(
+        "SELECT movement.status, movement.revision
+            FROM process_movements AS movement
+            JOIN process_monitors AS monitor
+                ON monitor.firm_id = movement.firm_id AND monitor.id = movement.monitor_id
+            WHERE movement.firm_id = {firm_id} AND movement.id = {movement_id}
+                AND monitor.legal_case_id = {legal_case_id}
+            FOR UPDATE OF movement"
+    )
+    .select_as::<LockedMovement>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(404))?;
+    Ok(row)
+}
+
+/// `nova → lida → triada`: a read needs `nova`; a triage also accepts `lida`.
+fn transition_allowed(handling: &Handling, status: &str) -> bool {
+    match handling {
+        Handling::Read => status == MOVEMENT_NOVA,
+        Handling::Triage => status == MOVEMENT_NOVA || status == MOVEMENT_LIDA,
+    }
+}
+
+/// Writes the handling and bumps the movement's revision.
+async fn set_handled(handling: &Handling, firm_id: i64, movement_id: i64, actor_user_id: i64) -> laravel::Result<()> {
+    let target = handling.target();
+    match handling {
+        Handling::Read => {
+            query!(
+                "UPDATE process_movements
+                    SET status = {target}, read_by_user_id = {actor_user_id}, handled_at = now(),
+                        revision = revision + 1
+                    WHERE firm_id = {firm_id} AND id = {movement_id}"
+            )
+            .update()
+            .await?;
+        }
+        Handling::Triage => {
+            query!(
+                "UPDATE process_movements
+                    SET status = {target}, triaged_by_user_id = {actor_user_id}, handled_at = now(),
+                        revision = revision + 1
+                    WHERE firm_id = {firm_id} AND id = {movement_id}"
+            )
+            .update()
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 mod views;

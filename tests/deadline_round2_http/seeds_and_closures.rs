@@ -1,17 +1,14 @@
-use super::support::{codes, day, fatal, hearing, only_deadline, preset_form, preview, world};
+use super::support::{World, codes, day, fatal, hearing, only_deadline, preset_form, preview, world};
 use app::models::{CalendarEntry, Court};
 use laravel::testing::prelude::*;
 use laravel::time::civil::date;
 
-#[laravel::test]
-async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> laravel::Result<()> {
-    let w = world().await?;
-
+async fn assert_stf_july_and_january_vacations(app: &Application, w: &World) {
     // "DJ do dia" Tue 29/06/2027 at the STF, 5 days: Wed 30/06 (1), Thu 01/07 (2); 02–31/07 férias (RISTF arts. 78
     // and 105, seeded from the Regiment: the 2027 act is not out); Mon 02/08 (3), 03 (4), Wed 04/08/2027 (5).
     let july = preview(
-        &app,
-        &w,
+        app,
+        w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2027-06-29&length=5",
     )
     .await;
@@ -23,8 +20,8 @@ async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> la
     // July 2026 (Portaria STF 124/2026): published Tue 30/06/2026, 5 days: Wed 01/07 (1); 02–31/07 suspended;
     // Mon 03/08 (2), 04 (3), 05 (4), Thu 06/08/2026 (5).
     let july_2026 = preview(
-        &app,
-        &w,
+        app,
+        w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2026-06-30&length=5",
     )
     .await;
@@ -33,18 +30,20 @@ async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> la
     // Published Fri 18/12/2026, 5 days: recess 20/12–06/01, férias 07–31/01 (Art. 220 CPC to 20/01 as well);
     // Mon 01/02 (1), 02 (2), 03 (3), 04 (4), Fri 05/02/2027 (5).
     let january = preview(
-        &app,
-        &w,
+        app,
+        w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2026-12-18&length=5",
     )
     .await;
     assert_eq!(fatal(&january), "2027-02-05");
+}
 
+async fn assert_stf_holy_week_closures(app: &Application, w: &World) {
     // 2026 STF closures (Portaria GDG 189/2025): published Tue 31/03/2026, 3 days: 01–03/04 Semana Santa skipped;
     // Mon 06 (1), Tue 07 (2), Wed 08/04/2026 (3). The national calendar alone gives Fri 03/04/2026.
     let easter = preview(
-        &app,
-        &w,
+        app,
+        w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2026-03-31&length=3",
     )
     .await;
@@ -54,18 +53,20 @@ async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> la
     // Published Tue 23/03/2027, 3 days: Wed 24–Fri 26 (Art. 62 II, Semana Santa) skipped; Mon 29 (1), Tue 30 (2),
     // Wed 31/03/2027 (3).
     let holy_week = preview(
-        &app,
-        &w,
+        app,
+        w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2027-03-23&length=3",
     )
     .await;
     assert_eq!(fatal(&holy_week), "2027-03-31");
+}
 
+async fn assert_h2_and_no_seeded_art_62_suggestions(app: &Application, w: &World) -> laravel::Result<()> {
     // Gemini's H2, against the seeds: published Tue 09/03/2027, 15 days → 10–12 (3), 15–19 (8), 22–23 (10), 24–26
     // skipped, 29–31 (13), 01/04 (14), Fri 02/04/2027 (15).
     let h2 = preview(
-        &app,
-        &w,
+        app,
+        w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2027-03-09&length=15",
     )
     .await;
@@ -79,6 +80,15 @@ async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> la
         stf_suggestions, 0,
         "Art. 62 days are applied by code, not seeded as suggestions"
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    assert_stf_july_and_january_vacations(&app, &w).await;
+    assert_stf_holy_week_closures(&app, &w).await;
+    assert_h2_and_no_seeded_art_62_suggestions(&app, &w).await?;
     Ok(())
 }
 
@@ -140,9 +150,23 @@ async fn a_new_closure_before_a_hearing_proposes_an_earlier_backward_date(app: A
     let deadline = only_deadline(w.case_a.id).await;
     assert_eq!(deadline.fatal_deadline, date(2027, 2, 18));
 
-    // The window of a backward deadline runs from the fatal date to the hearing. A TJSP closure on Mon 01/03/2027
-    // inside it: 17, 16, 15 (3), 12–08 (8), 05, 04, 03, 02 (12); 01/03 skipped; Feb 26–22 (17), 19 (18), 18 (19),
-    // Wed 17/02/2027 (20). Earlier, so a review must be proposed (never applied silently).
+    close_tjsp_on_2027_03_01(&app, &w).await?;
+
+    assert_eq!(only_deadline(w.case_a.id).await.fatal_deadline, date(2027, 2, 18));
+    let review = app::models::DeadlineReview::query()
+        .filter(app::models::DeadlineReview::deadline_id.eq(deadline.id))
+        .first()
+        .await?
+        .expect("pending review for the backward deadline");
+    assert_eq!(review.status, "pending");
+    assert_eq!(review.proposed_fatal_deadline, date(2027, 2, 17));
+    Ok(())
+}
+
+/// The window of a backward deadline runs from the fatal date to the hearing. A TJSP closure on Mon 01/03/2027
+/// inside it: 17, 16, 15 (3), 12–08 (8), 05, 04, 03, 02 (12); 01/03 skipped; Feb 26–22 (17), 19 (18), 18 (19),
+/// Wed 17/02/2027 (20). Earlier, so a review must be proposed (never applied silently).
+async fn close_tjsp_on_2027_03_01(app: &Application, w: &World) -> laravel::Result<()> {
     let tjsp = Court::query()
         .filter(Court::segment.eq(8) & Court::tribunal_code.eq(26))
         .first()
@@ -168,14 +192,5 @@ async fn a_new_closure_before_a_hearing_proposes_an_earlier_backward_date(app: A
         }))
         .await
         .assert_redirect();
-
-    assert_eq!(only_deadline(w.case_a.id).await.fatal_deadline, date(2027, 2, 18));
-    let review = app::models::DeadlineReview::query()
-        .filter(app::models::DeadlineReview::deadline_id.eq(deadline.id))
-        .first()
-        .await?
-        .expect("pending review for the backward deadline");
-    assert_eq!(review.status, "pending");
-    assert_eq!(review.proposed_fatal_deadline, date(2027, 2, 17));
     Ok(())
 }

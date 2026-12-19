@@ -153,62 +153,37 @@ pub fn scan<R: Read>(reader: R, mut on_item: impl FnMut(&Value)) -> Result<ScanS
     Ok(stats)
 }
 
+/// The fixed fields of a local file header that `read_entry` needs.
+struct EntryHeader {
+    flags: u16,
+    method: u16,
+    compressed: u32,
+    uncompressed: u32,
+    name_len: u64,
+    extra_len: u64,
+}
+
 fn read_entry<R: Read>(
     input: &mut R,
     on_item: &mut impl FnMut(&Value),
     stats: &mut ScanStats,
 ) -> Result<(), CadernoError> {
-    let mut header = [0u8; 26];
-    input.read_exact(&mut header).map_err(|_| CadernoError::Io)?;
-    let u16_at = |i: usize| u16::from_le_bytes([header[i], header[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
-
-    let flags = u16_at(2);
-    let method = u16_at(4);
-    let compressed = u32_at(14);
-    let uncompressed = u32_at(18);
-    let name_len = u64::from(u16_at(22));
-    let extra_len = u64::from(u16_at(24));
-
-    if flags & FLAG_DATA_DESCRIPTOR != 0 {
-        return Err(CadernoError::DataDescriptorUnsupported);
-    }
-    if compressed == u32::MAX || uncompressed == u32::MAX {
-        return Err(CadernoError::Zip64Unsupported);
-    }
-    if u64::from(uncompressed) > MAX_ENTRY_BYTES {
-        return Err(CadernoError::EntryTooLarge);
-    }
-
+    let header = read_local_header(input)?;
     let mut name = Vec::new();
     input
         .by_ref()
-        .take(name_len)
+        .take(header.name_len)
         .read_to_end(&mut name)
         .map_err(|_| CadernoError::Io)?;
-    io::copy(&mut input.by_ref().take(extra_len), &mut io::sink()).map_err(|_| CadernoError::Io)?;
+    io::copy(&mut input.by_ref().take(header.extra_len), &mut io::sink()).map_err(|_| CadernoError::Io)?;
 
-    let mut data = input.by_ref().take(u64::from(compressed));
+    let mut data = input.by_ref().take(u64::from(header.compressed));
     if !name.ends_with(b".json") {
         io::copy(&mut data, &mut io::sink()).map_err(|_| CadernoError::Io)?;
         return Ok(());
     }
 
-    let mut page = Vec::with_capacity(uncompressed as usize);
-    let read = match method {
-        METHOD_DEFLATE => DeflateDecoder::new(&mut data)
-            .take(MAX_ENTRY_BYTES + 1)
-            .read_to_end(&mut page),
-        METHOD_STORED => (&mut data).take(MAX_ENTRY_BYTES + 1).read_to_end(&mut page),
-        _ => return Err(CadernoError::UnsupportedCompression),
-    };
-    read.map_err(|_| CadernoError::Io)?;
-    if page.len() as u64 > MAX_ENTRY_BYTES {
-        return Err(CadernoError::EntryTooLarge);
-    }
-    // The compressed bytes left after the deflate stream (normally none) still belong to this entry...
-    io::copy(&mut data, &mut io::sink()).map_err(|_| CadernoError::Io)?;
-
+    let page = read_page(&mut data, &header)?;
     let parsed: Value = serde_json::from_slice(&page).map_err(|_| CadernoError::InvalidJson)?;
     drop(page);
     for item in parsed["items"].as_array().into_iter().flatten() {
@@ -217,6 +192,51 @@ fn read_entry<R: Read>(
     }
 
     Ok(())
+}
+
+fn read_local_header<R: Read>(input: &mut R) -> Result<EntryHeader, CadernoError> {
+    let mut raw = [0u8; 26];
+    input.read_exact(&mut raw).map_err(|_| CadernoError::Io)?;
+    let u16_at = |i: usize| u16::from_le_bytes([raw[i], raw[i + 1]]);
+    let u32_at = |i: usize| u32::from_le_bytes([raw[i], raw[i + 1], raw[i + 2], raw[i + 3]]);
+
+    let header = EntryHeader {
+        flags: u16_at(2),
+        method: u16_at(4),
+        compressed: u32_at(14),
+        uncompressed: u32_at(18),
+        name_len: u64::from(u16_at(22)),
+        extra_len: u64::from(u16_at(24)),
+    };
+    if header.flags & FLAG_DATA_DESCRIPTOR != 0 {
+        return Err(CadernoError::DataDescriptorUnsupported);
+    }
+    if header.compressed == u32::MAX || header.uncompressed == u32::MAX {
+        return Err(CadernoError::Zip64Unsupported);
+    }
+    if u64::from(header.uncompressed) > MAX_ENTRY_BYTES {
+        return Err(CadernoError::EntryTooLarge);
+    }
+    Ok(header)
+}
+
+/// Inflates (or copies, when stored) the entry's JSON page, then drains any bytes left after the stream.
+fn read_page<D: Read>(data: &mut D, header: &EntryHeader) -> Result<Vec<u8>, CadernoError> {
+    let mut page = Vec::with_capacity(header.uncompressed as usize);
+    let read = match header.method {
+        METHOD_DEFLATE => DeflateDecoder::new(&mut *data)
+            .take(MAX_ENTRY_BYTES + 1)
+            .read_to_end(&mut page),
+        METHOD_STORED => data.by_ref().take(MAX_ENTRY_BYTES + 1).read_to_end(&mut page),
+        _ => return Err(CadernoError::UnsupportedCompression),
+    };
+    read.map_err(|_| CadernoError::Io)?;
+    if page.len() as u64 > MAX_ENTRY_BYTES {
+        return Err(CadernoError::EntryTooLarge);
+    }
+    // The compressed bytes left after the deflate stream (normally none) still belong to this entry...
+    io::copy(data, &mut io::sink()).map_err(|_| CadernoError::Io)?;
+    Ok(page)
 }
 
 fn read_u32<R: Read>(input: &mut R) -> io::Result<u32> {
@@ -319,33 +339,10 @@ pub fn build_test_zip(pages: &[(&str, Value)]) -> Vec<u8> {
         let compressed = encoder.finish().unwrap_or_default();
         let offset = zip.len() as u32;
 
-        let header = |signature: u32| {
-            let mut h = Vec::new();
-            h.extend_from_slice(&signature.to_le_bytes());
-            h.extend_from_slice(&20u16.to_le_bytes());
-            h.extend_from_slice(&2u16.to_le_bytes());
-            h.extend_from_slice(&METHOD_DEFLATE.to_le_bytes());
-            h.extend_from_slice(&[0u8; 4]);
-            h.extend_from_slice(&0u32.to_le_bytes());
-            h.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-            h.extend_from_slice(&(json.len() as u32).to_le_bytes());
-            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            h.extend_from_slice(&0u16.to_le_bytes());
-            h
-        };
-        zip.extend(header(LOCAL_HEADER));
+        zip.extend(zip_header(LOCAL_HEADER, name, compressed.len(), json.len()));
         zip.extend_from_slice(name.as_bytes());
         zip.extend_from_slice(&compressed);
-
-        let mut entry = vec![];
-        entry.extend_from_slice(&CENTRAL_DIRECTORY.to_le_bytes());
-        entry.extend_from_slice(&20u16.to_le_bytes());
-        entry.extend(header(0)[4..].iter());
-        entry.extend_from_slice(&[0u8; 6]);
-        entry.extend_from_slice(&0u32.to_le_bytes());
-        entry.extend_from_slice(&offset.to_le_bytes());
-        entry.extend_from_slice(name.as_bytes());
-        central.extend(entry);
+        central.extend(central_entry(name, offset, compressed.len(), json.len()));
     }
     let central_offset = zip.len() as u32;
     let central_len = central.len() as u32;
@@ -358,6 +355,33 @@ pub fn build_test_zip(pages: &[(&str, Value)]) -> Vec<u8> {
     zip.extend_from_slice(&central_offset.to_le_bytes());
     zip.extend_from_slice(&0u16.to_le_bytes());
     zip
+}
+
+fn zip_header(signature: u32, name: &str, compressed_len: usize, json_len: usize) -> Vec<u8> {
+    let mut h = Vec::new();
+    h.extend_from_slice(&signature.to_le_bytes());
+    h.extend_from_slice(&20u16.to_le_bytes());
+    h.extend_from_slice(&2u16.to_le_bytes());
+    h.extend_from_slice(&METHOD_DEFLATE.to_le_bytes());
+    h.extend_from_slice(&[0u8; 4]);
+    h.extend_from_slice(&0u32.to_le_bytes());
+    h.extend_from_slice(&(compressed_len as u32).to_le_bytes());
+    h.extend_from_slice(&(json_len as u32).to_le_bytes());
+    h.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    h.extend_from_slice(&0u16.to_le_bytes());
+    h
+}
+
+fn central_entry(name: &str, offset: u32, compressed_len: usize, json_len: usize) -> Vec<u8> {
+    let mut entry = vec![];
+    entry.extend_from_slice(&CENTRAL_DIRECTORY.to_le_bytes());
+    entry.extend_from_slice(&20u16.to_le_bytes());
+    entry.extend(zip_header(0, name, compressed_len, json_len)[4..].iter());
+    entry.extend_from_slice(&[0u8; 6]);
+    entry.extend_from_slice(&0u32.to_le_bytes());
+    entry.extend_from_slice(&offset.to_le_bytes());
+    entry.extend_from_slice(name.as_bytes());
+    entry
 }
 
 #[cfg(test)]

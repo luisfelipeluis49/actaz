@@ -26,30 +26,12 @@ struct TitleFilterTargets {
 
 pub(super) async fn title_filters(request: &Request, firm_id: i64) -> laravel::Result<(String, TitleFilters)> {
     let raw: TitleFilterTargets = request.query().await?;
-    let category_id = target_id(raw.category_id.as_ref());
-    let contact_id = target_id(raw.contact_id.as_ref());
-    if let Some(id) = category_id {
-        ensure_exists(firm_id, "finance_categories", id).await?;
-    }
-    if let Some(id) = contact_id {
-        ensure_exists(firm_id, "contacts", id).await?;
-    }
-    if raw_target_is_present(raw.category_id.as_ref()) && category_id.is_none() {
-        return Err(field_error("category_id", "Informe uma categoria válida."));
-    }
-    if raw_target_is_present(raw.contact_id.as_ref()) && contact_id.is_none() {
-        return Err(field_error("contact_id", "Informe um contato válido."));
-    }
+    let (category_id, contact_id) = filter_target_ids(firm_id, &raw).await?;
     let kind = raw_filter_text(raw.kind.as_ref(), "kind")?;
     let status = raw_filter_text(raw.status.as_ref(), "status")?;
     let due_from = raw_filter_text(raw.due_from.as_ref(), "due_from")?;
     let due_until = raw_filter_text(raw.due_until.as_ref(), "due_until")?;
-    let overdue = match raw_filter_text(raw.overdue.as_ref(), "overdue")?.as_deref() {
-        None => None,
-        Some("true") => Some(true),
-        Some("false") => Some(false),
-        Some(_) => return Err(field_error("overdue", "Selecione um filtro de vencimento válido.")),
-    };
+    let overdue = parse_overdue_filter(raw.overdue.as_ref())?;
     let filters = TitleFilters {
         kind,
         status,
@@ -65,6 +47,34 @@ pub(super) async fn title_filters(request: &Request, firm_id: i64) -> laravel::R
     }
     validate_title_filters(&filters)?;
     Ok((kind.to_owned(), filters))
+}
+
+/// Category and contact filters must reference existing rows of this firm.
+async fn filter_target_ids(firm_id: i64, raw: &TitleFilterTargets) -> laravel::Result<(Option<i64>, Option<i64>)> {
+    let category_id = target_id(raw.category_id.as_ref());
+    let contact_id = target_id(raw.contact_id.as_ref());
+    if let Some(id) = category_id {
+        ensure_exists(firm_id, "finance_categories", id).await?;
+    }
+    if let Some(id) = contact_id {
+        ensure_exists(firm_id, "contacts", id).await?;
+    }
+    if raw_target_is_present(raw.category_id.as_ref()) && category_id.is_none() {
+        return Err(field_error("category_id", "Informe uma categoria válida."));
+    }
+    if raw_target_is_present(raw.contact_id.as_ref()) && contact_id.is_none() {
+        return Err(field_error("contact_id", "Informe um contato válido."));
+    }
+    Ok((category_id, contact_id))
+}
+
+fn parse_overdue_filter(value: Option<&Value>) -> laravel::Result<Option<bool>> {
+    match raw_filter_text(value, "overdue")?.as_deref() {
+        None => Ok(None),
+        Some("true") => Ok(Some(true)),
+        Some("false") => Ok(Some(false)),
+        Some(_) => Err(field_error("overdue", "Selecione um filtro de vencimento válido.")),
+    }
 }
 
 fn raw_filter_text(value: Option<&Value>, field: &str) -> laravel::Result<Option<String>> {

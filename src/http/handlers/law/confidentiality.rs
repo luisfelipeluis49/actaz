@@ -81,93 +81,17 @@ pub struct CredentialRow {
 
 pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Confidentiality> {
     let can_manage_members = legal_case.is_sealed && CaseMemberPolicy::manage(user, legal_case).await;
-
-    let mut members = Vec::new();
-    let mut candidates = Vec::new();
-    let mut views = Vec::new();
-    let mut confidential_views = Vec::new();
-    let mut break_glass_requests = Vec::new();
     let can_manage_strict = LegalCasePolicy::manage_strict_seal(user, legal_case).await;
-    let strict_needs_membership = legal_case.is_sealed
-        && !can_manage_strict
-        && LegalCasePolicy::manage_sealed(user, legal_case.firm_id).await
-        && !CaseMember::is_member(legal_case.id, user.id).await?;
-    if !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_CONFIDENCIAL {
-        if ConfidentialAccessLogPolicy::view_for_case(user, legal_case).await {
-            confidential_views = ConfidentialAccessLog::latest_for_case(legal_case.firm_id, legal_case.id).await?;
-        }
-        let bg_rows = BreakGlassRequest::query()
-            .filter(
-                BreakGlassRequest::firm_id.eq(legal_case.firm_id) & BreakGlassRequest::legal_case_id.eq(legal_case.id),
-            )
-            .order_by(BreakGlassRequest::id.desc())
-            .limit(20)
-            .get()
-            .await?;
-        for bg in bg_rows {
-            let requester_name = User::find(bg.requester_user_id)
-                .await?
-                .map(|u| u.name)
-                .unwrap_or_else(|| "Usuário".to_string());
-            break_glass_requests.push(BreakGlassCaseRow {
-                id: bg.id,
-                requester_name,
-                justification: bg.justification_encrypted.as_str().to_string(),
-                status: bg.status,
-                expires_at: bg.expires_at,
-                revision: bg.revision,
-                created_at: bg.created_at,
-            });
-        }
-    }
-    if legal_case.is_sealed {
-        if SealedCaseViewPolicy::view_for_case(user, legal_case).await {
-            views = SealedCaseView::latest_for(legal_case).await?;
-        }
-        let rows = CaseMember::for_case(legal_case.id).await?;
-        for row in &rows {
-            if let Some(member) = User::find(row.user_id).await? {
-                members.push(MemberRow {
-                    user_id: member.id,
-                    name: member.name,
-                    added_at: row.created_at,
-                });
-            }
-        }
-        if can_manage_members {
-            let active = FirmUser::query()
-                .filter(FirmUser::firm_id.eq(legal_case.firm_id) & FirmUser::active.eq(true))
-                .get()
-                .await?;
-            for membership in active {
-                if rows.iter().any(|r| r.user_id == membership.user_id) {
-                    continue;
-                }
-                if let Some(person) = User::find(membership.user_id).await? {
-                    candidates.push(PersonOption {
-                        id: person.id,
-                        name: person.name,
-                    });
-                }
-            }
-            candidates.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-    }
-
+    let strict_needs_membership = needs_membership_for_strict(user, legal_case, can_manage_strict).await?;
+    let (confidential_views, break_glass_requests) = confidential_access(user, legal_case).await?;
+    let sealed = if legal_case.is_sealed {
+        sealed_panel(user, legal_case, can_manage_members).await?
+    } else {
+        SealedPanel::default()
+    };
     let can_view_credentials = CourtCredentialPolicy::view_any(user, legal_case.firm_id).await;
     let credentials = if can_view_credentials {
-        CourtCredential::query()
-            .filter(CourtCredential::firm_id.eq(legal_case.firm_id) & CourtCredential::legal_case_id.eq(legal_case.id))
-            .order_by(CourtCredential::portal_name.asc())
-            .get()
-            .await?
-            .into_iter()
-            .map(|c| CredentialRow {
-                id: c.id,
-                portal_name: c.portal_name,
-                court_ref: c.court_ref,
-            })
-            .collect()
+        credential_rows(legal_case).await?
     } else {
         Vec::new()
     };
@@ -178,12 +102,12 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
         strict_seal: legal_case.strict_seal,
         can_manage_strict,
         strict_needs_membership,
-        views,
+        views: sealed.views,
         confidential_views,
         break_glass_requests,
         can_manage_members,
-        members,
-        candidates,
+        members: sealed.members,
+        candidates: sealed.candidates,
         can_view_credentials,
         can_manage_credentials: CourtCredentialPolicy::create(user, legal_case.firm_id).await,
         credentials,
@@ -192,4 +116,119 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
         can_handle_erasure: LegalCasePolicy::handle_erasure_request(user, legal_case).await,
         retention_until: retention::archived_on(legal_case).map(retention::retention_ends_on),
     })
+}
+
+async fn needs_membership_for_strict(
+    user: &User,
+    legal_case: &LegalCase,
+    can_manage_strict: bool,
+) -> laravel::Result<bool> {
+    Ok(legal_case.is_sealed
+        && !can_manage_strict
+        && LegalCasePolicy::manage_sealed(user, legal_case.firm_id).await
+        && !CaseMember::is_member(legal_case.id, user.id).await?)
+}
+
+/// Access logs (when the user may see them) and break-glass requests of a confidential case.
+async fn confidential_access(
+    user: &User,
+    legal_case: &LegalCase,
+) -> laravel::Result<(Vec<ConfidentialAccessRow>, Vec<BreakGlassCaseRow>)> {
+    if legal_case.is_sealed || legal_case.confidentiality_level != LEVEL_CONFIDENCIAL {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut confidential_views = Vec::new();
+    if ConfidentialAccessLogPolicy::view_for_case(user, legal_case).await {
+        confidential_views = ConfidentialAccessLog::latest_for_case(legal_case.firm_id, legal_case.id).await?;
+    }
+    let bg_rows = BreakGlassRequest::query()
+        .filter(BreakGlassRequest::firm_id.eq(legal_case.firm_id) & BreakGlassRequest::legal_case_id.eq(legal_case.id))
+        .order_by(BreakGlassRequest::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let mut break_glass_requests = Vec::with_capacity(bg_rows.len());
+    for bg in bg_rows {
+        let requester_name = User::find(bg.requester_user_id)
+            .await?
+            .map(|u| u.name)
+            .unwrap_or_else(|| "Usuário".to_string());
+        break_glass_requests.push(BreakGlassCaseRow {
+            id: bg.id,
+            requester_name,
+            justification: bg.justification_encrypted.as_str().to_string(),
+            status: bg.status,
+            expires_at: bg.expires_at,
+            revision: bg.revision,
+            created_at: bg.created_at,
+        });
+    }
+    Ok((confidential_views, break_glass_requests))
+}
+
+/// The view log, allow-list and candidates of a sealed case.
+#[derive(Default)]
+struct SealedPanel {
+    views: Vec<ViewLogRow>,
+    members: Vec<MemberRow>,
+    candidates: Vec<PersonOption>,
+}
+
+async fn sealed_panel(user: &User, legal_case: &LegalCase, can_manage_members: bool) -> laravel::Result<SealedPanel> {
+    let mut panel = SealedPanel::default();
+    if SealedCaseViewPolicy::view_for_case(user, legal_case).await {
+        panel.views = SealedCaseView::latest_for(legal_case).await?;
+    }
+    let rows = CaseMember::for_case(legal_case.id).await?;
+    for row in &rows {
+        if let Some(member) = User::find(row.user_id).await? {
+            panel.members.push(MemberRow {
+                user_id: member.id,
+                name: member.name,
+                added_at: row.created_at,
+            });
+        }
+    }
+    if can_manage_members {
+        panel.candidates = member_candidates(legal_case, &rows).await?;
+    }
+    Ok(panel)
+}
+
+/// Active firm members not yet on the allow-list, sorted by name.
+async fn member_candidates(legal_case: &LegalCase, members: &[CaseMember]) -> laravel::Result<Vec<PersonOption>> {
+    let active = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(legal_case.firm_id) & FirmUser::active.eq(true))
+        .get()
+        .await?;
+    let mut candidates = Vec::new();
+    for membership in active {
+        if members.iter().any(|r| r.user_id == membership.user_id) {
+            continue;
+        }
+        if let Some(person) = User::find(membership.user_id).await? {
+            candidates.push(PersonOption {
+                id: person.id,
+                name: person.name,
+            });
+        }
+    }
+    candidates.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(candidates)
+}
+
+async fn credential_rows(legal_case: &LegalCase) -> laravel::Result<Vec<CredentialRow>> {
+    let credentials = CourtCredential::query()
+        .filter(CourtCredential::firm_id.eq(legal_case.firm_id) & CourtCredential::legal_case_id.eq(legal_case.id))
+        .order_by(CourtCredential::portal_name.asc())
+        .get()
+        .await?;
+    Ok(credentials
+        .into_iter()
+        .map(|c| CredentialRow {
+            id: c.id,
+            portal_name: c.portal_name,
+            court_ref: c.court_ref,
+        })
+        .collect())
 }

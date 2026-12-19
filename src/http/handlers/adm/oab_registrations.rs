@@ -44,6 +44,50 @@ pub struct UpdateOabRegistrationInput {
     pub active: bool,
 }
 
+async fn load_membership(firm_id: i64, member_id: i64) -> laravel::Result<FirmUser> {
+    FirmUser::query()
+        .filter(FirmUser::id.eq(member_id) & FirmUser::firm_id.eq(firm_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// The same number in the same state can be registered once per firm.
+async fn ensure_not_duplicate(firm_id: i64, number: String, state: String) -> laravel::Result<()> {
+    let duplicate = MemberOabRegistration::query()
+        .filter(
+            MemberOabRegistration::firm_id.eq(firm_id)
+                & MemberOabRegistration::number.eq(number)
+                & MemberOabRegistration::state.eq(state),
+        )
+        .exists()
+        .await?;
+    if duplicate {
+        return Err(invalid("number", "Esta inscrição já está cadastrada no escritório."));
+    }
+    Ok(())
+}
+
+/// A member may hold only one active principal registration; further ones are supplementary.
+async fn ensure_no_active_principal(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    let has_principal = MemberOabRegistration::query()
+        .filter(
+            MemberOabRegistration::firm_id.eq(firm_id)
+                & MemberOabRegistration::user_id.eq(user_id)
+                & MemberOabRegistration::kind.eq(OAB_KIND_PRINCIPAL)
+                & MemberOabRegistration::active.eq(true),
+        )
+        .exists()
+        .await?;
+    if has_principal {
+        return Err(invalid(
+            "kind",
+            "Este membro já tem uma inscrição principal ativa; cadastre a nova como suplementar.",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(member_id): Params<i64>,
@@ -53,11 +97,7 @@ pub async fn store(
     user.authorize(MemberOabRegistrationPolicy::manage_any, ctx.firm.id)
         .await?;
 
-    let membership = FirmUser::query()
-        .filter(FirmUser::id.eq(member_id) & FirmUser::firm_id.eq(ctx.firm.id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let membership = load_membership(ctx.firm.id, member_id).await?;
 
     let Some(number) = normalize_number(&input.number) else {
         return Err(invalid(
@@ -66,34 +106,9 @@ pub async fn store(
         ));
     };
 
-    let duplicate = MemberOabRegistration::query()
-        .filter(
-            MemberOabRegistration::firm_id.eq(ctx.firm.id)
-                & MemberOabRegistration::number.eq(number.clone())
-                & MemberOabRegistration::state.eq(input.state.clone()),
-        )
-        .exists()
-        .await?;
-    if duplicate {
-        return Err(invalid("number", "Esta inscrição já está cadastrada no escritório."));
-    }
-
+    ensure_not_duplicate(ctx.firm.id, number.clone(), input.state.clone()).await?;
     if input.kind == OAB_KIND_PRINCIPAL {
-        let has_principal = MemberOabRegistration::query()
-            .filter(
-                MemberOabRegistration::firm_id.eq(ctx.firm.id)
-                    & MemberOabRegistration::user_id.eq(membership.user_id)
-                    & MemberOabRegistration::kind.eq(OAB_KIND_PRINCIPAL)
-                    & MemberOabRegistration::active.eq(true),
-            )
-            .exists()
-            .await?;
-        if has_principal {
-            return Err(invalid(
-                "kind",
-                "Este membro já tem uma inscrição principal ativa; cadastre a nova como suplementar.",
-            ));
-        }
+        ensure_no_active_principal(ctx.firm.id, membership.user_id).await?;
     }
 
     let registration = create!(MemberOabRegistration {
@@ -106,8 +121,18 @@ pub async fn store(
     })
     .await?;
 
+    record_registration_created(&user, ctx.firm.id, &registration).await?;
+
+    Ok(Redirect::to(USERS_PATH).with("status", "Inscrição na OAB cadastrada."))
+}
+
+async fn record_registration_created(
+    user: &User,
+    firm_id: i64,
+    registration: &MemberOabRegistration,
+) -> laravel::Result<()> {
     record_activity(
-        Some(ctx.firm.id),
+        Some(firm_id),
         Some(user.id),
         "oab_registration.created",
         Some(SUBJECT_TYPE),
@@ -115,8 +140,7 @@ pub async fn store(
         json!({ "user_id": registration.user_id, "state": registration.state, "kind": registration.kind }),
     )
     .await?;
-
-    Ok(Redirect::to(USERS_PATH).with("status", "Inscrição na OAB cadastrada."))
+    Ok(())
 }
 
 pub async fn update(

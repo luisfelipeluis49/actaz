@@ -28,6 +28,8 @@ pub const MAX_INDEX_MONTHS: i64 = 600;
 pub const MAX_PERIOD_DAYS: i64 = 365 * 60;
 /// Commercial month used for pro-rata and monthly interest (TODO(legal), ADR 0070).
 pub const COMMERCIAL_MONTH_DAYS: i64 = 30;
+/// Error for any intermediate overflow while computing a schedule from the principal.
+const PRINCIPAL_OVERFLOW: CalcError = CalcError::new("principal", "overflow");
 
 /// A validation failure. `field` names the input and `reason` is a stable key that the HTTP layer translates to pt-BR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,18 +166,8 @@ pub fn expected_index_months(start: Date, end: Date) -> CalcResult<Vec<(i32, u32
     Ok((first..=last).map(month_from_number).collect())
 }
 
-/// Corrects `principal` month by month with the given index series, rounding half-up to cents after each month,
-/// then adds interest over the calendar days between `start` and `end`.
-pub fn correct_debt(
-    principal: i64,
-    start: Date,
-    end: Date,
-    indices: &[MonthlyIndex],
-    interest_rate: Ratio,
-    mode: InterestMode,
-) -> CalcResult<CorrectionResult> {
-    let principal = check_amount("principal", principal)?;
-    let interest_rate = check_monthly_rate("interest_rate", interest_rate)?;
+/// Calendar days from `start` to `end`, rejecting a reversed or over-long period.
+fn checked_period_days(start: Date, end: Date) -> CalcResult<i64> {
     let days = days_between(start, end);
     if days < 0 {
         return Err(CalcError::new("end", "order"));
@@ -183,16 +175,27 @@ pub fn correct_debt(
     if days > MAX_PERIOD_DAYS {
         return Err(CalcError::new("end", "period"));
     }
+    Ok(days)
+}
 
-    let expected = expected_index_months(start, end)?;
+/// The index series must cover exactly the expected months, in any order.
+fn check_index_months(indices: &[MonthlyIndex], expected: &[(i32, u32)]) -> CalcResult<()> {
     let mut provided: Vec<(i32, u32)> = indices.iter().map(|entry| (entry.year, entry.month)).collect();
     provided.sort_unstable();
-    let mut wanted = expected.clone();
+    let mut wanted = expected.to_vec();
     wanted.sort_unstable();
     if provided != wanted {
         return Err(CalcError::new("indices", "index_months"));
     }
+    Ok(())
+}
 
+/// Applies each month's index in order and returns the steps with the final corrected amount.
+fn apply_index_steps(
+    principal: i64,
+    expected: Vec<(i32, u32)>,
+    indices: &[MonthlyIndex],
+) -> CalcResult<(Vec<IndexStep>, i64)> {
     let mut steps = Vec::with_capacity(expected.len());
     let mut current = principal;
     for (year, month) in expected {
@@ -212,8 +215,25 @@ pub fn correct_debt(
         });
         current = after;
     }
+    Ok((steps, current))
+}
 
-    let corrected = current;
+/// Corrects `principal` month by month with the given index series, rounding half-up to cents after each month,
+/// then adds interest over the calendar days between `start` and `end`.
+pub fn correct_debt(
+    principal: i64,
+    start: Date,
+    end: Date,
+    indices: &[MonthlyIndex],
+    interest_rate: Ratio,
+    mode: InterestMode,
+) -> CalcResult<CorrectionResult> {
+    let principal = check_amount("principal", principal)?;
+    let interest_rate = check_monthly_rate("interest_rate", interest_rate)?;
+    let days = checked_period_days(start, end)?;
+    let expected = expected_index_months(start, end)?;
+    check_index_months(indices, &expected)?;
+    let (steps, corrected) = apply_index_steps(principal, expected, indices)?;
     let interest_amount =
         interest(corrected, days, interest_rate, mode).ok_or(CalcError::new("interest_rate", "overflow"))?;
     let total = corrected
@@ -293,44 +313,68 @@ pub fn installment_plan(
     if !(1..=MAX_INSTALLMENT_MONTHS).contains(&months) {
         return Err(CalcError::new("months", "months"));
     }
-    let overflow = CalcError::new("principal", "overflow");
-    let rate_scaled = i128::from(rate.ppm()) * (FACTOR_SCALE / PPM);
+    let price = price_instalment(principal, rate, months, system)?;
+    let (rows, total_paid, total_interest) = amortization_schedule(principal, months, rate, price)?;
 
-    // Constant Price instalment (PMT = P × i × F / (F − 1), F = (1 + i)^n). Unused for SAC.
-    let price_instalment: Option<i64> = match system {
-        AmortizationSystem::Sac => None,
-        AmortizationSystem::Price if rate == Ratio::ZERO => Some(
-            div_round(i128::from(principal), i128::from(months))
+    Ok(InstallmentPlan {
+        principal,
+        months,
+        rate_ppm: rate.ppm(),
+        system,
+        rows,
+        total_paid,
+        total_interest,
+    })
+}
+
+/// Constant Price instalment (PMT = P × i × F / (F − 1), F = (1 + i)^n). `None` for SAC.
+fn price_instalment(principal: i64, rate: Ratio, months: u32, system: AmortizationSystem) -> CalcResult<Option<i64>> {
+    match system {
+        AmortizationSystem::Sac => Ok(None),
+        AmortizationSystem::Price if rate == Ratio::ZERO => {
+            let value = div_round(i128::from(principal), i128::from(months))
                 .and_then(|v| i64::try_from(v).ok())
-                .ok_or(overflow)?,
-        ),
+                .ok_or(PRINCIPAL_OVERFLOW)?;
+            Ok(Some(value))
+        }
         AmortizationSystem::Price => {
             // The scale factors cancel: numerator P·i_S·F_S over denominator S·(F_S − S).
-            let factor = growth_factor(rate, months).ok_or(overflow)?;
+            let rate_scaled = i128::from(rate.ppm()) * (FACTOR_SCALE / PPM);
+            let factor = growth_factor(rate, months).ok_or(PRINCIPAL_OVERFLOW)?;
             let numerator = i128::from(principal)
                 .checked_mul(rate_scaled)
                 .and_then(|value| value.checked_mul(factor))
-                .ok_or(overflow)?;
-            let denominator = FACTOR_SCALE.checked_mul(factor - FACTOR_SCALE).ok_or(overflow)?;
-            let pmt = div_round(numerator, denominator).ok_or(overflow)?;
-            Some(i64::try_from(pmt).map_err(|_| overflow)?)
+                .ok_or(PRINCIPAL_OVERFLOW)?;
+            let denominator = FACTOR_SCALE
+                .checked_mul(factor - FACTOR_SCALE)
+                .ok_or(PRINCIPAL_OVERFLOW)?;
+            let pmt = div_round(numerator, denominator).ok_or(PRINCIPAL_OVERFLOW)?;
+            Ok(Some(i64::try_from(pmt).map_err(|_| PRINCIPAL_OVERFLOW)?))
         }
-    };
+    }
+}
 
+/// Walks the schedule month by month and returns the rows with the total paid and total interest.
+fn amortization_schedule(
+    principal: i64,
+    months: u32,
+    rate: Ratio,
+    price: Option<i64>,
+) -> CalcResult<(Vec<Installment>, i64, i64)> {
+    let rate_scaled = i128::from(rate.ppm()) * (FACTOR_SCALE / PPM);
     let sac_amortization = principal / i64::from(months);
     let mut balance = principal;
     let mut rows = Vec::with_capacity(months as usize);
     let mut total_paid: i64 = 0;
     let mut total_interest: i64 = 0;
     for number in 1..=months {
-        let interest_scaled = i128::from(balance).checked_mul(rate_scaled).ok_or(overflow)?;
-        let interest_amount =
-            i64::try_from(div_round(interest_scaled, FACTOR_SCALE).ok_or(overflow)?).map_err(|_| overflow)?;
-        let last = number == months;
-        let amortization = if last {
+        let interest_scaled = i128::from(balance).checked_mul(rate_scaled).ok_or(PRINCIPAL_OVERFLOW)?;
+        let interest_amount = i64::try_from(div_round(interest_scaled, FACTOR_SCALE).ok_or(PRINCIPAL_OVERFLOW)?)
+            .map_err(|_| PRINCIPAL_OVERFLOW)?;
+        let amortization = if number == months {
             balance
         } else {
-            match price_instalment {
+            match price {
                 Some(instalment) => instalment - interest_amount,
                 None => sac_amortization,
             }
@@ -347,16 +391,7 @@ pub fn installment_plan(
             balance,
         });
     }
-
-    Ok(InstallmentPlan {
-        principal,
-        months,
-        rate_ppm: rate.ppm(),
-        system,
-        rows,
-        total_paid,
-        total_interest,
-    })
+    Ok((rows, total_paid, total_interest))
 }
 
 /// ISO date for JSON output (`yyyy-mm-dd`).

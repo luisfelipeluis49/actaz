@@ -121,6 +121,23 @@ async fn update(
     Ok(Redirect::to(BOARD))
 }
 
+/// The adjacent open stage on the requested side of `stage`, if there is one.
+async fn find_neighbor(firm_id: i64, stage: &FunnelStage, earlier: bool) -> laravel::Result<Option<FunnelStage>> {
+    let open = FunnelStage::firm_id.eq(firm_id) & FunnelStage::kind.eq("open");
+    let neighbor = if earlier {
+        FunnelStage::query()
+            .filter(open & FunnelStage::position.lt(stage.position))
+            .order_by(FunnelStage::position.desc())
+    } else {
+        FunnelStage::query()
+            .filter(open & FunnelStage::position.gt(stage.position))
+            .order_by(FunnelStage::position.asc())
+    }
+    .first()
+    .await?;
+    Ok(neighbor)
+}
+
 async fn reorder(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -135,13 +152,7 @@ async fn reorder(
         if stage.kind != "open" {
             return Err(field_error("direction", "Altere a ordem apenas das etapas em aberto."));
         }
-        let open = FunnelStage::firm_id.eq(firm_id) & FunnelStage::kind.eq("open");
-        let neighbor = if input.direction == "earlier" {
-            FunnelStage::query().filter(open & FunnelStage::position.lt(stage.position)).order_by(FunnelStage::position.desc())
-        } else {
-            FunnelStage::query().filter(open & FunnelStage::position.gt(stage.position)).order_by(FunnelStage::position.asc())
-        }.first().await?;
-
+        let neighbor = find_neighbor(firm_id, &stage, input.direction == "earlier").await?;
         if let Some(neighbor) = neighbor {
             query!("UPDATE funnel_stages SET position = CASE WHEN id = {id} THEN {neighbor.position} ELSE {stage.position} END
                     WHERE firm_id = {firm_id} AND id IN ({id}, {neighbor.id})")
@@ -166,38 +177,44 @@ async fn reorder(
     Ok(Redirect::to(BOARD))
 }
 
+/// Only open stages can go, and only once their opportunities have moved and another open stage remains.
+async fn ensure_removable(firm_id: i64, id: i64, stage: &FunnelStage) -> laravel::Result<()> {
+    if stage.kind != "open" {
+        return Err(field_error(
+            "stage",
+            "As etapas de ganho e perda não podem ser removidas.",
+        ));
+    }
+    if Opportunity::query()
+        .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::stage_id.eq(id))
+        .exists()
+        .await?
+    {
+        return Err(field_error(
+            "stage",
+            "Mova as oportunidades desta etapa antes de removê-la.",
+        ));
+    }
+    if !FunnelStage::query()
+        .filter(FunnelStage::firm_id.eq(firm_id) & FunnelStage::kind.eq("open") & FunnelStage::id.ne(id))
+        .exists()
+        .await?
+    {
+        return Err(field_error(
+            "stage",
+            "Mantenha ao menos uma etapa em aberto para novos atendimentos.",
+        ));
+    }
+    Ok(())
+}
+
 async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let firm_id = FirmContext::resolve_for_user(&user).await?.firm.id;
     db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
         let stage = find_stage(firm_id, id).await?;
         user.authorize(FunnelStagePolicy::manage, firm_id).await?;
-        if stage.kind != "open" {
-            return Err(field_error(
-                "stage",
-                "As etapas de ganho e perda não podem ser removidas.",
-            ));
-        }
-        if Opportunity::query()
-            .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::stage_id.eq(id))
-            .exists()
-            .await?
-        {
-            return Err(field_error(
-                "stage",
-                "Mova as oportunidades desta etapa antes de removê-la.",
-            ));
-        }
-        if !FunnelStage::query()
-            .filter(FunnelStage::firm_id.eq(firm_id) & FunnelStage::kind.eq("open") & FunnelStage::id.ne(id))
-            .exists()
-            .await?
-        {
-            return Err(field_error(
-                "stage",
-                "Mantenha ao menos uma etapa em aberto para novos atendimentos.",
-            ));
-        }
+        ensure_removable(firm_id, id, &stage).await?;
         query!("DELETE FROM funnel_stages WHERE firm_id = {firm_id} AND id = {id}")
             .delete()
             .await?;

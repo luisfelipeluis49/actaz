@@ -5,7 +5,7 @@ use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
+use crate::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, PublicSiteIdentity, WebsiteTransferMechanism};
 use crate::models::{Firm, FirmPolicy, FirmSiteTheme, User};
 use crate::services::agent_routing::{self, FirmMonthlyUsage};
 use crate::services::site_theme::{self, ResolvedSiteTheme};
@@ -34,21 +34,13 @@ async fn manageable_firm(user: &User, firm_id: i64) -> laravel::Result<Firm> {
     Ok(firm)
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
-    let identity = ctx.firm.public_site_identity.unwrap_or_default();
-    let ai_monthly_tokens_used = FirmMonthlyUsage::load(ctx.firm.id).await?.tokens_used;
-    let ai_max_tier = agent_routing::tier_label(identity.effective_ai_max_tier());
-    let theme = match FirmSiteTheme::query()
-        .filter(FirmSiteTheme::firm_id.eq(ctx.firm.id))
-        .first()
-        .await?
-    {
-        Some(row) => ResolvedSiteTheme::from_model(&row, false, ctx.firm.id),
-        None => ResolvedSiteTheme::default_theme(),
-    };
-    let props_identity = json!({
+/// Serialises the site identity for the settings page; the AI usage figures are resolved by the caller.
+fn identity_props(
+    identity: PublicSiteIdentity,
+    ai_max_tier: impl serde::Serialize,
+    ai_monthly_tokens_used: impl serde::Serialize,
+) -> serde_json::Value {
+    json!({
         "responsible_name": identity.responsible_name,
         "registrations": identity.registrations,
         "revocation_email": identity.revocation_email,
@@ -70,7 +62,24 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "ai_classifier_enabled": identity.ai_classifier_enabled,
         "ai_limits_confirmed_on": identity.ai_limits_confirmed_on,
         "ai_monthly_tokens_used": ai_monthly_tokens_used,
-    });
+    })
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
+    let identity = ctx.firm.public_site_identity.unwrap_or_default();
+    let ai_monthly_tokens_used = FirmMonthlyUsage::load(ctx.firm.id).await?.tokens_used;
+    let ai_max_tier = agent_routing::tier_label(identity.effective_ai_max_tier());
+    let theme = match FirmSiteTheme::query()
+        .filter(FirmSiteTheme::firm_id.eq(ctx.firm.id))
+        .first()
+        .await?
+    {
+        Some(row) => ResolvedSiteTheme::from_model(&row, false, ctx.firm.id),
+        None => ResolvedSiteTheme::default_theme(),
+    };
+    let props_identity = identity_props(identity, ai_max_tier, ai_monthly_tokens_used);
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
         props! {

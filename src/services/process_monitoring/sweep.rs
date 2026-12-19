@@ -59,12 +59,7 @@ pub async fn sweep(source: &dyn ProcessDataSource, limiter: &ProviderLimiter) ->
 
     let mut report = SweepReport::default();
     for monitor in due {
-        let digits: String = monitor
-            .cnj_number_encrypted
-            .as_str()
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect();
+        let digits = cnj_digits(&monitor);
         if digits.len() != 20 {
             record_failure(&monitor, REASON_INVALID_CNJ).await?;
             report.checked += 1;
@@ -77,24 +72,49 @@ pub async fn sweep(source: &dyn ProcessDataSource, limiter: &ProviderLimiter) ->
         };
         limiter.acquire().await;
         report.checked += 1;
-        match source.fetch(&request).await {
-            Ok(movements) => {
-                let (new, notified) = Box::pin(record_success(&monitor, key, movements)).await?;
-                report.new_movements += new;
-                report.notified += notified;
-            }
-            Err(SourceError { reason, .. }) => {
-                record_failure(&monitor, reason).await?;
-                report.failed += 1;
-                if reason == super::REASON_RATE_LIMITED {
-                    limiter.pause().await;
-                    report.rate_limited = true;
-                    break;
-                }
-            }
+        if fetch_and_record(source, limiter, key, &monitor, &request, &mut report).await? {
+            break;
         }
     }
     Ok(report)
+}
+
+/// Fetches one monitor's movements and records the answer. Returns `true` when the provider rate-limited the run.
+async fn fetch_and_record(
+    source: &dyn ProcessDataSource,
+    limiter: &ProviderLimiter,
+    key: &'static str,
+    monitor: &DueMonitor,
+    request: &MovementQuery,
+    report: &mut SweepReport,
+) -> laravel::Result<bool> {
+    match source.fetch(request).await {
+        Ok(movements) => {
+            let (new, notified) = Box::pin(record_success(monitor, key, movements)).await?;
+            report.new_movements += new;
+            report.notified += notified;
+            Ok(false)
+        }
+        Err(SourceError { reason, .. }) => {
+            record_failure(monitor, reason).await?;
+            report.failed += 1;
+            if reason != super::REASON_RATE_LIMITED {
+                return Ok(false);
+            }
+            limiter.pause().await;
+            report.rate_limited = true;
+            Ok(true)
+        }
+    }
+}
+
+fn cnj_digits(monitor: &DueMonitor) -> String {
+    monitor
+        .cnj_number_encrypted
+        .as_str()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect()
 }
 
 async fn record_failure(monitor: &DueMonitor, reason: &'static str) -> laravel::Result<()> {
@@ -153,36 +173,7 @@ async fn record_success(
             return Ok((0, 0));
         };
         let status = if locked.first_sync { "lida" } else { "nova" };
-
-        let mut new_count = 0_u32;
-        for movement in movements.iter().take(MAX_MOVEMENTS_PER_FETCH) {
-            let source_id = movement.source_movement_id.trim();
-            if source_id.is_empty() || source_id.chars().count() > 160 || movement.description.trim().is_empty() {
-                continue;
-            }
-            let sealed = laravel::crypt::encrypt_string(&truncated(&movement.description, MAX_DESCRIPTION_CHARS))?;
-            let digest = movement_digest(firm_id, &canonical(movement))?;
-            let code = movement
-                .code
-                .as_deref()
-                .map(|code| truncated(code.trim(), 40))
-                .filter(|code| !code.is_empty());
-            let occurred = movement.occurred_unix as f64;
-            let inserted = query!(
-                "INSERT INTO process_movements
-                    (firm_id, monitor_id, source, source_movement_id, occurred_at, code, description_encrypted,
-                     raw_sha256, status)
-                    VALUES ({firm_id}, {id}, {source_key}, {source_id}, to_timestamp({occurred}::double precision),
-                            {code}, {sealed}, {digest}, {status})
-                    ON CONFLICT (firm_id, source, source_movement_id) DO NOTHING
-                    RETURNING id"
-            )
-            .scalar::<i64>()
-            .await?;
-            if inserted.is_some() {
-                new_count += 1;
-            }
-        }
+        let new_count = insert_movements(firm_id, id, source_key, status, &movements).await?;
 
         query!(
             "UPDATE process_monitors
@@ -194,24 +185,70 @@ async fn record_success(
 
         let mut notified = 0_u32;
         if new_count > 0 && !locked.first_sync {
-            let case_id = locked.legal_case_id;
-            // Never the case title, the number or the movement text: the page, behind the case's visibility rules, has them.
-            let title = "Novos andamentos em processo monitorado";
-            let body = format!("{new_count} andamento(s) aguardam triagem. Nenhum prazo é criado automaticamente.");
-            let link = format!("/erp/juridico/cases/{case_id}");
-            for user_id in recipients_for(firm_id, case_id, locked.created_by_user_id).await? {
-                query!(
-                    "INSERT INTO in_app_notifications (firm_id, user_id, kind, title, body, link_url)
-                        VALUES ({firm_id}, {user_id}, {NOTIFICATION_KIND}, {title}, {body}, {link})"
-                )
-                .statement()
-                .await?;
-                notified += 1;
-            }
+            notified = notify_team(firm_id, locked.legal_case_id, locked.created_by_user_id, new_count).await?;
         }
         Ok((new_count, notified))
     })
     .await
+}
+
+/// Inserts the answer's usable movements (the first `MAX_MOVEMENTS_PER_FETCH`). Returns how many were new.
+async fn insert_movements(
+    firm_id: i64,
+    id: i64,
+    source_key: &'static str,
+    status: &'static str,
+    movements: &[RawMovement],
+) -> laravel::Result<u32> {
+    let mut new_count = 0_u32;
+    for movement in movements.iter().take(MAX_MOVEMENTS_PER_FETCH) {
+        let source_id = movement.source_movement_id.trim();
+        if source_id.is_empty() || source_id.chars().count() > 160 || movement.description.trim().is_empty() {
+            continue;
+        }
+        let sealed = laravel::crypt::encrypt_string(&truncated(&movement.description, MAX_DESCRIPTION_CHARS))?;
+        let digest = movement_digest(firm_id, &canonical(movement))?;
+        let code = movement
+            .code
+            .as_deref()
+            .map(|code| truncated(code.trim(), 40))
+            .filter(|code| !code.is_empty());
+        let occurred = movement.occurred_unix as f64;
+        let inserted = query!(
+            "INSERT INTO process_movements
+                (firm_id, monitor_id, source, source_movement_id, occurred_at, code, description_encrypted,
+                 raw_sha256, status)
+                VALUES ({firm_id}, {id}, {source_key}, {source_id}, to_timestamp({occurred}::double precision),
+                        {code}, {sealed}, {digest}, {status})
+                ON CONFLICT (firm_id, source, source_movement_id) DO NOTHING
+                RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
+        if inserted.is_some() {
+            new_count += 1;
+        }
+    }
+    Ok(new_count)
+}
+
+/// Tells the case's team about new movements (never the case title, number or text). Returns how many were told.
+async fn notify_team(firm_id: i64, case_id: i64, enabled_by: Option<i64>, new_count: u32) -> laravel::Result<u32> {
+    // Never the case title, the number or the movement text: the page, behind the case's visibility rules, has them.
+    let title = "Novos andamentos em processo monitorado";
+    let body = format!("{new_count} andamento(s) aguardam triagem. Nenhum prazo é criado automaticamente.");
+    let link = format!("/erp/juridico/cases/{case_id}");
+    let mut notified = 0_u32;
+    for user_id in recipients_for(firm_id, case_id, enabled_by).await? {
+        query!(
+            "INSERT INTO in_app_notifications (firm_id, user_id, kind, title, body, link_url)
+                VALUES ({firm_id}, {user_id}, {NOTIFICATION_KIND}, {title}, {body}, {link})"
+        )
+        .statement()
+        .await?;
+        notified += 1;
+    }
+    Ok(notified)
 }
 
 /// The case's responsible lawyer and team (plus the member who enabled the monitor), each an active member who may

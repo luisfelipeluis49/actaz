@@ -1,4 +1,4 @@
-use super::support::{deadline_form, world};
+use super::support::{World, deadline_form, world};
 use app::models::{Deadline, LegalCase};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -197,6 +197,24 @@ async fn substantive_deadlines_store_their_nature_and_default_to_judicial(app: A
     // Extrajudicial: not extended (CC Art. 132 §1º) → 11/08. Judicial (and unset): extended → Wed 12/08/2026.
     let w = world().await?;
 
+    assert_extrajudicial_and_default_judicial_rows(&app, &w).await;
+    assert_procedural_drops_the_nature(&app, &w).await?;
+    assert_legacy_null_nature_recalculates_as_judicial(&w).await?;
+
+    // The preview takes the nature too.
+    app.get(format!(
+        "/erp/juridico/prazos/calculo?legal_case_id={}&kind=substantive&trigger_kind=manual&trigger_date=2026-07-12&length=30&unit=days&court_ref=4.03&substantive_nature=extrajudicial",
+        w.case_a.id
+    ))
+    .acting_as(&w.admin_a)
+    .await
+    .assert_ok()
+    .assert_json_path("calculation.fatal_date", "2026-08-11");
+
+    Ok(())
+}
+
+async fn assert_extrajudicial_and_default_judicial_rows(app: &Application, w: &World) {
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
         .form(substantive_form(w.case_a.id, Some("extrajudicial")))
@@ -228,7 +246,9 @@ async fn substantive_deadlines_store_their_nature_and_default_to_judicial(app: A
         }),
     )
     .await;
+}
 
+async fn assert_procedural_drops_the_nature(app: &Application, w: &World) -> laravel::Result<()> {
     // A procedural deadline never stores a nature, even if one is sent.
     let mut procedural = deadline_form(w.case_a.id, w.admin_a.id);
     procedural.push(("substantive_nature", "extrajudicial".to_string()));
@@ -243,7 +263,10 @@ async fn substantive_deadlines_store_their_nature_and_default_to_judicial(app: A
         .await?
         .expect("procedural deadline");
     assert!(stored.substantive_nature.is_none());
+    Ok(())
+}
 
+async fn assert_legacy_null_nature_recalculates_as_judicial(w: &World) -> laravel::Result<()> {
     // A substantive deadline stored before #98 (NULL nature) is recalculated as judicial.
     let legacy = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
@@ -260,16 +283,6 @@ async fn substantive_deadlines_store_their_nature_and_default_to_judicial(app: A
     assert_eq!(request.substantive_nature, None);
     let calculation = app::models::deadline::calculate_or_invalid(w.firm_a.id, &request).await?;
     assert_eq!(calculation.fatal_date.to_string(), "2026-08-12");
-
-    // The preview takes the nature too.
-    app.get(format!(
-        "/erp/juridico/prazos/calculo?legal_case_id={}&kind=substantive&trigger_kind=manual&trigger_date=2026-07-12&length=30&unit=days&court_ref=4.03&substantive_nature=extrajudicial",
-        w.case_a.id
-    ))
-    .acting_as(&w.admin_a)
-    .await
-    .assert_ok()
-    .assert_json_path("calculation.fatal_date", "2026-08-11");
 
     Ok(())
 }

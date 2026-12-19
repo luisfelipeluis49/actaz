@@ -1,10 +1,13 @@
 use laravel::crypt::Encrypted;
-use laravel::db;
+use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::helpers::{audit, invalid};
 use crate::services::finance;
 use crate::services::finance::NewEntry;
+
+/// Statement line row as read for entry creation: account, posted date, signed amount, memo.
+type LineRow = (i64, String, i64, Encrypted<String>);
 
 pub async fn confirm_match(
     firm_id: i64,
@@ -48,15 +51,72 @@ pub async fn create_from_line(
     created_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
-    db::transaction(async |tx| {
-        let line = tx.query("SELECT account_id, posted_on::text, amount_cents, memo_encrypted FROM bank_statement_lines WHERE firm_id = $1 AND id = $2")
-            .bind(firm_id).bind(line_id).select_one_as::<(i64, String, i64, Encrypted<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
-        let direction = if line.2 > 0 { "entrada" } else { "saida" };
-        let amount_cents = line.2.checked_abs().ok_or_else(|| invalid("amount", "O valor da linha é inválido."))?;
-        let competence_month = format!("{}-01", &line.1[..7]);
-        let description = line.3.as_str().to_owned();
-        finance::ensure_manual_entry_category_allowed(tx, firm_id, category_id).await?;
-        let entry_id = finance::create_entry_tx(tx, firm_id, NewEntry {
+    db::transaction(async |tx| create_from_line_tx(tx, firm_id, line_id, category_id, created_by, audit_user_id).await)
+        .await
+}
+
+async fn create_from_line_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    line_id: i64,
+    category_id: i64,
+    created_by: i64,
+    audit_user_id: i64,
+) -> laravel::Result<i64> {
+    let line = tx.query("SELECT account_id, posted_on::text, amount_cents, memo_encrypted FROM bank_statement_lines WHERE firm_id = $1 AND id = $2")
+        .bind(firm_id).bind(line_id).select_one_as::<LineRow>().await?.ok_or_else(|| laravel::abort(404))?;
+    let entry_id = create_entry_for_line_tx(tx, firm_id, &line, category_id, created_by, audit_user_id).await?;
+    tx.query("SELECT id FROM finance_entries WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(entry_id)
+        .select_as::<(i64,)>()
+        .await?;
+    let status = tx
+        .query("SELECT status FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(line_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if status != "pendente" {
+        return Err(invalid("line_id", "Esta linha bancária não está pendente."));
+    }
+    tx.query("INSERT INTO bank_reconciliation_matches (firm_id, account_id, line_id, entry_id, matched_by) VALUES ($1, $2, $3, $4, $5)")
+        .bind(firm_id).bind(line.0).bind(line_id).bind(entry_id).bind(created_by).insert().await?;
+    audit(
+        tx,
+        firm_id,
+        audit_user_id,
+        "bank_reconciliation.created_entry",
+        "BankStatementLine",
+        line_id,
+        json!({"kind":"entry_created", "entry_id":entry_id}),
+    )
+    .await?;
+    Ok(entry_id)
+}
+
+/// Books a finance entry mirroring the statement line: positive amounts are income, negative are expenses.
+async fn create_entry_for_line_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    line: &LineRow,
+    category_id: i64,
+    created_by: i64,
+    audit_user_id: i64,
+) -> laravel::Result<i64> {
+    let direction = if line.2 > 0 { "entrada" } else { "saida" };
+    let amount_cents = line
+        .2
+        .checked_abs()
+        .ok_or_else(|| invalid("amount", "O valor da linha é inválido."))?;
+    let competence_month = format!("{}-01", &line.1[..7]);
+    let description = line.3.as_str().to_owned();
+    finance::ensure_manual_entry_category_allowed(tx, firm_id, category_id).await?;
+    finance::create_entry_tx(
+        tx,
+        firm_id,
+        NewEntry {
             account_id: line.0,
             category_id,
             amount_cents,
@@ -68,20 +128,9 @@ pub async fn create_from_line(
             legal_case_id: None,
             created_by,
             audit_user_id,
-        }).await?;
-        tx.query("SELECT id FROM finance_entries WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id).bind(entry_id).select_as::<(i64,)>().await?;
-        let status = tx.query("SELECT status FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id).bind(line_id).scalar::<String>().await?.ok_or_else(|| laravel::abort(404))?;
-        if status != "pendente" {
-            return Err(invalid("line_id", "Esta linha bancária não está pendente."));
-        }
-        tx.query("INSERT INTO bank_reconciliation_matches (firm_id, account_id, line_id, entry_id, matched_by) VALUES ($1, $2, $3, $4, $5)")
-            .bind(firm_id).bind(line.0).bind(line_id).bind(entry_id).bind(created_by).insert().await?;
-        audit(tx, firm_id, audit_user_id, "bank_reconciliation.created_entry", "BankStatementLine", line_id,
-            json!({"kind":"entry_created", "entry_id":entry_id})).await?;
-        Ok(entry_id)
-    }).await
+        },
+    )
+    .await
 }
 
 pub async fn ignore_line(
@@ -91,68 +140,94 @@ pub async fn ignore_line(
     ignored: bool,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR SHARE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?;
-        let line = tx
-            .query("SELECT account_id FROM bank_statement_lines WHERE firm_id = $1 AND id = $2")
-            .bind(firm_id)
-            .bind(line_id)
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
-            .bind(firm_id)
-            .bind(line)
-            .select_as::<(i64,)>()
-            .await?;
-        let status = tx
-            .query("SELECT status FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(line_id)
-            .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        let (new_status, new_reason) = if ignored {
-            if status != "pendente" {
-                return Err(invalid("line_id", "Somente linhas pendentes podem ser ignoradas."));
-            }
-            if reason.trim().is_empty() || reason.chars().count() > 160 {
-                return Err(invalid("reason", "Informe um motivo com até 160 caracteres."));
-            }
-            ("ignorado", Some(reason.trim()))
-        } else {
-            if status != "ignorado" {
-                return Err(invalid("line_id", "Somente linhas ignoradas podem ser reativadas."));
-            }
-            ("pendente", None)
-        };
-        tx.query("UPDATE bank_statement_lines SET status = $1, ignored_reason = $2 WHERE firm_id = $3 AND id = $4")
-            .bind(new_status)
-            .bind(new_reason)
-            .bind(firm_id)
-            .bind(line_id)
-            .update()
-            .await?;
-        audit(
-            tx,
-            firm_id,
-            audit_user_id,
-            if ignored {
-                "bank_reconciliation.ignored"
-            } else {
-                "bank_reconciliation.unignored"
-            },
-            "BankStatementLine",
-            line_id,
-            json!({"kind":new_status}),
-        )
+    db::transaction(async |tx| ignore_line_tx(tx, firm_id, line_id, reason, ignored, audit_user_id).await).await
+}
+
+async fn ignore_line_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    line_id: i64,
+    reason: &str,
+    ignored: bool,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    lock_line_account_tx(tx, firm_id, line_id).await?;
+    let status = tx
+        .query("SELECT status FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(line_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let (new_status, new_reason) = ignore_transition(&status, ignored, reason)?;
+    tx.query("UPDATE bank_statement_lines SET status = $1, ignored_reason = $2 WHERE firm_id = $3 AND id = $4")
+        .bind(new_status)
+        .bind(new_reason)
+        .bind(firm_id)
+        .bind(line_id)
+        .update()
         .await?;
-        Ok(())
-    })
-    .await
+    audit(
+        tx,
+        firm_id,
+        audit_user_id,
+        ignore_audit_action(ignored),
+        "BankStatementLine",
+        line_id,
+        json!({"kind":new_status}),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Locks the firm, the line's account and the line's owning account row before a status change.
+async fn lock_line_account_tx(tx: &mut Transaction<'_>, firm_id: i64, line_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM firms WHERE id = $1 FOR SHARE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?;
+    let line = tx
+        .query("SELECT account_id FROM bank_statement_lines WHERE firm_id = $1 AND id = $2")
+        .bind(firm_id)
+        .bind(line_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    tx.query("SELECT id FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
+        .bind(firm_id)
+        .bind(line)
+        .select_as::<(i64,)>()
+        .await?;
+    Ok(())
+}
+
+/// Returns the new status and ignore reason for a line, or the error when the line is not in a valid state.
+fn ignore_transition<'a>(
+    status: &str,
+    ignored: bool,
+    reason: &'a str,
+) -> laravel::Result<(&'static str, Option<&'a str>)> {
+    if !ignored {
+        if status != "ignorado" {
+            return Err(invalid("line_id", "Somente linhas ignoradas podem ser reativadas."));
+        }
+        return Ok(("pendente", None));
+    }
+    if status != "pendente" {
+        return Err(invalid("line_id", "Somente linhas pendentes podem ser ignoradas."));
+    }
+    if reason.trim().is_empty() || reason.chars().count() > 160 {
+        return Err(invalid("reason", "Informe um motivo com até 160 caracteres."));
+    }
+    Ok(("ignorado", Some(reason.trim())))
+}
+
+fn ignore_audit_action(ignored: bool) -> &'static str {
+    if ignored {
+        "bank_reconciliation.ignored"
+    } else {
+        "bank_reconciliation.unignored"
+    }
 }
 
 pub async fn unmatch(firm_id: i64, line_id: i64, unmatched_by: i64, audit_user_id: i64) -> laravel::Result<()> {

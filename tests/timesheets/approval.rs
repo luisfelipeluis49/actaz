@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 use std::time::Duration;
 
-use super::{DAY, band_id, create_http_entry, set_rate, setup};
+use super::{DAY, Fixture, band_id, create_http_entry, set_rate, setup};
 
 #[laravel::test]
 async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application) -> laravel::Result<()> {
@@ -26,6 +26,16 @@ async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application
         .acting_as(&f.collaborator)
         .await
         .assert_redirect();
+    assert_approval_is_snapshotted(&app, &f, id).await?;
+    assert_reopen_clears_snapshot(&app, &f, id).await;
+    app.post(format!("/erp/horas/{id}/aprovacao"))
+        .acting_as(&f.admin)
+        .await
+        .assert_redirect();
+    Ok(())
+}
+
+async fn assert_approval_is_snapshotted(app: &Application, f: &Fixture, id: i64) -> laravel::Result<()> {
     app.post(format!("/erp/horas/{id}/aprovacao"))
         .acting_as(&f.autonomous)
         .await
@@ -54,6 +64,10 @@ async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application
             .await?
             .unwrap();
     assert_eq!(unchanged, 35_000);
+    Ok(())
+}
+
+async fn assert_reopen_clears_snapshot(app: &Application, f: &Fixture, id: i64) {
     app.post(format!("/erp/horas/{id}/reabrir"))
         .acting_as(&f.collaborator)
         .await
@@ -67,11 +81,6 @@ async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application
         json!({"id":id,"status":"enviado","rate_cents_snapshot":null,"band_code_snapshot":null}),
     )
     .await;
-    app.post(format!("/erp/horas/{id}/aprovacao"))
-        .acting_as(&f.admin)
-        .await
-        .assert_redirect();
-    Ok(())
 }
 
 #[laravel::test]
@@ -106,6 +115,11 @@ async fn blended_rate_is_snapshotted_and_reports_ignore_later_config_changes(app
             .unwrap();
     assert_eq!(snapshot, 25_000);
 
+    assert_reports_ignore_later_config(&app, &f).await?;
+    Ok(())
+}
+
+async fn assert_reports_ignore_later_config(app: &Application, f: &Fixture) -> laravel::Result<()> {
     query!("UPDATE case_billing_configs SET blended_rate_cents = 30000 WHERE firm_id = {f.firm.id} AND legal_case_id = {f.legal_case.id}")
         .update()
         .await?;
@@ -189,6 +203,13 @@ async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshott
         .await
         .assert_redirect();
 
+    let case_b = create_sealed_destination_case(&f).await?;
+    approve_while_author_moves_entry(&app, &f, id, case_b.id).await?;
+    assert_entry_stayed_pending(&f, id, case_b.id).await?;
+    Ok(())
+}
+
+async fn create_sealed_destination_case(f: &Fixture) -> laravel::Result<LegalCase> {
     let mut case_b = create!(LegalCase::factory() {
         firm_id: f.firm.id,
         responsible_user_id: None,
@@ -196,11 +217,18 @@ async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshott
     .await?;
     case_b.seal(f.admin.id).await?;
     CaseMember::add(f.firm.id, case_b.id, f.collaborator.id, Some(f.admin.id)).await?;
+    Ok(case_b)
+}
 
+async fn approve_while_author_moves_entry(
+    app: &Application,
+    f: &Fixture,
+    id: i64,
+    destination_id: i64,
+) -> laravel::Result<()> {
     let (updated_tx, updated_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let firm_id = f.firm.id;
-    let destination_id = case_b.id;
     let move_entry = laravel::task::spawn(async move {
         db::transaction(async |tx| {
             tx.query("UPDATE time_entries SET legal_case_id = $1 WHERE firm_id = $2 AND id = $3")
@@ -217,6 +245,17 @@ async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshott
     });
     updated_rx.await.expect("author moved entry within an open transaction");
 
+    assert_approval_waits_for_row_lock(app, f, id, release_tx).await;
+    move_entry.await.expect("entry move task joined")?;
+    Ok(())
+}
+
+async fn assert_approval_waits_for_row_lock(
+    app: &Application,
+    f: &Fixture,
+    id: i64,
+    release_tx: tokio::sync::oneshot::Sender<()>,
+) {
     let approval = async {
         app.post(format!("/erp/horas/{id}/aprovacao"))
             .acting_as(&f.autonomous)
@@ -230,8 +269,9 @@ async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshott
     release_tx.send(()).expect("release author transaction");
     let response = approval.await;
     response.assert_status(404);
-    move_entry.await.expect("entry move task joined")?;
+}
 
+async fn assert_entry_stayed_pending(f: &Fixture, id: i64, destination_id: i64) -> laravel::Result<()> {
     let result: (i64, String) =
         query!("SELECT legal_case_id, status FROM time_entries WHERE firm_id = {f.firm.id} AND id = {id}")
             .select_as()
@@ -239,7 +279,7 @@ async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshott
             .into_iter()
             .next()
             .unwrap();
-    assert_eq!(result, (case_b.id, "enviado".to_string()));
+    assert_eq!(result, (destination_id, "enviado".to_string()));
     let audits: i64 = query!(
         "SELECT count(*) FROM activity_log WHERE firm_id = {f.firm.id} AND subject_id = {id} AND action = 'time_entry.approved'"
     )

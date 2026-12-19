@@ -120,13 +120,10 @@ pub(super) async fn send_assistant_reply(
     Ok(())
 }
 
-pub(super) async fn create_handover_task(
-    firm_id: i64,
-    thread: &mut WhatsappThread,
-    reason: &str,
-) -> laravel::Result<()> {
+/// Sets `needs_human_attention` on the thread; `false` when it was already set (task exists).
+async fn claim_human_attention(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<bool> {
     if thread.needs_human_attention {
-        return Ok(());
+        return Ok(false);
     }
     let claimed = laravel::db::query!(
         "UPDATE whatsapp_threads
@@ -137,7 +134,15 @@ pub(super) async fn create_handover_task(
     .scalar::<i64>()
     .await?;
     thread.needs_human_attention = true;
-    if claimed.is_none() {
+    Ok(claimed.is_some())
+}
+
+pub(super) async fn create_handover_task(
+    firm_id: i64,
+    thread: &mut WhatsappThread,
+    reason: &str,
+) -> laravel::Result<()> {
+    if !claim_human_attention(firm_id, thread).await? {
         return Ok(());
     }
 

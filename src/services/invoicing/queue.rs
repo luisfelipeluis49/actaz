@@ -31,37 +31,50 @@ pub async fn expense_queue(firm_id: i64) -> laravel::Result<Vec<ExpenseQueueRow>
     .await?;
     let mut result = Vec::new();
     for (client_id,) in clients {
-        for expense in case_expenses::list_unbilled_reimbursable(firm_id, client_id).await? {
-            if let (Some(legal_case_id), Some(client_name)) = (expense.legal_case_id, expense.contact_name) {
-                result.push(ExpenseQueueRow {
-                    expense_id: expense.id,
-                    client_id,
-                    client_name,
-                    legal_case_id,
-                    case_label: expense.case_reference,
-                    incurred_on: expense.incurred_on,
-                    amount_cents: expense.amount_cents,
-                });
-            }
+        collect_client_expenses(firm_id, client_id, &mut result).await?;
+    }
+    result.sort_by(compare_expense_rows);
+    Ok(result)
+}
+
+/// Appends the client's unbilled reimbursable expenses that have both a case and a client name.
+async fn collect_client_expenses(
+    firm_id: i64,
+    client_id: i64,
+    result: &mut Vec<ExpenseQueueRow>,
+) -> laravel::Result<()> {
+    for expense in case_expenses::list_unbilled_reimbursable(firm_id, client_id).await? {
+        if let (Some(legal_case_id), Some(client_name)) = (expense.legal_case_id, expense.contact_name) {
+            result.push(ExpenseQueueRow {
+                expense_id: expense.id,
+                client_id,
+                client_name,
+                legal_case_id,
+                case_label: expense.case_reference,
+                incurred_on: expense.incurred_on,
+                amount_cents: expense.amount_cents,
+            });
         }
     }
-    result.sort_by(|left, right| {
-        (
-            &left.client_name,
-            left.client_id,
-            left.legal_case_id,
-            &left.incurred_on,
-            left.expense_id,
-        )
-            .cmp(&(
-                &right.client_name,
-                right.client_id,
-                right.legal_case_id,
-                &right.incurred_on,
-                right.expense_id,
-            ))
-    });
-    Ok(result)
+    Ok(())
+}
+
+/// Orders queue rows by client name, client, case, incurred date and expense id.
+fn compare_expense_rows(left: &ExpenseQueueRow, right: &ExpenseQueueRow) -> std::cmp::Ordering {
+    (
+        &left.client_name,
+        left.client_id,
+        left.legal_case_id,
+        &left.incurred_on,
+        left.expense_id,
+    )
+        .cmp(&(
+            &right.client_name,
+            right.client_id,
+            right.legal_case_id,
+            &right.incurred_on,
+            right.expense_id,
+        ))
 }
 
 pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {

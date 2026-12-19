@@ -82,13 +82,14 @@ async fn redact_reconciliation_lines(
 ) -> laravel::Result<()> {
     for line in lines {
         for suggestion in &mut line.suggestions {
-            if let Some(case_id) = suggestion.legal_case_id {
-                if let Some(reference) = visible_case_reference(user, firm_id, case_id).await? {
-                    suggestion.case_reference = Some(reference);
-                } else {
-                    suggestion.description = "Processo restrito".to_owned();
-                    suggestion.case_reference = Some("Processo restrito".to_owned());
-                }
+            let Some(case_id) = suggestion.legal_case_id else {
+                continue;
+            };
+            if let Some(reference) = visible_case_reference(user, firm_id, case_id).await? {
+                suggestion.case_reference = Some(reference);
+            } else {
+                suggestion.description = "Processo restrito".to_owned();
+                suggestion.case_reference = Some("Processo restrito".to_owned());
             }
         }
         if let Some(case_id) = line.matched_entry_legal_case_id {
@@ -103,6 +104,73 @@ async fn redact_reconciliation_lines(
     Ok(())
 }
 
+/// Month range of the statement lines (defaults to the current month); the selected account must exist.
+async fn reconciliation_range(
+    firm_id: i64,
+    selected_account_id: Option<i64>,
+    filters: &ReconciliationFilters,
+) -> laravel::Result<(String, String)> {
+    let month = db::query!("SELECT to_char(CURRENT_DATE, 'YYYY-MM')")
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+    if let Some(account_id) = selected_account_id {
+        ensure_exists(firm_id, "finance_accounts", account_id).await?;
+    }
+    let from = filters.from.as_deref().unwrap_or(&month);
+    let until = filters.until.as_deref().unwrap_or(&month);
+    if !valid_month(from) || !valid_month(until) || from > until {
+        return Err(field_error("from", "Informe um intervalo mensal válido."));
+    }
+    Ok((from.to_owned(), until.to_owned()))
+}
+
+type AccountPages = (
+    bank_reconciliation::StatementLinePage,
+    bank_reconciliation::StatementLinePage,
+    bank_reconciliation::StatementLinePage,
+    Option<bank_reconciliation::Summary>,
+);
+
+/// Pending, reconciled and ignored line pages (redacted) plus the summary; empty when no account is selected.
+async fn account_pages(
+    user: &User,
+    firm_id: i64,
+    selected_account_id: Option<i64>,
+    from: &str,
+    until: &str,
+    filters: &ReconciliationFilters,
+) -> laravel::Result<AccountPages> {
+    let Some(account_id) = selected_account_id else {
+        let empty = || bank_reconciliation::StatementLinePage {
+            lines: Vec::new(),
+            page: 1,
+            last_page: 1,
+        };
+        return Ok((empty(), empty(), empty(), None));
+    };
+    let mut pending = statement_page(firm_id, account_id, "pendente", from, until, filters.pending_page).await?;
+    let mut reconciled =
+        statement_page(firm_id, account_id, "conciliado", from, until, filters.reconciled_page).await?;
+    let mut ignored = statement_page(firm_id, account_id, "ignorado", from, until, filters.ignored_page).await?;
+    let summary = bank_reconciliation::summary(firm_id, account_id, from, until).await?;
+    redact_reconciliation_lines(user, firm_id, &mut pending.lines).await?;
+    redact_reconciliation_lines(user, firm_id, &mut reconciled.lines).await?;
+    redact_reconciliation_lines(user, firm_id, &mut ignored.lines).await?;
+    Ok((pending, reconciled, ignored, Some(summary)))
+}
+
+async fn statement_page(
+    firm_id: i64,
+    account_id: i64,
+    status: &str,
+    from: &str,
+    until: &str,
+    page: Option<i64>,
+) -> laravel::Result<bank_reconciliation::StatementLinePage> {
+    bank_reconciliation::statement_lines_page(firm_id, account_id, status, from, until, page.unwrap_or(1)).await
+}
+
 pub(super) async fn reconciliation_index(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -111,68 +179,14 @@ pub(super) async fn reconciliation_index(
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let filters = request.query::<ReconciliationFilters>().await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
-    let month = db::query!("SELECT to_char(CURRENT_DATE, 'YYYY-MM')")
-        .scalar::<String>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
     let selected_account_id = filters
         .account_id
         .or_else(|| accounts.iter().find(|account| account.active).map(|account| account.id));
-    if let Some(account_id) = selected_account_id {
-        ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
-    }
-    let from = filters.from.as_deref().unwrap_or(&month);
-    let until = filters.until.as_deref().unwrap_or(&month);
-    if !valid_month(from) || !valid_month(until) || from > until {
-        return Err(field_error("from", "Informe um intervalo mensal válido."));
-    }
+    let (from, until) = reconciliation_range(ctx.firm.id, selected_account_id, &filters).await?;
     let categories = finance::categories(ctx.firm.id).await?;
-    let (pending, reconciled, ignored, summary) = if let Some(account_id) = selected_account_id {
-        (
-            bank_reconciliation::statement_lines_page(
-                ctx.firm.id,
-                account_id,
-                "pendente",
-                from,
-                until,
-                filters.pending_page.unwrap_or(1),
-            )
-            .await?,
-            bank_reconciliation::statement_lines_page(
-                ctx.firm.id,
-                account_id,
-                "conciliado",
-                from,
-                until,
-                filters.reconciled_page.unwrap_or(1),
-            )
-            .await?,
-            bank_reconciliation::statement_lines_page(
-                ctx.firm.id,
-                account_id,
-                "ignorado",
-                from,
-                until,
-                filters.ignored_page.unwrap_or(1),
-            )
-            .await?,
-            Some(bank_reconciliation::summary(ctx.firm.id, account_id, from, until).await?),
-        )
-    } else {
-        let empty = || bank_reconciliation::StatementLinePage {
-            lines: Vec::new(),
-            page: 1,
-            last_page: 1,
-        };
-        (empty(), empty(), empty(), None)
-    };
+    let (pending, reconciled, ignored, summary) =
+        account_pages(&user, ctx.firm.id, selected_account_id, &from, &until, &filters).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
-    let mut pending_lines = pending.lines;
-    let mut reconciled_lines = reconciled.lines;
-    let mut ignored_lines = ignored.lines;
-    redact_reconciliation_lines(&user, ctx.firm.id, &mut pending_lines).await?;
-    redact_reconciliation_lines(&user, ctx.firm.id, &mut reconciled_lines).await?;
-    redact_reconciliation_lines(&user, ctx.firm.id, &mut ignored_lines).await?;
     Ok(inertia::render(
         "Erp/Finance/Reconciliation",
         props! {
@@ -181,9 +195,9 @@ pub(super) async fn reconciliation_index(
             categories => categories,
             selected_account_id => selected_account_id,
             filters => json!({"from": from, "until": until}),
-            pending_lines => pending_lines,
-            reconciled_lines => reconciled_lines,
-            ignored_lines => ignored_lines,
+            pending_lines => pending.lines,
+            reconciled_lines => reconciled.lines,
+            ignored_lines => ignored.lines,
             pending_pagination => json!({"page": pending.page, "last_page": pending.last_page}),
             reconciled_pagination => json!({"page": reconciled.page, "last_page": reconciled.last_page}),
             ignored_pagination => json!({"page": ignored.page, "last_page": ignored.last_page}),

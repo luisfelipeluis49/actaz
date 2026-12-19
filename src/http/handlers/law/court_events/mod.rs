@@ -115,78 +115,19 @@ pub async fn index(
     user.authorize(HearingPolicy::view_any, ctx.firm.id).await?;
 
     let today = local_today()?;
-    let start = filters.from.unwrap_or(today);
-    let end = filters
-        .to
-        .unwrap_or_else(|| start.saturating_add(DEFAULT_PERIOD_DAYS.days()))
-        .max(start)
-        .min(start.saturating_add(MAX_PERIOD_DAYS.days()));
-
+    let Period { start, end } = Period::of(&filters, today);
     let cases = visible_cases(&user, ctx.firm.id).await?;
     let labels = labels_for(ctx.firm.id, &cases).await?;
     let case_ids: Vec<i64> = cases.iter().map(|c| c.id).collect();
-    let kind = filters.kind.as_deref().unwrap_or("all");
-
-    let mut hearings = Vec::new();
-    if kind != "expert_examination" {
-        let rows = Hearing::query()
-            .filter(Hearing::firm_id.eq(ctx.firm.id) & Hearing::legal_case_id.is_in(&case_ids))
-            .filter(
-                Hearing::starts_at.ge(local_day_start(start)?)
-                    & Hearing::starts_at.lt(local_day_start(end.tomorrow()?)?),
-            )
-            .filter(filters.status.as_deref().map(|s| Hearing::status.eq(s)))
-            .filter(
-                filters
-                    .responsible_user_id
-                    .map(|id| Hearing::responsible_user_id.eq(id)),
-            )
-            .filter(filters.legal_case_id.map(|id| Hearing::legal_case_id.eq(id)))
-            .order_by(Hearing::starts_at.asc())
-            .order_by(Hearing::id.asc())
-            .limit(MAX_ROWS)
-            .get()
-            .await?;
-        for hearing in rows {
-            hearings.push(hearing_view(hearing, &labels)?);
-        }
-    }
-
-    let mut examinations = Vec::new();
-    if kind != "hearing" {
-        let range_start = local_day_start(start)?;
-        let range_end = local_day_start(end.tomorrow()?)?;
-        let dated_in_period = (ExpertExamination::examination_at.ge(range_start)
-            & ExpertExamination::examination_at.lt(range_end))
-            | (ExpertExamination::report_due_on.ge(start) & ExpertExamination::report_due_on.le(end));
-        let undated_and_open = ExpertExamination::examination_at.is_null()
-            & ExpertExamination::report_due_on.is_null()
-            & ExpertExamination::status.ne("concluded");
-        let rows = ExpertExamination::query()
-            .filter(ExpertExamination::firm_id.eq(ctx.firm.id) & ExpertExamination::legal_case_id.is_in(&case_ids))
-            .filter(dated_in_period | undated_and_open)
-            .filter(filters.status.as_deref().map(|s| ExpertExamination::status.eq(s)))
-            .filter(
-                filters
-                    .responsible_user_id
-                    .map(|id| ExpertExamination::responsible_user_id.eq(id)),
-            )
-            .filter(filters.legal_case_id.map(|id| ExpertExamination::legal_case_id.eq(id)))
-            .order_by(ExpertExamination::examination_at.asc())
-            .order_by(ExpertExamination::report_due_on.asc())
-            .order_by(ExpertExamination::id.asc())
-            .limit(MAX_ROWS)
-            .get()
-            .await?;
-        for examination in rows {
-            examinations.push(examination_view(examination, &labels)?);
-        }
-    }
-
-    let permissions = Permissions {
-        can_manage: HearingPolicy::create(&user, ctx.firm.id).await,
-        can_create_deadlines: DeadlinePolicy::create(&user, ctx.firm.id).await,
+    let scope = Scope {
+        firm_id: ctx.firm.id,
+        case_ids: &case_ids,
+        start,
+        end,
+        filters: &filters,
     };
+    let (hearings, examinations) = listings(&scope, &labels).await?;
+    let permissions = Permissions::of(&user, ctx.firm.id).await;
 
     Ok(inertia::render(
         "Erp/Law/Hearings/Index",
@@ -204,6 +145,107 @@ pub async fn index(
         },
     )
     .without_ssr())
+}
+
+impl Period {
+    /// The requested period, clamped to at most `MAX_PERIOD_DAYS` from its start.
+    fn of(filters: &CourtEventFilters, today: civil::Date) -> Self {
+        let start = filters.from.unwrap_or(today);
+        let end = filters
+            .to
+            .unwrap_or_else(|| start.saturating_add(DEFAULT_PERIOD_DAYS.days()))
+            .max(start)
+            .min(start.saturating_add(MAX_PERIOD_DAYS.days()));
+        Self { start, end }
+    }
+}
+
+impl Permissions {
+    async fn of(user: &User, firm_id: i64) -> Self {
+        Self {
+            can_manage: HearingPolicy::create(user, firm_id).await,
+            can_create_deadlines: DeadlinePolicy::create(user, firm_id).await,
+        }
+    }
+}
+
+/// The firm, visible cases, period and filters one listing covers.
+struct Scope<'a> {
+    firm_id: i64,
+    case_ids: &'a [i64],
+    start: civil::Date,
+    end: civil::Date,
+    filters: &'a CourtEventFilters,
+}
+
+/// Hearings and examinations in scope; the `kind` filter can leave either list empty.
+async fn listings(scope: &Scope<'_>, labels: &Labels) -> laravel::Result<(Vec<HearingView>, Vec<ExaminationView>)> {
+    let kind = scope.filters.kind.as_deref().unwrap_or("all");
+    let hearings = if kind != "expert_examination" {
+        hearing_views(scope, labels).await?
+    } else {
+        Vec::new()
+    };
+    let examinations = if kind != "hearing" {
+        examination_views(scope, labels).await?
+    } else {
+        Vec::new()
+    };
+    Ok((hearings, examinations))
+}
+
+async fn hearing_views(scope: &Scope<'_>, labels: &Labels) -> laravel::Result<Vec<HearingView>> {
+    let filters = scope.filters;
+    let rows = Hearing::query()
+        .filter(Hearing::firm_id.eq(scope.firm_id) & Hearing::legal_case_id.is_in(scope.case_ids))
+        .filter(
+            Hearing::starts_at.ge(local_day_start(scope.start)?)
+                & Hearing::starts_at.lt(local_day_start(scope.end.tomorrow()?)?),
+        )
+        .filter(filters.status.as_deref().map(|s| Hearing::status.eq(s)))
+        .filter(
+            filters
+                .responsible_user_id
+                .map(|id| Hearing::responsible_user_id.eq(id)),
+        )
+        .filter(filters.legal_case_id.map(|id| Hearing::legal_case_id.eq(id)))
+        .order_by(Hearing::starts_at.asc())
+        .order_by(Hearing::id.asc())
+        .limit(MAX_ROWS)
+        .get()
+        .await?;
+    rows.into_iter().map(|hearing| hearing_view(hearing, labels)).collect()
+}
+
+async fn examination_views(scope: &Scope<'_>, labels: &Labels) -> laravel::Result<Vec<ExaminationView>> {
+    let (filters, start, end) = (scope.filters, scope.start, scope.end);
+    let range_start = local_day_start(start)?;
+    let range_end = local_day_start(end.tomorrow()?)?;
+    let dated_in_period = (ExpertExamination::examination_at.ge(range_start)
+        & ExpertExamination::examination_at.lt(range_end))
+        | (ExpertExamination::report_due_on.ge(start) & ExpertExamination::report_due_on.le(end));
+    let undated_and_open = ExpertExamination::examination_at.is_null()
+        & ExpertExamination::report_due_on.is_null()
+        & ExpertExamination::status.ne("concluded");
+    let rows = ExpertExamination::query()
+        .filter(ExpertExamination::firm_id.eq(scope.firm_id) & ExpertExamination::legal_case_id.is_in(scope.case_ids))
+        .filter(dated_in_period | undated_and_open)
+        .filter(filters.status.as_deref().map(|s| ExpertExamination::status.eq(s)))
+        .filter(
+            filters
+                .responsible_user_id
+                .map(|id| ExpertExamination::responsible_user_id.eq(id)),
+        )
+        .filter(filters.legal_case_id.map(|id| ExpertExamination::legal_case_id.eq(id)))
+        .order_by(ExpertExamination::examination_at.asc())
+        .order_by(ExpertExamination::report_due_on.asc())
+        .order_by(ExpertExamination::id.asc())
+        .limit(MAX_ROWS)
+        .get()
+        .await?;
+    rows.into_iter()
+        .map(|examination| examination_view(examination, labels))
+        .collect()
 }
 
 // --- Case dossier section --------------------------------------------------------------------------------------
@@ -379,4 +421,29 @@ pub async fn may_manage(request: &Request) -> laravel::Result<bool> {
         return Ok(false);
     };
     Ok(HearingPolicy::create(&user, membership.firm_id).await)
+}
+
+/// The court the user named explicitly (trimmed, `None` when blank), checked to be a valid J.TR reference.
+pub fn explicit_court_ref(raw: Option<&str>) -> laravel::Result<Option<&str>> {
+    let explicit_court = raw.map(str::trim).filter(|s| !s.is_empty());
+    if explicit_court.is_some_and(|code| crate::support::deadlines::CourtRef::parse(code).is_none()) {
+        return Err(field_error(
+            "court_ref",
+            "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
+        ));
+    }
+    Ok(explicit_court)
+}
+
+/// The assignee, when given, must be an active member of the firm.
+pub async fn ensure_active_assignee(firm_id: i64, assignee_id: Option<i64>) -> laravel::Result<()> {
+    if let Some(assignee_id) = assignee_id
+        && FirmUser::active_in_firm(assignee_id, firm_id).await?.is_none()
+    {
+        return Err(field_error(
+            "assignee_id",
+            "Selecione um responsável ativo do escritório.",
+        ));
+    }
+    Ok(())
 }

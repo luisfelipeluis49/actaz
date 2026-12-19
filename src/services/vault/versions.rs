@@ -137,32 +137,7 @@ pub async fn insert_prepared(
     input: &NewDocument<'_>,
     source_filing_proof_id: Option<i64>,
 ) -> laravel::Result<i64> {
-    let inserted = tx
-        .query(
-            "INSERT INTO vault_documents (id,firm_id,title_encrypted,kind,legal_case_id,contact_id,uploaded_by_id,
-                retention_obligation,disk,storage_path,data_key_encrypted,mime_type,size_bytes,sha256,source_filing_proof_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-             ON CONFLICT DO NOTHING RETURNING id",
-        )
-        .bind(prepared.id)
-        .bind(prepared.firm_id)
-        .bind(&prepared.title_encrypted)
-        .bind(input.kind)
-        .bind(input.legal_case_id)
-        .bind(input.contact_id)
-        .bind(input.uploaded_by_id)
-        .bind(input.retention_obligation)
-        .bind(&prepared.disk)
-        .bind(&prepared.storage_path)
-        .bind(&prepared.data_key_encrypted)
-        .bind(&prepared.mime_type)
-        .bind(prepared.size_bytes)
-        .bind(&prepared.sha256)
-        .bind(source_filing_proof_id)
-        .scalar::<i64>()
-        .await?;
-
-    if let Some(id) = inserted {
+    if let Some(id) = insert_document_row(tx, prepared, input, source_filing_proof_id).await? {
         insert_initial_version_in(tx, prepared, input.uploaded_by_id).await?;
         if input.record_upload
             && let Some(user_id) = input.uploaded_by_id
@@ -178,6 +153,38 @@ pub async fn insert_prepared(
         return Ok(document);
     }
     Err(laravel::abort(500))
+}
+
+/// Returns the new row's id, or `None` when the conflict clause skipped the insert.
+async fn insert_document_row(
+    tx: &mut Transaction<'_>,
+    prepared: &PreparedDocument,
+    input: &NewDocument<'_>,
+    source_filing_proof_id: Option<i64>,
+) -> laravel::Result<Option<i64>> {
+    tx.query(
+        "INSERT INTO vault_documents (id,firm_id,title_encrypted,kind,legal_case_id,contact_id,uploaded_by_id,
+            retention_obligation,disk,storage_path,data_key_encrypted,mime_type,size_bytes,sha256,source_filing_proof_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(prepared.id)
+    .bind(prepared.firm_id)
+    .bind(&prepared.title_encrypted)
+    .bind(input.kind)
+    .bind(input.legal_case_id)
+    .bind(input.contact_id)
+    .bind(input.uploaded_by_id)
+    .bind(input.retention_obligation)
+    .bind(&prepared.disk)
+    .bind(&prepared.storage_path)
+    .bind(&prepared.data_key_encrypted)
+    .bind(&prepared.mime_type)
+    .bind(prepared.size_bytes)
+    .bind(&prepared.sha256)
+    .bind(source_filing_proof_id)
+    .scalar::<i64>()
+    .await
 }
 
 async fn by_filing_proof_in(tx: &mut Transaction<'_>, firm_id: i64, proof_id: i64) -> laravel::Result<Option<i64>> {

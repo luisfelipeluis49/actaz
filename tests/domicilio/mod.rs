@@ -69,14 +69,32 @@ async fn world(app: &Application) -> laravel::Result<World> {
         responsible_user_id: Some(autonomous.id),
     })
     .await?;
+    let client = seed_ready_client(firm_a.id, autonomous.id).await?;
+    let admin_b = seed_firm_b_admin().await?;
+
+    Ok(World {
+        firm_a,
+        admin,
+        autonomous,
+        supervised: seeded_user("supervisionado@gammarogoncalves.com.br").await?,
+        collaborator: seeded_user("colaborador@gammarogoncalves.com.br").await?,
+        case_a,
+        client,
+        admin_b,
+        fake,
+    })
+}
+
+/// The client company with its contact, complete checklist, the autonomous lawyer as representative, and credentials.
+async fn seed_ready_client(firm_id: i64, autonomous_id: i64) -> laravel::Result<DomicilioClient> {
     let contact = create!(Contact::factory() {
-        firm_id: firm_a.id,
+        firm_id: firm_id,
         contact_type: "client",
         name: "Comercial Exemplo",
     })
     .await?;
     let client = create!(DomicilioClient {
-        firm_id: firm_a.id,
+        firm_id: firm_id,
         contact_id: contact.id,
         cnpj: "11222333000181",
         legal_name: "Comercial Exemplo Ltda.",
@@ -91,24 +109,33 @@ async fn world(app: &Application) -> laravel::Result<World> {
     })
     .await?;
     create!(DomicilioRepresentative {
-        firm_id: firm_a.id,
+        firm_id: firm_id,
         domicilio_client_id: client.id,
-        user_id: autonomous.id,
+        user_id: autonomous_id,
         cpf: CPF.to_string(),
         cpf_hint: "25",
     })
     .await?;
+    seed_api_credentials(firm_id, client.id).await?;
+    Ok(client)
+}
+
+async fn seed_api_credentials(firm_id: i64, client_id: i64) -> laravel::Result<()> {
     let secret = DomicilioSecret {
         client_id: "cliente-api".to_string(),
         client_secret: SECRET.to_string(),
     };
     create!(DomicilioCredential {
-        firm_id: firm_a.id,
-        domicilio_client_id: client.id,
+        firm_id: firm_id,
+        domicilio_client_id: client_id,
         secret: secret,
     })
     .await?;
+    Ok(())
+}
 
+/// Firm B with its own administrator, who must never see firm A's data.
+async fn seed_firm_b_admin() -> laravel::Result<User> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -131,18 +158,7 @@ async fn world(app: &Application) -> laravel::Result<World> {
         active: true,
     })
     .await?;
-
-    Ok(World {
-        firm_a,
-        admin,
-        autonomous,
-        supervised: seeded_user("supervisionado@gammarogoncalves.com.br").await?,
-        collaborator: seeded_user("colaborador@gammarogoncalves.com.br").await?,
-        case_a,
-        client,
-        admin_b,
-        fake,
-    })
+    Ok(admin_b)
 }
 
 /// One listing item in the portal's JSON shape, with the links and party data the parser must drop.

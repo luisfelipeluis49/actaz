@@ -14,30 +14,17 @@ use crate::models::domicilio::{
 use crate::models::{LegalCase, Task, User, record_activity};
 use crate::services::domicilio::evaluation::JUSTIFICATION_TASK_TITLE;
 
-pub async fn store(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut communication = DomicilioCommunication::find_visible(user.id, ctx.firm.id, id).await?;
-    user.authorize(DomicilioPolicy::work, &communication).await?;
-    if communication.outcome != OUTCOME_CITATION_NOT_CONFIRMED {
-        return Err(field_error(
-            "task",
-            "Esta comunicação não tem alerta de citação não confirmada.",
-        ));
-    }
-    if communication.task_id.is_some() {
-        return Err(field_error("task", "A tarefa já foi criada."));
-    }
-
+async fn create_task(user: &User, firm_id: i64, communication: &DomicilioCommunication) -> laravel::Result<Task> {
     let assignee = match communication.legal_case_id {
         Some(case_id) => {
-            LegalCase::find_visible(user.id, ctx.firm.id, case_id)
+            LegalCase::find_visible(user.id, firm_id, case_id)
                 .await?
                 .responsible_user_id
         }
         None => Some(user.id),
     };
-    let task = create!(Task {
-        firm_id: ctx.firm.id,
+    create!(Task {
+        firm_id: firm_id,
         legal_case_id: communication.legal_case_id,
         assignee_id: assignee.or(Some(user.id)),
         area: "law".to_string(),
@@ -52,7 +39,24 @@ pub async fn store(Authenticated(user): Authenticated<User>, Params(id): Params<
         priority: "high".to_string(),
         created_by_id: Some(user.id),
     })
-    .await?;
+    .await
+}
+
+pub async fn store(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let mut communication = DomicilioCommunication::find_visible(user.id, ctx.firm.id, id).await?;
+    user.authorize(DomicilioPolicy::work, &communication).await?;
+    if communication.outcome != OUTCOME_CITATION_NOT_CONFIRMED {
+        return Err(field_error(
+            "task",
+            "Esta comunicação não tem alerta de citação não confirmada.",
+        ));
+    }
+    if communication.task_id.is_some() {
+        return Err(field_error("task", "A tarefa já foi criada."));
+    }
+
+    let task = create_task(&user, ctx.firm.id, &communication).await?;
     update!(communication { task_id: Some(task.id) }).await?;
     record_activity(
         Some(ctx.firm.id),

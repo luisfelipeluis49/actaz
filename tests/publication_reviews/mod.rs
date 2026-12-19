@@ -46,55 +46,11 @@ async fn world(app: &Application) -> laravel::Result<World> {
         .await?
         .expect("seeded firm");
     let admin_a = user("admin@gammarogoncalves.com.br").await?;
-    let case_a = create!(LegalCase::factory() {
-        firm_id: firm_a.id,
-        title: "Ação de Cobrança A",
-        case_number: Some(CASE_NUMBER.to_string()),
-    })
-    .await?;
-    create!(MemberOabRegistration::factory() {
-        firm_id: firm_a.id,
-        user_id: admin_a.id,
-        number: "999001",
-        state: "SP",
-    })
-    .await?;
+    let case_a = seed_case_and_oab(&firm_a, &admin_a).await?;
 
-    import(firm_a.id, vec![original()]).await?;
-    let imported = stored(firm_a.id).await?;
+    let deadline = create_deadline_from_publication(app, &firm_a, admin_a.clone()).await?;
 
-    app.post(format!("/erp/juridico/publicacoes/{}/prazos", imported.id))
-        .acting_as(&admin_a)
-        .form([
-            ("title", "Contestação".to_string()),
-            ("kind", "procedural".to_string()),
-            ("length", "15".to_string()),
-            ("unit", "business_days".to_string()),
-            ("assignee_id", admin_a.id.to_string()),
-            ("soft_offset_days", "2".to_string()),
-        ])
-        .await
-        .assert_redirect();
-    let link = PublicationDeadline::query()
-        .filter(PublicationDeadline::publication_id.eq(imported.id))
-        .first()
-        .await?
-        .expect("deadline linked to the publication");
-    let deadline = Deadline::find_or_fail(link.deadline_id).await?;
-
-    let firm_b = create!(Firm::factory() {
-        name: "Outro Escritório",
-        slug: "outro-escritorio",
-    })
-    .await?;
-    let admin_b = create!(User::factory() { email: "admin-b@outro.com.br" }).await?;
-    create!(FirmUser {
-        firm_id: firm_b.id,
-        user_id: admin_b.id,
-        profile_id: profile("Administrator").await?.id,
-        active: true,
-    })
-    .await?;
+    let admin_b = seed_other_firm_with_admin().await?;
 
     let publication = stored(firm_a.id).await?;
     Ok(World {
@@ -203,3 +159,66 @@ async fn previewed_fatal(app: &Application, actor: &User, review: &PublicationRe
 
 mod flagging_and_decisions;
 mod views_and_corrections;
+
+async fn seed_case_and_oab(firm_a: &Firm, admin_a: &User) -> laravel::Result<LegalCase> {
+    let case_a = create!(LegalCase::factory() {
+        firm_id: firm_a.id,
+        title: "Ação de Cobrança A",
+        case_number: Some(CASE_NUMBER.to_string()),
+    })
+    .await?;
+    create!(MemberOabRegistration::factory() {
+        firm_id: firm_a.id,
+        user_id: admin_a.id,
+        number: "999001",
+        state: "SP",
+    })
+    .await?;
+    Ok(case_a)
+}
+
+async fn create_deadline_from_publication(
+    app: &Application,
+    firm_a: &Firm,
+    admin_a: User,
+) -> laravel::Result<Deadline> {
+    import(firm_a.id, vec![original()]).await?;
+    let imported = stored(firm_a.id).await?;
+
+    app.post(format!("/erp/juridico/publicacoes/{}/prazos", imported.id))
+        .acting_as(&admin_a)
+        .form([
+            ("title", "Contestação".to_string()),
+            ("kind", "procedural".to_string()),
+            ("length", "15".to_string()),
+            ("unit", "business_days".to_string()),
+            ("assignee_id", admin_a.id.to_string()),
+            ("soft_offset_days", "2".to_string()),
+        ])
+        .await
+        .assert_redirect();
+    let link = PublicationDeadline::query()
+        .filter(PublicationDeadline::publication_id.eq(imported.id))
+        .first()
+        .await?
+        .expect("deadline linked to the publication");
+    let deadline = Deadline::find_or_fail(link.deadline_id).await?;
+    Ok(deadline)
+}
+
+async fn seed_other_firm_with_admin() -> laravel::Result<User> {
+    let firm_b = create!(Firm::factory() {
+        name: "Outro Escritório",
+        slug: "outro-escritorio",
+    })
+    .await?;
+    let admin_b = create!(User::factory() { email: "admin-b@outro.com.br" }).await?;
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: admin_b.id,
+        profile_id: profile("Administrator").await?.id,
+        active: true,
+    })
+    .await?;
+    Ok(admin_b)
+}

@@ -51,52 +51,10 @@ pub async fn build_access_review(firm_id: i64) -> laravel::Result<AccessReviewRe
     let mut over_privileged_count = 0i32;
 
     for membership in memberships {
-        let user = User::find_or_fail(membership.user_id).await?;
-        let profile = profiles.iter().find(|p| p.id == membership.profile_id);
-        let profile_name = profile.map(|p| p.name.clone()).unwrap_or_default();
-        let profile_label = profile.map(|p| p.label_pt.clone()).unwrap_or_else(|| "—".to_string());
-        let permissions = membership.permission_keys().await?;
-        let conflicts = sod::profile_permission_conflicts(&permissions);
-        let sod_conflicts: Vec<String> = conflicts.iter().map(|c| c.title_pt.to_string()).collect();
-
-        let activity_anchor = membership
-            .last_accessed_at
-            .or(membership.accepted_at)
-            .unwrap_or(membership.created_at);
-        let is_dormant = membership.status == MEMBER_STATUS_ACTIVE && activity_anchor < dormant_cutoff;
-        if is_dormant {
-            dormant_count += 1;
-        }
-
-        let mut over_privileged_reasons = Vec::new();
-        if membership.status == MEMBER_STATUS_ACTIVE {
-            if profile_name == "Administrator" {
-                over_privileged_reasons.push("Perfil Administrador com acesso irrestrito".to_string());
-            }
-            if !sod_conflicts.is_empty() {
-                over_privileged_reasons.push(format!("Acumula funções conflitantes (SoD): {}", sod_conflicts.len()));
-            }
-        }
-        let is_over_privileged = !over_privileged_reasons.is_empty();
-        if is_over_privileged {
-            over_privileged_count += 1;
-        }
-
-        rows.push(AccessReviewMemberRow {
-            membership_id: membership.id,
-            user_id: user.id,
-            name: user.name,
-            email: user.email,
-            status: membership.status,
-            profile_name,
-            profile_label,
-            permissions,
-            last_accessed_at: membership.last_accessed_at.map(|ts| ts.to_string()),
-            is_dormant,
-            is_over_privileged,
-            over_privileged_reasons,
-            sod_conflicts,
-        });
+        let row = review_row(membership, &profiles, dormant_cutoff).await?;
+        dormant_count += i32::from(row.is_dormant);
+        over_privileged_count += i32::from(row.is_over_privileged);
+        rows.push(row);
     }
 
     Ok(AccessReviewReport {
@@ -105,6 +63,56 @@ pub async fn build_access_review(firm_id: i64) -> laravel::Result<AccessReviewRe
         over_privileged_count,
         dormant_days_threshold: DORMANT_DAYS,
     })
+}
+
+async fn review_row(
+    membership: FirmUser,
+    profiles: &[Profile],
+    dormant_cutoff: Timestamp,
+) -> laravel::Result<AccessReviewMemberRow> {
+    let user = User::find_or_fail(membership.user_id).await?;
+    let profile = profiles.iter().find(|p| p.id == membership.profile_id);
+    let profile_name = profile.map(|p| p.name.clone()).unwrap_or_default();
+    let profile_label = profile.map(|p| p.label_pt.clone()).unwrap_or_else(|| "—".to_string());
+    let permissions = membership.permission_keys().await?;
+    let conflicts = sod::profile_permission_conflicts(&permissions);
+    let sod_conflicts: Vec<String> = conflicts.iter().map(|c| c.title_pt.to_string()).collect();
+
+    let activity_anchor = membership
+        .last_accessed_at
+        .or(membership.accepted_at)
+        .unwrap_or(membership.created_at);
+    let is_dormant = membership.status == MEMBER_STATUS_ACTIVE && activity_anchor < dormant_cutoff;
+
+    let over_privileged_reasons = over_privileged_reasons(&membership.status, &profile_name, sod_conflicts.len());
+    Ok(AccessReviewMemberRow {
+        membership_id: membership.id,
+        user_id: user.id,
+        name: user.name,
+        email: user.email,
+        status: membership.status,
+        profile_name,
+        profile_label,
+        permissions,
+        last_accessed_at: membership.last_accessed_at.map(|ts| ts.to_string()),
+        is_dormant,
+        is_over_privileged: !over_privileged_reasons.is_empty(),
+        over_privileged_reasons,
+        sod_conflicts,
+    })
+}
+
+fn over_privileged_reasons(status: &str, profile_name: &str, sod_conflict_count: usize) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if status == MEMBER_STATUS_ACTIVE {
+        if profile_name == "Administrator" {
+            reasons.push("Perfil Administrador com acesso irrestrito".to_string());
+        }
+        if sod_conflict_count > 0 {
+            reasons.push(format!("Acumula funções conflitantes (SoD): {sod_conflict_count}"));
+        }
+    }
+    reasons
 }
 
 pub async fn confirm_access_review(

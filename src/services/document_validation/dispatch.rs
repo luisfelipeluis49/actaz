@@ -20,6 +20,10 @@ pub(super) fn content_part_for_document(mime_type: &str, bytes: &[u8]) -> Option
     }
 }
 
+pub(super) const SEALED_CASE_MESSAGE: &str =
+    "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.";
+const AI_DISABLED_MESSAGE: &str = "IA no ERP desabilitada: validação manual necessária.";
+
 /// Single entry point for document validation (#60).
 ///
 /// Enforces policy, case visibility, sealed-case exclusion, and the firm AI gate (`effective_erp_ai_enabled`).
@@ -30,22 +34,13 @@ pub async fn validate(
     vault_document: &VaultDocument,
 ) -> laravel::Result<ValidateDispatchOutcome> {
     user.authorize(DocumentRequirementPolicy::validate, requirement).await?;
-
-    if vault_document.firm_id != requirement.firm_id
-        || vault_document.deleted_at.is_some()
-        || vault_document.erased_at.is_some()
-        || vault_document
-            .legal_case_id
-            .is_some_and(|case_id| case_id != requirement.legal_case_id)
-    {
-        return Err(laravel::abort(404));
-    }
+    ensure_document_usable(requirement, vault_document)?;
 
     if vault_document.confidentiality_level == crate::models::LEVEL_SIGILOSO {
-        record_non_ai_result(
+        record_non_ai_result_opt(
             requirement,
             vault_document.id,
-            user.id,
+            Some(user.id),
             "sealed",
             "requer_atencao",
             true,
@@ -55,59 +50,11 @@ pub async fn validate(
         return Ok(ValidateDispatchOutcome::Sealed);
     }
 
-    match resolve_case(user, requirement.firm_id, requirement.legal_case_id).await? {
-        CaseAccess::NotFound => return Err(laravel::abort(404)),
-        CaseAccess::Sealed { .. } => {
-            record_non_ai_result(
-                requirement,
-                vault_document.id,
-                user.id,
-                "sealed",
-                "requer_atencao",
-                true,
-                "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
-            )
-            .await?;
-            return Ok(ValidateDispatchOutcome::Sealed);
-        }
-        CaseAccess::Open(_) => {}
+    let access = resolve_case(user, requirement.firm_id, requirement.legal_case_id).await?;
+    if let Some(outcome) = reject_sealed_case(requirement, vault_document.id, Some(user.id), access).await? {
+        return Ok(outcome);
     }
-
-    let firm = Firm::find(requirement.firm_id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let config = laravel::config();
-    let gemini = config.section::<Gemini>();
-    if !effective_erp_ai_enabled(gemini, Some(&firm)) {
-        record_non_ai_result(
-            requirement,
-            vault_document.id,
-            user.id,
-            "manual",
-            "recebido",
-            true,
-            "IA no ERP desabilitada: validação manual necessária.",
-        )
-        .await?;
-        return Ok(ValidateDispatchOutcome::Manual);
-    }
-
-    update!(requirement {
-        vault_document_id: Some(vault_document.id),
-        status: "em_validacao".to_string(),
-        manual_validation: false,
-    })
-    .await?;
-
-    laravel::queue::dispatch(crate::jobs::ValidateDocumentRequirement {
-        firm_id: requirement.firm_id,
-        user_id: Some(user.id),
-        requirement_id: requirement.id,
-        vault_document_id: vault_document.id,
-    })
-    .await?;
-
-    Ok(ValidateDispatchOutcome::Queued)
+    dispatch_if_ai_enabled(requirement, vault_document.id, Some(user.id)).await
 }
 
 /// Dispatches `ValidateDocumentRequirement` for a portal-originated upload (no staff `User`).
@@ -115,6 +62,17 @@ pub async fn validate_from_portal(
     requirement: &mut DocumentRequirement,
     vault_document: &VaultDocument,
 ) -> laravel::Result<ValidateDispatchOutcome> {
+    ensure_document_usable(requirement, vault_document)?;
+
+    let access = resolve_case_for_portal(requirement.firm_id, requirement.legal_case_id).await?;
+    if let Some(outcome) = reject_sealed_case(requirement, vault_document.id, None, access).await? {
+        return Ok(outcome);
+    }
+    dispatch_if_ai_enabled(requirement, vault_document.id, None).await
+}
+
+/// Aborts with 404 unless the Vault document is live and belongs to the requirement's firm and case.
+fn ensure_document_usable(requirement: &DocumentRequirement, vault_document: &VaultDocument) -> laravel::Result<()> {
     if vault_document.firm_id != requirement.firm_id
         || vault_document.deleted_at.is_some()
         || vault_document.erased_at.is_some()
@@ -124,46 +82,61 @@ pub async fn validate_from_portal(
     {
         return Err(laravel::abort(404));
     }
+    Ok(())
+}
 
-    match resolve_case_for_portal(requirement.firm_id, requirement.legal_case_id).await? {
-        CaseAccess::NotFound => return Err(laravel::abort(404)),
+/// Aborts for a missing case; records a sealed result and returns `Sealed` for a sealed one.
+async fn reject_sealed_case(
+    requirement: &mut DocumentRequirement,
+    vault_document_id: i64,
+    requested_by_id: Option<i64>,
+    access: CaseAccess,
+) -> laravel::Result<Option<ValidateDispatchOutcome>> {
+    match access {
+        CaseAccess::NotFound => Err(laravel::abort(404)),
+        CaseAccess::Open(_) => Ok(None),
         CaseAccess::Sealed { .. } => {
             record_non_ai_result_opt(
                 requirement,
-                vault_document.id,
-                None,
+                vault_document_id,
+                requested_by_id,
                 "sealed",
                 "requer_atencao",
                 true,
-                "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
+                SEALED_CASE_MESSAGE,
             )
             .await?;
-            return Ok(ValidateDispatchOutcome::Sealed);
+            Ok(Some(ValidateDispatchOutcome::Sealed))
         }
-        CaseAccess::Open(_) => {}
     }
+}
 
+/// Applies the firm AI gate, then marks the requirement `em_validacao` and queues the job.
+async fn dispatch_if_ai_enabled(
+    requirement: &mut DocumentRequirement,
+    vault_document_id: i64,
+    user_id: Option<i64>,
+) -> laravel::Result<ValidateDispatchOutcome> {
     let firm = Firm::find(requirement.firm_id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let config = laravel::config();
-    let gemini = config.section::<Gemini>();
-    if !effective_erp_ai_enabled(gemini, Some(&firm)) {
+    if !effective_erp_ai_enabled(config.section::<Gemini>(), Some(&firm)) {
         record_non_ai_result_opt(
             requirement,
-            vault_document.id,
-            None,
+            vault_document_id,
+            user_id,
             "manual",
             "recebido",
             true,
-            "IA no ERP desabilitada: validação manual necessária.",
+            AI_DISABLED_MESSAGE,
         )
         .await?;
         return Ok(ValidateDispatchOutcome::Manual);
     }
 
     update!(requirement {
-        vault_document_id: Some(vault_document.id),
+        vault_document_id: Some(vault_document_id),
         status: "em_validacao".to_string(),
         manual_validation: false,
     })
@@ -171,91 +144,167 @@ pub async fn validate_from_portal(
 
     laravel::queue::dispatch(crate::jobs::ValidateDocumentRequirement {
         firm_id: requirement.firm_id,
-        user_id: None,
+        user_id,
         requirement_id: requirement.id,
-        vault_document_id: vault_document.id,
+        vault_document_id,
     })
     .await?;
 
     Ok(ValidateDispatchOutcome::Queued)
 }
 
-async fn record_non_ai_result(
+/// A validation result to persist together with the requirement status change.
+pub(super) struct NewResult {
+    pub vault_document_id: i64,
+    pub requested_by_id: Option<i64>,
+    pub next_status: &'static str,
+    pub manual_validation: bool,
+    pub eval: DeterministicEvaluation,
+    pub meta: ResultMeta,
+}
+
+/// Provider metadata stored with an AI-produced result; all `None` for non-AI results.
+#[derive(Default)]
+pub(super) struct ResultMeta {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub finish_reason: Option<String>,
+    pub request_id: Option<String>,
+    pub tokens: [Option<i64>; 4],
+}
+
+impl ResultMeta {
+    pub(super) fn from_completion(completion: AgentCompletion) -> Self {
+        let tokens = completion.usage.map_or([None; 4], |u| {
+            [u.input_tokens, u.output_tokens, u.thought_tokens, u.total_tokens].map(|v| v.map(|v| v as i64))
+        });
+        Self {
+            provider: Some(completion.provider),
+            model: Some(completion.model),
+            finish_reason: completion.finish_reason,
+            request_id: completion.request_id,
+            tokens,
+        }
+    }
+}
+
+impl NewResult {
+    fn non_ai(
+        vault_document_id: i64,
+        requested_by_id: Option<i64>,
+        outcome: &'static str,
+        next_status: &'static str,
+        manual_validation: bool,
+        message: &str,
+    ) -> Self {
+        let indeterminate = || "indeterminado".to_string();
+        Self {
+            vault_document_id,
+            requested_by_id,
+            next_status,
+            manual_validation,
+            eval: DeterministicEvaluation {
+                outcome,
+                detected_kind: indeterminate(),
+                kind_matches: None,
+                legibility: indeterminate(),
+                detected_issue_date: None,
+                detected_expiry_date: None,
+                age_days: None,
+                within_max_age: None,
+                holder_name_matches: indeterminate(),
+                completeness: indeterminate(),
+                confidence: indeterminate(),
+                issues: vec![message.to_string()],
+                summary: message.to_string(),
+            },
+            meta: ResultMeta::default(),
+        }
+    }
+}
+
+/// Updates the requirement and appends the result in one transaction.
+/// With `only_if_current`, nothing is written unless the requirement still awaits this document.
+pub(super) async fn record_result(
     requirement: &mut DocumentRequirement,
-    vault_document_id: i64,
-    requested_by_id: i64,
-    outcome: &str,
-    next_status: &str,
-    manual_validation: bool,
-    message: &str,
+    result: NewResult,
+    only_if_current: bool,
 ) -> laravel::Result<()> {
-    record_non_ai_result_opt(
-        requirement,
-        vault_document_id,
-        Some(requested_by_id),
-        outcome,
-        next_status,
-        manual_validation,
-        message,
-    )
+    let firm_id = requirement.firm_id;
+    let requirement_id = requirement.id;
+    let vault_document_id = result.vault_document_id;
+
+    db::transaction(async |tx| {
+        if only_if_current && !lock_is_current(tx, firm_id, requirement_id, vault_document_id).await? {
+            return Ok(());
+        }
+        update!(requirement {
+            vault_document_id: Some(vault_document_id),
+            status: result.next_status.to_string(),
+            manual_validation: result.manual_validation,
+        })
+        .await?;
+        insert_result(firm_id, requirement_id, result).await
+    })
     .await
+}
+
+async fn insert_result(firm_id: i64, requirement_id: i64, result: NewResult) -> laravel::Result<()> {
+    let (vault_document_id, requested_by_id) = (result.vault_document_id, result.requested_by_id);
+    let (eval, meta) = (result.eval, result.meta);
+    let issues_encrypted = crypt::encrypt_string(&serde_json::to_string(&eval.issues)?)?;
+    let summary_encrypted = crypt::encrypt_string(&eval.summary)?;
+    let [input_tokens, output_tokens, thought_tokens, total_tokens] = meta.tokens;
+
+    create!(DocumentValidationResult {
+        firm_id: firm_id,
+        requirement_id: requirement_id,
+        vault_document_id: vault_document_id,
+        requested_by_id: requested_by_id,
+        outcome: eval.outcome.to_string(),
+        detected_kind: eval.detected_kind,
+        kind_matches: eval.kind_matches,
+        legibility: eval.legibility,
+        detected_issue_date: eval.detected_issue_date,
+        detected_expiry_date: eval.detected_expiry_date,
+        age_days: eval.age_days,
+        within_max_age: eval.within_max_age,
+        holder_name_matches: eval.holder_name_matches,
+        completeness: eval.completeness,
+        confidence: eval.confidence,
+        issues_json_encrypted: issues_encrypted,
+        summary_encrypted: Some(summary_encrypted),
+        provider: meta.provider,
+        model: meta.model,
+        finish_reason: meta.finish_reason,
+        input_tokens: input_tokens,
+        output_tokens: output_tokens,
+        thought_tokens: thought_tokens,
+        total_tokens: total_tokens,
+        request_id: meta.request_id,
+    })
+    .await?;
+    Ok(())
 }
 
 async fn record_non_ai_result_opt(
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
     requested_by_id: Option<i64>,
-    outcome: &str,
-    next_status: &str,
+    outcome: &'static str,
+    next_status: &'static str,
     manual_validation: bool,
     message: &str,
 ) -> laravel::Result<()> {
-    let issues_json = serde_json::to_string(&vec![message])?;
-    let issues_encrypted = crypt::encrypt_string(&issues_json)?;
-    let summary_encrypted = crypt::encrypt_string(message)?;
-    let firm_id = requirement.firm_id;
-    let requirement_id = requirement.id;
-
-    db::transaction(async |_| {
-        update!(requirement {
-            vault_document_id: Some(vault_document_id),
-            status: next_status.to_string(),
-            manual_validation: manual_validation,
-        })
-        .await?;
-
-        create!(DocumentValidationResult {
-            firm_id: firm_id,
-            requirement_id: requirement_id,
-            vault_document_id: vault_document_id,
-            requested_by_id: requested_by_id,
-            outcome: outcome.to_string(),
-            detected_kind: "indeterminado".to_string(),
-            kind_matches: None::<bool>,
-            legibility: "indeterminado".to_string(),
-            detected_issue_date: None::<civil::Date>,
-            detected_expiry_date: None::<civil::Date>,
-            age_days: None::<i32>,
-            within_max_age: None::<bool>,
-            holder_name_matches: "indeterminado".to_string(),
-            completeness: "indeterminado".to_string(),
-            confidence: "indeterminado".to_string(),
-            issues_json_encrypted: issues_encrypted,
-            summary_encrypted: Some(summary_encrypted),
-            provider: None::<String>,
-            model: None::<String>,
-            finish_reason: None::<String>,
-            input_tokens: None::<i64>,
-            output_tokens: None::<i64>,
-            thought_tokens: None::<i64>,
-            total_tokens: None::<i64>,
-            request_id: None::<String>,
-        })
-        .await?;
-
-        Ok(())
-    })
-    .await
+    let result = NewResult::non_ai(
+        vault_document_id,
+        requested_by_id,
+        outcome,
+        next_status,
+        manual_validation,
+        message,
+    );
+    record_result(requirement, result, false).await
 }
 
 #[derive(db::FromRow)]
@@ -297,7 +346,7 @@ pub async fn fallback_manual_if_pending(
         "manual",
         "recebido",
         true,
-        "IA no ERP desabilitada: validação manual necessária.",
+        AI_DISABLED_MESSAGE,
     )
     .await
 }
@@ -330,59 +379,18 @@ pub(super) async fn record_non_ai_result_if_current(
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
     requested_by_id: Option<i64>,
-    outcome: &str,
-    next_status: &str,
+    outcome: &'static str,
+    next_status: &'static str,
     manual_validation: bool,
     message: &str,
 ) -> laravel::Result<()> {
-    let issues_json = serde_json::to_string(&vec![message])?;
-    let issues_encrypted = crypt::encrypt_string(&issues_json)?;
-    let summary_encrypted = crypt::encrypt_string(message)?;
-    let firm_id = requirement.firm_id;
-    let requirement_id = requirement.id;
-
-    db::transaction(async |tx| {
-        if !lock_is_current(tx, firm_id, requirement_id, vault_document_id).await? {
-            return Ok(());
-        }
-
-        update!(requirement {
-            vault_document_id: Some(vault_document_id),
-            status: next_status.to_string(),
-            manual_validation: manual_validation,
-        })
-        .await?;
-
-        create!(DocumentValidationResult {
-            firm_id: firm_id,
-            requirement_id: requirement_id,
-            vault_document_id: vault_document_id,
-            requested_by_id: requested_by_id,
-            outcome: outcome.to_string(),
-            detected_kind: "indeterminado".to_string(),
-            kind_matches: None::<bool>,
-            legibility: "indeterminado".to_string(),
-            detected_issue_date: None::<civil::Date>,
-            detected_expiry_date: None::<civil::Date>,
-            age_days: None::<i32>,
-            within_max_age: None::<bool>,
-            holder_name_matches: "indeterminado".to_string(),
-            completeness: "indeterminado".to_string(),
-            confidence: "indeterminado".to_string(),
-            issues_json_encrypted: issues_encrypted,
-            summary_encrypted: Some(summary_encrypted),
-            provider: None::<String>,
-            model: None::<String>,
-            finish_reason: None::<String>,
-            input_tokens: None::<i64>,
-            output_tokens: None::<i64>,
-            thought_tokens: None::<i64>,
-            total_tokens: None::<i64>,
-            request_id: None::<String>,
-        })
-        .await?;
-
-        Ok(())
-    })
-    .await
+    let result = NewResult::non_ai(
+        vault_document_id,
+        requested_by_id,
+        outcome,
+        next_status,
+        manual_validation,
+        message,
+    );
+    record_result(requirement, result, true).await
 }

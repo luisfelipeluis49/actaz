@@ -155,47 +155,47 @@ impl ZapSignSigner {
             .await
             .map_err(|_| laravel::abort_with(502, "Resposta inválida do provedor de assinatura."))?;
         match value.get("status").and_then(Value::as_str).unwrap_or_default() {
-            "signed" | "completed" => {
-                let Some(url) = value.get("signed_file").and_then(Value::as_str) else {
-                    return Ok(ProviderState::Pending);
-                };
-                // The signed file URL is provider-issued, but it is untrusted input: only https URLs on the ZapSign / S3
-                // host allowlist are fetched, without the bearer token, never across redirects (the client's policy is
-                // `none`), and at most `MAX_SIGNED_FILE_BYTES` are read.
-                if !signed_file_url_allowed(url) {
-                    return Err(laravel::abort_with(
-                        502,
-                        "Endereço do documento assinado não permitido.",
-                    ));
-                }
-                let mut file = self
-                    .client
-                    .get(url)
-                    .send()
-                    .await
-                    .map_err(|_| laravel::abort_with(502, "Não foi possível baixar o documento assinado."))?;
-                if !file.status().is_success() {
-                    return Err(laravel::abort_with(
-                        502,
-                        "Não foi possível baixar o documento assinado.",
-                    ));
-                }
-                let mut cap = ByteCap::new(MAX_SIGNED_FILE_BYTES);
-                if let Some(length) = file.content_length() {
-                    cap.declare(length)?;
-                }
-                while let Some(chunk) = file
-                    .chunk()
-                    .await
-                    .map_err(|_| laravel::abort_with(502, "Não foi possível baixar o documento assinado."))?
-                {
-                    cap.push(&chunk)?;
-                }
-                Ok(ProviderState::Signed(cap.into_inner()))
-            }
+            "signed" | "completed" => match value.get("signed_file").and_then(Value::as_str) {
+                Some(url) => Ok(ProviderState::Signed(self.download_signed_file(url).await?)),
+                None => Ok(ProviderState::Pending),
+            },
             "refused" | "canceled" | "cancelled" => Ok(ProviderState::Refused),
             _ => Ok(ProviderState::Pending),
         }
+    }
+
+    /// The signed file URL is provider-issued, but it is untrusted input: only https URLs on the ZapSign / S3
+    /// host allowlist are fetched, without the bearer token, never across redirects (the client's policy is
+    /// `none`), and at most `MAX_SIGNED_FILE_BYTES` are read.
+    async fn download_signed_file(&self, url: &str) -> laravel::Result<Vec<u8>> {
+        const DOWNLOAD_FAILED: &str = "Não foi possível baixar o documento assinado.";
+        if !signed_file_url_allowed(url) {
+            return Err(laravel::abort_with(
+                502,
+                "Endereço do documento assinado não permitido.",
+            ));
+        }
+        let mut file = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| laravel::abort_with(502, DOWNLOAD_FAILED))?;
+        if !file.status().is_success() {
+            return Err(laravel::abort_with(502, DOWNLOAD_FAILED));
+        }
+        let mut cap = ByteCap::new(MAX_SIGNED_FILE_BYTES);
+        if let Some(length) = file.content_length() {
+            cap.declare(length)?;
+        }
+        while let Some(chunk) = file
+            .chunk()
+            .await
+            .map_err(|_| laravel::abort_with(502, DOWNLOAD_FAILED))?
+        {
+            cap.push(&chunk)?;
+        }
+        Ok(cap.into_inner())
     }
 }
 

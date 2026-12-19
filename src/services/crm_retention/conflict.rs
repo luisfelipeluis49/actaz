@@ -29,23 +29,8 @@ struct ConflictRecordInput<'a> {
 }
 
 pub(super) async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<bool> {
-    let parties = query!(
-        "SELECT p.name, p.name_key, p.document FROM opportunity_opposing_parties p
-         JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
-         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} ORDER BY p.id"
-    )
-    .select_as::<Party>()
-    .await?;
-    if parties.is_empty()
-        && !query!(
-            "SELECT EXISTS (SELECT 1 FROM proposals p JOIN opportunities o
-         ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
-         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} AND p.issuance IS NOT NULL)"
-        )
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false)
-    {
+    let parties = load_opposing_parties(firm_id, contact_id).await?;
+    if parties.is_empty() && !has_issued_proposal(firm_id, contact_id).await? {
         return Ok(false);
     }
     let (name, triage_date, document) = query!(
@@ -72,62 +57,33 @@ pub(super) async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) ->
     Ok(true)
 }
 
-pub(super) async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<bool> {
-    let has_opposing_party = query!(
-        "SELECT EXISTS (
-             SELECT 1 FROM opportunity_opposing_parties p
-             JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
-             WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id}
-         )"
-    )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or(false);
-    let has_linked_case =
-        query!("SELECT EXISTS (SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id})")
-            .scalar::<bool>()
-            .await?;
-    if !has_opposing_party && !has_linked_case.unwrap_or(false) {
-        return Ok(false);
-    }
-
-    let (name, triage_date, document, start_year, end_year) = query!(
-        "SELECT c.name,
-                (c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
-                (SELECT min(d.cnpj) FROM domicilio_clients d WHERE d.firm_id = c.firm_id AND d.contact_id = c.id),
-                LEAST(
-                    COALESCE((SELECT min(EXTRACT(YEAR FROM l.opened_on)::int)
-                              FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
-                    COALESCE((SELECT min(EXTRACT(YEAR FROM l.created_at AT TIME ZONE 'America/Sao_Paulo')::int)
-                              FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
-                    COALESCE((SELECT min(EXTRACT(YEAR FROM o.won_at AT TIME ZONE 'America/Sao_Paulo')::int)
-                              FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id), e.end_year),
-                    COALESCE((SELECT min(EXTRACT(YEAR FROM o.created_at AT TIME ZONE 'America/Sao_Paulo')::int)
-                              FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id), e.end_year),
-                    EXTRACT(YEAR FROM c.created_at AT TIME ZONE 'America/Sao_Paulo')::int,
-                    e.end_year
-                ),
-                e.end_year
-         FROM contacts c
-         CROSS JOIN LATERAL (
-             SELECT COALESCE(
-                 EXTRACT(YEAR FROM (SELECT max(l.closed_on) FROM legal_cases l
-                     WHERE l.firm_id = c.firm_id AND l.contact_id = c.id))::int,
-                 EXTRACT(YEAR FROM {today})::int
-             ) AS end_year
-         ) e
-         WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
-    )
-    .select_one_as::<(String, Date, Option<String>, i32, i32)>()
-    .await?
-    .ok_or_else(|| laravel::abort(404))?;
-    let mut parties = query!(
+async fn load_opposing_parties(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Party>> {
+    query!(
         "SELECT p.name, p.name_key, p.document FROM opportunity_opposing_parties p
          JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
          WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} ORDER BY p.id"
     )
     .select_as::<Party>()
-    .await?;
+    .await
+}
+
+async fn has_issued_proposal(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    Ok(query!(
+        "SELECT EXISTS (SELECT 1 FROM proposals p JOIN opportunities o
+         ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} AND p.issuance IS NOT NULL)"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false))
+}
+
+pub(super) async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<bool> {
+    if !has_conflict_material(firm_id, contact_id).await? {
+        return Ok(false);
+    }
+    let (name, triage_date, document, start_year, end_year) = load_engagement(firm_id, contact_id, today).await?;
+    let mut parties = load_opposing_parties(firm_id, contact_id).await?;
     let case_parties = query!(
         "SELECT opposing_party FROM legal_cases
          WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND NOT is_sealed
@@ -157,6 +113,61 @@ pub(super) async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: D
     })
     .await?;
     Ok(true)
+}
+
+async fn has_conflict_material(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    let has_opposing_party = query!(
+        "SELECT EXISTS (
+             SELECT 1 FROM opportunity_opposing_parties p
+             JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
+             WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id}
+         )"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false);
+    let has_linked_case =
+        query!("SELECT EXISTS (SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id})")
+            .scalar::<bool>()
+            .await?;
+    Ok(has_opposing_party || has_linked_case.unwrap_or(false))
+}
+
+async fn load_engagement(
+    firm_id: i64,
+    contact_id: i64,
+    today: Date,
+) -> laravel::Result<(String, Date, Option<String>, i32, i32)> {
+    query!(
+        "SELECT c.name,
+                (c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
+                (SELECT min(d.cnpj) FROM domicilio_clients d WHERE d.firm_id = c.firm_id AND d.contact_id = c.id),
+                LEAST(
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM l.opened_on)::int)
+                              FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM l.created_at AT TIME ZONE 'America/Sao_Paulo')::int)
+                              FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM o.won_at AT TIME ZONE 'America/Sao_Paulo')::int)
+                              FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id), e.end_year),
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM o.created_at AT TIME ZONE 'America/Sao_Paulo')::int)
+                              FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id), e.end_year),
+                    EXTRACT(YEAR FROM c.created_at AT TIME ZONE 'America/Sao_Paulo')::int,
+                    e.end_year
+                ),
+                e.end_year
+         FROM contacts c
+         CROSS JOIN LATERAL (
+             SELECT COALESCE(
+                 EXTRACT(YEAR FROM (SELECT max(l.closed_on) FROM legal_cases l
+                     WHERE l.firm_id = c.firm_id AND l.contact_id = c.id))::int,
+                 EXTRACT(YEAR FROM {today})::int
+             ) AS end_year
+         ) e
+         WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
+    )
+    .select_one_as::<(String, Date, Option<String>, i32, i32)>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))
 }
 
 async fn save_conflict_record(input: ConflictRecordInput<'_>) -> laravel::Result<()> {

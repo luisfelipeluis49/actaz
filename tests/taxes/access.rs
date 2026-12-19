@@ -21,27 +21,21 @@ async fn grant(profile_user: &User, firm_id: i64, key: &str) -> laravel::Result<
     Ok(())
 }
 
-#[laravel::test]
-async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
-
-    // A member without the permissions sees nothing and changes nothing.
+async fn assert_without_permissions_is_blocked(app: &Application, colaborador: &User) {
     app.get("/erp/adm/impostos")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .await
         .assert_status(403);
     app.get("/erp/adm/impostos/config")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .await
         .assert_status(403);
     app.get("/erp/adm/impostos/exportacao?month=2026-10")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .await
         .assert_status(403);
     app.post("/erp/adm/impostos/conferencias")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .form([
             ("month", "2026-10".to_owned()),
             ("profile_revision", "1".to_owned()),
@@ -49,26 +43,28 @@ async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: App
         ])
         .await
         .assert_status(403);
+}
 
-    // Viewing is not managing, and the CSV also needs the export permission.
-    grant(&f.colaborador, f.firm.id, "impostos.ver").await?;
+async fn assert_viewing_is_not_managing(app: &Application, colaborador: &User) {
     app.get("/erp/adm/impostos?month=2026-10")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .await
         .assert_ok();
     app.get("/erp/adm/impostos/config")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .await
         .assert_status(403);
     app.get("/erp/adm/impostos/exportacao?month=2026-10")
-        .acting_as(&f.colaborador)
+        .acting_as(colaborador)
         .await
         .assert_status(403);
+}
 
+async fn admin_estimate(app: &Application, admin: &User) -> (String, i64) {
     // The administrator sees the estimate, the disclaimer and the private cache headers.
     let page = app
         .get("/erp/adm/impostos?month=2026-10")
-        .acting_as(&f.admin)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_header("cache-control", "private, no-store")
@@ -80,10 +76,13 @@ async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: App
     );
     let digest = page.prop("computed_sha256").unwrap().as_str().unwrap().to_owned();
     let revision = page.prop("profile_revision").unwrap().as_i64().unwrap();
+    (digest, revision)
+}
 
+async fn assert_conferir_over_http(app: &Application, admin: &User, revision: i64, digest: String) {
     // Conferir over HTTP: a stale revision is 409, the right values redirect to the snapshot.
     app.post("/erp/adm/impostos/conferencias")
-        .acting_as(&f.admin)
+        .acting_as(admin)
         .form([
             ("month", "2026-10".to_owned()),
             ("profile_revision", (revision + 3).to_string()),
@@ -92,7 +91,7 @@ async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: App
         .await
         .assert_status(409);
     app.post("/erp/adm/impostos/conferencias")
-        .acting_as(&f.admin)
+        .acting_as(admin)
         .form([
             ("month", "2026-10".to_owned()),
             ("profile_revision", revision.to_string()),
@@ -100,6 +99,23 @@ async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: App
         ])
         .await
         .assert_redirect();
+}
+
+#[laravel::test]
+async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+
+    // A member without the permissions sees nothing and changes nothing.
+    assert_without_permissions_is_blocked(&app, &f.colaborador).await;
+
+    // Viewing is not managing, and the CSV also needs the export permission.
+    grant(&f.colaborador, f.firm.id, "impostos.ver").await?;
+    assert_viewing_is_not_managing(&app, &f.colaborador).await;
+
+    let (digest, revision) = admin_estimate(&app, &f.admin).await;
+    assert_conferir_over_http(&app, &f.admin, revision, digest).await;
     Ok(())
 }
 

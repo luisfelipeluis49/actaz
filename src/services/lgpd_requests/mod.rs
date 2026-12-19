@@ -25,6 +25,34 @@ use crate::models::DataSubjectRequest;
 pub const LEGAL_DUE_DAYS: i64 = 15;
 pub const PORTAL_HOURLY_REQUEST_CAP: i64 = 5;
 
+/// The request being acted on, the staff actor, and the revision the actor saw.
+#[derive(Clone, Copy)]
+pub(crate) struct RequestAction {
+    firm_id: i64,
+    request_id: i64,
+    actor_user_id: i64,
+    expected_revision: i64,
+}
+
+impl RequestAction {
+    pub(crate) fn new(firm_id: i64, request_id: i64, actor_user_id: i64, expected_revision: i64) -> Self {
+        Self {
+            firm_id,
+            request_id,
+            actor_user_id,
+            expected_revision,
+        }
+    }
+}
+
+/// The 409 returned when a request was changed by another user since the actor loaded it.
+pub(crate) fn revision_conflict() -> laravel::Error {
+    laravel::abort_with(
+        409,
+        "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
+    )
+}
+
 pub(crate) async fn enable_crm_erasure_in(tx: &mut Transaction<'_>) -> laravel::Result<String> {
     let previous = tx
         .query("SELECT current_setting('actaz.crm_erasure', true)")

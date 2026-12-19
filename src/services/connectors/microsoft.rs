@@ -195,7 +195,10 @@ async fn post_token_request(
 
     let payload: GraphTokenPayload = serde_json::from_slice(&resp.body)
         .map_err(|_| ConnectorError::InvalidResponse("JSON de token inválido".to_string()))?;
+    token_from_payload(payload, resp.status)
+}
 
+fn token_from_payload(payload: GraphTokenPayload, status: u16) -> Result<OAuthTokenResponse, ConnectorError> {
     if let Some(err) = payload.error.as_deref() {
         if err == "invalid_grant" || err == "interaction_required" {
             return Err(ConnectorError::ReconnectRequired);
@@ -203,15 +206,13 @@ async fn post_token_request(
         let desc = payload.error_description.unwrap_or_else(|| err.to_string());
         return Err(ConnectorError::InvalidResponse(desc));
     }
-
-    if resp.status >= 400 {
-        return Err(if resp.status == 401 {
+    if status >= 400 {
+        return Err(if status == 401 {
             ConnectorError::ReconnectRequired
         } else {
-            ConnectorError::InvalidResponse(format!("HTTP {}", resp.status))
+            ConnectorError::InvalidResponse(format!("HTTP {status}"))
         });
     }
-
     let access_token = payload
         .access_token
         .filter(|t| !t.is_empty())
@@ -329,33 +330,7 @@ impl DocumentConnector for MicrosoftGraphConnector {
             let clean_query = query.map(str::trim).filter(|q| !q.is_empty());
             let clean_drive = drive_id.map(validate_graph_id).transpose()?;
             let clean_folder = folder_id.map(validate_graph_id).transpose()?;
-            let url = match (clean_query, clean_drive, clean_folder) {
-                (Some(q), Some(d), _) => {
-                    let escaped = url_encode(&q.replace('\'', "''"));
-                    format!(
-                        "{GRAPH_BASE}/drives/{}/root/search(q='{escaped}')?$top=50",
-                        url_encode(d)
-                    )
-                }
-                (Some(q), None, _) => {
-                    let escaped = url_encode(&q.replace('\'', "''"));
-                    format!("{GRAPH_BASE}/me/drive/root/search(q='{escaped}')?$top=50")
-                }
-                (None, Some(d), Some(f)) => {
-                    format!(
-                        "{GRAPH_BASE}/drives/{}/items/{}/children?$top=50",
-                        url_encode(d),
-                        url_encode(f)
-                    )
-                }
-                (None, Some(d), None) => {
-                    format!("{GRAPH_BASE}/drives/{}/root/children?$top=50", url_encode(d))
-                }
-                (None, None, Some(f)) => {
-                    format!("{GRAPH_BASE}/me/drive/items/{}/children?$top=50", url_encode(f))
-                }
-                (None, None, None) => format!("{GRAPH_BASE}/me/drive/root/children?$top=50"),
-            };
+            let url = items_url(clean_query, clean_drive, clean_folder);
 
             let body = self.get_json(access_token, url).await?;
             let list: GraphItemList = serde_json::from_slice(&body)
@@ -431,6 +406,37 @@ impl DocumentConnector for MicrosoftGraphConnector {
 /// OneDrive Personal IDs use `[A-Za-z0-9!]` and SharePoint/OneDrive for Business IDs use URL-safe
 /// base64 `[A-Za-z0-9!_-]`. Rejecting `.`, `/`, `\`, `%`, `?`, and `#` prevents `..` path
 /// normalization and query/path injection even before URL encoding.
+/// Graph URL for searching, or listing the children of, a drive folder.
+fn items_url(query: Option<&str>, drive: Option<&str>, folder: Option<&str>) -> String {
+    match (query, drive, folder) {
+        (Some(q), Some(d), _) => {
+            let escaped = url_encode(&q.replace('\'', "''"));
+            format!(
+                "{GRAPH_BASE}/drives/{}/root/search(q='{escaped}')?$top=50",
+                url_encode(d)
+            )
+        }
+        (Some(q), None, _) => {
+            let escaped = url_encode(&q.replace('\'', "''"));
+            format!("{GRAPH_BASE}/me/drive/root/search(q='{escaped}')?$top=50")
+        }
+        (None, Some(d), Some(f)) => {
+            format!(
+                "{GRAPH_BASE}/drives/{}/items/{}/children?$top=50",
+                url_encode(d),
+                url_encode(f)
+            )
+        }
+        (None, Some(d), None) => {
+            format!("{GRAPH_BASE}/drives/{}/root/children?$top=50", url_encode(d))
+        }
+        (None, None, Some(f)) => {
+            format!("{GRAPH_BASE}/me/drive/items/{}/children?$top=50", url_encode(f))
+        }
+        (None, None, None) => format!("{GRAPH_BASE}/me/drive/root/children?$top=50"),
+    }
+}
+
 fn validate_graph_id(raw: &str) -> Result<&str, ConnectorError> {
     if raw.is_empty()
         || raw.len() > 256

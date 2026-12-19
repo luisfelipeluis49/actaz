@@ -22,7 +22,41 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         "dia do começo — excluído da contagem".to_string(),
         "Código Civil, Art. 132, caput",
     )];
-    let mut calculation = Calculation {
+    let mut calculation = blank_calculation(request);
+    let nominal_end = nominal_end(request, start, &mut trail)?;
+    let fatal_date = extend_past_holiday(request, calendar, nominal_end, &mut trail, &mut calculation)?;
+    trail.push(fatal_step(request, fatal_date));
+
+    recess_warning(
+        fatal_date,
+        fatal_date != nominal_end,
+        request.substantive_nature.unwrap_or_default(),
+        &mut calculation,
+    );
+
+    let soft_date = push_soft_target(request, calendar, fatal_date, start, &mut trail, &mut calculation)?;
+
+    calculation.fatal_date = fatal_date;
+    calculation.soft_date = soft_date;
+    calculation.trail = trail;
+    Ok(calculation)
+}
+
+fn fatal_step(request: &DeadlineRequest, fatal_date: Date) -> TrailStep {
+    step(
+        fatal_date,
+        StepKind::Fatal,
+        format!(
+            "prazo fatal (vencimento) — prazo material {}",
+            request.substantive_nature.unwrap_or_default().label_pt()
+        ),
+        "Código Civil, Art. 132",
+    )
+}
+
+fn blank_calculation(request: &DeadlineRequest) -> Calculation {
+    let start = request.trigger_date;
+    Calculation {
         fatal_date: start,
         soft_date: start,
         start_date: start,
@@ -33,9 +67,11 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         rule_version: RULE_VERSION.to_string(),
         calendar_entries: Vec::new(),
         channels: None,
-    };
+    }
+}
 
-    let nominal_end = match request.unit {
+fn nominal_end(request: &DeadlineRequest, start: Date, trail: &mut Vec<TrailStep>) -> Result<Date, DeadlineError> {
+    Ok(match request.unit {
         LengthUnit::Days => {
             let end = plus_days(start, request.length)?;
             trail.push(step(
@@ -70,26 +106,17 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
             end
         }
         LengthUnit::BusinessDays => unreachable!("rejected above"),
-    };
+    })
+}
 
-    let fatal_date = extend_past_holiday(request, calendar, nominal_end, &mut trail, &mut calculation)?;
-    trail.push(step(
-        fatal_date,
-        StepKind::Fatal,
-        format!(
-            "prazo fatal (vencimento) — prazo material {}",
-            request.substantive_nature.unwrap_or_default().label_pt()
-        ),
-        "Código Civil, Art. 132",
-    ));
-
-    recess_warning(
-        fatal_date,
-        fatal_date != nominal_end,
-        request.substantive_nature.unwrap_or_default(),
-        &mut calculation,
-    );
-
+fn push_soft_target(
+    request: &DeadlineRequest,
+    calendar: &dyn NonWorkingDays,
+    fatal_date: Date,
+    start: Date,
+    trail: &mut Vec<TrailStep>,
+    calculation: &mut Calculation,
+) -> Result<Date, DeadlineError> {
     let (soft_date, clamped) = soft_target(fatal_date, request.soft_offset_days, start, &request.court, calendar)?;
     trail.push(TrailStep {
         date: soft_date,
@@ -102,17 +129,12 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     });
     if clamped {
         push_warning(
-            &mut calculation,
+            calculation,
             "soft_deadline_clamped",
             "O prazo interno foi ajustado para não ficar antes do início do prazo.".to_string(),
         );
     }
-
-    calculation.fatal_date = fatal_date;
-    calculation.soft_date = soft_date;
-    calculation.trail = trail;
-
-    Ok(calculation)
+    Ok(soft_date)
 }
 
 /// Código Civil, Art. 132 §3º: "Os prazos de meses e anos expiram no dia de igual número do de início,
@@ -153,19 +175,7 @@ fn extend_past_holiday(
     };
 
     if nature == SubstantiveNature::Extrajudicial && !is_civil_non_working(&reason, nominal_end) {
-        push_warning(
-            calculation,
-            "extrajudicial_court_day_not_extended",
-            format!(
-                "O vencimento ({}) cai em {}, dia sem expediente apenas forense. Prazo extrajudicial só se prorroga \
-                 por fim de semana ou feriado civil (Código Civil, Art. 132, §1º): o vencimento fica mantido. Se esse \
-                 dia também for feriado civil estadual ou municipal, marque o lançamento do calendário como feriado \
-                 civil, e o prazo se prorrogará para o dia útil seguinte; por cautela, considere {}.",
-                format_date_br(nominal_end),
-                reason.description,
-                format_date_br(nominal_end)
-            ),
-        );
+        warn_extrajudicial_not_extended(calculation, nominal_end, &reason);
         return Ok(nominal_end);
     }
 
@@ -174,62 +184,101 @@ fn extend_past_holiday(
     let mut candidate = nominal_end;
     for _ in 0..MAX_WALK_DAYS {
         candidate = next_day(candidate)?;
-        let blocks = calendar
-            .non_working_reason(&request.court, candidate)
-            .is_some_and(|r| match nature {
-                SubstantiveNature::Judicial => r.kind.excludes_day(),
-                SubstantiveNature::Extrajudicial => is_civil_non_working(&r, candidate),
-            });
-        if blocks {
+        if blocks_extension(request, calendar, nature, candidate) {
             continue;
         }
 
-        let basis = match nature {
-            SubstantiveNature::Judicial => "Código Civil, Art. 132, §1º; Art. 975, §1º, CPC",
-            SubstantiveNature::Extrajudicial => "Código Civil, Art. 132, §1º",
-        };
-        trail.push(step(
-            candidate,
-            StepKind::Postponed,
-            format!(
-                "vencimento em {} ({}) — prorrogado para o dia útil seguinte",
-                format_date_br(nominal_end),
-                reason.description
-            ),
-            basis,
-        ));
-        push_warning(
-            calculation,
-            "substantive_extension_review",
-            format!(
-                "O vencimento nominal ({}) caiu em {}; aplicada a prorrogação do Art. 132 §1º do Código Civil. \
-                 A aplicação a sábados, domingos e a prazos decadenciais está em revisão jurídica: \
-                 por cautela, considere {} como data-limite.",
-                format_date_br(nominal_end),
-                reason.description,
-                format_date_br(nominal_end)
-            ),
-        );
-        if nature == SubstantiveNature::Judicial {
-            push_warning(
-                calculation,
-                "judicial_substantive_extension",
-                format!(
-                    "Prazo material judicial: prorrogado até o primeiro dia útil ({}) porque o vencimento caiu em dia \
-                     sem expediente forense. O Art. 975, §1º, CPC prevê essa prorrogação expressamente para a ação \
-                     rescisória (\"férias forenses, recesso, feriados ou em dia em que não houver expediente \
-                     forense\"); para outros prazos de ajuizamento, como os 120 dias do mandado de segurança \
-                     (Lei 12.016/2009, Art. 23), a extensão decorre de entendimento jurisprudencial. Por cautela, \
-                     considere {}.",
-                    format_date_br(candidate),
-                    format_date_br(nominal_end)
-                ),
-            );
-        }
+        push_extension(trail, calculation, nature, nominal_end, candidate, &reason);
         return Ok(candidate);
     }
 
     Err(DeadlineError::DateOutOfRange)
+}
+
+fn blocks_extension(
+    request: &DeadlineRequest,
+    calendar: &dyn NonWorkingDays,
+    nature: SubstantiveNature,
+    candidate: Date,
+) -> bool {
+    calendar
+        .non_working_reason(&request.court, candidate)
+        .is_some_and(|r| match nature {
+            SubstantiveNature::Judicial => r.kind.excludes_day(),
+            SubstantiveNature::Extrajudicial => is_civil_non_working(&r, candidate),
+        })
+}
+
+fn warn_extrajudicial_not_extended(calculation: &mut Calculation, nominal_end: Date, reason: &NonWorkingReason) {
+    push_warning(
+        calculation,
+        "extrajudicial_court_day_not_extended",
+        format!(
+            "O vencimento ({}) cai em {}, dia sem expediente apenas forense. Prazo extrajudicial só se prorroga \
+             por fim de semana ou feriado civil (Código Civil, Art. 132, §1º): o vencimento fica mantido. Se esse \
+             dia também for feriado civil estadual ou municipal, marque o lançamento do calendário como feriado \
+             civil, e o prazo se prorrogará para o dia útil seguinte; por cautela, considere {}.",
+            format_date_br(nominal_end),
+            reason.description,
+            format_date_br(nominal_end)
+        ),
+    );
+}
+
+fn push_extension(
+    trail: &mut Vec<TrailStep>,
+    calculation: &mut Calculation,
+    nature: SubstantiveNature,
+    nominal_end: Date,
+    candidate: Date,
+    reason: &NonWorkingReason,
+) {
+    let basis = match nature {
+        SubstantiveNature::Judicial => "Código Civil, Art. 132, §1º; Art. 975, §1º, CPC",
+        SubstantiveNature::Extrajudicial => "Código Civil, Art. 132, §1º",
+    };
+    trail.push(step(
+        candidate,
+        StepKind::Postponed,
+        format!(
+            "vencimento em {} ({}) — prorrogado para o dia útil seguinte",
+            format_date_br(nominal_end),
+            reason.description
+        ),
+        basis,
+    ));
+    push_warning(
+        calculation,
+        "substantive_extension_review",
+        format!(
+            "O vencimento nominal ({}) caiu em {}; aplicada a prorrogação do Art. 132 §1º do Código Civil. \
+             A aplicação a sábados, domingos e a prazos decadenciais está em revisão jurídica: \
+             por cautela, considere {} como data-limite.",
+            format_date_br(nominal_end),
+            reason.description,
+            format_date_br(nominal_end)
+        ),
+    );
+    if nature == SubstantiveNature::Judicial {
+        warn_judicial_extension(calculation, nominal_end, candidate);
+    }
+}
+
+fn warn_judicial_extension(calculation: &mut Calculation, nominal_end: Date, candidate: Date) {
+    push_warning(
+        calculation,
+        "judicial_substantive_extension",
+        format!(
+            "Prazo material judicial: prorrogado até o primeiro dia útil ({}) porque o vencimento caiu em dia \
+             sem expediente forense. O Art. 975, §1º, CPC prevê essa prorrogação expressamente para a ação \
+             rescisória (\"férias forenses, recesso, feriados ou em dia em que não houver expediente \
+             forense\"); para outros prazos de ajuizamento, como os 120 dias do mandado de segurança \
+             (Lei 12.016/2009, Art. 23), a extensão decorre de entendimento jurisprudencial. Por cautela, \
+             considere {}.",
+            format_date_br(candidate),
+            format_date_br(nominal_end)
+        ),
+    );
 }
 
 /// A weekend or civil holiday (Código Civil Art. 132 §1º), even when a court-only reason is reported for the day.

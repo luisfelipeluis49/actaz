@@ -1,4 +1,4 @@
-use super::support::{day, instant, only_deadline, world};
+use super::support::{World, day, instant, only_deadline, world};
 use app::config::filesystems::VAULT_DISK;
 use app::models::court::{DEFAULT_TIME_ZONE, time_zone_for};
 use app::models::deadline_workflow::{WorkflowStatus, filed_after};
@@ -47,6 +47,10 @@ async fn time_zones_come_from_the_unit_then_the_court_then_sao_paulo(_: Applicat
         DEFAULT_TIME_ZONE
     );
 
+    assert_filing_clock_is_read_in_the_court_zone()
+}
+
+fn assert_filing_clock_is_read_in_the_court_zone() -> laravel::Result<()> {
     // CPC Art. 213 parágrafo único: 00h30 of Tue 16/03/2027 in São Paulo is 23h30 of Mon 15/03 in Campo Grande.
     let filed = instant("2027-03-16T03:30:00Z");
     assert!(!filed_after(filed, day("2027-03-15"), "America/Campo_Grande")?);
@@ -96,21 +100,7 @@ async fn a_filing_in_campo_grande_is_read_in_campo_grande_time(app: Application)
         court_ref: Some(format!("4.03/{}", ms.id)),
     })
     .await?;
-
-    let proof = Attachment::from_data(
-        b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n".to_vec(),
-        "recibo.pdf",
-    );
-    app.post(format!("/erp/juridico/prazos/{}/protocolo", deadline.id))
-        .acting_as(&w.admin)
-        .form([
-            ("protocol_number", "PJE-2026-000777".to_string()),
-            ("filed_at", "2026-06-16T00:30".to_string()),
-        ])
-        .attach("proof", proof)
-        .await
-        .assert_redirect()
-        .assert_session_missing("warning");
+    file_with_proof(&app, &w, deadline.id).await;
 
     let log = ActivityLog::query()
         .filter(ActivityLog::action.eq("deadline.filed") & ActivityLog::subject_id.eq(deadline.id))
@@ -122,11 +112,33 @@ async fn a_filing_in_campo_grande_is_read_in_campo_grande_time(app: Application)
     Ok(())
 }
 
+async fn file_with_proof(app: &Application, w: &World, deadline_id: i64) {
+    let proof = Attachment::from_data(
+        b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n".to_vec(),
+        "recibo.pdf",
+    );
+    app.post(format!("/erp/juridico/prazos/{deadline_id}/protocolo"))
+        .acting_as(&w.admin)
+        .form([
+            ("protocol_number", "PJE-2026-000777".to_string()),
+            ("filed_at", "2026-06-16T00:30".to_string()),
+        ])
+        .attach("proof", proof)
+        .await
+        .assert_redirect()
+        .assert_session_missing("warning");
+}
+
 // --- F3: the portal as a second channel ----------------------------------------------------------------------------
 #[laravel::test]
 async fn a_deadline_with_a_portal_intimation_keeps_the_earlier_date(app: Application) -> laravel::Result<()> {
     let w = world().await?;
+    assert_portal_alternate_keeps_the_earlier_date(&app, &w).await?;
+    assert_portal_alternate_needs_a_gazette_primary(&app, &w).await;
+    Ok(())
+}
 
+async fn assert_portal_alternate_keeps_the_earlier_date(app: &Application, w: &World) -> laravel::Result<()> {
     // Gemini's F3 example at the TJSP, 15 days. DJEN: available Mon 08/03/2027 → published Tue 09/03 → Thu 01/04/2027
     // (25 and 26/03 skipped). Portal: sent 08/03, tacit Thu 18/03 → Mon 12/04/2027. The DJEN date is kept. Gemini
     // gives 31/03 and 09/04, without the TJSP's Quinta-feira Santa (25/03).
@@ -161,7 +173,10 @@ async fn a_deadline_with_a_portal_intimation_keeps_the_earlier_date(app: Applica
     let calculation = deadline.calculation.expect("calculation");
     assert_eq!(calculation["channels"]["adopted"], "primary");
     assert_eq!(calculation["channels"]["alternate_fatal_date"], "2027-04-12");
+    Ok(())
+}
 
+async fn assert_portal_alternate_needs_a_gazette_primary(app: &Application, w: &World) {
     // A portal alternate needs a gazette primary trigger.
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin)
@@ -179,5 +194,4 @@ async fn a_deadline_with_a_portal_intimation_keeps_the_earlier_date(app: Applica
         ])
         .await
         .assert_invalid(&["alternate_trigger_kind"]);
-    Ok(())
 }

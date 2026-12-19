@@ -35,6 +35,24 @@ async fn world() -> laravel::Result<World> {
         .first()
         .await?
         .expect("seeded collaborator");
+    let (case_a, matched_a, unmatched_a) = seed_firm_a_publications(&firm_a).await?;
+    let (admin_b, case_b, publication_b) = seed_firm_b().await?;
+
+    Ok(World {
+        firm_a,
+        admin_a,
+        collaborator_a,
+        case_a,
+        matched_a,
+        unmatched_a,
+        admin_b,
+        case_b,
+        publication_b,
+    })
+}
+
+/// Firm A's case with a matched and an unmatched publication.
+async fn seed_firm_a_publications(firm_a: &Firm) -> laravel::Result<(LegalCase, Publication, Publication)> {
     let case_a = create!(LegalCase::factory() {
         firm_id: firm_a.id,
         title: "Ação de Cobrança A",
@@ -59,7 +77,11 @@ async fn world() -> laravel::Result<World> {
         match_reason: Some("oab".to_string()),
     })
     .await?;
+    Ok((case_a, matched_a, unmatched_a))
+}
 
+/// Firm B, an administrator of it, and a case with a publication that firm A must never see.
+async fn seed_firm_b() -> laravel::Result<(User, LegalCase, Publication)> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -95,18 +117,7 @@ async fn world() -> laravel::Result<World> {
         status: "matched",
     })
     .await?;
-
-    Ok(World {
-        firm_a,
-        admin_a,
-        collaborator_a,
-        case_a,
-        matched_a,
-        unmatched_a,
-        admin_b,
-        case_b,
-        publication_b,
-    })
+    Ok((admin_b, case_b, publication_b))
 }
 
 fn path(publication: &Publication) -> String {

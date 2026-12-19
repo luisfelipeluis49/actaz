@@ -5,10 +5,10 @@ use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt;
 use laravel::db;
 use laravel::model::update;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ZonedDateTime};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use subtle::ConstantTimeEq;
 
 use super::NormalizedWebhookMessage;
@@ -92,142 +92,167 @@ pub async fn receive_webhook(
 
     let now = laravel::now();
     let mut firm_ids = HashSet::new();
-
-    for entry in entries {
-        let Some(changes) = entry.get("changes").and_then(Value::as_array) else {
-            continue;
-        };
-        for change in changes {
-            let Some(value) = change.get("value") else {
-                continue;
-            };
-            let Some(phone_number_id) = value
-                .get("metadata")
-                .and_then(|m| m.get("phone_number_id"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-
-            let Some(mut conn) = WhatsappConnection::query()
-                .filter(WhatsappConnection::phone_number_id.eq(phone_number_id))
-                .first()
-                .await?
-            else {
-                tracing::warn!(
-                    phone_number_id = %phone_number_id,
-                    "whatsapp webhook received for unknown phone_number_id"
-                );
-                continue;
-            };
-
-            if conn.status == "disconnected" {
-                tracing::warn!(
-                    firm_id = conn.firm_id,
-                    phone_number_id = %phone_number_id,
-                    "whatsapp webhook ignored for disconnected firm connection"
-                );
-                continue;
-            }
-
-            let firm_id = conn.firm_id;
-            update!(conn {
-                last_webhook_at: Some(now.clone()),
-            })
-            .await?;
-
-            let mut profile_names = std::collections::HashMap::<String, String>::new();
-            if let Some(contacts) = value.get("contacts").and_then(Value::as_array) {
-                for c in contacts {
-                    if let (Some(wa_id), Some(name)) = (
-                        c.get("wa_id").and_then(Value::as_str),
-                        c.get("profile").and_then(|p| p.get("name")).and_then(Value::as_str),
-                    ) {
-                        profile_names.insert(wa_id.to_string(), name.to_string());
-                    }
-                }
-            }
-
-            let Some(messages) = value.get("messages").and_then(Value::as_array) else {
-                continue;
-            };
-
-            for msg in messages {
-                let Some(wamid) = msg.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                    continue;
-                };
-                let Some(from) = msg.get("from").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                    continue;
-                };
-                let ts_secs = msg
-                    .get("timestamp")
-                    .and_then(Value::as_str)
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .or_else(|| msg.get("timestamp").and_then(Value::as_i64))
-                    .unwrap_or_else(|| now.timestamp().as_second());
-
-                let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("text");
-                let body = match msg_type {
-                    "text" => msg
-                        .get("text")
-                        .and_then(|t| t.get("body"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    "button" => msg
-                        .get("button")
-                        .and_then(|b| b.get("text"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("[botão]")
-                        .to_string(),
-                    "interactive" => msg
-                        .get("interactive")
-                        .and_then(|i| {
-                            i.get("button_reply")
-                                .or_else(|| i.get("list_reply"))
-                                .and_then(|r| r.get("title"))
-                        })
-                        .and_then(Value::as_str)
-                        .unwrap_or("[interação]")
-                        .to_string(),
-                    other => format!("[mídia: {other}]"),
-                };
-
-                let normalized = NormalizedWebhookMessage {
-                    wamid: wamid.to_string(),
-                    from: from.to_string(),
-                    timestamp: ts_secs,
-                    message_type: if msg_type == "text" || msg_type == "button" || msg_type == "interactive" {
-                        "text".to_string()
-                    } else {
-                        "media".to_string()
-                    },
-                    body,
-                    profile_name: profile_names.get(from).cloned(),
-                };
-
-                let payload_encrypted = crypt::encrypt_string(&serde_json::to_string(&normalized).unwrap_or_default())?;
-                let event_ts = Timestamp::from_second(ts_secs).unwrap_or_else(|_| now.timestamp());
-                let phone_hash = phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(from));
-
-                let inserted = db::query!(
-                    "INSERT INTO whatsapp_webhook_events
-                     (firm_id, wamid, phone_number_id, phone_hash, payload_encrypted, event_timestamp, status, attempts, created_at, updated_at)
-                     VALUES ({firm_id}, {wamid}, {phone_number_id}, {phone_hash}, {payload_encrypted}, {event_ts}, 'queued', 0, {now}, {now})
-                     ON CONFLICT (firm_id, wamid) DO NOTHING
-                     RETURNING id"
-                )
-                .scalar::<i64>()
-                .await?;
-
-                if inserted.is_some() {
-                    firm_ids.insert(firm_id);
-                }
-            }
+    let values: Vec<&Value> = entries
+        .iter()
+        .filter_map(|entry| entry.get("changes").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|change| change.get("value"))
+        .collect();
+    for value in values {
+        if let Some(firm_id) = persist_change(value, &now).await? {
+            firm_ids.insert(firm_id);
         }
     }
 
     Ok(firm_ids.into_iter().collect())
+}
+
+fn phone_number_id(value: &Value) -> Option<&str> {
+    value
+        .get("metadata")
+        .and_then(|m| m.get("phone_number_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// Persists the messages of one webhook change; returns its firm when at least one event was newly queued.
+async fn persist_change(value: &Value, now: &ZonedDateTime) -> laravel::Result<Option<i64>> {
+    let Some(phone_number_id) = phone_number_id(value) else {
+        return Ok(None);
+    };
+    let Some(firm_id) = touch_connection(phone_number_id, now).await? else {
+        return Ok(None);
+    };
+    let Some(messages) = value.get("messages").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let profile_names = profile_names(value);
+    let mut any_inserted = false;
+    for msg in messages {
+        let Some(normalized) = normalize_message(msg, now.timestamp().as_second(), &profile_names) else {
+            continue;
+        };
+        any_inserted |= insert_event(firm_id, phone_number_id, &normalized, now).await?;
+    }
+    Ok(any_inserted.then_some(firm_id))
+}
+
+/// Looks up the firm connection for the phone number and stamps `last_webhook_at`; `None` skips the change.
+async fn touch_connection(phone_number_id: &str, now: &ZonedDateTime) -> laravel::Result<Option<i64>> {
+    let Some(mut conn) = WhatsappConnection::query()
+        .filter(WhatsappConnection::phone_number_id.eq(phone_number_id))
+        .first()
+        .await?
+    else {
+        tracing::warn!(
+            phone_number_id = %phone_number_id,
+            "whatsapp webhook received for unknown phone_number_id"
+        );
+        return Ok(None);
+    };
+
+    if conn.status == "disconnected" {
+        tracing::warn!(
+            firm_id = conn.firm_id,
+            phone_number_id = %phone_number_id,
+            "whatsapp webhook ignored for disconnected firm connection"
+        );
+        return Ok(None);
+    }
+
+    let firm_id = conn.firm_id;
+    update!(conn {
+        last_webhook_at: Some(now.clone()),
+    })
+    .await?;
+    Ok(Some(firm_id))
+}
+
+fn profile_names(value: &Value) -> HashMap<String, String> {
+    let contacts = value.get("contacts").and_then(Value::as_array).into_iter().flatten();
+    contacts
+        .filter_map(|c| {
+            let wa_id = c.get("wa_id").and_then(Value::as_str)?;
+            let name = c.get("profile").and_then(|p| p.get("name")).and_then(Value::as_str)?;
+            Some((wa_id.to_string(), name.to_string()))
+        })
+        .collect()
+}
+
+fn message_body(msg: &Value, msg_type: &str) -> String {
+    match msg_type {
+        "text" => msg
+            .get("text")
+            .and_then(|t| t.get("body"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        "button" => msg
+            .get("button")
+            .and_then(|b| b.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("[botão]")
+            .to_string(),
+        "interactive" => msg
+            .get("interactive")
+            .and_then(|i| {
+                i.get("button_reply")
+                    .or_else(|| i.get("list_reply"))
+                    .and_then(|r| r.get("title"))
+            })
+            .and_then(Value::as_str)
+            .unwrap_or("[interação]")
+            .to_string(),
+        other => format!("[mídia: {other}]"),
+    }
+}
+
+fn normalize_message(
+    msg: &Value,
+    now_secs: i64,
+    profile_names: &HashMap<String, String>,
+) -> Option<NormalizedWebhookMessage> {
+    let wamid = msg.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let from = msg.get("from").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let timestamp = msg
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<i64>().ok())
+        .or_else(|| msg.get("timestamp").and_then(Value::as_i64))
+        .unwrap_or(now_secs);
+    let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("text");
+    let is_text_like = matches!(msg_type, "text" | "button" | "interactive");
+    Some(NormalizedWebhookMessage {
+        wamid: wamid.to_string(),
+        from: from.to_string(),
+        timestamp,
+        message_type: if is_text_like { "text" } else { "media" }.to_string(),
+        body: message_body(msg, msg_type),
+        profile_name: profile_names.get(from).cloned(),
+    })
+}
+
+/// Inserts the queued event idempotently; `true` when it was new.
+async fn insert_event(
+    firm_id: i64,
+    phone_number_id: &str,
+    normalized: &NormalizedWebhookMessage,
+    now: &ZonedDateTime,
+) -> laravel::Result<bool> {
+    let wamid = &normalized.wamid;
+    let payload_encrypted = crypt::encrypt_string(&serde_json::to_string(normalized).unwrap_or_default())?;
+    let event_ts = Timestamp::from_second(normalized.timestamp).unwrap_or_else(|_| now.timestamp());
+    let phone_hash = phone_hash_for_firm(firm_id, &normalize_whatsapp_phone(&normalized.from));
+
+    let inserted = db::query!(
+        "INSERT INTO whatsapp_webhook_events
+         (firm_id, wamid, phone_number_id, phone_hash, payload_encrypted, event_timestamp, status, attempts, created_at, updated_at)
+         VALUES ({firm_id}, {wamid}, {phone_number_id}, {phone_hash}, {payload_encrypted}, {event_ts}, 'queued', 0, {now}, {now})
+         ON CONFLICT (firm_id, wamid) DO NOTHING
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?;
+    Ok(inserted.is_some())
 }

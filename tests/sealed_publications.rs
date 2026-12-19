@@ -158,11 +158,15 @@ async fn an_imported_publication_of_a_sealed_case_is_encrypted_at_rest(app: Appl
         .await;
     assert!(!listing.text().contains(CASE_NUMBER));
 
-    // A later change keeps the content and its revision encrypted.
+    assert_later_change_stays_encrypted(w.firm_id).await
+}
+
+/// A later change keeps the content and its revision encrypted.
+async fn assert_later_change_stays_encrypted(firm_id: i64) -> laravel::Result<()> {
     let mut updated = items();
     updated[0] = serde_json::from_str(CANCELLED).expect("fixture");
-    import_for_firm(&FakePublicationSource::new(updated), w.firm_id, &plan()).await?;
-    let publication = stored(w.firm_id).await?;
+    import_for_firm(&FakePublicationSource::new(updated), firm_id, &plan()).await?;
+    let publication = stored(firm_id).await?;
     assert!(!publication.source_active);
     assert!(publication.sealed_content.is_some());
     assert_eq!(raw_row(publication.id).await?.raw_payload, "{}");

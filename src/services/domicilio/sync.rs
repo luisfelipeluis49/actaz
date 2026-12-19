@@ -77,30 +77,11 @@ pub async fn sync_client(
         return Ok(Err("Credenciais da API não cadastradas.".to_string()));
     };
     let mut auth = auth_for(client, &credential, &representative);
-    if auth.tenant_id.is_none() {
-        match api.whoami(&auth).await {
-            Ok(tenant) => {
-                update!(credential {
-                    tenant_id: Some(tenant.clone())
-                })
-                .await?;
-                auth.tenant_id = Some(tenant);
-            }
-            Err(error) => return Ok(Err(error.message_pt())),
-        }
+    if let Err(message) = ensure_tenant(api, &mut auth, &mut credential).await? {
+        return Ok(Err(message));
     }
-
-    for query in windows(client.listed_through, today) {
-        let items = match api.list(&auth, &query).await {
-            Ok(items) => items,
-            Err(error) => return Ok(Err(error.message_pt())),
-        };
-        for item in items {
-            summary.listed += 1;
-            if store(client, item).await? {
-                summary.new += 1;
-            }
-        }
+    if let Err(message) = list_and_store(api, client, &auth, today, summary).await? {
+        return Ok(Err(message));
     }
 
     let mut client = client.clone();
@@ -110,22 +91,7 @@ pub async fn sync_client(
         last_list_error: None::<String>,
     })
     .await?;
-
-    let pending = DomicilioCommunication::query()
-        .filter(
-            DomicilioCommunication::domicilio_client_id.eq(client.id)
-                & DomicilioCommunication::outcome.eq(OUTCOME_PENDING),
-        )
-        .order_by(DomicilioCommunication::id.asc())
-        .get()
-        .await?;
-    for communication in pending {
-        match outcomes::apply(&client, communication, None).await? {
-            Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => summary.deadlines += 1,
-            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed => summary.alerts += 1,
-            Applied::Unchanged | Applied::Waiting | Applied::Cancelled => {}
-        }
-    }
+    apply_pending(&client, summary).await?;
 
     record_activity(
         Some(client.firm_id),
@@ -137,6 +103,71 @@ pub async fn sync_client(
     )
     .await?;
     Ok(Ok(()))
+}
+
+/// Resolves the API tenant (via `whoami`) and stores it on the credential when still unknown.
+pub(super) async fn ensure_tenant(
+    api: &dyn DomicilioApi,
+    auth: &mut ApiAuth,
+    credential: &mut DomicilioCredential,
+) -> laravel::Result<Result<(), String>> {
+    if auth.tenant_id.is_some() {
+        return Ok(Ok(()));
+    }
+    match api.whoami(auth).await {
+        Ok(tenant) => {
+            update!(credential {
+                tenant_id: Some(tenant.clone())
+            })
+            .await?;
+            auth.tenant_id = Some(tenant);
+            Ok(Ok(()))
+        }
+        Err(error) => Ok(Err(error.message_pt())),
+    }
+}
+
+/// Lists every window since the watermark and stores the items; the inner `Err` is a listing failure.
+async fn list_and_store(
+    api: &dyn DomicilioApi,
+    client: &DomicilioClient,
+    auth: &ApiAuth,
+    today: Date,
+    summary: &mut SyncSummary,
+) -> laravel::Result<Result<(), String>> {
+    for query in windows(client.listed_through, today) {
+        let items = match api.list(auth, &query).await {
+            Ok(items) => items,
+            Err(error) => return Ok(Err(error.message_pt())),
+        };
+        for item in items {
+            summary.listed += 1;
+            if store(client, item).await? {
+                summary.new += 1;
+            }
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// J4/J5 on every pending communication of the client.
+async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> laravel::Result<()> {
+    let pending = DomicilioCommunication::query()
+        .filter(
+            DomicilioCommunication::domicilio_client_id.eq(client.id)
+                & DomicilioCommunication::outcome.eq(OUTCOME_PENDING),
+        )
+        .order_by(DomicilioCommunication::id.asc())
+        .get()
+        .await?;
+    for communication in pending {
+        match outcomes::apply(client, communication, None).await? {
+            Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => summary.deadlines += 1,
+            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed => summary.alerts += 1,
+            Applied::Unchanged | Applied::Waiting | Applied::Cancelled => {}
+        }
+    }
+    Ok(())
 }
 
 /// 7-day windows (the API ignores wider ones) from the watermark minus [`OVERLAP_DAYS`] (at most
@@ -180,30 +211,42 @@ pub fn auth_for(
     }
 }
 
-/// Inserts or refreshes one listed communication; `true` when new. Never touches content: there is none in a
-/// listing (J2).
-async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::Result<bool> {
+/// Where a listed communication belongs: its court, calendar dates, linked case and CNJ blind index.
+struct Placement {
+    court: CourtRef,
+    sent_on: Date,
+    aware_on: Option<Date>,
+    case_id: Option<i64>,
+    index: Option<String>,
+}
+
+async fn place(client: &DomicilioClient, item: &ListedCommunication) -> laravel::Result<Placement> {
     let number = CnjNumber::parse(&item.process).ok();
     let court = number
         .as_ref()
         .and_then(|n| CourtRef::parse(&n.to_string()))
         .unwrap_or_default();
     let zone = time_zone_for(&court).await?;
-    let sent_on = item.sent.date_in(&zone);
-    let aware_on = item.aware.map(|a| a.date_in(&zone));
-    let now = laravel::now().timestamp();
-
     let (index, case_id) = match &number {
-        Some(number) => {
-            let case = LegalCase::query()
-                .filter(LegalCase::firm_id.eq(client.firm_id) & LegalCase::cnj_condition(client.firm_id, number)?)
-                .first()
-                .await?;
-            (Some(cnj_index(client.firm_id, number)?), case.map(|c| c.id))
-        }
+        Some(number) => (
+            Some(cnj_index(client.firm_id, number)?),
+            find_case_id(client, number).await?,
+        ),
         None => (None, None),
     };
+    Ok(Placement {
+        sent_on: item.sent.date_in(&zone),
+        aware_on: item.aware.map(|a| a.date_in(&zone)),
+        court,
+        case_id,
+        index,
+    })
+}
 
+/// Inserts or refreshes one listed communication; `true` when new. Never touches content: there is none in a
+/// listing (J2).
+async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::Result<bool> {
+    let place = place(client, &item).await?;
     let existing = DomicilioCommunication::query()
         .filter(
             DomicilioCommunication::domicilio_client_id.eq(client.id)
@@ -211,38 +254,23 @@ async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::
         )
         .first()
         .await?;
-
-    if let Some(mut communication) = existing {
-        let legal_case_id = communication.legal_case_id.or(case_id);
-        // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
-        // (the J4 alert and its task stay; see `outcomes::create_deadline`).
-        let aware_now = [STATUS_AWARE, STATUS_CONTENT_OBTAINED].contains(&item.status.as_str()) && aware_on.is_some();
-        let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && aware_now {
-            OUTCOME_PENDING.to_string()
-        } else {
-            communication.outcome.clone()
-        };
-        update!(communication {
-            legal_case_id: legal_case_id,
-            outcome: outcome,
-            portal_status: item.status,
-            portal_ciencia_on: aware_on,
-            portal_tacit: item.tacit,
-            ciencia_due_on: item.ciencia_due_on,
-            last_seen_at: now,
-        })
-        .await?;
+    if let Some(communication) = existing {
+        refresh(communication, item, place.aware_on, place.case_id).await?;
         return Ok(false);
     }
+    insert(client, item, place).await?;
+    Ok(true)
+}
 
+async fn insert(client: &DomicilioClient, item: ListedCommunication, place: Placement) -> laravel::Result<()> {
     create!(DomicilioCommunication {
         firm_id: client.firm_id,
         domicilio_client_id: client.id,
-        legal_case_id: case_id,
+        legal_case_id: place.case_id,
         source_id: item.source_id,
         source_process: item.process,
-        case_number_index: index,
-        court_ref: court.code(),
+        case_number_index: place.index,
+        court_ref: place.court.code(),
         court_name: item.court_name,
         court_unit: item.court_unit,
         communication_type: item.communication_type,
@@ -251,15 +279,52 @@ async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::
         sealed_at_source: item.sealed_at_source,
         term_length: item.term_length,
         term_unit: item.term_unit,
-        sent_on: sent_on,
+        sent_on: place.sent_on,
         ciencia_due_on: item.ciencia_due_on,
+        portal_status: item.status,
+        portal_ciencia_on: place.aware_on,
+        portal_tacit: item.tacit,
+        last_seen_at: laravel::now().timestamp(),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn find_case_id(client: &DomicilioClient, number: &CnjNumber) -> laravel::Result<Option<i64>> {
+    let case = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(client.firm_id) & LegalCase::cnj_condition(client.firm_id, number)?)
+        .first()
+        .await?;
+    Ok(case.map(|c| c.id))
+}
+
+/// Refreshes a known communication from a new listing.
+async fn refresh(
+    mut communication: DomicilioCommunication,
+    item: ListedCommunication,
+    aware_on: Option<Date>,
+    case_id: Option<i64>,
+) -> laravel::Result<()> {
+    let legal_case_id = communication.legal_case_id.or(case_id);
+    // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
+    // (the J4 alert and its task stay; see `outcomes::create_deadline`).
+    let aware_now = [STATUS_AWARE, STATUS_CONTENT_OBTAINED].contains(&item.status.as_str()) && aware_on.is_some();
+    let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && aware_now {
+        OUTCOME_PENDING.to_string()
+    } else {
+        communication.outcome.clone()
+    };
+    update!(communication {
+        legal_case_id: legal_case_id,
+        outcome: outcome,
         portal_status: item.status,
         portal_ciencia_on: aware_on,
         portal_tacit: item.tacit,
-        last_seen_at: now,
+        ciencia_due_on: item.ciencia_due_on,
+        last_seen_at: laravel::now().timestamp(),
     })
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]

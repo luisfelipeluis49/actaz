@@ -94,16 +94,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, config: Section<Dom
     let communications = rows(&user, ctx.firm.id, None, can_manage).await?;
     let alerts: Vec<&CommunicationRow> = communications.iter().filter(|c| c.alert_kind.is_some()).collect();
 
-    let contacts: Vec<Option_> = if can_manage {
-        db::table("contacts")
-            .select(["id", "name"])
-            .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::contact_type.eq("client"))
-            .order_by(Contact::name.asc())
-            .get::<Option_>()
-            .await?
-    } else {
-        Vec::new()
-    };
+    let contacts = client_contacts(ctx.firm.id, can_manage).await?;
 
     Ok(inertia::render(
         "Erp/Law/Domicilio/Index",
@@ -120,28 +111,24 @@ pub async fn index(Authenticated(user): Authenticated<User>, config: Section<Dom
     .without_ssr())
 }
 
+async fn client_contacts(firm_id: i64, can_manage: bool) -> laravel::Result<Vec<Option_>> {
+    if !can_manage {
+        return Ok(Vec::new());
+    }
+    db::table("contacts")
+        .select(["id", "name"])
+        .filter(Contact::firm_id.eq(firm_id) & Contact::contact_type.eq("client"))
+        .order_by(Contact::name.asc())
+        .get::<Option_>()
+        .await
+}
+
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DomicilioPolicy::manage, ctx.firm.id).await?;
     let input = request.validate::<NewClientInput>().await?;
 
-    let in_firm = Contact::query()
-        .filter(Contact::id.eq(input.contact_id) & Contact::firm_id.eq(ctx.firm.id))
-        .exists()
-        .await?;
-    if !in_firm {
-        return Err(field_error("contact_id", "Selecione um cliente do escritório."));
-    }
-    let Some(cnpj) = parse_cnpj(&input.cnpj) else {
-        return Err(field_error("cnpj", "CNPJ inválido: confira os dígitos verificadores."));
-    };
-    let taken = DomicilioClient::query()
-        .filter(DomicilioClient::firm_id.eq(ctx.firm.id) & DomicilioClient::cnpj.eq(cnpj.clone()))
-        .exists()
-        .await?;
-    if taken {
-        return Err(field_error("cnpj", "Esta empresa já está cadastrada no Domicílio."));
-    }
+    let cnpj = validate_new_client(ctx.firm.id, &input).await?;
 
     let client = create!(DomicilioClient {
         firm_id: ctx.firm.id,
@@ -161,6 +148,28 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     .await?;
 
     Ok(Redirect::to(client_path(client.id)).with("status", "Empresa cadastrada. Preencha a autorização (checklist)."))
+}
+
+/// Checks the contact belongs to the firm and the CNPJ is valid and new; returns the normalized CNPJ.
+async fn validate_new_client(firm_id: i64, input: &NewClientInput) -> laravel::Result<String> {
+    let in_firm = Contact::query()
+        .filter(Contact::id.eq(input.contact_id) & Contact::firm_id.eq(firm_id))
+        .exists()
+        .await?;
+    if !in_firm {
+        return Err(field_error("contact_id", "Selecione um cliente do escritório."));
+    }
+    let Some(cnpj) = parse_cnpj(&input.cnpj) else {
+        return Err(field_error("cnpj", "CNPJ inválido: confira os dígitos verificadores."));
+    };
+    let taken = DomicilioClient::query()
+        .filter(DomicilioClient::firm_id.eq(firm_id) & DomicilioClient::cnpj.eq(cnpj.clone()))
+        .exists()
+        .await?;
+    if taken {
+        return Err(field_error("cnpj", "Esta empresa já está cadastrada no Domicílio."));
+    }
+    Ok(cnpj)
 }
 
 #[derive(Serialize)]
@@ -200,6 +209,34 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         .order_by(DomicilioRepresentative::id.asc())
         .get()
         .await?;
+    let names = names_of(&recorder_and_representative_ids(&client, &representatives)).await?;
+    let representative_rows = representative_rows(ctx.firm.id, &representatives, &names).await?;
+    let credential_status = credential_status(client.id).await?;
+    let checklist = checklist_json(&client, &names);
+    let members = if can_manage {
+        active_members(ctx.firm.id).await?
+    } else {
+        Vec::new()
+    };
+    let communications = rows(&user, ctx.firm.id, Some(client.id), can_manage).await?;
+
+    Ok(inertia::render(
+        "Erp/Law/Domicilio/Show",
+        props! {
+            firm => ctx.firm,
+            client => client_json(&client),
+            checklist => checklist,
+            representatives => representative_rows,
+            credential => credential_status,
+            members => members,
+            communications => communications,
+            can_manage => can_manage,
+        },
+    )
+    .without_ssr())
+}
+
+fn recorder_and_representative_ids(client: &DomicilioClient, representatives: &[DomicilioRepresentative]) -> Vec<i64> {
     let mut user_ids: Vec<i64> = representatives.iter().map(|r| r.user_id).collect();
     user_ids.extend(
         [
@@ -210,32 +247,43 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         .into_iter()
         .flatten(),
     );
-    let names = names_of(&user_ids).await?;
+    user_ids
+}
 
-    let mut representative_rows = Vec::new();
-    for representative in &representatives {
-        representative_rows.push(RepresentativeRow {
+async fn representative_rows(
+    firm_id: i64,
+    representatives: &[DomicilioRepresentative],
+    names: &HashMap<i64, String>,
+) -> laravel::Result<Vec<RepresentativeRow>> {
+    let mut rows = Vec::new();
+    for representative in representatives {
+        rows.push(RepresentativeRow {
             id: representative.id,
             user_id: representative.user_id,
             name: names.get(&representative.user_id).cloned().unwrap_or_default(),
             cpf: mask_cpf(&representative.cpf_hint),
-            active: FirmUser::active_in_firm(representative.user_id, ctx.firm.id)
+            active: FirmUser::active_in_firm(representative.user_id, firm_id)
                 .await?
                 .is_some(),
         });
     }
+    Ok(rows)
+}
 
-    let credential = DomicilioCredential::for_client(client.id).await?;
-    let credential_status = CredentialStatus {
+async fn credential_status(client_id: i64) -> laravel::Result<CredentialStatus> {
+    let credential = DomicilioCredential::for_client(client_id).await?;
+    Ok(CredentialStatus {
         present: credential.is_some(),
         tenant_known: credential.as_ref().is_some_and(|c| c.tenant_id.is_some()),
         tested_at: credential.as_ref().and_then(|c| c.tested_at),
         test_ok: credential.as_ref().and_then(|c| c.test_ok),
         updated_at: credential.as_ref().map(|c| c.updated_at),
-    };
+    })
+}
 
+fn checklist_json(client: &DomicilioClient, names: &HashMap<i64, String>) -> serde_json::Value {
     let recorded = |id: Option<i64>| id.and_then(|id| names.get(&id).cloned());
-    let checklist = json!({
+    json!({
         "representation": ChecklistItem {
             on: client.representation_confirmed_on,
             reference: client.representation_reference.clone(),
@@ -255,40 +303,36 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             recorded_by: recorded(client.dpa_recorded_by_id),
         },
         "complete": client.checklist_complete(),
-    });
+    })
+}
 
-    let members = if can_manage {
-        active_members(ctx.firm.id).await?
-    } else {
-        Vec::new()
-    };
-    let communications = rows(&user, ctx.firm.id, Some(client.id), can_manage).await?;
+fn client_json(client: &DomicilioClient) -> serde_json::Value {
+    json!({
+        "id": client.id,
+        "legal_name": client.legal_name,
+        "cnpj": client.formatted_cnpj(),
+        "legal_nature": client.legal_nature,
+        "monitoring_enabled": client.monitoring_enabled,
+        "monitoring_changed_at": client.monitoring_changed_at,
+        "last_listed_at": client.last_listed_at,
+        "last_list_error": client.last_list_error,
+        "listed_through": client.listed_through,
+        "contract_ended_on": client.contract_ended_on,
+    })
+}
 
-    Ok(inertia::render(
-        "Erp/Law/Domicilio/Show",
-        props! {
-            firm => ctx.firm,
-            client => json!({
-                "id": client.id,
-                "legal_name": client.legal_name,
-                "cnpj": client.formatted_cnpj(),
-                "legal_nature": client.legal_nature,
-                "monitoring_enabled": client.monitoring_enabled,
-                "monitoring_changed_at": client.monitoring_changed_at,
-                "last_listed_at": client.last_listed_at,
-                "last_list_error": client.last_list_error,
-                "listed_through": client.listed_through,
-                "contract_ended_on": client.contract_ended_on,
-            }),
-            checklist => checklist,
-            representatives => representative_rows,
-            credential => credential_status,
-            members => members,
-            communications => communications,
-            can_manage => can_manage,
-        },
-    )
-    .without_ssr())
+fn changed_fields(client: &DomicilioClient, input: &ClientInput) -> Vec<&'static str> {
+    let mut fields = Vec::new();
+    if client.legal_name != input.legal_name.trim() {
+        fields.push("legal_name");
+    }
+    if client.legal_nature != input.legal_nature {
+        fields.push("legal_nature");
+    }
+    if client.contract_ended_on != input.contract_ended_on {
+        fields.push("contract_ended_on");
+    }
+    fields
 }
 
 pub async fn update(
@@ -301,17 +345,8 @@ pub async fn update(
     let mut client = DomicilioClient::find_for_firm(ctx.firm.id, id).await?;
     let input = request.validate::<ClientInput>().await?;
 
-    let mut fields = Vec::new();
-    if client.legal_name != input.legal_name.trim() {
-        fields.push("legal_name");
-    }
-    if client.legal_nature != input.legal_nature {
-        fields.push("legal_nature");
-    }
+    let fields = changed_fields(&client, &input);
     let ending = client.contract_ended_on.is_none() && input.contract_ended_on.is_some();
-    if client.contract_ended_on != input.contract_ended_on {
-        fields.push("contract_ended_on");
-    }
     let monitoring = client.monitoring_enabled && input.contract_ended_on.is_none();
     update!(client {
         legal_name: input.legal_name.trim().to_string(),

@@ -1,5 +1,6 @@
-use super::{PATH, account, category_id, member_id, setup};
+use super::{PATH, account, category_id, member_id, new_entry, setup};
 use crate::common::finance::OLD_KEY;
+use app::models::User;
 use app::seeders;
 use app::services::finance;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
@@ -27,26 +28,7 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
     .scalar::<i64>()
     .await?
     .unwrap();
-    let page = app.get(PATH).acting_as(&admin).await;
-    page.assert_ok()
-        .assert_inertia()
-        .equals("accounts.0.account_number_last4", "9012")
-        .equals("accounts.0.account_number_present", true)
-        .equals("entries.0.description", "Descrição sigilosa");
-    assert!(!page.text().contains(number));
-    let raw =
-        query!("SELECT account_number_encrypted FROM finance_accounts WHERE firm_id = {firm.id} AND id = {account_id}")
-            .scalar::<String>()
-            .await?
-            .unwrap();
-    assert!(!raw.contains(number));
-    let description_ciphertext =
-        query!("SELECT description FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
-            .scalar::<String>()
-            .await?
-            .unwrap();
-    assert!(!description_ciphertext.contains("Descrição sigilosa"));
-    assert!(description_ciphertext.starts_with("eyJpdiI6"));
+    assert_page_and_columns_hide_plaintext(&app, &admin, firm.id, [account_id, entry_id], number).await?;
     let reversal_id = finance::reverse_entry(
         firm.id,
         entry_id,
@@ -56,6 +38,47 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
         "2027-04-03",
     )
     .await?;
+    reencrypt_reversal_reason_with_old_key(firm.id, reversal_id).await?;
+    assert_short_account_number_has_no_last4(&app, &admin, firm.id).await?;
+    assert_failed_account_and_csv_do_not_leak(&app, &admin, number).await;
+    app.command("sealed:rotate-keys").await.assert_successful();
+    assert_account_rotated(firm.id, account_id, number).await?;
+    assert_entry_rotated(firm.id, entry_id, reversal_id).await?;
+    Ok(())
+}
+
+async fn assert_page_and_columns_hide_plaintext(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    ids: [i64; 2],
+    number: &str,
+) -> laravel::Result<()> {
+    let [account_id, entry_id] = ids;
+    let page = app.get(PATH).acting_as(admin).await;
+    page.assert_ok()
+        .assert_inertia()
+        .equals("accounts.0.account_number_last4", "9012")
+        .equals("accounts.0.account_number_present", true)
+        .equals("entries.0.description", "Descrição sigilosa");
+    assert!(!page.text().contains(number));
+    let raw =
+        query!("SELECT account_number_encrypted FROM finance_accounts WHERE firm_id = {firm_id} AND id = {account_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    assert!(!raw.contains(number));
+    let description_ciphertext =
+        query!("SELECT description FROM finance_entries WHERE firm_id = {firm_id} AND id = {entry_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    assert!(!description_ciphertext.contains("Descrição sigilosa"));
+    assert!(description_ciphertext.starts_with("eyJpdiI6"));
+    Ok(())
+}
+
+async fn reencrypt_reversal_reason_with_old_key(firm_id: i64, reversal_id: i64) -> laravel::Result<()> {
     let old_reversal_reason = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Motivo da chave antiga")?;
     db::transaction(async |tx| {
         tx.query("SET LOCAL actaz.finance_description_rotation='on'")
@@ -63,15 +86,22 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
             .await?;
         tx.query("UPDATE finance_entries SET reversal_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
             .bind(old_reversal_reason)
-            .bind(firm.id)
+            .bind(firm_id)
             .bind(reversal_id)
             .update()
             .await?;
         Ok(())
     })
-    .await?;
+    .await
+}
+
+async fn assert_short_account_number_has_no_last4(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+) -> laravel::Result<()> {
     finance::create_account(
-        firm.id,
+        firm_id,
         finance::NewAccount {
             kind: "banco",
             name: "Conta curta",
@@ -84,16 +114,20 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
         },
     )
     .await?;
-    let short_mask = app.get(PATH).acting_as(&admin).await;
+    let short_mask = app.get(PATH).acting_as(admin).await;
     short_mask
         .assert_ok()
         .assert_inertia()
         .equals("accounts.0.account_number_present", true)
         .equals("accounts.0.account_number_last4", serde_json::Value::Null);
     assert!(!short_mask.text().contains("12345"));
+    Ok(())
+}
+
+async fn assert_failed_account_and_csv_do_not_leak(app: &Application, admin: &User, number: &str) {
     let failed = app
         .post("/erp/financeiro/contas")
-        .acting_as(&admin)
+        .acting_as(admin)
         .form([
             ("kind", "invalido"),
             ("name", "Conta que falhou"),
@@ -106,26 +140,32 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
     assert!(!failed.text().contains(number));
     let csv = app
         .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
-        .acting_as(&admin)
+        .acting_as(admin)
         .await;
     assert!(!csv.text().contains(number));
-    app.command("sealed:rotate-keys").await.assert_successful();
+}
+
+async fn assert_account_rotated(firm_id: i64, account_id: i64, number: &str) -> laravel::Result<()> {
     let rotated =
-        query!("SELECT account_number_encrypted FROM finance_accounts WHERE firm_id = {firm.id} AND id = {account_id}")
+        query!("SELECT account_number_encrypted FROM finance_accounts WHERE firm_id = {firm_id} AND id = {account_id}")
             .scalar::<Encrypted<String>>()
             .await?
             .unwrap();
     assert!(!rotated.uses_previous_key());
     assert_eq!(rotated.as_str(), number);
+    Ok(())
+}
+
+async fn assert_entry_rotated(firm_id: i64, entry_id: i64, reversal_id: i64) -> laravel::Result<()> {
     let rotated_description =
-        query!("SELECT description FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
+        query!("SELECT description FROM finance_entries WHERE firm_id = {firm_id} AND id = {entry_id}")
             .scalar::<Encrypted<String>>()
             .await?
             .unwrap();
     assert!(!rotated_description.uses_previous_key());
     assert_eq!(rotated_description.as_str(), "Descrição sigilosa");
     let rotated_reason =
-        query!("SELECT reversal_reason_encrypted FROM finance_entries WHERE firm_id={firm.id} AND id={reversal_id}")
+        query!("SELECT reversal_reason_encrypted FROM finance_entries WHERE firm_id={firm_id} AND id={reversal_id}")
             .scalar::<Encrypted<String>>()
             .await?
             .unwrap();
@@ -149,45 +189,12 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
     let active = account(firm.id, "Ativa", 0).await?;
     let category = category_id(firm.id, "honorarios_contratuais").await?;
     let member = member_id(firm.id, admin.id).await?;
-    let original = finance::create_entry(
-        firm.id,
-        finance::NewEntry {
-            account_id: inactive,
-            category_id: category,
-            amount_cents: 100,
-            direction: "entrada",
-            occurred_on: "2027-04-01",
-            competence_month: "2027-04-01",
-            description: "Antes da desativação",
-            contact_id: None,
-            legal_case_id: None,
-            created_by: member,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let before = new_entry(inactive, category, 100, "Antes da desativação", member, admin.id);
+    let original = finance::create_entry(firm.id, before).await?;
     finance::deactivate_account(firm.id, inactive, admin.id).await?;
     finance::update_category(firm.id, category, "Honorários contratuais", false, "receita", admin.id).await?;
-    assert!(
-        finance::create_entry(
-            firm.id,
-            finance::NewEntry {
-                account_id: inactive,
-                category_id: category,
-                amount_cents: 100,
-                direction: "entrada",
-                occurred_on: "2027-04-01",
-                competence_month: "2027-04-01",
-                description: "Conta inativa",
-                contact_id: None,
-                legal_case_id: None,
-                created_by: member,
-                audit_user_id: admin.id,
-            }
-        )
-        .await
-        .is_err()
-    );
+    let rejected = new_entry(inactive, category, 100, "Conta inativa", member, admin.id);
+    assert!(finance::create_entry(firm.id, rejected).await.is_err());
     finance::reverse_entry(
         firm.id,
         original,
@@ -197,45 +204,8 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
         "2027-04-02",
     )
     .await?;
-    assert!(
-        finance::transfer(
-            firm.id,
-            finance::NewTransfer {
-                from_account: active,
-                to_account: inactive,
-                amount_cents: 100,
-                occurred_on: "2027-04-01",
-                competence_month: "2027-04-01",
-                description: "Conta inativa",
-                created_by: member,
-                audit_user_id: admin.id,
-            }
-        )
-        .await
-        .is_err()
-    );
-    let denied = app
-        .post(format!("/erp/financeiro/contas/{inactive}/reativar"))
-        .acting_as(&supervised)
-        .await;
-    denied.assert_forbidden();
-    let reactivated = app
-        .post(format!("/erp/financeiro/contas/{inactive}/reativar"))
-        .acting_as(&admin)
-        .await;
-    reactivated.assert_redirect();
-    assert!(
-        query!("SELECT active FROM finance_accounts WHERE firm_id = {firm.id} AND id = {inactive}")
-            .scalar::<bool>()
-            .await?
-            .unwrap()
-    );
-    let reactivation_audit = query!("SELECT action, metadata FROM activity_log WHERE firm_id = {firm.id} AND subject_type = 'FinanceAccount' AND subject_id = {inactive} ORDER BY id DESC LIMIT 1")
-        .select_one_as::<(String, serde_json::Value)>()
-        .await?
-        .unwrap();
-    assert_eq!(reactivation_audit.0, "finance.account.reactivated");
-    assert_eq!(reactivation_audit.1, json!({}));
+    assert_transfer_to_inactive_rejected(firm.id, [active, inactive], [member, admin.id]).await;
+    assert_only_admin_reactivates(&app, &supervised, &admin, firm.id, inactive).await?;
     assert!(
         query!(
             "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
@@ -246,6 +216,52 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
         .await
         .is_err()
     );
+    Ok(())
+}
+
+async fn assert_transfer_to_inactive_rejected(firm_id: i64, accounts: [i64; 2], actor: [i64; 2]) {
+    let transfer = finance::NewTransfer {
+        from_account: accounts[0],
+        to_account: accounts[1],
+        amount_cents: 100,
+        occurred_on: "2027-04-01",
+        competence_month: "2027-04-01",
+        description: "Conta inativa",
+        created_by: actor[0],
+        audit_user_id: actor[1],
+    };
+    assert!(finance::transfer(firm_id, transfer).await.is_err());
+}
+
+async fn assert_only_admin_reactivates(
+    app: &Application,
+    supervised: &User,
+    admin: &User,
+    firm_id: i64,
+    inactive: i64,
+) -> laravel::Result<()> {
+    let denied = app
+        .post(format!("/erp/financeiro/contas/{inactive}/reativar"))
+        .acting_as(supervised)
+        .await;
+    denied.assert_forbidden();
+    let reactivated = app
+        .post(format!("/erp/financeiro/contas/{inactive}/reativar"))
+        .acting_as(admin)
+        .await;
+    reactivated.assert_redirect();
+    assert!(
+        query!("SELECT active FROM finance_accounts WHERE firm_id = {firm_id} AND id = {inactive}")
+            .scalar::<bool>()
+            .await?
+            .unwrap()
+    );
+    let reactivation_audit = query!("SELECT action, metadata FROM activity_log WHERE firm_id = {firm_id} AND subject_type = 'FinanceAccount' AND subject_id = {inactive} ORDER BY id DESC LIMIT 1")
+        .select_one_as::<(String, serde_json::Value)>()
+        .await?
+        .unwrap();
+    assert_eq!(reactivation_audit.0, "finance.account.reactivated");
+    assert_eq!(reactivation_audit.1, json!({}));
     Ok(())
 }
 
@@ -270,23 +286,8 @@ async fn rule_20_transfer_nature_and_seeded_codes_are_immutable(_: Application) 
     let used_category = category_id(firm.id, "honorarios_contratuais").await?;
     let used_account = account(firm.id, "Conta categoria", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    finance::create_entry(
-        firm.id,
-        finance::NewEntry {
-            account_id: used_account,
-            category_id: used_category,
-            amount_cents: 100,
-            direction: "entrada",
-            occurred_on: "2027-04-01",
-            competence_month: "2027-04-01",
-            description: "Categoria em uso",
-            contact_id: None,
-            legal_case_id: None,
-            created_by: member,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let used = new_entry(used_account, used_category, 100, "Categoria em uso", member, admin.id);
+    finance::create_entry(firm.id, used).await?;
     assert!(
         query!("UPDATE finance_categories SET nature = 'despesa' WHERE firm_id = {firm.id} AND id = {used_category}")
             .update()

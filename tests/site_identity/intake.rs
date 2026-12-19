@@ -1,3 +1,4 @@
+use app::models::Firm;
 use app::models::firm::WebsiteTransferMechanism;
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -10,8 +11,34 @@ use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
 #[laravel::test(app = app_with_gemini)]
 async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Application) -> laravel::Result<()> {
-    let mut firm = second_firm().await?;
+    let firm = second_firm().await?;
 
+    assert_site_hides_identity(&app).await;
+    let submissions = intake_submissions();
+    let http = laravel::http::client::fake().prevent_stray_requests();
+    assert_intake_is_forbidden(&app, &submissions).await;
+
+    http.assert_nothing_sent();
+    app.assert_database_missing("contacts", json!({ "firm_id": firm.id }))
+        .await;
+    app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
+        .await;
+
+    enable_website_assistant(firm).await?;
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [gemini_transport::response(
+            200,
+            gemini_transport::interaction_reply("identity-chat-1", "gemini-3.5-flash-lite", "Olá, como posso ajudar?"),
+        )],
+    );
+    submit_intake_after_configuration(&app, submissions).await;
+    assert_eq!(transport.requests().len(), 1);
+    app.assert_database_count("contacts", 3).await;
+    Ok(())
+}
+
+async fn assert_site_hides_identity(app: &Application) {
     for path in ["/", "/contato", "/agendamento", "/privacidade"] {
         app.get(path)
             .header("Host", HOST)
@@ -20,8 +47,10 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
             .assert_inertia()
             .equals("publicIdentity", serde_json::Value::Null);
     }
+}
 
-    let submissions = [
+fn intake_submissions() -> [(&'static str, serde_json::Value); 4] {
+    [
         (
             "/contato",
             json!({
@@ -45,10 +74,11 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
             }),
         ),
         ("/chatbot/messages", json!({ "message": "Olá" })),
-    ];
-    let http = laravel::http::client::fake().prevent_stray_requests();
+    ]
+}
 
-    for (path, payload) in &submissions {
+async fn assert_intake_is_forbidden(app: &Application, submissions: &[(&str, serde_json::Value)]) {
+    for (path, payload) in submissions {
         let limit = if *path == "/chatbot/messages" { 20 } else { 5 };
         for _ in 0..=limit {
             app.post(*path)
@@ -59,13 +89,9 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
                 .assert_header_missing("x-ratelimit-remaining");
         }
     }
+}
 
-    http.assert_nothing_sent();
-    app.assert_database_missing("contacts", json!({ "firm_id": firm.id }))
-        .await;
-    app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
-        .await;
-
+async fn enable_website_assistant(mut firm: Firm) -> laravel::Result<()> {
     let mut identity = seeded_firm().await?.public_site_identity.unwrap_or_default();
     let admin = seeded_user(ADMIN_EMAIL).await?;
     identity.website_assistant_enabled = true;
@@ -78,13 +104,10 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         public_site_identity: Some(identity)
     })
     .await?;
-    let transport = gemini_transport::FakeGeminiTransport::install(
-        &app,
-        [gemini_transport::response(
-            200,
-            gemini_transport::interaction_reply("identity-chat-1", "gemini-3.5-flash-lite", "Olá, como posso ajudar?"),
-        )],
-    );
+    Ok(())
+}
+
+async fn submit_intake_after_configuration(app: &Application, submissions: [(&str, serde_json::Value); 4]) {
     for (path, payload) in submissions {
         let response = app.post(path).header("Host", HOST).from(path).json(payload).await;
         if path == "/chatbot/messages" {
@@ -93,9 +116,6 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
             response.assert_redirect_back_without_errors();
         }
     }
-    assert_eq!(transport.requests().len(), 1);
-    app.assert_database_count("contacts", 3).await;
-    Ok(())
 }
 
 fn app_with_site_environment(environment: &str) -> Application {
@@ -116,30 +136,7 @@ async fn production_public_routes_require_a_matching_domain_but_erp_uses_members
 ) -> laravel::Result<()> {
     second_firm().await?;
 
-    for path in [
-        "/",
-        "/escritorio",
-        "/atuacao",
-        "/atuacao/direito-tributario",
-        "/clientes",
-        "/contato",
-        "/agendamento",
-        "/privacidade",
-        "/sitemap.xml",
-        "/robots.txt",
-    ] {
-        app.get(path)
-            .header("Host", "unmatched.example.test")
-            .await
-            .assert_status(404);
-    }
-    for path in ["/contato", "/agendamento", "/chatbot/leads", "/chatbot/messages"] {
-        app.post(path)
-            .header("Host", "unmatched.example.test")
-            .json(json!({}))
-            .await
-            .assert_status(404);
-    }
+    assert_unmatched_host_gets_404(&app).await;
     for host in [
         "SECOND.example.test",
         "second.example.test:8443",
@@ -165,6 +162,33 @@ async fn production_public_routes_require_a_matching_domain_but_erp_uses_members
         .assert_inertia()
         .equals("firm_id", seeded_firm().await?.id);
     Ok(())
+}
+
+async fn assert_unmatched_host_gets_404(app: &Application) {
+    for path in [
+        "/",
+        "/escritorio",
+        "/atuacao",
+        "/atuacao/direito-tributario",
+        "/clientes",
+        "/contato",
+        "/agendamento",
+        "/privacidade",
+        "/sitemap.xml",
+        "/robots.txt",
+    ] {
+        app.get(path)
+            .header("Host", "unmatched.example.test")
+            .await
+            .assert_status(404);
+    }
+    for path in ["/contato", "/agendamento", "/chatbot/leads", "/chatbot/messages"] {
+        app.post(path)
+            .header("Host", "unmatched.example.test")
+            .json(json!({}))
+            .await
+            .assert_status(404);
+    }
 }
 
 fn local_app() -> Application {

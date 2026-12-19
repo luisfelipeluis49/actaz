@@ -1,44 +1,34 @@
 use super::*;
 
+async fn ensure_reciprocal_targets(firm_id: i64, targets: &ReciprocalTargets) -> laravel::Result<Option<i64>> {
+    ensure_contact(firm_id, targets.opposing_contact_id).await?;
+    let responsible_membership_id = targets.responsible_membership_id.as_ref().and_then(value_id);
+    if let Some(membership_id) = responsible_membership_id {
+        ensure_membership(firm_id, membership_id).await?;
+    }
+    Ok(responsible_membership_id)
+}
+
 pub(super) async fn create_reciprocal(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, _) = finance_case(&user, case_id).await?;
     let targets: ReciprocalTargets = request.parse()?;
-    let firm_id = ctx.firm.id;
-    db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={targets.opposing_contact_id}")
-        .select_as::<(i64,)>()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::abort(404))?;
-    let responsible_membership_id = targets.responsible_membership_id.as_ref().and_then(value_id);
-    if let Some(membership_id) = responsible_membership_id {
-        db::query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND id={membership_id} AND active")
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
-    }
+    let responsible_membership_id = ensure_reciprocal_targets(ctx.firm.id, &targets).await?;
     let input: ReciprocalInput = request.parse()?;
-    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let to_firm = finance::parse_brl_cents(&input.amount_to_firm_brl)
-        .filter(|v| *v > 0)
-        .ok_or_else(|| field_error("amount_to_firm_brl", "Informe o valor devido à sociedade."))?;
-    let from_client = finance::parse_brl_cents(&input.amount_from_client_brl)
-        .filter(|v| *v > 0)
-        .ok_or_else(|| {
-            field_error(
-                "amount_from_client_brl",
-                "Informe separadamente o valor devido pelo cliente.",
-            )
-        })?;
+    let member = active_member(&user, ctx.firm.id).await?;
+    let to_firm = positive_cents(
+        &input.amount_to_firm_brl,
+        "amount_to_firm_brl",
+        "Informe o valor devido à sociedade.",
+    )?;
+    let from_client = positive_cents(
+        &input.amount_from_client_brl,
+        "amount_from_client_brl",
+        "Informe separadamente o valor devido pelo cliente.",
+    )?;
     case_fees::create_reciprocal(
         ctx.firm.id,
         case_fees::NewReciprocal {
@@ -65,10 +55,7 @@ pub(super) async fn create_destaque(
     Params(case_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, _) = finance_case(&user, case_id).await?;
     let targets: DestaqueTargets = request.parse()?;
     let firm_id = ctx.firm.id;
     db::query!("SELECT id FROM case_fee_agreements WHERE firm_id={firm_id} AND legal_case_id={case_id} AND id={targets.agreement_id}")
@@ -81,9 +68,7 @@ pub(super) async fn create_destaque(
     .first()
     .ok_or_else(|| laravel::abort(404))?;
     let input: DestaqueInput = request.parse()?;
-    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let member = active_member(&user, ctx.firm.id).await?;
     case_fees::create_destaque_request(
         ctx.firm.id,
         case_id,
@@ -102,10 +87,7 @@ pub(super) async fn ready_destaque(
     Params((case_id, request_id)): Params<(i64, i64)>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, _) = finance_case(&user, case_id).await?;
     if !case_fees::destaque_requests(ctx.firm.id, case_id)
         .await?
         .iter()
@@ -139,10 +121,7 @@ pub(super) async fn protocolar_destaque(
     Params((case_id, request_id)): Params<(i64, i64)>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let (ctx, _) = finance_case(&user, case_id).await?;
     if !case_fees::destaque_requests(ctx.firm.id, case_id)
         .await?
         .iter()

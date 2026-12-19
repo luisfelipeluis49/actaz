@@ -133,32 +133,36 @@ async fn collect_appointments(
 
     let mut items = Vec::with_capacity(appointments.len());
     for appointment in appointments {
-        let starts = appointment.starts_at.in_tz(TIMEZONE)?;
-        let ends = appointment.ends_at.in_tz(TIMEZONE)?;
-
-        items.push(AgendaItem::Appointment(AppointmentItem {
-            date: starts.date(),
-            end_date: ends.date(),
-            start_time: starts.strftime("%H:%M").to_string(),
-            end_time: ends.strftime("%H:%M").to_string(),
-            starts_local: starts.strftime("%Y-%m-%dT%H:%M").to_string(),
-            ends_local: ends.strftime("%Y-%m-%dT%H:%M").to_string(),
-            case_title: scope.case_title(appointment.legal_case_id),
-            responsible_name: scope.member_name(appointment.responsible_user_id),
-            id: appointment.id,
-            title: appointment.title,
-            area: appointment.area,
-            starts_at: appointment.starts_at,
-            ends_at: appointment.ends_at,
-            all_day: appointment.all_day,
-            location: appointment.location,
-            notes: appointment.notes,
-            legal_case_id: appointment.legal_case_id,
-            responsible_user_id: appointment.responsible_user_id,
-        }));
+        items.push(appointment_item(scope, appointment)?);
     }
 
     Ok(items)
+}
+
+/// One appointment as an agenda item, with its times in the firm's local time.
+fn appointment_item(scope: &AgendaScope, appointment: Appointment) -> laravel::Result<AgendaItem> {
+    let starts = appointment.starts_at.in_tz(TIMEZONE)?;
+    let ends = appointment.ends_at.in_tz(TIMEZONE)?;
+    Ok(AgendaItem::Appointment(AppointmentItem {
+        date: starts.date(),
+        end_date: ends.date(),
+        start_time: starts.strftime("%H:%M").to_string(),
+        end_time: ends.strftime("%H:%M").to_string(),
+        starts_local: starts.strftime("%Y-%m-%dT%H:%M").to_string(),
+        ends_local: ends.strftime("%Y-%m-%dT%H:%M").to_string(),
+        case_title: scope.case_title(appointment.legal_case_id),
+        responsible_name: scope.member_name(appointment.responsible_user_id),
+        id: appointment.id,
+        title: appointment.title,
+        area: appointment.area,
+        starts_at: appointment.starts_at,
+        ends_at: appointment.ends_at,
+        all_day: appointment.all_day,
+        location: appointment.location,
+        notes: appointment.notes,
+        legal_case_id: appointment.legal_case_id,
+        responsible_user_id: appointment.responsible_user_id,
+    }))
 }
 
 async fn collect_task_due_dates(
@@ -229,27 +233,41 @@ async fn collect_deadline_dates(
     let under_review = PublicationReview::pending_by_deadline(scope.firm_id).await?;
     let mut items = Vec::new();
     for deadline in deadlines {
-        for (deadline_date, date) in [("soft", deadline.soft_deadline), ("fatal", deadline.fatal_deadline)] {
-            if date < start || date > end {
-                continue;
-            }
-            items.push(AgendaItem::Deadline(DeadlineItem {
-                id: deadline.id,
-                title: deadline.title.clone(),
-                area: "law",
-                date,
-                deadline_date,
-                deadline_kind: deadline.kind.clone(),
-                legal_case_id: deadline.legal_case_id,
-                case_title: scope.case_title(Some(deadline.legal_case_id)),
-                responsible_user_id: deadline.assignee_id,
-                responsible_name: scope.member_name(deadline.assignee_id),
-                publication_review_id: under_review.get(&deadline.id).copied(),
-            }));
-        }
+        let review_id = under_review.get(&deadline.id).copied();
+        items.extend(deadline_items(scope, &deadline, start, end, review_id));
     }
 
     Ok(items)
+}
+
+/// The soft and fatal dates of a deadline that fall inside the window.
+fn deadline_items(
+    scope: &AgendaScope,
+    deadline: &Deadline,
+    start: civil::Date,
+    end: civil::Date,
+    publication_review_id: Option<i64>,
+) -> Vec<AgendaItem> {
+    let mut items = Vec::new();
+    for (deadline_date, date) in [("soft", deadline.soft_deadline), ("fatal", deadline.fatal_deadline)] {
+        if date < start || date > end {
+            continue;
+        }
+        items.push(AgendaItem::Deadline(DeadlineItem {
+            id: deadline.id,
+            title: deadline.title.clone(),
+            area: "law",
+            date,
+            deadline_date,
+            deadline_kind: deadline.kind.clone(),
+            legal_case_id: deadline.legal_case_id,
+            case_title: scope.case_title(Some(deadline.legal_case_id)),
+            responsible_user_id: deadline.assignee_id,
+            responsible_name: scope.member_name(deadline.assignee_id),
+            publication_review_id,
+        }));
+    }
+    items
 }
 
 // --- Hearings and expert examinations (#30, `docs/domain/hearings.md`) ------------------------------------------
@@ -329,28 +347,33 @@ async fn collect_hearings(
 
     let mut items = Vec::with_capacity(hearings.len());
     for hearing in hearings.into_iter().filter(|h| is_visible_case(scope, h.legal_case_id)) {
-        let starts = hearing.starts_at.in_tz(TIMEZONE)?;
-        let ends = hearing.ends_at.map(|t| t.in_tz(TIMEZONE)).transpose()?;
-        items.push(AgendaItem::Hearing(HearingItem {
-            title: hearing_type_label(&hearing.hearing_type).to_string(),
-            area: "law",
-            date: starts.date(),
-            start_time: starts.strftime("%H:%M").to_string(),
-            end_time: ends.map(|e| e.strftime("%H:%M").to_string()),
-            case_title: scope.case_title(Some(hearing.legal_case_id)),
-            responsible_name: scope.member_name(hearing.responsible_user_id),
-            id: hearing.id,
-            hearing_type: hearing.hearing_type,
-            mode: hearing.mode,
-            status: hearing.status,
-            location: hearing.location,
-            link: hearing.link,
-            legal_case_id: hearing.legal_case_id,
-            responsible_user_id: hearing.responsible_user_id,
-        }));
+        items.push(hearing_item(scope, hearing)?);
     }
 
     Ok(items)
+}
+
+/// One hearing as an agenda item, with its times in the firm's local time.
+fn hearing_item(scope: &AgendaScope, hearing: Hearing) -> laravel::Result<AgendaItem> {
+    let starts = hearing.starts_at.in_tz(TIMEZONE)?;
+    let ends = hearing.ends_at.map(|t| t.in_tz(TIMEZONE)).transpose()?;
+    Ok(AgendaItem::Hearing(HearingItem {
+        title: hearing_type_label(&hearing.hearing_type).to_string(),
+        area: "law",
+        date: starts.date(),
+        start_time: starts.strftime("%H:%M").to_string(),
+        end_time: ends.map(|e| e.strftime("%H:%M").to_string()),
+        case_title: scope.case_title(Some(hearing.legal_case_id)),
+        responsible_name: scope.member_name(hearing.responsible_user_id),
+        id: hearing.id,
+        hearing_type: hearing.hearing_type,
+        mode: hearing.mode,
+        status: hearing.status,
+        location: hearing.location,
+        link: hearing.link,
+        legal_case_id: hearing.legal_case_id,
+        responsible_user_id: hearing.responsible_user_id,
+    }))
 }
 
 /// Report due dates are shown as typed in (ordered by the court), never computed.
@@ -383,45 +406,62 @@ async fn collect_expert_examination_dates(
         .get()
         .await?;
 
+    let window = (range_start, range_end);
     let mut items = Vec::new();
-    for examination in examinations
-        .into_iter()
-        .filter(|e| is_visible_case(scope, e.legal_case_id))
-    {
-        let item = |date, examination_event, time| ExpertExaminationItem {
-            id: examination.id,
-            title: format!("Perícia — {}", examination.expert_name),
-            area: "law",
-            date,
-            examination_event,
-            time,
-            place: examination.examination_place.clone(),
-            status: examination.status.clone(),
-            legal_case_id: examination.legal_case_id,
-            case_title: scope.case_title(Some(examination.legal_case_id)),
-            responsible_user_id: examination.responsible_user_id,
-            responsible_name: scope.member_name(examination.responsible_user_id),
-        };
-
-        if let Some(at) = examination.examination_at {
-            let local = at.in_tz(TIMEZONE)?;
-            if at >= range_start && at < range_end {
-                items.push(AgendaItem::ExpertExamination(item(
-                    local.date(),
-                    "examination",
-                    Some(local.strftime("%H:%M").to_string()),
-                )));
-            }
-        }
-        let report_pending = examination.status != "report_filed";
-        if let Some(due) = examination.report_due_on
-            && report_pending
-            && due >= start
-            && due <= end
-        {
-            items.push(AgendaItem::ExpertExamination(item(due, "report_due", None)));
+    for examination in examinations {
+        if is_visible_case(scope, examination.legal_case_id) {
+            items.extend(examination_items(scope, &examination, window, start, end)?);
         }
     }
-
     Ok(items)
+}
+
+/// The examination itself, when it falls inside the range, and its report, when it is due in the window.
+fn examination_items(
+    scope: &AgendaScope,
+    examination: &ExpertExamination,
+    (range_start, range_end): (Timestamp, Timestamp),
+    start: civil::Date,
+    end: civil::Date,
+) -> laravel::Result<Vec<AgendaItem>> {
+    let mut items = Vec::new();
+    if let Some(at) = examination.examination_at {
+        let local = at.in_tz(TIMEZONE)?;
+        if at >= range_start && at < range_end {
+            let time = Some(local.strftime("%H:%M").to_string());
+            items.push(examination_item(scope, examination, local.date(), "examination", time));
+        }
+    }
+    if let Some(due) = examination.report_due_on
+        && examination.status != "report_filed"
+        && due >= start
+        && due <= end
+    {
+        items.push(examination_item(scope, examination, due, "report_due", None));
+    }
+    Ok(items)
+}
+
+/// An expert examination as an agenda item; `examination_event` says which of its dates this is.
+fn examination_item(
+    scope: &AgendaScope,
+    examination: &ExpertExamination,
+    date: civil::Date,
+    examination_event: &'static str,
+    time: Option<String>,
+) -> AgendaItem {
+    AgendaItem::ExpertExamination(ExpertExaminationItem {
+        id: examination.id,
+        title: format!("Perícia — {}", examination.expert_name),
+        area: "law",
+        date,
+        examination_event,
+        time,
+        place: examination.examination_place.clone(),
+        status: examination.status.clone(),
+        legal_case_id: examination.legal_case_id,
+        case_title: scope.case_title(Some(examination.legal_case_id)),
+        responsible_user_id: examination.responsible_user_id,
+        responsible_name: scope.member_name(examination.responsible_user_id),
+    })
 }

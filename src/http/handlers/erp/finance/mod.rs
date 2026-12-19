@@ -48,6 +48,10 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/titulos/{id}/baixas", settle_title);
     route.post("/erp/financeiro/baixas/{id}/estornos", undo_title_settlement);
     route.post("/erp/financeiro/titulos/{id}/cancelamentos", cancel_title);
+    reconciliation_routes(route);
+}
+
+fn reconciliation_routes(route: &mut Router) {
     route.get("/erp/financeiro/conciliacao", reconciliation_index);
     route.get("/erp/financeiro/conciliacao/importacoes/{id}", reconciliation_import);
     route.post("/erp/financeiro/conciliacao/importacoes", import_statement);
@@ -101,6 +105,14 @@ async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::R
             .select_as::<(i64,)>()
             .await?
             .is_empty(),
+        _ => ensure_bank_or_contact_exists(firm_id, table, id).await?,
+    };
+    if found { Ok(()) } else { Err(laravel::abort(404)) }
+}
+
+/// Bank statement, contact, legal case and economic index rows; any other table is reported as missing.
+async fn ensure_bank_or_contact_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<bool> {
+    let found = match table {
         "bank_statement_imports" => {
             !db::query!("SELECT id FROM bank_statement_imports WHERE firm_id = {firm_id} AND id = {id}")
                 .select_as::<(i64,)>()
@@ -127,7 +139,7 @@ async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::R
             .is_empty(),
         _ => false,
     };
-    if found { Ok(()) } else { Err(laravel::abort(404)) }
+    Ok(found)
 }
 
 fn valid_date(value: &str) -> bool {

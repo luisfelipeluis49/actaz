@@ -126,6 +126,137 @@ fn mark_provider_paid(fake: &payments::FakeProvider, provider_charge_id: &str, p
     charge.paid_on = Some("2027-01-20".into());
 }
 
+struct PixFixture {
+    firm_id: i64,
+    connection_id: i64,
+    token: String,
+    title_id: i64,
+    charge_id: i64,
+    provider_charge_id: String,
+    public_id: String,
+}
+
+async fn pix_fixture(
+    firm_id: i64,
+    admin: &User,
+    membership_id: i64,
+    contact_id: i64,
+    fake: &payments::FakeProvider,
+    production: bool,
+) -> laravel::Result<PixFixture> {
+    let account_id = bank_account(firm_id, admin).await?;
+    document(firm_id, contact_id, admin, membership_id).await?;
+    let title_id = receivable(firm_id, admin, membership_id, contact_id, None, 10_000).await?;
+    let (connection_id, token) = connect(firm_id, admin, membership_id, account_id).await?;
+    if production {
+        query!("UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm_id} AND id={connection_id}")
+            .update()
+            .await?;
+    }
+    let charge_id = payments::create_charge(firm_id, title_id, "pix", None, "2027-02-01", fake, admin.id).await?;
+    let provider_charge_id =
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm_id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    let public_id = query!(
+        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    Ok(PixFixture {
+        firm_id,
+        connection_id,
+        token,
+        title_id,
+        charge_id,
+        provider_charge_id,
+        public_id,
+    })
+}
+
+async fn provider_charge_id(firm_id: i64, charge_id: i64) -> laravel::Result<String> {
+    Ok(
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm_id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap(),
+    )
+}
+
+async fn public_id_of(firm_id: i64, connection_id: i64) -> laravel::Result<String> {
+    Ok(query!(
+        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap())
+}
+
+async fn assert_charge_status(firm_id: i64, charge_id: i64, expected: &str) -> laravel::Result<()> {
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm_id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some(expected)
+    );
+    Ok(())
+}
+
+/// Creates a receivable with a PIX charge and returns (title, charge, provider charge id).
+async fn titled_charge(
+    firm_id: i64,
+    admin: &User,
+    membership_id: i64,
+    contact_id: i64,
+    fake: &payments::FakeProvider,
+) -> laravel::Result<(i64, i64, String)> {
+    let title_id = receivable(firm_id, admin, membership_id, contact_id, None, 10_000).await?;
+    let charge_id = payments::create_charge(firm_id, title_id, "pix", None, "2027-02-01", fake, admin.id).await?;
+    let provider_charge_id =
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm_id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    Ok((title_id, charge_id, provider_charge_id))
+}
+
+async fn connected_production(
+    firm_id: i64,
+    admin: &User,
+    membership_id: i64,
+    account_id: i64,
+) -> laravel::Result<(i64, String)> {
+    let (connection_id, token) = connect(firm_id, admin, membership_id, account_id).await?;
+    query!(
+        "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm_id} AND id={connection_id}"
+    )
+    .update()
+    .await?;
+    Ok((connection_id, token))
+}
+
+async fn deliver_raw(
+    firm_id: i64,
+    connection_id: i64,
+    token: &str,
+    fake: &payments::FakeProvider,
+    event: serde_json::Value,
+) -> laravel::Result<()> {
+    let public_id = public_id_of(firm_id, connection_id).await?;
+    payments::receive_webhook(&payments::authenticate_webhook(&public_id, token).await?, event).await?;
+    payments::process_webhook_inbox(fake, 50).await?;
+    Ok(())
+}
+
+async fn deliver(fx: &PixFixture, fake: &payments::FakeProvider, event: serde_json::Value) -> laravel::Result<()> {
+    payments::receive_webhook(&payments::authenticate_webhook(&fx.public_id, &fx.token).await?, event).await?;
+    payments::process_webhook_inbox(fake, 50).await?;
+    Ok(())
+}
+
 fn app_with_previous_key() -> Application {
     app::testing::configure()
         .with_env("APP_CIPHER", "AES-256-CBC")

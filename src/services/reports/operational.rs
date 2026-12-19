@@ -33,52 +33,30 @@ pub(super) async fn kpis(
         .filter(|case| matches!(case.status.as_str(), "active" | "suspended"))
         .collect();
     let contracts = open.iter().filter(|case| case.contracted_fee_cents.is_some()).count();
+    let average_age = average_open_age(&open, today);
+    let new_clients = new_clients(firm_id, period).await?;
+    let open_count = i64::try_from(open.len()).unwrap_or(i64::MAX);
+    let contract_count = i64::try_from(contracts).unwrap_or(i64::MAX);
+    Ok(kpi_report(open_count, contract_count, new_clients, average_age))
+}
+
+/// Average age in days of the open cases with an opening date, or null when there are none.
+fn average_open_age(open: &[&LegalCase], today: Date) -> Value {
     let ages: Vec<i64> = open
         .iter()
         .filter_map(|case| case.opened_on)
         .map(|opened| age_in_days(opened, today))
         .collect();
-    let average_age = match i64::try_from(ages.len()) {
+    match i64::try_from(ages.len()) {
         Ok(count) if count > 0 => json!(ages.iter().sum::<i64>() / count),
         _ => Value::Null,
-    };
-    let new_clients = new_clients(firm_id, period).await?;
-    let open_count = i64::try_from(open.len()).unwrap_or(i64::MAX);
-    let contract_count = i64::try_from(contracts).unwrap_or(i64::MAX);
+    }
+}
 
-    Ok(TabReport {
-        metrics: vec![
-            Metric {
-                label: "Processos abertos",
-                format: "int",
-                value: json!(open_count),
-            },
-            Metric {
-                label: "Novos clientes no período",
-                format: "int",
-                value: json!(new_clients),
-            },
-            Metric {
-                label: "Contratos ativos",
-                format: "int",
-                value: json!(contract_count),
-            },
-            Metric {
-                label: "Idade média (dias)",
-                format: "days",
-                value: average_age,
-            },
-        ],
-        columns: vec![
-            Column {
-                label: "Indicador",
-                format: "text",
-            },
-            Column {
-                label: "Valor",
-                format: "int",
-            },
-        ],
+fn kpi_report(open_count: i64, contract_count: i64, new_clients: i64, average_age: Value) -> TabReport {
+    TabReport {
+        metrics: kpi_metrics(open_count, contract_count, new_clients, average_age),
+        columns: kpi_columns(),
         rows: vec![
             vec![json!("Processos abertos (ativos e suspensos)"), json!(open_count)],
             vec![json!("Novos clientes no período"), json!(new_clients)],
@@ -87,7 +65,45 @@ pub(super) async fn kpis(
                 json!(contract_count),
             ],
         ],
-    })
+    }
+}
+
+fn kpi_metrics(open_count: i64, contract_count: i64, new_clients: i64, average_age: Value) -> Vec<Metric> {
+    vec![
+        Metric {
+            label: "Processos abertos",
+            format: "int",
+            value: json!(open_count),
+        },
+        Metric {
+            label: "Novos clientes no período",
+            format: "int",
+            value: json!(new_clients),
+        },
+        Metric {
+            label: "Contratos ativos",
+            format: "int",
+            value: json!(contract_count),
+        },
+        Metric {
+            label: "Idade média (dias)",
+            format: "days",
+            value: average_age,
+        },
+    ]
+}
+
+fn kpi_columns() -> Vec<Column> {
+    vec![
+        Column {
+            label: "Indicador",
+            format: "text",
+        },
+        Column {
+            label: "Valor",
+            format: "int",
+        },
+    ]
 }
 
 async fn new_clients(firm_id: i64, period: &Period) -> laravel::Result<i64> {
@@ -119,7 +135,27 @@ pub(super) async fn tasks(
         .get()
         .await?;
     let names: BTreeMap<i64, String> = members(firm_id).await?.into_iter().collect();
+    let per_member = count_member_tasks(&visible, responsible, today, period);
+    let totals = per_member.values().fold([0i64; 3], |mut acc, counts| {
+        for (slot, value) in acc.iter_mut().zip(counts) {
+            *slot += value;
+        }
+        acc
+    });
+    Ok(TabReport {
+        metrics: task_metrics(&totals),
+        columns: task_columns(),
+        rows: task_rows(&per_member, &names),
+    })
+}
 
+/// Per assignee: `[open, overdue, completed in the period]`.
+fn count_member_tasks(
+    visible: &[Task],
+    responsible: Option<i64>,
+    today: Date,
+    period: &Period,
+) -> BTreeMap<Option<i64>, [i64; 3]> {
     let mut per_member: BTreeMap<Option<i64>, [i64; 3]> = BTreeMap::new();
     for task in visible
         .iter()
@@ -140,13 +176,31 @@ pub(super) async fn tasks(
             counts[2] += 1;
         }
     }
-    let totals = per_member.values().fold([0i64; 3], |mut acc, counts| {
-        for (slot, value) in acc.iter_mut().zip(counts) {
-            *slot += value;
-        }
-        acc
-    });
-    let rows = per_member
+    per_member
+}
+
+fn task_metrics(totals: &[i64; 3]) -> Vec<Metric> {
+    vec![
+        Metric {
+            label: "Tarefas abertas",
+            format: "int",
+            value: json!(totals[0]),
+        },
+        Metric {
+            label: "Tarefas atrasadas",
+            format: "int",
+            value: json!(totals[1]),
+        },
+        Metric {
+            label: "Concluídas no período",
+            format: "int",
+            value: json!(totals[2]),
+        },
+    ]
+}
+
+fn task_rows(per_member: &BTreeMap<Option<i64>, [i64; 3]>, names: &BTreeMap<i64, String>) -> Vec<Vec<Value>> {
+    per_member
         .iter()
         .map(|(assignee, counts)| {
             let label = assignee
@@ -154,44 +208,26 @@ pub(super) async fn tasks(
                 .unwrap_or_else(|| "Sem responsável".to_owned());
             vec![json!(label), json!(counts[0]), json!(counts[1]), json!(counts[2])]
         })
-        .collect();
+        .collect()
+}
 
-    Ok(TabReport {
-        metrics: vec![
-            Metric {
-                label: "Tarefas abertas",
-                format: "int",
-                value: json!(totals[0]),
-            },
-            Metric {
-                label: "Tarefas atrasadas",
-                format: "int",
-                value: json!(totals[1]),
-            },
-            Metric {
-                label: "Concluídas no período",
-                format: "int",
-                value: json!(totals[2]),
-            },
-        ],
-        columns: vec![
-            Column {
-                label: "Responsável",
-                format: "text",
-            },
-            Column {
-                label: "Abertas",
-                format: "int",
-            },
-            Column {
-                label: "Atrasadas",
-                format: "int",
-            },
-            Column {
-                label: "Concluídas no período",
-                format: "int",
-            },
-        ],
-        rows,
-    })
+fn task_columns() -> Vec<Column> {
+    vec![
+        Column {
+            label: "Responsável",
+            format: "text",
+        },
+        Column {
+            label: "Abertas",
+            format: "int",
+        },
+        Column {
+            label: "Atrasadas",
+            format: "int",
+        },
+        Column {
+            label: "Concluídas no período",
+            format: "int",
+        },
+    ]
 }

@@ -31,19 +31,14 @@ struct EntryTargets {
     legal_case_id: Option<Value>,
 }
 
-pub(super) async fn create_entry(
-    Authenticated(user): Authenticated<User>,
-    request: Request,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+/// Checks the optional ids of a new entry; returns the linked case when it is visible to the user.
+async fn check_entry_targets(user: &User, firm_id: i64, targets: EntryTargets) -> laravel::Result<Option<LegalCase>> {
     let EntryTargets {
         account_id,
         category_id,
         contact_id,
         legal_case_id,
-    } = request.parse()?;
-    let firm_id = ctx.firm.id;
+    } = targets;
     if let Some(id) = target_id(account_id.as_ref()) {
         ensure_exists(firm_id, "finance_accounts", id).await?;
     }
@@ -53,27 +48,42 @@ pub(super) async fn create_entry(
     if let Some(id) = target_id(contact_id.as_ref()) {
         ensure_exists(firm_id, "contacts", id).await?;
     }
-    let visible_case = if let Some(id) = target_id(legal_case_id.as_ref()) {
-        let legal_case = LegalCase::find_visible(user.id, firm_id, id).await?;
-        if !LegalCasePolicy::view(&user, &legal_case).await {
-            return Err(laravel::abort(404));
-        }
-        Some(legal_case)
-    } else {
-        None
+    let Some(id) = target_id(legal_case_id.as_ref()) else {
+        return Ok(None);
     };
-    let input: EntryInput = request.validate().await?;
+    let legal_case = LegalCase::find_visible(user.id, firm_id, id).await?;
+    if !LegalCasePolicy::view(user, &legal_case).await {
+        return Err(laravel::abort(404));
+    }
+    Ok(Some(legal_case))
+}
+
+/// Validates the entry fields and returns the positive amount in cents.
+fn check_entry_input(input: &EntryInput) -> laravel::Result<i64> {
     let amount_cents = finance::parse_brl_cents(&input.amount_brl).filter(|amount| *amount > 0);
-    if amount_cents.is_none()
-        || !["entrada", "saida"].contains(&input.direction.as_str())
-        || !valid_date(&input.occurred_on)
-        || !valid_competence_month(&input.competence_month)
-    {
-        return Err(field_error(
+    let valid = ["entrada", "saida"].contains(&input.direction.as_str())
+        && valid_date(&input.occurred_on)
+        && valid_competence_month(&input.competence_month);
+    match amount_cents {
+        Some(amount) if valid => Ok(amount),
+        _ => Err(field_error(
             "amount_brl",
             "Informe um valor em reais no formato brasileiro e datas válidas.",
-        ));
+        )),
     }
+}
+
+pub(super) async fn create_entry(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let firm_id = ctx.firm.id;
+    let targets: EntryTargets = request.parse()?;
+    let visible_case = check_entry_targets(&user, firm_id, targets).await?;
+    let input: EntryInput = request.validate().await?;
+    let amount_cents = check_entry_input(&input)?;
     if let Some(legal_case) = visible_case {
         SealedCaseView::record(user.id, &legal_case, "finance_entry_link").await?;
     }
@@ -82,7 +92,7 @@ pub(super) async fn create_entry(
         finance::NewEntry {
             account_id: input.account_id,
             category_id: input.category_id,
-            amount_cents: amount_cents.expect("amount validated above"),
+            amount_cents,
             direction: &input.direction,
             occurred_on: &input.occurred_on,
             competence_month: &input.competence_month,
@@ -149,6 +159,24 @@ struct TransferTargets {
     to_account_id: Option<Value>,
 }
 
+/// Validates a transfer (two different accounts, positive amount, valid dates) and returns the amount in cents.
+fn check_transfer_input(input: &TransferInput) -> laravel::Result<i64> {
+    let amount_cents = finance::parse_brl_cents(&input.amount_brl).filter(|amount| *amount > 0);
+    match amount_cents {
+        Some(amount)
+            if input.from_account_id != input.to_account_id
+                && valid_date(&input.occurred_on)
+                && valid_competence_month(&input.competence_month) =>
+        {
+            Ok(amount)
+        }
+        _ => Err(field_error(
+            "amount_brl",
+            "Selecione contas diferentes, valor em reais válido e datas válidas.",
+        )),
+    }
+}
+
 pub(super) async fn transfer(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
@@ -164,23 +192,13 @@ pub(super) async fn transfer(Authenticated(user): Authenticated<User>, request: 
         ensure_exists(firm_id, "finance_accounts", id).await?;
     }
     let input: TransferInput = request.validate().await?;
-    let amount_cents = finance::parse_brl_cents(&input.amount_brl).filter(|amount| *amount > 0);
-    if input.from_account_id == input.to_account_id
-        || amount_cents.is_none()
-        || !valid_date(&input.occurred_on)
-        || !valid_competence_month(&input.competence_month)
-    {
-        return Err(field_error(
-            "amount_brl",
-            "Selecione contas diferentes, valor em reais válido e datas válidas.",
-        ));
-    }
+    let amount_cents = check_transfer_input(&input)?;
     let _group_id = finance::transfer(
         firm_id,
         finance::NewTransfer {
             from_account: input.from_account_id,
             to_account: input.to_account_id,
-            amount_cents: amount_cents.expect("amount validated above"),
+            amount_cents,
             occurred_on: &input.occurred_on,
             competence_month: &input.competence_month,
             description: input.description.trim(),

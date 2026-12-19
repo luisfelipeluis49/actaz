@@ -122,25 +122,14 @@ pub async fn load(firm_id: i64, actor_id: i64) -> laravel::Result<StarterReport>
 
     for clause in CLAUSES {
         let title = format!("{PREFIX}{}", clause.title);
-        if let Some(existing) = existing_clause(firm_id, &title).await? {
-            clause_ids.insert(clause.slug, existing);
-            continue;
-        }
-        let id = versioning::create_clause(
-            firm_id,
-            actor_id,
-            ClauseInput {
-                category: clause.category,
-                title: &title,
-                tags: "modelo inicial",
-                applies_to: None,
-                body: clause.body,
-                change_note: Some(STARTER_NOTE),
-            },
-        )
-        .await?;
+        let id = match existing_clause(firm_id, &title).await? {
+            Some(existing) => existing,
+            None => {
+                report.clauses_created += 1;
+                create_clause(firm_id, actor_id, clause, &title).await?
+            }
+        };
         clause_ids.insert(clause.slug, id);
-        report.clauses_created += 1;
     }
 
     for template in TEMPLATES {
@@ -148,26 +137,46 @@ pub async fn load(firm_id: i64, actor_id: i64) -> laravel::Result<StarterReport>
         if existing_template(firm_id, &name).await? {
             continue;
         }
-        let mut source = template.source.to_string();
-        for (slug, id) in &clause_ids {
-            source = source.replace(&format!("{{{{clausula:{slug}}}}}"), &format!("{{{{clausula:{id}}}}}"));
-        }
-        versioning::create_template(
-            firm_id,
-            actor_id,
-            TemplateInput {
-                name: &name,
-                document_type: template.document_type,
-                restricted: false,
-                source: &source,
-                change_note: Some(STARTER_NOTE),
-            },
-        )
-        .await?;
+        create_template(firm_id, actor_id, template, &name, &clause_ids).await?;
         report.templates_created += 1;
     }
 
     Ok(report)
+}
+
+async fn create_clause(firm_id: i64, actor_id: i64, clause: &StarterClause, title: &str) -> laravel::Result<i64> {
+    let input = ClauseInput {
+        category: clause.category,
+        title,
+        tags: "modelo inicial",
+        applies_to: None,
+        body: clause.body,
+        change_note: Some(STARTER_NOTE),
+    };
+    versioning::create_clause(firm_id, actor_id, input).await
+}
+
+/// Creates the template with the clause slugs in its source replaced by the firm's clause ids.
+async fn create_template(
+    firm_id: i64,
+    actor_id: i64,
+    template: &StarterTemplate,
+    name: &str,
+    clause_ids: &BTreeMap<&'static str, i64>,
+) -> laravel::Result<()> {
+    let mut source = template.source.to_string();
+    for (slug, id) in clause_ids {
+        source = source.replace(&format!("{{{{clausula:{slug}}}}}"), &format!("{{{{clausula:{id}}}}}"));
+    }
+    let input = TemplateInput {
+        name,
+        document_type: template.document_type,
+        restricted: false,
+        source: &source,
+        change_note: Some(STARTER_NOTE),
+    };
+    versioning::create_template(firm_id, actor_id, input).await?;
+    Ok(())
 }
 
 async fn existing_clause(firm_id: i64, title: &str) -> laravel::Result<Option<i64>> {

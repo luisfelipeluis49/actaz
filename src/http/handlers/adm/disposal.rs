@@ -42,42 +42,41 @@ struct DisposalTermView {
     disposed_at: laravel::time::Timestamp,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(VaultDocumentPolicy::dispose, &ctx.firm.id).await?;
-    let today = retention::today()?;
-    let due_documents = Box::pin(ged::list_due_documents(ctx.firm.id, &user, today)).await?;
-    let policies = ged::firm_policies(ctx.firm.id).await?;
+async fn load_request_items(firm_id: i64, request_id: i64) -> laravel::Result<Vec<DisposalRequestItemView>> {
+    #[derive(FromRow)]
+    struct ReqItem {
+        document_id: i64,
+        sha256: String,
+    }
+    let items = db::query!(
+        "SELECT document_id, sha256 FROM vault_disposal_request_items
+         WHERE firm_id = {firm_id} AND disposal_request_id = {request_id}
+         ORDER BY document_id ASC"
+    )
+    .select_as::<ReqItem>()
+    .await?
+    .into_iter()
+    .map(|i| DisposalRequestItemView {
+        document_id: i.document_id,
+        sha256: i.sha256,
+    })
+    .collect();
+    Ok(items)
+}
 
+async fn load_disposal_requests(firm_id: i64, user_id: i64) -> laravel::Result<Vec<DisposalRequestView>> {
     let requests_raw = VaultDisposalRequest::query()
-        .filter(VaultDisposalRequest::firm_id.eq(ctx.firm.id))
+        .filter(VaultDisposalRequest::firm_id.eq(firm_id))
         .order_by(VaultDisposalRequest::id.desc())
         .limit(50)
         .get()
         .await?;
     let mut requests = Vec::with_capacity(requests_raw.len());
     for req in requests_raw {
-        #[derive(FromRow)]
-        struct ReqItem {
-            document_id: i64,
-            sha256: String,
-        }
-        let items = db::query!(
-            "SELECT document_id, sha256 FROM vault_disposal_request_items
-             WHERE firm_id = {ctx.firm.id} AND disposal_request_id = {req.id}
-             ORDER BY document_id ASC"
-        )
-        .select_as::<ReqItem>()
-        .await?
-        .into_iter()
-        .map(|i| DisposalRequestItemView {
-            document_id: i.document_id,
-            sha256: i.sha256,
-        })
-        .collect();
-        let requested_by_name = resolve_actor(ctx.firm.id, req.requested_by_id, req.requested_by_pseudonym).await?;
-        let decided_by_name = resolve_actor(ctx.firm.id, req.decided_by_id, req.decided_by_pseudonym).await?;
-        let can_decide = req.status == "pending" && req.requested_by_id != Some(user.id);
+        let items = load_request_items(firm_id, req.id).await?;
+        let requested_by_name = resolve_actor(firm_id, req.requested_by_id, req.requested_by_pseudonym).await?;
+        let decided_by_name = resolve_actor(firm_id, req.decided_by_id, req.decided_by_pseudonym).await?;
+        let can_decide = req.status == "pending" && req.requested_by_id != Some(user_id);
         requests.push(DisposalRequestView {
             id: req.id,
             status: req.status,
@@ -92,17 +91,20 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             items,
         });
     }
+    Ok(requests)
+}
 
+async fn load_disposal_terms(firm_id: i64) -> laravel::Result<Vec<DisposalTermView>> {
     let terms_raw = VaultDisposalTerm::query()
-        .filter(VaultDisposalTerm::firm_id.eq(ctx.firm.id))
+        .filter(VaultDisposalTerm::firm_id.eq(firm_id))
         .order_by(VaultDisposalTerm::id.desc())
         .limit(50)
         .get()
         .await?;
     let mut terms = Vec::with_capacity(terms_raw.len());
     for term in terms_raw {
-        let requested_by_name = resolve_actor(ctx.firm.id, term.requested_by_id, term.requested_by_pseudonym).await?;
-        let approved_by_name = resolve_actor(ctx.firm.id, term.approved_by_id, term.approved_by_pseudonym).await?;
+        let requested_by_name = resolve_actor(firm_id, term.requested_by_id, term.requested_by_pseudonym).await?;
+        let approved_by_name = resolve_actor(firm_id, term.approved_by_id, term.approved_by_pseudonym).await?;
         terms.push(DisposalTermView {
             id: term.id,
             disposal_request_id: term.disposal_request_id,
@@ -113,6 +115,18 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             disposed_at: term.disposed_at,
         });
     }
+    Ok(terms)
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(VaultDocumentPolicy::dispose, &ctx.firm.id).await?;
+    let today = retention::today()?;
+    let due_documents = Box::pin(ged::list_due_documents(ctx.firm.id, &user, today)).await?;
+    let policies = ged::firm_policies(ctx.firm.id).await?;
+
+    let requests = load_disposal_requests(ctx.firm.id, user.id).await?;
+    let terms = load_disposal_terms(ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Adm/DocumentDisposal",

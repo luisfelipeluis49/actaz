@@ -4,7 +4,7 @@ use laravel::crypt;
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use super::setup_fixture;
+use super::{Fixture, setup_fixture};
 
 const ROTATION_OLD_KEY: &str = "test-only-old-key-for-connector!";
 const ROTATION_NEW_KEY: &str = "test-only-new-key-for-connector!";
@@ -17,9 +17,8 @@ fn app_with_previous_key() -> Application {
         .create()
 }
 
-#[laravel::test(app = app_with_previous_key)]
-async fn sealed_rotate_keys_rewrites_connector_tokens_and_states(app: Application) -> laravel::Result<()> {
-    let fx = setup_fixture().await?;
+/// Inserts a connection and an OAuth state whose secrets are encrypted with the old key.
+async fn seed_old_key_rows(fx: &Fixture) -> laravel::Result<()> {
     let old_enc = crypt::Encrypter::new(ROTATION_OLD_KEY.as_bytes(), crypt::Cipher::Aes256Cbc)?;
     let old_access = old_enc.encrypt_string("tok-rotate")?;
     let old_refresh = old_enc.encrypt_string("ref-rotate")?;
@@ -40,6 +39,13 @@ async fn sealed_rotate_keys_rewrites_connector_tokens_and_states(app: Applicatio
     )
     .statement()
     .await?;
+    Ok(())
+}
+
+#[laravel::test(app = app_with_previous_key)]
+async fn sealed_rotate_keys_rewrites_connector_tokens_and_states(app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture().await?;
+    seed_old_key_rows(&fx).await?;
 
     app.command("sealed:rotate-keys").await.assert_successful();
 

@@ -79,64 +79,78 @@ pub fn parse_statuses(body: &Value) -> Vec<TribunalStatus> {
             .filter(|uf| uf.len() == 2)
             .map(str::to_ascii_uppercase);
         for institution in group["instituicoes"].as_array().into_iter().flatten() {
-            let Some(acronym) = institution["sigla"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let status = TribunalStatus {
-                acronym: acronym.chars().take(20).collect(),
-                name: institution["nome"]
-                    .as_str()
-                    .unwrap_or(acronym)
-                    .chars()
-                    .take(255)
-                    .collect(),
-                state: state.clone(),
-                last_sent_on: institution["dataUltimoEnvio"].as_str().and_then(parse_br_date),
-            };
-            by_acronym
-                .entry(status.acronym.clone())
-                .and_modify(|existing| {
-                    if status.last_sent_on > existing.last_sent_on {
-                        existing.last_sent_on = status.last_sent_on;
-                    }
-                })
-                .or_insert(status);
+            if let Some(status) = institution_status(&state, institution) {
+                keep_latest(&mut by_acronym, status);
+            }
         }
     }
 
     by_acronym.into_values().collect()
 }
 
+/// One institution's status, or `None` when it has no acronym.
+fn institution_status(state: &Option<String>, institution: &Value) -> Option<TribunalStatus> {
+    let acronym = institution["sigla"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+    Some(TribunalStatus {
+        acronym: acronym.chars().take(20).collect(),
+        name: institution["nome"]
+            .as_str()
+            .unwrap_or(acronym)
+            .chars()
+            .take(255)
+            .collect(),
+        state: state.clone(),
+        last_sent_on: institution["dataUltimoEnvio"].as_str().and_then(parse_br_date),
+    })
+}
+
+/// Keeps one entry per acronym, with the latest `last_sent_on` seen across them.
+fn keep_latest(by_acronym: &mut BTreeMap<String, TribunalStatus>, status: TribunalStatus) {
+    by_acronym
+        .entry(status.acronym.clone())
+        .and_modify(|existing| {
+            if status.last_sent_on > existing.last_sent_on {
+                existing.last_sent_on = status.last_sent_on;
+            }
+        })
+        .or_insert(status);
+}
+
 /// Upserts the statuses. Returns how many rows were written.
 pub async fn store_statuses(statuses: &[TribunalStatus], checked_at: Timestamp) -> laravel::Result<usize> {
     for status in statuses {
-        let existing = DjenTribunal::query()
-            .filter(DjenTribunal::acronym.eq(status.acronym.clone()))
-            .first()
-            .await?;
-        match existing {
-            Some(mut row) => {
-                update!(row {
-                    name: status.name.clone(),
-                    state: status.state.clone(),
-                    last_sent_on: status.last_sent_on,
-                    checked_at: checked_at,
-                })
-                .await?;
-            }
-            None => {
-                create!(DjenTribunal {
-                    acronym: status.acronym.clone(),
-                    name: status.name.clone(),
-                    state: status.state.clone(),
-                    last_sent_on: status.last_sent_on,
-                    checked_at,
-                })
-                .await?;
-            }
-        }
+        upsert_status(status, checked_at).await?;
     }
     Ok(statuses.len())
+}
+
+async fn upsert_status(status: &TribunalStatus, checked_at: Timestamp) -> laravel::Result<()> {
+    let existing = DjenTribunal::query()
+        .filter(DjenTribunal::acronym.eq(status.acronym.clone()))
+        .first()
+        .await?;
+    match existing {
+        Some(mut row) => {
+            update!(row {
+                name: status.name.clone(),
+                state: status.state.clone(),
+                last_sent_on: status.last_sent_on,
+                checked_at: checked_at,
+            })
+            .await?;
+        }
+        None => {
+            create!(DjenTribunal {
+                acronym: status.acronym.clone(),
+                name: status.name.clone(),
+                state: status.state.clone(),
+                last_sent_on: status.last_sent_on,
+                checked_at,
+            })
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// A tribunal of the user's active cases that looks stale.
@@ -171,6 +185,19 @@ pub async fn stale_tribunals(
         return Ok(Vec::new());
     }
 
+    let courts = active_courts(user_id, firm_id).await?;
+    let mut stale = Vec::new();
+    for (acronym, (court, active_cases)) in courts {
+        if let Some(entry) = stale_entry(firm_id, acronym, &court, active_cases, threshold, today).await? {
+            stale.push(entry);
+        }
+    }
+
+    Ok(stale)
+}
+
+/// The courts of the user's visible active cases, keyed by DJEN acronym, with their active case counts.
+async fn active_courts(user_id: i64, firm_id: i64) -> laravel::Result<BTreeMap<String, (CourtRef, usize)>> {
     let mut courts: BTreeMap<String, (CourtRef, usize)> = BTreeMap::new();
     let cases = LegalCase::query()
         .filter(LegalCase::visible_to(user_id, firm_id) & LegalCase::status.eq("active"))
@@ -186,39 +213,45 @@ pub async fn stale_tribunals(
         };
         courts.entry(acronym).or_insert((court, 0)).1 += 1;
     }
+    Ok(courts)
+}
 
-    let mut stale = Vec::new();
-    for (acronym, (court, active_cases)) in courts {
-        let row = DjenTribunal::query()
-            .filter(DjenTribunal::acronym.eq(acronym.clone()))
-            .first()
-            .await?;
-        let Some(row) = row else {
-            stale.push(StaleTribunal {
-                name: acronym.clone(),
-                acronym,
-                last_sent_on: None,
-                business_days_without_batch: None,
-                active_cases,
-            });
-            continue;
-        };
-        let Some(last_sent_on) = row.last_sent_on else {
-            continue;
-        };
-        let days = business_days_without_batch(firm_id, &court, last_sent_on, today).await?;
-        if days >= threshold {
-            stale.push(StaleTribunal {
-                acronym,
-                name: row.name,
-                last_sent_on: Some(last_sent_on),
-                business_days_without_batch: Some(days),
-                active_cases,
-            });
-        }
+/// `Some` when the tribunal has no batch recorded or its last batch is `threshold` business days old.
+async fn stale_entry(
+    firm_id: i64,
+    acronym: String,
+    court: &CourtRef,
+    active_cases: usize,
+    threshold: u32,
+    today: Date,
+) -> laravel::Result<Option<StaleTribunal>> {
+    let row = DjenTribunal::query()
+        .filter(DjenTribunal::acronym.eq(acronym.clone()))
+        .first()
+        .await?;
+    let Some(row) = row else {
+        return Ok(Some(StaleTribunal {
+            name: acronym.clone(),
+            acronym,
+            last_sent_on: None,
+            business_days_without_batch: None,
+            active_cases,
+        }));
+    };
+    let Some(last_sent_on) = row.last_sent_on else {
+        return Ok(None);
+    };
+    let days = business_days_without_batch(firm_id, court, last_sent_on, today).await?;
+    if days < threshold {
+        return Ok(None);
     }
-
-    Ok(stale)
+    Ok(Some(StaleTribunal {
+        acronym,
+        name: row.name,
+        last_sent_on: Some(last_sent_on),
+        business_days_without_batch: Some(days),
+        active_cases,
+    }))
 }
 
 /// Business days strictly between `last_sent_on` and `today`, counted with the firm's court calendar for the

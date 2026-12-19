@@ -83,12 +83,9 @@ impl DjenPublicationSource {
             fetched.requests += 1;
 
             // Never `?` a client error: its message may hold the URL (OAB/CNJ) or the start of the body (text)...
-            let response = match response {
-                Ok(response) => response,
-                Err(_) => {
-                    permit.record(0, None);
-                    return Err(error(None, "connection failed"));
-                }
+            let Ok(response) = response else {
+                permit.record(0, None);
+                return Err(error(None, "connection failed"));
             };
 
             let status = response.status().as_u16();
@@ -157,20 +154,6 @@ pub fn parse_item(item: &Value) -> Option<RawPublication> {
     let cancellation_reason = text(item, "motivo_cancelamento");
     let active = item["ativo"].as_bool().unwrap_or(true);
 
-    let lawyers = item["destinatarioadvogados"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|entry| {
-            let lawyer = &entry["advogado"];
-            RecipientLawyer {
-                name: text(lawyer, "nome").unwrap_or_default(),
-                number: text(lawyer, "numero_oab").and_then(|n| normalize_number(&n)),
-                state: text(lawyer, "uf_oab").and_then(|s| normalize_section(&s)),
-            }
-        })
-        .collect();
-
     Some(RawPublication {
         source_id,
         source_hash: text(item, "hash"),
@@ -188,36 +171,33 @@ pub fn parse_item(item: &Value) -> Option<RawPublication> {
         active,
         cancelled_on,
         cancellation_reason,
-        lawyers,
+        lawyers: recipient_lawyers(item),
         content_sha256: content_sha256(item),
         payload: item.clone(),
     })
 }
 
-/// Hashes only what a reader would call the content, in a fixed order.
-fn content_sha256(item: &Value) -> String {
-    let mut lawyers: Vec<(String, String, String)> = item["destinatarioadvogados"]
+/// The recipient lawyers (`destinatarioadvogados`), normalised.
+fn recipient_lawyers(item: &Value) -> Vec<RecipientLawyer> {
+    item["destinatarioadvogados"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|entry| {
             let lawyer = &entry["advogado"];
-            (
-                text(lawyer, "numero_oab").unwrap_or_default(),
-                text(lawyer, "uf_oab").unwrap_or_default(),
-                text(lawyer, "nome").unwrap_or_default(),
-            )
+            RecipientLawyer {
+                name: text(lawyer, "nome").unwrap_or_default(),
+                number: text(lawyer, "numero_oab").and_then(|n| normalize_number(&n)),
+                state: text(lawyer, "uf_oab").and_then(|s| normalize_section(&s)),
+            }
         })
-        .collect();
-    lawyers.sort();
-    let mut parties: Vec<(String, String)> = item["destinatarios"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| (text(p, "nome").unwrap_or_default(), text(p, "polo").unwrap_or_default()))
-        .collect();
-    parties.sort();
+        .collect()
+}
 
+/// Hashes only what a reader would call the content, in a fixed order.
+fn content_sha256(item: &Value) -> String {
+    let lawyers = sorted_lawyer_keys(item);
+    let parties = sorted_party_keys(item);
     let canonical = json!([
         item["texto"],
         item["ativo"],
@@ -235,6 +215,37 @@ fn content_sha256(item: &Value) -> String {
 
     let digest = Sha256::digest(canonical.to_string().as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Lawyer identity triples (OAB number, state, name), sorted for hashing.
+fn sorted_lawyer_keys(item: &Value) -> Vec<(String, String, String)> {
+    let mut lawyers: Vec<(String, String, String)> = item["destinatarioadvogados"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let lawyer = &entry["advogado"];
+            (
+                text(lawyer, "numero_oab").unwrap_or_default(),
+                text(lawyer, "uf_oab").unwrap_or_default(),
+                text(lawyer, "nome").unwrap_or_default(),
+            )
+        })
+        .collect();
+    lawyers.sort();
+    lawyers
+}
+
+/// Party pairs (name, role), sorted for hashing.
+fn sorted_party_keys(item: &Value) -> Vec<(String, String)> {
+    let mut parties: Vec<(String, String)> = item["destinatarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| (text(p, "nome").unwrap_or_default(), text(p, "polo").unwrap_or_default()))
+        .collect();
+    parties.sort();
+    parties
 }
 
 fn availability_date(item: &Value) -> Option<Date> {

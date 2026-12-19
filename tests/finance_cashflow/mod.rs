@@ -6,9 +6,12 @@ use laravel::model::create;
 use laravel::time::civil::Date;
 use std::str::FromStr;
 
+mod aging;
 mod cash_flow;
 mod outbox;
+mod outbox_routes;
 mod reminders;
+mod reminders_reopen;
 mod rules;
 
 const TITLES: &str = "/erp/financeiro/titulos";

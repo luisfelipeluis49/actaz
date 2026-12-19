@@ -68,6 +68,25 @@ pub async fn ensure_settlement_account_exists(firm_id: i64, account_id: i64) -> 
     Ok(())
 }
 
+/// A key from another provider account needs every charge finished, and revokes the boleto release.
+async fn release_boleto_for_new_account_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    connection_id: i64,
+) -> laravel::Result<()> {
+    let has_nonfinal = tx.query("SELECT EXISTS(SELECT 1 FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND status NOT IN ('recebido','pago_simulado','cancelado','pago_apos_cancelamento','refundado'))")
+        .bind(firm_id).bind(connection_id).scalar::<bool>().await?.unwrap_or(false);
+    if has_nonfinal {
+        return validation_error(
+            "api_key",
+            "A nova chave pertence a outra conta e há cobranças ainda não finalizadas.",
+        );
+    }
+    tx.query("UPDATE firms SET boleto_liberado=FALSE,boleto_confirmed_on=NULL,boleto_confirmation_reference=NULL,boleto_settings_verified_on=NULL,boleto_settings_reference=NULL,boleto_dashboard_verified_on=NULL,boleto_dashboard_reference=NULL,boleto_serasa_verified_on=NULL,boleto_serasa_reference=NULL WHERE id=$1")
+        .bind(firm_id).update().await?;
+    Ok(())
+}
+
 pub async fn rotate_connection_credentials(
     firm_id: i64,
     connection_id: i64,
@@ -95,13 +114,7 @@ pub async fn rotate_connection_credentials(
             .bind(firm_id).bind(connection_id).scalar::<Option<String>>().await?.flatten().ok_or_else(|| laravel::abort(404))?;
         let account_changed = old_identity != provider_account_id;
         if account_changed {
-            let has_nonfinal = tx.query("SELECT EXISTS(SELECT 1 FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND status NOT IN ('recebido','pago_simulado','cancelado','pago_apos_cancelamento','refundado'))")
-                .bind(firm_id).bind(connection_id).scalar::<bool>().await?.unwrap_or(false);
-            if has_nonfinal {
-                return validation_error("api_key", "A nova chave pertence a outra conta e há cobranças ainda não finalizadas.");
-            }
-            tx.query("UPDATE firms SET boleto_liberado=FALSE,boleto_confirmed_on=NULL,boleto_confirmation_reference=NULL,boleto_settings_verified_on=NULL,boleto_settings_reference=NULL,boleto_dashboard_verified_on=NULL,boleto_dashboard_reference=NULL,boleto_serasa_verified_on=NULL,boleto_serasa_reference=NULL WHERE id=$1")
-                .bind(firm_id).update().await?;
+            release_boleto_for_new_account_tx(tx, firm_id, connection_id).await?;
         }
         tx.query("UPDATE payment_provider_connections SET credentials_encrypted=$1,webhook_token_encrypted=$2,provider_account_id=$3,credential_version=credential_version+1,status='active',credentials_updated_at=now(),updated_at=now() WHERE firm_id=$4 AND id=$5")
             .bind(encrypted_credentials).bind(encrypted_token).bind(provider_account_id).bind(firm_id).bind(connection_id).update().await?;

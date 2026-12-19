@@ -23,6 +23,23 @@ pub struct OpeningInput {
     pub confirmed: bool,
 }
 
+fn now_message(applied: &Applied) -> &'static str {
+    match applied {
+        Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => "Ciência registrada e prazo criado.",
+        Applied::DeadlineFailed => "Ciência registrada, mas o prazo não pôde ser calculado: crie-o manualmente agora.",
+        _ => "Ciência registrada.",
+    }
+}
+
+fn before_message(applied: &Applied) -> &'static str {
+    match applied {
+        Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => {
+            "A ciência já tinha sido registrada no Domicílio; o prazo foi criado a partir dela."
+        }
+        _ => "A ciência já tinha sido registrada no Domicílio.",
+    }
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -51,19 +68,8 @@ pub async fn store(
 
     let message = match result {
         Err(reason) => return Err(field_error("confirmed", &reason)),
-        Ok(Opened::Now(applied)) => match applied {
-            Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => "Ciência registrada e prazo criado.",
-            Applied::DeadlineFailed => {
-                "Ciência registrada, mas o prazo não pôde ser calculado: crie-o manualmente agora."
-            }
-            _ => "Ciência registrada.",
-        },
-        Ok(Opened::Before(applied)) => match applied {
-            Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => {
-                "A ciência já tinha sido registrada no Domicílio; o prazo foi criado a partir dela."
-            }
-            _ => "A ciência já tinha sido registrada no Domicílio.",
-        },
+        Ok(Opened::Now(applied)) => now_message(&applied),
+        Ok(Opened::Before(applied)) => before_message(&applied),
     };
     Ok(Redirect::to(path).with("status", message))
 }
