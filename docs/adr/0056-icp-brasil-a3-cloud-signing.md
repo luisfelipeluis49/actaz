@@ -186,3 +186,17 @@ pub trait Signer: Send + Sync {
 ## Implementation note (2026-12-06)
 
 The first release is implemented by [ADR 0068](0068-electronic-signatures.md) (#67): a hosted-platform adapter (ZapSign first) behind the `Signer` abstraction. Cloud A3 (CSC `signHash`) remains a later adapter. Questions 2, 3 and 4 above remain open.
+
+## Amendment (2026-12-19): A1 certificate custody for court filing (#211, ADR 0079)
+
+Per the owner decision of 2026-12-10 ([`docs/owner-decisions.md`](../owner-decisions.md)) and [ADR 0079](0079-court-filing-automation.md) ([#211](https://github.com/luisfelipeluis49/actaz/issues/211)), **Cloud A3 per-act `signHash` remains the preferred signing method** wherever the lawyer has one and the target channel supports it.
+
+However, the categorical prohibition in Option 4 above on storing a lawyer's personal A1 (`.pfx`/`.p12`) certificate in ActaZ is **amended strictly for court-filing automation**, where Brazilian court portals frequently require A1 credentials for MNI/RPA execution. Opt-in A1 custody is permitted only under ADR 0079's binding controls:
+
+- **Firm opt-in + individual lawyer explicit consent** (disabled by default; admins cannot upload another lawyer's personal e-CPF without that lawyer's authenticated consent).
+- **Per-firm KMS / envelope encryption** (AES-256-GCM with AAD binding firm, credential, user, and purpose) covered by `sealed:rotate-keys`.
+- **Write-only, never logged, zeroized in memory** after each approved act.
+- **Revocable at any time with immediate cryptographic purge** of ciphertext and wrapped keys.
+- **Per-act human confirmation** (`AGENTS.md §5.6`) and **append-only audit logging** of every use (`certificate_usage_logs`).
+
+All other rules in this ADR (physical A3 non-custody, hash-only preference for Cloud A3, sealed-case protection, and human-only signing) remain unchanged.

@@ -94,3 +94,11 @@ the owner and legal have not approved. Until they decide, monitoring of sealed c
 - The daily sweep skips every existing monitor whose case is sealed (for example, a case sealed after monitoring began).
   The monitor stays, inactive in effect, and resumes if the case is unsealed.
 - Reversing this needs owner and legal sign-off, recorded here.
+
+## Amendment (2026-12-19): Court-filing automation scope (#211, ADR 0079)
+
+Per the owner decision of 2026-12-10 ([`docs/owner-decisions.md`](../owner-decisions.md)) and [ADR 0079](0079-court-filing-automation.md) ([#211](https://github.com/luisfelipeluis49/actaz/issues/211)):
+
+- **Public process monitoring rules in this ADR stay intact:** DataJud and court-site scraping remain banned for public process monitoring (`src/services/process_monitoring/`), and the 2026-12-10 sealed-case monitoring amendment above is unchanged.
+- **Court-filing automation (`src/services/court_filing/`) is governed by ADR 0079:** Official APIs/MNI are used wherever available; where no official private-lawyer filing API exists, controlled browser automation (RPA) using the **lawyer's own credentials** is permitted strictly under ADR 0079's guardrails (per-act human confirmation per `AGENTS.md §5.6`, per-court rate limits and schedules, zero CAPTCHA solving, zero circumvention of explicit court blocks, full screenshot + receipt `FilingProof`/Vault audit, and automatic fallback to Assisted Filing [#212](https://github.com/luisfelipeluis49/actaz/issues/212)).
+- A future read-only PJe MNI `consultarProcesso` adapter behind `ProcessDataSource` is permitted only after homologation validation proving strict ADR 0020 *ciência* avoidance (`incluirDocumentos = false`, no intimation-opening calls).
