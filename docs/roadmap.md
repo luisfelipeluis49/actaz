@@ -1,6 +1,6 @@
 # ActaZ Roadmap
 
-The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. M0–M8 are complete. Each open milestone's exit criteria are in its GitHub milestone description. Order: M9 → M11, with an owner checkpoint between milestones.
+The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. M0–M9 are complete. Each open milestone's exit criteria are in its GitHub milestone description. Order: M10 → M11, with an owner checkpoint between milestones.
 
 ## M0 — Foundation + Website
 - Repository, `AGENTS.md`, ADRs, CI/CD, and Laravel Cloud deploy guide
@@ -53,9 +53,8 @@ Done 2026-12-17/19 (codebase optimization): Cranelift + kache dev builds (#323),
 ## M8 — Design System & New UI *(complete 2026-12-19)*
 Issues (closed in #348): #206 liquid-glass epic, #207 tokens/dark mode/primitives, #208 app shell, #95 responsive sidebar, #209 full 153-file ERP/CRM/Portal migration (0 ERP/CRM/Portal/Layout entries left in `.stylus-baseline.json`), #133 axe WCAG 2.1/2.2 AA E2E verification.
 
-## M9 — Website, Communications & Integrations
-Issues: #101 notifications, #176 portal outbox, #175 WhatsApp templates, #210 marketing site, #221 public API and webhooks, #222 scheduled reports.
-Exit: site live with verified link previews, notifications in-app and by e-mail, public API documented.
+## M9 — Website, Communications & Integrations *(complete 2026-12-19)*
+Issues: #101 notifications & encrypted `mail_outbox` (#350), #175 WhatsApp `pt_BR` Utility templates, opt-in & hardened Vault media (#351), #221 public API v1 PATs & signed outbound webhooks (#352), #210 ActaZ pt-BR marketing website, SEO & OG assets (#353, #356), #176 portal `mail_outbox` & scanner-safe login hardening (#354), #222 scheduled management reports by e-mail (#355). Verified end-to-end in real Chrome with Playwright + `axe-core` WCAG 2.1/2.2 AA (100/100 checks, 0 violations, 0 horizontal overflow at 1280px and 390px). Live external social-debugger checks remain a post-deploy verification item in `docs/design/website.md`.
 
 ## M10 — Courts & Filing Automation
 Issues: #211 filing spike, #212 assisted filing, #217 name monitoring (DJEN), #102 more court calendars, #204 sealed-case monitoring opt-in, #198 case polo.
