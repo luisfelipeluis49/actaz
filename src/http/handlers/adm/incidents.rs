@@ -122,44 +122,21 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(SecurityIncidentPolicy::manage, ctx.firm.id).await?;
 
+    let incident = insert_incident(&user, ctx.firm.id, input).await?;
+
+    Ok(Redirect::to(format!("/adm/incidentes/{}", incident.id)).with("status", "Incidente de segurança registrado."))
+}
+
+/// Creates the incident, its opening event and the audit entry in one transaction.
+async fn insert_incident(user: &User, firm_id: i64, input: StoreIncidentInput) -> laravel::Result<SecurityIncident> {
     let now = laravel::now().timestamp();
-    let anpd_deadline_at = if input.relevant_risk {
-        Some(add_business_days(input.detected_at, 3))
-    } else {
-        None
-    };
-    let checklist = json!({
-        "containment_started": true,
-        "impact_assessed": false,
-        "dpo_consulted": false,
-        "anpd_communicated": false,
-        "subjects_communicated": false,
-    });
+    let anpd_deadline_at = input.relevant_risk.then(|| add_business_days(input.detected_at, 3));
 
     let incident = db::transaction(async |_| {
-        let inc = create!(SecurityIncident {
-            firm_id: ctx.firm.id,
-            reported_by_user_id: Some(user.id),
-            title: input.title.trim().to_string(),
-            incident_type: input.incident_type,
-            detected_at: input.detected_at,
-            systems_affected: input.systems_affected.trim().to_string(),
-            data_categories_affected: input.data_categories_affected.trim().to_string(),
-            estimated_subjects_count: input.estimated_subjects_count,
-            severity: input.severity,
-            relevant_risk: input.relevant_risk,
-            containment_measures_encrypted: input.containment_measures.trim().to_string(),
-            status: "aberto".to_string(),
-            anpd_deadline_at: anpd_deadline_at,
-            checklist_json: checklist,
-            revision: 1,
-            created_at: now,
-            updated_at: now,
-        })
-        .await?;
+        let inc = create_incident_row(firm_id, user.id, input, now, anpd_deadline_at).await?;
 
         create!(SecurityIncidentEvent {
-            firm_id: ctx.firm.id,
+            firm_id: firm_id,
             incident_id: inc.id,
             actor_user_id: Some(user.id),
             event_type: "created".to_string(),
@@ -169,7 +146,7 @@ pub async fn store(
         .await?;
 
         record_activity(
-            Some(ctx.firm.id),
+            Some(firm_id),
             Some(user.id),
             "security_incident.created",
             Some("SecurityIncident"),
@@ -181,25 +158,48 @@ pub async fn store(
         Ok(inc)
     })
     .await?;
-
-    Ok(Redirect::to(format!("/adm/incidentes/{}", incident.id)).with("status", "Incidente de segurança registrado."))
+    Ok(incident)
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(SecurityIncidentPolicy::view_any, ctx.firm.id).await?;
-    let policy = ensure_policy_row(ctx.firm.id).await?;
+async fn create_incident_row(
+    firm_id: i64,
+    user_id: i64,
+    input: StoreIncidentInput,
+    now: Timestamp,
+    anpd_deadline_at: Option<Timestamp>,
+) -> laravel::Result<SecurityIncident> {
+    let checklist = json!({
+        "containment_started": true,
+        "impact_assessed": false,
+        "dpo_consulted": false,
+        "anpd_communicated": false,
+        "subjects_communicated": false,
+    });
+    create!(SecurityIncident {
+        firm_id: firm_id,
+        reported_by_user_id: Some(user_id),
+        title: input.title.trim().to_string(),
+        incident_type: input.incident_type,
+        detected_at: input.detected_at,
+        systems_affected: input.systems_affected.trim().to_string(),
+        data_categories_affected: input.data_categories_affected.trim().to_string(),
+        estimated_subjects_count: input.estimated_subjects_count,
+        severity: input.severity,
+        relevant_risk: input.relevant_risk,
+        containment_measures_encrypted: input.containment_measures.trim().to_string(),
+        status: "aberto".to_string(),
+        anpd_deadline_at: anpd_deadline_at,
+        checklist_json: checklist,
+        revision: 1,
+        created_at: now,
+        updated_at: now,
+    })
+    .await
+}
 
-    let Some(inc) = SecurityIncident::query()
-        .filter(SecurityIncident::firm_id.eq(ctx.firm.id) & SecurityIncident::id.eq(id))
-        .first()
-        .await?
-    else {
-        return Err(laravel::abort(404));
-    };
-
+async fn load_incident_events(firm_id: i64, incident_id: i64) -> laravel::Result<Vec<IncidentEventView>> {
     let event_rows = SecurityIncidentEvent::query()
-        .filter(SecurityIncidentEvent::firm_id.eq(ctx.firm.id) & SecurityIncidentEvent::incident_id.eq(inc.id))
+        .filter(SecurityIncidentEvent::firm_id.eq(firm_id) & SecurityIncidentEvent::incident_id.eq(incident_id))
         .order_by(SecurityIncidentEvent::id.desc())
         .limit(100)
         .get()
@@ -219,6 +219,23 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             created_at: ev.created_at,
         });
     }
+    Ok(events)
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(SecurityIncidentPolicy::view_any, ctx.firm.id).await?;
+    let policy = ensure_policy_row(ctx.firm.id).await?;
+
+    let Some(inc) = SecurityIncident::query()
+        .filter(SecurityIncident::firm_id.eq(ctx.firm.id) & SecurityIncident::id.eq(id))
+        .first()
+        .await?
+    else {
+        return Err(laravel::abort(404));
+    };
+
+    let events = load_incident_events(ctx.firm.id, inc.id).await?;
 
     let now_secs = laravel::now().timestamp().as_second();
     Ok(inertia::render(
@@ -245,29 +262,10 @@ pub async fn update(
 
     let now = laravel::now().timestamp();
     db::transaction(async |_| {
-        let Some(mut locked) = SecurityIncident::query()
-            .filter(SecurityIncident::firm_id.eq(ctx.firm.id) & SecurityIncident::id.eq(id))
-            .lock_for_update()
-            .first()
-            .await?
-        else {
-            return Err(laravel::abort(404));
-        };
-        if locked.revision != input.expected_revision {
-            return Err(laravel::abort_with(
-                409,
-                "O incidente foi atualizado por outro usuário. Recarregue a página.",
-            ));
-        }
+        let mut locked = lock_incident_at_revision(ctx.firm.id, id, input.expected_revision).await?;
 
         let prev_status = locked.status.clone();
-        let next_deadline = if input.relevant_risk {
-            locked
-                .anpd_deadline_at
-                .or_else(|| Some(add_business_days(locked.detected_at, 3)))
-        } else {
-            None
-        };
+        let next_deadline = next_anpd_deadline(&locked, input.relevant_risk);
         let next_checklist = input.checklist_json.unwrap_or_else(|| locked.checklist_json.clone());
         let next_rev = locked.revision + 1;
 
@@ -284,39 +282,90 @@ pub async fn update(
         })
         .await?;
 
-        let summary = input
-            .event_note
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("Status: {} -> {}", prev_status, input.status));
-
-        create!(SecurityIncidentEvent {
-            firm_id: ctx.firm.id,
-            incident_id: locked.id,
-            actor_user_id: Some(user.id),
-            event_type: "updated".to_string(),
-            summary_encrypted: Some(summary),
-            created_at: now,
-        })
-        .await?;
-
-        record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
-            "security_incident.updated",
-            Some("SecurityIncident"),
-            Some(locked.id),
-            json!({ "from": prev_status, "to": locked.status }),
-        )
-        .await?;
+        let summary = event_summary(input.event_note.as_deref(), &prev_status, &input.status);
+        add_incident_event(ctx.firm.id, user.id, locked.id, "updated", summary, now).await?;
+        record_incident_updated(&user, ctx.firm.id, &locked, &prev_status).await?;
 
         Ok(())
     })
     .await?;
 
     Ok(Redirect::to(format!("/adm/incidentes/{id}")).with("status", "Incidente atualizado."))
+}
+
+async fn record_incident_updated(
+    user: &User,
+    firm_id: i64,
+    locked: &SecurityIncident,
+    prev_status: &str,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        "security_incident.updated",
+        Some("SecurityIncident"),
+        Some(locked.id),
+        json!({ "from": prev_status, "to": locked.status }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Locks the incident and rejects a stale revision (must run inside the transaction).
+async fn lock_incident_at_revision(firm_id: i64, id: i64, expected_revision: i64) -> laravel::Result<SecurityIncident> {
+    let Some(locked) = SecurityIncident::query()
+        .filter(SecurityIncident::firm_id.eq(firm_id) & SecurityIncident::id.eq(id))
+        .lock_for_update()
+        .first()
+        .await?
+    else {
+        return Err(laravel::abort(404));
+    };
+    if locked.revision != expected_revision {
+        return Err(laravel::abort_with(
+            409,
+            "O incidente foi atualizado por outro usuário. Recarregue a página.",
+        ));
+    }
+    Ok(locked)
+}
+
+/// The ANPD deadline is set once, when the incident is relevant, and kept afterwards.
+fn next_anpd_deadline(locked: &SecurityIncident, relevant_risk: bool) -> Option<Timestamp> {
+    if relevant_risk {
+        locked
+            .anpd_deadline_at
+            .or_else(|| Some(add_business_days(locked.detected_at, 3)))
+    } else {
+        None
+    }
+}
+
+fn event_summary(note: Option<&str>, prev_status: &str, new_status: &str) -> String {
+    note.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("Status: {} -> {}", prev_status, new_status))
+}
+
+async fn add_incident_event(
+    firm_id: i64,
+    user_id: i64,
+    incident_id: i64,
+    event_type: &str,
+    summary: String,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    create!(SecurityIncidentEvent {
+        firm_id: firm_id,
+        incident_id: incident_id,
+        actor_user_id: Some(user_id),
+        event_type: event_type.to_string(),
+        summary_encrypted: Some(summary),
+        created_at: now,
+    })
+    .await?;
+    Ok(())
 }
 
 fn to_view(inc: SecurityIncident, now_secs: i64) -> IncidentView {

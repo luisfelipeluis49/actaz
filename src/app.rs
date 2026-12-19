@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use laravel::container::Registrar;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
 use laravel::http::middleware::PreventRequestForgery;
@@ -19,6 +20,85 @@ use crate::services::whatsapp::{
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
+/// Form fields never flashed back as old input: sealed-case text and court credentials never reach the session
+/// (#28, ADR 0014). Inertia forms keep their own state, so no page reads these back.
+const DONT_FLASH: [&str; 28] = [
+    "portal_login",
+    "portal_password",
+    "portal_notes",
+    "account_number",
+    // Domicílio API credentials and representatives' CPFs (#82)
+    "client_id",
+    "client_secret",
+    "cpf",
+    "title",
+    "case_number",
+    "subject",
+    "opposing_party",
+    "description",
+    // Public CRM intake free text can include sensitive information (#112).
+    "message",
+    "summary",
+    "party_name",
+    "document",
+    "justification",
+    "waiver_reason",
+    // Proposal and fee-table forms carry confidential pricing and terms.
+    "terms",
+    "pricing",
+    "minimum_cents",
+    // Payment provider credentials and payer documents.
+    "api_key",
+    "webhook_token",
+    // Client portal login tokens and OTP codes.
+    "code",
+    "token",
+    // 2FA & password fields (#74).
+    "recovery_code",
+    "current_password",
+    "new_password",
+];
+
+/// Endpoints that receive uploads or third-party callbacks and cannot carry a CSRF token.
+const CSRF_EXEMPT: [&str; 8] = [
+    "/erp/juridico/documentos",
+    "/erp/juridico/prazos/*/protocolo",
+    "/adm/site-identity/*/theme/logo",
+    "/adm/site-identity/*/theme/favicon",
+    "/adm/lgpd/governanca/ripd",
+    "/portal/solicitacoes/*/upload",
+    "/webhooks/whatsapp",
+    "/webhooks/assinaturas/zapsign",
+];
+
+fn register_services(services: &mut Registrar) {
+    let testing = services.config().app.env == laravel::config::app::Environment::Testing;
+    let transport: Arc<dyn GeminiTransport> = if testing {
+        Arc::new(NoNetworkGeminiTransport)
+    } else {
+        Arc::new(ReqwestGeminiTransport)
+    };
+    services.instance_as(transport);
+    let connector_transport: Arc<dyn ConnectorTransport> = if testing {
+        Arc::new(NoNetworkConnectorTransport)
+    } else {
+        Arc::new(ReqwestConnectorTransport)
+    };
+    services.instance_as(connector_transport);
+    services.instance(RuntimeLlmOverride(None));
+    let whatsapp_transport: Arc<dyn WhatsappTransport> = if testing {
+        Arc::new(NoNetworkWhatsappTransport)
+    } else {
+        Arc::new(ReqwestWhatsappTransport::new().expect("failed to build WhatsApp HTTP client"))
+    };
+    services.instance_as(whatsapp_transport);
+    services.instance(WhatsappClientOverride(None));
+    services.instance(WhatsappTransportOverride(None));
+    services.instance(crate::services::signing::SignerOverride::default());
+    services.instance(crate::services::process_monitoring::ProcessSourceOverride::default());
+    warn_production_misconfiguration(services.config());
+}
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
@@ -37,93 +117,19 @@ pub fn configure() -> ApplicationBuilder {
         .with_errors(|errors, _| {
             // Sealed-case text and court credentials never reach the session as old input (#28, ADR 0014).
             // Inertia forms keep their own state, so no page reads these back...
-            errors.dont_flash([
-                "portal_login",
-                "portal_password",
-                "portal_notes",
-                "account_number",
-                // Domicílio API credentials and representatives' CPFs (#82)
-                "client_id",
-                "client_secret",
-                "cpf",
-                "title",
-                "case_number",
-                "subject",
-                "opposing_party",
-                "description",
-                // Public CRM intake free text can include sensitive information (#112).
-                "message",
-                "summary",
-                "party_name",
-                "document",
-                "justification",
-                "waiver_reason",
-                // Proposal and fee-table forms carry confidential pricing and terms.
-                "terms",
-                "pricing",
-                "minimum_cents",
-                // Payment provider credentials and payer documents.
-                "api_key",
-                "client_secret",
-                "webhook_token",
-                "document",
-                // Client portal login tokens and OTP codes.
-                "code",
-                "token",
-                // 2FA & password fields (#74).
-                "recovery_code",
-                "current_password",
-                "new_password",
-            ]);
+            errors.dont_flash(DONT_FLASH);
         })
         .with_middleware(|middleware, _| {
             middleware
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
-            middleware.replace(PreventRequestForgery::new().except([
-                "/erp/juridico/documentos",
-                "/erp/juridico/prazos/*/protocolo",
-                "/adm/site-identity/*/theme/logo",
-                "/adm/site-identity/*/theme/favicon",
-                "/adm/lgpd/governanca/ripd",
-                "/portal/solicitacoes/*/upload",
-                "/webhooks/whatsapp",
-                "/webhooks/assinaturas/zapsign",
-            ]));
+            middleware.replace(PreventRequestForgery::new().except(CSRF_EXEMPT));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(ensure_active_membership);
             });
         })
-        .with_services(|services| {
-            let transport: Arc<dyn GeminiTransport> =
-                if services.config().app.env == laravel::config::app::Environment::Testing {
-                    Arc::new(NoNetworkGeminiTransport)
-                } else {
-                    Arc::new(ReqwestGeminiTransport)
-                };
-            services.instance_as(transport);
-            let connector_transport: Arc<dyn ConnectorTransport> =
-                if services.config().app.env == laravel::config::app::Environment::Testing {
-                    Arc::new(NoNetworkConnectorTransport)
-                } else {
-                    Arc::new(ReqwestConnectorTransport)
-                };
-            services.instance_as(connector_transport);
-            services.instance(RuntimeLlmOverride(None));
-            let whatsapp_transport: Arc<dyn WhatsappTransport> =
-                if services.config().app.env == laravel::config::app::Environment::Testing {
-                    Arc::new(NoNetworkWhatsappTransport)
-                } else {
-                    Arc::new(ReqwestWhatsappTransport::new().expect("failed to build WhatsApp HTTP client"))
-                };
-            services.instance_as(whatsapp_transport);
-            services.instance(WhatsappClientOverride(None));
-            services.instance(WhatsappTransportOverride(None));
-            services.instance(crate::services::signing::SignerOverride::default());
-            services.instance(crate::services::process_monitoring::ProcessSourceOverride::default());
-            warn_production_misconfiguration(services.config());
-        })
+        .with_services(register_services)
         // Runs once after every provider boots, before the first request; an error stops the app (ADR 0076).
         .booted(async |_| crate::services::db_role_check::boot_check().await)
 }

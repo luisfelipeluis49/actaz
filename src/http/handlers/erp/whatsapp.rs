@@ -5,6 +5,7 @@ use laravel::auth::Authenticated;
 use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::json;
 
@@ -55,114 +56,26 @@ async fn render_inbox(user: &User, selected_thread_id: Option<i64>) -> laravel::
     let ctx = FirmContext::resolve_for_user(user).await?;
     user.authorize(WhatsappPolicy::manage, ctx.firm.id).await?;
 
-    let threads = WhatsappThread::query()
-        .filter(WhatsappThread::firm_id.eq(ctx.firm.id))
-        .order_by(WhatsappThread::last_message_at.desc())
-        .order_by(WhatsappThread::id.desc())
-        .limit(100)
-        .get()
-        .await?;
-
-    let contact_ids: Vec<i64> = threads.iter().filter_map(|t| t.contact_id).collect();
-    let mut contact_names = HashMap::<i64, String>::new();
-    if !contact_ids.is_empty() {
-        let contacts = Contact::query()
-            .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.is_in(contact_ids))
-            .get()
-            .await?;
-        for c in contacts {
-            contact_names.insert(c.id, c.name);
-        }
-    }
-
-    let now = laravel::now();
-    let thread_views: Vec<_> = threads
-        .iter()
-        .map(|t| {
-            let display_name = t
-                .contact_id
-                .and_then(|cid| contact_names.get(&cid).cloned())
-                .or_else(|| t.contact_name_encrypted.as_ref().map(|n| n.as_str().to_string()))
-                .unwrap_or_else(|| t.phone_encrypted.as_str().to_string());
-            json!({
-                "id": t.id,
-                "contact_id": t.contact_id,
-                "display_name": display_name,
-                "phone": t.phone_encrypted.as_str(),
-                "window_open": t.is_window_open(now.timestamp()) && !t.is_opted_out(),
-                "window_expires_at": t.window_expires_at.as_ref().map(|ts| ts.as_second()),
-                "opted_out": t.is_opted_out(),
-                "needs_human_attention": t.needs_human_attention,
-                "last_message_at": t.last_message_at.as_ref().map(|ts| ts.as_second()),
-            })
-        })
-        .collect();
+    let threads = recent_threads(ctx.firm.id).await?;
+    let contact_names = thread_contact_names(ctx.firm.id, &threads).await?;
+    let now = laravel::now().timestamp();
+    let thread_views = thread_list_json(&threads, &contact_names, now);
 
     let active_thread = match selected_thread_id {
-        Some(tid) => {
-            let found = threads.into_iter().find(|t| t.id == tid);
-            if found.is_none() {
-                return Err(laravel::abort(404));
-            }
-            found
-        }
+        Some(tid) => Some(
+            threads
+                .into_iter()
+                .find(|t| t.id == tid)
+                .ok_or_else(|| laravel::abort(404))?,
+        ),
         None => threads.into_iter().next(),
     };
-
-    let (active_thread_view, messages_view) = if let Some(t) = active_thread {
-        let msgs = WhatsappMessage::query()
-            .filter(WhatsappMessage::firm_id.eq(ctx.firm.id) & WhatsappMessage::thread_id.eq(t.id))
-            .order_by(WhatsappMessage::event_timestamp.asc())
-            .order_by(WhatsappMessage::id.asc())
-            .limit(200)
-            .get()
-            .await?;
-
-        let user_ids: Vec<i64> = msgs.iter().filter_map(|m| m.sender_user_id).collect();
-        let mut user_names = HashMap::<i64, String>::new();
-        if !user_ids.is_empty() {
-            let users = User::query().filter(User::id.is_in(user_ids)).get().await?;
-            for u in users {
-                user_names.insert(u.id, u.name);
-            }
-        }
-
-        let msgs_json: Vec<_> = msgs
-            .into_iter()
-            .map(|m| {
-                json!({
-                    "id": m.id,
-                    "direction": m.direction,
-                    "message_type": m.message_type,
-                    "sender_kind": m.sender_kind,
-                    "sender_user_name": m.sender_user_id.and_then(|uid| user_names.get(&uid).cloned()),
-                    "body": m.body_encrypted.as_str(),
-                    "template_name": m.template_name,
-                    "event_timestamp": m.event_timestamp.as_second(),
-                    "delivery_status": m.delivery_status,
-                })
-            })
-            .collect();
-
-        let display_name = t
-            .contact_id
-            .and_then(|cid| contact_names.get(&cid).cloned())
-            .or_else(|| t.contact_name_encrypted.as_ref().map(|n| n.as_str().to_string()))
-            .unwrap_or_else(|| t.phone_encrypted.as_str().to_string());
-
-        let active_json = json!({
-            "id": t.id,
-            "contact_id": t.contact_id,
-            "display_name": display_name,
-            "phone": t.phone_encrypted.as_str(),
-            "window_open": t.is_window_open(now.timestamp()) && !t.is_opted_out(),
-            "window_expires_at": t.window_expires_at.as_ref().map(|ts| ts.as_second()),
-            "opted_out": t.is_opted_out(),
-            "needs_human_attention": t.needs_human_attention,
-        });
-        (Some(active_json), msgs_json)
-    } else {
-        (None, Vec::new())
+    let (active_thread_view, messages_view) = match active_thread {
+        Some(t) => (
+            Some(thread_json(&t, &contact_names, now)),
+            thread_messages_json(ctx.firm.id, t.id).await?,
+        ),
+        None => (None, Vec::new()),
     };
 
     Ok(inertia::render(
@@ -177,6 +90,95 @@ async fn render_inbox(user: &User, selected_thread_id: Option<i64>) -> laravel::
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+async fn recent_threads(firm_id: i64) -> laravel::Result<Vec<WhatsappThread>> {
+    WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(firm_id))
+        .order_by(WhatsappThread::last_message_at.desc())
+        .order_by(WhatsappThread::id.desc())
+        .limit(100)
+        .get()
+        .await
+}
+
+fn thread_list_json(
+    threads: &[WhatsappThread],
+    contact_names: &HashMap<i64, String>,
+    now: Timestamp,
+) -> Vec<serde_json::Value> {
+    threads
+        .iter()
+        .map(|t| {
+            let mut view = thread_json(t, contact_names, now);
+            view["last_message_at"] = json!(t.last_message_at.as_ref().map(|ts| ts.as_second()));
+            view
+        })
+        .collect()
+}
+
+async fn thread_contact_names(firm_id: i64, threads: &[WhatsappThread]) -> laravel::Result<HashMap<i64, String>> {
+    let contact_ids: Vec<i64> = threads.iter().filter_map(|t| t.contact_id).collect();
+    if contact_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let contacts = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.is_in(contact_ids))
+        .get()
+        .await?;
+    Ok(contacts.into_iter().map(|c| (c.id, c.name)).collect())
+}
+
+/// The inbox row of a thread: the contact's name, else the name WhatsApp sent, else the phone number.
+fn thread_json(t: &WhatsappThread, contact_names: &HashMap<i64, String>, now: Timestamp) -> serde_json::Value {
+    let display_name = t
+        .contact_id
+        .and_then(|cid| contact_names.get(&cid).cloned())
+        .or_else(|| t.contact_name_encrypted.as_ref().map(|n| n.as_str().to_string()))
+        .unwrap_or_else(|| t.phone_encrypted.as_str().to_string());
+    json!({
+        "id": t.id,
+        "contact_id": t.contact_id,
+        "display_name": display_name,
+        "phone": t.phone_encrypted.as_str(),
+        "window_open": t.is_window_open(now) && !t.is_opted_out(),
+        "window_expires_at": t.window_expires_at.as_ref().map(|ts| ts.as_second()),
+        "opted_out": t.is_opted_out(),
+        "needs_human_attention": t.needs_human_attention,
+    })
+}
+
+async fn thread_messages_json(firm_id: i64, thread_id: i64) -> laravel::Result<Vec<serde_json::Value>> {
+    let msgs = WhatsappMessage::query()
+        .filter(WhatsappMessage::firm_id.eq(firm_id) & WhatsappMessage::thread_id.eq(thread_id))
+        .order_by(WhatsappMessage::event_timestamp.asc())
+        .order_by(WhatsappMessage::id.asc())
+        .limit(200)
+        .get()
+        .await?;
+
+    let user_ids: Vec<i64> = msgs.iter().filter_map(|m| m.sender_user_id).collect();
+    let mut user_names = HashMap::<i64, String>::new();
+    if !user_ids.is_empty() {
+        let users = User::query().filter(User::id.is_in(user_ids)).get().await?;
+        user_names.extend(users.into_iter().map(|u| (u.id, u.name)));
+    }
+    Ok(msgs
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "direction": m.direction,
+                "message_type": m.message_type,
+                "sender_kind": m.sender_kind,
+                "sender_user_name": m.sender_user_id.and_then(|uid| user_names.get(&uid).cloned()),
+                "body": m.body_encrypted.as_str(),
+                "template_name": m.template_name,
+                "event_timestamp": m.event_timestamp.as_second(),
+                "delivery_status": m.delivery_status,
+            })
+        })
+        .collect())
 }
 
 pub async fn reply(

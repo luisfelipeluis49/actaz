@@ -126,30 +126,23 @@ pub(super) async fn for_contact(user: &User, firm_id: i64, contact_id: i64) -> l
         .collect())
 }
 
-async fn index(
-    Authenticated(user): Authenticated<User>,
-    Query(filters): Query<FollowUpFilters>,
-) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let firm_id = ctx.firm.id;
-    user.authorize(FollowUpPolicy::view_any, firm_id).await?;
-    let view_all = FollowUpPolicy::view_all(&user, firm_id).await;
-    let me = ctx.membership.id;
+/// Administrators choose the responsible filter; everyone else sees the follow-ups they are responsible for.
+/// Administrators see the whole firm, unassigned ones included, and can narrow it down.
+fn responsible_scope(view_all: bool, requested: Option<&str>) -> String {
+    if view_all {
+        requested.unwrap_or("all").to_owned()
+    } else {
+        "mine".to_owned()
+    }
+}
 
-    let status = filters.status.as_deref().unwrap_or("open");
-    let mut rows = rows_query(firm_id);
-    rows = match status {
+/// Narrows the follow-up rows by status and by responsible member (`me` is the viewer's membership).
+fn filter_rows(rows: db::Builder, status: &str, responsible: &str, me: i64) -> db::Builder {
+    let rows = match status {
         "open" => rows.filter(db::raw!("follow_up.status IN ('pending', 'due')")),
         other => rows.filter(col("follow_up.status").eq(other.to_owned())),
     };
-    // Everyone sees the follow-ups they are responsible for. Administrators see the whole firm, unassigned ones
-    // included, and can narrow it down.
-    let responsible = if view_all {
-        filters.responsible.clone().unwrap_or_else(|| "all".to_owned())
-    } else {
-        "mine".to_owned()
-    };
-    rows = match responsible.as_str() {
+    match responsible {
         "all" => rows,
         "mine" => rows
             .filter(col("follow_up.responsible_member_id").eq(me) | col("opportunity.assistant_membership_id").eq(me)),
@@ -160,8 +153,20 @@ async fn index(
             Ok(member_id) => rows.filter(col("follow_up.responsible_member_id").eq(member_id)),
             Err(_) => rows.filter(db::raw!("FALSE")),
         },
-    };
+    }
+}
 
+async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<FollowUpFilters>,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    user.authorize(FollowUpPolicy::view_any, firm_id).await?;
+    let view_all = FollowUpPolicy::view_all(&user, firm_id).await;
+    let status = filters.status.as_deref().unwrap_or("open");
+    let responsible = responsible_scope(view_all, filters.responsible.as_deref());
+    let rows = filter_rows(rows_query(firm_id), status, &responsible, ctx.membership.id);
     let scope = HandlingScope::for_user(&user, firm_id).await;
     let page = rows
         .order_by(db::raw!("CASE follow_up.status WHEN 'due' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END").asc())
@@ -176,7 +181,6 @@ async fn index(
     } else {
         Vec::new()
     };
-
     Ok(inertia::render(
         "Erp/Crm/FollowUps",
         props! {
@@ -230,6 +234,38 @@ async fn lock_open(tx: &mut db::Transaction<'_>, user: &User, firm_id: i64, id: 
     Ok(())
 }
 
+/// Runs inside the transaction: locks the follow-up, marks it done and logs the completion.
+async fn mark_done(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    firm_id: i64,
+    id: i64,
+    follow_up: &FollowUp,
+) -> laravel::Result<()> {
+    lock_open(tx, user, firm_id, id).await?;
+    let user_id = user.id;
+    query!(
+        "UPDATE follow_ups SET status = 'done', done_by_id = {user_id}, done_at = now(), updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .update()
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        "follow_up.done",
+        Some(SUBJECT_TYPE),
+        Some(id),
+        json!({
+            "opportunity_id": follow_up.opportunity_id,
+            "contact_id": follow_up.contact_id,
+            "sequence": follow_up.sequence,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn complete(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -241,31 +277,7 @@ async fn complete(
     let follow_up = find_follow_up(firm_id, id).await?;
     user.authorize(FollowUpPolicy::handle, &follow_up).await?;
     let input: CompletionInput = request.validate().await?;
-    db::transaction(async |tx| {
-        lock_open(tx, &user, firm_id, id).await?;
-        let user_id = user.id;
-        query!(
-            "UPDATE follow_ups SET status = 'done', done_by_id = {user_id}, done_at = now(), updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {id}"
-        )
-        .update()
-        .await?;
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            "follow_up.done",
-            Some(SUBJECT_TYPE),
-            Some(id),
-            json!({
-                "opportunity_id": follow_up.opportunity_id,
-                "contact_id": follow_up.contact_id,
-                "sequence": follow_up.sequence,
-            }),
-        )
-        .await?;
-        Ok::<_, laravel::Error>(())
-    })
-    .await?;
+    db::transaction(async |tx| mark_done(tx, &user, firm_id, id, &follow_up).await).await?;
 
     if input.open_interaction {
         return Ok(Redirect::to(format!(

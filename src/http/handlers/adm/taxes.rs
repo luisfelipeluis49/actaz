@@ -97,6 +97,40 @@ fn parse_revision(value: &str) -> laravel::Result<i64> {
         .map_err(|_| laravel::abort_with(409, "Recarregue a página e tente novamente."))
 }
 
+/// Live computation, stored confirmations and profile for the month; none apply without a fiscal regime.
+async fn load_month_figures(
+    firm_id: i64,
+    month: Date,
+    has_regime: bool,
+) -> laravel::Result<(
+    Option<taxes::TaxComputation>,
+    Vec<taxes::ConfirmationRow>,
+    Option<taxes::TaxProfile>,
+)> {
+    if !has_regime {
+        return Ok((None, Vec::new(), None));
+    }
+    Ok((
+        Some(taxes::compute(firm_id, month).await?),
+        taxes::confirmations(firm_id, month).await?,
+        Some(taxes::profile(firm_id).await?),
+    ))
+}
+
+/// A snapshot opens its own month; a foreign or missing one is a plain 404.
+async fn resolve_selection(firm_id: i64, query: &MonthQuery) -> laravel::Result<(Date, Option<Value>)> {
+    match query.conferencia {
+        Some(id) => {
+            let (row, computed) = taxes::confirmation(firm_id, id)
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+            let month = taxes::parse_month(&row.period).ok_or_else(|| laravel::abort(404))?;
+            Ok((month, Some(json!({"row": row, "computed": computed}))))
+        }
+        None => Ok((resolve_month(query.month.as_deref())?, None)),
+    }
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query<MonthQuery>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(TaxPolicy::view, ctx.firm.id).await?;
@@ -106,27 +140,9 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
         .unwrap_or(false);
     let fiscal = taxes::firm_fiscal(ctx.firm.id).await?;
 
-    // A snapshot opens its own month; a foreign or missing one is a plain 404.
-    let (month, selected) = match query.conferencia {
-        Some(id) => {
-            let (row, computed) = taxes::confirmation(ctx.firm.id, id)
-                .await?
-                .ok_or_else(|| laravel::abort(404))?;
-            let month = taxes::parse_month(&row.period).ok_or_else(|| laravel::abort(404))?;
-            (month, Some(json!({"row": row, "computed": computed})))
-        }
-        None => (resolve_month(query.month.as_deref())?, None),
-    };
+    let (month, selected) = resolve_selection(ctx.firm.id, &query).await?;
 
-    let (computation, confirmations, profile) = if fiscal.regime.is_some() {
-        (
-            Some(taxes::compute(ctx.firm.id, month).await?),
-            taxes::confirmations(ctx.firm.id, month).await?,
-            Some(taxes::profile(ctx.firm.id).await?),
-        )
-    } else {
-        (None, Vec::new(), None)
-    };
+    let (computation, confirmations, profile) = load_month_figures(ctx.firm.id, month, fiscal.regime.is_some()).await?;
     let digest = computation.as_ref().map(taxes::TaxComputation::digest);
     let can_confirm = can_manage && computation.is_some() && month < taxes::current_month()?;
 
@@ -225,20 +241,8 @@ fn day(field: &str, value: &str) -> laravel::Result<i16> {
         .map_err(|_| invalid(field, "Informe um dia entre 1 e 31."))
 }
 
-pub async fn config_save(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<ConfigInput>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(TaxPolicy::manage, ctx.firm.id).await?;
-    if taxes::firm_fiscal(ctx.firm.id).await?.regime.is_none() {
-        return Err(laravel::abort_with(
-            422,
-            "Os impostos do escritório não se aplicam a advogado autônomo (Carnê-Leão).",
-        ));
-    }
-    let revision = parse_revision(&input.revision)?;
-
+/// RBT12 override (cents) and the month it applies to; both are optional and blank means none.
+fn rbt12_overrides(input: &ConfigInput) -> laravel::Result<(Option<i64>, Option<String>)> {
     let override_cents = input
         .rbt12_override_brl
         .as_deref()
@@ -258,6 +262,11 @@ pub async fn config_save(
         })
         .transpose()?;
 
+    Ok((override_cents, override_month))
+}
+
+/// Default withholding rates per client type, stored on the profile as JSON.
+fn withholding_defaults(input: &ConfigInput) -> laravel::Result<Value> {
     let mut defaults = serde_json::Map::new();
     for (client_type, irrf, csrf, iss_retido) in [
         (
@@ -289,7 +298,14 @@ pub async fn config_save(
         );
     }
 
-    let update = ProfileUpdate {
+    Ok(Value::Object(defaults))
+}
+
+/// Builds the tributary profile update from the submitted form.
+fn profile_update(input: &ConfigInput) -> laravel::Result<ProfileUpdate> {
+    let (override_cents, override_month) = rbt12_overrides(input)?;
+    let withholding_defaults = withholding_defaults(input)?;
+    Ok(ProfileUpdate {
         simples_annex: input.simples_annex.trim().to_owned(),
         rbt12_override_cents: override_cents,
         rbt12_override_month: override_month,
@@ -314,8 +330,25 @@ pub async fn config_save(
         das_due_day: day("das_due_day", &input.das_due_day)?,
         darf_due_day: day("darf_due_day", &input.darf_due_day)?,
         iss_due_day: day("iss_due_day", &input.iss_due_day)?,
-        withholding_defaults: Value::Object(defaults),
-    };
+        withholding_defaults,
+    })
+}
+
+pub async fn config_save(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<ConfigInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(TaxPolicy::manage, ctx.firm.id).await?;
+    if taxes::firm_fiscal(ctx.firm.id).await?.regime.is_none() {
+        return Err(laravel::abort_with(
+            422,
+            "Os impostos do escritório não se aplicam a advogado autônomo (Carnê-Leão).",
+        ));
+    }
+    let revision = parse_revision(&input.revision)?;
+
+    let update = profile_update(&input)?;
     taxes::save_profile(ctx.firm.id, user.id, revision, &update).await?;
     Ok(Redirect::to(CONFIG_PATH).with("status", "Perfil tributário salvo."))
 }

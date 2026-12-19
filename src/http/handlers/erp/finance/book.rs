@@ -54,33 +54,7 @@ pub(super) async fn export_book(
     let filters = request.query::<BookFilters>().await?;
     validate_book_filters(&filters)?;
     let rows = finance::book(ctx.firm.id, &filters.from, &filters.until).await?;
-    let mut csv = format!(
-        "{},{},{},{}\r\n",
-        csv_text_cell("categoria"),
-        csv_text_cell("codigo"),
-        csv_text_cell("direcao"),
-        csv_text_cell("total_centavos")
-    );
-    for row in &rows {
-        csv.push_str(&format!(
-            "{},{},{},{}\r\n",
-            csv_text_cell(&row.category_name),
-            csv_text_cell(&row.category_code),
-            csv_text_cell(&row.direction),
-            row.total_cents
-        ));
-    }
-    let receipts_total = finance::checked_total(&rows, "entrada").ok_or_else(|| laravel::abort(500))?;
-    let payments_total = finance::checked_total(&rows, "saida").ok_or_else(|| laravel::abort(500))?;
-    csv.push_str(&format!(
-        "{},{},,{}\r\n{},{},,{}\r\n",
-        csv_text_cell("TOTAL DE ENTRADAS"),
-        csv_text_cell(""),
-        receipts_total,
-        csv_text_cell("TOTAL DE SAÍDAS"),
-        csv_text_cell(""),
-        payments_total
-    ));
+    let csv = book_csv(&rows)?;
     finance_books::audit_export(ctx.firm.id, "legacy_book", &filters.from, &filters.until, user.id).await?;
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "finance_book_csv", rows.len()).await?;
     Ok(Download::new("livro-caixa.csv", csv.into_bytes())
@@ -90,6 +64,38 @@ pub(super) async fn export_book(
             ("x-content-type-options", "nosniff"),
         ])
         .into_response())
+}
+
+/// Livro-caixa CSV: one line per category, then the entry and payment totals.
+fn book_csv(rows: &[finance::BookRow]) -> laravel::Result<String> {
+    let mut csv = format!(
+        "{},{},{},{}\r\n",
+        csv_text_cell("categoria"),
+        csv_text_cell("codigo"),
+        csv_text_cell("direcao"),
+        csv_text_cell("total_centavos")
+    );
+    for row in rows {
+        csv.push_str(&format!(
+            "{},{},{},{}\r\n",
+            csv_text_cell(&row.category_name),
+            csv_text_cell(&row.category_code),
+            csv_text_cell(&row.direction),
+            row.total_cents
+        ));
+    }
+    let receipts_total = finance::checked_total(rows, "entrada").ok_or_else(|| laravel::abort(500))?;
+    let payments_total = finance::checked_total(rows, "saida").ok_or_else(|| laravel::abort(500))?;
+    csv.push_str(&format!(
+        "{},{},,{}\r\n{},{},,{}\r\n",
+        csv_text_cell("TOTAL DE ENTRADAS"),
+        csv_text_cell(""),
+        receipts_total,
+        csv_text_cell("TOTAL DE SAÍDAS"),
+        csv_text_cell(""),
+        payments_total
+    ));
+    Ok(csv)
 }
 
 pub fn csv_text_cell(value: &str) -> String {

@@ -1,6 +1,7 @@
 use crate::services::portal::{self};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use super::{PortalClient, PortalFirmView, clear_portal_session_cookie, request_ip, request_ua};
@@ -50,6 +51,29 @@ struct PortalLgpdRequestView {
     can_download_export: bool,
 }
 
+fn lgpd_request_view(r: crate::models::DataSubjectRequest, now: Timestamp) -> PortalLgpdRequestView {
+    let can_download = r.channel == "client_portal"
+        && r.export_status.as_deref() == Some("ready")
+        && r.export_expires_at.is_some_and(|exp| exp > now);
+    let response_text = if r.response_sent_at.is_some() && r.response_channel.as_deref() == Some("portal") {
+        r.response_text_encrypted.as_ref().map(|t| t.as_str().to_string())
+    } else {
+        None
+    };
+    PortalLgpdRequestView {
+        id: r.id,
+        request_type: r.request_type,
+        received_on: r.received_on,
+        due_on: r.due_on,
+        status: r.status,
+        response_text,
+        response_sent_at: r.response_sent_at.map(|t| t.as_second()),
+        export_status: r.export_status,
+        export_expires_at: r.export_expires_at.map(|t| t.as_second()),
+        can_download_export: can_download,
+    }
+}
+
 pub async fn my_data(PortalClient(client): PortalClient) -> laravel::Result<Page> {
     let now = laravel::now().timestamp();
     let rows = crate::models::DataSubjectRequest::query()
@@ -61,31 +85,7 @@ pub async fn my_data(PortalClient(client): PortalClient) -> laravel::Result<Page
         .get()
         .await?;
 
-    let requests = rows
-        .into_iter()
-        .map(|r| {
-            let can_download = r.channel == "client_portal"
-                && r.export_status.as_deref() == Some("ready")
-                && r.export_expires_at.is_some_and(|exp| exp > now);
-            let response_text = if r.response_sent_at.is_some() && r.response_channel.as_deref() == Some("portal") {
-                r.response_text_encrypted.as_ref().map(|t| t.as_str().to_string())
-            } else {
-                None
-            };
-            PortalLgpdRequestView {
-                id: r.id,
-                request_type: r.request_type,
-                received_on: r.received_on,
-                due_on: r.due_on,
-                status: r.status,
-                response_text,
-                response_sent_at: r.response_sent_at.map(|t| t.as_second()),
-                export_status: r.export_status,
-                export_expires_at: r.export_expires_at.map(|t| t.as_second()),
-                can_download_export: can_download,
-            }
-        })
-        .collect::<Vec<_>>();
+    let requests = rows.into_iter().map(|r| lgpd_request_view(r, now)).collect::<Vec<_>>();
 
     Ok(inertia::render(
         "Portal/MyData",

@@ -51,6 +51,40 @@ pub struct ChatbotMessageForm {
     pub history: Vec<ChatbotTurn>,
 }
 
+fn visitor_turns(history: &[ChatbotTurn]) -> Vec<Turn> {
+    history
+        .iter()
+        .map(|turn| Turn {
+            from_visitor: turn.role == "user",
+            content: turn.content.clone(),
+        })
+        .collect()
+}
+
+/// Logs the exchange metadata only, never the question or the answer (AGENTS.md rule 6).
+async fn log_assistant_reply(
+    firm_id: i64,
+    completion: &crate::services::agents::AgentCompletion,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        None,
+        "website_chatbot.reply",
+        None,
+        None,
+        json!({
+            "kind": "assistant_reply",
+            "provider": completion.provider,
+            "model": completion.model,
+            "finish_reason": completion.finish_reason,
+            "usage": completion.usage,
+            "request_id": completion.request_id,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Website assistant (ADR 0010): answers from the site's content through Gemini and logs each
 /// exchange metadata in `activity_log` (AGENTS.md rule 6). Without the paid-service opt-in and key it answers 503.
 pub async fn store_chatbot_message(
@@ -67,14 +101,7 @@ pub async fn store_chatbot_message(
         return Ok(unavailable(SITE_CHATBOT_NOT_CONFIGURED_PT_BR));
     };
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
-    let history: Vec<Turn> = form
-        .history
-        .iter()
-        .map(|turn| Turn {
-            from_visitor: turn.role == "user",
-            content: turn.content.clone(),
-        })
-        .collect();
+    let history = visitor_turns(&form.history);
     let completion = match site_assistant::reply(
         provider.as_ref(),
         site_assistant::system_prompt(PRACTICE_AREAS, &faq),
@@ -90,22 +117,7 @@ pub async fn store_chatbot_message(
         }
     };
 
-    record_activity(
-        Some(firm.id),
-        None,
-        "website_chatbot.reply",
-        None,
-        None,
-        json!({
-            "kind": "assistant_reply",
-            "provider": completion.provider,
-            "model": completion.model,
-            "finish_reason": completion.finish_reason,
-            "usage": completion.usage,
-            "request_id": completion.request_id,
-        }),
-    )
-    .await?;
+    log_assistant_reply(firm.id, &completion).await?;
 
     Ok(Json(json!({ "reply": completion.content })).into_response())
 }

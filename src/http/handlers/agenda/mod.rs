@@ -159,66 +159,22 @@ async fn index(
     route_area: &'static str,
 ) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(TaskPolicy::view_any, ctx.firm.id).await?;
-
-    let can_manage = user.can(TaskPolicy::create, ctx.firm.id).await?;
-    let can_view_cases = has_permission(user.id, ctx.firm.id, CASES_VIEW_PERMISSION).await;
+    let (can_manage, can_view_cases) = agenda_permissions(&user, ctx.firm.id).await?;
     let today = local_today()?;
-
     let area = filters.area.clone().unwrap_or_else(|| route_area.to_string());
     let view = filters.view.clone().unwrap_or_else(|| "board".to_string());
-    let assignee_id = match filters.assignee.as_deref() {
-        Some("me") => Some(user.id),
-        Some(other) => other.parse::<i64>().ok(),
-        None => None,
-    };
-
     let members = firm_members(ctx.firm.id).await?;
-    let all_cases = if can_view_cases {
-        firm_cases(user.id, ctx.firm.id).await?
-    } else {
-        Vec::new()
-    };
-    let case_titles = all_cases.iter().map(|c| (c.id, c.title.clone())).collect();
-    let cases: Vec<CaseOption> = all_cases
-        .into_iter()
-        .filter(|c| !CLOSED_CASE_STATUSES.contains(&c.status.as_str()))
-        .collect();
-
-    let scope = AgendaScope {
-        firm_id: ctx.firm.id,
-        user_id: user.id,
-        area: (area != "all").then(|| area.clone()),
-        assignee_id,
-        legal_case_id: filters.legal_case_id.filter(|_| can_view_cases),
-        can_view_cases,
-        member_names: members.iter().map(|m| (m.id, m.name.clone())).collect(),
-        case_titles,
-    };
-
+    let (cases, case_titles) = load_cases(user.id, ctx.firm.id, can_view_cases).await?;
+    let scope = agenda_scope(&ctx, &user, &area, &filters, can_view_cases, &members, case_titles);
     let tasks = board_tasks(&scope, filters.from, filters.to).await?;
-    let (start, end) = match view.as_str() {
-        "week" => week_of(filters.week.unwrap_or(today)),
-        _ => list_range(filters.from, filters.to, today),
-    };
+    let (start, end) = agenda_range(&view, &filters, today);
     let agenda_items = items::collect(&scope, start, end).await?;
-
-    let applied = AppliedFilters {
-        area,
-        view,
-        assignee: filters.assignee,
-        from: filters.from,
-        to: filters.to,
-        legal_case_id: scope.legal_case_id,
-        week: filters.week,
-    };
-
     Ok(inertia::render(
         "Erp/Agenda/Index",
         props! {
             firm => ctx.firm,
             route_area => route_area,
-            filters => applied,
+            filters => applied_filters(filters, area, view, scope.legal_case_id),
             range => DateRange { start, end },
             today => today,
             tasks => tasks,
@@ -230,6 +186,84 @@ async fn index(
         },
     )
     .without_ssr())
+}
+
+/// `(can_manage, can_view_cases)` for the viewer; the page itself requires `TaskPolicy::view_any`.
+async fn agenda_permissions(user: &User, firm_id: i64) -> laravel::Result<(bool, bool)> {
+    user.authorize(TaskPolicy::view_any, firm_id).await?;
+    let can_manage = user.can(TaskPolicy::create, firm_id).await?;
+    let can_view_cases = has_permission(user.id, firm_id, CASES_VIEW_PERMISSION).await;
+    Ok((can_manage, can_view_cases))
+}
+
+/// Cases offered in the pickers (open ones only) and the titles of every case the viewer may see.
+async fn load_cases(
+    user_id: i64,
+    firm_id: i64,
+    can_view_cases: bool,
+) -> laravel::Result<(Vec<CaseOption>, HashMap<i64, String>)> {
+    let all_cases = if can_view_cases {
+        firm_cases(user_id, firm_id).await?
+    } else {
+        Vec::new()
+    };
+    let case_titles: HashMap<i64, String> = all_cases.iter().map(|c| (c.id, c.title.clone())).collect();
+    let cases: Vec<CaseOption> = all_cases
+        .into_iter()
+        .filter(|c| !CLOSED_CASE_STATUSES.contains(&c.status.as_str()))
+        .collect();
+    Ok((cases, case_titles))
+}
+
+/// `me` means the viewer; any other value must be a user ID to filter by.
+fn assignee_filter(assignee: Option<&str>, user_id: i64) -> Option<i64> {
+    match assignee {
+        Some("me") => Some(user_id),
+        Some(other) => other.parse::<i64>().ok(),
+        None => None,
+    }
+}
+
+/// What the current request may see; the board and the merged agenda items both use it.
+fn agenda_scope(
+    ctx: &FirmContext,
+    user: &User,
+    area: &str,
+    filters: &AgendaFilters,
+    can_view_cases: bool,
+    members: &[MemberOption],
+    case_titles: HashMap<i64, String>,
+) -> AgendaScope {
+    AgendaScope {
+        firm_id: ctx.firm.id,
+        user_id: user.id,
+        area: (area != "all").then(|| area.to_owned()),
+        assignee_id: assignee_filter(filters.assignee.as_deref(), user.id),
+        legal_case_id: filters.legal_case_id.filter(|_| can_view_cases),
+        can_view_cases,
+        member_names: members.iter().map(|m| (m.id, m.name.clone())).collect(),
+        case_titles,
+    }
+}
+
+/// The window the items cover: the week around `filters.week` for the week view, else the list range.
+fn agenda_range(view: &str, filters: &AgendaFilters, today: civil::Date) -> (civil::Date, civil::Date) {
+    match view {
+        "week" => week_of(filters.week.unwrap_or(today)),
+        _ => list_range(filters.from, filters.to, today),
+    }
+}
+
+fn applied_filters(filters: AgendaFilters, area: String, view: String, legal_case_id: Option<i64>) -> AppliedFilters {
+    AppliedFilters {
+        area,
+        view,
+        assignee: filters.assignee,
+        from: filters.from,
+        to: filters.to,
+        legal_case_id,
+        week: filters.week,
+    }
 }
 
 async fn board_tasks(
@@ -255,23 +289,24 @@ async fn board_tasks(
         .get()
         .await?;
 
-    Ok(tasks
-        .into_iter()
-        .map(|task| TaskCard {
-            assignee_name: scope.member_name(task.assignee_id),
-            case_title: scope.case_title(task.legal_case_id),
-            id: task.id,
-            title: task.title,
-            description: task.description,
-            area: task.area,
-            status: task.status,
-            priority: task.priority,
-            due_on: task.due_on,
-            assignee_id: task.assignee_id,
-            legal_case_id: task.legal_case_id,
-            completed_at: task.completed_at,
-        })
-        .collect())
+    Ok(tasks.into_iter().map(|task| task_card(scope, task)).collect())
+}
+
+fn task_card(scope: &AgendaScope, task: Task) -> TaskCard {
+    TaskCard {
+        assignee_name: scope.member_name(task.assignee_id),
+        case_title: scope.case_title(task.legal_case_id),
+        id: task.id,
+        title: task.title,
+        description: task.description,
+        area: task.area,
+        status: task.status,
+        priority: task.priority,
+        due_on: task.due_on,
+        assignee_id: task.assignee_id,
+        legal_case_id: task.legal_case_id,
+        completed_at: task.completed_at,
+    }
 }
 
 async fn firm_members(firm_id: i64) -> laravel::Result<Vec<MemberOption>> {

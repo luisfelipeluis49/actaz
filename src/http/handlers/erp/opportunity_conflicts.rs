@@ -129,44 +129,62 @@ async fn clear(
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
-    db::transaction(async |tx| {
-        lock_funnel(tx, firm_id).await?;
-        let actor_id = user.id;
-        // ADR 0023: firm, membership, opportunity. Reassignment and demotion lock membership before opportunity.
-        let member = tx
-            .query("SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR SHARE")
-            .bind(firm_id)
-            .bind(actor_id)
-            .scalar::<i64>()
-            .await?;
-        let opportunity = Opportunity::query()
-            .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
-            .lock_for_update()
-            .first_or_fail()
-            .await?;
-        if member.is_none() {
-            return Err(laravel::abort(403));
-        }
-        user.authorize(OpportunityPolicy::clear_conflicts, &opportunity).await?;
-        let input: ClearanceInput = request.validate().await?;
-        let justification = input.justification.trim();
-        if justification.chars().count() < 20 {
-            return Err(field_error(
-                "justification",
-                "Informe uma justificativa com pelo menos 20 caracteres.",
-            ));
-        }
-        let screening = crm_conflicts::screen(&opportunity, &user, false).await?;
-        if let Some(message) = screening.report.message {
-            return Ok(json_response(StatusCode::CONFLICT, json!({"message": message})));
-        }
-        if !screening.report.can_clear || screening.report.snapshot != input.snapshot {
-            return Ok(json_response(StatusCode::CONFLICT, json!({"message": STALE_MESSAGE})));
-        }
-        let report = crm_conflicts::record_clearance(&opportunity, &user, screening, justification).await?;
-        report_state(&opportunity, &user, report).await
-    })
-    .await
+    db::transaction(async |tx| clear_tx(tx, &user, firm_id, id, request).await).await
+}
+
+/// Runs inside the transaction: checks the actor and the justification, then clears the conflicts.
+async fn clear_tx(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    firm_id: i64,
+    id: i64,
+    request: Request,
+) -> laravel::Result<Response> {
+    lock_funnel(tx, firm_id).await?;
+    let actor_id = user.id;
+    // ADR 0023: firm, membership, opportunity. Reassignment and demotion lock membership before opportunity.
+    let member = tx
+        .query("SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR SHARE")
+        .bind(firm_id)
+        .bind(actor_id)
+        .scalar::<i64>()
+        .await?;
+    let opportunity = Opportunity::query()
+        .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
+        .lock_for_update()
+        .first_or_fail()
+        .await?;
+    if member.is_none() {
+        return Err(laravel::abort(403));
+    }
+    user.authorize(OpportunityPolicy::clear_conflicts, &opportunity).await?;
+    let input: ClearanceInput = request.validate().await?;
+    let justification = input.justification.trim();
+    if justification.chars().count() < 20 {
+        return Err(field_error(
+            "justification",
+            "Informe uma justificativa com pelo menos 20 caracteres.",
+        ));
+    }
+    screen_and_record(&opportunity, user, &input.snapshot, justification).await
+}
+
+/// Screens the opportunity again and records the clearance, unless the screen is blocked or stale.
+async fn screen_and_record(
+    opportunity: &Opportunity,
+    user: &User,
+    snapshot: &str,
+    justification: &str,
+) -> laravel::Result<Response> {
+    let screening = crm_conflicts::screen(opportunity, user, false).await?;
+    if let Some(message) = screening.report.message {
+        return Ok(json_response(StatusCode::CONFLICT, json!({"message": message})));
+    }
+    if !screening.report.can_clear || screening.report.snapshot != snapshot {
+        return Ok(json_response(StatusCode::CONFLICT, json!({"message": STALE_MESSAGE})));
+    }
+    let report = crm_conflicts::record_clearance(opportunity, user, screening, justification).await?;
+    report_state(opportunity, user, report).await
 }
 
 async fn checked_state(opportunity: &Opportunity, actor: &User) -> laravel::Result<Response> {

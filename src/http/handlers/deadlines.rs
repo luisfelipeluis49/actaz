@@ -107,18 +107,12 @@ pub struct MemberOption {
     pub name: String,
 }
 
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    Query(filters): Query<DeadlineFilters>,
-) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(DeadlinePolicy::view_any, ctx.firm.id).await?;
-
+async fn open_deadlines(user: &User, firm_id: i64, filters: &DeadlineFilters) -> laravel::Result<Vec<Deadline>> {
     let mut query = Deadline::query().filter(
-        Deadline::firm_id.eq(ctx.firm.id)
+        Deadline::firm_id.eq(firm_id)
             & Deadline::completed_at.is_null()
             & Deadline::cancelled_at.is_null()
-            & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, ctx.firm.id)),
+            & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, firm_id)),
     );
     if let Some(assignee_id) = filters.assignee_id {
         query = query.filter(Deadline::assignee_id.eq(assignee_id));
@@ -129,18 +123,49 @@ pub async fn index(
     if let Some(status) = filters.workflow_status {
         query = query.filter(workflow_status_condition(status));
     }
-    let deadlines = query
+    query
         .order_by(Deadline::fatal_deadline.asc())
         .order_by(Deadline::id.asc())
         .limit(500)
         .get()
-        .await?;
+        .await
+}
 
-    let cases = firm_cases(&user, ctx.firm.id).await?;
-    let members = firm_members(ctx.firm.id).await?;
-    let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
+fn deadline_row(
+    deadline: Deadline,
+    case: Option<&CaseOption>,
+    members: &[MemberOption],
+    today: civil::Date,
+    horizon: civil::Date,
+) -> DeadlineRow {
+    DeadlineRow {
+        workflow_status: deadline.workflow(),
+        id: deadline.id,
+        title: deadline.title,
+        kind: deadline.kind,
+        legal_case_id: deadline.legal_case_id,
+        case_title: case.map(|c| c.title.clone()).unwrap_or_default(),
+        case_number: case.and_then(|c| c.case_number.clone()),
+        assignee_name: deadline
+            .assignee_id
+            .and_then(|id| members.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone()),
+        soft_deadline: deadline.soft_deadline,
+        fatal_deadline: deadline.fatal_deadline,
+        urgency: urgency(deadline.fatal_deadline, today, horizon),
+        calculation: deadline.calculation,
+    }
+}
+
+/// The list rows, each with its urgency against the court calendar of its court (loaded once per court).
+async fn deadline_rows(
+    firm_id: i64,
+    deadlines: Vec<Deadline>,
+    cases: &[CaseOption],
+    members: &[MemberOption],
+    today: civil::Date,
+) -> laravel::Result<Vec<DeadlineRow>> {
     let mut calendars: HashMap<Option<String>, CourtCalendar> = HashMap::new();
-
     let mut rows = Vec::with_capacity(deadlines.len());
     for deadline in deadlines {
         let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
@@ -151,28 +176,27 @@ pub async fn index(
             .unwrap_or_default();
         let calendar = match calendars.entry(deadline.court_ref.clone()) {
             Entry::Occupied(found) => found.into_mut(),
-            Entry::Vacant(slot) => slot.insert(court_calendar(ctx.firm.id, &court, today).await?),
+            Entry::Vacant(slot) => slot.insert(court_calendar(firm_id, &court, today).await?),
         };
         let horizon = add_business_days(calendar, &court, today, UPCOMING_BUSINESS_DAYS).unwrap_or(today);
 
-        rows.push(DeadlineRow {
-            workflow_status: deadline.workflow(),
-            id: deadline.id,
-            title: deadline.title,
-            kind: deadline.kind,
-            legal_case_id: deadline.legal_case_id,
-            case_title: case.map(|c| c.title.clone()).unwrap_or_default(),
-            case_number: case.and_then(|c| c.case_number.clone()),
-            assignee_name: deadline
-                .assignee_id
-                .and_then(|id| members.iter().find(|m| m.id == id))
-                .map(|m| m.name.clone()),
-            soft_deadline: deadline.soft_deadline,
-            fatal_deadline: deadline.fatal_deadline,
-            urgency: urgency(deadline.fatal_deadline, today, horizon),
-            calculation: deadline.calculation,
-        });
+        rows.push(deadline_row(deadline, case, members, today, horizon));
     }
+    Ok(rows)
+}
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<DeadlineFilters>,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(DeadlinePolicy::view_any, ctx.firm.id).await?;
+
+    let deadlines = open_deadlines(&user, ctx.firm.id, &filters).await?;
+    let cases = firm_cases(&user, ctx.firm.id).await?;
+    let members = firm_members(ctx.firm.id).await?;
+    let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
+    let rows = deadline_rows(ctx.firm.id, deadlines, &cases, &members, today).await?;
     let reviews = review_rows(ctx.firm.id, &cases).await?;
 
     let can_manage = DeadlinePolicy::create(&user, ctx.firm.id).await;

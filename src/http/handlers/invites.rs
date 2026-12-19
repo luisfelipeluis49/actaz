@@ -64,6 +64,57 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
     .with_header("cache-control", "private, no-store"))
 }
 
+/// An invitee who already has an account accepts while signed in as that account, or proves it with the password.
+async fn accept_as_existing_user(
+    auth: &Auth<User>,
+    request: &Request,
+    token: &str,
+    membership: &crate::models::FirmUser,
+    invitee: &User,
+) -> laravel::Result<Redirect> {
+    let current_user = request.user::<User>().await.ok().flatten();
+    if current_user.as_ref().is_some_and(|u| u.id == invitee.id) {
+        user_lifecycle::accept_existing_user_invite(token, invitee.id).await?;
+        if let Ok(session) = request.session() {
+            session.put("current_firm_id", membership.firm_id);
+        }
+        return Ok(Redirect::to("/erp").with("status", "Convite aceito! Novo escritório vinculado à sua conta."));
+    }
+
+    let verified = verify_invitee_password(auth, request, invitee).await?;
+    user_lifecycle::accept_existing_user_invite(token, verified.id).await?;
+    if user_has_enabled_2fa(verified.id).await? {
+        auth_handlers::start_two_factor_challenge(request, verified.id, membership.firm_id, membership.id, false);
+        return Ok(Redirect::to("/login/2fa"));
+    }
+    auth_handlers::complete_login(auth, request, verified, membership.firm_id, membership.id, false).await
+}
+
+/// Same gate as the login form: lockout, failed-attempt accounting and the check that the account is the invitee's.
+async fn verify_invitee_password(auth: &Auth<User>, request: &Request, invitee: &User) -> laravel::Result<User> {
+    let input: ExistingAccountAcceptInput = request.validate().await?;
+    let client_ip = auth_handlers::request_client_ip(request);
+    if check_login_locked(&invitee.email, &client_ip).await?.is_some() {
+        invalid!(
+            current_password => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+        );
+    }
+    let Some(verified) = auth.validate(&invitee.email, &input.current_password).await? else {
+        let locked = record_failed_login(&invitee.email, &client_ip).await?;
+        if locked {
+            invalid!(
+                current_password => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+            );
+        }
+        invalid!(current_password => "Senha atual incorreta. Autentique-se com sua conta existente para aceitar o convite.");
+    };
+    clear_login_attempts(&invitee.email, &client_ip).await?;
+    if verified.id != invitee.id || verified.deleted_at.is_some() {
+        invalid!(current_password => "As credenciais informadas não correspondem à conta convidada.");
+    }
+    Ok(verified)
+}
+
 pub async fn store(auth: Auth<User>, Params(token): Params<String>, request: Request) -> laravel::Result<Redirect> {
     let Some(membership) = user_lifecycle::find_pending_invite_by_token(&token).await? else {
         invalid!(token => "Este convite é inválido ou já expirou.");
@@ -72,43 +123,7 @@ pub async fn store(auth: Auth<User>, Params(token): Params<String>, request: Req
     let is_existing = user_lifecycle::is_existing_account(&invitee).await?;
 
     if is_existing {
-        let current_user = request.user::<User>().await.ok().flatten();
-        if current_user.as_ref().is_some_and(|u| u.id == invitee.id) {
-            user_lifecycle::accept_existing_user_invite(&token, invitee.id).await?;
-            if let Ok(session) = request.session() {
-                session.put("current_firm_id", membership.firm_id);
-            }
-            return Ok(Redirect::to("/erp").with("status", "Convite aceito! Novo escritório vinculado à sua conta."));
-        }
-
-        // Same gate as the login form: lockout, failed-attempt accounting, the 2FA challenge and the session set-up.
-        let input: ExistingAccountAcceptInput = request.validate().await?;
-        let client_ip = auth_handlers::request_client_ip(&request);
-        if check_login_locked(&invitee.email, &client_ip).await?.is_some() {
-            invalid!(
-                current_password => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
-            );
-        }
-        let Some(verified) = auth.validate(&invitee.email, &input.current_password).await? else {
-            let locked = record_failed_login(&invitee.email, &client_ip).await?;
-            if locked {
-                invalid!(
-                    current_password => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
-                );
-            }
-            invalid!(current_password => "Senha atual incorreta. Autentique-se com sua conta existente para aceitar o convite.");
-        };
-        clear_login_attempts(&invitee.email, &client_ip).await?;
-        if verified.id != invitee.id || verified.deleted_at.is_some() {
-            invalid!(current_password => "As credenciais informadas não correspondem à conta convidada.");
-        }
-        user_lifecycle::accept_existing_user_invite(&token, verified.id).await?;
-        if user_has_enabled_2fa(verified.id).await? {
-            auth_handlers::start_two_factor_challenge(&request, verified.id, membership.firm_id, membership.id, false);
-            return Ok(Redirect::to("/login/2fa"));
-        }
-        return auth_handlers::complete_login(&auth, &request, verified, membership.firm_id, membership.id, false)
-            .await;
+        return accept_as_existing_user(&auth, &request, &token, &membership, &invitee).await;
     }
 
     let input: NewAccountAcceptInput = request.validate().await?;

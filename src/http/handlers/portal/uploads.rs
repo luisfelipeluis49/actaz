@@ -2,7 +2,7 @@ use crate::http::handlers::law::secure_upload;
 use crate::models::{DocumentRequirement, LegalCase};
 use crate::services::crm_funnel::field_error;
 use crate::services::document_validation;
-use crate::services::portal::{self};
+use crate::services::portal::{self, AuthenticatedPortalClient};
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
 use laravel::prelude::*;
 use serde_json::json;
@@ -15,80 +15,102 @@ pub async fn upload_document(
     Params(req_id): Params<i64>,
     request: secure_upload::SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
-    Box::pin(async move {
-        let mut req = DocumentRequirement::query()
-            .filter(
-                DocumentRequirement::firm_id.eq(client.firm.id)
-                    & DocumentRequirement::id.eq(req_id)
-                    & DocumentRequirement::contact_id.eq(client.contact.id)
-                    & DocumentRequirement::portal_requested.eq(true),
-            )
-            .first()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
+    Box::pin(store_upload(&client, &meta, req_id, request)).await
+}
 
-        let legal_case = LegalCase::query()
-            .filter(
-                LegalCase::firm_id.eq(client.firm.id)
-                    & LegalCase::id.eq(req.legal_case_id)
-                    & LegalCase::contact_id.eq(Some(client.contact.id))
-                    & LegalCase::portal_enabled.eq(true)
-                    & LegalCase::is_sealed.eq(false),
-            )
-            .first()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-
-        if !matches!(req.status.as_str(), "pendente" | "requer_atencao" | "recusado") {
-            return Err(field_error("file", "Esta solicitação já foi recebida ou validada."));
-        }
-
-        let input = secure_upload::parse(request, "file", MAX_DOCUMENT_BYTES).await?;
-        let title = format!("Portal — {}", req.label_encrypted.as_str());
-        let doc = Box::pin(vault::store_bytes(
-            client.firm.id,
-            NewDocument {
-                title: &title,
-                kind: "other",
-                legal_case_id: Some(legal_case.id),
-                contact_id: Some(client.contact.id),
-                uploaded_by_id: None,
-                retention_obligation: false,
-                source_filing_proof_id: None,
-                record_upload: false,
-            },
-            input.bytes,
-        ))
-        .await?;
-
-        Box::pin(document_validation::validate_from_portal(&mut req, &doc)).await?;
-
-        record_portal_upload_capture(
-            client.firm.id,
-            &client.contact,
-            &meta,
-            req.id,
-            doc.id,
-            req.label_encrypted.as_str(),
+/// The client's requested document and its case, both visible on the portal and still open for an upload.
+async fn find_open_requirement(
+    client: &AuthenticatedPortalClient,
+    req_id: i64,
+) -> laravel::Result<(DocumentRequirement, LegalCase)> {
+    let req = DocumentRequirement::query()
+        .filter(
+            DocumentRequirement::firm_id.eq(client.firm.id)
+                & DocumentRequirement::id.eq(req_id)
+                & DocumentRequirement::contact_id.eq(client.contact.id)
+                & DocumentRequirement::portal_requested.eq(true),
         )
-        .await?;
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
 
-        Box::pin(portal::record_audit(
-            client.firm.id,
-            Some(client.contact.id),
-            Some(legal_case.id),
-            None,
-            "portal.document.uploaded",
-            meta.ip.as_deref(),
-            meta.user_agent.as_deref(),
-            json!({ "requirement_id": req.id, "vault_document_id": doc.id }),
-        ))
-        .await?;
+    let legal_case = LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(client.firm.id)
+                & LegalCase::id.eq(req.legal_case_id)
+                & LegalCase::contact_id.eq(Some(client.contact.id))
+                & LegalCase::portal_enabled.eq(true)
+                & LegalCase::is_sealed.eq(false),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
 
-        Ok(Redirect::to(format!("/portal/processos/{}", legal_case.id))
-            .with("status", "Documento enviado com sucesso."))
-    })
+    if !matches!(req.status.as_str(), "pendente" | "requer_atencao" | "recusado") {
+        return Err(field_error("file", "Esta solicitação já foi recebida ou validada."));
+    }
+    Ok((req, legal_case))
+}
+
+async fn store_requirement_document(
+    client: &AuthenticatedPortalClient,
+    legal_case: &LegalCase,
+    req: &DocumentRequirement,
+    bytes: Vec<u8>,
+) -> laravel::Result<crate::models::VaultDocument> {
+    let title = format!("Portal — {}", req.label_encrypted.as_str());
+    Box::pin(vault::store_bytes(
+        client.firm.id,
+        NewDocument {
+            title: &title,
+            kind: "other",
+            legal_case_id: Some(legal_case.id),
+            contact_id: Some(client.contact.id),
+            uploaded_by_id: None,
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: false,
+        },
+        bytes,
+    ))
     .await
+}
+
+async fn store_upload(
+    client: &AuthenticatedPortalClient,
+    meta: &ClientMeta,
+    req_id: i64,
+    request: secure_upload::SecureMultipartRequest,
+) -> laravel::Result<Redirect> {
+    let (mut req, legal_case) = find_open_requirement(client, req_id).await?;
+
+    let input = secure_upload::parse(request, "file", MAX_DOCUMENT_BYTES).await?;
+    let doc = store_requirement_document(client, &legal_case, &req, input.bytes).await?;
+
+    Box::pin(document_validation::validate_from_portal(&mut req, &doc)).await?;
+    record_portal_upload_capture(
+        client.firm.id,
+        &client.contact,
+        meta,
+        req.id,
+        doc.id,
+        req.label_encrypted.as_str(),
+    )
+    .await?;
+
+    Box::pin(portal::record_audit(
+        client.firm.id,
+        Some(client.contact.id),
+        Some(legal_case.id),
+        None,
+        "portal.document.uploaded",
+        meta.ip.as_deref(),
+        meta.user_agent.as_deref(),
+        json!({ "requirement_id": req.id, "vault_document_id": doc.id }),
+    ))
+    .await?;
+
+    Ok(Redirect::to(format!("/portal/processos/{}", legal_case.id)).with("status", "Documento enviado com sucesso."))
 }
 
 async fn record_portal_upload_capture(

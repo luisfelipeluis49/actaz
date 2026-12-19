@@ -41,56 +41,75 @@ fn handle_inner(
     connector_transport: Inject<dyn ConnectorTransport>,
     override_provider: Inject<RuntimeLlmOverride>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = laravel::Result<()>> + Send>> {
-    Box::pin(async move {
-        let Some(firm) = Firm::find(job.firm_id).await? else {
-            return Ok(());
-        };
-        let Some(user) = User::find(job.user_id).await? else {
-            return Ok(());
-        };
-        if !Box::pin(ensure_member_active_for_run(&user, firm.id, job.run_id)).await? {
-            return Ok(());
-        }
-        let Some(mut run) = AgentRun::query()
-            .filter(AgentRun::id.eq(job.run_id) & AgentRun::firm_id.eq(job.firm_id) & AgentRun::user_id.eq(job.user_id))
-            .first()
-            .await?
-        else {
-            return Ok(());
-        };
+    Box::pin(run_session(
+        job,
+        gemini,
+        transport,
+        connector_transport,
+        override_provider,
+    ))
+}
 
-        if !effective_erp_ai_enabled(&gemini, Some(&firm)) {
-            update!(run {
-                status: RUN_STATUS_FAILED.to_string(),
-                error_code: Some("ai_disabled".to_string()),
-                finished_at: Some(laravel::now().timestamp()),
-            })
-            .await?;
-            return Ok(());
-        }
+async fn run_session(
+    job: RunAgentSession,
+    gemini: Section<Gemini>,
+    transport: Inject<dyn GeminiTransport>,
+    connector_transport: Inject<dyn ConnectorTransport>,
+    override_provider: Inject<RuntimeLlmOverride>,
+) -> laravel::Result<()> {
+    let Some((firm, user, mut run)) = load_session(&job).await? else {
+        return Ok(());
+    };
+    if !effective_erp_ai_enabled(&gemini, Some(&firm)) {
+        return fail_ai_disabled(&mut run).await;
+    }
 
-        let Some(provider) = factory::resolve(override_provider.0.as_ref(), &gemini, transport.into()) else {
-            update!(run {
-                status: RUN_STATUS_FAILED.to_string(),
-                error_code: Some("ai_disabled".to_string()),
-                finished_at: Some(laravel::now().timestamp()),
-            })
-            .await?;
-            return Ok(());
-        };
-        if let Err(err) = Box::pin(execute_run_with_connector(
-            provider.as_ref(),
-            &user,
-            run,
-            connector_transport.into(),
-        ))
-        .await
-        {
-            mark_run_failed_if_active(job.firm_id, job.run_id, "runtime_error").await;
-            return Err(err);
-        }
-        Ok(())
+    let Some(provider) = factory::resolve(override_provider.0.as_ref(), &gemini, transport.into()) else {
+        return fail_ai_disabled(&mut run).await;
+    };
+    if let Err(err) = Box::pin(execute_run_with_connector(
+        provider.as_ref(),
+        &user,
+        run,
+        connector_transport.into(),
+    ))
+    .await
+    {
+        mark_run_failed_if_active(job.firm_id, job.run_id, "runtime_error").await;
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// The firm, user and run a session may execute; `None` when any is gone or the member's access was revoked.
+async fn load_session(job: &RunAgentSession) -> laravel::Result<Option<(Firm, User, AgentRun)>> {
+    let Some(firm) = Firm::find(job.firm_id).await? else {
+        return Ok(None);
+    };
+    let Some(user) = User::find(job.user_id).await? else {
+        return Ok(None);
+    };
+    if !Box::pin(ensure_member_active_for_run(&user, firm.id, job.run_id)).await? {
+        return Ok(None);
+    }
+    let Some(run) = AgentRun::query()
+        .filter(AgentRun::id.eq(job.run_id) & AgentRun::firm_id.eq(job.firm_id) & AgentRun::user_id.eq(job.user_id))
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((firm, user, run)))
+}
+
+async fn fail_ai_disabled(run: &mut AgentRun) -> laravel::Result<()> {
+    update!(run {
+        status: RUN_STATUS_FAILED.to_string(),
+        error_code: Some("ai_disabled".to_string()),
+        finished_at: Some(laravel::now().timestamp()),
     })
+    .await?;
+    Ok(())
 }
 
 async fn ensure_member_active_for_run(user: &User, firm_id: i64, run_id: i64) -> laravel::Result<bool> {

@@ -5,6 +5,7 @@ use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::prelude::*;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::{PATH, field_error, value_i64};
 
@@ -18,82 +19,151 @@ pub(super) async fn store_draft(
     if input.get("client_is_company").is_some_and(|value| !value.is_null()) {
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
-    let parsed_client_id = input.get("client_id").and_then(value_i64);
-    let client_id = if let Some(client_id) = parsed_client_id {
-        let client = db::query!("SELECT contact_type FROM contacts WHERE firm_id={ctx.firm.id} AND id={client_id}")
-            .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        if client != "client" {
-            return Err(laravel::abort(404));
-        }
-        Some(client_id)
-    } else {
-        None
-    };
-    let raw_ids = input.get("time_entry_ids").and_then(Value::as_array);
-    let raw_expense_ids = input.get("expense_ids").and_then(Value::as_array);
-    let mut resolved = std::collections::BTreeMap::<i64, i64>::new();
-    if let Some(raw_ids) = raw_ids {
-        for raw in raw_ids {
-            let Some(entry_id) = value_i64(raw) else { continue };
-            let row=db::query!("SELECT te.legal_case_id,lc.contact_id FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
-                WHERE te.firm_id={ctx.firm.id} AND te.id={entry_id}").select_one_as::<(i64,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
-            if client_id.is_some_and(|client_id| row.1 != Some(client_id)) {
-                return Err(laravel::abort(404));
-            }
-            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.0)).await? {
-                return Err(laravel::abort(404));
-            }
-            resolved.insert(entry_id, row.0);
-        }
-    }
-    let mut resolved_expenses = std::collections::BTreeMap::<i64, i64>::new();
-    if let Some(raw_expense_ids) = raw_expense_ids {
-        for raw in raw_expense_ids {
-            let Some(expense_id) = value_i64(raw) else { continue };
-            let expense = case_expenses::one(ctx.firm.id, expense_id).await?;
-            let case_id = expense.legal_case_id.ok_or_else(|| laravel::abort(404))?;
-            if client_id.is_some_and(|client_id| expense.contact_id != Some(client_id))
-                || !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?
-            {
-                return Err(laravel::abort(404));
-            }
-            resolved_expenses.insert(expense_id, case_id);
-        }
-    }
+    let client_id = resolve_client(&ctx, &input).await?;
+    let (client_id, parsed, parsed_expenses) = selected_items(&user, &ctx, client_id, &input).await?;
+    let fields = draft_fields(&input)?;
+    let _ = invoicing::create_draft_with_expenses(
+        ctx.firm.id,
+        client_id,
+        &parsed,
+        &parsed_expenses,
+        &fields.month,
+        fields.public_body_payer,
+        fields.client_is_company,
+        fields.free_text.filter(|text| !text.trim().is_empty()),
+        user.id,
+    )
+    .await?;
+    Ok(Redirect::to(PATH))
+}
+
+/// Resolves the selected time entries and expenses; a client and at least one item are required.
+async fn selected_items(
+    user: &User,
+    ctx: &FirmContext,
+    client_id: Option<i64>,
+    input: &Value,
+) -> laravel::Result<(i64, Vec<i64>, Vec<i64>)> {
+    let raw_ids = input.get("time_entry_ids").and_then(Value::as_array).map(Vec::as_slice);
+    let raw_expense_ids = input.get("expense_ids").and_then(Value::as_array).map(Vec::as_slice);
+    let resolved = resolve_time_entries(user, ctx, client_id, raw_ids).await?;
+    let resolved_expenses = resolve_expenses(user, ctx, client_id, raw_expense_ids).await?;
     let client_id = client_id.ok_or_else(|| field_error("client_id", "Selecione o cliente."))?;
-    let mut parsed = Vec::with_capacity(raw_ids.map_or(0, Vec::len));
-    if let Some(ids) = raw_ids {
-        for raw in ids {
-            let id =
-                value_i64(raw).ok_or_else(|| field_error("time_entry_ids", "Identificador de atividade inválido."))?;
-            let case_id = *resolved.get(&id).ok_or_else(|| laravel::abort(404))?;
-            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-            if case.is_sealed {
-                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
-            }
-            parsed.push(id);
-        }
-    }
-    let mut parsed_expenses = Vec::with_capacity(raw_expense_ids.map_or(0, Vec::len));
-    if let Some(ids) = raw_expense_ids {
-        for raw in ids {
-            let id = value_i64(raw).ok_or_else(|| field_error("expense_ids", "Identificador de despesa inválido."))?;
-            let case_id = *resolved_expenses.get(&id).ok_or_else(|| laravel::abort(404))?;
-            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-            if case.is_sealed {
-                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
-            }
-            parsed_expenses.push(id);
-        }
-    }
+    let parsed = check_queued_ids(
+        user,
+        ctx,
+        raw_ids,
+        &resolved,
+        ("time_entry_ids", "Identificador de atividade inválido."),
+    )
+    .await?;
+    let parsed_expenses = check_queued_ids(
+        user,
+        ctx,
+        raw_expense_ids,
+        &resolved_expenses,
+        ("expense_ids", "Identificador de despesa inválido."),
+    )
+    .await?;
     if parsed.is_empty() && parsed_expenses.is_empty() {
         return Err(field_error(
             "time_entry_ids",
             "Selecione atividades ou despesas para faturar.",
         ));
     }
+    Ok((client_id, parsed, parsed_expenses))
+}
+
+/// Returns the requested client id, checking that the contact is a client of this firm.
+async fn resolve_client(ctx: &FirmContext, input: &Value) -> laravel::Result<Option<i64>> {
+    let Some(client_id) = input.get("client_id").and_then(value_i64) else {
+        return Ok(None);
+    };
+    let client = db::query!("SELECT contact_type FROM contacts WHERE firm_id={ctx.firm.id} AND id={client_id}")
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if client != "client" {
+        return Err(laravel::abort(404));
+    }
+    Ok(Some(client_id))
+}
+
+/// Maps each requested time entry to its case, rejecting entries of another client or hidden cases.
+async fn resolve_time_entries(
+    user: &User,
+    ctx: &FirmContext,
+    client_id: Option<i64>,
+    raw_ids: Option<&[Value]>,
+) -> laravel::Result<BTreeMap<i64, i64>> {
+    let mut resolved = BTreeMap::<i64, i64>::new();
+    for raw in raw_ids.unwrap_or_default() {
+        let Some(entry_id) = value_i64(raw) else { continue };
+        let row=db::query!("SELECT te.legal_case_id,lc.contact_id FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+            WHERE te.firm_id={ctx.firm.id} AND te.id={entry_id}").select_one_as::<(i64,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
+        if client_id.is_some_and(|client_id| row.1 != Some(client_id)) {
+            return Err(laravel::abort(404));
+        }
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.0)).await? {
+            return Err(laravel::abort(404));
+        }
+        resolved.insert(entry_id, row.0);
+    }
+    Ok(resolved)
+}
+
+/// Maps each requested expense to its case, rejecting expenses of another client or hidden cases.
+async fn resolve_expenses(
+    user: &User,
+    ctx: &FirmContext,
+    client_id: Option<i64>,
+    raw_ids: Option<&[Value]>,
+) -> laravel::Result<BTreeMap<i64, i64>> {
+    let mut resolved = BTreeMap::<i64, i64>::new();
+    for raw in raw_ids.unwrap_or_default() {
+        let Some(expense_id) = value_i64(raw) else { continue };
+        let expense = case_expenses::one(ctx.firm.id, expense_id).await?;
+        let case_id = expense.legal_case_id.ok_or_else(|| laravel::abort(404))?;
+        if client_id.is_some_and(|client_id| expense.contact_id != Some(client_id))
+            || !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?
+        {
+            return Err(laravel::abort(404));
+        }
+        resolved.insert(expense_id, case_id);
+    }
+    Ok(resolved)
+}
+
+/// Parses the requested ids in order and records a view on every sealed case they belong to.
+async fn check_queued_ids(
+    user: &User,
+    ctx: &FirmContext,
+    raw_ids: Option<&[Value]>,
+    resolved: &BTreeMap<i64, i64>,
+    (field, invalid_message): (&str, &str),
+) -> laravel::Result<Vec<i64>> {
+    let mut parsed = Vec::with_capacity(raw_ids.map_or(0, <[Value]>::len));
+    for raw in raw_ids.unwrap_or_default() {
+        let id = value_i64(raw).ok_or_else(|| field_error(field, invalid_message))?;
+        let case_id = *resolved.get(&id).ok_or_else(|| laravel::abort(404))?;
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+        }
+        parsed.push(id);
+    }
+    Ok(parsed)
+}
+
+/// Draft flags and free text, validated, plus the competence month (defaults to the current month).
+struct DraftFields<'a> {
+    client_is_company: Option<bool>,
+    public_body_payer: bool,
+    free_text: Option<&'a str>,
+    month: String,
+}
+
+fn draft_fields(input: &Value) -> laravel::Result<DraftFields<'_>> {
     let client_is_company = match input.get("client_is_company") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(value)) => Some(*value),
@@ -114,6 +184,17 @@ pub(super) async fn store_draft(
         Some(Value::String(value)) => Some(value.as_str()),
         Some(_) => return Err(field_error("free_text", "Informe um texto adicional válido.")),
     };
+    let month = competence_month(input)?;
+    Ok(DraftFields {
+        client_is_company,
+        public_body_payer,
+        free_text,
+        month,
+    })
+}
+
+/// The requested competence month, or the current one (`YYYY-MM-01`) when none is sent.
+fn competence_month(input: &Value) -> laravel::Result<String> {
     let month = input
         .get("competence_month")
         .and_then(Value::as_str)
@@ -130,19 +211,7 @@ pub(super) async fn store_draft(
     {
         return Err(field_error("competence_month", "Informe uma competência válida."));
     }
-    let _ = invoicing::create_draft_with_expenses(
-        ctx.firm.id,
-        client_id,
-        &parsed,
-        &parsed_expenses,
-        &month,
-        public_body_payer,
-        client_is_company,
-        free_text.filter(|text| !text.trim().is_empty()),
-        user.id,
-    )
-    .await?;
-    Ok(Redirect::to(PATH))
+    Ok(month)
 }
 
 pub(super) async fn destroy_draft(

@@ -18,7 +18,12 @@ fn schedule(schedule: &mut Schedule) {
         .on_one_runner();
     // Court calendar (#25): suggestions only; the job returns early unless TJSP_CALENDAR_IMPORT_ENABLED=true.
     schedule.job(crate::jobs::ImportTjspCalendar).daily_at("05:00");
+    schedule_publications(schedule);
+    schedule_retention_and_alerts(schedule);
+    schedule_finance_and_portal(schedule);
+}
 
+fn schedule_publications(schedule: &mut Schedule) {
     // Publications (#27): 06:15 and 07:15 UTC, gated to 03:15 in São Paulo and to the DJEN_IMPORT_ENABLED flag.
     schedule
         .job(ImportPublications::default())
@@ -49,6 +54,9 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("11:30")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+}
+
+fn schedule_retention_and_alerts(schedule: &mut Schedule) {
     schedule
         .job(crate::jobs::ApplyCrmRetention)
         .name("crm.retention.apply")
@@ -69,6 +77,10 @@ fn schedule(schedule: &mut Schedule) {
         .twice_daily_at(10, 16, 0)
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(2));
+    schedule_sweeps(schedule);
+}
+
+fn schedule_sweeps(schedule: &mut Schedule) {
     // Follow-ups (#36, ADR 0024): hourly, so a reminder dated today shows within an hour of São Paulo midnight.
     // Idempotent; internal reminders only, nothing is sent to leads.
     schedule
@@ -93,6 +105,9 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("12:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(2));
+}
+
+fn schedule_finance_and_portal(schedule: &mut Schedule) {
     schedule
         .job(crate::jobs::SweepCollectionReminders)
         .name("finance.collection_reminders.sweep")

@@ -241,8 +241,9 @@ impl PublicationRevision {
         for mut revision in revisions {
             let payload = revision.payload();
             if sealed {
+                let empty_raw = json!({});
                 update!(revision {
-                    raw_payload: json!({}),
+                    raw_payload: empty_raw,
                     sealed_payload: Some(SealedPayload(payload)),
                 })
                 .await?;

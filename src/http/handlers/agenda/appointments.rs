@@ -65,6 +65,31 @@ impl AppointmentForm {
     }
 }
 
+/// Audit entry for a saved appointment; it records the scheduling fields, not the notes.
+async fn log_appointment(
+    firm_id: i64,
+    user_id: i64,
+    action: &'static str,
+    appointment: &Appointment,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        action,
+        Some("Appointment"),
+        Some(appointment.id),
+        json!({
+            "area": appointment.area,
+            "starts_at": appointment.starts_at,
+            "ends_at": appointment.ends_at,
+            "responsible_user_id": appointment.responsible_user_id,
+            "legal_case_id": appointment.legal_case_id,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(form): Valid<AppointmentForm>,
@@ -90,21 +115,7 @@ pub async fn store(
     })
     .await?;
 
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "appointment.created",
-        Some("Appointment"),
-        Some(appointment.id),
-        json!({
-            "area": appointment.area,
-            "starts_at": appointment.starts_at,
-            "ends_at": appointment.ends_at,
-            "responsible_user_id": appointment.responsible_user_id,
-            "legal_case_id": appointment.legal_case_id,
-        }),
-    )
-    .await?;
+    log_appointment(ctx.firm.id, user.id, "appointment.created", &appointment).await?;
 
     Ok(Redirect::back().with("status", "Compromisso criado."))
 }
@@ -134,21 +145,7 @@ pub async fn update(
     })
     .await?;
 
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "appointment.updated",
-        Some("Appointment"),
-        Some(appointment.id),
-        json!({
-            "area": appointment.area,
-            "starts_at": appointment.starts_at,
-            "ends_at": appointment.ends_at,
-            "responsible_user_id": appointment.responsible_user_id,
-            "legal_case_id": appointment.legal_case_id,
-        }),
-    )
-    .await?;
+    log_appointment(ctx.firm.id, user.id, "appointment.updated", &appointment).await?;
 
     Ok(Redirect::back().with("status", "Compromisso atualizado."))
 }

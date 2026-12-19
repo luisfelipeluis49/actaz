@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::json;
 
+use crate::models::firm::PublicSiteIdentity;
 use crate::models::{User, record_activity};
 use crate::services::crm_funnel;
 use crate::support::i18n::*;
@@ -43,37 +44,12 @@ pub async fn set_erp_ai(
     };
 
     db::transaction(async |tx| {
-        crm_funnel::lock_funnel(tx, firm_id).await?;
-        let mut firm = tx
-            .query("SELECT * FROM firms WHERE id = $1")
-            .bind(firm_id)
-            .select_one_as::<crate::models::Firm>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
+        let firm = lock_firm(tx, firm_id).await?;
         let mut identity = firm.public_site_identity.clone().unwrap_or_default();
         let was_enabled = identity.erp_ai_enabled;
 
         if enable && !was_enabled {
-            if identity.transfer_mechanism.is_none()
-                || identity
-                    .transfer_destination_countries
-                    .as_deref()
-                    .is_none_or(|countries| countries.trim().is_empty())
-            {
-                return Err(invalid(
-                    "transfer_destination_countries",
-                    SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR,
-                ));
-            }
-            if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
-                return Err(invalid(
-                    "transfer_destination_countries",
-                    SITE_IDENTITY_ERP_AI_TRANSFER_STALE_PT_BR,
-                ));
-            }
-            identity.erp_ai_enabled = true;
-            identity.erp_ai_confirmed_on = Some(crate::services::retention::today()?.to_string());
-            identity.erp_ai_confirmed_by = Some(user.id);
+            enable_erp_ai(&mut identity, input.transfer_settings_revision, user.id)?;
         } else if !enable && was_enabled {
             identity.erp_ai_enabled = false;
             identity.erp_ai_auto_run_read_only = false;
@@ -81,31 +57,79 @@ pub async fn set_erp_ai(
         } else {
             return Ok(());
         }
-
-        let action = if enable {
-            "firm.erp_ai_enabled"
-        } else {
-            "firm.erp_ai_disabled"
-        };
-        let kind = if enable { "erp_ai_enabled" } else { "erp_ai_disabled" };
-        update!(firm {
-            public_site_identity: Some(identity)
-        })
-        .await?;
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            action,
-            Some("Firm"),
-            Some(firm_id),
-            json!({ "kind": kind }),
-        )
-        .await?;
-        Ok(())
+        persist_erp_ai_change(&user, firm_id, firm, identity, enable).await
     })
     .await?;
 
     Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+/// Locks the firm row for the opt-in change; the firm lock is taken first, then the row is read.
+async fn lock_firm(tx: &mut db::Transaction<'_>, firm_id: i64) -> laravel::Result<crate::models::Firm> {
+    crm_funnel::lock_funnel(tx, firm_id).await?;
+    tx.query("SELECT * FROM firms WHERE id = $1")
+        .bind(firm_id)
+        .select_one_as::<crate::models::Firm>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// Turning the ERP AI on needs transfer destinations and a current transfer revision.
+fn enable_erp_ai(
+    identity: &mut PublicSiteIdentity,
+    transfer_settings_revision: Option<u64>,
+    user_id: i64,
+) -> laravel::Result<()> {
+    if identity.transfer_mechanism.is_none()
+        || identity
+            .transfer_destination_countries
+            .as_deref()
+            .is_none_or(|countries| countries.trim().is_empty())
+    {
+        return Err(invalid(
+            "transfer_destination_countries",
+            SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR,
+        ));
+    }
+    if transfer_settings_revision != Some(identity.transfer_settings_revision) {
+        return Err(invalid(
+            "transfer_destination_countries",
+            SITE_IDENTITY_ERP_AI_TRANSFER_STALE_PT_BR,
+        ));
+    }
+    identity.erp_ai_enabled = true;
+    identity.erp_ai_confirmed_on = Some(crate::services::retention::today()?.to_string());
+    identity.erp_ai_confirmed_by = Some(user_id);
+    Ok(())
+}
+
+async fn persist_erp_ai_change(
+    user: &User,
+    firm_id: i64,
+    mut firm: crate::models::Firm,
+    identity: PublicSiteIdentity,
+    enable: bool,
+) -> laravel::Result<()> {
+    let action = if enable {
+        "firm.erp_ai_enabled"
+    } else {
+        "firm.erp_ai_disabled"
+    };
+    let kind = if enable { "erp_ai_enabled" } else { "erp_ai_disabled" };
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        action,
+        Some("Firm"),
+        Some(firm_id),
+        json!({ "kind": kind }),
+    )
+    .await?;
+    Ok(())
 }
 
 #[laravel::input]
@@ -147,26 +171,9 @@ pub async fn set_erp_ai_auto_run(
     }
 
     db::transaction(async |tx| {
-        crm_funnel::lock_funnel(tx, firm_id).await?;
-        let mut firm = tx
-            .query("SELECT * FROM firms WHERE id = $1")
-            .bind(firm_id)
-            .select_one_as::<crate::models::Firm>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
+        let firm = lock_firm(tx, firm_id).await?;
         let mut identity = firm.public_site_identity.clone().unwrap_or_default();
-        if enable && !identity.erp_ai_enabled {
-            return Err(invalid(
-                "erp_ai_auto_run_read_only",
-                "Ative a IA no ERP antes de configurar a execução automática de planos.",
-            ));
-        }
-        if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
-            return Err(invalid(
-                "erp_ai_auto_run_read_only",
-                "As configurações de IA do escritório foram alteradas em outra aba. Recarregue a página.",
-            ));
-        }
+        check_auto_run_allowed(&identity, enable, input.transfer_settings_revision)?;
         if identity.erp_ai_auto_run_read_only == enable {
             return Ok(());
         }
@@ -176,33 +183,63 @@ pub async fn set_erp_ai_auto_run(
             identity.erp_ai_auto_run_confirmed_by = Some(user.id);
         }
         identity.transfer_settings_revision = identity.transfer_settings_revision.saturating_add(1);
-
-        let action = if enable {
-            "firm.erp_ai_auto_run_enabled"
-        } else {
-            "firm.erp_ai_auto_run_disabled"
-        };
-        let kind = if enable {
-            "erp_ai_auto_run_enabled"
-        } else {
-            "erp_ai_auto_run_disabled"
-        };
-        update!(firm {
-            public_site_identity: Some(identity)
-        })
-        .await?;
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            action,
-            Some("Firm"),
-            Some(firm_id),
-            json!({ "kind": kind }),
-        )
-        .await?;
-        Ok(())
+        persist_auto_run_change(&user, firm_id, firm, identity, enable).await
     })
     .await?;
 
     Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+/// Auto-run can only be enabled while the ERP AI is on, and only against the current transfer revision.
+fn check_auto_run_allowed(
+    identity: &PublicSiteIdentity,
+    enable: bool,
+    transfer_settings_revision: Option<u64>,
+) -> laravel::Result<()> {
+    if enable && !identity.erp_ai_enabled {
+        return Err(invalid(
+            "erp_ai_auto_run_read_only",
+            "Ative a IA no ERP antes de configurar a execução automática de planos.",
+        ));
+    }
+    if transfer_settings_revision != Some(identity.transfer_settings_revision) {
+        return Err(invalid(
+            "erp_ai_auto_run_read_only",
+            "As configurações de IA do escritório foram alteradas em outra aba. Recarregue a página.",
+        ));
+    }
+    Ok(())
+}
+
+async fn persist_auto_run_change(
+    user: &User,
+    firm_id: i64,
+    mut firm: crate::models::Firm,
+    identity: PublicSiteIdentity,
+    enable: bool,
+) -> laravel::Result<()> {
+    let action = if enable {
+        "firm.erp_ai_auto_run_enabled"
+    } else {
+        "firm.erp_ai_auto_run_disabled"
+    };
+    let kind = if enable {
+        "erp_ai_auto_run_enabled"
+    } else {
+        "erp_ai_auto_run_disabled"
+    };
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        action,
+        Some("Firm"),
+        Some(firm_id),
+        json!({ "kind": kind }),
+    )
+    .await?;
+    Ok(())
 }

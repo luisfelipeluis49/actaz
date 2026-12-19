@@ -69,13 +69,51 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     let settlements = finance::title_settlements(ctx.firm.id, kind).await?;
     let charge_settings = finance_collection::charge_settings(ctx.firm.id).await?;
     let reminders = finance_collection::reminders_for_titles(ctx.firm.id).await?;
-    let charge_previews = if kind == "receber" {
-        finance_collection::charge_previews(ctx.firm.id, &titles, laravel::now().in_tz("America/Sao_Paulo")?.date())
-            .await?
-    } else {
-        Vec::new()
-    };
+    let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
     let preview_date = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    let (open_total, overdue_total, paid_total) = title_totals(&titles, &settlements)?;
+    Ok(inertia::render(
+        "Erp/Finance/Titles",
+        props! {
+            firm => ctx.firm,
+            kind => kind,
+            filters => json!({"status":filters.status,"overdue":filters.overdue,"due_from":filters.due_from,
+                "due_until":filters.due_until,"category_id":filters.category_id,"contact_id":filters.contact_id}),
+            accounts => accounts,
+            categories => categories,
+            titles => titles,
+            settlements => settlements,
+            charge_settings => charge_settings,
+            reminders => reminders,
+            charge_previews => charge_previews,
+            preview_date => preview_date,
+            collection_note => "Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados (CED arts. 52–54). Antes de cobrança judicial, é necessário renunciar ao mandato.",
+            totals => json!({"open_cents":open_total,"overdue_cents":overdue_total,"paid_period_cents":paid_total}),
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
+/// Charge previews are only computed for receivables.
+async fn title_charge_previews(
+    ctx: &FirmContext,
+    kind: &str,
+    titles: &[finance::FinanceTitle],
+) -> laravel::Result<Vec<finance_collection::ChargePreview>> {
+    if kind != "receber" {
+        return Ok(Vec::new());
+    }
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+    finance_collection::charge_previews(ctx.firm.id, titles, today).await
+}
+
+/// Open, overdue and paid-this-period totals in cents, as strings.
+fn title_totals(
+    titles: &[finance::FinanceTitle],
+    settlements: &[finance::TitleSettlement],
+) -> laravel::Result<(String, String, String)> {
     let open_total = titles
         .iter()
         .filter(|title| matches!(title.status.as_str(), "aberto" | "parcial"))
@@ -99,28 +137,7 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
         .filter_map(|row| row.entry_amount_cents.parse::<i128>().ok())
         .sum::<i128>()
         .to_string();
-    Ok(inertia::render(
-        "Erp/Finance/Titles",
-        props! {
-            firm => ctx.firm,
-            kind => kind,
-            filters => json!({"status":filters.status,"overdue":filters.overdue,"due_from":filters.due_from,
-                "due_until":filters.due_until,"category_id":filters.category_id,"contact_id":filters.contact_id}),
-            accounts => accounts,
-            categories => categories,
-            titles => titles,
-            settlements => settlements,
-            charge_settings => charge_settings,
-            reminders => reminders,
-            charge_previews => charge_previews,
-            preview_date => preview_date,
-            collection_note => "Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados (CED arts. 52–54). Antes de cobrança judicial, é necessário renunciar ao mandato.",
-            totals => json!({"open_cents":open_total,"overdue_cents":overdue_total,"paid_period_cents":paid_total}),
-        },
-    )
-    .without_ssr()
-    .encrypt_history(true)
-    .with_header("cache-control", "private, no-store"))
+    Ok((open_total, overdue_total, paid_total))
 }
 
 pub(super) async fn export_titles(
@@ -171,6 +188,35 @@ pub(super) async fn create_title(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let targets: TitleTargets = request.parse()?;
+    ensure_title_targets(&user, &ctx, &targets).await?;
+    let input: TitleInput = request.parse()?;
+    let amount = check_title_input(&input)?;
+    let member_id = finance_member_id(ctx.firm.id, user.id).await?;
+    finance::create_titles(
+        ctx.firm.id,
+        finance::NewTitle {
+            kind: &input.kind,
+            category_id: input.category_id,
+            default_account_id: input.default_account_id,
+            contact_id: input.contact_id,
+            legal_case_id: input.legal_case_id,
+            description: input.description.trim(),
+            document_number: input.document_number.as_deref(),
+            issued_on: &input.issued_on,
+            due_on: &input.due_on,
+            competence_month: &input.competence_month,
+            amount_cents: amount.unwrap(),
+            installments: input.installments,
+            created_by: member_id,
+            audit_user_id: user.id,
+        },
+    )
+    .await?;
+    Ok(Redirect::to(format!("/erp/financeiro/titulos?kind={}", input.kind)))
+}
+
+/// Checks the optional ids of a new title; a linked case must be visible to the user.
+async fn ensure_title_targets(user: &User, ctx: &FirmContext, targets: &TitleTargets) -> laravel::Result<()> {
     if let Some(id) = target_id(targets.category_id.as_ref()) {
         ensure_exists(ctx.firm.id, "finance_categories", id).await?;
     }
@@ -186,7 +232,11 @@ pub(super) async fn create_title(
             return Err(laravel::abort(404));
         }
     }
-    let input: TitleInput = request.parse()?;
+    Ok(())
+}
+
+/// Validates the new title's fields and returns the parsed total in cents.
+fn check_title_input(input: &TitleInput) -> laravel::Result<Option<i64>> {
     let amount = finance::parse_brl_cents(&input.amount_brl);
     if !["pagar", "receber"].contains(&input.kind.as_str())
         || !(2..=60).contains(&input.installments) && input.installments != 1
@@ -212,28 +262,42 @@ pub(super) async fn create_title(
             "O valor total deve permitir pelo menos R$ 0,01 em cada parcela.",
         ));
     }
-    let member_id = finance_member_id(ctx.firm.id, user.id).await?;
-    finance::create_titles(
-        ctx.firm.id,
-        finance::NewTitle {
-            kind: &input.kind,
-            category_id: input.category_id,
-            default_account_id: input.default_account_id,
-            contact_id: input.contact_id,
-            legal_case_id: input.legal_case_id,
-            description: input.description.trim(),
-            document_number: input.document_number.as_deref(),
-            issued_on: &input.issued_on,
-            due_on: &input.due_on,
-            competence_month: &input.competence_month,
-            amount_cents: amount.unwrap(),
-            installments: input.installments,
-            created_by: member_id,
-            audit_user_id: user.id,
-        },
+    Ok(amount)
+}
+
+/// Separation of duties: the user settling or cancelling a title must not be its creator.
+async fn enforce_title_sod(user: &User, ctx: &FirmContext, id: i64) -> laravel::Result<()> {
+    let creator_user_id = db::query!(
+        "SELECT fu.user_id FROM finance_titles t
+         JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
+         WHERE t.firm_id = {ctx.firm.id} AND t.id = {id}"
     )
+    .scalar::<i64>()
     .await?;
-    Ok(Redirect::to(format!("/erp/financeiro/titulos?kind={}", input.kind)))
+    sod::enforce(
+        ctx.firm.id,
+        user.id,
+        creator_user_id,
+        SodRule::FinanceTitleSettle,
+        "FinanceTitle",
+        id,
+    )
+    .await
+}
+
+/// Parses the settlement amounts; principal must be positive, the rest non-negative.
+fn parse_settlement_amounts(input: &TitleSettlementInput) -> laravel::Result<(i64, i64, i64)> {
+    let principal = finance::parse_brl_cents(&input.principal_brl);
+    let extra = finance::parse_brl_cents(&input.acrescimo_brl);
+    let discount = finance::parse_brl_cents(&input.desconto_brl);
+    if principal.is_none_or(|value| value <= 0)
+        || extra.is_none_or(|value| value < 0)
+        || discount.is_none_or(|value| value < 0)
+        || !valid_date(&input.paid_on)
+    {
+        return Err(field_error("principal_brl", "Informe valores válidos para a baixa."));
+    }
+    Ok((principal.unwrap(), extra.unwrap(), discount.unwrap()))
 }
 
 pub(super) async fn settle_title(
@@ -252,41 +316,17 @@ pub(super) async fn settle_title(
     }
     let input: TitleSettlementInput = request.parse()?;
     ensure_exists(ctx.firm.id, "finance_accounts", input.account_id).await?;
-    let creator_user_id = db::query!(
-        "SELECT fu.user_id FROM finance_titles t
-         JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
-         WHERE t.firm_id = {ctx.firm.id} AND t.id = {id}"
-    )
-    .scalar::<i64>()
-    .await?;
-    sod::enforce(
-        ctx.firm.id,
-        user.id,
-        creator_user_id,
-        SodRule::FinanceTitleSettle,
-        "FinanceTitle",
-        id,
-    )
-    .await?;
-    let principal = finance::parse_brl_cents(&input.principal_brl);
-    let extra = finance::parse_brl_cents(&input.acrescimo_brl);
-    let discount = finance::parse_brl_cents(&input.desconto_brl);
-    if principal.is_none_or(|value| value <= 0)
-        || extra.is_none_or(|value| value < 0)
-        || discount.is_none_or(|value| value < 0)
-        || !valid_date(&input.paid_on)
-    {
-        return Err(field_error("principal_brl", "Informe valores válidos para a baixa."));
-    }
+    enforce_title_sod(&user, &ctx, id).await?;
+    let (principal, extra, discount) = parse_settlement_amounts(&input)?;
     let member_id = finance_member_id(ctx.firm.id, user.id).await?;
     finance::settle_title(
         ctx.firm.id,
         id,
         finance::NewSettlement {
             account_id: input.account_id,
-            principal_cents: principal.unwrap(),
-            acrescimo_cents: extra.unwrap(),
-            desconto_cents: discount.unwrap(),
+            principal_cents: principal,
+            acrescimo_cents: extra,
+            desconto_cents: discount,
             paid_on: &input.paid_on,
             created_by: member_id,
             audit_user_id: user.id,
@@ -323,22 +363,7 @@ pub(super) async fn cancel_title(
     ensure_exists(ctx.firm.id, "finance_titles", id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, id).await?;
     let kind = finance_title_kind(ctx.firm.id, id).await?;
-    let creator_user_id = db::query!(
-        "SELECT fu.user_id FROM finance_titles t
-         JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
-         WHERE t.firm_id = {ctx.firm.id} AND t.id = {id}"
-    )
-    .scalar::<i64>()
-    .await?;
-    sod::enforce(
-        ctx.firm.id,
-        user.id,
-        creator_user_id,
-        SodRule::FinanceTitleSettle,
-        "FinanceTitle",
-        id,
-    )
-    .await?;
+    enforce_title_sod(&user, &ctx, id).await?;
     if !db::query!(
         "SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={ctx.firm.id} AND finance_title_id={id}"
     )

@@ -94,6 +94,25 @@ pub(super) async fn cash_flow_index(
     .with_header("cache-control", "private, no-store"))
 }
 
+/// Fluxo-de-caixa CSV: a header line followed by one line per bucket.
+fn cash_flow_csv(rows: Vec<finance_collection::CashFlowRow>) -> String {
+    let mut csv = vec!["periodo,bucket,realizado_entrada_centavos,realizado_saida_centavos,projetado_entrada_centavos,projetado_saida_centavos,despesa_pessoal_centavos,saldo_corrente_centavos".to_owned()];
+    csv.extend(rows.into_iter().map(|row| {
+        format!(
+            "{},{},{},{},{},{},{},{}",
+            csv_text_cell(&row.period),
+            csv_text_cell(&row.bucket),
+            row.realized_in_cents,
+            row.realized_out_cents,
+            row.projected_in_cents,
+            row.projected_out_cents,
+            row.personal_expense_cents,
+            row.running_balance_cents
+        )
+    }));
+    csv.join("\r\n") + "\r\n"
+}
+
 pub(super) async fn export_cash_flow(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -115,30 +134,15 @@ pub(super) async fn export_cash_flow(
         .unwrap_or("day");
     let rows = finance_collection::cash_flow(ctx.firm.id, &from, &until, grouping, account_id).await?;
     let row_count = rows.len();
-    let mut csv = vec!["periodo,bucket,realizado_entrada_centavos,realizado_saida_centavos,projetado_entrada_centavos,projetado_saida_centavos,despesa_pessoal_centavos,saldo_corrente_centavos".to_owned()];
-    csv.extend(rows.into_iter().map(|row| {
-        format!(
-            "{},{},{},{},{},{},{},{}",
-            csv_text_cell(&row.period),
-            csv_text_cell(&row.bucket),
-            row.realized_in_cents,
-            row.realized_out_cents,
-            row.projected_in_cents,
-            row.projected_out_cents,
-            row.personal_expense_cents,
-            row.running_balance_cents
-        )
-    }));
+    let body = cash_flow_csv(rows);
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "finance_cash_flow_csv", row_count).await?;
-    Ok(
-        Download::new("fluxo-de-caixa.csv", (csv.join("\r\n") + "\r\n").into_bytes())
-            .content_type("text/csv; charset=utf-8")
-            .with_headers([
-                ("cache-control", "private, no-store"),
-                ("x-content-type-options", "nosniff"),
-            ])
-            .into_response(),
-    )
+    Ok(Download::new("fluxo-de-caixa.csv", body.into_bytes())
+        .content_type("text/csv; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
 }
 
 pub(super) async fn aging_index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {

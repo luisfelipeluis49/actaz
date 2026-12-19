@@ -46,12 +46,9 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/crm/captura/{id}/status", update_status);
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<CaptureQuery>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(ChannelCaptureEntryPolicy::view_any, ctx.firm.id).await?;
-    let can_manage = ChannelCaptureEntryPolicy::manage(&user, ctx.firm.id).await;
-
-    let filters = InboxFilters {
+/// Keeps only the query values the inbox understands; unknown channels and statuses are ignored.
+fn inbox_filters(raw: &CaptureQuery) -> InboxFilters {
+    InboxFilters {
         channel: raw
             .canal
             .as_deref()
@@ -70,11 +67,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<C
         assigned: raw.atribuido.clone(),
         potential_duplicate_only: raw.duplicado.as_deref() == Some("1"),
         needs_human_reply_only: raw.resposta.as_deref() == Some("1"),
-    };
+    }
+}
 
-    let entries = inbox::list_entries(ctx.firm.id, &filters, user.id).await?;
-    let firm_id = ctx.firm.id;
-    let members = query!(
+/// Active members of the firm, for the assignment picker.
+async fn firm_members(firm_id: i64) -> laravel::Result<Vec<FirmMemberOption>> {
+    query!(
         "SELECT u.id AS user_id, u.name
          FROM firm_user fu
          JOIN users u ON u.id = fu.user_id
@@ -82,7 +80,17 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<C
          ORDER BY u.name ASC, u.id ASC"
     )
     .select_as::<FirmMemberOption>()
-    .await?;
+    .await
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<CaptureQuery>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(ChannelCaptureEntryPolicy::view_any, ctx.firm.id).await?;
+    let can_manage = ChannelCaptureEntryPolicy::manage(&user, ctx.firm.id).await;
+
+    let filters = inbox_filters(&raw);
+    let entries = inbox::list_entries(ctx.firm.id, &filters, user.id).await?;
+    let members = firm_members(ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Crm/Capture",
