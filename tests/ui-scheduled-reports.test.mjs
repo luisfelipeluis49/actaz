@@ -14,7 +14,9 @@ const { default: Page } = await bundle('resources/js/pages/Erp/Relatorios/Index.
 const fmt = await bundle('resources/js/components/erp/relatorios/schedule-format.ts', 'ui-sched-format');
 const h = React.createElement;
 
-const AUTH = { user: { name: 'Ana Souza', email: 'ana@escritorio.test' }, permissions: [], is_administrator: false };
+const ALL_PERMISSIONS = ['relatorios.ver', 'exportar.dados', 'finance.view', 'jurimetria.ver'];
+const USER = { name: 'Ana Souza', email: 'ana@escritorio.test' };
+let AUTH = { user: USER, permissions: ALL_PERMISSIONS, is_administrator: false };
 const TABS = ['kpis', 'tarefas', 'financeiro', 'conversao', 'perdas', 'exito'];
 const MEMBERS = [
     { id: 7, name: 'Ana Souza' },
@@ -137,6 +139,22 @@ await test('manager view: lists schedules with pt-BR cadence, period, status, da
     assert.ok(buttonByText(section(), 'Novo agendamento'));
     const edit = buttonByText(card(1), 'Editar');
     assert.equal(document.getElementById(edit.getAttribute('aria-describedby')).textContent, 'Agendamento 1');
+});
+
+await test('tab permissions: hidden tabs in the form and no manager actions on schedules the user cannot manage', async () => {
+    AUTH = { user: USER, permissions: ['relatorios.ver', 'exportar.dados'], is_administrator: true };
+    try {
+        await renderPage({ scheduled_reports: [schedule(1), schedule(2, { report_tab: 'financeiro' })] });
+        assert.ok(buttonByText(card(1), 'Editar'));
+        for (const label of ['Editar', 'Pausar', 'Excluir']) {
+            assert.equal(buttonByText(card(2), label), undefined, label);
+        }
+        await act(() => buttonByText(section(), 'Novo agendamento').click());
+        const options = [...field('report_tab').options].map((o) => o.value);
+        assert.deepEqual(options, ['kpis', 'tarefas', 'conversao', 'perdas']);
+    } finally {
+        AUTH = { user: USER, permissions: ALL_PERMISSIONS, is_administrator: false };
+    }
 });
 
 await test('create form: client validation blocks an empty submit and shows alerts', async () => {

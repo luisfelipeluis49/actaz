@@ -61,6 +61,15 @@ const RESPONSIBLE_TABS = ['kpis', 'tarefas', 'exito'];
 export const scheduleUrl = (id: number, action?: string) =>
     action ? `${SCHEDULES_PATH}/${id}/${action}` : `${SCHEDULES_PATH}/${id}`;
 
+/** Extra permission each tab needs on top of `relatorios.ver` (src/models/scheduled_report.rs). */
+const TAB_PERMISSIONS: Record<string, string> = { financeiro: 'finance.view', exito: 'jurimetria.ver' };
+
+/** Whether a member with these permission keys may schedule or manage this report tab. */
+export function canUseTab(tab: string, permissions: readonly string[]): boolean {
+    const needed = TAB_PERMISSIONS[tab];
+    return needed === undefined || permissions.includes(needed);
+}
+
 /** Whether the report tab accepts a responsible-member filter. */
 export function usesResponsible(tab: string): boolean {
     return RESPONSIBLE_TABS.includes(tab);

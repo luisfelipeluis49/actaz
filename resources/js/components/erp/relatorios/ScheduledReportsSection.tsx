@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { scheduleText } from '../../../i18n/relatorios';
 import { Button } from '../../ui';
-import type { Member, ScheduledReport, ScheduleOutboxFailure } from './schedule-format';
+import { canUseTab, type Member, type ScheduledReport, type ScheduleOutboxFailure } from './schedule-format';
 import { ScheduleCard } from './ScheduleCard';
 import { ScheduleFormDialog } from './ScheduleFormDialog';
 import { ScheduleOutboxFailures } from './ScheduleOutboxFailures';
@@ -13,6 +13,8 @@ export interface ScheduledReportsProps {
     failures: ScheduleOutboxFailure[];
     tabs: string[];
     members: Member[];
+    /** The viewer's permission keys (`auth.permissions`), used to hide tabs the server would refuse. */
+    permissions: readonly string[];
 }
 
 /** Which dialog is open: none, the create form, or the edit form of one schedule. */
@@ -42,8 +44,10 @@ function SectionHeader({ canManage, onCreate }: { canManage: boolean; onCreate: 
 }
 
 /** "Entregas agendadas por e-mail" (#222): schedules, their recent runs and recent delivery failures. */
-export function ScheduledReportsSection({ canManage, schedules, failures, tabs, members }: ScheduledReportsProps) {
+export function ScheduledReportsSection(props: ScheduledReportsProps) {
+    const { canManage, schedules, failures, tabs, members, permissions } = props;
     const [editing, setEditing] = useState<Editing>(null);
+    const formTabs = tabs.filter((tab) => canUseTab(tab, permissions) || tab === editing?.schedule?.report_tab);
     return (
         <section aria-labelledby="agendamentos-titulo" className="space-y-4" data-schedule="section">
             <SectionHeader canManage={canManage} onCreate={() => setEditing({ schedule: null })} />
@@ -58,7 +62,7 @@ export function ScheduledReportsSection({ canManage, schedules, failures, tabs, 
                             <ScheduleCard
                                 schedule={schedule}
                                 members={members}
-                                canManage={canManage}
+                                canManage={canManage && canUseTab(schedule.report_tab, permissions)}
                                 onEdit={(item) => setEditing({ schedule: item })}
                             />
                         </li>
@@ -69,7 +73,7 @@ export function ScheduledReportsSection({ canManage, schedules, failures, tabs, 
             {canManage && editing && (
                 <ScheduleFormDialog
                     schedule={editing.schedule}
-                    tabs={tabs}
+                    tabs={formTabs}
                     members={members}
                     onClose={() => setEditing(null)}
                 />

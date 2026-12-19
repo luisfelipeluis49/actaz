@@ -40,6 +40,7 @@ function StatusBanner() {
 }
 
 function Schedules(props: Props) {
+    const auth = usePage<{ auth?: { permissions?: string[] } }>().props.auth;
     const canManage = props.can_manage_schedules ?? false;
     const schedules = props.scheduled_reports ?? [];
     const failures = props.schedule_outbox_failures ?? [];
@@ -51,6 +52,7 @@ function Schedules(props: Props) {
             failures={failures}
             tabs={props.tabs}
             members={props.members}
+            permissions={auth?.permissions ?? []}
         />
     );
 }
