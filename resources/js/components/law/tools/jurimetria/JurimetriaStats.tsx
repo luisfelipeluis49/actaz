@@ -5,9 +5,11 @@ import { days, type Group, integer, interval, pct, type Summary } from './types'
 function Kpi({ label, value, extra }: { label: string; value: string; extra?: string }) {
     return (
         <Card surface="glass" className="p-4">
-            <dt className="text-sm text-foreground-muted">{label}</dt>
-            <dd className="mt-1 font-serif text-2xl text-foreground tabular-nums">{value}</dd>
-            {extra && <dd className="text-xs text-foreground-muted">{extra}</dd>}
+            <dl>
+                <dt className="text-sm text-foreground-muted">{label}</dt>
+                <dd className="mt-1 font-serif text-2xl text-foreground tabular-nums">{value}</dd>
+                {extra && <dd className="text-xs text-foreground-muted">{extra}</dd>}
+            </dl>
         </Card>
     );
 }
@@ -16,7 +18,7 @@ function Kpi({ label, value, extra }: { label: string; value: string; extra?: st
 export function TotalsKpis({ total }: { total: Summary }) {
     return (
         <>
-            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <Kpi label={t.totals.n} value={integer.format(total.n)} />
                 <Kpi
                     label={t.totals.success}
@@ -25,7 +27,7 @@ export function TotalsKpis({ total }: { total: Summary }) {
                 />
                 <Kpi label={t.totals.settlement} value={pct(total.settlement_bp)} />
                 <Kpi label={t.totals.days} value={days(total.average_days)} />
-            </dl>
+            </div>
             <p className="text-xs text-foreground-muted">{t.successHelp}</p>
         </>
     );
