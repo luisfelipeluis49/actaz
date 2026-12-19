@@ -94,8 +94,15 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
     assert_title_and_billing_state(&flow, &number).await?;
     assert_issued_invoice_is_immutable(&flow, draft).await?;
     let title_id = title_id_for_number(firm.id, &number).await?;
+    assert_cancellation_exception_rejects_edits(&flow, draft, title_id).await;
+    assert_cancellation_state_and_audit(&flow, draft).await?;
+    assert_reissue_after_cancel(&flow, draft, category, &number).await
+}
+
+/// The cancellation exception releases time entries but must not let their minutes or rate change.
+async fn assert_cancellation_exception_rejects_edits(flow: &Flow, draft: i64, title_id: i64) {
     assert_cancellation_exception_rejects(
-        &flow,
+        flow,
         draft,
         title_id,
         "UPDATE time_entries SET status='aprovado',invoice_id=NULL,minutes=minutes+1 WHERE firm_id=$1 AND id=$2",
@@ -103,15 +110,13 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
     )
     .await;
     assert_cancellation_exception_rejects(
-        &flow,
+        flow,
         draft,
         title_id,
         "UPDATE time_entries SET status='aprovado',invoice_id=NULL,rate_cents_snapshot=rate_cents_snapshot+1 WHERE firm_id=$1 AND id=$2",
         "the cancellation exception must not permit rate changes",
     )
     .await;
-    assert_cancellation_state_and_audit(&flow, draft).await?;
-    assert_reissue_after_cancel(&flow, draft, category, &number).await
 }
 
 #[laravel::test]
