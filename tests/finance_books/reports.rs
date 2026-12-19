@@ -239,8 +239,8 @@ async fn seed_autonomo_reversals(
     )
     .await?;
     seed_reversed_expense(
-        &firm,
-        &admin,
+        firm,
+        admin,
         bank,
         expense_category,
         (5_000, "Despesa de prática", "2027-04-05"),
@@ -248,8 +248,8 @@ async fn seed_autonomo_reversals(
     )
     .await?;
     seed_reversed_expense(
-        &firm,
-        &admin,
+        firm,
+        admin,
         bank,
         personal_category,
         (9_999, "Despesa pessoal", "2027-04-06"),

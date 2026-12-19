@@ -125,8 +125,8 @@ async fn seed_personal_and_realized(
     personal: i64,
 ) -> laravel::Result<i64> {
     let personal_dec = plain_entry(
-        &firm,
-        &admin,
+        firm,
+        admin,
         bank,
         personal,
         "saida",
@@ -137,8 +137,8 @@ async fn seed_personal_and_realized(
     )
     .await?;
     plain_entry(
-        &firm,
-        &admin,
+        firm,
+        admin,
         bank,
         revenue,
         "entrada",

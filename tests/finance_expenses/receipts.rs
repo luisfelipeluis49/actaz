@@ -79,7 +79,7 @@ async fn assert_receipt_stored_encrypted(
             .starts_with(&format!("case-expenses/{}/{expense_id}/", firm_id))
     );
     assert!(!receipt.1.contains("nota fiscal"));
-    assert_eq!(receipt.2, hex::encode(sha2::Sha256::digest(&pdf)));
+    assert_eq!(receipt.2, hex::encode(sha2::Sha256::digest(pdf)));
     assert_eq!(receipt.3, pdf.len() as i64);
     assert_eq!(receipt.4, "application/pdf");
     assert_eq!(receipt.5.as_str(), "nota fiscal.pdf");
