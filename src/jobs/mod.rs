@@ -82,6 +82,9 @@ pub use sweep_whatsapp::SweepWhatsapp;
 mod generate_lgpd_export;
 
 pub use generate_lgpd_export::GenerateLgpdExport;
+mod deliver_outbound_webhooks;
+
+pub use deliver_outbound_webhooks::DeliverOutboundWebhooks;
 
 // Notifications & durable mail outbox (#101)
 mod deliver_mail_outbox;

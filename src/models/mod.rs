@@ -39,7 +39,9 @@ pub mod legal_case;
 pub mod member_oab_registration;
 pub mod notification;
 pub mod opportunity;
+pub mod outbound_webhook;
 pub mod payment;
+pub mod personal_access_token;
 pub mod portal;
 pub mod process_monitor;
 pub mod profile;
@@ -118,10 +120,15 @@ pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
 pub use notification::{MailOutbox, MailOutboxPolicy, NotificationPreference, NotificationPreferencePolicy};
+pub use outbound_webhook::{
+    DELIVERY_STATUS_DELIVERED, DELIVERY_STATUS_FAILED, DELIVERY_STATUS_PENDING, OutboundWebhook,
+    OutboundWebhookDelivery, OutboundWebhookPolicy,
+};
 pub use payment::{
     FinanceCharge, FinanceChargePolicy, PaymentProviderConnection, PaymentProviderConnectionPolicy,
     PaymentWebhookInbox, PaymentWebhookInboxPolicy,
 };
+pub use personal_access_token::{PersonalAccessToken, PersonalAccessTokenPolicy};
 pub use portal::{
     MANAGE_PORTAL_PERMISSION, PORTAL_ACCESS_STATUSES, PortalAccess, PortalAccessPolicy, PortalAuditLog,
     PortalLoginToken, PortalSession,

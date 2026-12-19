@@ -14,12 +14,28 @@ use crate::services::security_hardening::requires_two_factor_enrolment;
 /// (idle timeout, max session age, and `require_2fa_for_admins`) on the very next request.
 #[middleware]
 pub async fn ensure_active_membership(request: Request, next: Next) -> laravel::Result<Response> {
+    if carries_personal_access_token(&request) {
+        return Err(laravel::abort(403));
+    }
     let path = request.path();
     let skip_check = path == "/logout" || path.starts_with("/portal/") || path == "/portal";
     if !skip_check && let Some(redirect) = Box::pin(check_active_membership(&request, path)).await? {
         return Ok(redirect);
     }
     Ok(Box::pin(next.run(request)).await)
+}
+
+fn carries_personal_access_token(request: &Request) -> bool {
+    let Some(header) = request.header("authorization") else {
+        return false;
+    };
+    let Some((scheme, token)) = header.split_once(' ') else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("bearer")
+        && token
+            .trim()
+            .starts_with(crate::services::public_api::tokens::TOKEN_HEADER_PREFIX)
 }
 
 type Membership = (i64, i64, Option<Timestamp>);

@@ -16,23 +16,38 @@ export const router = {
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
 };
 
-/** useForm subset: data/setData/errors/processing, transform() and put() recording the payload. */
+/** useForm subset supporting both __INERTIA_FORM_ERRORS__ (initial) and __INERTIA_ERRORS__ (submit). */
 export function useForm(initial) {
-    const [data, setState] = useState(initial);
-    const transformer = useRef((value) => value);
-    const errors = globalThis.__INERTIA_FORM_ERRORS__ ?? {};
-    const setData = (key, value) => setState((current) => ({ ...current, [key]: value }));
-    const send = (method) => (url) => globalThis.__INERTIA_CALLS__.push([method, url, transformer.current(data)]);
+    const [data, setDataState] = useState(initial);
+    const [localErrors, setErrors] = useState({});
+    const transformRef = useRef((value) => value);
+    const errors = { ...globalThis.__INERTIA_FORM_ERRORS__, ...localErrors };
+    const setData = (keyOrData, value) =>
+        setDataState((prev) => (typeof keyOrData === 'string' ? { ...prev, [keyOrData]: value } : keyOrData));
+    const send =
+        (method) =>
+        (url, options = {}) => {
+            globalThis.__INERTIA_CALLS__.push([method, url, transformRef.current(data)]);
+            const failure = globalThis.__INERTIA_ERRORS__;
+            if (failure) setErrors(failure);
+            else options.onSuccess?.();
+        };
     return {
         data,
-        setData,
         errors,
         processing: false,
-        transform: (callback) => {
-            transformer.current = callback;
-        },
-        put: send('put'),
+        setData,
         post: send('post'),
+        put: send('put'),
+        patch: send('patch'),
+        delete: send('delete'),
+        transform: (fn) => {
+            transformRef.current = fn;
+        },
+        setError: (key, message) =>
+            setErrors((prev) => ({ ...prev, ...(typeof key === 'string' ? { [key]: message } : key) })),
+        clearErrors: () => setErrors({}),
+        reset: () => setDataState(initial),
     };
 }
 
@@ -46,34 +61,4 @@ export function Link({ href, children, ...rest }) {
 
 export function Form({ action, method, children, ...rest }) {
     return createElement('form', { action, method, ...rest }, children);
-}
-
-// useForm: real React state for data/errors; post() records [method, url, payload] in __INERTIA_CALLS__
-// and, when globalThis.__INERTIA_ERRORS__ is set, reports those errors instead of succeeding.
-export function useForm(initial) {
-    const [data, setDataState] = useState(initial);
-    const [errors, setErrors] = useState({});
-    const transformRef = useRef((value) => value);
-    const setData = (keyOrData, value) =>
-        setDataState((prev) => (typeof keyOrData === 'string' ? { ...prev, [keyOrData]: value } : keyOrData));
-    const post = (url, options = {}) => {
-        globalThis.__INERTIA_CALLS__.push(['post', url, transformRef.current(data)]);
-        const failure = globalThis.__INERTIA_ERRORS__;
-        if (failure) setErrors(failure);
-        else options.onSuccess?.();
-    };
-    return {
-        data,
-        errors,
-        processing: false,
-        setData,
-        post,
-        transform: (fn) => {
-            transformRef.current = fn;
-        },
-        setError: (key, message) =>
-            setErrors((prev) => ({ ...prev, ...(typeof key === 'string' ? { [key]: message } : key) })),
-        clearErrors: () => setErrors({}),
-        reset: () => setDataState(initial),
-    };
 }
