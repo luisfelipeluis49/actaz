@@ -28,6 +28,7 @@ mod confidentiality_lgpd;
 mod connectors;
 mod contact_consent_migration;
 mod contact_key_rotation;
+mod contact_match_keys;
 mod court_calendar;
 mod court_calendar_2027;
 mod court_calendar_engine;

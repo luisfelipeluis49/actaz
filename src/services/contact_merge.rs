@@ -412,6 +412,7 @@ async fn absorb_source(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()
         .bind(ids.source_id)
         .statement()
         .await?;
+    crate::services::contact_match_keys::recompute_for_contact(tx, ids.firm_id, ids.target_id).await?;
     Ok(())
 }
 
