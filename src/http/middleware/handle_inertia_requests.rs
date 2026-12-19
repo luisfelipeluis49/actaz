@@ -104,11 +104,7 @@ async fn supervisor_name(member: &FirmUser) -> laravel::Result<Option<String>> {
 
 async fn unread_notifications(member: &FirmUser) -> laravel::Result<Vec<InAppNotification>> {
     InAppNotification::query()
-        .filter(
-            InAppNotification::firm_id.eq(member.firm_id)
-                & InAppNotification::user_id.eq(member.user_id)
-                & InAppNotification::read_at.is_null(),
-        )
+        .filter(InAppNotification::visible_to(member.user_id, member.firm_id) & InAppNotification::read_at.is_null())
         .order_by(InAppNotification::id.desc())
         .limit(10)
         .get()
@@ -116,13 +112,11 @@ async fn unread_notifications(member: &FirmUser) -> laravel::Result<Vec<InAppNot
 }
 
 async fn unread_notifications_count(member: &FirmUser) -> laravel::Result<i64> {
-    Ok(laravel::db::query!(
-        "SELECT COUNT(*) FROM in_app_notifications
-         WHERE firm_id = {member.firm_id} AND user_id = {member.user_id} AND read_at IS NULL"
-    )
-    .scalar::<i64>()
-    .await?
-    .unwrap_or(0))
+    let count = InAppNotification::query()
+        .filter(InAppNotification::visible_to(member.user_id, member.firm_id) & InAppNotification::read_at.is_null())
+        .count()
+        .await?;
+    Ok(count as i64)
 }
 
 async fn site_identity_checklist(member: &FirmUser) -> laravel::Result<Value> {

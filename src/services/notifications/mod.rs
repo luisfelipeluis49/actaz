@@ -232,14 +232,15 @@ async fn insert_notification_tx(
 ) -> laravel::Result<Option<i64>> {
     tx.query(
         "INSERT INTO in_app_notifications (
-            firm_id, user_id, kind, title, body, link_url, dedupe_key, digest_sent_at, created_at
+            firm_id, user_id, legal_case_id, kind, title, body, link_url, dedupe_key, digest_sent_at, created_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (firm_id, user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
         RETURNING id",
     )
     .bind(payload.firm_id)
     .bind(user_id)
+    .bind(payload.legal_case_id)
     .bind(&payload.kind)
     .bind(&payload.title)
     .bind(&payload.body)

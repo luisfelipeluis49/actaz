@@ -107,8 +107,17 @@ async fn create_notification_preferences(tx: &mut Transaction<'_>) -> laravel::R
 async fn alter_in_app_notifications(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "ALTER TABLE in_app_notifications
+         ADD COLUMN legal_case_id BIGINT NULL REFERENCES legal_cases(id) ON DELETE CASCADE,
          ADD COLUMN dedupe_key VARCHAR(160) NULL,
          ADD COLUMN digest_sent_at TIMESTAMPTZ NULL",
+    )
+    .statement()
+    .await?;
+
+    tx.query(
+        "CREATE INDEX in_app_notifications_case_idx
+         ON in_app_notifications (firm_id, legal_case_id)
+         WHERE legal_case_id IS NOT NULL",
     )
     .statement()
     .await?;

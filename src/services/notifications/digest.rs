@@ -1,6 +1,7 @@
 use laravel::db;
 use laravel::time::Timestamp;
 
+use crate::models::LegalCase;
 use crate::models::notification::DELIVERY_DAILY_DIGEST;
 use crate::services::mail_outbox::{self, CATEGORY_NOTIFICATION_DIGEST, NewOutboxMail};
 use crate::services::stagnation::sao_paulo_date;
@@ -16,6 +17,7 @@ struct DigestRecipient {
 #[derive(db::FromRow)]
 struct DigestItem {
     id: i64,
+    legal_case_id: Option<i64>,
     title: String,
     body: String,
     link_url: Option<String>,
@@ -57,7 +59,8 @@ async fn send_user_digest(
     today: laravel::time::civil::Date,
 ) -> laravel::Result<bool> {
     db::transaction(async |tx| {
-        let items = claim_undigested_items(tx, recipient.firm_id, recipient.user_id).await?;
+        let claimed = claim_undigested_items(tx, recipient.firm_id, recipient.user_id).await?;
+        let items = filter_visible_items(recipient.firm_id, recipient.user_id, claimed).await?;
         if items.is_empty() {
             return Ok(false);
         }
@@ -93,7 +96,7 @@ async fn claim_undigested_items(
     user_id: i64,
 ) -> laravel::Result<Vec<DigestItem>> {
     tx.query(
-        "SELECT id, title, body, link_url
+        "SELECT id, legal_case_id, title, body, link_url
          FROM in_app_notifications
          WHERE firm_id = $1 AND user_id = $2
            AND read_at IS NULL AND digest_sent_at IS NULL
@@ -104,6 +107,16 @@ async fn claim_undigested_items(
     .bind(user_id)
     .select_as::<DigestItem>()
     .await
+}
+
+async fn filter_visible_items(firm_id: i64, user_id: i64, items: Vec<DigestItem>) -> laravel::Result<Vec<DigestItem>> {
+    let mut visible = Vec::with_capacity(items.len());
+    for item in items {
+        if LegalCase::can_view_id(user_id, firm_id, item.legal_case_id).await? {
+            visible.push(item);
+        }
+    }
+    Ok(visible)
 }
 
 async fn mark_digested(

@@ -253,6 +253,8 @@ pub struct InAppNotification {
     pub id: i64,
     pub firm_id: i64,
     pub user_id: i64,
+    #[serde(skip)]
+    pub legal_case_id: Option<i64>,
     pub kind: String,
     pub title: String,
     pub body: String,
@@ -287,6 +289,14 @@ impl InAppNotificationPolicy {
 }
 
 impl InAppNotification {
+    /// Notifications belonging to `(firm_id, user_id)` whose linked case (if any) the user can still view.
+    pub fn visible_to(user_id: i64, firm_id: i64) -> db::Condition {
+        InAppNotification::firm_id.eq(firm_id)
+            & InAppNotification::user_id.eq(user_id)
+            & (InAppNotification::legal_case_id.is_null()
+                | InAppNotification::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)))
+    }
+
     pub async fn notify(
         firm_id: i64,
         user_id: i64,
