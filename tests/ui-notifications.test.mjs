@@ -70,8 +70,9 @@ await test('bell: popover lists unread items on a solid body inside glass chrome
     assert.equal(panel.getAttribute('role'), 'dialog');
     assert.equal(panel.dataset.glass, 'frosted', 'popover frame is glass chrome');
     assert.ok(panel.contains(document.activeElement), 'focus moves into the panel');
-    const list = panel.querySelector('ul[aria-label="Notificações não lidas"]');
-    assert.match(list.className, /bg-surface/);
+    const body = panel.querySelector('[data-bell="body"]');
+    assert.match(body.className, /\bbg-surface\b/, 'all text sits on one solid body inside the glass frame');
+    const list = body.querySelector('ul[aria-label="Notificações não lidas"]');
     assert.equal(list.querySelector('[data-glass]'), null);
     const rows = list.querySelectorAll('li');
     assert.equal(rows.length, 2);
@@ -93,6 +94,7 @@ await test('bell: mark one and mark all POST to the backend', async () => {
     const one = panel.querySelector('button[aria-label="Marcar como lida: Prazo fatal 5"]');
     assert.equal(one.textContent, 'Marcar como lida');
     await act(() => one.click());
+    assert.equal(document.activeElement, panel.querySelector('h2'), 'focus stays in the panel');
     await act(() => buttonByText(panel, 'Marcar todas').click());
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [
         ['post', '/erp/notificacoes/5/ler'],

@@ -22,6 +22,11 @@ type BellProps = { notifications: InAppNotification[]; unreadCount: number };
 
 const post = (url: string) => router.post(url, {}, { preserveScroll: true });
 
+/** The clicked item disappears after the reload; keep focus inside the panel instead of on <body>. */
+function focusPanelHeading(from: HTMLElement) {
+    from.closest('[role="dialog"]')?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+}
+
 function ItemTitle({ item, onNavigate }: { item: InAppNotification; onNavigate: () => void }) {
     const href = safeLink(item.link_url);
     const className = 'text-sm font-semibold break-words text-foreground';
@@ -54,7 +59,10 @@ function BellItem({ item, onNavigate }: { item: InAppNotification; onNavigate: (
                 size="sm"
                 className="self-start"
                 aria-label={`Marcar como lida: ${item.title}`}
-                onClick={() => post(markReadUrl(item.id))}
+                onClick={(event) => {
+                    focusPanelHeading(event.currentTarget);
+                    post(markReadUrl(item.id));
+                }}
             >
                 Marcar como lida
             </Button>
@@ -86,7 +94,7 @@ function BellHeader({ unreadCount }: { unreadCount: number }) {
     );
 }
 
-/** Solid list body inside the glass popover: long text is never read on glass. */
+/** Scrollable list; it sits on the solid panel body, so no text is read on glass. */
 function BellList({ notifications, onNavigate }: { notifications: InAppNotification[]; onNavigate: () => void }) {
     if (notifications.length === 0) {
         return (
@@ -149,11 +157,13 @@ export function NotificationBell({ notifications, unreadCount }: BellProps) {
             onOpenChange={setOpen}
             className="w-[calc(100vw-1.5rem)] max-w-sm"
         >
-            <BellHeader unreadCount={unreadCount} />
-            <BellList notifications={notifications} onNavigate={close} />
-            <Link href={INBOX_URL} onClick={close} className={buttonClasses('secondary', 'sm', 'mt-3 w-full')}>
-                Ver todas as notificações
-            </Link>
+            <div data-bell="body" className="-m-2 rounded-control bg-surface p-3 shadow-elev-1">
+                <BellHeader unreadCount={unreadCount} />
+                <BellList notifications={notifications} onNavigate={close} />
+                <Link href={INBOX_URL} onClick={close} className={buttonClasses('secondary', 'sm', 'mt-3 w-full')}>
+                    Ver todas as notificações
+                </Link>
+            </div>
         </Popover>
     );
 }
