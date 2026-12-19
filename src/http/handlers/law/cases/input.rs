@@ -12,6 +12,8 @@ pub struct CaseFilters {
     pub case_type: Option<String>,
     #[validate(max_length(64))]
     pub practice_area: Option<String>,
+    #[validate(one_of("ativo", "passivo", "terceiro"))]
+    pub client_polo: Option<String>,
     pub responsible_user_id: Option<i64>,
     #[default = 1]
     #[validate(min_value(1))]
@@ -57,6 +59,8 @@ pub struct CaseInput {
     pub phase: Option<String>,
     #[validate(PracticeAreaRule)]
     pub practice_area: Option<String>,
+    #[validate(one_of("ativo", "passivo", "terceiro").message("Escolha um polo válido."))]
+    pub client_polo: Option<String>,
     #[validate(
         required_if(case_type, "extrajudicial").message("Informe o assunto do caso extrajudicial."),
         max_length(255).message("Use no máximo :max caracteres.")

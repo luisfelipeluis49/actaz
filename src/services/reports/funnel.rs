@@ -122,6 +122,7 @@ pub(super) async fn success_rate(
         period.from,
         period.until,
         responsible,
+        None,
     );
     let names: BTreeMap<i64, String> = members(firm_id).await?.into_iter().collect();
     let overview = jurimetrics::overview(&facts, &names.into_iter().collect());

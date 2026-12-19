@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::legal_case::CLIENT_POLOS;
 use crate::models::profile::FirmUserPolicy;
 use crate::models::{LegalCase, User};
 use crate::services::crm_funnel::field_error;
@@ -26,6 +27,8 @@ pub struct JurimetricsQuery {
     pub ate: Option<String>,
     /// A firm member's user id.
     pub responsavel: Option<String>,
+    /// Client's side (polo): `ativo`, `passivo`, or `terceiro`.
+    pub polo: Option<String>,
     /// An open case to estimate.
     pub processo: Option<String>,
 }
@@ -38,6 +41,7 @@ struct OpenCase {
     title: String,
     practice_area: Option<String>,
     court: Option<String>,
+    client_polo: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -55,7 +59,7 @@ pub async fn index(
     let firm_id = ctx.firm.id;
     user.authorize(FirmUserPolicy::view_jurimetrics, firm_id).await?;
 
-    let (period, responsible) = parse_filters(&raw)?;
+    let (period, responsible, polo) = parse_filters(&raw)?;
 
     let all_facts = jurimetrics::load_facts(user.id, firm_id).await?;
     let members = reports::members(firm_id).await?;
@@ -63,7 +67,7 @@ pub async fn index(
 
     let estimate = requested_estimate(&user, firm_id, raw.processo.as_deref(), &all_facts).await?;
     let open_cases = open_cases(&user, firm_id).await?;
-    let facts = jurimetrics::filter(all_facts, period.from, period.until, responsible);
+    let facts = jurimetrics::filter(all_facts, period.from, period.until, responsible, polo.as_deref());
     let overview = jurimetrics::overview(&facts, &names);
 
     let members = member_options(members);
@@ -71,8 +75,9 @@ pub async fn index(
         "Erp/Law/Jurimetria/Index",
         props! {
             firm => ctx.firm,
-            filters => filters_json(&period, responsible, estimate.as_ref()),
+            filters => filters_json(&period, responsible, polo.as_deref(), estimate.as_ref()),
             members => members,
+            client_polos => CLIENT_POLOS,
             overview => overview,
             open_cases => open_cases,
             estimate => estimate,
@@ -88,17 +93,19 @@ pub async fn index(
 fn filters_json(
     period: &reports::Period,
     responsible: Option<i64>,
+    polo: Option<&str>,
     estimate: Option<&EstimateView>,
 ) -> serde_json::Value {
     json!({
         "de": period.filters.de(),
         "ate": period.filters.ate(),
         "responsavel": responsible,
+        "polo": polo,
         "processo": estimate.map(|view| view.case_id),
     })
 }
 
-fn parse_filters(raw: &JurimetricsQuery) -> laravel::Result<(reports::Period, Option<i64>)> {
+fn parse_filters(raw: &JurimetricsQuery) -> laravel::Result<(reports::Period, Option<i64>, Option<String>)> {
     let report_query = ReportQuery {
         de: raw.de.clone(),
         ate: raw.ate.clone(),
@@ -106,7 +113,20 @@ fn parse_filters(raw: &JurimetricsQuery) -> laravel::Result<(reports::Period, Op
         aba: None,
     };
     let period = reports::parse_period(&report_query, crate::services::crm_reports::current_month()?)?;
-    Ok((period, reports::parse_responsible(&report_query)?))
+    let responsible = reports::parse_responsible(&report_query)?;
+    let polo = parse_polo(raw.polo.as_deref())?;
+    Ok((period, responsible, polo))
+}
+
+fn parse_polo(raw: Option<&str>) -> laravel::Result<Option<String>> {
+    let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if CLIENT_POLOS.contains(&value) {
+        Ok(Some(value.to_owned()))
+    } else {
+        Err(field_error("polo", "Selecione um polo válido."))
+    }
 }
 
 async fn requested_estimate(
@@ -157,6 +177,7 @@ async fn estimate_for(
             case_id,
             legal_case.practice_area.as_deref(),
             legal_case.court.as_deref(),
+            legal_case.client_polo.as_deref(),
         ),
     })
 }
@@ -178,6 +199,7 @@ async fn open_cases(user: &User, firm_id: i64) -> laravel::Result<Vec<OpenCase>>
             title: case.title,
             practice_area: case.practice_area,
             court: case.court,
+            client_polo: case.client_polo,
         })
         .collect())
 }

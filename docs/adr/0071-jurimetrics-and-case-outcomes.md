@@ -36,4 +36,8 @@
 
 - Rates are descriptive. A firm with few recorded outcomes sees little; that is intended.
 - Outcomes must be filled in for the figures to mean anything; older cases start without one.
-- Known gaps: `legal_cases` does not record which side (polo) the client is on, so an outcome is always read from the client's side and the lawyer must record it that way; a follow-up could add the polo and let the statistics split by it. Court is free text (see `cases.md`), so "same court" is an exact string match. Screenshots are not attached.
+- Known gaps: court is free text (see `cases.md`), so "same court" is an exact string match. Screenshots are not attached.
+
+## Amendment (2026-12-19, #198)
+
+Migration `2026_12_19_003600_add_case_polo` adds `client_polo` (`ativo`, `passivo`, `terceiro`, enforced by a CHECK) to `legal_cases`. Because it is an enum key with no PII or free text, it stays unencrypted even on sealed cases and is included in the LGPD export of non-sealed cases alongside `outcome`. Jurimetrics adds `"polo"` to `DIMENSIONS` (`["area", "tribunal", "fase", "polo", "responsavel", "cliente", "periodo"]`), supports an optional `polo` query filter, and narrows `estimate()` by `(area, court, polo)` → `(area, polo)` → `(area, court)` → `(area)` (each step still requiring `>= MIN_SAMPLE` merits-decided cases).

@@ -3,6 +3,16 @@ use std::fmt::Write as _;
 use super::types::ExportPackage;
 use crate::services::lgpd_requests::zip;
 
+/// pt-BR label of a client polo for the export text.
+fn polo_label(polo: &str) -> &'static str {
+    match polo {
+        "ativo" => "polo ativo",
+        "passivo" => "polo passivo",
+        "terceiro" => "terceiro",
+        _ => "outro",
+    }
+}
+
 /// pt-BR label of a case outcome for the export text.
 fn outcome_label(outcome: &str) -> &'static str {
     match outcome {
@@ -96,11 +106,15 @@ fn write_legal_cases(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
+        let polo = lc
+            .client_polo
+            .as_deref()
+            .map_or_else(String::new, |value| format!(" — polo: {}", polo_label(value)));
         let outcome = lc
             .outcome
             .as_deref()
             .map_or_else(String::new, |value| format!(" — desfecho: {}", outcome_label(value)));
-        let _ = writeln!(out, "- {} ({number}) — status: {}{outcome}", lc.title, lc.status);
+        let _ = writeln!(out, "- {} ({number}) — status: {}{polo}{outcome}", lc.title, lc.status);
     }
 }
 

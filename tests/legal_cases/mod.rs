@@ -104,5 +104,6 @@ fn with(mut form: Vec<(&'static str, String)>, key: &'static str, value: &str) -
     form
 }
 
+mod polo;
 mod reads;
 mod writes;
