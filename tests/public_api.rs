@@ -243,3 +243,38 @@ async fn member_removal_revokes_personal_access_tokens(app: Application) -> lara
         .assert_unauthorized();
     Ok(())
 }
+
+#[laravel::test]
+async fn rotating_expired_pat_returns_422(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let issued = public_api::create_token(firm.id, admin.id, "Expired", &["cases:read".to_string()], Some(1)).await?;
+
+    app.travel(2.days());
+    app.post(format!("/adm/api/tokens/{}/rotate", issued.token.id))
+        .acting_as(&admin)
+        .json(json!({}))
+        .await
+        .assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn same_firm_non_admin_rotate_and_revoke_of_other_token_returns_404(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let other = member_with_permissions(&firm, &["law.cases.view"]).await?;
+    let issued = public_api::create_token(firm.id, admin.id, "Admin Only", &["cases:read".to_string()], None).await?;
+
+    app.post(format!("/adm/api/tokens/{}/rotate", issued.token.id))
+        .acting_as(&other)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    app.delete(format!("/adm/api/tokens/{}", issued.token.id))
+        .acting_as(&other)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

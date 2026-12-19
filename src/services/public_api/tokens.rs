@@ -222,7 +222,7 @@ async fn apply_revocation(
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         if row.user_id != actor_user_id && !is_admin {
-            return Err(laravel::abort(403));
+            return Err(laravel::abort(404));
         }
         if row.revoked_at.is_some() {
             return Ok((row, false));
@@ -275,7 +275,6 @@ pub async fn authenticate_bearer(raw_token: &str) -> laravel::Result<Option<Auth
     let permissions = membership.permission_keys().await?;
     let token_scopes = token.scope_list();
     let active_scopes = effective_scopes(&token_scopes, &permissions);
-    touch_last_used(token.firm_id, token.id, now_ts).await?;
 
     Ok(Some(AuthenticatedToken {
         token_id: token.id,
@@ -286,7 +285,8 @@ pub async fn authenticate_bearer(raw_token: &str) -> laravel::Result<Option<Auth
     }))
 }
 
-async fn touch_last_used(firm_id: i64, token_id: i64, now_ts: laravel::time::Timestamp) -> laravel::Result<()> {
+pub async fn touch_last_used(firm_id: i64, token_id: i64) -> laravel::Result<()> {
+    let now_ts = laravel::now().timestamp();
     db::query!(
         "UPDATE personal_access_tokens SET last_used_at = {now_ts} WHERE firm_id = {firm_id} AND id = {token_id}"
     )
@@ -297,10 +297,16 @@ async fn touch_last_used(firm_id: i64, token_id: i64, now_ts: laravel::time::Tim
 
 fn ensure_rotatable(row: &PersonalAccessToken, actor_user_id: i64, permissions: &[String]) -> laravel::Result<()> {
     if row.user_id != actor_user_id {
-        return Err(laravel::abort(403));
+        return Err(laravel::abort(404));
     }
     if row.revoked_at.is_some() {
         return Err(field_error("token", "Não é possível rotacionar um token revogado."));
+    }
+    if row.expires_at <= laravel::now().timestamp() {
+        return Err(field_error(
+            "token",
+            "Tokens expirados não podem ser rotacionados. Crie um novo token.",
+        ));
     }
     check_scopes(&row.scope_list(), permissions)?;
     Ok(())

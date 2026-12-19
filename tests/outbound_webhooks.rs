@@ -247,3 +247,69 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.as_str())
 }
+
+#[laravel::test]
+async fn sealing_case_after_enqueue_blocks_delivery_and_redelivery(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let (webhook, _) = create_case_webhook(firm.id, admin.id, "Seal Guard", "https://hooks.example.com/seal").await?;
+    let mut legal_case = create!(LegalCase::factory() { firm_id: firm.id, title: "Caso Inicial Aberto" }).await?;
+
+    assert_eq!(
+        webhooks_outbound::enqueue_event(firm.id, EVENT_CASE_CREATED, "legal_case", legal_case.id, false).await?,
+        1
+    );
+    legal_case.seal(admin.id).await?;
+
+    let fake = install_fake_transport(&app, 200);
+    assert_eq!(webhooks_outbound::process_due_deliveries(&fake, 10).await?, 1);
+    assert!(fake.captured().is_empty(), "sealed case must not emit outbound HTTP");
+
+    let delivery = latest_delivery(webhook.id).await?;
+    assert_eq!(delivery.status, "failed");
+    assert_eq!(
+        delivery.last_error.as_deref(),
+        Some("Entrega bloqueada: processo em segredo de justiça.")
+    );
+
+    app.post(format!(
+        "/adm/api/webhooks/{}/deliveries/{}/redeliver",
+        webhook.id, delivery.id
+    ))
+    .acting_as(&admin)
+    .json(json!({}))
+    .await
+    .assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stuck_pending_delivery_at_max_attempts_is_reaped_to_failed(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let (webhook, _) = create_case_webhook(firm.id, admin.id, "Reaper", "https://hooks.example.com/reaper").await?;
+    webhooks_outbound::enqueue_event(firm.id, EVENT_CASE_CREATED, "legal_case", 88, false).await?;
+
+    let delivery = latest_delivery(webhook.id).await?;
+    let past_ts = laravel::now().timestamp();
+    db::query!(
+        "UPDATE outbound_webhook_deliveries
+         SET status = 'pending', attempts = max_attempts, next_attempt_at = {past_ts}
+         WHERE firm_id = {firm.id} AND id = {delivery.id}"
+    )
+    .update()
+    .await?;
+
+    let fake = install_fake_transport(&app, 200);
+    assert_eq!(webhooks_outbound::process_due_deliveries(&fake, 10).await?, 0);
+    assert!(fake.captured().is_empty(), "exhausted delivery must not be dispatched");
+
+    let reaped = latest_delivery(webhook.id).await?;
+    assert_eq!(reaped.status, "failed");
+    assert_eq!(reaped.attempts, reaped.max_attempts);
+    assert_eq!(
+        reaped.last_error.as_deref(),
+        Some("Número máximo de tentativas excedido.")
+    );
+    Ok(())
+}

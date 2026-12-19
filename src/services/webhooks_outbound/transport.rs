@@ -48,6 +48,7 @@ async fn send_webhook(request: WebhookHttpRequest) -> Result<WebhookHttpResponse
         .await
         .map_err(WebhookTransportError)?;
     let client = laravel::http::client::reqwest::Client::builder()
+        .no_proxy()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(10))
         .resolve_to_addrs(&validated.host, &addrs)

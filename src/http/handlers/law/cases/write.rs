@@ -162,11 +162,10 @@ pub async fn update(
             crate::services::ged::recompute_case_documents_retention_in(tx, firm_id, legal_case.id, status, closed_on)
                 .await?;
         }
+        notify_case_updated(firm_id, &legal_case).await?;
         cancel_contact_follow_ups(firm_id, user_id, &legal_case).await
     })
     .await?;
-
-    notify_case_updated(ctx.firm.id, &legal_case).await?;
 
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso atualizado com sucesso."))
 }

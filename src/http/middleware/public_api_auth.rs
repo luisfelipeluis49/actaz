@@ -6,7 +6,7 @@ use laravel::rate_limit::{self, Limit};
 use serde_json::json;
 
 use crate::models::record_activity;
-use crate::services::public_api::{PublicApiRateLimitOverride, authenticate_bearer};
+use crate::services::public_api::{PublicApiRateLimitOverride, authenticate_bearer, touch_last_used};
 
 #[middleware]
 pub async fn require_public_api_token(
@@ -22,6 +22,7 @@ pub async fn require_public_api_token(
     let (per_token, per_firm) = rate_override.limits();
     rate_limit::attempt(&format!("pat:token:{}", auth.token_id), Limit::per_minute(per_token)).await??;
     rate_limit::attempt(&format!("pat:firm:{}", auth.firm_id), Limit::per_minute(per_firm)).await??;
+    touch_last_used(auth.firm_id, auth.token_id).await?;
 
     let method = request.method().as_str().to_string();
     let path = request.path().to_string();

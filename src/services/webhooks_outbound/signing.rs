@@ -40,7 +40,7 @@ pub fn verify_signature(
     if timestamp_header.trim() != ts.to_string() {
         return false;
     }
-    if (now_secs - ts).abs() > SIGNATURE_REPLAY_WINDOW_SECS {
+    if now_secs.abs_diff(ts) > SIGNATURE_REPLAY_WINDOW_SECS as u64 {
         return false;
     }
     let expected = compute_signature(secret, ts, body);
@@ -54,7 +54,10 @@ fn parse_signature_header(header: &str) -> Option<(i64, Vec<&str>)> {
     let mut sigs = Vec::new();
     for part in header.split(',').map(str::trim) {
         if let Some(raw_ts) = part.strip_prefix("t=") {
-            ts = raw_ts.parse::<i64>().ok();
+            if ts.is_some() {
+                return None;
+            }
+            ts = Some(raw_ts.parse::<i64>().ok()?);
         } else if let Some(sig) = part.strip_prefix("v1=")
             && !sig.is_empty()
         {
@@ -98,6 +101,24 @@ mod tests {
             r#"{"event":"case.created","resource_id":99}"#,
             &header,
             ts + 10,
+        ));
+    }
+
+    #[test]
+    fn rejects_duplicate_timestamp_and_handles_extreme_timestamps() {
+        let body = r#"{"event":"case.created","resource_id":10}"#;
+        let ts = 1_797_690_000;
+        let sig = super::compute_signature("whsec_new", ts, body);
+        let dup_header = format!("t={ts},t={ts},v1={sig}");
+        assert!(!verify_signature("whsec_new", &ts.to_string(), body, &dup_header, ts));
+
+        let min_header = build_signature_header("whsec_new", None, i64::MIN, body);
+        assert!(!verify_signature(
+            "whsec_new",
+            &i64::MIN.to_string(),
+            body,
+            &min_header,
+            ts
         ));
     }
 }

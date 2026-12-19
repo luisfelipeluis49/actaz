@@ -25,9 +25,16 @@ pub fn validate_webhook_url(raw: &str) -> Result<ValidatedWebhookUrl, String> {
     let port = parsed.port_or_known_default().unwrap_or(443);
     Ok(ValidatedWebhookUrl {
         url: parsed.to_string(),
-        host: host.to_ascii_lowercase(),
+        host: normalize_host(host),
         port,
     })
+}
+
+fn normalize_host(host: &str) -> String {
+    host.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
 }
 
 fn check_hostname(host: &str) -> Result<(), String> {
@@ -68,7 +75,8 @@ fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
         || v4.is_unspecified()
         || a == 0
         || (a == 100 && (64..=127).contains(&b))
-        || (a == 192 && b == 0 && c == 2)
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 192 && b == 88 && c == 99)
         || (a == 198 && (b == 18 || b == 19))
         || (a == 198 && b == 51 && c == 100)
         || (a == 203 && b == 0 && c == 113)
@@ -79,7 +87,7 @@ fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
     if let Some(mapped) = v6.to_ipv4_mapped() {
         return is_blocked_ipv4(mapped);
     }
-    if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+    if v6.to_ipv4().is_some() || v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
         return true;
     }
     let seg = v6.segments();
@@ -87,8 +95,18 @@ fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
     let is_link_local = (seg[0] & 0xffc0) == 0xfe80;
     let is_site_local = (seg[0] & 0xffc0) == 0xfec0;
     let is_documentation = seg[0] == 0x2001 && seg[1] == 0x0db8;
-    let is_ipv4_compat = seg[0..6] == [0, 0, 0, 0, 0, 0];
-    is_unique_local || is_link_local || is_site_local || is_documentation || is_ipv4_compat
+    let is_nat64_well_known = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2..6] == [0, 0, 0, 0];
+    let is_nat64_local = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001;
+    let is_6to4 = seg[0] == 0x2002;
+    let is_teredo = seg[0] == 0x2001 && seg[1] == 0x0000;
+    is_unique_local
+        || is_link_local
+        || is_site_local
+        || is_documentation
+        || is_nat64_well_known
+        || is_nat64_local
+        || is_6to4
+        || is_teredo
 }
 
 pub async fn resolve_and_validate(raw: &str) -> Result<(ValidatedWebhookUrl, Vec<SocketAddr>), String> {
@@ -138,6 +156,29 @@ mod tests {
         }
         assert!(!is_blocked_ip("93.184.216.34".parse().unwrap()));
         assert!(!is_blocked_ip("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()));
+    }
+
+    #[test]
+    fn blocks_transition_and_reserved_ipv4_and_ipv6_ranges() {
+        for raw in [
+            "192.0.0.1",
+            "192.88.99.1",
+            "::127.0.0.1",
+            "::10.0.0.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::1",
+            "2002:7f00:0001::1",
+            "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+        ] {
+            let ip: IpAddr = raw.parse().unwrap();
+            assert!(is_blocked_ip(ip), "expected {raw} to be blocked");
+        }
+    }
+
+    #[test]
+    fn strips_brackets_from_ipv6_literal_host() {
+        let validated = validate_webhook_url("https://[2606:2800:220:1:248:1893:25c8:1946]/hook").unwrap();
+        assert_eq!(validated.host, "2606:2800:220:1:248:1893:25c8:1946");
     }
 
     #[test]
