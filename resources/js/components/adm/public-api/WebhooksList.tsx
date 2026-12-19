@@ -12,18 +12,27 @@ const t = publicApiText.webhooks;
 
 type Pending = { kind: 'rotate' | 'remove'; webhook: WebhookRow } | null;
 
-/** Webhook cards (solid surfaces) with Editar, Rotacionar segredo and Excluir. */
-export function WebhooksList({ webhooks, events }: { webhooks: WebhookRow[]; events: EventOption[] }) {
-    const [editing, setEditing] = useState<WebhookRow | null>(null);
+function usePendingAction() {
     const [pending, setPending] = useState<Pending>(null);
-    const { submit, processing } = useSubmit();
-    const close = () => setPending(null);
+    const { submit, processing, errors, setErrors } = useSubmit();
+    const close = () => {
+        setPending(null);
+        setErrors({});
+    };
     const confirm = () => {
         if (!pending) return;
         const { kind, webhook } = pending;
         if (kind === 'rotate') submit('post', `/adm/api/webhooks/${webhook.id}/rotate-secret`, {}, close);
         else submit('delete', `/adm/api/webhooks/${webhook.id}`, {}, close);
     };
+    const error = errors.webhook ?? Object.values(errors)[0];
+    return { pending, setPending, processing, error, confirm, close };
+}
+
+/** Webhook cards (solid surfaces) with Editar, Rotacionar segredo and Excluir. */
+export function WebhooksList({ webhooks, events }: { webhooks: WebhookRow[]; events: EventOption[] }) {
+    const [editing, setEditing] = useState<WebhookRow | null>(null);
+    const { pending, setPending, processing, error, confirm, close } = usePendingAction();
     if (webhooks.length === 0) {
         return (
             <p className="rounded-card border border-border bg-surface p-4 text-sm text-foreground-muted">{t.empty}</p>
@@ -44,7 +53,13 @@ export function WebhooksList({ webhooks, events }: { webhooks: WebhookRow[]; eve
                     onClose={() => setEditing(null)}
                 />
             )}
-            <WebhookConfirm pending={pending} processing={processing} onConfirm={confirm} onClose={close} />
+            <WebhookConfirm
+                pending={pending}
+                processing={processing}
+                error={error}
+                onConfirm={confirm}
+                onClose={close}
+            />
         </>
     );
 }
@@ -111,7 +126,13 @@ function WebhookBadges({ webhook }: { webhook: WebhookRow }) {
     );
 }
 
-type ConfirmProps = { pending: Pending; processing: boolean; onConfirm: () => void; onClose: () => void };
+type ConfirmProps = {
+    pending: Pending;
+    processing: boolean;
+    error?: string;
+    onConfirm: () => void;
+    onClose: () => void;
+};
 
 function WebhookConfirm({ pending, ...rest }: ConfirmProps) {
     const rotate = pending?.kind === 'rotate';

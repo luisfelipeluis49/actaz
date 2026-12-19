@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { publicApiText } from '../../../i18n/publicApi';
 import { Button } from '../../ui';
@@ -25,6 +25,18 @@ type Props = {
     kind: 'token' | 'webhook';
 };
 
+/** Moves focus (and scroll) to the banner heading whenever a new secret is shown. */
+function useFocusOnReveal(secret: string | null, hidden: string | null) {
+    const ref = useRef<HTMLHeadingElement>(null);
+    const visible = Boolean(secret) && hidden !== secret;
+    useEffect(() => {
+        if (!visible) return;
+        ref.current?.focus();
+        ref.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [secret, visible]);
+    return ref;
+}
+
 /**
  * One-time secret banner. Solid, high-contrast surface (never glass) with a selectable monospace
  * value, a Copiar button that reports through an always-mounted polite live region, and Ocultar.
@@ -33,6 +45,7 @@ export function SecretReveal({ secret, title, label, kind }: Props) {
     const [hidden, setHidden] = useState<string | null>(null);
     const [feedback, setFeedback] = useState('');
     const id = useId();
+    const headingRef = useFocusOnReveal(secret, hidden);
     if (!secret || hidden === secret) {
         return null;
     }
@@ -47,7 +60,12 @@ export function SecretReveal({ secret, title, label, kind }: Props) {
             data-reveal={kind}
             className="rounded-card border-2 border-warning bg-surface p-4 text-foreground shadow-elev-1"
         >
-            <h2 id={`${id}-title`} className="font-serif text-lg text-foreground">
+            <h2
+                id={`${id}-title`}
+                ref={headingRef}
+                tabIndex={-1}
+                className="font-serif text-lg text-foreground outline-none"
+            >
                 {title}
             </h2>
             <p

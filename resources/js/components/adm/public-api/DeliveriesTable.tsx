@@ -11,6 +11,7 @@ import {
     TableHeaderCell,
     TableRow,
 } from '../../ui';
+import { errorText } from '../AdmUi';
 import type { DeliveryRow, WebhookRow } from './types';
 import { useSubmit } from './useSubmit';
 
@@ -28,7 +29,33 @@ type Props = { deliveries: DeliveryRow[]; webhooks: WebhookRow[] };
 /** Recent deliveries log: always a solid table. */
 export function DeliveriesTable({ deliveries, webhooks }: Props) {
     const names = new Map(webhooks.map((w) => [w.id, w.name]));
-    const { submit, processing } = useSubmit();
+    const { submit, processing, errors } = useSubmit();
+    const error = errors.delivery ?? Object.values(errors)[0];
+    return (
+        <>
+            {error && (
+                <p role="alert" data-delivery-error className={errorText}>
+                    {error}
+                </p>
+            )}
+            <DeliveriesGrid
+                deliveries={deliveries}
+                names={names}
+                disabled={processing}
+                onRedeliver={(delivery) => submit('post', redeliverUrl(delivery))}
+            />
+        </>
+    );
+}
+
+type GridProps = {
+    deliveries: DeliveryRow[];
+    names: Map<number, string>;
+    disabled: boolean;
+    onRedeliver: (delivery: DeliveryRow) => void;
+};
+
+function DeliveriesGrid({ deliveries, names, disabled, onRedeliver }: GridProps) {
     return (
         <Table caption={t.caption} captionHidden>
             <TableHead>
@@ -45,8 +72,8 @@ export function DeliveriesTable({ deliveries, webhooks }: Props) {
                         key={delivery.id}
                         delivery={delivery}
                         webhookName={names.get(delivery.webhook_id) ?? t.unknownWebhook}
-                        disabled={processing}
-                        onRedeliver={() => submit('post', redeliverUrl(delivery))}
+                        disabled={disabled}
+                        onRedeliver={() => onRedeliver(delivery)}
                     />
                 ))}
             </TableBody>

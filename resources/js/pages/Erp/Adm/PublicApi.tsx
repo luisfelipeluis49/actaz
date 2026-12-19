@@ -16,6 +16,7 @@ const t = publicApiText;
 /** Flash `status` shared by HandleInertiaRequests, plus page-level errors (e.g. rotating a revoked token). */
 function FlashMessages() {
     const { status, errors } = usePage<{ status?: string | null; errors?: Record<string, string> }>().props;
+    const pageError = errors?.token ?? errors?.webhook ?? errors?.delivery ?? errors?.error ?? errors?.message;
     return (
         <>
             {typeof status === 'string' && status !== '' && (
@@ -23,9 +24,9 @@ function FlashMessages() {
                     {status}
                 </Notice>
             )}
-            {errors?.token && (
+            {pageError && (
                 <Notice tone="danger" role="alert">
-                    {errors.token}
+                    {pageError}
                 </Notice>
             )}
         </>
@@ -75,14 +76,14 @@ export default function PublicApi(props: PublicApiProps) {
                 <p className="text-sm text-foreground-muted">{t.intro}</p>
                 <FlashMessages />
                 <SecretReveal
-                    key={props.revealed_token ?? 'none'}
+                    key={`token-${props.revealed_token ?? 'none'}`}
                     kind="token"
                     secret={props.revealed_token}
                     title={t.reveal.tokenTitle}
                     label={t.reveal.tokenLabel}
                 />
                 <SecretReveal
-                    key={props.revealed_webhook_secret ?? 'none'}
+                    key={`webhook-${props.revealed_webhook_secret ?? 'none'}`}
                     kind="webhook"
                     secret={props.revealed_webhook_secret}
                     title={t.reveal.webhookTitle}

@@ -284,6 +284,44 @@ await test('webhook: create, edit (PATCH with active), rotate secret, delete and
     assert.deepEqual(calls().at(-1), ['post', '/adm/api/webhooks/5/deliveries/1/redeliver', {}]);
 });
 
+await test('reveal: the banner heading takes focus when a new secret arrives', async () => {
+    const props = adminProps({ revealed_token: 'actaz_pat_ONE' });
+    const view = await render(props, ADMIN_AUTH);
+    const heading = () => $(view.container, '[data-reveal="token"] h2');
+    assert.equal(heading().getAttribute('tabindex'), '-1');
+    assert.equal(document.activeElement, heading(), 'focus lands on the one-time secret');
+    await act(() => $(view.container, 'button[data-action="copy"]').focus());
+    await view.rerender(h(PublicApi, { ...props, revealed_token: 'actaz_pat_TWO' }));
+    assert.equal(document.activeElement, heading(), 'a rotated secret takes focus again');
+});
+
+await test('webhook confirm dialog shows failed rotate-secret and delete errors, cleared on close', async () => {
+    const view = await render(adminProps(), ADMIN_AUTH);
+    const card = $(view.container, '[data-webhook-id="5"]');
+    await clickAction(card, 'rotate-secret');
+    await clickAction(openDialog(), 'confirm');
+    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ webhook: 'Falha ao rotacionar o segredo.' }));
+    assert.equal($(openDialog(), '[role="alert"]').textContent, 'Falha ao rotacionar o segredo.');
+    assert.ok(openDialog(), 'dialog stays open on failure');
+    await act(() => $(openDialog(), '[data-autofocus]').click());
+    assert.equal(openDialog(), null);
+    await clickAction(card, 'remove');
+    assert.equal($(openDialog(), '[role="alert"]'), null, 'errors are cleared on close');
+    await clickAction(openDialog(), 'confirm');
+    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ webhook: 'Falha ao excluir.' }));
+    assert.equal($(openDialog(), '[role="alert"]').textContent, 'Falha ao excluir.');
+});
+
+await test('deliveries: a rejected redeliver surfaces an alert above the table', async () => {
+    const view = await render(adminProps(), ADMIN_AUTH);
+    const section = $(view.container, '[data-section="deliveries"]');
+    assert.equal($(section, '[data-delivery-error]'), null);
+    await clickAction($(view.container, '[data-delivery-id="1"]'), 'redeliver');
+    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ delivery: 'Entrega pendente não pode ser reenviada.' }));
+    const alert = $(section, '[role="alert"][data-delivery-error]');
+    assert.equal(alert.textContent, 'Entrega pendente não pode ser reenviada.');
+});
+
 await test('webhook create rejects non-HTTPS URLs before sending', async () => {
     const view = await render(adminProps(), ADMIN_AUTH);
     const create = $(view.container, '[data-form="webhook"]');
