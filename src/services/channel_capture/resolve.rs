@@ -307,5 +307,6 @@ async fn insert_lead_contact(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> 
             .update()
             .await?;
     }
+    crate::services::contact_match_keys::recompute_for_contact(tx, ctx.firm_id, contact.id).await?;
     Ok(contact)
 }

@@ -25,6 +25,7 @@ pub mod channel_capture;
 pub mod client_funds;
 pub mod connectors;
 pub mod contact_intake;
+pub mod contact_match_keys;
 pub mod contact_merge;
 pub mod crm_conflicts;
 pub mod crm_funnel;

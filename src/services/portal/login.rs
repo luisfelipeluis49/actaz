@@ -53,8 +53,25 @@ pub async fn request_login(
 
 /// Finds the contact behind a normalized email, if their portal access currently allows logging in.
 async fn find_loginable_contact(firm_id: i64, normalized: &str) -> laravel::Result<Option<Contact>> {
+    let Some(index_email) = crate::models::contact_consent::normalize_email(normalized) else {
+        return Ok(None);
+    };
+    let hit_ids = crate::services::contact_match_keys::lookup_db(
+        firm_id,
+        crate::support::blind_index::ContactMatchKind::Email,
+        &index_email,
+    )
+    .await?;
+    if hit_ids.is_empty() {
+        return Ok(None);
+    }
     let contacts = Contact::query()
-        .filter(Contact::firm_id.eq(firm_id) & Contact::anonymized_at.is_null() & Contact::email.is_not_null())
+        .filter(
+            Contact::firm_id.eq(firm_id)
+                & Contact::id.is_in(hit_ids)
+                & Contact::anonymized_at.is_null()
+                & Contact::email.is_not_null(),
+        )
         .get()
         .await?;
 

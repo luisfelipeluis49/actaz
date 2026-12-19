@@ -214,7 +214,6 @@ pub(crate) async fn complete_login(
     UserLoggedIn {
         firm_id: Some(firm_id),
         user_id: user.id,
-        email: user.email,
     }
     .dispatch()
     .await?;

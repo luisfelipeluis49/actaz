@@ -566,9 +566,11 @@ pub async fn seed_supervision_opportunity(firm_id: i64, supervisor_id: i64, assi
         let contact_id = if let Some(id) = contact_id {
             id
         } else {
-            query!("INSERT INTO contacts (firm_id, name, email, contact_type, status, source, created_at, updated_at)
+            let id = query!("INSERT INTO contacts (firm_id, name, email, contact_type, status, source, created_at, updated_at)
                 VALUES ({firm_id}, 'Contato de demonstração', 'triagem-demo@example.test', 'lead', 'active',
-                    'manual', now(), now()) RETURNING id").scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?
+                    'manual', now(), now()) RETURNING id").scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?;
+            crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, id).await?;
+            id
         };
         query!("INSERT INTO opportunities (firm_id, contact_id, stage_id, title, responsible_member_id, assistant_membership_id)
             SELECT {firm_id}, {contact_id}, stage.id, 'Triagem supervisionada', {supervisor_id}, {assistant_id}

@@ -98,6 +98,7 @@ pub async fn update_client_retention(
         }
         tx.query("UPDATE contacts SET contract_mandate_ended_on=$1::date,tax_document_encrypted=COALESCE($2,tax_document_encrypted),updated_at=now() WHERE firm_id=$3 AND id=$4")
             .bind(ended_on.map(|value| value.to_string())).bind(encrypted_document).bind(firm_id).bind(contact_id).update().await?;
+        crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;
         audit_tx(tx, firm_id, user_id, "finance.retention.client_updated", "Contact", contact_id,
             json!({"kind":"client_retention"})).await
     }).await

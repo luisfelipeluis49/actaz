@@ -13,6 +13,57 @@ use crate::support::cnj::CnjNumber;
 
 const CNJ_LABEL: &[u8] = b"actaz.legal-cases.cnj-index.v1";
 const MOVEMENT_LABEL: &[u8] = b"actaz.process-movements.raw-hash.v1";
+const CONTACT_EMAIL_LABEL: &[u8] = b"actaz.contacts.match.email.v1";
+const CONTACT_PHONE_BR_LABEL: &[u8] = b"actaz.contacts.match.phone-br.v1";
+const CONTACT_PHONE_WA_LABEL: &[u8] = b"actaz.contacts.match.phone-wa.v1";
+const CONTACT_DOCUMENT_LABEL: &[u8] = b"actaz.contacts.match.document.v1";
+const WHATSAPP_PHONE_LABEL: &[u8] = b"actaz.whatsapp.phone-hash.v1";
+
+/// Kind of normalized contact identifier stored in `contact_match_keys` (#174).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContactMatchKind {
+    Email,
+    PhoneBr,
+    PhoneWa,
+    Document,
+}
+
+impl ContactMatchKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::PhoneBr => "phone_br",
+            Self::PhoneWa => "phone_wa",
+            Self::Document => "document",
+        }
+    }
+
+    fn label(self) -> &'static [u8] {
+        match self {
+            Self::Email => CONTACT_EMAIL_LABEL,
+            Self::PhoneBr => CONTACT_PHONE_BR_LABEL,
+            Self::PhoneWa => CONTACT_PHONE_WA_LABEL,
+            Self::Document => CONTACT_DOCUMENT_LABEL,
+        }
+    }
+}
+
+/// Blind index of a normalized contact identifier in a firm (#174).
+pub fn contact_match_index(firm_id: i64, kind: ContactMatchKind, normalized: &str) -> laravel::Result<String> {
+    let encrypter = Encrypter::from_config(&laravel::config().app)?;
+    Ok(firm_index(encrypter.key(), kind.label(), firm_id, normalized))
+}
+
+/// Blind index of a normalized WhatsApp phone number in a firm (#228).
+pub fn whatsapp_phone_index(firm_id: i64, normalized_phone: &str) -> laravel::Result<String> {
+    let encrypter = Encrypter::from_config(&laravel::config().app)?;
+    Ok(firm_index(
+        encrypter.key(),
+        WHATSAPP_PHONE_LABEL,
+        firm_id,
+        normalized_phone,
+    ))
+}
 
 /// Blind index of a CNJ number in a firm. Masked and bare input give the same index, since both parse alike.
 pub fn cnj_index(firm_id: i64, number: &CnjNumber) -> laravel::Result<String> {

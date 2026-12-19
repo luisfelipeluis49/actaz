@@ -13,6 +13,7 @@ mod contact_interactions;
 const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE IF EXISTS process_movements",
     "DROP TABLE IF EXISTS process_monitors",
+    "DROP TABLE IF EXISTS contact_match_keys",
     "DROP TABLE IF EXISTS signature_events",
     "DROP TABLE IF EXISTS signature_signers",
     "DROP TABLE IF EXISTS signature_requests",

@@ -298,7 +298,7 @@ async fn seed_window_thread(firm_id: i64, window_expires_at: Timestamp) -> larav
     let normalized_win_phone = normalize_whatsapp_phone("5511988881111");
     create!(WhatsappThread {
         firm_id: firm_id,
-        phone_hash: phone_hash_for_firm(firm_id, &normalized_win_phone),
+        phone_hash: phone_hash_for_firm(firm_id, &normalized_win_phone)?,
         phone_encrypted: normalized_win_phone,
         window_expires_at: Some(window_expires_at),
     })

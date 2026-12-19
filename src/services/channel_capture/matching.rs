@@ -2,6 +2,8 @@ use laravel::crypt::Encrypted;
 use laravel::db::{self, Transaction};
 
 use crate::models::contact_consent::normalize_email;
+use crate::services::contact_match_keys;
+use crate::support::blind_index::ContactMatchKind;
 use crate::support::br_phone::normalize_phone;
 
 use super::{CaptureSender, MatchedBy};
@@ -40,7 +42,9 @@ fn candidate_sql(open_leads_only: bool) -> &'static str {
          FROM contacts c
          LEFT JOIN finance_contact_documents fcd
                 ON fcd.firm_id = c.firm_id AND fcd.contact_id = c.id
-         WHERE c.firm_id = $1 AND c.anonymized_at IS NULL AND c.contact_type <> 'client'
+         WHERE c.firm_id = $1
+           AND c.id = ANY(string_to_array($2, ',')::bigint[])
+           AND c.anonymized_at IS NULL AND c.contact_type <> 'client'
            AND EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'open')
            AND NOT EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'won')
          ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
@@ -51,7 +55,9 @@ fn candidate_sql(open_leads_only: bool) -> &'static str {
          FROM contacts c
          LEFT JOIN finance_contact_documents fcd
                 ON fcd.firm_id = c.firm_id AND fcd.contact_id = c.id
-         WHERE c.firm_id = $1 AND c.anonymized_at IS NULL
+         WHERE c.firm_id = $1
+           AND c.id = ANY(string_to_array($2, ',')::bigint[])
+           AND c.anonymized_at IS NULL
          ORDER BY (c.contact_type = 'client') DESC,
                   COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
                       WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC,
@@ -65,41 +71,70 @@ fn candidate_document_matches(candidate: &CandidateRow, target: &str) -> bool {
         || normalized(&candidate.finance_document_encrypted).as_deref() == Some(target)
 }
 
-/// Collects candidates per identifier and returns the highest-priority non-empty group.
-fn pick_winning_identifier(
-    candidates: &[CandidateRow],
-    email: Option<&String>,
-    phone: Option<&String>,
-    document: Option<&String>,
-) -> Option<(MatchedBy, Vec<i64>)> {
-    let ids_where = |keep: &dyn Fn(&CandidateRow) -> bool| -> Vec<i64> {
-        candidates.iter().filter(|c| keep(c)).map(|c| c.id).collect()
-    };
-    let by_email = email.map_or_else(Vec::new, |target| {
-        ids_where(&|c| c.email.as_deref().and_then(normalize_email).as_ref() == Some(target))
-    });
-    if !by_email.is_empty() {
-        return Some((MatchedBy::Email, by_email));
-    }
-    let by_phone = phone.map_or_else(Vec::new, |target| {
-        ids_where(&|c| c.phone.as_deref().and_then(normalize_phone).as_ref() == Some(target))
-    });
-    if !by_phone.is_empty() {
-        return Some((MatchedBy::Phone, by_phone));
-    }
-    let by_doc = document.map_or_else(Vec::new, |target| ids_where(&|c| candidate_document_matches(c, target)));
-    (!by_doc.is_empty()).then_some((MatchedBy::Document, by_doc))
-}
-
 async fn load_candidates(
     tx: &mut Transaction<'_>,
     firm_id: i64,
+    contact_ids: &[i64],
     open_leads_only: bool,
 ) -> laravel::Result<Vec<CandidateRow>> {
+    if contact_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let csv = contact_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
     tx.query(candidate_sql(open_leads_only))
         .bind(firm_id)
+        .bind(csv)
         .select_as::<CandidateRow>()
         .await
+}
+
+async fn match_kind(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    kind: ContactMatchKind,
+    target: &str,
+    open_leads_only: bool,
+    predicate: impl Fn(&CandidateRow) -> bool,
+) -> laravel::Result<Vec<i64>> {
+    let hit_ids = contact_match_keys::lookup(tx, firm_id, kind, target).await?;
+    let candidates = load_candidates(tx, firm_id, &hit_ids, open_leads_only).await?;
+    Ok(candidates.into_iter().filter(predicate).map(|row| row.id).collect())
+}
+
+async fn pick_winning_identifier(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    sender: &CaptureSender,
+    open_leads_only: bool,
+) -> laravel::Result<Option<(MatchedBy, Vec<i64>)>> {
+    if let Some(target) = sender.email.as_deref().and_then(normalize_email) {
+        let ids = match_kind(tx, firm_id, ContactMatchKind::Email, &target, open_leads_only, |c| {
+            c.email.as_deref().and_then(normalize_email).as_deref() == Some(target.as_str())
+        })
+        .await?;
+        if !ids.is_empty() {
+            return Ok(Some((MatchedBy::Email, ids)));
+        }
+    }
+    if let Some(target) = sender.phone.as_deref().and_then(normalize_phone) {
+        let ids = match_kind(tx, firm_id, ContactMatchKind::PhoneBr, &target, open_leads_only, |c| {
+            c.phone.as_deref().and_then(normalize_phone).as_deref() == Some(target.as_str())
+        })
+        .await?;
+        if !ids.is_empty() {
+            return Ok(Some((MatchedBy::Phone, ids)));
+        }
+    }
+    if let Some(target) = sender.document.as_deref().and_then(normalize_document) {
+        let ids = match_kind(tx, firm_id, ContactMatchKind::Document, &target, open_leads_only, |c| {
+            candidate_document_matches(c, &target)
+        })
+        .await?;
+        if !ids.is_empty() {
+            return Ok(Some((MatchedBy::Document, ids)));
+        }
+    }
+    Ok(None)
 }
 
 async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
@@ -125,19 +160,7 @@ pub async fn find_matches(
     open_leads_only: bool,
     lock_primary: bool,
 ) -> laravel::Result<Option<MatchOutcome>> {
-    let email = sender.email.as_deref().and_then(normalize_email);
-    let phone = sender.phone.as_deref().and_then(normalize_phone);
-    let document = sender.document.as_deref().and_then(normalize_document);
-
-    if email.is_none() && phone.is_none() && document.is_none() {
-        return Ok(None);
-    }
-
-    let candidates = load_candidates(tx, firm_id, open_leads_only).await?;
-
-    let Some((matched_by, candidate_ids)) =
-        pick_winning_identifier(&candidates, email.as_ref(), phone.as_ref(), document.as_ref())
-    else {
+    let Some((matched_by, candidate_ids)) = pick_winning_identifier(tx, firm_id, sender, open_leads_only).await? else {
         return Ok(None);
     };
 

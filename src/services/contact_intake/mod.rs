@@ -309,6 +309,7 @@ async fn create_lead(
         legal_basis: Some("lgpd_7_v".to_owned()),
     })
     .await?;
+    crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, contact.id).await?;
 
     // ADR 0023 lock order: firm, contact, membership, opportunity, then follow-ups.
     crm_funnel::create_initial_opportunity(tx, firm_id, contact.id, requested_on, channel.actor_id, practice_area)

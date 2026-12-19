@@ -2,9 +2,10 @@
 pub mod follow_ups;
 
 use laravel::event::{Event, listener};
+use laravel::model::{Created, Updated};
 
 use crate::events::{ContactCreated, ContactInteractionLogged, UserLoggedIn, UserProfileUpdated};
-use crate::models::record_activity;
+use crate::models::{Contact, record_activity};
 
 #[listener]
 pub async fn log_user_logged_in(event: Event<UserLoggedIn>) -> laravel::Result<()> {
@@ -14,7 +15,7 @@ pub async fn log_user_logged_in(event: Event<UserLoggedIn>) -> laravel::Result<(
         "auth.login",
         Some("User"),
         Some(event.user_id),
-        serde_json::json!({ "email": event.email }),
+        serde_json::json!({ "user_id": event.user_id }),
     )
     .await?;
 
@@ -66,5 +67,21 @@ pub async fn log_contact_interaction(event: Event<ContactInteractionLogged>) -> 
         }),
     )
     .await?;
+    Ok(())
+}
+
+#[listener(at_dispatch)]
+pub async fn sync_contact_match_keys_on_create(event: Event<Created<Contact>>) -> laravel::Result<()> {
+    crate::services::contact_match_keys::recompute_for_contact_db(event.model.firm_id, event.model.id).await
+}
+
+#[listener(at_dispatch)]
+pub async fn sync_contact_match_keys_on_update(event: Event<Updated<Contact>>) -> laravel::Result<()> {
+    if event.changes.has(Contact::email)
+        || event.changes.has(Contact::phone)
+        || event.changes.has(Contact::anonymized_at)
+    {
+        crate::services::contact_match_keys::recompute_for_contact_db(event.model.firm_id, event.model.id).await?;
+    }
     Ok(())
 }

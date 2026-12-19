@@ -49,8 +49,22 @@ async fn find_contact_by_phone(firm_id: i64, normalized_phone: &str) -> laravel:
     if normalized_phone.is_empty() {
         return Ok(PhoneMatch::None);
     }
+    let hit_ids = crate::services::contact_match_keys::lookup_db(
+        firm_id,
+        crate::support::blind_index::ContactMatchKind::PhoneWa,
+        normalized_phone,
+    )
+    .await?;
+    if hit_ids.is_empty() {
+        return Ok(PhoneMatch::None);
+    }
     let contacts = Contact::query()
-        .filter(Contact::firm_id.eq(firm_id) & Contact::anonymized_at.is_null() & Contact::phone.is_not_null())
+        .filter(
+            Contact::firm_id.eq(firm_id)
+                & Contact::id.is_in(hit_ids)
+                & Contact::anonymized_at.is_null()
+                & Contact::phone.is_not_null(),
+        )
         .order_by(Contact::id.asc())
         .get()
         .await?;
@@ -247,7 +261,7 @@ async fn find_or_create_thread(
     normalized_phone: &str,
     event_ts: Timestamp,
 ) -> laravel::Result<WhatsappThread> {
-    let phone_hash = phone_hash_for_firm(firm_id, normalized_phone);
+    let phone_hash = phone_hash_for_firm(firm_id, normalized_phone)?;
     let existing = WhatsappThread::query()
         .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::phone_hash.eq(&phone_hash))
         .first()

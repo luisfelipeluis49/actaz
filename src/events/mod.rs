@@ -4,7 +4,6 @@ use laravel::event::Event;
 pub struct UserLoggedIn {
     pub firm_id: Option<i64>,
     pub user_id: i64,
-    pub email: String,
 }
 
 #[derive(Clone, Debug, Event)]

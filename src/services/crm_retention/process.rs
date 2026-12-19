@@ -135,6 +135,7 @@ async fn detach_billing(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!("DELETE FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={contact_id}")
         .delete()
         .await?;
+    crate::services::contact_match_keys::clear_for_contact_db(firm_id, contact_id).await?;
     Ok(())
 }
 
@@ -264,6 +265,7 @@ async fn unlink_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<
 
 /// Anonymizes a client or deletes a lead; returns the audit action.
 async fn remove_contact(firm_id: i64, contact_id: i64, client: bool) -> laravel::Result<&'static str> {
+    crate::services::contact_match_keys::clear_for_contact_db(firm_id, contact_id).await?;
     if client {
         query!(
             "UPDATE contacts SET name = 'Cliente anonimizado', email = NULL, phone = NULL, subject = NULL,

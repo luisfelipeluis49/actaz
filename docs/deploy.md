@@ -8,6 +8,8 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 - **Web server:** `./target/release/app`
 - **Health check route:** `GET /up` (registered in `src/app.rs`)
 - **Deploy migration command:** `./target/release/app migrate --force`
+- **Backfill contact match keys (once on the #174 deploy, before traffic):** `./target/release/app contacts:backfill-match-keys`. It is idempotent and batched per firm; run it right after `migrate --force` and before opening traffic because capture, WhatsApp, and client-portal lookups read only from `contact_match_keys` (no fallback scan).
+- **Recompute WhatsApp phone hashes (once on the #228 deploy, before traffic):** `./target/release/app whatsapp:recompute-phone-hashes`. It is idempotent and batched; it recomputes keyed `phone_hash` blind indexes on non-erased `whatsapp_threads` and non-null `whatsapp_webhook_events` from their encrypted phone/payload columns (`whatsapp_hourly_turn_caps` is ephemeral and expires within 24h).
 - **Seed after migrating:** `./target/release/app db:seed --force`. It's idempotent, and it grants new permissions to the access profiles. Without it, users get 403 on modules that add permissions. See README, "Seeding after migrations".
 - **Queue worker command:** `./target/release/app queue:work`
 - **Scheduler command:** `./target/release/app schedule:work`
@@ -36,30 +38,32 @@ The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_u
 1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.
 2. **Cache:** Valkey / Redis (`redis` feature enabled in `Cargo.toml`; set `CACHE_STORE=redis` in production).
 3. **Queue:** Laravel Cloud Managed Queue / SQS (`sqs` feature enabled in `Cargo.toml`; set `QUEUE_CONNECTION=sqs` in production).
-4. **Object Storage:** private S3-compatible buckets for the Vault (`vault` disk) and for firm logos and favicons (`public_site_assets` disk). See [Object storage](#object-storage) below.
+4. **Object Storage:** private S3-compatible buckets for the Vault (`vault`), firm logos and favicons (`public_site_assets`), filing proofs (`filing_proofs`), and case expense receipts (`case_expense_receipts`). See [Object storage](#object-storage) below.
 5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
 6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
 7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and store its lowercase hostname in `firms.domain`. Public pages and intake return 404 on unmatched hosts in production and staging. The `/up` health check and authenticated ERP use separate routing.
 
 ## Object storage
 
-Container disks on Laravel Cloud are wiped on each deploy, so the `vault` and `public_site_assets` disks must not stay local in production. The app logs a warning at startup when either one resolves to a local disk. Pick one option per disk:
+Container disks on Laravel Cloud are wiped on each deploy, so the `vault`, `public_site_assets`, `filing_proofs`, and `case_expense_receipts` disks must not stay local in production. The app logs a warning at startup when any of them resolves to a local disk. Pick one option per disk:
 
-- **Laravel Cloud bucket:** attach a bucket and name its disk `vault` or `public_site_assets`. It takes priority over the variables below.
+- **Laravel Cloud bucket:** attach a bucket and name its disk `vault`, `public_site_assets`, `filing_proofs`, or `case_expense_receipts`. It takes priority over the variables below.
 - **AWS S3 (or another S3-compatible store):** set the variables below.
 
 | Disk | Driver variable | Bucket variable |
 | --- | --- | --- |
 | `vault` ([ADR 0047](adr/0047-vault.md)) | `VAULT_STORAGE_DRIVER=s3` | `VAULT_S3_BUCKET` |
 | `public_site_assets` ([ADR 0059](adr/0059-multi-tenant-website-theming.md)) | `PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3` | `PUBLIC_SITE_ASSETS_S3_BUCKET` |
+| `filing_proofs` ([ADR 0015](adr/0015-filing-proofs-and-segregation.md)) | `FILING_PROOFS_STORAGE_DRIVER=s3` | `FILING_PROOFS_S3_BUCKET` |
+| `case_expense_receipts` | `CASE_EXPENSE_RECEIPTS_STORAGE_DRIVER=s3` | `CASE_EXPENSE_RECEIPTS_S3_BUCKET` |
 
-Both S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT`. Any value other than `s3` for a driver keeps the local disk.
+All four S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT`. Any value other than `s3` for a driver keeps the local disk.
 
-**Region.** Create the AWS bucket in the project's selected AWS Region, and set `AWS_DEFAULT_REGION` to it. `AWS_DEFAULT_REGION` is required when a driver is `s3`: an empty value gives an empty region. Confirm it in AWS Settings > View all projects > Overview > Additional Info > Region.
+**Region.** Create each AWS S3 bucket in the project's selected AWS Region, and set `AWS_DEFAULT_REGION` to it. `AWS_DEFAULT_REGION` is required when a driver is `s3`: an empty value gives an empty region. Confirm it in AWS Settings > View all projects > Overview > Additional Info > Region.
 
-**The `public_site_assets` bucket stays private (keep Block Public Access on):** the app streams each logo and favicon itself, so no public-read policy or public URL is needed. The database stores only the relative key (`firms/{firm_id}/{logo|favicon}-{uuid}.png`).
+**All four buckets stay private (keep Block Public Access on):** `vault`, `filing_proofs`, and `case_expense_receipts` hold confidential legal evidence and encrypted client files served only through authorised handlers; for `public_site_assets`, the app streams each logo and favicon itself, so no public-read policy or public URL is needed (the database stores only the relative key `firms/{firm_id}/{logo|favicon}-{uuid}.png`).
 
-**`FILESYSTEM_DISK`.** It only sets the default disk. None of the dedicated disks (`vault`, `public_site_assets`, `filing_proofs`, `case_expense_receipts`) follow it, so `FILESYSTEM_DISK=s3` does not move them. `filing_proofs` and `case_expense_receipts` still need a Laravel Cloud bucket with the same disk name.
+**`FILESYSTEM_DISK`.** It only sets the default disk. None of the dedicated disks (`vault`, `public_site_assets`, `filing_proofs`, `case_expense_receipts`) follow it, so `FILESYSTEM_DISK=s3` does not move them; configure each one with a Laravel Cloud bucket or its `*_STORAGE_DRIVER=s3` and `*_S3_BUCKET` variables above.
 
 ### Copying existing local site assets to the bucket
 
@@ -95,7 +99,9 @@ A backup is only useful together with the key material that opens it. Back up al
 
 **Encryption.** Database backups are encrypted at rest by the managed platform. Any copy taken by hand (`pg_dump`) must be encrypted before it leaves the machine, for example with `age` or `gpg`, and handled as client data. Vault objects are already encrypted by the application, so a bucket copy exposes no content, but it is still access-controlled.
 
-**Keys are stored apart from the backups.** Keep `APP_KEY` and `APP_PREVIOUS_KEYS` in the platform's secret store and in an offline copy held by the owner (a password manager or sealed record). Never put them in the same bucket, account or archive as the database dump or the Vault copy, and never in git. After a key rotation (`sealed:rotate-keys`), keep the old key in `APP_PREVIOUS_KEYS` until every backup that needs it has expired.
+**Keys are stored apart from the backups.** Keep `APP_KEY` and `APP_PREVIOUS_KEYS` in the platform's secret store and in an offline copy held by the owner (a password manager or sealed record). Never put them in the same bucket, account or archive as the database dump or the Vault copy, and never in git.
+
+**`APP_KEY` rotation order.** Set the new `APP_KEY`, move the old key into `APP_PREVIOUS_KEYS`, and run `./target/release/app sealed:rotate-keys` **before serving traffic** under the new key. `sealed:rotate-keys` re-encrypts ciphertexts still under a previous key and recomputes every blind index — including `contact_match_keys` and WhatsApp `phone_hash` (required for capture, WhatsApp, and portal lookups under the new key). Keep the old key in `APP_PREVIOUS_KEYS` until every backup that needs it has expired.
 
 ### Targets
 
