@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
+import { buttonClasses } from '../ui';
 
 export const crmField =
-    'w-full rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
-export const crmButton =
-    'inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 aria-disabled:opacity-60';
+    'ax-focus-ring w-full rounded-control border border-border-strong bg-surface px-3 py-2 text-sm text-foreground placeholder:text-foreground-muted disabled:cursor-not-allowed disabled:bg-surface-subtle aria-invalid:border-danger';
+export const crmButton = buttonClasses('primary', 'md', 'aria-disabled:opacity-55');
 
 export function CrmField({
     id,
@@ -18,12 +18,12 @@ export function CrmField({
 }) {
     return (
         <div className="min-w-0 space-y-1">
-            <label htmlFor={id} className="block text-sm font-medium">
+            <label htmlFor={id} className="block text-sm font-medium text-foreground">
                 {label}
             </label>
             {children}
             {error && (
-                <p id={`${id}-error`} role="alert" className="text-sm text-red-700">
+                <p id={`${id}-error`} role="alert" className="text-sm font-medium text-danger">
                     {error}
                 </p>
             )}
