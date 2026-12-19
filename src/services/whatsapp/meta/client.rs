@@ -230,10 +230,10 @@ async fn fetch_media_metadata(
     meta_url: &str,
     token: &str,
 ) -> laravel::Result<(String, String)> {
-    let meta_resp = transport
-        .get_bytes(meta_url, token)
-        .await
-        .map_err(|e| laravel::abort_with(502, e.to_string()))?;
+    let meta_resp = transport.get_bytes(meta_url, token).await.map_err(|e| match e.kind {
+        WhatsappErrorKind::MediaTooLarge => laravel::abort_with(422, e.to_string()),
+        _ => laravel::abort_with(502, e.to_string()),
+    })?;
     if !(200..300).contains(&meta_resp.status) {
         return Err(laravel::abort_with(502, "Failed to resolve WhatsApp media URL"));
     }

@@ -71,6 +71,7 @@ pub struct ReqwestWhatsappTransport {
 impl ReqwestWhatsappTransport {
     pub fn new() -> laravel::Result<Self> {
         let client = reqwest::Client::builder()
+            .no_proxy()
             .dns_resolver(Arc::new(PublicIpDnsResolver))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))

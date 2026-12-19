@@ -338,8 +338,12 @@ pub async fn reply(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(WhatsappPolicy::manage, ctx.firm.id).await?;
-    let client = resolve_whatsapp_client(ctx.firm.id, &whatsapp_config, whatsapp_transport, &override_whatsapp).await?;
-    retention::send_manual_reply(ctx.firm.id, thread_id, user.id, &form.body, &client).await?;
+    let client = resolve_whatsapp_client(ctx.firm.id, &whatsapp_config, whatsapp_transport, &override_whatsapp)
+        .await
+        .map_err(|err| map_validation_error(err, "body"))?;
+    retention::send_manual_reply(ctx.firm.id, thread_id, user.id, &form.body, &client)
+        .await
+        .map_err(|err| map_validation_error(err, "body"))?;
     Ok(Redirect::to(format!("/erp/crm/whatsapp/{thread_id}")))
 }
 

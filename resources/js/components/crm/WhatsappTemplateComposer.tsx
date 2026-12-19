@@ -19,8 +19,7 @@ export function templatePreviewSegments(template: WhatsappTemplate, values: stri
     });
 }
 
-// Mirrors services/whatsapp/templates.rs: service-layer 422s render the generic Error page,
-// so the same rules are checked here to keep the message inline.
+// Client-side convenience mirror of services/whatsapp/templates.rs for immediate inline feedback.
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 

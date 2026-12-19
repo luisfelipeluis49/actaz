@@ -147,7 +147,7 @@ export function ThreadPanel({ thread, messages, templates = [] }: ThreadPanelPro
             </div>
             <div className="space-y-3 border-t border-border p-4">
                 <ReplyArea thread={thread} />
-                <TemplateComposer thread={thread} templates={templates} />
+                <TemplateComposer key={thread.id} thread={thread} templates={templates} />
             </div>
         </>
     );

@@ -10,20 +10,30 @@ const text = whatsappText.optIn;
 export function OptInBadge({ thread }: { thread: ThreadItem }) {
     if (thread.opted_out) {
         return (
-            <Badge tone="danger" data-opt-in="opted-out" title={`${text.optedOutAt} ${formatTs(thread.opted_out_at)}`}>
-                {text.statusOptedOut}
-            </Badge>
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Badge tone="danger" data-opt-in="opted-out">
+                    {text.statusOptedOut}
+                </Badge>
+                {thread.opted_out_at && (
+                    <span className="text-xs text-foreground-muted">
+                        {text.optedOutAt} {formatTs(thread.opted_out_at)}
+                    </span>
+                )}
+            </span>
         );
     }
     if (thread.opted_in) {
         return (
-            <Badge
-                tone="success"
-                data-opt-in="registered"
-                title={`${text.registeredAt} ${formatTs(thread.opted_in_at)}`}
-            >
-                {text.statusRegistered}
-            </Badge>
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Badge tone="success" data-opt-in="registered">
+                    {text.statusRegistered}
+                </Badge>
+                {thread.opted_in_at && (
+                    <span className="text-xs text-foreground-muted">
+                        {text.registeredAt} {formatTs(thread.opted_in_at)}
+                    </span>
+                )}
+            </span>
         );
     }
     return (

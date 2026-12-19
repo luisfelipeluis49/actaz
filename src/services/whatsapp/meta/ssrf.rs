@@ -18,6 +18,8 @@ fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     let is_cgnat = o[0] == 100 && (o[1] & 0b1100_0000) == 64;
     let is_benchmarking = o[0] == 198 && (o[1] == 18 || o[1] == 19);
+    let is_ietf_protocol = o[0] == 192 && o[1] == 0 && o[2] == 0;
+    let is_6to4_relay = o[0] == 192 && o[1] == 88 && o[2] == 99;
     let is_this_network = o[0] == 0;
     let is_reserved = o[0] >= 240;
     ip.is_loopback()
@@ -29,19 +31,34 @@ fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_documentation()
         || is_cgnat
         || is_benchmarking
+        || is_ietf_protocol
+        || is_6to4_relay
         || is_this_network
         || is_reserved
 }
 
 fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = ip.to_ipv4_mapped() {
+    if let Some(v4) = ip.to_ipv4_mapped().or_else(|| ip.to_ipv4()) {
         return is_blocked_ipv4(v4);
     }
     let s = ip.segments();
     let is_ula = (s[0] & 0xfe00) == 0xfc00;
     let is_link_local = (s[0] & 0xffc0) == 0xfe80;
     let is_documentation = s[0] == 0x2001 && s[1] == 0x0db8;
-    ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_ula || is_link_local || is_documentation
+    let is_nat64_wk = s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0;
+    let is_nat64_local = s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001;
+    let is_6to4 = s[0] == 0x2002;
+    let is_teredo = s[0] == 0x2001 && s[1] == 0x0000;
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_ula
+        || is_link_local
+        || is_documentation
+        || is_nat64_wk
+        || is_nat64_local
+        || is_6to4
+        || is_teredo
 }
 
 /// Connect-time DNS resolver that rejects any hostname resolving to a non-public IP address.

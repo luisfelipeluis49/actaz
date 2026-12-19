@@ -52,7 +52,7 @@ function AttachmentChip({ url, mime }: { url: string; mime: string | null }) {
 
 /** Attachment of a message: a download chip when stored in the Vault, a neutral badge otherwise. */
 export function MessageMedia({ msg }: { msg: MessageItem }) {
-    if (msg.media_status === 'stored' && msg.media_download_url) {
+    if (msg.media_status === 'stored' && msg.media_download_url && msg.media_download_url.startsWith('/erp/')) {
         return <AttachmentChip url={msg.media_download_url} mime={msg.media_mime_type} />;
     }
     if (msg.media_status === 'rejected' || msg.media_status === 'failed') {
