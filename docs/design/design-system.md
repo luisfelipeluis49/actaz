@@ -9,7 +9,7 @@ The public website (`Site/*`) **does not use this system**. It keeps its Figma t
 | Path | What it is |
 | --- | --- |
 | `resources/css/app.css` | Raw tokens (`--ax-*` on `:root` and `:root[data-theme='dark']`), Tailwind mapping (`@theme inline`), glass material, a11y media fallbacks |
-| `resources/views/app.html` | No-FOUC inline script, for non-`Site/` pages only |
+| `resources/views/app.html` | No-FOUC inline script, for pages outside `Site/` and `Marketing/` only |
 | `resources/js/lib/theme.ts` | Theme preference logic (pure, SSR-safe) |
 | `resources/js/lib/liquid-glass/` | Capability resolver, WebGL2 budget, shared WebGL2 manager, shaders, React hooks |
 | `resources/js/components/ui/` | Primitives, exported from `index.ts` |
@@ -63,7 +63,7 @@ Under `prefers-reduced-motion: reduce`, every transition and animation inside `[
 
 - The preference is `light` | `dark` | `system`, stored in `localStorage['actaz:theme']`. `system` stores nothing and follows `prefers-color-scheme` live.
 - The resolved theme goes on `<html data-theme="light|dark">`, and the preference on `data-theme-preference`. Tailwind's `dark:` variant follows `data-theme`.
-- **No FOUC:** `app.html` runs a tiny inline script before CSS and JS load, but only when `page.component` does not start with `Site/`. No CSP header is set today. If one is added, the script needs a nonce or hash.
+- **No FOUC:** `app.html` runs a tiny inline script before CSS and JS load, but only when `page.component` starts with neither `Site/` nor `Marketing/`. The ActaZ marketing site (#210) uses the light tokens only, with no theme toggle, so it never gets `data-theme` and never flashes dark. No CSP header is set today. If one is added, the script needs a nonce or hash.
 - `color-scheme` and the page background switch only when the new shell is mounted (`:root:has([data-ui-app])`). Pages that are not yet migrated, and Site pages, keep their look, with no dark flash before mount.
 - Before React mounts, a client-rendered page shows the browser's default background. To paint the themed background from the first frame, #208 should opt migrated pages in on the server: for example, add `data-ui-app` to `<body>` in `app.html` for those page components, or extend the `{% if %}` there. Keep `Site/` excluded.
 

@@ -82,7 +82,7 @@ docs/
 
 **Inertia Page Mapping:** `inertia::render("Erp/Adm/Users", ...)` maps to `resources/js/pages/Erp/Adm/Users.tsx`.
 
-**Rendering Mode:** with `INERTIA_SSR=true`, only the public website (`Site/*` pages) is server-rendered, for SEO and first paint. ERP, ADM, and auth pages are client-rendered: end every one of their `inertia::render(...)` calls with `.without_ssr()`.
+**Rendering Mode:** with `INERTIA_SSR=true`, only the public websites are server-rendered, for SEO and first paint: the per-firm tenant site (`Site/*`) and ActaZ's own marketing site (`Marketing/*`, #210; never `.without_ssr()`). ERP, ADM, and auth pages are client-rendered: end every one of their `inertia::render(...)` calls with `.without_ssr()`.
 
 ---
 

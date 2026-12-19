@@ -93,7 +93,11 @@ await test('applyTheme and clearTheme write and remove the root attributes', () 
 
 await test('the no-FOUC script in app.html uses the same key and attributes, and skips Site pages', () => {
     const html = readFileSync(new URL('../resources/views/app.html', import.meta.url), 'utf8');
-    assert.match(html, /\{% if page\.component is not startingwith\("Site\/"\) %\}/);
+    // Site/* (tenant sites) and Marketing/* (#210) keep their fixed light palette: no theme script.
+    assert.match(
+        html,
+        /\{% if page\.component is not startingwith\("Site\/"\) and page\.component is not startingwith\("Marketing\/"\) %\}/,
+    );
     assert.ok(html.includes(`'${theme.THEME_STORAGE_KEY}'`));
     assert.ok(html.includes(`'${theme.THEME_ATTRIBUTE}'`));
     assert.ok(html.includes(`'${theme.THEME_PREFERENCE_ATTRIBUTE}'`));

@@ -36,6 +36,7 @@ pub mod hearing;
 pub mod intake_checklist;
 pub mod intake_checklist_template;
 pub mod legal_case;
+pub mod marketing_inquiry;
 pub mod member_oab_registration;
 pub mod notification;
 pub mod opportunity;
@@ -118,6 +119,7 @@ pub use firm_site_theme::{FirmSiteTheme, FirmSiteThemeFactory, FirmSiteThemePoli
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
+pub use marketing_inquiry::MarketingInquiry;
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
 pub use notification::{MailOutbox, MailOutboxPolicy, NotificationPreference, NotificationPreferencePolicy};
 pub use outbound_webhook::{
