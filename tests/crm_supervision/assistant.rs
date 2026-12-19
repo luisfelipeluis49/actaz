@@ -107,23 +107,26 @@ async fn timeline_shows_summaries_only_for_assisted_opportunities(app: Applicati
             .missing("interactions.data.0.summary")
             .missing("interactions.data.0.id")
             .equals("interactions.data.0.kind", "nota");
-
-        let peer = supervised_peer(&demo).await?;
-        let collaborator = user("colaborador").await?;
-        for viewer in [&peer, &collaborator] {
-            app.get(&detail)
-                .acting_as(viewer)
-                .await
-                .assert_ok()
-                .assert_inertia()
-                .missing("interactions.data.0.summary")
-                .missing("interactions.data.1.summary")
-                .missing("interactions.data.1.id")
-                .equals("interactions.data.1.kind", "nota");
-        }
-        Ok(())
+        assert_other_viewers_see_no_summaries(&app, &demo, &detail).await
     })
     .await
+}
+
+async fn assert_other_viewers_see_no_summaries(app: &Application, demo: &Demo, detail: &str) -> laravel::Result<()> {
+    let peer = supervised_peer(demo).await?;
+    let collaborator = user("colaborador").await?;
+    for viewer in [&peer, &collaborator] {
+        app.get(detail)
+            .acting_as(viewer)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .missing("interactions.data.0.summary")
+            .missing("interactions.data.1.summary")
+            .missing("interactions.data.1.id")
+            .equals("interactions.data.1.kind", "nota");
+    }
+    Ok(())
 }
 
 #[laravel::test]
@@ -250,38 +253,7 @@ async fn assistant_is_refused_on_proposals_opportunity_edits_and_checklist_write
         let (_, id) = opportunity(&app, &demo).await?;
         assign(&app, &demo, id).await;
         let admin = FirmUser::active_in_firm(demo.admin.id, firm_id).await?.unwrap();
-
-        // Proposals: a real draft is needed, because the handlers look the version up before authorizing.
-        let base = format!("/erp/crm/oportunidades/{id}/propostas");
-        app.post(&base)
-            .acting_as(&demo.admin)
-            .json(json!({}))
-            .await
-            .assert_redirect();
-        let proposal = db::query!(
-            "SELECT id FROM proposals WHERE firm_id = {firm_id} AND opportunity_id = {id} ORDER BY id DESC LIMIT 1"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap();
-        let version = format!("{base}/{proposal}");
-        app.post(&base)
-            .acting_as(&demo.assistant)
-            .json(json!({}))
-            .await
-            .assert_forbidden();
-        app.patch(&version)
-            .acting_as(&demo.assistant)
-            .json(json!({}))
-            .await
-            .assert_forbidden();
-        for action in ["enviar", "revisar", "aceitar", "recusar"] {
-            app.post(format!("{version}/{action}"))
-                .acting_as(&demo.assistant)
-                .json(json!({}))
-                .await
-                .assert_forbidden();
-        }
+        assert_proposal_writes_are_refused(&app, &demo, id).await?;
 
         // The opportunity itself, including the responsible member.
         app.patch(format!("/erp/crm/funil/oportunidades/{id}"))
@@ -289,44 +261,84 @@ async fn assistant_is_refused_on_proposals_opportunity_edits_and_checklist_write
             .json(json!({"title": "Mudança", "practice_area": "civel", "responsible_member_id": admin.id}))
             .await
             .assert_forbidden();
-
-        // Checklists: template, applying a template, and editing an item.
-        let template =
-            db::query!("SELECT id FROM intake_checklist_templates WHERE firm_id = {firm_id} ORDER BY id LIMIT 1")
-                .scalar::<i64>()
-                .await?
-                .unwrap();
-        app.post(format!("/erp/crm/opportunities/{id}/checklists/{template}"))
-            .acting_as(&demo.admin)
-            .json(json!({}))
-            .await
-            .assert_redirect();
-        let item = db::query!(
-            "SELECT item.id FROM intake_checklist_items AS item
-            JOIN intake_checklists AS checklist ON checklist.firm_id = item.firm_id AND checklist.id = item.checklist_id
-            WHERE item.firm_id = {firm_id} AND checklist.opportunity_id = {id} ORDER BY item.id LIMIT 1"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap();
-        app.patch(format!("/erp/crm/checklist-templates/{template}"))
-            .acting_as(&demo.assistant)
-            .json(json!({"name": "Alterado"}))
-            .await
-            .assert_forbidden();
-        app.post(format!("/erp/crm/opportunities/{id}/checklists/{template}"))
-            .acting_as(&demo.assistant)
-            .json(json!({}))
-            .await
-            .assert_forbidden();
-        app.patch(format!("/erp/crm/checklist-items/{item}"))
-            .acting_as(&demo.assistant)
-            .json(json!({}))
-            .await
-            .assert_forbidden();
-        Ok(())
+        assert_checklist_writes_are_refused(&app, &demo, id).await
     })
     .await
+}
+
+/// Proposals: a real draft is needed, because the handlers look the version up before authorizing.
+async fn assert_proposal_writes_are_refused(app: &Application, demo: &Demo, id: i64) -> laravel::Result<()> {
+    let firm_id = demo.firm.id;
+    let base = format!("/erp/crm/oportunidades/{id}/propostas");
+    app.post(&base)
+        .acting_as(&demo.admin)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    let proposal = db::query!(
+        "SELECT id FROM proposals WHERE firm_id = {firm_id} AND opportunity_id = {id} ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    let version = format!("{base}/{proposal}");
+    app.post(&base)
+        .acting_as(&demo.assistant)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.patch(&version)
+        .acting_as(&demo.assistant)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    for action in ["enviar", "revisar", "aceitar", "recusar"] {
+        app.post(format!("{version}/{action}"))
+            .acting_as(&demo.assistant)
+            .json(json!({}))
+            .await
+            .assert_forbidden();
+    }
+    Ok(())
+}
+
+/// Checklists: template, applying a template, and editing an item.
+async fn assert_checklist_writes_are_refused(app: &Application, demo: &Demo, id: i64) -> laravel::Result<()> {
+    let firm_id = demo.firm.id;
+    let template =
+        db::query!("SELECT id FROM intake_checklist_templates WHERE firm_id = {firm_id} ORDER BY id LIMIT 1")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    app.post(format!("/erp/crm/opportunities/{id}/checklists/{template}"))
+        .acting_as(&demo.admin)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    let item = db::query!(
+        "SELECT item.id FROM intake_checklist_items AS item
+        JOIN intake_checklists AS checklist ON checklist.firm_id = item.firm_id AND checklist.id = item.checklist_id
+        WHERE item.firm_id = {firm_id} AND checklist.opportunity_id = {id} ORDER BY item.id LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    app.patch(format!("/erp/crm/checklist-templates/{template}"))
+        .acting_as(&demo.assistant)
+        .json(json!({"name": "Alterado"}))
+        .await
+        .assert_forbidden();
+    app.post(format!("/erp/crm/opportunities/{id}/checklists/{template}"))
+        .acting_as(&demo.assistant)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.patch(format!("/erp/crm/checklist-items/{item}"))
+        .acting_as(&demo.assistant)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    Ok(())
 }
 
 #[laravel::test]

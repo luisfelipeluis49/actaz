@@ -1,5 +1,5 @@
 use app::models::contact_consent::{ConsentPurpose, active_grant_for};
-use app::models::{Contact, Firm, LegalCase};
+use app::models::{Contact, Firm, LegalCase, User};
 use app::services::case_fees;
 use laravel::db::query;
 use laravel::model::create;
@@ -11,10 +11,30 @@ use super::{contact, member, merge, seed, submission};
 async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Application) -> laravel::Result<()> {
     let firm_id = seed().await?;
     let admin = member("admin").await?;
-    submission(&app, "target@example.test", "11999876543", "0")
+    let (source, target) = seed_merge_pair(&app, firm_id, &admin).await?;
+    assert_evidence_rows_stay_with_their_contact(firm_id, source, target).await?;
+
+    Box::pin(async { merge(&app, &admin, source, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    app.assert_database_has(
+        "contacts",
+        json!({ "firm_id": firm_id, "id": target, "email": "target@example.test",
+        "phone": "11988765432" }),
+    )
+    .await;
+    assert_consents_and_follow_ups_moved(&app, firm_id, target).await?;
+    assert_merge_is_logged(&app, firm_id, source, target).await;
+    Ok(())
+}
+
+async fn seed_merge_pair(app: &Application, firm_id: i64, admin: &User) -> laravel::Result<(i64, i64)> {
+    submission(app, "target@example.test", "11999876543", "0")
         .await
         .assert_redirect_back_without_errors();
-    submission(&app, "source@example.test", "11988765432", "1")
+    submission(app, "source@example.test", "11988765432", "1")
         .await
         .assert_redirect_back_without_errors();
     let target = contact(firm_id, "target@example.test").await?.id;
@@ -33,6 +53,10 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
     )
     .insert()
     .await?;
+    Ok((source, target))
+}
+
+async fn assert_evidence_rows_stay_with_their_contact(firm_id: i64, source: i64, target: i64) -> laravel::Result<()> {
     assert!(
         query!(
             "UPDATE contact_interactions SET contact_id = {target} WHERE firm_id = {firm_id} AND contact_id = {source}"
@@ -47,18 +71,10 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
             .await
             .is_err()
     );
+    Ok(())
+}
 
-    Box::pin(async { merge(&app, &admin, source, target).await })
-        .await
-        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
-    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "id": source }))
-        .await;
-    app.assert_database_has(
-        "contacts",
-        json!({ "firm_id": firm_id, "id": target, "email": "target@example.test",
-        "phone": "11988765432" }),
-    )
-    .await;
+async fn assert_consents_and_follow_ups_moved(app: &Application, firm_id: i64, target: i64) -> laravel::Result<()> {
     let purpose = ConsentPurpose::Newsletter;
     assert!(
         active_grant_for(firm_id, target, purpose, "source@example.test")
@@ -82,6 +98,10 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
         json!({ "firm_id": firm_id, "contact_id": target, "cancel_reason": "merged" }),
     )
     .await;
+    Ok(())
+}
+
+async fn assert_merge_is_logged(app: &Application, firm_id: i64, source: i64, target: i64) {
     app.assert_database_has(
         "activity_log",
         json!({ "firm_id": firm_id, "action": "crm.contact.merged",
@@ -105,7 +125,6 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )
     .await;
-    Ok(())
 }
 
 #[laravel::test]
@@ -192,6 +211,17 @@ async fn merge_refuses_case_fee_agreements_and_names_the_blocking_kind(app: Appl
         title: "Caso com acordo de honorários",
     })
     .await?;
+    create_fixed_fee_agreement(firm_id, &admin, legal_case.id, source).await?;
+
+    let response = merge(&app, &admin, source, target).await;
+    response.assert_status(422);
+    assert!(response.text().contains("acordos de honorários"));
+    app.assert_database_has("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    Ok(())
+}
+
+async fn create_fixed_fee_agreement(firm_id: i64, admin: &User, case_id: i64, client_id: i64) -> laravel::Result<()> {
     let membership_id = query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={admin.id}")
         .scalar::<i64>()
         .await?
@@ -199,8 +229,8 @@ async fn merge_refuses_case_fee_agreements_and_names_the_blocking_kind(app: Appl
     case_fees::create_agreement(
         firm_id,
         case_fees::NewAgreement {
-            case_id: legal_case.id,
-            client_contact_id: Some(source),
+            case_id,
+            client_contact_id: Some(client_id),
             fee_kind: "contratual_fixo",
             amount_cents: Some(100_000),
             success_bps: None,
@@ -216,12 +246,6 @@ async fn merge_refuses_case_fee_agreements_and_names_the_blocking_kind(app: Appl
         },
     )
     .await?;
-
-    let response = merge(&app, &admin, source, target).await;
-    response.assert_status(422);
-    assert!(response.text().contains("acordos de honorários"));
-    app.assert_database_has("contacts", json!({ "firm_id": firm_id, "id": source }))
-        .await;
     Ok(())
 }
 
@@ -245,7 +269,39 @@ async fn merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries
     })
     .await?
     .id;
+    let records = seed_channel_records(firm_id, source).await?;
 
+    Box::pin(async { merge(&app, &admin, source, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+
+    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    assert_channel_records_moved(&app, firm_id, target, &records).await;
+    assert_existing_portal_access_wins(&app, &admin, firm_id, target, records.access).await?;
+    Ok(())
+}
+
+/// Ids of the channel records attached to the merge source.
+struct ChannelRecords {
+    thread: i64,
+    message: i64,
+    access: i64,
+    entry: i64,
+}
+
+async fn seed_channel_records(firm_id: i64, source: i64) -> laravel::Result<ChannelRecords> {
+    let (thread, message) = seed_whatsapp_records(firm_id, source).await?;
+    let (access, entry) = seed_portal_and_capture_records(firm_id, source).await?;
+    Ok(ChannelRecords {
+        thread,
+        message,
+        access,
+        entry,
+    })
+}
+
+async fn seed_whatsapp_records(firm_id: i64, source: i64) -> laravel::Result<(i64, i64)> {
     let thread = create!(app::models::WhatsappThread {
         firm_id: firm_id,
         contact_id: Some(source),
@@ -264,6 +320,10 @@ async fn merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries
         event_timestamp: laravel::now().timestamp(),
     })
     .await?;
+    Ok((thread.id, msg.id))
+}
+
+async fn seed_portal_and_capture_records(firm_id: i64, source: i64) -> laravel::Result<(i64, i64)> {
     let access = create!(app::models::PortalAccess {
         firm_id: firm_id,
         contact_id: source,
@@ -282,35 +342,40 @@ async fn merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries
         captured_at: laravel::now().timestamp(),
     })
     .await?;
+    Ok((access.id, entry.id))
+}
 
-    Box::pin(async { merge(&app, &admin, source, target).await })
-        .await
-        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
-
-    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "id": source }))
-        .await;
+async fn assert_channel_records_moved(app: &Application, firm_id: i64, target: i64, records: &ChannelRecords) {
     app.assert_database_has(
         "whatsapp_threads",
-        json!({ "id": thread.id, "firm_id": firm_id, "contact_id": target }),
+        json!({ "id": records.thread, "firm_id": firm_id, "contact_id": target }),
     )
     .await;
     app.assert_database_has(
         "whatsapp_messages",
-        json!({ "id": msg.id, "firm_id": firm_id, "contact_id": target }),
+        json!({ "id": records.message, "firm_id": firm_id, "contact_id": target }),
     )
     .await;
     app.assert_database_has(
         "portal_accesses",
-        json!({ "id": access.id, "firm_id": firm_id, "contact_id": target }),
+        json!({ "id": records.access, "firm_id": firm_id, "contact_id": target }),
     )
     .await;
     app.assert_database_has(
         "channel_capture_entries",
-        json!({ "id": entry.id, "firm_id": firm_id, "contact_id": target }),
+        json!({ "id": records.entry, "firm_id": firm_id, "contact_id": target }),
     )
     .await;
+}
 
-    // When target already has a portal_accesses row, keep target's access and drop source's on merge.
+/// When target already has a portal_accesses row, keep target's access and drop source's on merge.
+async fn assert_existing_portal_access_wins(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    target: i64,
+    access_id: i64,
+) -> laravel::Result<()> {
     let source2 = create!(Contact::factory() {
         firm_id: firm_id,
         name: "Origem Com Portal".to_owned(),
@@ -324,16 +389,15 @@ async fn merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries
         legal_basis: "lgpd_7_v".to_owned(),
     })
     .await?;
-    Box::pin(async { merge(&app, &admin, source2, target).await })
+    Box::pin(async { merge(app, admin, source2, target).await })
         .await
         .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
     app.assert_database_missing("portal_accesses", json!({ "id": source2_access.id }))
         .await;
     app.assert_database_has(
         "portal_accesses",
-        json!({ "id": access.id, "firm_id": firm_id, "contact_id": target, "status": "ativo" }),
+        json!({ "id": access_id, "firm_id": firm_id, "contact_id": target, "status": "ativo" }),
     )
     .await;
-
     Ok(())
 }

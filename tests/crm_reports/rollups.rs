@@ -1,3 +1,4 @@
+use app::models::User;
 use app::services::crm_reports::conversion_bp;
 use laravel::db::query;
 use laravel::testing::prelude::*;
@@ -34,57 +35,8 @@ async fn live_and_retained_rows_sum_per_dimension(app: Application) -> laravel::
         .scalar::<String>()
         .await?
         .unwrap();
-    for _ in 0..2 {
-        opportunity(
-            firm_id,
-            Spec {
-                status: "won",
-                area: "civel",
-                created: "2027-03-10 12:00+00",
-                decided: "2027-03-20 12:00+00",
-                responsible: Some(admin_member),
-                reason: None,
-                source: "whatsapp",
-            },
-        )
-        .await?;
-    }
-    opportunity(
-        firm_id,
-        Spec {
-            status: "lost",
-            area: "civel",
-            created: "2027-03-10 12:00+00",
-            decided: "2027-03-21 12:00+00",
-            responsible: Some(admin_member),
-            reason: Some("preco"),
-            source: "whatsapp",
-        },
-    )
-    .await?;
-    opportunity(
-        firm_id,
-        Spec {
-            status: "open",
-            area: "civel",
-            created: "2027-03-11 12:00+00",
-            decided: "2027-03-11 12:00+00",
-            responsible: Some(admin_member),
-            reason: None,
-            source: "whatsapp",
-        },
-    )
-    .await?;
-    let retained = Retained {
-        month: "2027-03-01",
-        area: "civel",
-        source: Some("whatsapp"),
-        outcome: "won",
-        reason: None,
-        assignee: Some(admin_member),
-        count: 3,
-    };
-    aggregate(firm_id, retained).await?;
+    seed_march_outcomes(firm_id, admin_member).await?;
+    aggregate(firm_id, Retained::won("2027-03-01", "whatsapp", Some(admin_member), 3)).await?;
 
     app.get(format!("{PATH}?de=2027-03&ate=2027-03"))
         .acting_as(&admin)
@@ -108,6 +60,26 @@ async fn live_and_retained_rows_sum_per_dimension(app: Application) -> laravel::
             "report.by_channel",
             json!([{"channel": "whatsapp", "created": 7, "won": 5, "lost": 1, "conversion_bp": 8333}]),
         );
+    Ok(())
+}
+
+/// Two won, one lost and one open WhatsApp opportunity, all owned by the admin.
+async fn seed_march_outcomes(firm_id: i64, admin_member: i64) -> laravel::Result<()> {
+    let owned = |spec: Spec<'static>| Spec {
+        responsible: Some(admin_member),
+        ..spec
+    };
+    for _ in 0..2 {
+        let won = Spec::new("won", "whatsapp", "2027-03-10 12:00+00", "2027-03-20 12:00+00");
+        opportunity(firm_id, owned(won)).await?;
+    }
+    let lost = Spec {
+        reason: Some("preco"),
+        ..Spec::new("lost", "whatsapp", "2027-03-10 12:00+00", "2027-03-21 12:00+00")
+    };
+    opportunity(firm_id, owned(lost)).await?;
+    let open = Spec::new("open", "whatsapp", "2027-03-11 12:00+00", "2027-03-11 12:00+00");
+    opportunity(firm_id, owned(open)).await?;
     Ok(())
 }
 
@@ -151,33 +123,14 @@ async fn filters_narrow_and_month_bounds_are_inclusive(app: Application) -> lara
     let firm_id = seed().await?;
     let admin = user("admin").await?;
     for created in ["2027-02-28 12:00+00", "2027-03-01 02:30+00"] {
-        opportunity(
-            firm_id,
-            Spec {
-                status: "won",
-                area: "civel",
-                created,
-                decided: created,
-                responsible: None,
-                reason: None,
-                source: "website_form",
-            },
-        )
-        .await?;
+        opportunity(firm_id, Spec::new("won", "website_form", created, created)).await?;
     }
-    opportunity(
-        firm_id,
-        Spec {
-            status: "lost",
-            area: "trabalhista",
-            created: "2027-04-01 12:00+00",
-            decided: "2027-04-02 12:00+00",
-            responsible: None,
-            reason: Some("concorrencia"),
-            source: "whatsapp",
-        },
-    )
-    .await?;
+    let lost = Spec {
+        area: "trabalhista",
+        reason: Some("concorrencia"),
+        ..Spec::new("lost", "whatsapp", "2027-04-01 12:00+00", "2027-04-02 12:00+00")
+    };
+    opportunity(firm_id, lost).await?;
 
     app.get(format!("{PATH}?de=2027-02&ate=2027-03"))
         .acting_as(&admin)
@@ -190,8 +143,18 @@ async fn filters_narrow_and_month_bounds_are_inclusive(app: Application) -> lara
         .await
         .assert_inertia()
         .equals("report.totals.created", 0);
-    app.get(format!("{PATH}?de=2027-02&ate=2027-04&area=trabalhista"))
+    assert_area_filter(&app, &admin).await;
+    app.get(format!("{PATH}?de=2027-02&ate=2027-04&canal=whatsapp"))
         .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("report.totals.created", 1);
+    Ok(())
+}
+
+async fn assert_area_filter(app: &Application, admin: &User) {
+    app.get(format!("{PATH}?de=2027-02&ate=2027-04&area=trabalhista"))
+        .acting_as(admin)
         .await
         .assert_inertia()
         .equals(
@@ -202,12 +165,6 @@ async fn filters_narrow_and_month_bounds_are_inclusive(app: Application) -> lara
             "report.by_loss_reason",
             json!([{"loss_reason": "concorrencia", "count": 1}]),
         );
-    app.get(format!("{PATH}?de=2027-02&ate=2027-04&canal=whatsapp"))
-        .acting_as(&admin)
-        .await
-        .assert_inertia()
-        .equals("report.totals.created", 1);
-    Ok(())
 }
 
 /// Invalid filters answer 422 with pt-BR messages on the offending field. Browsers are redirected back with the

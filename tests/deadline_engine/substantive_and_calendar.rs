@@ -22,9 +22,8 @@ fn substantive(trigger: &str, length: u32, unit: LengthUnit) -> DeadlineRequest 
     }
 }
 
-#[test]
-fn substantive_deadlines_follow_civil_code_article_132() {
-    let cases = vec![
+fn calendar_and_month_substantive_cases() -> Vec<Case> {
+    vec![
         Case {
             // 10/03/2026 + 30 calendar days: start excluded → 31 − 10 = 21 days in March, 9 more → Thu 09/04/2026.
             name: "calendar days",
@@ -46,6 +45,11 @@ fn substantive_deadlines_follow_civil_code_article_132() {
             request: substantive("2027-01-15", 1, LengthUnit::Months),
             fatal: "2027-02-15",
         },
+    ]
+}
+
+fn leap_year_and_holiday_substantive_cases() -> Vec<Case> {
+    vec![
         Case {
             // 29/02/2024 + 1 year: no 29/02/2025 → 01/03/2025 (Sat) → §1º extension → Mon 03/03/2025.
             name: "leap day + 1 year",
@@ -67,8 +71,13 @@ fn substantive_deadlines_follow_civil_code_article_132() {
             request: substantive("2026-11-25", 30, LengthUnit::Days),
             fatal: "2026-12-28",
         },
-    ];
+    ]
+}
 
+#[test]
+fn substantive_deadlines_follow_civil_code_article_132() {
+    let mut cases = calendar_and_month_substantive_cases();
+    cases.extend(leap_year_and_holiday_substantive_cases());
     assert_cases(cases, &NationalCalendar);
 }
 
@@ -287,6 +296,15 @@ fn national_calendar_cites_the_statutes() {
     assert!(cal.non_working_reason(&any, d("2026-06-04")).is_none());
     // 11/08 is a holiday only in the Justiça Federal (Lei 5.010/1966, Art. 62, IV).
     assert!(cal.non_working_reason(&any, d("2026-08-11")).is_none());
+    assert_federal_only_holidays_are_cited();
+    assert_eq!(
+        cal.non_working_reason(&any, d("2026-03-07")).unwrap().kind,
+        NonWorkingKind::Weekend
+    );
+}
+
+fn assert_federal_only_holidays_are_cited() {
+    let cal = NationalCalendar;
     let federal = CourtRef::parse("4.03").unwrap();
     assert!(
         cal.non_working_reason(&federal, d("2026-08-11"))
@@ -299,10 +317,6 @@ fn national_calendar_cites_the_statutes() {
             .unwrap()
             .legal_basis
             .contains("Lei 6.741/1979")
-    );
-    assert_eq!(
-        cal.non_working_reason(&any, d("2026-03-07")).unwrap().kind,
-        NonWorkingKind::Weekend
     );
 }
 

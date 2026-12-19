@@ -27,7 +27,21 @@ pub(super) async fn world() -> laravel::Result<World> {
         case_number: Some("0001234-56.2026.8.26.0100".to_string()),
     })
     .await?;
+    let (admin_b, case_b) = seed_outsider_firm().await?;
 
+    Ok(World {
+        firm_a,
+        admin: seeded_user("admin@gammarogoncalves.com.br").await?,
+        autonomous: seeded_user("autonomo@gammarogoncalves.com.br").await?,
+        collaborator: seeded_user("colaborador@gammarogoncalves.com.br").await?,
+        case_a,
+        admin_b,
+        case_b,
+    })
+}
+
+/// A second firm with its own administrator and case, to prove isolation between firms.
+async fn seed_outsider_firm() -> laravel::Result<(User, LegalCase)> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -55,16 +69,7 @@ pub(super) async fn world() -> laravel::Result<World> {
         title: "Processo B",
     })
     .await?;
-
-    Ok(World {
-        firm_a,
-        admin: seeded_user("admin@gammarogoncalves.com.br").await?,
-        autonomous: seeded_user("autonomo@gammarogoncalves.com.br").await?,
-        collaborator: seeded_user("colaborador@gammarogoncalves.com.br").await?,
-        case_a,
-        admin_b,
-        case_b,
-    })
+    Ok((admin_b, case_b))
 }
 
 pub(super) fn instant(text: &str) -> Timestamp {

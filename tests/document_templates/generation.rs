@@ -1,4 +1,4 @@
-use super::{all_drafts_for_case, clause_input, draft_count, fixture, latest_version_id};
+use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LEVEL_CONFIDENCIAL, LegalCase, VaultDocument};
 use app::services::document_templates::versioning::{self, TemplateInput};
@@ -15,51 +15,10 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
     let _disk = storage::fake(VAULT_DISK)?;
     let firm_id = f.firm.id;
 
-    let contact = create!(Contact::factory() {
-        firm_id: f.firm.id,
-        name: "Maria Teste",
-    })
-    .await?;
+    let contact = seed_contact_with_tax_id(firm_id).await?;
     let contact_id = contact.id;
-    let document = laravel::crypt::encrypt_string("12345678901")?;
-    db::query!(
-        "UPDATE contacts SET tax_document_encrypted = {document} WHERE firm_id = {firm_id} AND id = {contact_id}"
-    )
-    .update()
-    .await?;
-
-    let case = create!(LegalCase::factory() {
-        firm_id: f.firm.id,
-        title: "Processo confidencial",
-        responsible_user_id: f.admin.id,
-        contact_id: contact.id,
-        confidentiality_level: LEVEL_CONFIDENCIAL.to_string(),
-        contracted_fee_cents: 150_000,
-    })
-    .await?;
-    let case_id = case.id;
-
-    let clause_id = versioning::create_clause(
-        f.firm.id,
-        f.admin.id,
-        clause_input("Honorários de teste", "Honorários de {{honorarios.contratados}}."),
-    )
-    .await?;
-    let source = format!("Cliente: {{{{cliente.nome}}}}, CPF {{{{cliente.documento}}}}. {{{{clausula:{clause_id}}}}}");
-    let template_id = versioning::create_template(
-        f.firm.id,
-        f.admin.id,
-        TemplateInput {
-            name: "Contrato de teste",
-            document_type: "contract",
-            restricted: false,
-            source: &source,
-            change_note: None,
-        },
-    )
-    .await?;
-    let version_id = latest_version_id(firm_id, template_id).await?;
-    versioning::publish(firm_id, f.admin.id, template_id, 1, version_id).await?;
+    let case_id = seed_confidential_case(&f, contact_id).await?;
+    let template_id = seed_contract_template(&f).await?;
 
     // Preview renders for a user who may see the case.
     app.get(format!(
@@ -71,6 +30,85 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
 
     // A confidencial case the user may see: the draft is rascunho with the case's level and links both.
     let request = "req-contrato-0001";
+    assert_confidential_draft(&app, &f, template_id, case_id, contact_id, request).await?;
+
+    // Idempotent: the same request id returns the same document and creates no second one.
+    app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
+        .acting_as(&f.admin)
+        .json(json!({ "request_id": request, "legal_case_id": case_id, "contact_id": contact_id }))
+        .await
+        .assert_status(302);
+    assert_eq!(all_drafts_for_case(firm_id, case_id).await?, 1);
+
+    assert_sealed_case_needs_typed_value(&app, &f, contact_id).await?;
+    assert_outsiders_are_refused(&app, &f, template_id, request, contact_id).await?;
+    assert_restricted_template_is_closed(&app, &f).await?;
+    Ok(())
+}
+
+/// A contact with a tax id (CPF), which must be encrypted at rest and never shown in previews of other cases.
+async fn seed_contact_with_tax_id(firm_id: i64) -> laravel::Result<Contact> {
+    let contact = create!(Contact::factory() {
+        firm_id: firm_id,
+        name: "Maria Teste",
+    })
+    .await?;
+    let contact_id = contact.id;
+    let document = laravel::crypt::encrypt_string("12345678901")?;
+    db::query!(
+        "UPDATE contacts SET tax_document_encrypted = {document} WHERE firm_id = {firm_id} AND id = {contact_id}"
+    )
+    .update()
+    .await?;
+    Ok(contact)
+}
+
+/// A confidencial case the admin is responsible for.
+async fn seed_confidential_case(f: &Fixture, contact_id: i64) -> laravel::Result<i64> {
+    let case = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        title: "Processo confidencial",
+        responsible_user_id: f.admin.id,
+        contact_id: contact_id,
+        confidentiality_level: LEVEL_CONFIDENCIAL.to_string(),
+        contracted_fee_cents: 150_000,
+    })
+    .await?;
+    Ok(case.id)
+}
+
+/// A published contract template that cites a clause and the client and fee placeholders.
+async fn seed_contract_template(f: &Fixture) -> laravel::Result<i64> {
+    let clause_id = versioning::create_clause(
+        f.firm.id,
+        f.admin.id,
+        clause_input("Honorários de teste", "Honorários de {{honorarios.contratados}}."),
+    )
+    .await?;
+    let source = format!("Cliente: {{{{cliente.nome}}}}, CPF {{{{cliente.documento}}}}. {{{{clausula:{clause_id}}}}}");
+    publish_template(
+        f,
+        TemplateInput {
+            name: "Contrato de teste",
+            document_type: "contract",
+            restricted: false,
+            source: &source,
+            change_note: None,
+        },
+    )
+    .await
+}
+
+/// The draft for `request` is rascunho with the case's confidentiality, linked to a PDF in the Vault.
+async fn assert_confidential_draft(
+    app: &Application,
+    f: &Fixture,
+    template_id: i64,
+    case_id: i64,
+    contact_id: i64,
+    request: &str,
+) -> laravel::Result<()> {
+    let firm_id = f.firm.id;
     app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
         .acting_as(&f.admin)
         .json(json!({ "request_id": request, "legal_case_id": case_id, "contact_id": contact_id }))
@@ -82,7 +120,11 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
         1,
         "rascunho with the case's confidentiality"
     );
+    assert_draft_is_recorded(firm_id, request).await
+}
 
+/// The draft's Vault document is a PDF in `rascunho`, and its pinned clause versions are recorded.
+async fn assert_draft_is_recorded(firm_id: i64, request: &str) -> laravel::Result<()> {
     let vault_id = db::query!(
         "SELECT vault_document_id FROM document_generations WHERE firm_id = {firm_id} AND request_id = {request}"
     )
@@ -106,36 +148,24 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
         clause_versions.starts_with('['),
         "pinned clause versions are recorded: {clause_versions}"
     );
+    Ok(())
+}
 
-    // Idempotent: the same request id returns the same document and creates no second one.
-    app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
-        .acting_as(&f.admin)
-        .json(json!({ "request_id": request, "legal_case_id": case_id, "contact_id": contact_id }))
-        .await
-        .assert_status(302);
-    assert_eq!(all_drafts_for_case(firm_id, case_id).await?, 1);
-
-    // Another user with usar cannot replay someone else's request: 404, no existence leak.
-    app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
-        .acting_as(&f.supervised)
-        .json(json!({ "request_id": request, "contact_id": contact_id }))
-        .await
-        .assert_status(404);
-
-    // Sealed case: its data is never resolved. processo.numero stays missing until the user types it.
+/// A sealed case's data is never resolved: a placeholder without a typed value blocks the draft.
+async fn assert_sealed_case_needs_typed_value(app: &Application, f: &Fixture, contact_id: i64) -> laravel::Result<()> {
+    let firm_id = f.firm.id;
     let mut sealed = create!(LegalCase::factory() {
-        firm_id: f.firm.id,
+        firm_id: firm_id,
         title: "Processo sigiloso",
         responsible_user_id: f.admin.id,
-        contact_id: contact.id,
+        contact_id: contact_id,
         contracted_fee_cents: 99_900,
     })
     .await?;
     sealed.seal(f.admin.id).await?;
     let sealed_id = sealed.id;
-    let numbered = versioning::create_template(
-        f.firm.id,
-        f.admin.id,
+    let numbered = publish_template(
+        f,
         TemplateInput {
             name: "Petição de teste",
             document_type: "petition",
@@ -145,8 +175,6 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
         },
     )
     .await?;
-    let numbered_version = latest_version_id(firm_id, numbered).await?;
-    versioning::publish(firm_id, f.admin.id, numbered, 1, numbered_version).await?;
 
     app.post(format!("/erp/juridico/modelos/{numbered}/gerar"))
         .acting_as(&f.admin)
@@ -158,8 +186,17 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
         0,
         "no draft without the typed value"
     );
+    Ok(())
+}
 
-    // Cross-firm case ids return 404, the same as a missing case.
+/// Replays by another user and cross-firm case ids return 404 (no existence leak); missing permission returns 403.
+async fn assert_outsiders_are_refused(
+    app: &Application,
+    f: &Fixture,
+    template_id: i64,
+    request: &str,
+    contact_id: i64,
+) -> laravel::Result<()> {
     let foreign_case = create!(LegalCase::factory() {
         firm_id: f.foreign_firm.id,
         title: "Caso de outro escritório",
@@ -174,16 +211,25 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
     .await
     .assert_status(404);
 
+    // Another user with usar cannot replay someone else's request: 404, no existence leak.
+    app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
+        .acting_as(&f.supervised)
+        .json(json!({ "request_id": request, "contact_id": contact_id }))
+        .await
+        .assert_status(404);
+
     // Missing permission: 403.
     app.get(format!("/erp/juridico/modelos/{template_id}/gerar"))
         .acting_as(&f.collaborator)
         .await
         .assert_status(403);
+    Ok(())
+}
 
-    // Restricted templates are closed to users without modelos.gerir.
-    let restricted = versioning::create_template(
-        f.firm.id,
-        f.admin.id,
+/// Restricted templates are closed to users without modelos.gerir.
+async fn assert_restricted_template_is_closed(app: &Application, f: &Fixture) -> laravel::Result<()> {
+    let restricted = publish_template(
+        f,
         TemplateInput {
             name: "Restrito de teste",
             document_type: "other",
@@ -193,8 +239,6 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
         },
     )
     .await?;
-    let restricted_version = latest_version_id(firm_id, restricted).await?;
-    versioning::publish(firm_id, f.admin.id, restricted, 1, restricted_version).await?;
     app.get(format!("/erp/juridico/modelos/{restricted}/gerar"))
         .acting_as(&f.supervised)
         .await

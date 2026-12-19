@@ -14,47 +14,12 @@ async fn other_firms_are_never_counted(app: Application) -> laravel::Result<()> 
     let firm_id = seed().await?;
     let admin = user("admin").await?;
     let other = create!(Firm::factory() {}).await?.id;
-    opportunity(
-        firm_id,
-        Spec {
-            status: "won",
-            area: "civel",
-            created: "2027-06-10 12:00+00",
-            decided: "2027-06-11 12:00+00",
-            responsible: None,
-            reason: None,
-            source: "manual",
-        },
-    )
-    .await?;
+    let won = || Spec::new("won", "manual", "2027-06-10 12:00+00", "2027-06-11 12:00+00");
+    opportunity(firm_id, won()).await?;
     for _ in 0..2 {
-        opportunity(
-            other,
-            Spec {
-                status: "won",
-                area: "civel",
-                created: "2027-06-10 12:00+00",
-                decided: "2027-06-11 12:00+00",
-                responsible: None,
-                reason: None,
-                source: "manual",
-            },
-        )
-        .await?;
+        opportunity(other, won()).await?;
     }
-    aggregate(
-        other,
-        Retained {
-            month: "2027-06-01",
-            area: "civel",
-            source: Some("manual"),
-            outcome: "won",
-            reason: None,
-            assignee: None,
-            count: 3,
-        },
-    )
-    .await?;
+    aggregate(other, Retained::won("2027-06-01", "manual", None, 3)).await?;
     app.get(format!("{PATH}?de=2027-06&ate=2027-06"))
         .acting_as(&admin)
         .await
@@ -73,6 +38,31 @@ async fn other_firms_are_never_counted(app: Application) -> laravel::Result<()> 
 async fn contact_data_never_reaches_the_page(app: Application) -> laravel::Result<()> {
     let firm_id = seed().await?;
     let admin = user("admin").await?;
+    let contact_id = seed_secret_lost_lead(firm_id).await?;
+    let body = app
+        .get(format!("{PATH}?de=2027-07&ate=2027-07"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .text()
+        .to_owned();
+    for needle in [
+        "Zeferino",
+        "Quimbundo",
+        "zeferino",
+        "example.test",
+        "90000-1234",
+        "Confidencial",
+        "Distintivo",
+        "Sigilosa",
+    ] {
+        assert!(!body.contains(needle), "report leaked {needle}");
+    }
+    assert_props_expose_no_contact_data(&inertia_props(&body), contact_id);
+    Ok(())
+}
+
+async fn seed_secret_lost_lead(firm_id: i64) -> laravel::Result<i64> {
     let secret = create!(Contact::factory() {
         firm_id: firm_id,
         name: "Zeferino Quimbundo",
@@ -97,26 +87,10 @@ async fn contact_data_never_reaches_the_page(app: Application) -> laravel::Resul
     )
     .insert()
     .await?;
-    let body = app
-        .get(format!("{PATH}?de=2027-07&ate=2027-07"))
-        .acting_as(&admin)
-        .await
-        .assert_ok()
-        .text()
-        .to_owned();
-    for needle in [
-        "Zeferino",
-        "Quimbundo",
-        "zeferino",
-        "example.test",
-        "90000-1234",
-        "Confidencial",
-        "Distintivo",
-        "Sigilosa",
-    ] {
-        assert!(!body.contains(needle), "report leaked {needle}");
-    }
-    let props = inertia_props(&body);
+    Ok(contact_id)
+}
+
+fn assert_props_expose_no_contact_data(props: &serde_json::Value, contact_id: i64) {
     assert_eq!(props["component"], "Erp/Crm/Reports");
     let mut numbers = Vec::new();
     let mut keys = Vec::new();
@@ -142,7 +116,6 @@ async fn contact_data_never_reaches_the_page(app: Application) -> laravel::Resul
             "report props expose key {forbidden}"
         );
     }
-    Ok(())
 }
 
 /// Without `de` and `ate`, the report covers the last twelve months, including the current month.
@@ -169,51 +142,13 @@ async fn defaults_to_the_last_twelve_months(app: Application) -> laravel::Result
 async fn foreign_membership_ids_show_as_one_removed_row(app: Application) -> laravel::Result<()> {
     let firm_id = seed().await?;
     let admin = user("admin").await?;
-    let other = create!(Firm::factory() {}).await?;
-    let profile = Profile::query()
-        .filter(Profile::name.eq("Administrator"))
-        .first()
-        .await?
-        .expect("admin profile");
-    let outsider = create!(User::factory() {
-        name: "Advogada Externa Distintiva",
-        email: "externa.distintiva@outro.com.br",
-    })
-    .await?;
-    let outsider_membership = create!(FirmUser {
-        firm_id: other.id,
-        user_id: outsider.id,
-        profile_id: profile.id,
-        active: true,
-    })
-    .await?
-    .id;
+    let outsider_membership = seed_outsider_membership().await?;
     aggregate(
         firm_id,
-        Retained {
-            month: "2027-08-01",
-            area: "civel",
-            source: Some("manual"),
-            outcome: "won",
-            reason: None,
-            assignee: Some(outsider_membership),
-            count: 2,
-        },
+        Retained::won("2027-08-01", "manual", Some(outsider_membership), 2),
     )
     .await?;
-    aggregate(
-        firm_id,
-        Retained {
-            month: "2027-08-01",
-            area: "civel",
-            source: Some("manual"),
-            outcome: "won",
-            reason: None,
-            assignee: Some(999_999_999),
-            count: 1,
-        },
-    )
-    .await?;
+    aggregate(firm_id, Retained::won("2027-08-01", "manual", Some(999_999_999), 1)).await?;
     let body = app
         .get(format!("{PATH}?de=2027-08&ate=2027-08"))
         .acting_as(&admin)
@@ -234,6 +169,29 @@ async fn foreign_membership_ids_show_as_one_removed_row(app: Application) -> lar
     Ok(())
 }
 
+/// A member of another firm, whose name and email must never reach this firm's report.
+async fn seed_outsider_membership() -> laravel::Result<i64> {
+    let other = create!(Firm::factory() {}).await?;
+    let profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("admin profile");
+    let outsider = create!(User::factory() {
+        name: "Advogada Externa Distintiva",
+        email: "externa.distintiva@outro.com.br",
+    })
+    .await?;
+    Ok(create!(FirmUser {
+        firm_id: other.id,
+        user_id: outsider.id,
+        profile_id: profile.id,
+        active: true,
+    })
+    .await?
+    .id)
+}
+
 /// Retention path: live opportunities are counted once, before and after erasure. A retention-closed open
 /// opportunity turns into a lost one with its forced reason (`sem_retorno` after no reply, `outro` after an
 /// erasure request).
@@ -243,13 +201,8 @@ async fn retention_erasure_is_counted_once(app: Application) -> laravel::Result<
     let admin = user("admin").await?;
     let admin_member = membership(firm_id, "admin").await?;
     let spec = |status: &'static str| Spec {
-        status,
-        area: "civel",
-        created: "2027-03-15 12:00+00",
-        decided: "2027-03-15 12:00+00",
         responsible: Some(admin_member),
-        reason: None,
-        source: "manual",
+        ..Spec::new(status, "manual", "2027-03-15 12:00+00", "2027-03-15 12:00+00")
     };
     opportunity(firm_id, spec("won")).await?;
     opportunity(firm_id, spec("open")).await?;
@@ -274,8 +227,13 @@ async fn retention_erasure_is_counted_once(app: Application) -> laravel::Result<
 
     // Retention sweep on the six-month date: the remaining open lead had no reply, so it is closed as `sem_retorno`.
     assert!(sweep_firm(firm_id, date(2027, 9, 15)).await? >= 1);
-    app.get(&report)
-        .acting_as(&admin)
+    assert_both_leads_lost_with_forced_reasons(&app, &admin, &report).await;
+    Ok(())
+}
+
+async fn assert_both_leads_lost_with_forced_reasons(app: &Application, admin: &User, report: &str) {
+    app.get(report)
+        .acting_as(admin)
         .await
         .assert_inertia()
         .equals(
@@ -289,7 +247,6 @@ async fn retention_erasure_is_counted_once(app: Application) -> laravel::Result<
                 {"loss_reason": "outro", "count": 1},
             ]),
         );
-    Ok(())
 }
 
 /// Pulls the Inertia page object out of the HTML root view: `<script data-page="app" type="application/json">`.

@@ -45,19 +45,7 @@ async fn fixture() -> laravel::Result<Fixture> {
         .await?
         .expect("membership");
 
-    let firm_b = create!(Firm::factory() {
-        name: "Outro Escritório",
-        slug: "outro-escritorio",
-    })
-    .await?;
-    let admin_b = create!(User::factory() { email: "admin-b@outro.com.br" }).await?;
-    create!(FirmUser {
-        firm_id: firm_b.id,
-        user_id: admin_b.id,
-        profile_id: seeded_profile("Administrator").await?.id,
-        active: true,
-    })
-    .await?;
+    let admin_b = seed_firm_b().await?;
 
     let mut sealed = create!(LegalCase::factory() {
         firm_id: firm_a.id,
@@ -75,6 +63,24 @@ async fn fixture() -> laravel::Result<Fixture> {
         admin_b,
         sealed,
     })
+}
+
+/// Another firm with its own administrator, who must never reach firm A's data.
+async fn seed_firm_b() -> laravel::Result<User> {
+    let firm_b = create!(Firm::factory() {
+        name: "Outro Escritório",
+        slug: "outro-escritorio",
+    })
+    .await?;
+    let admin_b = create!(User::factory() { email: "admin-b@outro.com.br" }).await?;
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: admin_b.id,
+        profile_id: seeded_profile("Administrator").await?.id,
+        active: true,
+    })
+    .await?;
+    Ok(admin_b)
 }
 
 async fn credential(firm_id: i64, holder: Option<i64>, portal: &str) -> laravel::Result<CourtCredential> {

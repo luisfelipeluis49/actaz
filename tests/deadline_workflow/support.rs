@@ -41,6 +41,22 @@ pub(super) async fn world() -> laravel::Result<World> {
     })
     .await?;
 
+    let (admin_b, deadline_b) = seed_outsider_firm().await?;
+
+    Ok(World {
+        firm_a,
+        admin,
+        autonomous,
+        supervised,
+        collaborator,
+        case_a,
+        admin_b,
+        deadline_b,
+    })
+}
+
+/// A second firm with its own administrator, case and deadline, to prove isolation between firms.
+async fn seed_outsider_firm() -> laravel::Result<(User, Deadline)> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -75,17 +91,7 @@ pub(super) async fn world() -> laravel::Result<World> {
         title: "Prazo B",
     })
     .await?;
-
-    Ok(World {
-        firm_a,
-        admin,
-        autonomous,
-        supervised,
-        collaborator,
-        case_a,
-        admin_b,
-        deadline_b,
-    })
+    Ok((admin_b, deadline_b))
 }
 
 pub(super) fn url(deadline_id: i64, action: &str) -> String {

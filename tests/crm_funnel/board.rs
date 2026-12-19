@@ -1,9 +1,9 @@
 use app::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
-use app::models::{Firm, FirmUser, Permission, ProfilePermission, User};
+use app::models::{Firm, FirmUser, User};
 use laravel::testing::prelude::*;
 use laravel::{db, event, model::create};
 
-use super::{BOARD, intake, seeded, stage};
+use super::{BOARD, grant_funnel_manage, intake, seeded, stage};
 
 #[laravel::test]
 async fn funnel_moves_validate_loss_convert_and_reopen(app: Application) -> laravel::Result<()> {
@@ -17,14 +17,7 @@ async fn funnel_moves_validate_loss_convert_and_reopen(app: Application) -> lara
         .only::<OpportunityStageChanged>()
         .only::<OpportunityLost>()
         .only::<OpportunityWon>();
-    // LGPD art. 6º I and III: only the predefined categories are accepted as loss reasons.
-    for value in [None, Some("free text")] {
-        let mut data = json!({"stage_id": lost});
-        if let Some(value) = value {
-            data["loss_reason"] = json!(value);
-        }
-        app.patch(&path).acting_as(&admin).json(data).await.assert_status(422);
-    }
+    assert_loss_reason_must_be_predefined(&app, &admin, &path, lost).await;
     events.assert_nothing_dispatched();
 
     app.patch(&path)
@@ -35,74 +28,104 @@ async fn funnel_moves_validate_loss_convert_and_reopen(app: Application) -> lara
     events.assert_dispatched_where::<OpportunityLost>(|event| {
         event.firm_id == firm.id && event.opportunity_id == opportunity
     });
-    app.assert_database_has(
-        "opportunities",
-        json!({"firm_id": firm.id, "id": opportunity, "status": "lost", "loss_reason": "preco"}),
-    )
-    .await;
-    assert!(
-        db::query!("SELECT lost_at IS NOT NULL FROM opportunities WHERE firm_id = {firm.id} AND id = {opportunity}")
-            .scalar::<bool>()
-            .await?
-            .unwrap()
-    );
+    assert_opportunity_lost(&app, firm.id, opportunity).await?;
 
     drop(events);
-    app.patch(&path)
-        .acting_as(&admin)
-        .form([("stage_id", initial.to_string())])
-        .await
-        .assert_redirect_to(BOARD);
-    app.assert_database_has(
-        "opportunities",
-        json!({"firm_id": firm.id, "id": opportunity, "status": "open", "lost_at": null, "loss_reason": null}),
-    )
-    .await;
-    app.assert_database_has(
-        "activity_log",
-        json!({"firm_id": firm.id, "action": "opportunity.stage_changed", "subject_id": opportunity}),
-    )
-    .await;
+    move_to_stage(&app, &admin, &path, initial).await;
+    assert_opportunity_reopened_after_loss(&app, firm.id, opportunity).await;
 
     let events = event::fake();
-    app.patch(&path)
-        .acting_as(&admin)
-        .form([("stage_id", won.to_string())])
-        .await
-        .assert_redirect_to(BOARD);
+    move_to_stage(&app, &admin, &path, won).await;
     events.assert_dispatched_where::<OpportunityWon>(|event| event.opportunity_id == opportunity);
     events.assert_dispatched_where::<OpportunityStageChanged>(|event| {
         event.from_stage_id == initial && event.to_stage_id == won
     });
+    assert_win_converts_the_contact(&app, firm.id, contact, opportunity).await?;
+    move_to_stage(&app, &admin, &path, initial).await;
+    assert_reopening_undoes_the_conversion(&app, firm.id, contact, opportunity).await;
+    Ok(())
+}
+
+async fn move_to_stage(app: &Application, admin: &User, path: &str, stage_id: i64) {
+    app.patch(path)
+        .acting_as(admin)
+        .form([("stage_id", stage_id.to_string())])
+        .await
+        .assert_redirect_to(BOARD);
+}
+
+/// LGPD art. 6º I and III: only the predefined categories are accepted as loss reasons.
+async fn assert_loss_reason_must_be_predefined(app: &Application, admin: &User, path: &str, lost: i64) {
+    for value in [None, Some("free text")] {
+        let mut data = json!({"stage_id": lost});
+        if let Some(value) = value {
+            data["loss_reason"] = json!(value);
+        }
+        app.patch(path).acting_as(admin).json(data).await.assert_status(422);
+    }
+}
+
+async fn assert_opportunity_lost(app: &Application, firm_id: i64, opportunity: i64) -> laravel::Result<()> {
     app.assert_database_has(
-        "contacts",
-        json!({"firm_id": firm.id, "id": contact, "contact_type": "client", "status": "converted",
-        "legal_basis": "lgpd_7_v"}),
+        "opportunities",
+        json!({"firm_id": firm_id, "id": opportunity, "status": "lost", "loss_reason": "preco"}),
     )
     .await;
     assert!(
-        db::query!("SELECT won_at IS NOT NULL FROM opportunities WHERE firm_id = {firm.id} AND id = {opportunity}")
+        db::query!("SELECT lost_at IS NOT NULL FROM opportunities WHERE firm_id = {firm_id} AND id = {opportunity}")
             .scalar::<bool>()
             .await?
             .unwrap()
     );
-    app.patch(&path)
-        .acting_as(&admin)
-        .form([("stage_id", initial.to_string())])
-        .await
-        .assert_redirect_to(BOARD);
+    Ok(())
+}
+
+async fn assert_opportunity_reopened_after_loss(app: &Application, firm_id: i64, opportunity: i64) {
     app.assert_database_has(
         "opportunities",
-        json!({"firm_id": firm.id, "id": opportunity, "status": "open", "won_at": null}),
+        json!({"firm_id": firm_id, "id": opportunity, "status": "open", "lost_at": null, "loss_reason": null}),
     )
     .await;
-    // Reopening the only won matter of a contact without a case undoes the conversion.
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id": firm_id, "action": "opportunity.stage_changed", "subject_id": opportunity}),
+    )
+    .await;
+}
+
+async fn assert_win_converts_the_contact(
+    app: &Application,
+    firm_id: i64,
+    contact: i64,
+    opportunity: i64,
+) -> laravel::Result<()> {
     app.assert_database_has(
         "contacts",
-        json!({"firm_id": firm.id, "id": contact, "contact_type": "lead", "status": "active", "legal_basis": "lgpd_7_v"}),
+        json!({"firm_id": firm_id, "id": contact, "contact_type": "client", "status": "converted",
+        "legal_basis": "lgpd_7_v"}),
     )
     .await;
+    assert!(
+        db::query!("SELECT won_at IS NOT NULL FROM opportunities WHERE firm_id = {firm_id} AND id = {opportunity}")
+            .scalar::<bool>()
+            .await?
+            .unwrap()
+    );
     Ok(())
+}
+
+/// Reopening the only won matter of a contact without a case undoes the conversion.
+async fn assert_reopening_undoes_the_conversion(app: &Application, firm_id: i64, contact: i64, opportunity: i64) {
+    app.assert_database_has(
+        "opportunities",
+        json!({"firm_id": firm_id, "id": opportunity, "status": "open", "won_at": null}),
+    )
+    .await;
+    app.assert_database_has(
+        "contacts",
+        json!({"firm_id": firm_id, "id": contact, "contact_type": "lead", "status": "active", "legal_basis": "lgpd_7_v"}),
+    )
+    .await;
 }
 
 #[laravel::test]
@@ -131,35 +154,55 @@ async fn funnel_scopes_board_stages_opportunities_and_interactions(app: Applicat
         .has_count("opportunities", 1)
         .equals("opportunities.0.id", local)
         .equals("opportunities.0.age_days", 0);
+    assert_foreign_records_are_not_found(&app, &admin, foreign_contact, (local, foreign), foreign_stage).await;
+    assert_interaction_opportunity_is_firm_scoped(&app, &admin, firm.id, local_contact, (local, foreign)).await;
+    Ok(())
+}
+
+async fn assert_foreign_records_are_not_found(
+    app: &Application,
+    admin: &User,
+    foreign_contact: i64,
+    (local, foreign): (i64, i64),
+    foreign_stage: i64,
+) {
     app.get(format!("/erp/crm/contacts/{foreign_contact}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_not_found();
     app.patch(format!("{BOARD}/oportunidades/{foreign}/etapa"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .form([("stage_id", foreign_stage.to_string())])
         .await
         .assert_not_found();
     app.patch(format!("{BOARD}/oportunidades/{local}/etapa"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .form([("stage_id", foreign_stage.to_string())])
         .await
         .assert_not_found();
     app.patch(format!("{BOARD}/etapas/{foreign_stage}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .form([("name", "Outro nome")])
         .await
         .assert_not_found();
     app.patch(format!("{BOARD}/oportunidades/{foreign}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .form([("title", "Teste"), ("practice_area", "outro")])
         .await
         .assert_not_found();
+}
 
+async fn assert_interaction_opportunity_is_firm_scoped(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    local_contact: i64,
+    (local, foreign): (i64, i64),
+) {
     for (id, valid) in [(foreign, false), (local, true)] {
         let response = app
             .post(format!("/erp/crm/contacts/{local_contact}/interactions"))
-            .acting_as(&admin)
+            .acting_as(admin)
             .form([
                 ("kind", "agendamento"),
                 ("direction", "interna"),
@@ -176,62 +219,36 @@ async fn funnel_scopes_board_stages_opportunities_and_interactions(app: Applicat
     }
     app.assert_database_has(
         "contact_interactions",
-        json!({"firm_id": firm.id, "contact_id": local_contact, "opportunity_id": local}),
+        json!({"firm_id": firm_id, "contact_id": local_contact, "opportunity_id": local}),
     )
     .await;
-    Ok(())
 }
 
 #[laravel::test]
 async fn funnel_roles_and_stage_invariants(app: Application) -> laravel::Result<()> {
     let (firm, admin, collaborator) = seeded().await?;
     let (_, opportunity) = intake(&app, firm.id, &admin, "Teste de acesso").await?;
-    let movement = format!("{BOARD}/oportunidades/{opportunity}/etapa");
     let lost = stage(firm.id, "Perdido").await?;
     let won = stage(firm.id, "Ganho").await?;
     let proposal = stage(firm.id, "Proposta enviada").await?;
     let novo = stage(firm.id, "Novo").await?;
-    let membership = FirmUser::active_in_firm(collaborator.id, firm.id).await?.unwrap();
-    let permission = Permission::query()
-        .filter(Permission::key.eq("crm.funnel.manage"))
-        .first_or_fail()
-        .await?;
     app.get(BOARD)
         .acting_as(&collaborator)
         .await
         .assert_ok()
         .assert_inertia()
         .equals("can_move", false);
-    create!(ProfilePermission {
-        profile_id: membership.profile_id,
-        permission_id: permission.id
-    })
-    .await?;
+    let membership = grant_funnel_manage(&collaborator, firm.id).await?;
 
-    // EOAB art. 1º II: granting a permission does not make a Collaborator a lawyer.
-    for id in [lost, won, proposal] {
-        app.patch(&movement)
-            .acting_as(&collaborator)
-            .form([("stage_id", id.to_string())])
-            .await
-            .assert_forbidden();
-    }
-    app.patch(format!("{BOARD}/oportunidades/{opportunity}"))
-        .acting_as(&collaborator)
-        .form([("title", "Rótulo"), ("practice_area", "civel")])
-        .await
-        .assert_forbidden();
-    app.patch(format!("{BOARD}/oportunidades/{opportunity}"))
-        .acting_as(&admin)
-        .json(json!({"title": "Rótulo", "practice_area": "civel", "responsible_member_id": membership.id}))
-        .await
-        .assert_status(422);
-    app.post(format!("{BOARD}/etapas"))
-        .acting_as(&collaborator)
-        .form([("name", "Nova etapa")])
-        .await
-        .assert_forbidden();
-
+    assert_collaborator_stays_read_only(
+        &app,
+        &admin,
+        &collaborator,
+        opportunity,
+        [lost, won, proposal],
+        membership.id,
+    )
+    .await;
     for id in [lost, won, novo] {
         app.delete(format!("{BOARD}/etapas/{id}"))
             .acting_as(&admin)
@@ -239,25 +256,64 @@ async fn funnel_roles_and_stage_invariants(app: Application) -> laravel::Result<
             .await
             .assert_status(422);
     }
+    add_reorder_and_remove_a_stage(&app, &admin, firm.id).await?;
+    Ok(())
+}
+
+/// EOAB art. 1º II: granting a permission does not make a Collaborator a lawyer.
+async fn assert_collaborator_stays_read_only(
+    app: &Application,
+    admin: &User,
+    collaborator: &User,
+    opportunity: i64,
+    stages: [i64; 3],
+    membership_id: i64,
+) {
+    let movement = format!("{BOARD}/oportunidades/{opportunity}/etapa");
+    for id in stages {
+        app.patch(&movement)
+            .acting_as(collaborator)
+            .form([("stage_id", id.to_string())])
+            .await
+            .assert_forbidden();
+    }
+    app.patch(format!("{BOARD}/oportunidades/{opportunity}"))
+        .acting_as(collaborator)
+        .form([("title", "Rótulo"), ("practice_area", "civel")])
+        .await
+        .assert_forbidden();
+    app.patch(format!("{BOARD}/oportunidades/{opportunity}"))
+        .acting_as(admin)
+        .json(json!({"title": "Rótulo", "practice_area": "civel", "responsible_member_id": membership_id}))
+        .await
+        .assert_status(422);
     app.post(format!("{BOARD}/etapas"))
-        .acting_as(&admin)
+        .acting_as(collaborator)
+        .form([("name", "Nova etapa")])
+        .await
+        .assert_forbidden();
+}
+
+async fn add_reorder_and_remove_a_stage(app: &Application, admin: &User, firm_id: i64) -> laravel::Result<()> {
+    app.post(format!("{BOARD}/etapas"))
+        .acting_as(admin)
         .form([("name", "Retorno")])
         .await
         .assert_redirect_to(BOARD);
-    let added = stage(firm.id, "Retorno").await?;
+    let added = stage(firm_id, "Retorno").await?;
     app.patch(format!("{BOARD}/etapas/{added}/posicao"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .form([("direction", "earlier")])
         .await
         .assert_redirect_to(BOARD);
     app.get(BOARD)
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_inertia()
         .equals("stages.3.name", "Retorno");
     app.delete(format!("{BOARD}/etapas/{added}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_redirect_to(BOARD);
     Ok(())

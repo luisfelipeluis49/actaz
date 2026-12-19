@@ -34,21 +34,33 @@ async fn an_instruction_hearing_creates_the_art_477_report_deadline(app: Applica
     let calculation = deadline.calculation.clone().expect("calculation");
     assert_eq!(calculation["rule_version"], app::support::deadlines::RULE_VERSION);
 
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "action": "hearing.deadline_created",
-            "subject_id": instruction.id,
-            "metadata": {
-                "legal_case_id": w.case_a.id,
-                "deadline_id": deadline.id,
-                "rule": "art_477_caput",
-                "legal_basis": "Art. 477, caput, CPC",
-            },
-        }),
-    )
-    .await;
+    app.assert_database_has("activity_log", art_477_log(instruction.id, w.case_a.id, deadline.id))
+        .await;
 
+    Ok(())
+}
+
+fn art_477_log(hearing_id: i64, case_id: i64, deadline_id: i64) -> serde_json::Value {
+    json!({
+        "action": "hearing.deadline_created",
+        "subject_id": hearing_id,
+        "metadata": {
+            "legal_case_id": case_id,
+            "deadline_id": deadline_id,
+            "rule": "art_477_caput",
+            "legal_basis": "Art. 477, caput, CPC",
+        },
+    })
+}
+
+async fn assert_no_deadlines_on(case_id: i64) -> laravel::Result<()> {
+    assert_eq!(
+        Deadline::query()
+            .filter(Deadline::legal_case_id.eq(case_id))
+            .count()
+            .await?,
+        0
+    );
     Ok(())
 }
 
@@ -100,13 +112,7 @@ async fn a_preset_must_match_the_hearing_type_and_the_hearing_must_stand(app: Ap
         .await
         .assert_invalid_messages(&[("rule", "cancelada")]);
 
-    assert_eq!(
-        Deadline::query()
-            .filter(Deadline::legal_case_id.eq(w.case_a.id))
-            .count()
-            .await?,
-        0
-    );
+    assert_no_deadlines_on(w.case_a.id).await?;
     Ok(())
 }
 
@@ -136,20 +142,8 @@ async fn hearing_presets_need_permission_and_stay_in_the_firm(app: Application) 
         .await
         .assert_redirect();
 
-    assert_eq!(
-        Deadline::query()
-            .filter(Deadline::legal_case_id.eq(w.case_a.id))
-            .count()
-            .await?,
-        0
-    );
-    assert_eq!(
-        Deadline::query()
-            .filter(Deadline::legal_case_id.eq(w.case_b.id))
-            .count()
-            .await?,
-        0
-    );
+    assert_no_deadlines_on(w.case_a.id).await?;
+    assert_no_deadlines_on(w.case_b.id).await?;
     Ok(())
 }
 
@@ -171,13 +165,7 @@ async fn a_sealed_cases_hearing_is_not_found_for_non_members(app: Application) -
         .form(preset_form("art_455_1", "Testemunha"))
         .await
         .assert_not_found();
-    assert_eq!(
-        Deadline::query()
-            .filter(Deadline::legal_case_id.eq(sealed.id))
-            .count()
-            .await?,
-        0
-    );
+    assert_no_deadlines_on(sealed.id).await?;
 
     // A member creates it; the log carries ids and the citation, never the case text.
     app.post(format!("/erp/juridico/audiencias/{}/prazos", instruction.id))

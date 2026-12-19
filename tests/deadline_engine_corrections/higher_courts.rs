@@ -32,7 +32,10 @@ fn art_62_applies_to_the_higher_courts_and_the_stf_but_not_to_regional_courts() 
         assert_eq!(result.fatal_date, d(fatal), "{name}: {:#?}", result.trail);
         assert_eq!(result.rule_version, RULE_VERSION);
     }
+    assert_carnaval_trail_and_regional_warning();
+}
 
+fn assert_carnaval_trail_and_regional_warning() {
     let tst = calculate(
         &procedural(TriggerKind::Publication, "2026-02-12", 5, "5.00"),
         &NationalCalendar,
@@ -64,8 +67,7 @@ fn art_62_court_predicate() {
     assert!(!court("4.03").is_higher_court());
 }
 
-#[test]
-fn doubling_warnings_name_every_statutory_exception() {
+fn assert_treasury_doubling_conditions() {
     // Published Mon 02/03/2026, 15 → 30 business days (Art. 183 CPC), national calendar: March 3–6 (4), 9–13 (9),
     // 16–20 (14), 23–27 (19), 30–31 (21), April 1 (22), 2 (23), 3 (24), 6–10 (29), Mon 13/04/2026 (30).
     let treasury = calculate(
@@ -94,7 +96,9 @@ fn doubling_warnings_name_every_statutory_exception() {
     let stacking = warning(&treasury, "doubling_does_not_stack");
     assert!(stacking.contains("uma única vez"));
     assert!(stacking.contains("nunca são dobrados"));
+}
 
+fn assert_co_parties_doubling_is_refused_in_electronic_and_special_courts() {
     // Art. 229: no doubling in electronic records (§2º) nor, by case law, in the Juizados Especiais.
     let co_parties = calculate(
         &DeadlineRequest {
@@ -110,6 +114,12 @@ fn doubling_warnings_name_every_statutory_exception() {
     assert!(message.contains("Lei 9.099/1995 (vedação jurisprudencial"));
     assert!(message.contains("§2º, vedação legal"));
     assert!(co_parties.has_warning("doubling_does_not_stack"));
+}
+
+#[test]
+fn doubling_warnings_name_every_statutory_exception() {
+    assert_treasury_doubling_conditions();
+    assert_co_parties_doubling_is_refused_in_electronic_and_special_courts();
 
     // Without doubling, none of these warnings appear.
     let plain = calculate(

@@ -1,78 +1,24 @@
-use app::models::{Firm, FirmUser, LegalCase};
+use app::models::{Firm, FirmUser, LegalCase, User};
 use laravel::testing::prelude::*;
 use laravel::{db, model::create};
 
-use super::{JUSTIFICATION, client, opportunity, path, seeded};
+use super::{JUSTIFICATION, client, opportunity, path, seeded, stage};
 
 #[laravel::test]
 async fn win_requires_clearance_for_each_current_hit(app: Application) -> laravel::Result<()> {
     let (firm, admin, lawyer, collaborator) = seeded().await?;
     let (lead, id) = opportunity(firm.id, "Pessoa assistida").await?;
     client(firm.id, "Companhia Árvore Ltda.").await?;
-    let member = FirmUser::active_in_firm(lawyer.id, firm.id).await?.unwrap();
-    let member_id = member.id;
-    db::query!("UPDATE opportunities SET responsible_member_id = {member_id} WHERE firm_id = {firm.id} AND id = {id}")
-        .update()
-        .await?;
-    let stage = db::query!("SELECT id FROM funnel_stages WHERE firm_id = {firm.id} AND kind = 'won'")
-        .scalar::<i64>()
-        .await?
-        .unwrap();
+    assign_responsible(firm.id, id, &lawyer).await?;
+    let stage = stage(firm.id, "won").await?;
 
-    // CED arts. 19–21 and LGPD art. 6º III: gather only party identifiers in staff triage.
-    let saved = app
-        .post(path(id, "partes-contrarias"))
-        .acting_as(&admin)
-        .json(json!({"party_name":"companhia arvore", "document":"529.982.247-25"}))
-        .await;
-    saved.assert_ok().assert_json_path("report.hits.0.kind", "exact_name");
-    let snapshot = saved.json()["report"]["snapshot"].as_str().unwrap().to_owned();
-    app.patch(path(id, "etapa"))
-        .acting_as(&admin)
-        .json(json!({"stage_id": stage}))
-        .await
-        .assert_status(409)
-        .assert_json_path("hits.0.name", "Companhia Árvore Ltda.");
-    app.assert_database_has(
-        "contacts",
-        json!({"firm_id":firm.id,"id":lead.id,"contact_type":"lead"}),
-    )
-    .await;
-    app.assert_database_has(
-        "activity_log",
-        json!({"firm_id":firm.id,"subject_id":id,"action":"opportunity.conflict_blocked"}),
-    )
-    .await;
-    app.post(path(id, "liberacoes-de-conflito"))
-        .acting_as(&collaborator)
-        .json(json!({"snapshot":snapshot,"justification":JUSTIFICATION}))
-        .await
-        .assert_forbidden();
-    app.post(path(id, "liberacoes-de-conflito"))
-        .acting_as(&lawyer)
-        .json(json!({"snapshot":snapshot,"justification":JUSTIFICATION}))
-        .await
-        .assert_ok()
-        .assert_json_path("report.hits.0.cleared", true);
+    let snapshot = block_win_on_first_hit(&app, &admin, id, stage).await;
+    assert_blocked_win_is_logged(&app, firm.id, lead.id, id).await;
+    clear_first_hit(&app, &collaborator, &lawyer, id, &snapshot).await;
 
     client(firm.id, "Companhia Arvore EPP").await?;
-    let blocked = app
-        .patch(path(id, "etapa"))
-        .acting_as(&admin)
-        .json(json!({"stage_id": stage}))
-        .await;
-    blocked.assert_status(409);
-    let refreshed = blocked.json()["snapshot"].as_str().unwrap().to_owned();
-    app.post(path(id, "liberacoes-de-conflito"))
-        .acting_as(&admin)
-        .json(json!({"snapshot":snapshot,"justification":JUSTIFICATION}))
-        .await
-        .assert_status(409);
-    app.post(path(id, "liberacoes-de-conflito"))
-        .acting_as(&admin)
-        .json(json!({"snapshot":refreshed,"justification":JUSTIFICATION}))
-        .await
-        .assert_ok();
+    let refreshed = block_win_on_new_hit(&app, &admin, id, stage).await;
+    clear_stale_then_current_snapshot(&app, &admin, id, &snapshot, &refreshed).await;
     app.patch(path(id, "etapa"))
         .acting_as(&admin)
         .json(json!({"stage_id": stage}))
@@ -86,50 +32,144 @@ async fn win_requires_clearance_for_each_current_hit(app: Application) -> larave
     Ok(())
 }
 
+async fn assign_responsible(firm_id: i64, id: i64, lawyer: &User) -> laravel::Result<()> {
+    let member = FirmUser::active_in_firm(lawyer.id, firm_id).await?.unwrap();
+    let member_id = member.id;
+    db::query!("UPDATE opportunities SET responsible_member_id = {member_id} WHERE firm_id = {firm_id} AND id = {id}")
+        .update()
+        .await?;
+    Ok(())
+}
+
+/// CED arts. 19–21 and LGPD art. 6º III: gather only party identifiers in staff triage.
+async fn block_win_on_first_hit(app: &Application, admin: &User, id: i64, stage: i64) -> String {
+    let saved = app
+        .post(path(id, "partes-contrarias"))
+        .acting_as(admin)
+        .json(json!({"party_name":"companhia arvore", "document":"529.982.247-25"}))
+        .await;
+    saved.assert_ok().assert_json_path("report.hits.0.kind", "exact_name");
+    let snapshot = saved.json()["report"]["snapshot"].as_str().unwrap().to_owned();
+    app.patch(path(id, "etapa"))
+        .acting_as(admin)
+        .json(json!({"stage_id": stage}))
+        .await
+        .assert_status(409)
+        .assert_json_path("hits.0.name", "Companhia Árvore Ltda.");
+    snapshot
+}
+
+async fn assert_blocked_win_is_logged(app: &Application, firm_id: i64, lead_id: i64, id: i64) {
+    app.assert_database_has(
+        "contacts",
+        json!({"firm_id":firm_id,"id":lead_id,"contact_type":"lead"}),
+    )
+    .await;
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id":firm_id,"subject_id":id,"action":"opportunity.conflict_blocked"}),
+    )
+    .await;
+}
+
+async fn clear_first_hit(app: &Application, collaborator: &User, lawyer: &User, id: i64, snapshot: &str) {
+    app.post(path(id, "liberacoes-de-conflito"))
+        .acting_as(collaborator)
+        .json(json!({"snapshot":snapshot,"justification":JUSTIFICATION}))
+        .await
+        .assert_forbidden();
+    app.post(path(id, "liberacoes-de-conflito"))
+        .acting_as(lawyer)
+        .json(json!({"snapshot":snapshot,"justification":JUSTIFICATION}))
+        .await
+        .assert_ok()
+        .assert_json_path("report.hits.0.cleared", true);
+}
+
+async fn block_win_on_new_hit(app: &Application, admin: &User, id: i64, stage: i64) -> String {
+    let blocked = app
+        .patch(path(id, "etapa"))
+        .acting_as(admin)
+        .json(json!({"stage_id": stage}))
+        .await;
+    blocked.assert_status(409);
+    blocked.json()["snapshot"].as_str().unwrap().to_owned()
+}
+
+async fn clear_stale_then_current_snapshot(app: &Application, admin: &User, id: i64, stale: &str, current: &str) {
+    app.post(path(id, "liberacoes-de-conflito"))
+        .acting_as(admin)
+        .json(json!({"snapshot":stale,"justification":JUSTIFICATION}))
+        .await
+        .assert_status(409);
+    app.post(path(id, "liberacoes-de-conflito"))
+        .acting_as(admin)
+        .json(json!({"snapshot":current,"justification":JUSTIFICATION}))
+        .await
+        .assert_ok();
+}
+
 #[laravel::test]
 async fn matching_is_firm_scoped_and_editor_is_legal_triage(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, collaborator) = seeded().await?;
     let foreign = create!(Firm::factory() {}).await?;
     let (_, local_id) = opportunity(firm.id, "Contato local").await?;
     let (_, foreign_id) = opportunity(foreign.id, "Contato estrangeiro").await?;
+    let party_id = foreign_opposing_party(&foreign, foreign_id).await?;
+    assert_foreign_records_are_invisible(&app, &admin, local_id, foreign_id, party_id).await;
+    assert_collaborator_is_refused(&app, &collaborator, local_id).await;
+    Ok(())
+}
+
+async fn foreign_opposing_party(foreign: &Firm, foreign_id: i64) -> laravel::Result<i64> {
     let overseas = client(foreign.id, "Sociedade Girassol").await?;
-    let party_id = db::query!(
+    Ok(db::query!(
         "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key)
         VALUES ({foreign.id}, {foreign_id}, {overseas.name}, 'sociedade girassol') RETURNING id"
     )
     .scalar::<i64>()
     .await?
-    .unwrap();
+    .unwrap())
+}
+
+async fn assert_foreign_records_are_invisible(
+    app: &Application,
+    admin: &User,
+    local_id: i64,
+    foreign_id: i64,
+    party_id: i64,
+) {
     app.post(path(local_id, "partes-contrarias"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"party_name":"Sociedade Girassol"}))
         .await
         .assert_ok()
         .assert_json_path("report.hits", json!([]));
     app.get(path(foreign_id, "partes-contrarias"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_not_found();
     app.delete(path(local_id, &format!("partes-contrarias/{party_id}")))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_not_found();
     app.post(path(foreign_id, "liberacoes-de-conflito"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"snapshot":"","justification":JUSTIFICATION}))
         .await
         .assert_not_found();
+}
 
+async fn assert_collaborator_is_refused(app: &Application, collaborator: &User, local_id: i64) {
     app.get(path(local_id, "partes-contrarias"))
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_forbidden();
     app.post(path(local_id, "partes-contrarias"))
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .json(json!({"party_name":"Sociedade Girassol"}))
         .await
         .assert_forbidden();
-    Ok(())
 }
 
 #[laravel::test]
@@ -152,25 +192,35 @@ async fn checks_cnpj_and_similarity_and_supports_exact_only_fallback(app: Applic
         .await;
     saved.assert_ok().assert_json_path("report.hits.0.kind", "document");
     assert!(!saved.json().to_string().contains("11222333000181"));
+    assert_document_is_encrypted_and_firm_indexed(firm.id, id).await?;
+    assert_similar_name_hit(&app, &admin, id).await?;
+    assert_exact_only_fallback(&app, &admin, id).await?;
+    Ok(())
+}
+
+async fn assert_document_is_encrypted_and_firm_indexed(firm_id: i64, id: i64) -> laravel::Result<()> {
     let (ciphertext, index) = db::query!(
         "SELECT document, document_index FROM opportunity_opposing_parties
-        WHERE firm_id = {firm.id} AND opportunity_id = {id}"
+        WHERE firm_id = {firm_id} AND opportunity_id = {id}"
     )
     .select_as::<(String, String)>()
     .await?
     .remove(0);
     assert_ne!(ciphertext, "11222333000181");
     assert_eq!(laravel::crypt::decrypt_string(&ciphertext)?, "11222333000181");
-    let local_index = app::services::crm_conflicts::document_index(firm.id, "11222333000181")?;
+    let local_index = app::services::crm_conflicts::document_index(firm_id, "11222333000181")?;
     assert_eq!(index, local_index);
     let foreign = create!(Firm::factory() {}).await?;
     assert_ne!(
         index,
         app::services::crm_conflicts::document_index(foreign.id, "11222333000181")?
     );
+    Ok(())
+}
 
+async fn assert_similar_name_hit(app: &Application, admin: &User, id: i64) -> laravel::Result<()> {
     app.post(path(id, "partes-contrarias"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"party_name":"Escritorio Miranti"}))
         .await
         .assert_ok()
@@ -180,11 +230,14 @@ async fn checks_cnpj_and_similarity_and_supports_exact_only_fallback(app: Applic
         .scalar::<bool>()
         .await?;
     assert_eq!(similar, Some(true));
+    Ok(())
+}
 
+async fn assert_exact_only_fallback(app: &Application, admin: &User, id: i64) -> laravel::Result<()> {
     db::query!("DROP FUNCTION crm_conflict_similarity(text,text)")
         .statement()
         .await?;
-    let fallback = app.post(path(id, "verificacoes-de-conflito")).acting_as(&admin).await;
+    let fallback = app.post(path(id, "verificacoes-de-conflito")).acting_as(admin).await;
     fallback
         .assert_ok()
         .assert_json_path("report.similar_names_available", false);
@@ -225,8 +278,29 @@ async fn screens_between_two_leads_in_each_direction(app: Application) -> larave
 async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: Application) -> laravel::Result<()> {
     let (firm, admin, lawyer, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Titular da consulta").await?;
-    let mut case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
     let party_name = "Escritório Mirante";
+    let case = sealed_case_with_party(firm.id, party_name).await?;
+    assert_hit_is_redacted_for_unauthorized_lawyer(&app, &lawyer, id, party_name).await;
+    app.post(path(id, "verificacoes-de-conflito"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("report.hits.0.case_id", case.id)
+        .assert_json_path("report.hits.0.name", party_name)
+        .assert_json_path("report.hits.0.kind", "similar_name");
+    let stage = stage(firm.id, "won").await?;
+    app.patch(path(id, "etapa"))
+        .acting_as(&admin)
+        .json(json!({"stage_id": stage}))
+        .await
+        .assert_status(409)
+        .assert_json_path("hits.0.name", "Possível conflito com processo sigiloso")
+        .assert_json_path("hits.0.case_id", json!(null));
+    Ok(())
+}
+
+async fn sealed_case_with_party(firm_id: i64, party_name: &str) -> laravel::Result<LegalCase> {
+    let mut case = create!(LegalCase::factory() { firm_id: firm_id }).await?;
     case.write_text(
         app::models::legal_case::CaseText {
             title: "Título protegido".into(),
@@ -236,10 +310,14 @@ async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: 
         true,
     )
     .await?;
-    // A similar sealed match is discovered without disclosing its identity in the error or to an unauthorized lawyer.
+    Ok(case)
+}
+
+/// A similar sealed match is discovered without disclosing its identity in the error or to an unauthorized lawyer.
+async fn assert_hit_is_redacted_for_unauthorized_lawyer(app: &Application, lawyer: &User, id: i64, party_name: &str) {
     let saved = app
         .post(path(id, "partes-contrarias"))
-        .acting_as(&lawyer)
+        .acting_as(lawyer)
         .json(json!({"party_name":"Escritório Miranti"}))
         .await;
     saved
@@ -248,23 +326,4 @@ async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: 
         .assert_json_path("report.hits.0.case_id", json!(null))
         .assert_json_path("report.hits.0.kind", json!(null));
     assert!(!saved.json().to_string().contains(party_name));
-    app.post(path(id, "verificacoes-de-conflito"))
-        .acting_as(&admin)
-        .await
-        .assert_ok()
-        .assert_json_path("report.hits.0.case_id", case.id)
-        .assert_json_path("report.hits.0.name", party_name)
-        .assert_json_path("report.hits.0.kind", "similar_name");
-    let stage = db::query!("SELECT id FROM funnel_stages WHERE firm_id = {firm.id} AND kind = 'won'")
-        .scalar::<i64>()
-        .await?
-        .unwrap();
-    app.patch(path(id, "etapa"))
-        .acting_as(&admin)
-        .json(json!({"stage_id": stage}))
-        .await
-        .assert_status(409)
-        .assert_json_path("hits.0.name", "Possível conflito com processo sigiloso")
-        .assert_json_path("hits.0.case_id", json!(null));
-    Ok(())
 }

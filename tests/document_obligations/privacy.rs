@@ -1,4 +1,4 @@
-use super::{add, fixture};
+use super::{Fixture, add, fixture};
 use app::models::{Firm, LegalCase};
 use app::services::document_obligations::{self as ob};
 use laravel::db;
@@ -7,9 +7,8 @@ use laravel::testing::prelude::*;
 
 // --- Confidentiality, tenancy and erasure ---------------------------------------------------------------------------
 
-#[laravel::test]
-async fn visibility_is_firm_scoped_and_hides_sealed_case_rows(_: Application) -> laravel::Result<()> {
-    let fx = fixture().await?;
+/// Seeds a foreign firm's obligation, one linked to a sealed case, and one plain obligation of the firm.
+async fn seed_visibility_rows(fx: &Fixture) -> laravel::Result<()> {
     let foreign = create!(Firm::factory() {}).await?;
     add(
         foreign.id,
@@ -38,6 +37,13 @@ async fn visibility_is_firm_scoped_and_hides_sealed_case_rows(_: Application) ->
     )
     .await?;
     add(fx.firm.id, &fx.admin, "Obrigação da firma", "2027-03-12", None, None).await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn visibility_is_firm_scoped_and_hides_sealed_case_rows(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
+    seed_visibility_rows(&fx).await?;
 
     let seen_by_autonomo: Vec<String> = ob::views_for(&fx.autonomo, fx.firm.id)
         .await?

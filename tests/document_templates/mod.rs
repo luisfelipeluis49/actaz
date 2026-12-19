@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use app::models::{Firm, FirmUser, Profile, User};
-use app::services::document_templates::versioning::ClauseInput;
+use app::services::document_templates::versioning::{self, ClauseInput, TemplateInput};
 use laravel::db;
 use laravel::model::create;
 
@@ -30,6 +30,20 @@ async fn fixture() -> laravel::Result<Fixture> {
     let collaborator = seeded_user("colaborador@gammarogoncalves.com.br").await?;
     let supervised = seeded_user("supervisionado@gammarogoncalves.com.br").await?;
 
+    let (foreign_firm, foreign_admin) = seed_foreign_firm().await?;
+
+    Ok(Fixture {
+        firm,
+        admin,
+        collaborator,
+        supervised,
+        foreign_admin,
+        foreign_firm,
+    })
+}
+
+/// A second firm with its own administrator, used to prove cross-firm isolation.
+async fn seed_foreign_firm() -> laravel::Result<(Firm, User)> {
     let foreign_firm = create!(Firm::factory() {
         name: "Outro Escritório Modelos",
         slug: "outro-escritorio-modelos",
@@ -52,15 +66,7 @@ async fn fixture() -> laravel::Result<Fixture> {
         status: "ativo".to_string(),
     })
     .await?;
-
-    Ok(Fixture {
-        firm,
-        admin,
-        collaborator,
-        supervised,
-        foreign_admin,
-        foreign_firm,
-    })
+    Ok((foreign_firm, foreign_admin))
 }
 
 fn clause_input<'a>(title: &'a str, body: &'a str) -> ClauseInput<'a> {
@@ -72,6 +78,14 @@ fn clause_input<'a>(title: &'a str, body: &'a str) -> ClauseInput<'a> {
         body,
         change_note: Some("inicial"),
     }
+}
+
+/// Creates a template from `input` and publishes its first version; returns the template id.
+async fn publish_template(f: &Fixture, input: TemplateInput<'_>) -> laravel::Result<i64> {
+    let template_id = versioning::create_template(f.firm.id, f.admin.id, input).await?;
+    let version_id = latest_version_id(f.firm.id, template_id).await?;
+    versioning::publish(f.firm.id, f.admin.id, template_id, 1, version_id).await?;
+    Ok(template_id)
 }
 
 async fn clause_version_count(firm_id: i64, clause_id: i64) -> laravel::Result<i64> {

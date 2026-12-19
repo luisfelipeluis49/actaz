@@ -217,45 +217,34 @@ async fn connection_failures_are_reported_without_details(_: Application) -> lar
     Ok(())
 }
 
-/// #107: the import is on by default (`DJEN_IMPORT_ENABLED` unset) and queries only the firm's own keys: the OAB
-/// pairs of **active** members' **active** registrations and the CNJ numbers of registered active or suspended cases.
-/// Every request goes to the search API (never a caderno), and unmatched items leave no record.
-#[laravel::test]
-async fn the_import_is_on_by_default_and_queries_only_the_firms_keys(app: Application) -> laravel::Result<()> {
-    let firm = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first()
-        .await?
-        .expect("seeded firm");
-    let admin = User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("seeded admin");
-    let profile = Profile::query()
-        .filter(Profile::name.eq("AutonomousLawyer"))
-        .first()
-        .await?
-        .expect("profile");
-
-    // Queried: the admin's active registration and an active case's number.
+/// Queried: the admin's active registration and an active case's number.
+async fn seed_queried_keys(firm_id: i64, admin_id: i64) -> laravel::Result<()> {
     create!(MemberOabRegistration::factory() {
-        firm_id: firm.id,
-        user_id: admin.id,
+        firm_id: firm_id,
+        user_id: admin_id,
         number: "999001",
         state: "SP",
     })
     .await?;
     create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Ação de cobrança",
         case_number: Some("1000123-35.2024.8.26.0100".to_string()),
     })
     .await?;
-    // Never queried: an inactive registration, a former member's registration, a closed case.
+    Ok(())
+}
+
+/// Never queried: an inactive registration, a former member's registration, a closed case.
+async fn seed_unqueried_keys(firm_id: i64, admin_id: i64) -> laravel::Result<()> {
+    let profile = Profile::query()
+        .filter(Profile::name.eq("AutonomousLawyer"))
+        .first()
+        .await?
+        .expect("profile");
     create!(MemberOabRegistration::factory() {
-        firm_id: firm.id,
-        user_id: admin.id,
+        firm_id: firm_id,
+        user_id: admin_id,
         number: "999556",
         state: "RJ",
         active: false,
@@ -263,37 +252,43 @@ async fn the_import_is_on_by_default_and_queries_only_the_firms_keys(app: Applic
     .await?;
     let former = create!(User::factory() { name: "Ex-membro" }).await?;
     create!(FirmUser {
-        firm_id: firm.id,
+        firm_id: firm_id,
         user_id: former.id,
         profile_id: profile.id,
         active: false,
     })
     .await?;
     create!(MemberOabRegistration::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         user_id: former.id,
         number: "999555",
         state: "MG",
     })
     .await?;
     create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Processo encerrado",
         status: "closed",
         case_number: Some("0001234-32.2023.5.02.0001".to_string()),
     })
     .await?;
+    Ok(())
+}
 
-    let allowed_cases: Vec<String> = LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm.id) & LegalCase::status.is_in(["active", "suspended"]))
+/// The CNJ numbers (digits only) of the firm's active and suspended cases.
+async fn allowed_case_digits(firm_id: i64) -> laravel::Result<Vec<String>> {
+    Ok(LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::status.is_in(["active", "suspended"]))
         .get()
         .await?
         .into_iter()
         .filter_map(|c| c.text().case_number)
         .map(|n| n.chars().filter(char::is_ascii_digit).collect())
-        .collect();
-    assert!(!allowed_cases.iter().any(|d| d == "00012343220235020001"));
+        .collect())
+}
 
+/// Runs the default import against the fake search API and checks which requests were sent.
+async fn run_default_import_and_check_queries(app: &Application, allowed_cases: &[String]) {
     let http = client::fake()
         .with(
             API,
@@ -324,6 +319,30 @@ async fn the_import_is_on_by_default_and_queries_only_the_firms_keys(app: Applic
         let url = request.url();
         url.contains("999555") || url.contains("999556") || url.contains("siglaTribunal") || url.contains("/caderno")
     });
+}
+
+/// #107: the import is on by default (`DJEN_IMPORT_ENABLED` unset) and queries only the firm's own keys: the OAB
+/// pairs of **active** members' **active** registrations and the CNJ numbers of registered active or suspended cases.
+/// Every request goes to the search API (never a caderno), and unmatched items leave no record.
+#[laravel::test]
+async fn the_import_is_on_by_default_and_queries_only_the_firms_keys(app: Application) -> laravel::Result<()> {
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm");
+    let admin = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded admin");
+    seed_queried_keys(firm.id, admin.id).await?;
+    seed_unqueried_keys(firm.id, admin.id).await?;
+
+    let allowed_cases = allowed_case_digits(firm.id).await?;
+    assert!(!allowed_cases.iter().any(|d| d == "00012343220235020001"));
+
+    run_default_import_and_check_queries(&app, &allowed_cases).await;
 
     // The fixture's third item names neither the firm's lawyers nor its cases: discarded without a record.
     app.assert_database_missing("publications", json!({ "source_id": "900000003" }))
