@@ -176,6 +176,7 @@ impl app::services::whatsapp::WhatsappTransport for OwnershipTransport {
             Ok(app::services::whatsapp::meta::TransportResponse {
                 status: 200,
                 content_type: Some("application/json".to_string()),
+                location: None,
                 body: br#"{"messages":[{"id":"wamid.ok"}]}"#.to_vec(),
             })
         })
@@ -193,6 +194,7 @@ impl app::services::whatsapp::WhatsappTransport for OwnershipTransport {
             Ok(app::services::whatsapp::meta::TransportResponse {
                 status,
                 content_type: Some("application/json".to_string()),
+                location: None,
                 body,
             })
         })

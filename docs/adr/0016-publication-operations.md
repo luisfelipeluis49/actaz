@@ -24,7 +24,9 @@ anyone noticing (#90); and targeted queries can miss items (#89).
   `completed_at IS NULL AND cancelled_at IS NULL`. Cancellation is not completion: the two are kept apart so the
   filing workflow (#29) and cancellation never overwrite each other.
 - A recalculation or cancellation supersedes any pending #25 calendar review of the deadline.
-- No notification channel exists yet: the Prazos page and a dashboard widget show the reviews (`TODO(notifications)`).
+- Opening or updating a review notifies the deadline assignee (or case lead / firm admin fallback) through the
+  in-app and e-mail notification service (#101), with sealed-case redaction; the Prazos page and dashboard widget
+  also list pending reviews.
 
 See `docs/domain/publication-reviews.md`.
 

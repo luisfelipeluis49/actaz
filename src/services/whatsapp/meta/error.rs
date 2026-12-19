@@ -1,14 +1,10 @@
 use std::fmt;
 
 /// Buffers chunks into `out` up to `max_bytes`, aborting immediately if exceeded.
-pub fn push_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize, status: u16) -> Result<(), WhatsappError> {
+pub fn push_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize, _status: u16) -> Result<(), WhatsappError> {
     if out.len().saturating_add(chunk.len()) > max_bytes {
         return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status,
-                code: None,
-                message: "Media exceeds maximum allowed size".to_string(),
-            },
+            kind: WhatsappErrorKind::MediaTooLarge,
         });
     }
     out.extend_from_slice(chunk);
@@ -32,6 +28,7 @@ pub enum WhatsappErrorKind {
     },
     NetworkDisabled,
     Transport,
+    MediaTooLarge,
     ApiError {
         status: u16,
         code: Option<i64>,
@@ -104,6 +101,7 @@ impl fmt::Display for WhatsappError {
                 write!(f, "WhatsApp network transport is disabled in testing")
             }
             WhatsappErrorKind::Transport => write!(f, "WhatsApp HTTP transport error"),
+            WhatsappErrorKind::MediaTooLarge => write!(f, "Media exceeds maximum allowed size"),
             WhatsappErrorKind::ApiError { status, code, message } => {
                 write!(f, "WhatsApp Graph API error {status} ({code:?}): {message}")
             }

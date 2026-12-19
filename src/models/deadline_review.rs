@@ -290,6 +290,7 @@ async fn record_proposal(
         }),
     )
     .await?;
+    crate::services::notifications::events::notify_calendar_proposal(deadline, &review).await?;
     Ok(())
 }
 

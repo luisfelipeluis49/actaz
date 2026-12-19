@@ -45,6 +45,8 @@ pub mod ged;
 pub mod invoicing;
 pub mod jurimetrics;
 pub mod lgpd_requests;
+pub mod mail_outbox;
+pub mod notifications;
 pub mod payments;
 pub mod portal;
 pub mod rag;

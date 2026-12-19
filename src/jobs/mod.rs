@@ -82,3 +82,14 @@ pub use sweep_whatsapp::SweepWhatsapp;
 mod generate_lgpd_export;
 
 pub use generate_lgpd_export::GenerateLgpdExport;
+
+// Notifications & durable mail outbox (#101)
+mod deliver_mail_outbox;
+mod send_daily_notification_digests;
+mod sweep_deadline_reminders;
+mod sweep_hearing_reminders;
+
+pub use deliver_mail_outbox::DeliverMailOutbox;
+pub use send_daily_notification_digests::SendDailyNotificationDigests;
+pub use sweep_deadline_reminders::SweepDeadlineReminders;
+pub use sweep_hearing_reminders::SweepHearingReminders;

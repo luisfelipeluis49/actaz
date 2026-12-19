@@ -3,39 +3,12 @@ import type { FormEvent } from 'react';
 import { whatsappText } from '../../i18n/whatsapp';
 import { Badge, Button, cn } from '../ui';
 import { crmField } from './Fields';
+import { MessageMedia } from './WhatsappMedia';
+import { OptInBadge, OptInControl } from './WhatsappOptIn';
+import { TemplateComposer } from './WhatsappTemplateComposer';
+import { formatTs, type MessageItem, type ThreadItem, type WhatsappTemplate } from './whatsapp-types';
 
-export interface ThreadItem {
-    id: number;
-    contact_id: number | null;
-    display_name: string;
-    phone: string;
-    window_open: boolean;
-    window_expires_at: number | null;
-    opted_out: boolean;
-    needs_human_attention: boolean;
-    last_message_at: number | null;
-}
-
-export interface MessageItem {
-    id: number;
-    direction: 'inbound' | 'outbound';
-    message_type: string;
-    sender_kind: 'contact' | 'assistant' | 'staff' | 'system';
-    sender_user_name: string | null;
-    body: string;
-    template_name: string | null;
-    event_timestamp: number;
-    delivery_status: string;
-}
-
-function formatTs(ts: number | null): string {
-    if (!ts) return '—';
-    return new Intl.DateTimeFormat('pt-BR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-        timeZone: 'America/Sao_Paulo',
-    }).format(new Date(ts * 1000));
-}
+export type { MessageItem, ThreadItem, WhatsappTemplate } from './whatsapp-types';
 
 /** Thread list (solid scrolling list). The open thread is marked with `aria-current`. */
 export function ThreadList({ threads, activeId }: { threads: ThreadItem[]; activeId?: number }) {
@@ -69,7 +42,6 @@ export function ThreadList({ threads, activeId }: { threads: ThreadItem[]; activ
 }
 
 function WindowBadge({ thread }: { thread: ThreadItem }) {
-    if (thread.opted_out) return <Badge tone="danger">{whatsappText.inbox.optedOut}</Badge>;
     if (thread.window_open) return <Badge tone="success">{whatsappText.inbox.windowOpen}</Badge>;
     return <Badge tone="neutral">{whatsappText.inbox.windowClosed}</Badge>;
 }
@@ -92,7 +64,8 @@ function Message({ msg }: { msg: MessageItem }) {
                         : 'bg-primary text-primary-foreground',
                 )}
             >
-                <p className="whitespace-pre-wrap">{msg.body}</p>
+                {msg.body && <p className="whitespace-pre-wrap">{msg.body}</p>}
+                <MessageMedia msg={msg} />
             </div>
             <span className="mt-1 text-xs text-foreground-muted">
                 {senderLabel(msg)} · {formatTs(msg.event_timestamp)}
@@ -144,24 +117,37 @@ function ReplyArea({ thread }: { thread: ThreadItem }) {
     return <ReplyForm thread={thread} />;
 }
 
-/** The open conversation: header, scrolling messages (solid) and the reply box. */
-export function ThreadPanel({ thread, messages }: { thread: ThreadItem; messages: MessageItem[] }) {
+function ThreadHeader({ thread }: { thread: ThreadItem }) {
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
+            <div>
+                <h2 className="font-serif text-xl leading-tight text-foreground">{thread.display_name}</h2>
+                <p className="text-xs text-foreground-muted">{thread.phone}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                <WindowBadge thread={thread} />
+                <OptInBadge thread={thread} />
+                <OptInControl thread={thread} />
+            </div>
+        </div>
+    );
+}
+
+type ThreadPanelProps = { thread: ThreadItem; messages: MessageItem[]; templates?: WhatsappTemplate[] };
+
+/** The open conversation: header, scrolling messages (solid), the 24h reply box and the template composer. */
+export function ThreadPanel({ thread, messages, templates = [] }: ThreadPanelProps) {
     return (
         <>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
-                <div>
-                    <h2 className="font-serif text-xl leading-tight text-foreground">{thread.display_name}</h2>
-                    <p className="text-xs text-foreground-muted">{thread.phone}</p>
-                </div>
-                <WindowBadge thread={thread} />
-            </div>
+            <ThreadHeader thread={thread} />
             <div className="max-h-[480px] flex-1 space-y-3 overflow-y-auto p-4">
                 {messages.map((msg) => (
                     <Message key={msg.id} msg={msg} />
                 ))}
             </div>
-            <div className="border-t border-border p-4">
+            <div className="space-y-3 border-t border-border p-4">
                 <ReplyArea thread={thread} />
+                <TemplateComposer key={thread.id} thread={thread} templates={templates} />
             </div>
         </>
     );

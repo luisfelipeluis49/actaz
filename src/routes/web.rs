@@ -8,7 +8,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, invites, law, marketing, portal, site};
+use crate::http::handlers::{adm, auth, erp, invites, marketing, portal, site};
 use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake};
 use crate::http::middleware::{portal_security_headers, require_portal_session, secure_upload_csrf};
 
@@ -126,7 +126,10 @@ fn account_routes(route: &mut Router) {
         route.post("/seguranca/2fa/confirmar", adm::security::confirm_two_factor);
         route.delete("/seguranca/2fa", adm::security::disable_two_factor);
         route.post("/seguranca/senha", adm::security::change_password);
-        route.post("/erp/notificacoes/{id}/ler", law::break_glass::mark_notification_read);
+        route.get("/erp/notificacoes", erp::notifications::index);
+        route.post("/erp/notificacoes/{id}/ler", erp::notifications::mark_read);
+        route.post("/erp/notificacoes/ler-todas", erp::notifications::mark_all_read);
+        route.put("/erp/notificacoes/preferencias", erp::notifications::update_preferences);
 
         route.get("/erp", erp::dashboard);
 

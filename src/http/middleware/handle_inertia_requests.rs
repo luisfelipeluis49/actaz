@@ -47,9 +47,12 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
         Some(member) if request.path().starts_with("/erp/crm/") => supervisor_name(member).await?,
         _ => None,
     };
-    let notifications = match &membership {
-        Some(member) if staff_page => unread_notifications(member).await?,
-        _ => Vec::new(),
+    let (notifications, unread_notifications_count) = match &membership {
+        Some(member) if staff_page => (
+            unread_notifications(member).await?,
+            unread_notifications_count(member).await?,
+        ),
+        _ => (Vec::new(), 0),
     };
     let copyright_year = now.in_tz("America/Sao_Paulo").unwrap_or(now).year();
 
@@ -57,6 +60,7 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
         siteIdentity => site_identity,
         supervisor_name => supervisor_name,
         notifications => notifications,
+        unread_notifications_count => unread_notifications_count,
         copyrightYear => copyright_year,
         name => laravel::config().app.name.clone(),
         status => request.session().ok().and_then(|session| session.get::<String>("status")),
@@ -100,15 +104,19 @@ async fn supervisor_name(member: &FirmUser) -> laravel::Result<Option<String>> {
 
 async fn unread_notifications(member: &FirmUser) -> laravel::Result<Vec<InAppNotification>> {
     InAppNotification::query()
-        .filter(
-            InAppNotification::firm_id.eq(member.firm_id)
-                & InAppNotification::user_id.eq(member.user_id)
-                & InAppNotification::read_at.is_null(),
-        )
+        .filter(InAppNotification::visible_to(member.user_id, member.firm_id) & InAppNotification::read_at.is_null())
         .order_by(InAppNotification::id.desc())
         .limit(10)
         .get()
         .await
+}
+
+async fn unread_notifications_count(member: &FirmUser) -> laravel::Result<i64> {
+    let count = InAppNotification::query()
+        .filter(InAppNotification::visible_to(member.user_id, member.firm_id) & InAppNotification::read_at.is_null())
+        .count()
+        .await?;
+    Ok(count as i64)
 }
 
 async fn site_identity_checklist(member: &FirmUser) -> laravel::Result<Value> {

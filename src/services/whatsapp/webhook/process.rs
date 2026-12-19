@@ -10,6 +10,7 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use std::sync::Arc;
 
+use super::media;
 use super::receive::{normalize_whatsapp_phone, phone_hash_for_firm};
 use super::{MAX_WEBHOOK_ATTEMPTS, NormalizedWebhookMessage, STUCK_PROCESSING_SECONDS, WINDOW_SECONDS};
 
@@ -321,7 +322,7 @@ async fn match_contact(
     })
 }
 
-/// Idempotent inbound message insert.
+/// Idempotent inbound message insert; returns the new message id when inserted (None on replay).
 async fn insert_inbound_message(
     firm_id: i64,
     thread_id: i64,
@@ -329,18 +330,18 @@ async fn insert_inbound_message(
     parsed: &NormalizedWebhookMessage,
     window_expires_at: Timestamp,
     event_ts: Timestamp,
-) -> laravel::Result<()> {
+) -> laravel::Result<Option<i64>> {
     let body_encrypted = crypt::encrypt_string(&parsed.body)?;
     let now = laravel::now();
     db::query!(
         "INSERT INTO whatsapp_messages
          (firm_id, thread_id, contact_id, wamid, direction, message_type, sender_kind, body_encrypted, window_expires_at, event_timestamp, delivery_status, created_at, updated_at)
          VALUES ({firm_id}, {thread_id}, {contact_id}, {parsed.wamid}, 'inbound', {parsed.message_type}, 'contact', {body_encrypted}, {window_expires_at}, {event_ts}, 'received', {now}, {now})
-         ON CONFLICT (firm_id, wamid) DO NOTHING"
+         ON CONFLICT (firm_id, wamid) DO NOTHING
+         RETURNING id"
     )
-    .statement()
-    .await?;
-    Ok(())
+    .scalar::<i64>()
+    .await
 }
 
 /// Mirrors the opt-out into consents and confirms it to the sender.
@@ -376,13 +377,14 @@ async fn acknowledge_opt_out(
     Ok(())
 }
 
-/// Extends the 24-hour window, stamps the thread and stores the inbound message.
+/// Extends the 24-hour window, stamps the thread and stores the inbound message (plus media if present).
 async fn record_inbound(
     firm_id: i64,
     thread: &mut WhatsappThread,
     contact_id: Option<i64>,
     parsed: &NormalizedWebhookMessage,
     event_ts: Timestamp,
+    client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<()> {
     let new_window_exp =
         Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
@@ -398,7 +400,10 @@ async fn record_inbound(
         last_message_at: Some(best_msg),
     })
     .await?;
-    insert_inbound_message(firm_id, thread.id, contact_id, parsed, best_window, event_ts).await
+    if let Some(msg_id) = insert_inbound_message(firm_id, thread.id, contact_id, parsed, best_window, event_ts).await? {
+        media::ingest_inbound_media(firm_id, msg_id, contact_id, parsed, client).await?;
+    }
+    Ok(())
 }
 
 /// Records the opt-out keyword on the thread and acknowledges it.
@@ -430,7 +435,7 @@ async fn process_claimed_event(
     let mut thread = find_or_create_thread(firm_id, parsed, &normalized_phone, event_ts).await?;
     let (matched_contact, ambiguous_phone) = match_contact(&thread, firm_id, &normalized_phone).await?;
     let contact_id = matched_contact.as_ref().map(|c| c.id);
-    record_inbound(firm_id, &mut thread, contact_id, parsed, event_ts).await?;
+    record_inbound(firm_id, &mut thread, contact_id, parsed, event_ts, client).await?;
 
     if is_opt_out_keyword(&parsed.body) {
         return opt_out(firm_id, thread, matched_contact.as_ref(), event_ts, client).await;

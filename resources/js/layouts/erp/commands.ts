@@ -8,7 +8,7 @@ export type CommandActions = {
     resolvedTheme: ResolvedTheme;
 };
 
-/** Quick actions first: back to the dashboard and the theme switches. */
+/** Quick actions first: back to the dashboard, the notification inbox and the theme switches. */
 function quickActions({ navigate, setTheme, resolvedTheme }: CommandActions): CommandGroup {
     const other: ThemePreference = resolvedTheme === 'dark' ? 'light' : 'dark';
     return {
@@ -20,6 +20,13 @@ function quickActions({ navigate, setTheme, resolvedTheme }: CommandActions): Co
                 label: 'Ir para o painel',
                 keywords: ['início', 'dashboard'],
                 onSelect: () => navigate('/erp'),
+            },
+            {
+                id: 'notificacoes',
+                label: 'Notificações',
+                hint: 'Caixa de entrada',
+                keywords: ['avisos', 'alertas', 'caixa de entrada', 'preferências', 'e-mail'],
+                onSelect: () => navigate('/erp/notificacoes'),
             },
             {
                 id: 'alternar-tema',

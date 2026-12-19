@@ -92,7 +92,7 @@ So a dismissal without a date lasts until the case moves; with a date, the alert
 
 - **Jurídico > Processos parados** (`GET /erp/juridico/processos-parados`): filters `scope` (`mine`, the default: alerts whose responsible lawyer is the user; `all`: every alert the user may see), `status` (`open`, the default, or `dismissed`) and `practice_area`. Sorted by days without movement, longest first; 25 per page.
 - **Dashboard widget** (`/erp`, prop `stagnation_alerts`): the number of the user's open alerts (as responsible lawyer) and the five longest. `null` when the user lacks `law.cases.view`, so the dashboard never fails over it.
-- There is no notification system yet: `TODO(notifications)` email or push to the responsible lawyer.
+- **Notifications (#101):** opening an alert notifies the responsible lawyer in-app and (per user preferences) via the encrypted e-mail outbox, redacting sealed cases to `"Processo sigiloso"`.
 
 ## 5. Permissions and visibility
 

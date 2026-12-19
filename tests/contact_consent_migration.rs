@@ -30,6 +30,8 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE IF EXISTS login_attempts",
     "DROP TABLE IF EXISTS user_two_factor",
     "DROP TABLE IF EXISTS firm_security_policies",
+    "DROP TABLE IF EXISTS mail_outbox",
+    "DROP TABLE IF EXISTS notification_preferences",
     "DROP TABLE IF EXISTS in_app_notifications",
     "DROP TABLE IF EXISTS break_glass_requests",
     "DROP TABLE IF EXISTS confidential_access_logs",

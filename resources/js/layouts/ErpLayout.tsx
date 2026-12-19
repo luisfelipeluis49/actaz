@@ -41,7 +41,7 @@ function MainContent({ title, compact, children }: Omit<ShellProps, 'firmName'>)
 
 /** Lives inside the providers, so it (and the command menu) can use the theme. */
 function ErpShell({ firmName, title, compact, children }: ShellProps) {
-    const { url, sections, user } = useShellProps();
+    const { url, sections, user, notifications, unreadCount } = useShellProps();
     const drawerId = useId();
     const [drawerOpen, setDrawerOpen] = useDrawer(url);
     const [searchOpen, setSearchOpen] = useState(false);
@@ -57,6 +57,8 @@ function ErpShell({ firmName, title, compact, children }: ShellProps) {
                         drawerOpen={drawerOpen}
                         onOpenDrawer={() => setDrawerOpen(true)}
                         onOpenSearch={() => setSearchOpen(true)}
+                        notifications={notifications}
+                        unreadCount={unreadCount}
                     />
                     <MainContent title={title} compact={compact}>
                         {children}

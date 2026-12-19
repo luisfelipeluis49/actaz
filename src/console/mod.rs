@@ -23,6 +23,7 @@ fn schedule(schedule: &mut Schedule) {
     schedule_publications(schedule);
     schedule_retention_and_alerts(schedule);
     schedule_finance_and_portal(schedule);
+    schedule_notifications(schedule);
 }
 
 fn schedule_publications(schedule: &mut Schedule) {
@@ -142,6 +143,37 @@ fn schedule_finance_and_portal(schedule: &mut Schedule) {
         .name("whatsapp.sweep")
         .daily_at("07:15")
         .on_one_runner();
+}
+
+fn schedule_notifications(schedule: &mut Schedule) {
+    // Mail outbox (#101): every minute, atomic FOR UPDATE SKIP LOCKED claim.
+    schedule
+        .job(crate::jobs::DeliverMailOutbox::default())
+        .name("mail_outbox.deliver")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(2));
+    // Deadline reminders (#101): 10:00 UTC = 07:00 in São Paulo. Idempotent per (deadline, kind, target_date).
+    schedule
+        .job(crate::jobs::SweepDeadlineReminders)
+        .name("notifications.deadlines.sweep")
+        .daily_at("10:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    // Hearing and expert-examination reminders (#101): hourly, idempotent.
+    schedule
+        .job(crate::jobs::SweepHearingReminders)
+        .name("notifications.hearings.sweep")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    // Daily notification digest (#101): 11:00 UTC = 08:00 in São Paulo.
+    schedule
+        .job(crate::jobs::SendDailyNotificationDigests)
+        .name("notifications.daily_digest")
+        .daily_at("11:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

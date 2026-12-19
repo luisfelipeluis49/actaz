@@ -120,9 +120,10 @@ async fn rotate_remaining_records() -> laravel::Result<String> {
     let document_generation_count = crate::services::document_templates::generation::rotate_encrypted_fields().await?;
     let match_key_count = crate::services::contact_match_keys::rotate_all().await?;
     let marketing_inquiry_count = crate::models::marketing_inquiry::rotate_encrypted_fields().await?;
+    let mail_outbox_count = crate::services::mail_outbox::rotate_encrypted_fields().await?;
     Ok(format!(
         "{portal_count} registros do Portal do Cliente, {whatsapp_count} registros do WhatsApp, \
-         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos e {marketing_inquiry_count} pedidos comerciais recriptografados."
+         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais e {mail_outbox_count} e-mails da fila de saída recriptografados."
     ))
 }
 
