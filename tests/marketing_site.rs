@@ -1,0 +1,314 @@
+use app::models::MarketingInquiry;
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::db;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+const MARKETING_HOST: &str = "actaz.com.br";
+const MARKETING_ORIGIN: &str = "https://actaz.com.br";
+const PREVIOUS_KEY: &str = "test-only-old-key-for-mkt-rotate";
+
+fn marketing_app() -> Application {
+    app::testing::configure()
+        .with_env("ACTAZ_MARKETING_HOST", MARKETING_HOST)
+        .create()
+}
+
+fn marketing_app_indexed() -> Application {
+    app::testing::configure()
+        .with_env("ACTAZ_MARKETING_HOST", MARKETING_HOST)
+        .with_env("ACTAZ_MARKETING_ALLOW_INDEXING", "true")
+        .create()
+}
+
+fn marketing_app_with_previous_key() -> Application {
+    app::testing::configure()
+        .with_env("ACTAZ_MARKETING_HOST", MARKETING_HOST)
+        .with_env("APP_CIPHER", "AES-256-CBC")
+        .with_env("APP_PREVIOUS_KEYS", PREVIOUS_KEY)
+        .create()
+}
+
+fn valid_payload() -> Value {
+    json!({
+        "name": "Marina Costa",
+        "email": "marina@costaadv.com.br",
+        "firm": "Costa & Associados",
+        "phone": "(11) 98765-4321",
+        "team_size": "6-20",
+        "message": "Queremos conhecer o controle de prazos e o GED do ActaZ.",
+        "lgpd_consent": true,
+        "consent_text_version": "marketing-demo-2026-12",
+        "website": "",
+    })
+}
+
+#[laravel::test(app = marketing_app)]
+async fn marketing_host_renders_all_four_pages_with_exact_seo_props(app: Application) {
+    let cases = [
+        ("/", "Marketing/Home", "home", "og-home.jpg", 1),
+        ("/seguranca", "Marketing/Seguranca", "seguranca", "og-seguranca.jpg", 2),
+        ("/planos", "Marketing/Planos", "planos", "og-planos.jpg", 2),
+        ("/contato", "Marketing/Contato", "contato", "og-contato.jpg", 2),
+    ];
+
+    for (path, component, page_type, og_file, crumb_len) in cases {
+        let response = app.get(path).header("host", MARKETING_HOST).await;
+        response.assert_ok().assert_header("x-robots-tag", "noindex, nofollow");
+
+        let expected_canonical = format!("{MARKETING_ORIGIN}{path}");
+        let expected_og = format!("{MARKETING_ORIGIN}/images/marketing/{og_file}");
+        let inertia = response.assert_inertia();
+        inertia
+            .component(component)
+            .equals("origin", MARKETING_ORIGIN)
+            .equals("loginUrl", "/login")
+            .equals("seo.pageType", page_type)
+            .equals("seo.canonicalUrl", expected_canonical.as_str())
+            .equals("seo.ogImageUrl", expected_og.as_str())
+            .equals("seo.breadcrumbs.0.name", "Início")
+            .equals("seo.breadcrumbs.0.url", format!("{MARKETING_ORIGIN}/").as_str());
+        assert_eq!(
+            inertia.prop("seo.breadcrumbs").unwrap().as_array().unwrap().len(),
+            crumb_len
+        );
+        if path == "/contato" {
+            inertia.equals("contactFlash", Value::Null);
+        }
+    }
+}
+
+#[laravel::test(app = marketing_app)]
+async fn marketing_host_serves_sitemap_and_noindex_robots_by_default(app: Application) {
+    let sitemap = app.get("/sitemap.xml").header("host", MARKETING_HOST).await;
+    sitemap
+        .assert_ok()
+        .assert_header_contains("content-type", "application/xml");
+    let xml = sitemap.text();
+    for path in ["/", "/seguranca", "/planos", "/contato"] {
+        assert!(xml.contains(&format!("<loc>{MARKETING_ORIGIN}{path}</loc>")));
+    }
+
+    let robots = app.get("/robots.txt").header("host", MARKETING_HOST).await;
+    robots.assert_ok().assert_header_contains("content-type", "text/plain");
+    let text = robots.text();
+    assert_eq!(text, "User-agent: *\nDisallow: /\n");
+}
+
+#[laravel::test(app = marketing_app_indexed)]
+async fn marketing_host_allows_indexing_when_enabled(app: Application) {
+    let home = app.get("/").header("host", MARKETING_HOST).await;
+    home.assert_ok().assert_header_missing("x-robots-tag");
+
+    let robots = app.get("/robots.txt").header("host", MARKETING_HOST).await;
+    robots.assert_ok().assert_header_contains("content-type", "text/plain");
+    let text = robots.text();
+    assert!(text.contains("Allow: /"));
+    assert!(text.contains(&format!("Sitemap: {MARKETING_ORIGIN}/sitemap.xml")));
+}
+
+#[laravel::test(app = marketing_app)]
+async fn strict_host_isolation_between_marketing_and_tenant_hosts(app: Application) {
+    for path in [
+        "/atuacao/civil",
+        "/atuacao/direito-tributario",
+        "/privacidade",
+        "/escritorio",
+    ] {
+        app.get(path).header("host", MARKETING_HOST).await.assert_not_found();
+    }
+    app.post("/contato")
+        .header("host", MARKETING_HOST)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+
+    // Default/tenant host still serves Site/* and rejects marketing-only routes.
+    app.get("/").await.assert_ok().assert_inertia().component("Site/Home");
+    app.get("/contato")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Site/Contact");
+    for path in ["/seguranca", "/planos"] {
+        app.get(path).await.assert_not_found();
+    }
+    app.post("/contato-comercial")
+        .json(valid_payload())
+        .await
+        .assert_not_found();
+}
+
+async fn assert_inquiry_stored_encrypted() -> laravel::Result<()> {
+    let raw = db::query!(
+        "SELECT name_encrypted, email_encrypted, phone_encrypted, message_encrypted
+         FROM marketing_inquiries LIMIT 1"
+    )
+    .select_one()
+    .await?
+    .unwrap();
+    for (col, secret) in [
+        ("name_encrypted", "Marina Costa"),
+        ("email_encrypted", "marina@costaadv.com.br"),
+        ("phone_encrypted", "98765-4321"),
+        ("message_encrypted", "controle de prazos"),
+    ] {
+        let ciphertext: String = raw.try_get(col)?;
+        assert!(!ciphertext.contains(secret), "{col} leaked plaintext");
+    }
+
+    let inquiry = MarketingInquiry::query().first_or_fail().await?;
+    assert_eq!(inquiry.name_encrypted.as_str(), "Marina Costa");
+    assert_eq!(inquiry.email_encrypted.as_str(), "marina@costaadv.com.br");
+    assert_eq!(
+        inquiry.phone_encrypted.as_deref().map(String::as_str),
+        Some("(11) 98765-4321")
+    );
+    assert_eq!(inquiry.firm_name.as_deref(), Some("Costa & Associados"));
+    assert_eq!(inquiry.team_size.as_deref(), Some("6-20"));
+    assert_eq!(inquiry.consent_text_version, "marketing-demo-2026-12");
+    Ok(())
+}
+
+#[laravel::test(app = marketing_app)]
+async fn commercial_contact_encrypts_pii_and_flashes_once(app: Application) -> laravel::Result<()> {
+    let post_res = app
+        .post("/contato-comercial")
+        .header("host", MARKETING_HOST)
+        .json(valid_payload())
+        .await;
+    post_res.assert_redirect().assert_header("location", "/contato");
+
+    app.assert_database_count("marketing_inquiries", 1).await;
+    assert_inquiry_stored_encrypted().await?;
+
+    let after = app
+        .get("/contato")
+        .header("host", MARKETING_HOST)
+        .with_cookies_from(&post_res)
+        .await;
+    after
+        .assert_ok()
+        .assert_inertia()
+        .component("Marketing/Contato")
+        .equals("contactFlash.status", "sent");
+
+    let second = app
+        .get("/contato")
+        .header("host", MARKETING_HOST)
+        .with_cookies_from(&after)
+        .await;
+    second.assert_ok().assert_inertia().equals("contactFlash", Value::Null);
+    Ok(())
+}
+
+#[laravel::test(app = marketing_app)]
+async fn commercial_contact_rejects_invalid_submissions_with_422(app: Application) {
+    let cases = [
+        (
+            json!({
+                "name": "", "email": "not-an-email", "message": "curta",
+                "lgpd_consent": false, "consent_text_version": "marketing-demo-2026-12",
+            }),
+            vec!["name", "email", "message", "lgpd_consent"],
+        ),
+        (
+            json!({
+                "name": "Marina Costa", "email": "marina@costaadv.com.br",
+                "team_size": "999",
+                "message": "Mensagem suficientemente longa para validar.",
+                "lgpd_consent": true, "consent_text_version": "outdated-v1",
+            }),
+            vec!["team_size", "consent_text_version"],
+        ),
+    ];
+
+    for (payload, expected_fields) in cases {
+        let response = app
+            .post("/contato-comercial")
+            .header("host", MARKETING_HOST)
+            .header("accept", "application/json")
+            .json(payload)
+            .await;
+        response.assert_status(422);
+        let body: Value = response.json();
+        let errors = body["errors"].as_object().expect("validation errors object");
+        for field in expected_fields {
+            assert!(errors.contains_key(field), "missing validation error for {field}");
+        }
+    }
+    app.assert_database_count("marketing_inquiries", 0).await;
+}
+
+#[laravel::test(app = marketing_app)]
+async fn commercial_contact_honeypot_silently_redirects_without_persisting(app: Application) {
+    let mut payload = valid_payload();
+    payload["website"] = json!("https://spam.example.invalid");
+
+    let post_res = app
+        .post("/contato-comercial")
+        .header("host", MARKETING_HOST)
+        .json(payload)
+        .await;
+    post_res.assert_redirect().assert_header("location", "/contato");
+
+    app.assert_database_count("marketing_inquiries", 0).await;
+
+    app.get("/contato")
+        .header("host", MARKETING_HOST)
+        .with_cookies_from(&post_res)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("contactFlash.status", "sent");
+}
+
+async fn seed_previous_key_inquiry() -> laravel::Result<i64> {
+    let previous = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?;
+    let name = previous.encrypt_string("Carlos Mendes")?;
+    let email = previous.encrypt_string("carlos@mendes.adv.br")?;
+    let phone = previous.encrypt_string("11911112222")?;
+    let message = previous.encrypt_string("Interesse no plano para 10 advogados.")?;
+    let id = db::query!(
+        "INSERT INTO marketing_inquiries
+         (name_encrypted, email_encrypted, phone_encrypted, message_encrypted, firm_name, team_size, consent_text_version, consented_at, created_at)
+         VALUES ({name}, {email}, {phone}, {message}, 'Mendes Adv', '6-20', 'marketing-demo-2026-12', now(), now())
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    Ok(id)
+}
+
+#[laravel::test(app = marketing_app_with_previous_key)]
+async fn sealed_rotate_keys_reencrypts_marketing_inquiries(app: Application) -> laravel::Result<()> {
+    let id = seed_previous_key_inquiry().await?;
+    let before = MarketingInquiry::query()
+        .filter(MarketingInquiry::id.eq(id))
+        .first_or_fail()
+        .await?;
+    assert!(before.name_encrypted.uses_previous_key());
+
+    app.command("sealed:rotate-keys").await.assert_successful();
+
+    let after = MarketingInquiry::query()
+        .filter(MarketingInquiry::id.eq(id))
+        .first_or_fail()
+        .await?;
+    assert!(!after.name_encrypted.uses_previous_key());
+    assert!(!after.email_encrypted.uses_previous_key());
+    assert!(!after.phone_encrypted.as_ref().unwrap().uses_previous_key());
+    assert!(!after.message_encrypted.uses_previous_key());
+    assert_eq!(after.name_encrypted.as_str(), "Carlos Mendes");
+    assert_eq!(after.email_encrypted.as_str(), "carlos@mendes.adv.br");
+    assert_eq!(
+        after.phone_encrypted.as_deref().map(String::as_str),
+        Some("11911112222")
+    );
+    assert_eq!(
+        after.message_encrypted.as_str(),
+        "Interesse no plano para 10 advogados."
+    );
+    Ok(())
+}

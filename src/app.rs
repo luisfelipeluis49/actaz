@@ -13,6 +13,10 @@ use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
+use crate::services::public_api::PublicApiRateLimitOverride;
+use crate::services::webhooks_outbound::{
+    NoNetworkWebhookTransport, ReqwestWebhookTransport, WebhookTransport, WebhookTransportOverride,
+};
 use crate::services::whatsapp::{
     NoNetworkWhatsappTransport, ReqwestWhatsappTransport, WhatsappClientOverride, WhatsappTransport,
     WhatsappTransportOverride,
@@ -96,6 +100,14 @@ fn register_services(services: &mut Registrar) {
     services.instance(WhatsappTransportOverride(None));
     services.instance(crate::services::signing::SignerOverride::default());
     services.instance(crate::services::process_monitoring::ProcessSourceOverride::default());
+    let webhook_transport: Arc<dyn WebhookTransport> = if testing {
+        Arc::new(NoNetworkWebhookTransport)
+    } else {
+        Arc::new(ReqwestWebhookTransport)
+    };
+    services.instance_as(webhook_transport);
+    services.instance(WebhookTransportOverride::default());
+    services.instance(PublicApiRateLimitOverride::default());
     warn_production_misconfiguration(services.config());
 }
 

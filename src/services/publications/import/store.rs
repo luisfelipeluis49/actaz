@@ -46,6 +46,15 @@ pub(super) async fn insert(
     let mut publication = create_row(item, &row).await?;
     publication.sync_sealing().await?;
     queue_rag_index(&publication).await;
+    let is_sealed = row.sealed || publication.sealed_content.is_some();
+    crate::services::webhooks_outbound::enqueue_event(
+        firm_id,
+        crate::services::webhooks_outbound::EVENT_PUBLICATION_CAPTURED,
+        "publication",
+        publication.id,
+        is_sealed,
+    )
+    .await?;
     record_import(&row, publication.id, item.is_cancelled()).await
 }
 

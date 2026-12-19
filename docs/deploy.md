@@ -84,6 +84,7 @@ The database paths need no change. Then set the two `PUBLIC_SITE_ASSETS_*` varia
 - `INERTIA_SSR=true`
 - Serve the ERP over HTTPS so Inertia can encrypt its history with Web Crypto.
 - `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git)
+- **ActaZ marketing host (#210):** set `ACTAZ_MARKETING_HOST` (e.g., `actaz.com.br`) and, if different from `https://<ACTAZ_MARKETING_HOST>`, `ACTAZ_MARKETING_ORIGIN` (no trailing slash). `ACTAZ_MARKETING_ALLOW_INDEXING` defaults to `true` only when `APP_ENV=production` and `false` otherwise (adding `X-Robots-Tag: noindex, nofollow` and `Disallow: /` in `robots.txt` on non-production hosts). Keep `INERTIA_SSR=true` so `Marketing/*` pages render server-side for SEO and social-sharing crawlers.
 
 ## Backups and restore
 
