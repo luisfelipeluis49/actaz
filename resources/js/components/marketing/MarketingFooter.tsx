@@ -55,7 +55,10 @@ export default function MarketingFooter({ loginUrl }: { loginUrl: string }) {
                 <FooterLinks loginUrl={loginUrl} />
             </div>
             <div className="border-t border-border">
-                <p className="mx-auto max-w-6xl px-4 py-5 text-xs text-foreground-muted sm:px-6">
+                <p
+                    suppressHydrationWarning
+                    className="mx-auto max-w-6xl px-4 py-5 text-xs text-foreground-muted sm:px-6"
+                >
                     © {year} ActaZ. Todos os direitos reservados.
                 </p>
             </div>

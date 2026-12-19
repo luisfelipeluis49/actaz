@@ -125,6 +125,7 @@ function DetailFields({ form }: { form: Form }) {
             <FormField label="Tamanho da equipe" error={form.errors.team_size}>
                 <Select
                     name="team_size"
+                    placeholder="Selecione"
                     options={TEAM_SIZES}
                     value={form.data.team_size}
                     onChange={(event) => form.setData('team_size', event.target.value)}

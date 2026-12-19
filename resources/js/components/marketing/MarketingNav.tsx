@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { type MouseEvent, useRef } from 'react';
+import { type MouseEvent, useEffect, useRef } from 'react';
 
 import { buttonClasses, cn } from '../ui';
 import { useCloseEvents, useDialogGlassMode, useModal } from '../ui/Dialog';
@@ -51,6 +51,20 @@ export function HeaderActions({ loginUrl, className }: { loginUrl: string; class
 
 type DrawerProps = { id: string; open: boolean; onClose: () => void; url: string; loginUrl: string };
 
+/** The drawer is hidden from `lg` up; close it there so the page never stays inert behind it. */
+function useCloseAtDesktop(open: boolean, onClose: () => void) {
+    useEffect(() => {
+        if (!open || typeof window.matchMedia !== 'function') return undefined;
+        const query = window.matchMedia('(min-width: 1024px)');
+        const onChange = () => {
+            if (query.matches) onClose();
+        };
+        onChange();
+        query.addEventListener('change', onChange);
+        return () => query.removeEventListener('change', onChange);
+    }, [open, onClose]);
+}
+
 /**
  * Mobile menu: a native modal <dialog> (inert page, Escape closes, focus returns to the Menu
  * button), the same pattern as the ERP drawer. Glass chrome without a WebGL slot.
@@ -59,6 +73,7 @@ export function MarketingDrawer({ id, open, onClose, url, loginUrl }: DrawerProp
     const ref = useRef<HTMLDialogElement>(null);
     useModal(ref, open);
     useCloseEvents(ref, onClose, open);
+    useCloseAtDesktop(open, onClose);
     const onBackdrop = (event: MouseEvent<HTMLDialogElement>) => {
         if (event.target === event.currentTarget) onClose();
     };

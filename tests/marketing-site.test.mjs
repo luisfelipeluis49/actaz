@@ -249,6 +249,10 @@ await test('Contato: labelled fields, required LGPD consent, POST to /contato-co
         const control = form.querySelector(`[name="${name}"]`);
         assert.ok(document.querySelector(`label[for="${control.id}"]`), `${name} is labelled`);
     }
+    const teamSize = form.querySelector('select[name="team_size"]');
+    assert.equal(teamSize.value, '', 'team size starts unselected');
+    assert.equal(teamSize.options[0].value, '');
+    assert.equal(teamSize.options[0].textContent, 'Selecione');
     const consent = form.querySelector('input[type="checkbox"][name="lgpd_consent"]');
     assert.equal(consent.required, true);
     assert.match(consent.closest('label').textContent, /LGPD/);

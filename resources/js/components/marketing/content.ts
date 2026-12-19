@@ -77,7 +77,7 @@ export const HOME_FAQ: FaqItem[] = [
     },
     {
         question: 'Como funciona a demonstração?',
-        answer: 'Você preenche o formulário de contato e nossa equipe agenda uma apresentação com dados fictícios. A demonstração não tem custo nem compromisso de contratação.',
+        answer: 'Você preenche o formulário de contato e nossa equipe agenda uma apresentação com dados fictícios. Agendamos uma apresentação guiada pelos módulos do ActaZ conforme o perfil do escritório.',
     },
 ];
 
