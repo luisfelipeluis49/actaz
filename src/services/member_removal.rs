@@ -135,6 +135,7 @@ async fn drop_member_access(firm_id: i64, user_id: i64) -> laravel::Result<(u64,
         .delete()
         .await?;
     Box::pin(delete_connector_state(firm_id, user_id)).await?;
+    crate::services::public_api::revoke_all_for_member(firm_id, user_id).await?;
     let allow_list_entries_removed =
         db::query!("DELETE FROM case_members WHERE firm_id = {firm_id} AND user_id = {user_id}")
             .delete()

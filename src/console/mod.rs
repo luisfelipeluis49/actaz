@@ -142,6 +142,12 @@ fn schedule_finance_and_portal(schedule: &mut Schedule) {
         .name("whatsapp.sweep")
         .daily_at("07:15")
         .on_one_runner();
+    schedule
+        .job(crate::jobs::DeliverOutboundWebhooks)
+        .name("webhooks.outbound.deliver")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(1));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

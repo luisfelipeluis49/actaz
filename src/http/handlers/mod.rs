@@ -9,6 +9,7 @@ pub mod invites;
 pub mod law;
 pub mod payment_webhooks;
 pub mod portal;
+pub mod public_api;
 pub mod signature_webhooks;
 pub mod site;
 pub mod whatsapp_webhooks;

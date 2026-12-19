@@ -96,6 +96,8 @@ async fn finish_new_case(
         })
         .await;
     }
+    crate::services::webhooks_outbound::enqueue_event(firm_id, "case.created", "legal_case", legal_case.id, sealed)
+        .await?;
     record_activity(
         Some(firm_id),
         Some(user.id),
@@ -164,7 +166,21 @@ pub async fn update(
     })
     .await?;
 
+    notify_case_updated(ctx.firm.id, &legal_case).await?;
+
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso atualizado com sucesso."))
+}
+
+async fn notify_case_updated(firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {
+    crate::services::webhooks_outbound::enqueue_event(
+        firm_id,
+        "case.updated",
+        "legal_case",
+        legal_case.id,
+        legal_case.is_sealed,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Lifting the secrecy has its own two-step flow (#105, #81 F6): record the decision, then confirm the release.

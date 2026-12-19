@@ -3,6 +3,7 @@ pub mod governance;
 pub mod incidents;
 pub mod lgpd_requests;
 pub mod oab_registrations;
+pub mod public_api;
 pub mod security;
 pub mod site_identity;
 pub mod site_theme;

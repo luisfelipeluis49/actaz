@@ -261,7 +261,7 @@ pub async fn store(
         return Err(errors.into());
     }
 
-    create_deadline_for_case(
+    let deadline = create_deadline_for_case(
         &legal_case,
         &user,
         NewDeadline {
@@ -269,6 +269,14 @@ pub async fn store(
             assignee_id: input.assignee_id,
             request,
         },
+    )
+    .await?;
+    crate::services::webhooks_outbound::enqueue_event(
+        ctx.firm.id,
+        crate::services::webhooks_outbound::EVENT_DEADLINE_CREATED,
+        "deadline",
+        deadline.id,
+        legal_case.is_sealed,
     )
     .await?;
 
