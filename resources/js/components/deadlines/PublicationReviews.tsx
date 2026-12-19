@@ -1,4 +1,6 @@
 import { Link } from '@inertiajs/react';
+
+import { buttonClasses } from '../ui';
 import { formatPlainDateBR } from './CalculationTrail';
 
 /** A deadline whose source publication was cancelled or changed, awaiting a lawyer's decision (#91). */
@@ -60,11 +62,32 @@ export function PublicationReviewWarning({
     return (
         <Link
             href={reviewPath(reviewId)}
-            className="mt-1 inline-flex items-center gap-1 rounded-md border border-red-300 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-800 hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-indigo-600"
+            className="ax-focus-ring mt-1 inline-flex items-center gap-1 rounded-control border border-danger bg-danger-subtle px-2 py-0.5 text-xs font-medium text-danger-emphasis hover:underline"
         >
             <span aria-hidden="true">⚠</span>
             {text}
         </Link>
+    );
+}
+
+function ReviewItem({ review }: { review: PublicationReviewRow }) {
+    return (
+        <li className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4 text-foreground">
+            <div>
+                <p className="font-medium">
+                    {review.deadline_title} <span className="text-foreground-muted">— {review.case_label}</span>
+                </p>
+                <p className="text-sm text-danger">{publicationReviewStrings.kind[review.kind]}</p>
+                <p className="text-xs text-foreground-muted">
+                    {review.tribunal} · Prazo fatal atual:{' '}
+                    <span className="tabular-nums">{formatPlainDateBR(review.fatal_deadline)}</span>
+                </p>
+            </div>
+            <Link href={reviewPath(review.id)} className={buttonClasses('primary', 'sm')}>
+                {publicationReviewStrings.review}
+                <span className="sr-only">: {review.deadline_title}</span>
+            </Link>
+        </li>
     );
 }
 
@@ -77,36 +100,15 @@ export default function PublicationReviews({ reviews }: { reviews: PublicationRe
     return (
         <section
             aria-labelledby="publication-reviews-title"
-            className="mb-6 rounded-xl border border-red-300 bg-red-50 p-5"
+            className="mb-6 rounded-card border border-danger bg-danger-subtle p-5"
         >
-            <h2 id="publication-reviews-title" className="text-base font-semibold text-red-950">
+            <h2 id="publication-reviews-title" className="text-base font-semibold text-danger-emphasis">
                 {publicationReviewStrings.sectionTitle} ({reviews.length})
             </h2>
-            <p className="mt-1 text-sm text-red-900">{publicationReviewStrings.sectionIntro}</p>
+            <p className="mt-1 text-sm text-danger-emphasis">{publicationReviewStrings.sectionIntro}</p>
             <ul className="mt-4 space-y-3">
                 {reviews.map((review) => (
-                    <li
-                        key={review.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-white p-4"
-                    >
-                        <div>
-                            <p className="font-medium text-slate-900">
-                                {review.deadline_title} <span className="text-slate-500">— {review.case_label}</span>
-                            </p>
-                            <p className="text-sm text-red-800">{publicationReviewStrings.kind[review.kind]}</p>
-                            <p className="text-xs text-slate-600">
-                                {review.tribunal} · Prazo fatal atual:{' '}
-                                <span className="tabular-nums">{formatPlainDateBR(review.fatal_deadline)}</span>
-                            </p>
-                        </div>
-                        <Link
-                            href={reviewPath(review.id)}
-                            className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
-                        >
-                            {publicationReviewStrings.review}
-                            <span className="sr-only">: {review.deadline_title}</span>
-                        </Link>
-                    </li>
+                    <ReviewItem key={review.id} review={review} />
                 ))}
             </ul>
         </section>

@@ -1,3 +1,5 @@
+import { cn } from '../ui';
+
 export interface TrailStep {
     date: string;
     kind: string;
@@ -31,11 +33,11 @@ export function formatPlainDateBR(isoDate: string): string {
 }
 
 const STEP_STYLES: Record<string, string> = {
-    fatal: 'font-semibold text-red-800',
-    soft_target: 'font-medium text-amber-800',
-    skipped: 'text-slate-500',
-    suspended: 'text-slate-500',
-    postponed: 'text-indigo-800',
+    fatal: 'font-semibold text-danger',
+    soft_target: 'font-medium text-warning',
+    skipped: 'text-foreground-muted',
+    suspended: 'text-foreground-muted',
+    postponed: 'text-info',
 };
 
 export function CalculationWarnings({ warnings }: { warnings: CalculationWarning[] }) {
@@ -48,7 +50,7 @@ export function CalculationWarnings({ warnings }: { warnings: CalculationWarning
             {warnings.map((warning) => (
                 <li
                     key={warning.code}
-                    className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+                    className="rounded-control border border-warning bg-warning-subtle px-3 py-2 text-sm text-warning-emphasis"
                 >
                     {warning.message}
                 </li>
@@ -57,43 +59,73 @@ export function CalculationWarnings({ warnings }: { warnings: CalculationWarning
     );
 }
 
+function CalculationSummary({ calculation }: { calculation: Calculation }) {
+    return (
+        <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+            <div>
+                <dt className="text-foreground-muted">Prazo fatal</dt>
+                <dd className="font-semibold text-danger tabular-nums">{formatPlainDateBR(calculation.fatal_date)}</dd>
+            </div>
+            <div>
+                <dt className="text-foreground-muted">Prazo interno</dt>
+                <dd className="font-medium text-warning tabular-nums">{formatPlainDateBR(calculation.soft_date)}</dd>
+            </div>
+            <div>
+                <dt className="text-foreground-muted">Publicação</dt>
+                <dd>{calculation.publication_date ? formatPlainDateBR(calculation.publication_date) : '—'}</dd>
+            </div>
+            <div>
+                <dt className="text-foreground-muted">Duração efetiva</dt>
+                <dd>{calculation.effective_length}</dd>
+            </div>
+        </dl>
+    );
+}
+
 export default function CalculationTrail({ calculation }: { calculation: Calculation }) {
     return (
-        <div className="space-y-3">
-            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div>
-                    <dt className="text-slate-500">Prazo fatal</dt>
-                    <dd className="font-semibold text-red-800">{formatPlainDateBR(calculation.fatal_date)}</dd>
-                </div>
-                <div>
-                    <dt className="text-slate-500">Prazo interno</dt>
-                    <dd className="font-medium text-amber-800">{formatPlainDateBR(calculation.soft_date)}</dd>
-                </div>
-                <div>
-                    <dt className="text-slate-500">Publicação</dt>
-                    <dd>{calculation.publication_date ? formatPlainDateBR(calculation.publication_date) : '—'}</dd>
-                </div>
-                <div>
-                    <dt className="text-slate-500">Duração efetiva</dt>
-                    <dd>{calculation.effective_length}</dd>
-                </div>
-            </dl>
+        <div className="space-y-3 text-foreground">
+            <CalculationSummary calculation={calculation} />
 
             <CalculationWarnings warnings={calculation.warnings} />
 
             <ol className="space-y-1 text-sm" aria-label="Memória de cálculo">
                 {calculation.trail.map((step, index) => (
-                    <li key={`${step.date}-${index}`} className={STEP_STYLES[step.kind] ?? 'text-slate-800'}>
+                    <li key={`${step.date}-${index}`} className={STEP_STYLES[step.kind] ?? 'text-foreground'}>
                         <span className="tabular-nums">{formatPlainDateBR(step.date)}</span> — {step.description}
-                        {step.legal_basis ? <span className="text-slate-500"> ({step.legal_basis})</span> : null}
+                        {step.legal_basis ? <span className="text-foreground-muted"> ({step.legal_basis})</span> : null}
                     </li>
                 ))}
             </ol>
 
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-foreground-muted">
                 Cálculo determinístico, versão das regras {calculation.rule_version}. Confira sempre a intimação
                 original.
             </p>
         </div>
+    );
+}
+
+/** Collapsible "Memória de cálculo" block: summary toggle plus the solid calculation trail. */
+export function CalculationDetails({
+    calculation,
+    summary = 'Memória de cálculo',
+    className = 'mt-2',
+    narrow = true,
+}: {
+    calculation: Calculation;
+    summary?: string;
+    className?: string;
+    narrow?: boolean;
+}) {
+    return (
+        <details className={className}>
+            <summary className="ax-focus-ring cursor-pointer rounded-sm text-xs font-medium text-primary">
+                {summary}
+            </summary>
+            <div className={cn('mt-2', narrow && 'max-w-xl')}>
+                <CalculationTrail calculation={calculation} />
+            </div>
+        </details>
     );
 }

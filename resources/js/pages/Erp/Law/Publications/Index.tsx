@@ -1,4 +1,4 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import {
@@ -8,6 +8,17 @@ import {
     publicationStatusLabels,
 } from '../../../../i18n/publications';
 import StaleTribunals, { type StaleTribunal } from '../../../../components/publications/StaleTribunals';
+import { FlashStatus, linkClass } from '../../../../components/deadlines/surface';
+import {
+    Badge,
+    cn,
+    Table,
+    TableBody,
+    TableCell,
+    TableEmpty,
+    TableHead,
+    TableHeaderCell,
+} from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface PublicationRow {
@@ -40,164 +51,146 @@ interface Props {
     can_audit: boolean;
 }
 
-export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals, can_audit }: Props) {
-    const { status } = usePage<{ status?: string }>().props;
-    const toast = typeof status === 'string' ? status : null;
+const COLUMNS = ['Disponibilização', 'Publicação', 'Tribunal / órgão', 'Processo', 'Tipo', 'Situação'];
 
+function FilterPills({ counts, current }: { counts: Props['counts']; current: string }) {
+    return (
+        <nav aria-label="Filtros de publicações" className="mb-4 flex flex-wrap gap-2">
+            {counts.map(({ key, count }) => {
+                const active = current === key;
+                return (
+                    <Link
+                        key={key}
+                        href={`/erp/juridico/publicacoes?status=${key}`}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn(
+                            'ax-focus-ring rounded-pill border px-3 py-1 text-sm',
+                            active
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : 'border-border-strong bg-surface text-foreground hover:bg-surface-subtle',
+                        )}
+                    >
+                        {labelFor(publicationFilterLabels, key)} <span aria-hidden="true">·</span> {count}
+                    </Link>
+                );
+            })}
+        </nav>
+    );
+}
+
+function CaseCell({ row }: { row: PublicationRow }) {
+    return (
+        <TableCell>
+            {row.legal_case_id && row.case_title ? (
+                <Link href={`/erp/juridico/cases/${row.legal_case_id}`} className={linkClass}>
+                    {row.case_title}
+                </Link>
+            ) : (
+                <span className="text-foreground-muted">Não vinculada</span>
+            )}
+            {row.case_number && (
+                <span className="block font-mono text-xs text-foreground-muted">{row.case_number}</span>
+            )}
+            {!row.legal_case_id && row.suggested_user_name && (
+                <span className="block text-xs text-foreground-muted">Advogado(a): {row.suggested_user_name}</span>
+            )}
+        </TableCell>
+    );
+}
+
+function StatusCell({ row }: { row: PublicationRow }) {
+    return (
+        <TableCell>
+            <span className="block">{labelFor(publicationStatusLabels, row.status)}</span>
+            {row.match_reason && (
+                <span className="block text-xs text-foreground-muted">
+                    {labelFor(matchReasonLabels, row.match_reason)}
+                </span>
+            )}
+            {row.cancelled && (
+                <Badge tone="danger" className="mt-1">
+                    Cancelada na fonte
+                </Badge>
+            )}
+        </TableCell>
+    );
+}
+
+function PublicationRowView({ row }: { row: PublicationRow }) {
+    return (
+        <tr className={row.is_new ? 'bg-info-subtle' : 'bg-surface hover:bg-surface-subtle'}>
+            <TableCell className="whitespace-nowrap tabular-nums">
+                <Link href={`/erp/juridico/publicacoes/${row.id}`} className={linkClass}>
+                    {formatPlainDateBR(row.availability_date)}
+                </Link>
+                {row.is_new && (
+                    <Badge tone="info" className="ml-2">
+                        Nova
+                    </Badge>
+                )}
+            </TableCell>
+            <TableCell className="whitespace-nowrap tabular-nums">
+                {row.publication_date ? formatPlainDateBR(row.publication_date) : '—'}
+            </TableCell>
+            <TableCell>
+                <span className="font-medium">{row.tribunal}</span>
+                {row.court_unit && <span className="block text-foreground-muted">{row.court_unit}</span>}
+            </TableCell>
+            <CaseCell row={row} />
+            <TableCell>{row.communication_type ?? '—'}</TableCell>
+            <StatusCell row={row} />
+        </tr>
+    );
+}
+
+function PublicationsTable({ publications, status }: { publications: Props['publications']; status: string }) {
+    return (
+        <Table
+            caption={`Publicações — ${labelFor(publicationFilterLabels, status)} (${publications.total})`}
+            captionHidden
+        >
+            <TableHead>
+                <tr>
+                    {COLUMNS.map((column) => (
+                        <TableHeaderCell key={column}>{column}</TableHeaderCell>
+                    ))}
+                </tr>
+            </TableHead>
+            <TableBody>
+                {publications.data.length === 0 && (
+                    <TableEmpty colSpan={COLUMNS.length}>Nenhuma publicação neste filtro.</TableEmpty>
+                )}
+                {publications.data.map((row) => (
+                    <PublicationRowView key={row.id} row={row} />
+                ))}
+            </TableBody>
+        </Table>
+    );
+}
+
+export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals, can_audit }: Props) {
     return (
         <ErpLayout firmName={firm.name} title="Publicações">
             <Head title="Publicações — ActaZ" />
-
-            {toast && (
-                <div
-                    role="status"
-                    className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-                >
-                    {toast}
-                </div>
-            )}
+            <FlashStatus />
 
             <StaleTribunals tribunals={stale_tribunals} />
             {can_audit && (
                 <p className="mb-4 text-sm">
-                    <Link
-                        href="/erp/juridico/reconciliacao-cadernos"
-                        className="text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
-                    >
+                    <Link href="/erp/juridico/reconciliacao-cadernos" className={linkClass}>
                         Auditoria da reconciliação dos cadernos do DJEN
                     </Link>
                 </p>
             )}
 
-            <p className="mb-4 max-w-3xl text-sm text-slate-600">
+            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">
                 Intimações capturadas do DJEN para os processos do escritório e para as inscrições na OAB dos seus
                 advogados. Guardamos apenas o que corresponde ao escritório. A data de publicação é calculada pelo motor
                 de prazos (Art. 224, §2º, CPC).
             </p>
 
-            <nav aria-label="Filtros de publicações" className="mb-4 flex flex-wrap gap-2">
-                {counts.map(({ key, count }) => {
-                    const active = filters.status === key;
-                    return (
-                        <Link
-                            key={key}
-                            href={`/erp/juridico/publicacoes?status=${key}`}
-                            aria-current={active ? 'page' : undefined}
-                            className={`rounded-full border px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
-                                active
-                                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                            }`}
-                        >
-                            {labelFor(publicationFilterLabels, key)} <span aria-hidden="true">·</span> {count}
-                        </Link>
-                    );
-                })}
-            </nav>
-
-            <div
-                className="overflow-x-auto rounded-xl border border-slate-200 bg-white focus-visible:outline-2 focus-visible:outline-indigo-600"
-                tabIndex={0}
-                role="region"
-                aria-label="Lista de publicações"
-            >
-                <table className="min-w-full divide-y divide-slate-200 text-sm">
-                    <caption className="sr-only">
-                        Publicações — {labelFor(publicationFilterLabels, filters.status)} ({publications.total})
-                    </caption>
-                    <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">
-                        <tr>
-                            <th scope="col" className="px-4 py-3">
-                                Disponibilização
-                            </th>
-                            <th scope="col" className="px-4 py-3">
-                                Publicação
-                            </th>
-                            <th scope="col" className="px-4 py-3">
-                                Tribunal / órgão
-                            </th>
-                            <th scope="col" className="px-4 py-3">
-                                Processo
-                            </th>
-                            <th scope="col" className="px-4 py-3">
-                                Tipo
-                            </th>
-                            <th scope="col" className="px-4 py-3">
-                                Situação
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                        {publications.data.length === 0 && (
-                            <tr>
-                                <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                                    Nenhuma publicação neste filtro.
-                                </td>
-                            </tr>
-                        )}
-                        {publications.data.map((row) => (
-                            <tr key={row.id} className={row.is_new ? 'bg-indigo-50/40' : undefined}>
-                                <td className="px-4 py-3 whitespace-nowrap">
-                                    <Link
-                                        href={`/erp/juridico/publicacoes/${row.id}`}
-                                        className="font-medium text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
-                                    >
-                                        {formatPlainDateBR(row.availability_date)}
-                                    </Link>
-                                    {row.is_new && (
-                                        <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800">
-                                            Nova
-                                        </span>
-                                    )}
-                                </td>
-                                <td className="px-4 py-3 whitespace-nowrap">
-                                    {row.publication_date ? formatPlainDateBR(row.publication_date) : '—'}
-                                </td>
-                                <td className="px-4 py-3">
-                                    <span className="font-medium">{row.tribunal}</span>
-                                    {row.court_unit && <span className="block text-slate-500">{row.court_unit}</span>}
-                                </td>
-                                <td className="px-4 py-3">
-                                    {row.legal_case_id && row.case_title ? (
-                                        <Link
-                                            href={`/erp/juridico/cases/${row.legal_case_id}`}
-                                            className="text-indigo-700 hover:underline"
-                                        >
-                                            {row.case_title}
-                                        </Link>
-                                    ) : (
-                                        <span className="text-slate-500">Não vinculada</span>
-                                    )}
-                                    {row.case_number && (
-                                        <span className="block font-mono text-xs text-slate-500">
-                                            {row.case_number}
-                                        </span>
-                                    )}
-                                    {!row.legal_case_id && row.suggested_user_name && (
-                                        <span className="block text-xs text-slate-500">
-                                            Advogado(a): {row.suggested_user_name}
-                                        </span>
-                                    )}
-                                </td>
-                                <td className="px-4 py-3">{row.communication_type ?? '—'}</td>
-                                <td className="px-4 py-3">
-                                    <span className="block">{labelFor(publicationStatusLabels, row.status)}</span>
-                                    {row.match_reason && (
-                                        <span className="block text-xs text-slate-500">
-                                            {labelFor(matchReasonLabels, row.match_reason)}
-                                        </span>
-                                    )}
-                                    {row.cancelled && (
-                                        <span className="mt-1 inline-block rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-800">
-                                            Cancelada na fonte
-                                        </span>
-                                    )}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+            <FilterPills counts={counts} current={filters.status} />
+            <PublicationsTable publications={publications} status={filters.status} />
 
             <div className="mt-4">
                 <Pagination links={publications.links} />
