@@ -271,16 +271,30 @@ pub async fn store(
         },
     )
     .await?;
+    notify_deadline_created(&deadline, &legal_case, user.id, input.assignee_id).await?;
+
+    Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))
+}
+
+async fn notify_deadline_created(
+    deadline: &Deadline,
+    legal_case: &LegalCase,
+    actor_id: i64,
+    assignee_id: Option<i64>,
+) -> laravel::Result<()> {
     crate::services::webhooks_outbound::enqueue_event(
-        ctx.firm.id,
+        legal_case.firm_id,
         crate::services::webhooks_outbound::EVENT_DEADLINE_CREATED,
         "deadline",
         deadline.id,
         legal_case.is_sealed,
     )
     .await?;
-
-    Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))
+    if let Some(assignee_id) = assignee_id {
+        crate::services::notifications::events::notify_deadline_assigned(deadline, legal_case, actor_id, assignee_id)
+            .await?;
+    }
+    Ok(())
 }
 
 /// The firm's case with this id if the user may see it (sealed cases, #28), or 404 so it is never revealed.

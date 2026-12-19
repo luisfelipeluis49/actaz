@@ -85,3 +85,14 @@ pub use generate_lgpd_export::GenerateLgpdExport;
 mod deliver_outbound_webhooks;
 
 pub use deliver_outbound_webhooks::DeliverOutboundWebhooks;
+
+// Notifications & durable mail outbox (#101)
+mod deliver_mail_outbox;
+mod send_daily_notification_digests;
+mod sweep_deadline_reminders;
+mod sweep_hearing_reminders;
+
+pub use deliver_mail_outbox::DeliverMailOutbox;
+pub use send_daily_notification_digests::SendDailyNotificationDigests;
+pub use sweep_deadline_reminders::SweepDeadlineReminders;
+pub use sweep_hearing_reminders::SweepHearingReminders;

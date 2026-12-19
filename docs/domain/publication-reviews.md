@@ -92,8 +92,9 @@ status "Cancelado"; the publication page marks them "(cancelado)".
 - **Dashboard:** "Prazos para revisar" counts the pending reviews of deadlines **assigned to the user** and lists the
   first five.
 
-**Notification.** There is no notification system yet, so the dashboard widget and the Prazos section are how the
-responsible lawyer learns of a review. `TODO(notifications)`: e-mail the assignee when a review opens.
+**Notification.** Opening or updating a review notifies the deadline assignee (or case lead / firm admin fallback)
+in-app and, according to their preferences, via the encrypted e-mail outbox (#101), alongside the dashboard widget
+and the Prazos section. Sealed cases are always redacted to `"Processo sigiloso"`.
 
 **Tasks.** Tasks have no link to a publication or a deadline (only to a case), and #27 never creates tasks from
 publications. The review page therefore lists the case's **open tasks** for the lawyer to check by hand. No task is

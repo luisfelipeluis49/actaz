@@ -1,5 +1,7 @@
 import { GlassSurface, ThemeToggle } from '../../components/ui';
+import type { InAppNotification } from '../../i18n/notifications';
 import { ShellIcon } from './icons';
+import { NotificationBell } from './NotificationBell';
 
 type TopBarProps = {
     firmName: string;
@@ -7,6 +9,8 @@ type TopBarProps = {
     drawerOpen: boolean;
     onOpenDrawer: () => void;
     onOpenSearch: () => void;
+    notifications: InAppNotification[];
+    unreadCount: number;
 };
 
 function MenuButton({
@@ -25,7 +29,7 @@ function MenuButton({
             className="ax-focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-control px-2.5 py-1.5 text-sm font-medium text-foreground hover:bg-surface-subtle lg:hidden"
         >
             <ShellIcon name="menu" />
-            Menu
+            <span className="max-sm:sr-only">Menu</span>
         </button>
     );
 }
@@ -48,8 +52,11 @@ function SearchButton({ onOpenSearch }: { onOpenSearch: () => void }) {
     );
 }
 
-/** Sticky glass top bar: Menu (below `lg`), firm name, search trigger and the theme switch. */
-export function TopBar({ firmName, ...actions }: TopBarProps) {
+/**
+ * Sticky glass top bar: Menu (below `lg`), firm name, search trigger, the theme switch and the
+ * notification bell. The bell is rightmost so its end-aligned popover always fits at 320px.
+ */
+export function TopBar({ firmName, notifications, unreadCount, ...actions }: TopBarProps) {
     return (
         <GlassSurface
             as="header"
@@ -62,6 +69,7 @@ export function TopBar({ firmName, ...actions }: TopBarProps) {
             <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground-muted">{firmName}</p>
             <SearchButton onOpenSearch={actions.onOpenSearch} />
             <ThemeToggle showLabels={false} className="shrink-0" />
+            <NotificationBell notifications={notifications} unreadCount={unreadCount} />
         </GlassSurface>
     );
 }

@@ -242,6 +242,12 @@ async fn scrub_member_traces(firm_id: i64, user_id: i64, pseudonym: &str) -> lar
     db::query!("DELETE FROM in_app_notifications WHERE firm_id = {firm_id} AND user_id = {user_id}")
         .delete()
         .await?;
+    db::query!("DELETE FROM notification_preferences WHERE firm_id = {firm_id} AND user_id = {user_id}")
+        .delete()
+        .await?;
+    db::query!("DELETE FROM mail_outbox WHERE firm_id = {firm_id} AND recipient_user_id = {user_id}")
+        .delete()
+        .await?;
     // The Domicílio opening log keeps who took ciência under the pseudonym (#81 I11): user id and CPF cleared.
     db::query!(
         "UPDATE domicilio_openings SET user_id = NULL, cpf = NULL, user_pseudonym = {pseudonym} \
