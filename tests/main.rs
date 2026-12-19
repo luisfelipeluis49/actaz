@@ -76,6 +76,7 @@ mod lgpd_requests;
 mod llm_path_guard;
 mod llm_provider;
 mod llm_redaction_guard;
+mod marketing_site;
 mod multimodal_input;
 mod oab_registrations;
 mod pii_redaction;

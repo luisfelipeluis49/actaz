@@ -8,15 +8,30 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, invites, law, portal, site};
-use crate::http::middleware::resolve_firm::require_public_intake;
+use crate::http::handlers::{adm, auth, erp, invites, law, marketing, portal, site};
+use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake};
 use crate::http::middleware::{portal_security_headers, require_portal_session, secure_upload_csrf};
 
 pub fn routes(route: &mut Router) {
+    marketing_routes(route);
     site_routes(route);
     portal_routes(route);
     account_routes(route);
     route.fallback(async || laravel::abort(404));
+}
+
+fn marketing_routes(route: &mut Router) {
+    // ActaZ marketing host routes (#210); return 404 on tenant/default hosts.
+    route
+        .get("/seguranca", marketing::seguranca)
+        .middleware(require_marketing_host);
+    route
+        .get("/planos", marketing::planos)
+        .middleware(require_marketing_host);
+    route
+        .post("/contato-comercial", marketing::store_contact)
+        .middleware(require_marketing_host)
+        .middleware(Throttle::per_minute(5).bucket("marketing-contact"));
 }
 
 fn site_routes(route: &mut Router) {
