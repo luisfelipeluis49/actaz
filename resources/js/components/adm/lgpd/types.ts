@@ -1,0 +1,54 @@
+/** Props of Erp/Adm/LgpdRequestShow (one data-subject request, LGPD art. 18). */
+
+export interface DeletionCategoryItem {
+    category: string;
+    label: string;
+    action: string;
+    action_label: string;
+    legal_basis: string | null;
+    retained_until: string | null;
+    count: number;
+}
+
+export interface DeletionPreview {
+    can_erase_completely: boolean;
+    requires_partial_anonymization: boolean;
+    categories: DeletionCategoryItem[];
+}
+
+export interface EventView {
+    id: number;
+    actor_user_id: number | null;
+    actor_kind: string;
+    event_type: string;
+    from_status: string | null;
+    to_status: string | null;
+    summary: string | null;
+    created_at: number;
+}
+
+export interface LgpdRequestDetail {
+    id: number;
+    contact_id: number | null;
+    request_type: string;
+    channel: string;
+    received_on: string;
+    due_on: string;
+    simplified_replied_at: number | null;
+    status: string;
+    is_overdue: boolean;
+    identity_verified_at: number | null;
+    identity_verification_method: string | null;
+    decision_reason: string | null;
+    response_text: string;
+    response_sent_at: number | null;
+    response_channel: string | null;
+    export_status: string | null;
+    export_expires_at: number | null;
+    export_error_code: string | null;
+    correction_task_id: number | null;
+    revision: number;
+    can_decide_deletion: boolean;
+}
+
+export type LgpdContact = { id: number; name: string; email: string | null; contact_type: string };

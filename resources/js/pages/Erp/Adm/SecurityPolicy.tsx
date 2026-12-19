@@ -1,11 +1,16 @@
 import { Head, useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
-import ErpLayout from '../../../layouts/ErpLayout';
+import type { FormEvent, ReactNode } from 'react';
+
+import { checkClass, SectionCard } from '../../../components/adm/AdmUi';
+import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
 import { securityText } from '../../../i18n/security';
+import ErpLayout from '../../../layouts/ErpLayout';
+
+type Level = 'normal' | 'confidencial';
 
 interface Policy {
-    default_case_confidentiality_level: 'normal' | 'confidencial';
-    default_vault_confidentiality_level: 'normal' | 'confidencial';
+    default_case_confidentiality_level: Level;
+    default_vault_confidentiality_level: Level;
     idle_timeout_minutes: number | null;
     max_session_age_hours: number | null;
     require_2fa_for_admins: boolean;
@@ -16,7 +21,7 @@ interface Policy {
     revision: number;
 }
 
-export default function SecurityPolicy({ policy }: { policy: Policy }) {
+function usePolicyForm(policy: Policy) {
     const form = useForm({
         expected_revision: policy.revision,
         default_case_confidentiality_level: policy.default_case_confidentiality_level,
@@ -29,8 +34,7 @@ export default function SecurityPolicy({ policy }: { policy: Policy }) {
         anpd_notification_deadline_text: policy.anpd_notification_deadline_text,
         backups_note: policy.backups_note ?? '',
     });
-
-    function submit(e: FormEvent) {
+    const submit = (e: FormEvent) => {
         e.preventDefault();
         form.transform((data) => ({
             ...data,
@@ -39,138 +43,164 @@ export default function SecurityPolicy({ policy }: { policy: Policy }) {
             min_password_length: Number(data.min_password_length),
         }));
         form.patch('/adm/seguranca');
-    }
+    };
+    return { form, submit };
+}
 
+type PolicyForm = ReturnType<typeof usePolicyForm>['form'];
+type LevelKey = 'default_case_confidentiality_level' | 'default_vault_confidentiality_level';
+type CheckKey = 'require_2fa_for_admins' | 'require_password_complexity';
+
+const CASE_LEVELS = [
+    { value: 'confidencial', label: 'Confidencial' },
+    { value: 'normal', label: 'Normal' },
+];
+const VAULT_LEVELS = [...CASE_LEVELS].reverse();
+
+function LevelField({
+    form,
+    name,
+    label,
+    options,
+}: {
+    form: PolicyForm;
+    name: LevelKey;
+    label: string;
+    options: typeof CASE_LEVELS;
+}) {
+    return (
+        <FormField label={label}>
+            <Select
+                value={form.data[name]}
+                onChange={(e) => form.setData(name, e.target.value as Level)}
+                options={options}
+            />
+        </FormField>
+    );
+}
+
+function Check({
+    form,
+    name,
+    className,
+    children,
+}: {
+    form: PolicyForm;
+    name: CheckKey;
+    className?: string;
+    children: ReactNode;
+}) {
+    return (
+        <label className={`flex items-center gap-2 text-sm text-foreground ${className ?? ''}`}>
+            <input
+                type="checkbox"
+                className={checkClass}
+                checked={form.data[name]}
+                onChange={(e) => form.setData(name, e.target.checked)}
+            />
+            {children}
+        </label>
+    );
+}
+
+function SessionFields({ form }: { form: PolicyForm }) {
+    return (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label="Timeout de inatividade (minutos)">
+                <Input
+                    type="number"
+                    min={5}
+                    max={1440}
+                    value={form.data.idle_timeout_minutes}
+                    onChange={(e) => form.setData('idle_timeout_minutes', e.target.value)}
+                    placeholder="Opcional"
+                />
+            </FormField>
+            <FormField label="Duração máxima da sessão (horas)">
+                <Input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={form.data.max_session_age_hours}
+                    onChange={(e) => form.setData('max_session_age_hours', e.target.value)}
+                    placeholder="Opcional"
+                />
+            </FormField>
+        </div>
+    );
+}
+
+function PasswordFields({ form }: { form: PolicyForm }) {
+    return (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label="Tamanho mínimo da senha">
+                <Input
+                    type="number"
+                    min={8}
+                    max={128}
+                    value={form.data.min_password_length}
+                    onChange={(e) => form.setData('min_password_length', Number(e.target.value))}
+                />
+            </FormField>
+            <Check form={form} name="require_password_complexity" className="sm:pt-6">
+                Exigir maiúsculas, minúsculas e número
+            </Check>
+        </div>
+    );
+}
+
+function NoticeFields({ form }: { form: PolicyForm }) {
+    return (
+        <>
+            <FormField label="Texto do prazo referencial da ANPD (Art. 48 LGPD)">
+                <Input
+                    value={form.data.anpd_notification_deadline_text}
+                    onChange={(e) => form.setData('anpd_notification_deadline_text', e.target.value)}
+                />
+            </FormField>
+            <FormField label="Observações sobre rotina de backups">
+                <Textarea
+                    rows={3}
+                    value={form.data.backups_note}
+                    onChange={(e) => form.setData('backups_note', e.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+export default function SecurityPolicy({ policy }: { policy: Policy }) {
+    const { form, submit } = usePolicyForm(policy);
     return (
         <ErpLayout title={securityText.securityPolicyTitle}>
             <Head title={securityText.securityPolicyTitle} />
-            <form onSubmit={submit} className="max-w-2xl space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-lg font-semibold text-slate-900">Política de segurança e sigilo do escritório</h2>
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <label className="block text-sm font-medium text-slate-700">
-                        Nível padrão de novos processos
-                        <select
-                            value={form.data.default_case_confidentiality_level}
-                            onChange={(e) =>
-                                form.setData(
-                                    'default_case_confidentiality_level',
-                                    e.target.value as 'normal' | 'confidencial',
-                                )
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                        >
-                            <option value="confidencial">Confidencial</option>
-                            <option value="normal">Normal</option>
-                        </select>
-                    </label>
-
-                    <label className="block text-sm font-medium text-slate-700">
-                        Nível padrão de documentos do Cofre
-                        <select
-                            value={form.data.default_vault_confidentiality_level}
-                            onChange={(e) =>
-                                form.setData(
-                                    'default_vault_confidentiality_level',
-                                    e.target.value as 'normal' | 'confidencial',
-                                )
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                        >
-                            <option value="normal">Normal</option>
-                            <option value="confidencial">Confidencial</option>
-                        </select>
-                    </label>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <label className="block text-sm font-medium text-slate-700">
-                        Timeout de inatividade (minutos)
-                        <input
-                            type="number"
-                            min={5}
-                            max={1440}
-                            value={form.data.idle_timeout_minutes}
-                            onChange={(e) => form.setData('idle_timeout_minutes', e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            placeholder="Opcional"
+            <SectionCard title="Política de segurança e sigilo do escritório" className="max-w-2xl">
+                <form onSubmit={submit} className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <LevelField
+                            form={form}
+                            name="default_case_confidentiality_level"
+                            label="Nível padrão de novos processos"
+                            options={CASE_LEVELS}
                         />
-                    </label>
-
-                    <label className="block text-sm font-medium text-slate-700">
-                        Duração máxima da sessão (horas)
-                        <input
-                            type="number"
-                            min={1}
-                            max={720}
-                            value={form.data.max_session_age_hours}
-                            onChange={(e) => form.setData('max_session_age_hours', e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            placeholder="Opcional"
+                        <LevelField
+                            form={form}
+                            name="default_vault_confidentiality_level"
+                            label="Nível padrão de documentos do Cofre"
+                            options={VAULT_LEVELS}
                         />
-                    </label>
-                </div>
-
-                <label className="flex items-center gap-2 text-sm text-slate-700">
-                    <input
-                        type="checkbox"
-                        checked={form.data.require_2fa_for_admins}
-                        onChange={(e) => form.setData('require_2fa_for_admins', e.target.checked)}
-                    />
-                    Exigir autenticação em duas etapas (2FA) para administradores
-                </label>
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <label className="block text-sm font-medium text-slate-700">
-                        Tamanho mínimo da senha
-                        <input
-                            type="number"
-                            min={8}
-                            max={128}
-                            value={form.data.min_password_length}
-                            onChange={(e) => form.setData('min_password_length', Number(e.target.value))}
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                        />
-                    </label>
-
-                    <label className="flex items-center gap-2 pt-6 text-sm text-slate-700">
-                        <input
-                            type="checkbox"
-                            checked={form.data.require_password_complexity}
-                            onChange={(e) => form.setData('require_password_complexity', e.target.checked)}
-                        />
-                        Exigir maiúsculas, minúsculas e número
-                    </label>
-                </div>
-
-                <label className="block text-sm font-medium text-slate-700">
-                    Texto do prazo referencial da ANPD (Art. 48 LGPD)
-                    <input
-                        type="text"
-                        value={form.data.anpd_notification_deadline_text}
-                        onChange={(e) => form.setData('anpd_notification_deadline_text', e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                </label>
-
-                <label className="block text-sm font-medium text-slate-700">
-                    Observações sobre rotina de backups
-                    <textarea
-                        rows={3}
-                        value={form.data.backups_note}
-                        onChange={(e) => form.setData('backups_note', e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                </label>
-
-                <button
-                    type="submit"
-                    disabled={form.processing}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
-                >
-                    Salvar política
-                </button>
-            </form>
+                    </div>
+                    <SessionFields form={form} />
+                    <Check form={form} name="require_2fa_for_admins">
+                        Exigir autenticação em duas etapas (2FA) para administradores
+                    </Check>
+                    <PasswordFields form={form} />
+                    <NoticeFields form={form} />
+                    <Button type="submit" loading={form.processing}>
+                        Salvar política
+                    </Button>
+                </form>
+            </SectionCard>
         </ErpLayout>
     );
 }

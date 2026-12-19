@@ -1,6 +1,8 @@
 import { router, useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+
 import { labelFor, oabKindLabels } from '../../i18n/publications';
+import { Button, cn, Input, Select } from '../ui';
 
 export interface OabRegistration {
     id: number;
@@ -17,14 +19,53 @@ interface Props {
     sections: string[];
 }
 
-const inputClass =
-    'rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-indigo-600 aria-[invalid=true]:border-red-500';
+const FIELDS = ['number', 'state', 'kind'] as const;
+type Field = (typeof FIELDS)[number];
 
-/** A member's OAB registrations (principal and supplementary), used to match DJEN publications (#27). */
-export default function OabRegistrations({ memberId, memberName, registrations, sections }: Props) {
-    const form = useForm({ number: '', state: '', kind: registrations.length === 0 ? 'principal' : 'supplementary' });
-    const prefix = `oab-${memberId}`;
+const linkButton = 'ax-focus-ring rounded-control text-xs font-medium underline-offset-2 hover:underline';
 
+function RegistrationItem({ registration }: { registration: OabRegistration }) {
+    const label = `OAB/${registration.state} ${registration.number}`;
+    return (
+        <li className="flex flex-wrap items-center gap-2">
+            <span
+                className={registration.active ? 'font-medium text-foreground' : 'text-foreground-muted line-through'}
+            >
+                {label}
+            </span>
+            <span className="text-xs text-foreground-muted">{labelFor(oabKindLabels, registration.kind)}</span>
+            <button
+                type="button"
+                className={cn(linkButton, 'text-info')}
+                onClick={() =>
+                    router.patch(
+                        `/adm/oab/${registration.id}`,
+                        { active: !registration.active },
+                        { preserveScroll: true },
+                    )
+                }
+            >
+                {registration.active ? 'Desativar' : 'Reativar'}
+            </button>
+            <button
+                type="button"
+                className={cn(linkButton, 'text-danger')}
+                onClick={() => {
+                    if (window.confirm(`Remover ${label}?`)) {
+                        router.delete(`/adm/oab/${registration.id}`, { preserveScroll: true });
+                    }
+                }}
+            >
+                Remover
+            </button>
+        </li>
+    );
+}
+
+type OabForm = ReturnType<typeof useOabForm>;
+
+function useOabForm(memberId: number, hasRegistrations: boolean) {
+    const form = useForm({ number: '', state: '', kind: hasRegistrations ? 'supplementary' : 'principal' });
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.post(`/adm/users/${memberId}/oab`, {
@@ -32,123 +73,101 @@ export default function OabRegistrations({ memberId, memberName, registrations, 
             onSuccess: () => form.reset('number', 'state'),
         });
     };
+    return { form, submit };
+}
 
-    const errorIds = (['number', 'state', 'kind'] as const)
-        .filter((field) => form.errors[field])
-        .map((field) => `${prefix}-${field}-error`);
+/** Wires a control to its value, setter and error paragraph (`{prefix}-{field}-error`). */
+function fieldProps(form: OabForm['form'], prefix: string, field: Field) {
+    const error = form.errors[field];
+    return {
+        id: `${prefix}-${field}`,
+        value: form.data[field],
+        onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => form.setData(field, e.target.value),
+        'aria-invalid': Boolean(error),
+        'aria-describedby': error ? `${prefix}-${field}-error` : undefined,
+    };
+}
 
+const KIND_OPTIONS = [
+    { value: 'principal', label: 'Principal' },
+    { value: 'supplementary', label: 'Suplementar' },
+];
+
+function SrLabel({ htmlFor, children }: { htmlFor: string; children: string }) {
+    return (
+        <label className="sr-only" htmlFor={htmlFor}>
+            {children}
+        </label>
+    );
+}
+
+type FormProps = { oab: OabForm; prefix: string; memberName: string; sections: string[] };
+
+function AddRegistrationForm({ oab, prefix, memberName, sections }: FormProps) {
+    const { form, submit } = oab;
+    const label = `Nova inscrição na OAB de ${memberName}`;
+    return (
+        <form onSubmit={submit} noValidate className="flex flex-wrap items-end gap-2" aria-label={label}>
+            <SrLabel htmlFor={`${prefix}-number`}>Número da inscrição</SrLabel>
+            <div className="w-28">
+                <Input
+                    {...fieldProps(form, prefix, 'number')}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Número"
+                    maxLength={16}
+                />
+            </div>
+            <SrLabel htmlFor={`${prefix}-state`}>Seccional</SrLabel>
+            <div className="w-24">
+                <Select
+                    {...fieldProps(form, prefix, 'state')}
+                    options={[
+                        { value: '', label: 'UF' },
+                        ...sections.map((section) => ({ value: section, label: section })),
+                    ]}
+                />
+            </div>
+            <SrLabel htmlFor={`${prefix}-kind`}>Tipo de inscrição</SrLabel>
+            <Select {...fieldProps(form, prefix, 'kind')} options={KIND_OPTIONS} />
+            <Button type="submit" size="sm" disabled={form.processing}>
+                Adicionar
+            </Button>
+        </form>
+    );
+}
+
+function FieldErrors({ form, prefix }: { form: OabForm['form']; prefix: string }) {
+    if (!FIELDS.some((field) => form.errors[field])) return null;
+    return (
+        <div className="space-y-0.5">
+            {FIELDS.map(
+                (field) =>
+                    form.errors[field] && (
+                        <p key={field} id={`${prefix}-${field}-error`} className="text-xs font-medium text-danger">
+                            {form.errors[field]}
+                        </p>
+                    ),
+            )}
+        </div>
+    );
+}
+
+/** A member's OAB registrations (principal and supplementary), used to match DJEN publications (#27). */
+export default function OabRegistrations({ memberId, memberName, registrations, sections }: Props) {
+    const oab = useOabForm(memberId, registrations.length > 0);
+    const prefix = `oab-${memberId}`;
     return (
         <div className="space-y-2">
             {registrations.length > 0 && (
                 <ul className="space-y-1">
                     {registrations.map((registration) => (
-                        <li key={registration.id} className="flex flex-wrap items-center gap-2">
-                            <span className={registration.active ? 'font-medium' : 'text-slate-400 line-through'}>
-                                OAB/{registration.state} {registration.number}
-                            </span>
-                            <span className="text-xs text-slate-500">{labelFor(oabKindLabels, registration.kind)}</span>
-                            <button
-                                type="button"
-                                className="text-xs text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
-                                onClick={() =>
-                                    router.patch(
-                                        `/adm/oab/${registration.id}`,
-                                        { active: !registration.active },
-                                        { preserveScroll: true },
-                                    )
-                                }
-                            >
-                                {registration.active ? 'Desativar' : 'Reativar'}
-                            </button>
-                            <button
-                                type="button"
-                                className="text-xs text-red-700 hover:underline focus-visible:outline-2 focus-visible:outline-red-600"
-                                onClick={() => {
-                                    if (window.confirm(`Remover OAB/${registration.state} ${registration.number}?`)) {
-                                        router.delete(`/adm/oab/${registration.id}`, { preserveScroll: true });
-                                    }
-                                }}
-                            >
-                                Remover
-                            </button>
-                        </li>
+                        <RegistrationItem key={registration.id} registration={registration} />
                     ))}
                 </ul>
             )}
-
-            <form
-                onSubmit={submit}
-                noValidate
-                className="flex flex-wrap items-end gap-2"
-                aria-label={`Nova inscrição na OAB de ${memberName}`}
-            >
-                <label className="sr-only" htmlFor={`${prefix}-number`}>
-                    Número da inscrição
-                </label>
-                <input
-                    id={`${prefix}-number`}
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="Número"
-                    maxLength={16}
-                    value={form.data.number}
-                    onChange={(e) => form.setData('number', e.target.value)}
-                    aria-invalid={Boolean(form.errors.number)}
-                    aria-describedby={form.errors.number ? `${prefix}-number-error` : undefined}
-                    className={`${inputClass} w-28`}
-                />
-                <label className="sr-only" htmlFor={`${prefix}-state`}>
-                    Seccional
-                </label>
-                <select
-                    id={`${prefix}-state`}
-                    value={form.data.state}
-                    onChange={(e) => form.setData('state', e.target.value)}
-                    aria-invalid={Boolean(form.errors.state)}
-                    aria-describedby={form.errors.state ? `${prefix}-state-error` : undefined}
-                    className={inputClass}
-                >
-                    <option value="">UF</option>
-                    {sections.map((section) => (
-                        <option key={section} value={section}>
-                            {section}
-                        </option>
-                    ))}
-                </select>
-                <label className="sr-only" htmlFor={`${prefix}-kind`}>
-                    Tipo de inscrição
-                </label>
-                <select
-                    id={`${prefix}-kind`}
-                    value={form.data.kind}
-                    onChange={(e) => form.setData('kind', e.target.value)}
-                    aria-invalid={Boolean(form.errors.kind)}
-                    aria-describedby={form.errors.kind ? `${prefix}-kind-error` : undefined}
-                    className={inputClass}
-                >
-                    <option value="principal">Principal</option>
-                    <option value="supplementary">Suplementar</option>
-                </select>
-                <button
-                    type="submit"
-                    disabled={form.processing}
-                    className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
-                >
-                    Adicionar
-                </button>
-            </form>
-            {errorIds.length > 0 && (
-                <div className="space-y-0.5">
-                    {(['number', 'state', 'kind'] as const).map(
-                        (field) =>
-                            form.errors[field] && (
-                                <p key={field} id={`${prefix}-${field}-error`} className="text-xs text-red-700">
-                                    {form.errors[field]}
-                                </p>
-                            ),
-                    )}
-                </div>
-            )}
+            <AddRegistrationForm oab={oab} prefix={prefix} memberName={memberName} sections={sections} />
+            <FieldErrors form={oab.form} prefix={prefix} />
         </div>
     );
 }
