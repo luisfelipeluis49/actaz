@@ -76,7 +76,7 @@ pub async fn save_payer_document(
     }
     let encrypted = crypt::encrypt_string(&normalized)?;
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(contact_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2 FOR NO KEY UPDATE").bind(firm_id).bind(contact_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(firm_id,contact_id) DO UPDATE SET document_kind=EXCLUDED.document_kind,document_encrypted=EXCLUDED.document_encrypted,updated_by=EXCLUDED.updated_by,updated_at=now()")
             .bind(firm_id).bind(contact_id).bind(kind).bind(encrypted).bind(updated_by).insert().await?;
         crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;

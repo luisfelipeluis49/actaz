@@ -76,10 +76,12 @@ fn build_keys(
 }
 
 /// Recomputes all `contact_match_keys` rows for one contact inside `tx`.
-/// Deletes stale rows first; leaves zero rows when the contact is missing or anonymized.
+/// Locks the contact row first (`FOR NO KEY UPDATE`) so concurrent updates or anonymisation
+/// serialize with index replacement; leaves zero rows when missing or anonymized.
 pub async fn recompute_for_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let contact = load_contact_identifiers(tx, firm_id, contact_id).await?;
     clear_for_contact(tx, firm_id, contact_id).await?;
-    let Some(contact) = load_contact_identifiers(tx, firm_id, contact_id).await? else {
+    let Some(contact) = contact else {
         return Ok(());
     };
     let finance_doc = load_finance_doc(tx, firm_id, contact_id).await?;
@@ -95,7 +97,8 @@ async fn load_contact_identifiers(
     tx.query(
         "SELECT email, phone, tax_document_encrypted, anonymized_at
          FROM contacts
-         WHERE firm_id = $1 AND id = $2",
+         WHERE firm_id = $1 AND id = $2
+         FOR NO KEY UPDATE",
     )
     .bind(firm_id)
     .bind(contact_id)
@@ -143,40 +146,9 @@ async fn insert_keys(
     Ok(())
 }
 
-/// Recomputes all `contact_match_keys` rows for one contact using the current task-local connection/transaction.
+/// Recomputes all `contact_match_keys` rows for one contact atomically (transaction or savepoint).
 pub async fn recompute_for_contact_db(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
-    clear_for_contact_db(firm_id, contact_id).await?;
-    let Some(contact) = db::query!(
-        "SELECT email, phone, tax_document_encrypted, anonymized_at
-         FROM contacts
-         WHERE firm_id = {firm_id} AND id = {contact_id}"
-    )
-    .select_one_as::<ContactIdentifiers>()
-    .await?
-    else {
-        return Ok(());
-    };
-    let finance_doc = db::query!(
-        "SELECT document_encrypted
-         FROM finance_contact_documents
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
-    )
-    .select_one_as::<FinanceDocRow>()
-    .await?
-    .map(|row| row.document_encrypted);
-
-    let keys = build_keys(firm_id, &contact, finance_doc.as_ref())?;
-    for (kind, key_index) in keys {
-        let kind_str = kind.as_str();
-        db::query!(
-            "INSERT INTO contact_match_keys (firm_id, contact_id, kind, key_index)
-             VALUES ({firm_id}, {contact_id}, {kind_str}, {key_index})
-             ON CONFLICT (firm_id, contact_id, kind, key_index) DO NOTHING"
-        )
-        .insert()
-        .await?;
-    }
-    Ok(())
+    db::transaction(async |tx| recompute_for_contact(tx, firm_id, contact_id).await).await
 }
 
 /// Deletes all `contact_match_keys` rows for one contact inside `tx`.
