@@ -250,7 +250,8 @@ async fn scrub_member_traces(firm_id: i64, user_id: i64, pseudonym: &str) -> lar
     .await?;
     let activity_entries_pseudonymized = db::query!(
         "UPDATE activity_log SET metadata = (metadata::jsonb - 'email')::json \
-         WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND jsonb_exists(metadata::jsonb, 'email')"
+         WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) \
+         AND jsonb_typeof(metadata::jsonb) = 'object' AND jsonb_exists(metadata::jsonb, 'email')"
     )
     .update()
     .await?;

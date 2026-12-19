@@ -9,6 +9,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
              ELSE '{}'::jsonb
          END)::json
          WHERE action = 'auth.login'
+           AND jsonb_typeof(metadata::jsonb) = 'object'
            AND metadata::jsonb ? 'email'",
     )
     .statement()
