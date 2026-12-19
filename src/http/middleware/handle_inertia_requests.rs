@@ -47,9 +47,12 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
         Some(member) if request.path().starts_with("/erp/crm/") => supervisor_name(member).await?,
         _ => None,
     };
-    let notifications = match &membership {
-        Some(member) if staff_page => unread_notifications(member).await?,
-        _ => Vec::new(),
+    let (notifications, unread_notifications_count) = match &membership {
+        Some(member) if staff_page => (
+            unread_notifications(member).await?,
+            unread_notifications_count(member).await?,
+        ),
+        _ => (Vec::new(), 0),
     };
     let copyright_year = now.in_tz("America/Sao_Paulo").unwrap_or(now).year();
 
@@ -57,6 +60,7 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
         siteIdentity => site_identity,
         supervisor_name => supervisor_name,
         notifications => notifications,
+        unread_notifications_count => unread_notifications_count,
         copyrightYear => copyright_year,
         name => laravel::config().app.name.clone(),
         status => request.session().ok().and_then(|session| session.get::<String>("status")),
@@ -109,6 +113,16 @@ async fn unread_notifications(member: &FirmUser) -> laravel::Result<Vec<InAppNot
         .limit(10)
         .get()
         .await
+}
+
+async fn unread_notifications_count(member: &FirmUser) -> laravel::Result<i64> {
+    Ok(laravel::db::query!(
+        "SELECT COUNT(*) FROM in_app_notifications
+         WHERE firm_id = {member.firm_id} AND user_id = {member.user_id} AND read_at IS NULL"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0))
 }
 
 async fn site_identity_checklist(member: &FirmUser) -> laravel::Result<Value> {

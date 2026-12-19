@@ -77,6 +77,7 @@ mod llm_path_guard;
 mod llm_provider;
 mod llm_redaction_guard;
 mod multimodal_input;
+mod notifications;
 mod oab_registrations;
 mod pii_redaction;
 mod pii_redaction_runtime;

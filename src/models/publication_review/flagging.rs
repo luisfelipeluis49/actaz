@@ -56,17 +56,30 @@ async fn flag(
         .first()
         .await?;
 
-    let (review, action) = match pending {
+    let (review, action, updated) = match pending {
         Some(review) => (
             refresh_pending_review(review, publication, kind).await?,
             "deadline.publication_review_updated",
+            true,
         ),
         None => (
             open_review(publication, deadline, previous_sha256, kind).await?,
             "deadline.publication_review_opened",
+            false,
         ),
     };
 
+    log_flag_activity(deadline, publication, &review, action).await?;
+    crate::services::notifications::events::notify_publication_review(publication, deadline, &review, updated).await?;
+    Ok(())
+}
+
+async fn log_flag_activity(
+    deadline: &Deadline,
+    publication: &Publication,
+    review: &PublicationReview,
+    action: &str,
+) -> laravel::Result<()> {
     record_activity(
         Some(deadline.firm_id),
         None,
@@ -81,7 +94,6 @@ async fn flag(
         }),
     )
     .await?;
-
     Ok(())
 }
 

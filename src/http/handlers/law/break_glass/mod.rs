@@ -335,19 +335,8 @@ pub async fn revoke(
     Ok(Redirect::to("/adm/acesso-emergencial").with("status", "Acesso emergencial revogado."))
 }
 
-pub async fn mark_notification_read(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<i64>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let now = laravel::now().timestamp();
-    db::query!(
-        "UPDATE in_app_notifications SET read_at = {now}
-         WHERE firm_id = {ctx.firm.id} AND user_id = {user.id} AND id = {id} AND read_at IS NULL"
-    )
-    .update()
-    .await?;
-    Ok(Redirect::back())
+pub async fn mark_notification_read(user: Authenticated<User>, id: Params<i64>) -> laravel::Result<Redirect> {
+    crate::http::handlers::erp::notifications::mark_read(user, id).await
 }
 
 async fn notify_case_team(

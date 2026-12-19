@@ -261,7 +261,7 @@ pub async fn store(
         return Err(errors.into());
     }
 
-    create_deadline_for_case(
+    let deadline = create_deadline_for_case(
         &legal_case,
         &user,
         NewDeadline {
@@ -271,6 +271,11 @@ pub async fn store(
         },
     )
     .await?;
+
+    if let Some(assignee_id) = input.assignee_id {
+        crate::services::notifications::events::notify_deadline_assigned(&deadline, &legal_case, user.id, assignee_id)
+            .await?;
+    }
 
     Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))
 }

@@ -458,6 +458,8 @@ async fn open(case: &LegalCase, kind: &str, want: &Wanted) -> laravel::Result<St
     )
     .await?;
 
+    crate::services::notifications::events::notify_stagnation_alert(case, &alert).await?;
+
     Ok(alert)
 }
 

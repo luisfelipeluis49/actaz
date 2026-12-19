@@ -257,8 +257,33 @@ pub struct InAppNotification {
     pub title: String,
     pub body: String,
     pub link_url: Option<String>,
+    #[serde(skip)]
+    pub dedupe_key: Option<String>,
+    #[serde(skip)]
+    pub digest_sent_at: Option<Timestamp>,
     pub read_at: Option<Timestamp>,
     pub created_at: Timestamp,
+}
+
+pub struct InAppNotificationPolicy;
+
+#[policy]
+impl InAppNotificationPolicy {
+    pub async fn view_any(user: &User, firm_id: i64) -> bool {
+        FirmUser::active_in_firm(user.id, firm_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub async fn view(user: &User, notification: &InAppNotification) -> bool {
+        notification.user_id == user.id && Self::view_any(user, notification.firm_id).await
+    }
+
+    pub async fn mark_read(user: &User, notification: &InAppNotification) -> bool {
+        Self::view(user, notification).await
+    }
 }
 
 impl InAppNotification {
