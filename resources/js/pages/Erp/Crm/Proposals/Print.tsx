@@ -3,12 +3,13 @@ import { ProposalDocument, type DocumentProps } from '../../../../components/crm
 import { buttonClass, linkClass, proposalPath } from '../../../../components/crm/ProposalFields';
 import { proposalText as text } from '../../../../i18n/proposals';
 
+/** Print view: semantic tokens on screen, a plain black-on-white page on paper in either theme. */
 export default function Print(props: DocumentProps & { opportunity_id: number }) {
     return (
-        <main className="mx-auto max-w-4xl space-y-6 bg-white p-4 text-slate-950 sm:p-8 print:m-0 print:max-w-none print:p-0">
+        <main className="mx-auto max-w-4xl space-y-6 bg-surface p-4 text-foreground sm:p-8 print:m-0 print:max-w-none print:bg-white print:p-0 print:text-black">
             <Head title={text.printView} />
             <header className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-                <h1 className="text-xl font-semibold">{text.printView}</h1>
+                <h1 className="font-serif text-2xl leading-tight">{text.printView}</h1>
                 <Link className={linkClass} href={`${proposalPath(props.opportunity_id)}/${props.proposal.id}`}>
                     {text.proposal}
                 </Link>

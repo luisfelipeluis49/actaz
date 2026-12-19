@@ -15,7 +15,7 @@ export function IntakeOptIn({ purpose, checked, onChange }: OptInProps) {
                 name={purpose}
                 checked={checked}
                 onChange={(event) => onChange(event.target.checked)}
-                className="mt-0.5 size-5 shrink-0 accent-navy"
+                className="mt-0.5 size-5 shrink-0 accent-primary"
             />
             <span>{consentText[purpose]}</span>
         </label>
@@ -26,7 +26,7 @@ export function SensitiveDataNotice({ id, staff = false }: { id: string; staff?:
     return (
         <p
             id={id}
-            className="rounded border-l-4 border-amber-600 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950"
+            className="rounded border-l-4 border-warning bg-warning-subtle px-3 py-2 text-sm font-semibold text-warning-emphasis"
         >
             {staff ? crm.staffSensitiveNotice : crm.sensitiveNotice}
         </p>
@@ -58,12 +58,12 @@ export function PrivacyAcknowledgment({
                     onChange={(event) => onChange(event.target.checked)}
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? errorId : undefined}
-                    className="mt-0.5 size-5 shrink-0 accent-navy"
+                    className="mt-0.5 size-5 shrink-0 accent-primary"
                 />
                 <span>{crm.privacyAcknowledgment}</span>
             </label>
             {error && (
-                <p id={errorId} role="alert" className="text-sm text-red-700">
+                <p id={errorId} role="alert" className="text-sm text-danger">
                     {error}
                 </p>
             )}
