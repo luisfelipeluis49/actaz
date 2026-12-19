@@ -86,7 +86,15 @@ function BellHeader({ unreadCount }: { unreadCount: number }) {
                 </p>
             </div>
             {unreadCount > 0 && (
-                <Button variant="secondary" size="sm" className="shrink-0" onClick={() => post(MARK_ALL_URL)}>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0"
+                    onClick={(event) => {
+                        focusPanelHeading(event.currentTarget);
+                        post(MARK_ALL_URL);
+                    }}
+                >
                     Marcar todas
                 </Button>
             )}

@@ -32,7 +32,6 @@ pub struct NewOutboxMail {
     pub text_body: String,
     pub category: String,
     pub dedupe_key: Option<String>,
-    pub metadata: Option<serde_json::Value>,
 }
 
 struct EncryptedPayload {
@@ -64,7 +63,6 @@ fn encrypt_payload(mail: &NewOutboxMail) -> laravel::Result<EncryptedPayload> {
 pub async fn enqueue(mail: NewOutboxMail) -> laravel::Result<Option<i64>> {
     let encrypted = encrypt_payload(&mail)?;
     let now = laravel::now().timestamp();
-    let _ = &mail.metadata;
     db::query!(
         "INSERT INTO mail_outbox (
             firm_id, recipient_user_id, recipient_email_encrypted, subject_encrypted, body_encrypted,
@@ -85,7 +83,6 @@ pub async fn enqueue(mail: NewOutboxMail) -> laravel::Result<Option<i64>> {
 pub async fn enqueue_in_tx(tx: &mut Transaction<'_>, mail: NewOutboxMail) -> laravel::Result<Option<i64>> {
     let encrypted = encrypt_payload(&mail)?;
     let now = laravel::now().timestamp();
-    let _ = &mail.metadata;
     tx.query(
         "INSERT INTO mail_outbox (
             firm_id, recipient_user_id, recipient_email_encrypted, subject_encrypted, body_encrypted,

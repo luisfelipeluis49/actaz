@@ -6,7 +6,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::notification::{DELIVERY_MODES, NotificationPreferencePolicy};
+use crate::models::notification::{DELIVERY_MODES, MailOutboxPolicy, NotificationPreferencePolicy};
 use crate::models::{FirmUser, InAppNotification, InAppNotificationPolicy, Profile, User};
 use crate::services::mail_outbox;
 use crate::services::notifications::{self, EffectivePreferences};
@@ -70,11 +70,12 @@ pub async fn index(
         Some("unread") => "unread",
         _ => "all",
     };
-    let page = query.page.unwrap_or(1).max(1);
+    let page = query.page.unwrap_or(1).clamp(1, 10_000);
     let notifications = load_page(ctx.firm.id, user.id, filter, page).await?;
     let unread_count = count_unread(ctx.firm.id, user.id).await?;
     let preferences = notifications::preferences_for_user(ctx.firm.id, user.id).await?;
     let is_admin = is_firm_admin(&ctx.membership).await?;
+    user.authorize(MailOutboxPolicy::view_failures, ctx.firm.id).await?;
     let outbox_recent_failures = mail_outbox::recent_failures(ctx.firm.id, user.id, is_admin).await?;
 
     Ok(inertia::render(
@@ -162,7 +163,7 @@ pub async fn update_preferences(
 }
 
 async fn load_page(firm_id: i64, user_id: i64, filter: &str, page: u64) -> laravel::Result<PaginatedNotifications> {
-    let offset = (page.saturating_sub(1) as i64) * PER_PAGE;
+    let offset = (page.saturating_sub(1) as i64).saturating_mul(PER_PAGE);
     let only_unread = filter == "unread";
     let total = if only_unread {
         count_unread(firm_id, user_id).await?

@@ -80,9 +80,27 @@ export function badgeCount(count: number): string {
     return count > 99 ? '99+' : String(count);
 }
 
-/** Only same-origin app paths become links: "/erp/…" yes; "//host", "javascript:", "https://…" no. */
+const ALLOWED_LINK_PREFIX = /^\/(erp|adm)(\/|\?|#|$)/;
+const ENCODED_CTRL = /%0[9aAdD]/;
+
+function hasUnsafeLinkChar(url: string): boolean {
+    if (ENCODED_CTRL.test(url)) return true;
+    for (let i = 0; i < url.length; i += 1) {
+        const code = url.charCodeAt(i);
+        if (code <= 0x20 || code === 0x7f || code === 0x5c) return true;
+    }
+    return false;
+}
+
+/** Only same-origin ERP/ADM app paths become links: "/erp/…" yes; control chars, "//host", "javascript:", "https://…" no. */
 export function safeLink(url: string | null | undefined): string | null {
-    if (!url || !url.startsWith('/') || url.startsWith('//') || url.startsWith('/\\')) return null;
+    if (!url || !url.startsWith('/') || url.startsWith('//') || hasUnsafeLinkChar(url)) return null;
+    try {
+        const parsed = new URL(url, 'http://actaz.local');
+        if (parsed.origin !== 'http://actaz.local' || !ALLOWED_LINK_PREFIX.test(parsed.pathname)) return null;
+    } catch {
+        return null;
+    }
     return url;
 }
 

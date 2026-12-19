@@ -20,20 +20,14 @@ async fn inbox_renders_inertia_props_and_shared_unread_count(app: Application) -
         .await?;
     }
 
-    let response = app
-        .get("/erp/notificacoes")
-        .acting_as(&lawyer)
-        .header("x-inertia", "true")
-        .await;
-    response.assert_ok();
-    let page: serde_json::Value = response.json();
-    assert_eq!(page["component"], "Erp/Notifications/Index");
-    assert_eq!(page["props"]["unread_count"], 12);
-    assert_eq!(page["props"]["unread_notifications_count"], 12);
-    assert_eq!(page["props"]["filter"], "all");
-    assert_eq!(page["props"]["notifications"]["total"], 12);
-    assert!(page["props"]["outbox_recent_failures"].is_array());
-    assert!(page["props"]["preferences"].is_object());
+    let page = app.get("/erp/notificacoes").acting_as(&lawyer).await.assert_inertia();
+    page.component("Erp/Notifications/Index");
+    assert_eq!(page.prop("unread_count"), Some(&json!(12)));
+    assert_eq!(page.prop("unread_notifications_count"), Some(&json!(12)));
+    assert_eq!(page.prop("filter"), Some(&json!("all")));
+    assert_eq!(page.prop("notifications").unwrap()["total"], 12);
+    assert!(page.prop("outbox_recent_failures").unwrap().is_array());
+    assert!(page.prop("preferences").unwrap().is_object());
     Ok(())
 }
 

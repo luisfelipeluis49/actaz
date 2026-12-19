@@ -260,7 +260,6 @@ async fn member_removal_deletes_preferences_notifications_and_outbox(_app: Appli
         text_body: "B".to_string(),
         category: CATEGORY_NOTIFICATION.to_string(),
         dedupe_key: None,
-        metadata: None,
     })
     .await?;
 

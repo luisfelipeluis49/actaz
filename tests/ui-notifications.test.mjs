@@ -96,6 +96,7 @@ await test('bell: mark one and mark all POST to the backend', async () => {
     await act(() => one.click());
     assert.equal(document.activeElement, panel.querySelector('h2'), 'focus stays in the panel');
     await act(() => buttonByText(panel, 'Marcar todas').click());
+    assert.equal(document.activeElement, panel.querySelector('h2'), 'mark-all keeps focus in the panel');
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [
         ['post', '/erp/notificacoes/5/ler'],
         ['post', '/erp/notificacoes/ler-todas'],
@@ -184,7 +185,9 @@ await test('inbox: header, filter bar, unread indicator and mark-read actions', 
     assert.equal(read.querySelector('button'), null, 'read items have no mark-read button');
     assert.equal(main.querySelector('[data-glass]'), null, 'no glass inside the content');
     await act(() => unread.querySelector('button').click());
+    assert.equal(document.activeElement, main.querySelector('#inbox-title'), 'mark-one focuses inbox title');
     await act(() => buttonByText(main, 'Marcar todas como lidas').click());
+    assert.equal(document.activeElement, main.querySelector('#inbox-title'), 'mark-all focuses inbox title');
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [
         ['post', '/erp/notificacoes/1/ler'],
         ['post', '/erp/notificacoes/ler-todas'],
@@ -286,7 +289,18 @@ await test('inbox: outbox failures table with pt-BR labels and sanitized errors'
 
 await test('helpers: safe links, timestamps and relative time', () => {
     assert.equal(helpers.safeLink('/erp/x'), '/erp/x');
-    for (const bad of ['//evil.test', 'javascript:alert(1)', 'https://evil.test', '/\\evil.test', null, '']) {
+    for (const bad of [
+        '//evil.test',
+        'javascript:alert(1)',
+        'https://evil.test',
+        '/\\evil.test',
+        '/\t/x',
+        '/%09/x',
+        '/\\x',
+        '/ /x',
+        null,
+        '',
+    ]) {
         assert.equal(helpers.safeLink(bad), null, String(bad));
     }
     assert.equal(helpers.formatDateTimeBR('2026-12-19T17:41:00Z'), '19/12/2026 14:41');

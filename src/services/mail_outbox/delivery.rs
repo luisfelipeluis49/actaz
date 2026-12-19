@@ -40,14 +40,18 @@ pub async fn deliver_batch(limit: i64) -> laravel::Result<DeliveryReport> {
     Ok(report)
 }
 
+const STALE_PROCESSING_SECONDS: i64 = 600;
+
 async fn claim_rows(now: Timestamp, limit: i64) -> laravel::Result<Vec<ClaimedRow>> {
+    let stale_cutoff = now - STALE_PROCESSING_SECONDS.seconds();
     db::transaction(async |tx| {
         tx.query(
             "WITH claimed AS (
                 SELECT id FROM mail_outbox
-                WHERE status = 'pending' AND next_attempt_at <= $1
+                WHERE (status = 'pending' AND next_attempt_at <= $1)
+                   OR (status = 'processing' AND updated_at <= $2)
                 ORDER BY next_attempt_at ASC, id ASC
-                LIMIT $2
+                LIMIT $3
                 FOR UPDATE SKIP LOCKED
              )
              UPDATE mail_outbox m
@@ -58,6 +62,7 @@ async fn claim_rows(now: Timestamp, limit: i64) -> laravel::Result<Vec<ClaimedRo
                        m.body_encrypted, m.attempts, m.max_attempts",
         )
         .bind(now)
+        .bind(stale_cutoff)
         .bind(limit)
         .select_as::<ClaimedRow>()
         .await

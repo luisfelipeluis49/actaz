@@ -176,15 +176,31 @@ async fn notify_one_user(user_id: i64, payload: &NotifyPayload) -> laravel::Resu
 
     let now = laravel::now().timestamp();
     let immediate_email = prefs.delivery_mode == DELIVERY_EMAIL;
-    let digest_sent_at = immediate_email.then_some(now);
-    let Some(notif_id) = insert_notification(user_id, payload, now, digest_sent_at).await? else {
-        return Ok(false);
-    };
+    persist_notification(user_id, payload, now, immediate_email).await
+}
 
-    if immediate_email {
-        enqueue_immediate_email(user_id, notif_id, payload).await?;
-    }
-    Ok(true)
+async fn persist_notification(
+    user_id: i64,
+    payload: &NotifyPayload,
+    now: Timestamp,
+    immediate_email: bool,
+) -> laravel::Result<bool> {
+    db::transaction(async |tx| {
+        let recipient_email = if immediate_email {
+            active_user_email_tx(tx, user_id).await?
+        } else {
+            None
+        };
+        let digest_sent_at = recipient_email.is_some().then_some(now);
+        let Some(notif_id) = insert_notification_tx(tx, user_id, payload, now, digest_sent_at).await? else {
+            return Ok(false);
+        };
+        if let Some(email) = recipient_email {
+            enqueue_immediate_email_tx(tx, user_id, notif_id, payload, email).await?;
+        }
+        Ok(true)
+    })
+    .await
 }
 
 async fn is_active_member(user_id: i64, firm_id: i64) -> laravel::Result<bool> {
@@ -200,48 +216,64 @@ async fn is_active_member(user_id: i64, firm_id: i64) -> laravel::Result<bool> {
     Ok(active)
 }
 
-async fn insert_notification(
+async fn active_user_email_tx(tx: &mut db::Transaction<'_>, user_id: i64) -> laravel::Result<Option<String>> {
+    tx.query("SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL")
+        .bind(user_id)
+        .scalar::<String>()
+        .await
+}
+
+async fn insert_notification_tx(
+    tx: &mut db::Transaction<'_>,
     user_id: i64,
     payload: &NotifyPayload,
     now: Timestamp,
     digest_sent_at: Option<Timestamp>,
 ) -> laravel::Result<Option<i64>> {
-    db::query!(
+    tx.query(
         "INSERT INTO in_app_notifications (
             firm_id, user_id, kind, title, body, link_url, dedupe_key, digest_sent_at, created_at
         )
-        VALUES (
-            {payload.firm_id}, {user_id}, {payload.kind}, {payload.title}, {payload.body},
-            {payload.link_url}, {payload.dedupe_key}, {digest_sent_at}, {now}
-        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (firm_id, user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
-        RETURNING id"
+        RETURNING id",
     )
+    .bind(payload.firm_id)
+    .bind(user_id)
+    .bind(&payload.kind)
+    .bind(&payload.title)
+    .bind(&payload.body)
+    .bind(&payload.link_url)
+    .bind(&payload.dedupe_key)
+    .bind(digest_sent_at)
+    .bind(now)
     .scalar::<i64>()
     .await
 }
 
-async fn enqueue_immediate_email(user_id: i64, notif_id: i64, payload: &NotifyPayload) -> laravel::Result<()> {
-    let email = db::query!("SELECT email FROM users WHERE id = {user_id} AND deleted_at IS NULL")
-        .scalar::<String>()
-        .await?;
-    let Some(recipient_email) = email else {
-        return Ok(());
-    };
+async fn enqueue_immediate_email_tx(
+    tx: &mut db::Transaction<'_>,
+    user_id: i64,
+    notif_id: i64,
+    payload: &NotifyPayload,
+    recipient_email: String,
+) -> laravel::Result<()> {
     let text_body = match &payload.link_url {
         Some(link) => format!("{}\n\nAcesse no ActaZ: {link}", payload.body),
         None => payload.body.clone(),
     };
-    mail_outbox::enqueue(NewOutboxMail {
-        firm_id: payload.firm_id,
-        recipient_user_id: Some(user_id),
-        recipient_email,
-        subject: format!("[ActaZ] {}", payload.title),
-        text_body,
-        category: CATEGORY_NOTIFICATION.to_string(),
-        dedupe_key: Some(format!("notif:{notif_id}")),
-        metadata: None,
-    })
+    mail_outbox::enqueue_in_tx(
+        tx,
+        NewOutboxMail {
+            firm_id: payload.firm_id,
+            recipient_user_id: Some(user_id),
+            recipient_email,
+            subject: format!("[ActaZ] {}", payload.title),
+            text_body,
+            category: CATEGORY_NOTIFICATION.to_string(),
+            dedupe_key: Some(format!("notif:{notif_id}")),
+        },
+    )
     .await?;
     Ok(())
 }

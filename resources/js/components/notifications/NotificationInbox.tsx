@@ -15,6 +15,11 @@ import {
 import { inboxUrl, type NotificationFilter, type NotificationPage } from './types';
 
 const post = (url: string) => router.post(url, {}, { preserveScroll: true });
+const focusInboxTitle = () => document.getElementById('inbox-title')?.focus();
+const markRead = (url: string) => {
+    focusInboxTitle();
+    post(url);
+};
 
 const FILTERS: { value: NotificationFilter; label: string }[] = [
     { value: 'all', label: 'Todas' },
@@ -25,7 +30,7 @@ export function InboxHeader({ unreadCount }: { unreadCount: number }) {
     return (
         <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-                <h2 id="inbox-title" className="font-serif text-xl text-foreground">
+                <h2 id="inbox-title" tabIndex={-1} className="font-serif text-xl text-foreground outline-none">
                     Caixa de entrada
                 </h2>
                 <Badge tone={unreadCount > 0 ? 'info' : 'neutral'} data-inbox="unread-badge">
@@ -33,7 +38,7 @@ export function InboxHeader({ unreadCount }: { unreadCount: number }) {
                 </Badge>
             </div>
             {unreadCount > 0 && (
-                <Button variant="secondary" size="sm" onClick={() => post(MARK_ALL_URL)}>
+                <Button variant="secondary" size="sm" onClick={() => markRead(MARK_ALL_URL)}>
                     Marcar todas como lidas
                 </Button>
             )}
@@ -107,7 +112,7 @@ function InboxItem({ item }: { item: InAppNotification }) {
                         size="sm"
                         className="self-start"
                         aria-label={`Marcar como lida: ${item.title}`}
-                        onClick={() => post(markReadUrl(item.id))}
+                        onClick={() => markRead(markReadUrl(item.id))}
                     >
                         Marcar como lida
                     </Button>

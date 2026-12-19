@@ -6,6 +6,7 @@ use app::services::notifications::{self, NotificationCategory, NotifyPayload};
 use laravel::db;
 use laravel::mail;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 
 use crate::common::members::{LAWYER_EMAIL, seeded_firm, seeded_user};
 
@@ -88,6 +89,18 @@ async fn daily_digest_batches_unread_notifications_and_is_idempotent(_app: Appli
     SendDailyNotificationDigests.handle().await?;
     assert_eq!(outbox_count_for_user(firm.id, lawyer.id).await?, 1);
 
+    notifications::notify_users(&[lawyer.id], &sample_payload(firm.id, "Item C", "Corpo C", None)).await?;
+    SendDailyNotificationDigests.handle().await?;
+    assert_eq!(outbox_count_for_user(firm.id, lawyer.id).await?, 1);
+    let undigested: i64 = db::query!(
+        "SELECT COUNT(*) FROM in_app_notifications
+         WHERE firm_id = {firm.id} AND user_id = {lawyer.id} AND title = 'Item C' AND digest_sent_at IS NULL"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+    assert_eq!(undigested, 1, "same-day deduped digest must leave new items undigested");
+
     DeliverMailOutbox::default().handle().await?;
     assert_eq!(fake_mail.sent::<OutboxPlainMail>().len(), 1);
     Ok(())
@@ -104,10 +117,43 @@ async fn mail_outbox_enqueue_deduplicates_by_firm_and_key(_app: Application) -> 
         text_body: "Seu código é 123456".to_string(),
         category: CATEGORY_PORTAL_LOGIN.to_string(),
         dedupe_key: Some("portal-login-1".to_string()),
-        metadata: None,
     };
 
     assert!(mail_outbox::enqueue(make_mail()).await?.is_some());
     assert!(mail_outbox::enqueue(make_mail()).await?.is_none());
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn mail_outbox_reclaims_stale_processing_rows(_app: Application) -> laravel::Result<()> {
+    let fake_mail = mail::fake();
+    let firm = seeded_firm().await?;
+    let id = mail_outbox::enqueue(NewOutboxMail {
+        firm_id: firm.id,
+        recipient_user_id: None,
+        recipient_email: "cliente@example.com".to_string(),
+        subject: "Recuperação".to_string(),
+        text_body: "Corpo".to_string(),
+        category: CATEGORY_PORTAL_LOGIN.to_string(),
+        dedupe_key: None,
+    })
+    .await?
+    .unwrap();
+
+    let stale_at = laravel::now().timestamp() - 900.seconds();
+    db::query!(
+        "UPDATE mail_outbox SET status = 'processing', updated_at = {stale_at}
+         WHERE firm_id = {firm.id} AND id = {id}"
+    )
+    .update()
+    .await?;
+
+    DeliverMailOutbox::default().handle().await?;
+    assert_eq!(fake_mail.sent::<OutboxPlainMail>().len(), 1);
+    let status = db::query!("SELECT status FROM mail_outbox WHERE id = {id}")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    assert_eq!(status, "sent");
     Ok(())
 }

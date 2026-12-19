@@ -65,7 +65,7 @@ async fn send_user_digest(
         let (subject, body) = format_digest(&items, today);
         let dedupe_key = format!("digest:{}:{}:{today}", recipient.firm_id, recipient.user_id);
 
-        mail_outbox::enqueue_in_tx(
+        let enqueued = mail_outbox::enqueue_in_tx(
             tx,
             NewOutboxMail {
                 firm_id: recipient.firm_id,
@@ -75,10 +75,12 @@ async fn send_user_digest(
                 text_body: body,
                 category: CATEGORY_NOTIFICATION_DIGEST.to_string(),
                 dedupe_key: Some(dedupe_key),
-                metadata: None,
             },
         )
         .await?;
+        if enqueued.is_none() {
+            return Ok(false);
+        }
         mark_digested(tx, recipient.firm_id, recipient.user_id, now, ids).await?;
         Ok(true)
     })
