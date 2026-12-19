@@ -82,15 +82,31 @@ pub async fn contato(request: Request) -> laravel::Result<Page> {
 }
 
 pub async fn sitemap(_request: Request) -> laravel::Result<Response> {
-    let origin = canonical_origin()?;
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let origin = xml_escape(&canonical_origin()?);
     let urls: String = SITEMAP_PATHS
         .iter()
         .map(|path| format!("<url><loc>{origin}{path}</loc></url>"))
         .collect();
-    Ok(format!(
+    let response = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{urls}</urlset>"
     )
-    .with_header("content-type", "application/xml; charset=utf-8"))
+    .with_header("content-type", "application/xml; charset=utf-8");
+    if site.marketing_allow_indexing() {
+        Ok(response)
+    } else {
+        Ok(response.with_header("x-robots-tag", "noindex, nofollow"))
+    }
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 pub async fn robots(_request: Request) -> laravel::Result<Response> {
