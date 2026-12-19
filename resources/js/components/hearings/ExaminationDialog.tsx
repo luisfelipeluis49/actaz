@@ -1,8 +1,9 @@
-import { router, useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { useForm } from '@inertiajs/react';
 
-import { Field, Modal, buttonClass, controlClass, describedBy } from '../agenda/ui';
+import { FormField, Input, Textarea } from '@/components/ui';
+
 import { centsToInput, examinationStatusLabels, hearingStrings as t } from '../../i18n/hearings';
+import { CaseSelectField, FormDialog, LabelSelectField, MemberSelectField, useCrudHandlers } from './form-parts';
 import type { CaseOption, ExaminationView, MemberOption } from './types';
 
 interface Props {
@@ -12,15 +13,6 @@ interface Props {
     cases?: CaseOption[];
     members: MemberOption[];
     onClose: () => void;
-}
-
-interface TextFieldProps {
-    id: string;
-    name: keyof ExaminationFormData;
-    label: string;
-    type?: string;
-    hint?: string;
-    maxLength?: number;
 }
 
 interface ExaminationFormData {
@@ -38,9 +30,51 @@ interface ExaminationFormData {
     notes: string;
 }
 
-/** Create (`examination === null`) or edit an expert examination (perícia). */
-export default function ExaminationDialog({ examination, caseId, cases = [], members, onClose }: Props) {
-    const form = useForm<ExaminationFormData>({
+interface FieldsProps {
+    data: ExaminationFormData;
+    errors: Partial<Record<keyof ExaminationFormData, string>>;
+    setField: (field: keyof ExaminationFormData, value: string) => void;
+}
+
+interface TextFieldProps extends FieldsProps {
+    id: string;
+    name: keyof ExaminationFormData;
+    label: string;
+    type?: string;
+    hint?: string;
+    maxLength?: number;
+    autoFocus?: boolean;
+}
+
+const FORM_ID = 'examination-dialog-form';
+
+function TextField({
+    id,
+    name,
+    label,
+    type = 'text',
+    hint,
+    maxLength,
+    autoFocus,
+    data,
+    errors,
+    setField,
+}: TextFieldProps) {
+    return (
+        <FormField id={id} label={label} error={errors[name]} hint={hint}>
+            <Input
+                type={type}
+                value={data[name]}
+                onChange={(e) => setField(name, e.target.value)}
+                maxLength={maxLength}
+                data-autofocus={autoFocus || undefined}
+            />
+        </FormField>
+    );
+}
+
+function initialData(examination: ExaminationView | null, caseId: number | null): ExaminationFormData {
+    return {
         legal_case_id: String(examination?.legal_case_id ?? caseId ?? ''),
         expert_name: examination?.expert_name ?? '',
         specialty: examination?.specialty ?? '',
@@ -53,198 +87,152 @@ export default function ExaminationDialog({ examination, caseId, cases = [], mem
         status: examination?.status ?? 'appointed',
         responsible_user_id: examination?.responsible_user_id ? String(examination.responsible_user_id) : '',
         notes: examination?.notes ?? '',
-    });
+    };
+}
+
+function ExpertFields(fields: FieldsProps) {
+    return (
+        <>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                    {...fields}
+                    id="examination-expert"
+                    name="expert_name"
+                    label={`${t.fields.expertName}*`}
+                    maxLength={255}
+                    autoFocus
+                />
+                <TextField
+                    {...fields}
+                    id="examination-specialty"
+                    name="specialty"
+                    label={t.fields.specialty}
+                    maxLength={255}
+                />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                    {...fields}
+                    id="examination-order-date"
+                    name="appointment_order_date"
+                    label={t.fields.appointmentOrderDate}
+                    type="date"
+                />
+                <LabelSelectField
+                    id="examination-status"
+                    label={`${t.fields.status}*`}
+                    labels={examinationStatusLabels}
+                    value={fields.data.status}
+                    onChange={(value) => fields.setField('status', value)}
+                    error={fields.errors.status}
+                />
+            </div>
+        </>
+    );
+}
+
+function ScheduleFields(fields: FieldsProps) {
+    return (
+        <>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                    {...fields}
+                    id="examination-at"
+                    name="examination_at"
+                    label={t.fields.examinationAt}
+                    type="datetime-local"
+                    hint={t.timezoneHint}
+                />
+                <TextField
+                    {...fields}
+                    id="examination-place"
+                    name="examination_place"
+                    label={t.fields.examinationPlace}
+                    maxLength={500}
+                />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                    {...fields}
+                    id="examination-report-due"
+                    name="report_due_on"
+                    label={t.fields.reportDueOn}
+                    type="date"
+                    hint={t.fields.reportDueHint}
+                />
+                <TextField {...fields} id="examination-fee" name="fee" label={t.fields.fee} hint={t.fields.feeHint} />
+            </div>
+        </>
+    );
+}
+
+function PeopleFields({ members, ...fields }: FieldsProps & { members: MemberOption[] }) {
+    return (
+        <>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                    {...fields}
+                    id="examination-assistant"
+                    name="assistant_expert_name"
+                    label={t.fields.assistantExpert}
+                    maxLength={255}
+                />
+                <MemberSelectField
+                    id="examination-responsible"
+                    label={t.fields.responsible}
+                    members={members}
+                    value={fields.data.responsible_user_id}
+                    onChange={(value) => fields.setField('responsible_user_id', value)}
+                    error={fields.errors.responsible_user_id}
+                />
+            </div>
+            <FormField id="examination-notes" label={t.fields.notes} error={fields.errors.notes}>
+                <Textarea
+                    rows={3}
+                    value={fields.data.notes}
+                    onChange={(e) => fields.setField('notes', e.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+/** Create (`examination === null`) or edit an expert examination (perícia). */
+export default function ExaminationDialog({ examination, caseId, cases = [], members, onClose }: Props) {
+    const form = useForm<ExaminationFormData>(initialData(examination, caseId));
     const { data, setData, errors, processing } = form;
+    const fields: FieldsProps = { data, errors, setField: (field, value) => setData(field, value) };
 
-    const submit = (event: FormEvent) => {
-        event.preventDefault();
-        const options = { preserveScroll: true, onSuccess: onClose };
-        if (examination) {
-            form.put(`/erp/juridico/pericias/${examination.id}`, options);
-        } else {
-            form.post('/erp/juridico/pericias', options);
-        }
-    };
-
-    const destroy = () => {
-        if (examination && window.confirm(t.confirmDeleteExamination)) {
-            router.delete(`/erp/juridico/pericias/${examination.id}`, { preserveScroll: true, onSuccess: onClose });
-        }
-    };
-
-    const TextField = ({ id, name, label, type = 'text', hint, maxLength }: TextFieldProps) => (
-        <Field id={id} label={label} error={errors[name]} hint={hint}>
-            <input
-                id={id}
-                type={type}
-                className={controlClass}
-                value={data[name]}
-                onChange={(e) => setData(name, e.target.value)}
-                maxLength={maxLength}
-                aria-invalid={errors[name] ? true : undefined}
-                aria-describedby={describedBy(id, errors[name], hint)}
-            />
-        </Field>
+    const { submit, destroy } = useCrudHandlers(
+        form,
+        '/erp/juridico/pericias',
+        examination?.id ?? null,
+        t.confirmDeleteExamination,
+        onClose,
     );
 
     return (
-        <Modal
-            open
-            titleId="examination-dialog-title"
+        <FormDialog
+            formId={FORM_ID}
             title={examination ? t.editExamination : t.newExamination}
+            onSubmit={submit}
             onClose={onClose}
+            processing={processing}
+            onDelete={destroy}
         >
-            <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-                {caseId === null && (
-                    <Field id="examination-case" label={`${t.fields.case}*`} error={errors.legal_case_id}>
-                        <select
-                            id="examination-case"
-                            className={controlClass}
-                            value={data.legal_case_id}
-                            onChange={(e) => setData('legal_case_id', e.target.value)}
-                            aria-invalid={errors.legal_case_id ? true : undefined}
-                            aria-describedby={describedBy('examination-case', errors.legal_case_id)}
-                        >
-                            <option value="">{t.selectCase}</option>
-                            {cases.map((legalCase) => (
-                                <option key={legalCase.id} value={legalCase.id}>
-                                    {legalCase.case_number
-                                        ? `${legalCase.case_number} — ${legalCase.title}`
-                                        : legalCase.title}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-                )}
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    {TextField({
-                        id: 'examination-expert',
-                        name: 'expert_name',
-                        label: `${t.fields.expertName}*`,
-                        maxLength: 255,
-                    })}
-                    {TextField({
-                        id: 'examination-specialty',
-                        name: 'specialty',
-                        label: t.fields.specialty,
-                        maxLength: 255,
-                    })}
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    {TextField({
-                        id: 'examination-order-date',
-                        name: 'appointment_order_date',
-                        label: t.fields.appointmentOrderDate,
-                        type: 'date',
-                    })}
-                    <Field id="examination-status" label={`${t.fields.status}*`} error={errors.status}>
-                        <select
-                            id="examination-status"
-                            className={controlClass}
-                            value={data.status}
-                            onChange={(e) => setData('status', e.target.value)}
-                            aria-invalid={errors.status ? true : undefined}
-                            aria-describedby={describedBy('examination-status', errors.status)}
-                        >
-                            {Object.entries(examinationStatusLabels).map(([value, label]) => (
-                                <option key={value} value={value}>
-                                    {label}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    {TextField({
-                        id: 'examination-at',
-                        name: 'examination_at',
-                        label: t.fields.examinationAt,
-                        type: 'datetime-local',
-                        hint: t.timezoneHint,
-                    })}
-                    {TextField({
-                        id: 'examination-place',
-                        name: 'examination_place',
-                        label: t.fields.examinationPlace,
-                        maxLength: 500,
-                    })}
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    {TextField({
-                        id: 'examination-report-due',
-                        name: 'report_due_on',
-                        label: t.fields.reportDueOn,
-                        type: 'date',
-                        hint: t.fields.reportDueHint,
-                    })}
-                    {TextField({
-                        id: 'examination-fee',
-                        name: 'fee',
-                        label: t.fields.fee,
-                        hint: t.fields.feeHint,
-                    })}
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    {TextField({
-                        id: 'examination-assistant',
-                        name: 'assistant_expert_name',
-                        label: t.fields.assistantExpert,
-                        maxLength: 255,
-                    })}
-                    <Field id="examination-responsible" label={t.fields.responsible} error={errors.responsible_user_id}>
-                        <select
-                            id="examination-responsible"
-                            className={controlClass}
-                            value={data.responsible_user_id}
-                            onChange={(e) => setData('responsible_user_id', e.target.value)}
-                            aria-invalid={errors.responsible_user_id ? true : undefined}
-                            aria-describedby={describedBy('examination-responsible', errors.responsible_user_id)}
-                        >
-                            <option value="">{t.noResponsible}</option>
-                            {members.map((member) => (
-                                <option key={member.id} value={member.id}>
-                                    {member.name}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-                </div>
-
-                <Field id="examination-notes" label={t.fields.notes} error={errors.notes}>
-                    <textarea
-                        id="examination-notes"
-                        className={controlClass}
-                        rows={3}
-                        value={data.notes}
-                        onChange={(e) => setData('notes', e.target.value)}
-                        aria-invalid={errors.notes ? true : undefined}
-                        aria-describedby={describedBy('examination-notes', errors.notes)}
-                    />
-                </Field>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                    <div>
-                        {examination && (
-                            <button type="button" className={buttonClass.danger} onClick={destroy}>
-                                Excluir
-                            </button>
-                        )}
-                    </div>
-                    <div className="flex gap-2">
-                        <button type="button" className={buttonClass.secondary} onClick={onClose}>
-                            Cancelar
-                        </button>
-                        <button type="submit" className={buttonClass.primary} disabled={processing}>
-                            Salvar
-                        </button>
-                    </div>
-                </div>
-            </form>
-        </Modal>
+            {caseId === null && (
+                <CaseSelectField
+                    id="examination-case"
+                    label={t.fields.case}
+                    cases={cases}
+                    value={data.legal_case_id}
+                    onChange={(value) => setData('legal_case_id', value)}
+                    error={errors.legal_case_id}
+                />
+            )}
+            <ExpertFields {...fields} />
+            <ScheduleFields {...fields} />
+            <PeopleFields {...fields} members={members} />
+        </FormDialog>
     );
 }

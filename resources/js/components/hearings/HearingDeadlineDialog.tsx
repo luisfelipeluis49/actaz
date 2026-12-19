@@ -1,18 +1,16 @@
 import { useForm } from '@inertiajs/react';
-import { useEffect, useState, type FormEvent } from 'react';
+import type { FormEvent } from 'react';
 
-import { Field, Modal, buttonClass, controlClass, describedBy } from '../agenda/ui';
+import { FormField, Input, Select } from '@/components/ui';
+
 import { formatPlainDate } from '../agenda/dates';
-import CalculationTrail, { type Calculation } from '../deadlines/CalculationTrail';
 import { hearingStrings } from '../../i18n/hearings';
+import { PreviewSection, ruleChooser, useDeadlinePreview } from './deadline-preview';
+import { FormDialog, MemberSelectField } from './form-parts';
 import type { HearingRule, HearingView, MemberOption } from './types';
 
 const t = hearingStrings.backward;
-
-type Preview =
-    | { ready: false }
-    | { ready: true; error: string }
-    | { ready: true; court_ref: string | null; calculation: Calculation };
+const FORM_ID = 'hearing-deadline-form';
 
 interface Props {
     hearing: HearingView;
@@ -21,215 +19,160 @@ interface Props {
     onClose: () => void;
 }
 
-/**
- * Creates a deadline counted back from a hearing (Arts. 334 §5º, 455 §1º and 477 caput and §4º CPC; #103). The rule
- * fixes the length and citation, the hearing gives the event date, and the server's deadline engine computes every
- * date; the preview uses the hearing's local day (the server recomputes it in the court's time zone on save).
- */
-export default function HearingDeadlineDialog({ hearing, rules, members, onClose }: Props) {
+type BackwardForm = {
+    rule: string;
+    title: string;
+    court_ref: string;
+    assignee_id: string;
+    soft_offset_days: string;
+};
+
+type SetField = (field: keyof BackwardForm, value: string) => void;
+
+function previewQuery(hearing: HearingView, rule: HearingRule | undefined, data: BackwardForm): string | null {
+    if (!rule) return null;
+    const params = new URLSearchParams({
+        legal_case_id: String(hearing.legal_case_id),
+        kind: 'procedural',
+        unit: 'business_days',
+        length: String(rule.length),
+        trigger_kind: 'backward_from_event',
+        trigger_date: hearing.date,
+        soft_offset_days: data.soft_offset_days === '' ? '0' : data.soft_offset_days,
+    });
+    if (data.court_ref !== '') params.set('court_ref', data.court_ref);
+    return params.toString();
+}
+
+interface FieldsProps {
+    hearing: HearingView;
+    rules: HearingRule[];
+    rule: HearingRule | undefined;
+    members: MemberOption[];
+    data: BackwardForm;
+    errors: Partial<Record<keyof BackwardForm, string>>;
+    setField: SetField;
+    chooseRule: (code: string) => void;
+}
+
+function RuleFields({ hearing, rules, rule, data, errors, setField, chooseRule }: FieldsProps) {
+    return (
+        <>
+            <FormField id="hearing-deadline-rule" label={`${t.rule}*`} error={errors.rule}>
+                <Select value={data.rule} onChange={(e) => chooseRule(e.target.value)} data-autofocus>
+                    {rules.map((r) => (
+                        <option key={r.code} value={r.code}>
+                            {r.legal_basis} — {r.title}
+                        </option>
+                    ))}
+                </Select>
+            </FormField>
+            {rule && (
+                <p className="rounded-control bg-surface-subtle p-2 text-xs text-foreground">
+                    {t.length(rule.length)} ({formatPlainDate(hearing.date)}) · {rule.legal_basis} ·{' '}
+                    {t.actor(rule.actor)}
+                </p>
+            )}
+            <FormField id="hearing-deadline-name" label={`${t.deadlineTitle}*`} error={errors.title}>
+                <Input
+                    value={data.title}
+                    onChange={(e) => setField('title', e.target.value)}
+                    maxLength={200}
+                    required
+                />
+            </FormField>
+        </>
+    );
+}
+
+function DetailFields({ members, data, errors, setField }: FieldsProps) {
+    return (
+        <>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <FormField id="hearing-deadline-court" label={t.courtRef} error={errors.court_ref} hint={t.courtHint}>
+                    <Input
+                        value={data.court_ref}
+                        onChange={(e) => setField('court_ref', e.target.value)}
+                        maxLength={40}
+                    />
+                </FormField>
+                <MemberSelectField
+                    id="hearing-deadline-assignee"
+                    label={t.assignee}
+                    members={members}
+                    value={data.assignee_id}
+                    onChange={(value) => setField('assignee_id', value)}
+                    error={errors.assignee_id}
+                />
+            </div>
+            <FormField id="hearing-deadline-soft-offset" label={`${t.softOffset}*`} error={errors.soft_offset_days}>
+                <Input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={data.soft_offset_days}
+                    onChange={(e) => setField('soft_offset_days', e.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function useBackwardForm(hearing: HearingView, rules: HearingRule[]) {
     const first = rules[0];
-    const form = useForm({
+    const form = useForm<BackwardForm>({
         rule: first?.code ?? '',
         title: first?.title ?? '',
         court_ref: '',
         assignee_id: hearing.responsible_user_id ? String(hearing.responsible_user_id) : '',
         soft_offset_days: '2',
     });
+    const rule = rules.find((r) => r.code === form.data.rule) ?? first;
+    return { form, rule, chooseRule: ruleChooser<BackwardForm>(rules, form.setData) };
+}
+
+/**
+ * Creates a deadline counted back from a hearing (Arts. 334 §5º, 455 §1º and 477 caput and §4º CPC; #103). The rule
+ * fixes the length and citation, the hearing gives the event date, and the server's deadline engine computes every
+ * date; the preview uses the hearing's local day (the server recomputes it in the court's time zone on save).
+ */
+export default function HearingDeadlineDialog({ hearing, rules, members, onClose }: Props) {
+    const { form, rule, chooseRule } = useBackwardForm(hearing, rules);
     const { data, setData, errors, processing } = form;
-    const rule = rules.find((r) => r.code === data.rule) ?? first;
-    const [preview, setPreview] = useState<Preview>({ ready: false });
-
-    const chooseRule = (code: string) => {
-        const next = rules.find((r) => r.code === code);
-        setData((current) => ({
-            ...current,
-            rule: code,
-            title: next?.title ?? current.title,
-        }));
-    };
-
-    useEffect(() => {
-        if (!rule) {
-            return;
-        }
-        const params = new URLSearchParams({
-            legal_case_id: String(hearing.legal_case_id),
-            kind: 'procedural',
-            unit: 'business_days',
-            length: String(rule.length),
-            trigger_kind: 'backward_from_event',
-            trigger_date: hearing.date,
-            soft_offset_days: data.soft_offset_days === '' ? '0' : data.soft_offset_days,
-        });
-        if (data.court_ref !== '') {
-            params.set('court_ref', data.court_ref);
-        }
-
-        const controller = new AbortController();
-        const timer = window.setTimeout(() => {
-            fetch(`/erp/juridico/prazos/calculo?${params.toString()}`, {
-                headers: { Accept: 'application/json' },
-                credentials: 'same-origin',
-                signal: controller.signal,
-            })
-                .then((response) =>
-                    response.ok
-                        ? (response.json() as Promise<Preview>)
-                        : {
-                              ready: true as const,
-                              error: 'Não foi possível calcular a prévia.',
-                          },
-                )
-                .then(setPreview)
-                .catch(() => undefined);
-        }, 300);
-
-        return () => {
-            window.clearTimeout(timer);
-            controller.abort();
-        };
-    }, [hearing.legal_case_id, hearing.date, rule, data.court_ref, data.soft_offset_days]);
+    const preview = useDeadlinePreview(previewQuery(hearing, rule, data), false);
+    const setField: SetField = (field, value) => setData(field, value);
+    const fields = { hearing, rules, rule, members, data, errors, setField, chooseRule };
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        form.post(`/erp/juridico/audiencias/${hearing.id}/prazos`, {
-            preserveScroll: true,
-            onSuccess: onClose,
-        });
+        form.post(`/erp/juridico/audiencias/${hearing.id}/prazos`, { preserveScroll: true, onSuccess: onClose });
     };
 
     return (
-        <Modal open titleId="hearing-deadline-title" title={t.title} onClose={onClose}>
-            <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-                <p className="text-sm text-slate-700">{t.intro}</p>
-                {rules.length === 0 ? (
-                    <p className="text-sm text-slate-600">{t.noRules}</p>
-                ) : (
-                    <>
-                        <Field id="hearing-deadline-rule" label={`${t.rule}*`} error={errors.rule}>
-                            <select
-                                id="hearing-deadline-rule"
-                                className={controlClass}
-                                value={data.rule}
-                                onChange={(e) => chooseRule(e.target.value)}
-                                aria-invalid={errors.rule ? true : undefined}
-                                aria-describedby={describedBy('hearing-deadline-rule', errors.rule)}
-                            >
-                                {rules.map((r) => (
-                                    <option key={r.code} value={r.code}>
-                                        {r.legal_basis} — {r.title}
-                                    </option>
-                                ))}
-                            </select>
-                        </Field>
-                        {rule && (
-                            <p className="rounded-md bg-slate-50 p-2 text-xs text-slate-700">
-                                {t.length(rule.length)} ({formatPlainDate(hearing.date)}) · {rule.legal_basis} ·{' '}
-                                {t.actor(rule.actor)}
-                            </p>
-                        )}
-
-                        <Field id="hearing-deadline-name" label={`${t.deadlineTitle}*`} error={errors.title}>
-                            <input
-                                id="hearing-deadline-name"
-                                className={controlClass}
-                                value={data.title}
-                                onChange={(e) => setData('title', e.target.value)}
-                                maxLength={200}
-                                required
-                                aria-invalid={errors.title ? true : undefined}
-                                aria-describedby={describedBy('hearing-deadline-name', errors.title)}
-                            />
-                        </Field>
-
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <Field
-                                id="hearing-deadline-court"
-                                label={t.courtRef}
-                                error={errors.court_ref}
-                                hint={t.courtHint}
-                            >
-                                <input
-                                    id="hearing-deadline-court"
-                                    className={controlClass}
-                                    value={data.court_ref}
-                                    onChange={(e) => setData('court_ref', e.target.value)}
-                                    maxLength={40}
-                                    aria-invalid={errors.court_ref ? true : undefined}
-                                    aria-describedby={describedBy(
-                                        'hearing-deadline-court',
-                                        errors.court_ref,
-                                        t.courtHint,
-                                    )}
-                                />
-                            </Field>
-                            <Field id="hearing-deadline-assignee" label={t.assignee} error={errors.assignee_id}>
-                                <select
-                                    id="hearing-deadline-assignee"
-                                    className={controlClass}
-                                    value={data.assignee_id}
-                                    onChange={(e) => setData('assignee_id', e.target.value)}
-                                    aria-invalid={errors.assignee_id ? true : undefined}
-                                    aria-describedby={describedBy('hearing-deadline-assignee', errors.assignee_id)}
-                                >
-                                    <option value="">{hearingStrings.noResponsible}</option>
-                                    {members.map((member) => (
-                                        <option key={member.id} value={member.id}>
-                                            {member.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </Field>
-                        </div>
-
-                        <Field
-                            id="hearing-deadline-soft-offset"
-                            label={`${t.softOffset}*`}
-                            error={errors.soft_offset_days}
-                        >
-                            <input
-                                id="hearing-deadline-soft-offset"
-                                type="number"
-                                min={0}
-                                max={30}
-                                className={controlClass}
-                                value={data.soft_offset_days}
-                                onChange={(e) => setData('soft_offset_days', e.target.value)}
-                                aria-invalid={errors.soft_offset_days ? true : undefined}
-                                aria-describedby={describedBy('hearing-deadline-soft-offset', errors.soft_offset_days)}
-                            />
-                        </Field>
-
-                        <section
-                            aria-labelledby="hearing-deadline-preview-title"
-                            aria-live="polite"
-                            className="flex flex-col gap-2"
-                        >
-                            <h2 id="hearing-deadline-preview-title" className="text-sm font-semibold text-slate-800">
-                                {t.preview}
-                            </h2>
-                            {!preview.ready && <p className="text-xs text-slate-600">{t.previewPending}</p>}
-                            {preview.ready && 'error' in preview && (
-                                <p className="text-xs text-red-700">{preview.error}</p>
-                            )}
-                            {preview.ready && 'calculation' in preview && (
-                                <CalculationTrail calculation={preview.calculation} />
-                            )}
-                        </section>
-                    </>
-                )}
-
-                <div className="flex justify-end gap-2 pt-2">
-                    <button type="button" className={buttonClass.secondary} onClick={onClose}>
-                        Cancelar
-                    </button>
-                    {rules.length > 0 && (
-                        <button type="submit" className={buttonClass.primary} disabled={processing}>
-                            {t.save}
-                        </button>
-                    )}
-                </div>
-            </form>
-        </Modal>
+        <FormDialog
+            formId={FORM_ID}
+            title={t.title}
+            onSubmit={submit}
+            onClose={onClose}
+            processing={processing}
+            submitLabel={t.save}
+            hideSubmit={rules.length === 0}
+        >
+            <p className="text-sm text-foreground">{t.intro}</p>
+            {rules.length === 0 ? (
+                <p className="text-sm text-foreground-muted">{t.noRules}</p>
+            ) : (
+                <>
+                    <RuleFields {...fields} />
+                    <DetailFields {...fields} />
+                    <PreviewSection
+                        id="hearing-deadline-preview-title"
+                        title={t.preview}
+                        pending={t.previewPending}
+                        preview={preview}
+                    />
+                </>
+            )}
+        </FormDialog>
     );
 }

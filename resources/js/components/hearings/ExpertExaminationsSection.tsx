@@ -1,11 +1,13 @@
 import { useState } from 'react';
 
-import { buttonClass } from '../agenda/ui';
+import { Badge, Button } from '@/components/ui';
+
 import { formatPlainDate } from '../agenda/dates';
 import { examinationStatusLabels, hearingStrings as t, labelOf } from '../../i18n/hearings';
 import { formatCurrencyBRL } from '../../i18n/pt-BR';
 import DerivedDeadlineDialog from './DerivedDeadlineDialog';
 import ExaminationDialog from './ExaminationDialog';
+import SectionCard from './section-card';
 import type { DerivedRule, ExaminationView, MemberOption } from './types';
 
 interface Props {
@@ -20,121 +22,96 @@ interface Props {
 function Detail({ label, value }: { label: string; value: string | null }) {
     return (
         <div>
-            <dt className="text-xs text-slate-500">{label}</dt>
-            <dd className="text-slate-800">{value ?? '—'}</dd>
+            <dt className="text-xs text-foreground-muted">{label}</dt>
+            <dd className="text-foreground tabular-nums">{value ?? '—'}</dd>
         </div>
     );
 }
 
-/** "Perícias" section of the case dossier (#30). */
-export default function ExpertExaminationsSection({
-    caseId,
-    examinations,
-    members,
-    derivedRules,
-    canManage,
-    canCreateDeadlines,
-}: Props) {
-    const [editing, setEditing] = useState<ExaminationView | 'new' | null>(null);
-    const [deriving, setDeriving] = useState<ExaminationView | null>(null);
+const plainDate = (value: string | null) => (value ? formatPlainDate(value) : null);
 
+function ExaminationDetails({ examination: e }: { examination: ExaminationView }) {
+    const examinationAt = e.examination_date
+        ? `${formatPlainDate(e.examination_date)} ${e.examination_time ?? ''}`
+        : null;
     return (
-        <section aria-labelledby="case-examinations" className="rounded-xl border border-slate-200 bg-white p-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <h2 id="case-examinations" className="text-base font-semibold text-slate-900">
-                    {t.examinations}
-                </h2>
-                {canManage && (
-                    <button type="button" className={buttonClass.primary} onClick={() => setEditing('new')}>
-                        {t.newExamination}
-                    </button>
-                )}
+        <dl className="grid gap-2 sm:grid-cols-3">
+            <Detail label={t.fields.appointmentOrderDate} value={plainDate(e.appointment_order_date)} />
+            <Detail label={t.fields.examinationAt} value={examinationAt} />
+            <Detail label={t.fields.examinationPlace} value={e.examination_place} />
+            <Detail label={t.fields.reportDueOn} value={plainDate(e.report_due_on)} />
+            <Detail label={t.fields.assistantExpert} value={e.assistant_expert_name} />
+            <Detail label={t.columns.fee} value={e.fee_cents === null ? null : formatCurrencyBRL(e.fee_cents)} />
+            <Detail label={t.fields.responsible} value={e.responsible_name} />
+        </dl>
+    );
+}
+
+interface RowProps {
+    examination: ExaminationView;
+    canManage: boolean;
+    canDerive: boolean;
+    onDerive: () => void;
+    onEdit: () => void;
+}
+
+function ExaminationRow({ examination, canManage, canDerive, onDerive, onEdit }: RowProps) {
+    return (
+        <li className="flex flex-col gap-2 py-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-foreground">
+                    {examination.expert_name}
+                    {examination.specialty ? ` — ${examination.specialty}` : ''}
+                </span>
+                <div className="flex items-center gap-2">
+                    <Badge>{labelOf(examinationStatusLabels, examination.status)}</Badge>
+                    {canDerive && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`${t.derived.button}: ${examination.expert_name}`}
+                            onClick={onDerive}
+                        >
+                            {t.derived.button}
+                        </Button>
+                    )}
+                    {canManage && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`Editar perícia: ${examination.expert_name}`}
+                            onClick={onEdit}
+                        >
+                            Editar
+                        </Button>
+                    )}
+                </div>
             </div>
+            <ExaminationDetails examination={examination} />
+            {examination.notes && <p className="whitespace-pre-line text-foreground-muted">{examination.notes}</p>}
+        </li>
+    );
+}
 
-            {examinations.length === 0 ? (
-                <p className="text-sm text-slate-600">{t.noExaminations}</p>
-            ) : (
-                <ul className="divide-y divide-slate-100">
-                    {examinations.map((examination) => (
-                        <li key={examination.id} className="flex flex-col gap-2 py-3 text-sm">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-medium text-slate-900">
-                                    {examination.expert_name}
-                                    {examination.specialty ? ` — ${examination.specialty}` : ''}
-                                </span>
-                                <div className="flex items-center gap-2">
-                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
-                                        {labelOf(examinationStatusLabels, examination.status)}
-                                    </span>
-                                    {canManage && canCreateDeadlines && derivedRules.length > 0 && (
-                                        <button
-                                            type="button"
-                                            className={buttonClass.small}
-                                            aria-label={`${t.derived.button}: ${examination.expert_name}`}
-                                            onClick={() => setDeriving(examination)}
-                                        >
-                                            {t.derived.button}
-                                        </button>
-                                    )}
-                                    {canManage && (
-                                        <button
-                                            type="button"
-                                            className={buttonClass.small}
-                                            aria-label={`Editar perícia: ${examination.expert_name}`}
-                                            onClick={() => setEditing(examination)}
-                                        >
-                                            Editar
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                            <dl className="grid gap-2 sm:grid-cols-3">
-                                <Detail
-                                    label={t.fields.appointmentOrderDate}
-                                    value={
-                                        examination.appointment_order_date
-                                            ? formatPlainDate(examination.appointment_order_date)
-                                            : null
-                                    }
-                                />
-                                <Detail
-                                    label={t.fields.examinationAt}
-                                    value={
-                                        examination.examination_date
-                                            ? `${formatPlainDate(examination.examination_date)} ${examination.examination_time ?? ''}`
-                                            : null
-                                    }
-                                />
-                                <Detail label={t.fields.examinationPlace} value={examination.examination_place} />
-                                <Detail
-                                    label={t.fields.reportDueOn}
-                                    value={
-                                        examination.report_due_on ? formatPlainDate(examination.report_due_on) : null
-                                    }
-                                />
-                                <Detail label={t.fields.assistantExpert} value={examination.assistant_expert_name} />
-                                <Detail
-                                    label={t.columns.fee}
-                                    value={
-                                        examination.fee_cents === null ? null : formatCurrencyBRL(examination.fee_cents)
-                                    }
-                                />
-                                <Detail label={t.fields.responsible} value={examination.responsible_name} />
-                            </dl>
-                            {examination.notes && (
-                                <p className="whitespace-pre-line text-slate-600">{examination.notes}</p>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-            )}
+interface DialogsProps {
+    caseId: number;
+    members: MemberOption[];
+    derivedRules: DerivedRule[];
+    editing: ExaminationView | 'new' | null;
+    deriving: ExaminationView | null;
+    closeEditing: () => void;
+    closeDeriving: () => void;
+}
 
+function ExaminationDialogs({ caseId, members, derivedRules, editing, deriving, ...close }: DialogsProps) {
+    return (
+        <>
             {editing !== null && (
                 <ExaminationDialog
                     examination={editing === 'new' ? null : editing}
                     caseId={caseId}
                     members={members}
-                    onClose={() => setEditing(null)}
+                    onClose={close.closeEditing}
                 />
             )}
             {deriving !== null && (
@@ -142,9 +119,46 @@ export default function ExpertExaminationsSection({
                     examination={deriving}
                     rules={derivedRules}
                     members={members}
-                    onClose={() => setDeriving(null)}
+                    onClose={close.closeDeriving}
                 />
             )}
-        </section>
+        </>
+    );
+}
+
+/** "Perícias" section of the case dossier (#30). */
+export default function ExpertExaminationsSection(props: Props) {
+    const { caseId, examinations, members, derivedRules, canManage, canCreateDeadlines } = props;
+    const [editing, setEditing] = useState<ExaminationView | 'new' | null>(null);
+    const [deriving, setDeriving] = useState<ExaminationView | null>(null);
+    const dialogState = { caseId, members, derivedRules, editing, deriving };
+
+    return (
+        <SectionCard
+            headingId="case-examinations"
+            title={t.examinations}
+            newLabel={canManage ? t.newExamination : undefined}
+            onNew={() => setEditing('new')}
+            empty={t.noExaminations}
+            isEmpty={examinations.length === 0}
+            dialogs={
+                <ExaminationDialogs
+                    {...dialogState}
+                    closeEditing={() => setEditing(null)}
+                    closeDeriving={() => setDeriving(null)}
+                />
+            }
+        >
+            {examinations.map((examination) => (
+                <ExaminationRow
+                    key={examination.id}
+                    examination={examination}
+                    canManage={canManage}
+                    canDerive={canManage && canCreateDeadlines && derivedRules.length > 0}
+                    onDerive={() => setDeriving(examination)}
+                    onEdit={() => setEditing(examination)}
+                />
+            ))}
+        </SectionCard>
     );
 }
