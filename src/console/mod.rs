@@ -1,3 +1,4 @@
+mod contact_match_keys;
 mod inspire;
 mod receipt_deletions;
 mod sealed_keys;

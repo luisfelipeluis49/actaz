@@ -215,6 +215,7 @@ async fn update_contact_fields_in(
     .bind(&changes.phone)
     .update()
     .await?;
+    crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;
     Ok(())
 }
 
