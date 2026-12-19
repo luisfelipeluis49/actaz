@@ -1,4 +1,9 @@
-import { Badge, Button, Card, CardContent, CardFooter, CardHeader, CardTitle, cn } from '../ui';
+import { Badge, Button, Card, CardContent, CardFooter, CardHeader, cn } from '../ui';
+
+/** Card title as a styled paragraph: the cards are illustrations and must not break heading order. */
+function PreviewTitle({ children }: { children: string }) {
+    return <p className="font-serif text-xl leading-tight text-foreground">{children}</p>;
+}
 
 /**
  * Floating product previews over the hero, built from real M8 primitives with synthetic data.
@@ -22,7 +27,7 @@ export function DeadlineCard({ className }: { className?: string }) {
                     </p>
                     <Badge tone="gold">Art. 219 CPC</Badge>
                 </div>
-                <CardTitle as="h3">Contestação · 15 dias úteis</CardTitle>
+                <PreviewTitle>Contestação · 15 dias úteis</PreviewTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-2 text-sm">
                 <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5">
@@ -53,7 +58,7 @@ export function PublicationCard({ className }: { className?: string }) {
                         Em triagem
                     </Badge>
                 </div>
-                <CardTitle as="h3">Intimação para contestar</CardTitle>
+                <PreviewTitle>Intimação para contestar</PreviewTitle>
             </CardHeader>
             <CardContent className="flex items-center justify-between gap-3 text-sm">
                 <span className="text-foreground-muted tabular-nums">0001234-56.2027.8.26.0100</span>

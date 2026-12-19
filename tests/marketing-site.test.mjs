@@ -150,6 +150,10 @@ for (const name of Object.keys(PAGES)) {
         const root = view.container.querySelector('[data-ui-app][data-marketing="root"]');
         assert.ok(root, 'opted in to the design system');
         assert.equal(root.querySelectorAll('h1').length, 1, 'exactly one h1');
+        const levels = [...root.querySelectorAll('h1, h2, h3, h4')].map((heading) => Number(heading.tagName[1]));
+        levels.forEach((level, index) =>
+            assert.ok(index === 0 || level <= levels[index - 1] + 1, `heading order ${levels.join(',')}`),
+        );
         assert.ok(root.querySelector('main#conteudo'));
         assert.ok(root.querySelector('header[data-marketing="header"] nav[aria-label="Navegação principal"]'));
         assert.ok(root.querySelector('footer nav[aria-label="Rodapé"]'));
@@ -255,6 +259,13 @@ await test('Contato: labelled fields, required LGPD consent, POST to /contato-co
     assert.equal(url, '/contato-comercial');
     assert.equal(data.lgpd_consent, true);
     assert.equal(data.consent_text_version, 'marketing-demo-2026-12');
+    globalThis.__INERTIA_FORM_ERRORS__ = { consent_text_version: 'Atualize a página e aceite o texto atual.' };
+    const failed = await render('Contato');
+    assert.equal(
+        failed.container.querySelector('form [role="alert"]').textContent,
+        'Atualize a página e aceite o texto atual.',
+    );
+    globalThis.__INERTIA_FORM_ERRORS__ = undefined;
     const flash = { status: 'sent', message: 'Recebemos seu pedido. Responderemos por e-mail.' };
     const sent = await render('Contato', { contactFlash: flash });
     assert.equal(sent.container.querySelector('[role="status"]').textContent, flash.message);

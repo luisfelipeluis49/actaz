@@ -71,7 +71,10 @@ function ComparisonTable() {
             <TableBody>
                 {COMPARISON.map((row) => (
                     <TableRow key={row.feature}>
-                        <TableHeaderCell scope="row" className="font-medium text-foreground">
+                        <TableHeaderCell
+                            scope="row"
+                            className="text-sm! font-medium tracking-normal! normal-case! text-foreground"
+                        >
                             {row.feature}
                         </TableHeaderCell>
                         {row.values.map((value, index) => (

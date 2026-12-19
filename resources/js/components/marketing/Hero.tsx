@@ -10,7 +10,7 @@ const IMAGE_BASE = '/images/marketing/hero-themis';
 /** LCP image: responsive WebP with a JPEG fallback, high fetch priority, intrinsic size for CLS. */
 function HeroPicture() {
     return (
-        <picture>
+        <picture className="forced-colors:hidden contrast-more:hidden">
             <source
                 type="image/webp"
                 srcSet={`${IMAGE_BASE}-800.webp 800w, ${IMAGE_BASE}-1440.webp 1440w`}
@@ -64,7 +64,7 @@ export default function Hero() {
                     <HeroPicture />
                     <div
                         aria-hidden="true"
-                        className="absolute inset-0 bg-primary/80 lg:bg-transparent lg:bg-linear-to-r lg:from-primary lg:via-primary/85 lg:via-45% lg:to-primary/0"
+                        className="absolute inset-0 bg-primary/80 forced-colors:hidden contrast-more:hidden lg:bg-transparent lg:bg-linear-to-r lg:from-primary lg:via-primary/85 lg:via-45% lg:to-primary/0"
                     />
                     <div className="relative grid gap-10 px-6 py-14 sm:px-10 lg:min-h-[40rem] lg:grid-cols-[1.15fr_1fr] lg:items-center lg:py-20">
                         <HeroCopy />

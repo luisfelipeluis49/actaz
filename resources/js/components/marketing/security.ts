@@ -67,7 +67,7 @@ export const SECURITY_SECTIONS: SecuritySection[] = [
         eyebrow: 'Auditoria',
         title: 'Registro de atividades somente de inclusão',
         paragraphs: [
-            'Ações relevantes geram entradas em um registro de atividades que não é editado nem apagado pela aplicação.',
+            'Ações relevantes geram entradas em um registro de atividades somente de inclusão: a aplicação não edita essas entradas e só remove as que a política de retenção prevê.',
         ],
         points: [
             'Chamadas a modelos de IA registram entradas, modelo usado, ferramentas e citações.',

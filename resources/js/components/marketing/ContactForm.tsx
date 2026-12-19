@@ -148,6 +148,21 @@ function DetailFields({ form }: { form: Form }) {
     );
 }
 
+const FIELD_KEYS = new Set(['name', 'email', 'firm', 'phone', 'team_size', 'message', 'lgpd_consent']);
+
+/** Errors with no visible field (consent version, honeypot, throttling) must not fail silently. */
+function FormLevelError({ form }: { form: Form }) {
+    const messages = Object.entries(form.errors)
+        .filter(([field, message]) => !FIELD_KEYS.has(field) && message)
+        .map(([, message]) => message);
+    if (messages.length === 0) return null;
+    return (
+        <p role="alert" className="text-sm font-medium text-danger sm:col-span-2">
+            {messages.join(' ')}
+        </p>
+    );
+}
+
 /** Demo request form (M8 FormField/Input/Textarea/Button), posted with Inertia to `/contato-comercial`. */
 export default function ContactForm() {
     const form = useForm<ContactFormData>(EMPTY_CONTACT);
@@ -170,6 +185,7 @@ export default function ContactForm() {
             <TextField form={form} field="phone" label="Telefone (opcional)" type="tel" autoComplete="tel" />
             <DetailFields form={form} />
             <Honeypot form={form} />
+            <FormLevelError form={form} />
             <div className="flex flex-col gap-5 sm:col-span-2">
                 <ConsentField form={form} />
                 <Button

@@ -218,7 +218,7 @@ export const MODULES: ProductModule[] = [
             'Integração com a WhatsApp Cloud API: assistente de IA para clientes cadastrados e captação de novos contatos, com regras de opt-in.',
         features: [
             { title: 'Assistente de IA', text: 'Responde sobre o andamento a clientes identificados.' },
-            { title: 'Modelos aprovados', text: 'Mensagens de utilidade fora da janela de 24 horas, com opt-in.' },
+            { title: 'Modelos aprovados', text: 'Modelos aprovados pela Meta fora da janela de 24 horas, com opt-in.' },
             { title: 'Histórico no CRM', text: 'Conversas registradas no contato, com opção de descadastro.' },
         ],
         preview: {
