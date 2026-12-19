@@ -7,7 +7,7 @@ use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{ClientMeta, PortalClient};
+use super::{ClientMeta, PortalClient, enforce_firm_upload_limit};
 
 pub async fn upload_document(
     PortalClient(client): PortalClient,
@@ -15,6 +15,7 @@ pub async fn upload_document(
     Params(req_id): Params<i64>,
     request: secure_upload::SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
+    enforce_firm_upload_limit(client.firm.id).await?;
     Box::pin(store_upload(&client, &meta, req_id, request)).await
 }
 

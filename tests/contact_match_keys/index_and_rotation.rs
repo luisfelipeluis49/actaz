@@ -1,4 +1,5 @@
-use app::mail::PortalLoginCodeMail;
+use app::jobs::DeliverMailOutbox;
+use app::mail::OutboxPlainMail;
 use app::models::{Contact, Firm};
 use app::services::channel_capture::{CaptureSender, MatchedBy, matching};
 use app::services::contact_match_keys;
@@ -165,7 +166,8 @@ async fn sealed_rotate_keys_recomputes_match_keys_for_all_three_lookups(app: App
     );
 
     portal::request_login(&firm, "rotate-me@example.test", "https://rot.test", None, None).await?;
-    mail.assert_sent::<PortalLoginCodeMail>();
+    DeliverMailOutbox::default().handle().await?;
+    mail.assert_sent::<OutboxPlainMail>();
 
     let thread = deliver_whatsapp_and_load_thread(firm.id, "pn-rot", "wamid.rot", "5511911112222").await?;
     assert_eq!(thread.contact_id, Some(contact.id));

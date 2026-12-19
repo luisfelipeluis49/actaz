@@ -4,7 +4,8 @@ mod lifecycle;
 use std::sync::Arc;
 
 use app::config::services::Gemini;
-use app::mail::PortalLoginCodeMail;
+use app::jobs::DeliverMailOutbox;
+use app::mail::OutboxPlainMail;
 use app::models::{Contact, Firm, PortalAccess, WhatsappConnection, WhatsappThread, WhatsappWebhookEvent};
 use app::services::channel_capture::{CaptureChannel, CapturePayload, CaptureSender, MatchedBy, matching};
 use app::services::contact_match_keys;
@@ -134,9 +135,11 @@ async fn cross_firm_isolation_across_capture_whatsapp_and_portal(_: Application)
     assert!(find_match_once(firm_b.id, &sender).await?.is_none());
 
     portal::request_login(&firm_b, "shared@example.test", "https://b.test", None, None).await?;
+    DeliverMailOutbox::default().handle().await?;
     mail.assert_nothing_sent();
     portal::request_login(&firm_a, "shared@example.test", "https://a.test", None, None).await?;
-    mail.assert_sent::<PortalLoginCodeMail>();
+    DeliverMailOutbox::default().handle().await?;
+    mail.assert_sent::<OutboxPlainMail>();
 
     let thread_b = deliver_whatsapp_and_load_thread(firm_b.id, "pn-iso-b", "wamid.iso.b", "5511987654321").await?;
     assert_ne!(thread_b.contact_id, Some(contact_a.id));
@@ -191,9 +194,11 @@ async fn portal_preserves_ascii_only_email_lowercasing(_: Application) -> larave
     seed_portal_access(firm.id, accent.id).await?;
 
     portal::request_login(&firm, "Á@example.test", "https://p.test", None, None).await?;
+    DeliverMailOutbox::default().handle().await?;
     mail.assert_nothing_sent();
     portal::request_login(&firm, "á@EXAMPLE.TEST", "https://p.test", None, None).await?;
-    mail.assert_sent::<PortalLoginCodeMail>();
+    DeliverMailOutbox::default().handle().await?;
+    mail.assert_sent::<OutboxPlainMail>();
     Ok(())
 }
 
@@ -247,8 +252,10 @@ async fn portal_request_login_returns_uniform_response(_: Application) -> larave
     seed_portal_access(firm.id, contact.id).await?;
 
     portal::request_login(&firm, "unknown@example.test", "https://p.test", None, None).await?;
+    DeliverMailOutbox::default().handle().await?;
     mail.assert_nothing_sent();
     portal::request_login(&firm, "PORTAL-USER@example.test", "https://p.test", None, None).await?;
-    mail.assert_sent::<PortalLoginCodeMail>();
+    DeliverMailOutbox::default().handle().await?;
+    mail.assert_sent::<OutboxPlainMail>();
     Ok(())
 }

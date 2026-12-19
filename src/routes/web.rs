@@ -65,8 +65,9 @@ fn portal_routes(route: &mut Router) {
             route
                 .post("/codigo", portal::verify_code)
                 .middleware(Throttle::per_minute(10).bucket("portal-otp"));
+            route.get("/magic", portal::show_magic_confirm);
             route
-                .get("/magic", portal::verify_magic)
+                .post("/magic", portal::verify_magic)
                 .middleware(Throttle::per_minute(10).bucket("portal-magic"));
             route.get("/privacidade", portal::privacy);
 

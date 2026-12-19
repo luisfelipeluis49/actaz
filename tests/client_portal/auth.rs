@@ -1,4 +1,4 @@
-use app::mail::PortalLoginCodeMail;
+use app::mail::OutboxPlainMail;
 use app::models::{Contact, LegalCase, PortalLoginToken, User};
 use laravel::mail;
 use laravel::mail::MailFake;
@@ -7,12 +7,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use super::{invite_contact, setup_fixture};
-
-/// The token part of a magic-link URL.
-fn token_from_url(url: &str) -> String {
-    url.split("token=").nth(1).expect("token").to_string()
-}
+use super::{deliver_outbox, extract_magic_token_from_body, extract_otp_from_body, invite_contact, setup_fixture};
 
 /// Unknown e-mails get the same redirect as known ones, and no mail goes out.
 async fn assert_unknown_email_is_silent(app: &Application, mail: &MailFake) {
@@ -22,20 +17,23 @@ async fn assert_unknown_email_is_silent(app: &Application, mail: &MailFake) {
         .form([("email", "naoexiste@cliente.com.br")])
         .await;
     unknown_resp.assert_redirect_to("/portal/codigo");
+    deliver_outbox().await.expect("deliver outbox");
     mail.assert_nothing_sent();
 }
 
 /// Requests a code for the invited client and returns the OTP and magic-link token that were mailed.
 async fn send_known_login_code(app: &Application, mail: &MailFake) -> (String, String) {
-    // Invited email returns same redirect and sends magic link + OTP
+    // Invited email returns same redirect and sends magic link + OTP via outbox
     let known_resp = app.post("/portal/entrar").form([("email", "ana@cliente.com.br")]).await;
     known_resp.assert_redirect_to("/portal/codigo");
-    mail.assert_sent::<PortalLoginCodeMail>();
+    deliver_outbox().await.expect("deliver outbox");
+    mail.assert_sent::<OutboxPlainMail>();
 
-    let sent = mail.sent::<PortalLoginCodeMail>();
+    let sent = mail.sent::<OutboxPlainMail>();
     assert_eq!(sent.len(), 1);
-    let otp = sent[0].mailable().otp_code.clone();
-    let magic_token = token_from_url(&sent[0].mailable().magic_url);
+    let body = &sent[0].mailable().body;
+    let otp = extract_otp_from_body(body);
+    let magic_token = extract_magic_token_from_body(body);
     (otp, magic_token)
 }
 
@@ -74,7 +72,8 @@ async fn request_login_after_cooldown(app: &Application, mail: &MailFake) -> Str
         .form([("email", "ana@cliente.com.br")])
         .await
         .assert_redirect_to("/portal/codigo");
-    assert_eq!(mail.sent::<PortalLoginCodeMail>().len(), 1);
+    deliver_outbox().await.expect("deliver outbox");
+    assert_eq!(mail.sent::<OutboxPlainMail>().len(), 1);
 
     // After 61s cooldown, a fresh login succeeds
     app.travel(61.seconds());
@@ -82,20 +81,27 @@ async fn request_login_after_cooldown(app: &Application, mail: &MailFake) -> Str
         .form([("email", "ana@cliente.com.br")])
         .await
         .assert_redirect_to("/portal/codigo");
-    let sent = mail.sent::<PortalLoginCodeMail>();
+    deliver_outbox().await.expect("deliver outbox");
+    let sent = mail.sent::<OutboxPlainMail>();
     assert_eq!(sent.len(), 2);
-    token_from_url(&sent[1].mailable().magic_url)
+    extract_magic_token_from_body(&sent[1].mailable().body)
 }
 
-/// The magic link opens a cache-safe portal session once; reusing it fails.
+/// GET renders the scanner-safe confirm page; POST consumes the magic link once.
 async fn assert_magic_link_logs_in_once(app: &Application, fresh_magic: &str) -> TestResponse {
-    let login_res = app.get(format!("/portal/magic?token={fresh_magic}")).await;
+    let confirm_res = app.get(format!("/portal/magic?token={fresh_magic}")).await;
+    confirm_res.assert_ok();
+    confirm_res.assert_header("cache-control", "private, no-store");
+    confirm_res.assert_header("referrer-policy", "no-referrer");
+
+    let login_res = app.post("/portal/magic").form([("token", fresh_magic)]).await;
     login_res.assert_redirect_to("/portal");
     login_res.assert_header("cache-control", "private, no-store");
     login_res.assert_header("x-robots-tag", "noindex, nofollow");
 
     // Reusing the same magic link fails
-    app.get(format!("/portal/magic?token={fresh_magic}"))
+    app.post("/portal/magic")
+        .form([("token", fresh_magic)])
         .await
         .assert_redirect_to("/portal/entrar");
     login_res
@@ -243,7 +249,8 @@ async fn tenant_client_and_realm_isolation_enforced(app: Application) -> laravel
         .form([("email", "ana@cliente.com.br")])
         .await
         .assert_redirect();
-    let otp = mail.sent::<PortalLoginCodeMail>()[0].mailable().otp_code.clone();
+    deliver_outbox().await?;
+    let otp = extract_otp_from_body(&mail.sent::<OutboxPlainMail>()[0].mailable().body);
     let login_res = app
         .post("/portal/codigo")
         .form([("email", "ana@cliente.com.br"), ("code", otp.as_str())])

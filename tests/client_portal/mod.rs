@@ -1,8 +1,10 @@
 mod auth;
 mod lifecycle;
+mod outbox_and_hardening;
 mod visibility;
 
-use app::mail::PortalLoginCodeMail;
+use app::jobs::DeliverMailOutbox;
+use app::mail::OutboxPlainMail;
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, TokenUsage,
@@ -149,10 +151,36 @@ async fn invite_contact(app: &Application, admin: &User, contact: &Contact) {
         .assert_redirect();
 }
 
-/// Requests a portal login code for `email`, then submits the code that was mailed.
+/// Extracts the 6-digit OTP code from a delivered portal login e-mail body.
+fn extract_otp_from_body(body: &str) -> String {
+    body.lines()
+        .find_map(|line| line.strip_prefix("Código de acesso: "))
+        .expect("otp line in portal login mail")
+        .trim()
+        .to_string()
+}
+
+/// Extracts the raw magic-link token from a delivered portal login e-mail body.
+fn extract_magic_token_from_body(body: &str) -> String {
+    body.lines()
+        .find_map(|line| line.strip_prefix("Link de acesso: "))
+        .and_then(|url| url.split("token=").nth(1))
+        .expect("magic token in portal login mail")
+        .trim()
+        .to_string()
+}
+
+/// Delivers all pending outbox e-mails synchronously in tests.
+async fn deliver_outbox() -> laravel::Result<()> {
+    DeliverMailOutbox::default().handle().await
+}
+
+/// Requests a portal login code for `email`, delivers the outbox, then submits the OTP.
 async fn login_portal(app: &Application, mail: &MailFake, email: &str) -> TestResponse {
     app.post("/portal/entrar").form([("email", email)]).await;
-    let otp = mail.sent::<PortalLoginCodeMail>()[0].mailable().otp_code.clone();
+    deliver_outbox().await.expect("deliver outbox");
+    let sent = mail.sent::<OutboxPlainMail>();
+    let otp = extract_otp_from_body(&sent.last().expect("login mail").mailable().body);
     app.post("/portal/codigo")
         .form([("email", email), ("code", otp.as_str())])
         .await
