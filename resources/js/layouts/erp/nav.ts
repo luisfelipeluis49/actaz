@@ -11,6 +11,7 @@ import { signaturesPtBR } from '../../i18n/signatures';
 import { impostosPtBR } from '../../i18n/impostos';
 import { memoryPtBR } from '../../i18n/memory';
 import { connectorsPtBR } from '../../i18n/connectors';
+import { publicApiText } from '../../i18n/publicApi';
 
 /** ERP navigation: the single source for the sidebar, the mobile drawer and the command menu. */
 export interface NavSection {
@@ -142,6 +143,8 @@ export const NAV_SECTIONS: NavSection[] = [
             { label: 'Postura de segurança', href: '/adm/seguranca/postura', administratorOnly: true },
             { label: 'Acesso emergencial', href: '/adm/acesso-emergencial' },
             { label: 'Minha conta (2FA)', href: '/seguranca/2fa' },
+            // Any active member manages their own tokens; the page shows webhooks only to administrators (#221).
+            { label: publicApiText.navLabel, href: '/adm/api' },
             { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
             { label: 'Relatórios', href: '/erp/relatorios', permission: 'relatorios.ver' },
         ],
