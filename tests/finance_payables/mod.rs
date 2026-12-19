@@ -155,3 +155,20 @@ async fn grant_finance(firm_id: i64, user_id: i64) -> laravel::Result<()> {
     }
     Ok(())
 }
+
+async fn settlement_of(firm_id: i64, entry_id: i64) -> laravel::Result<i64> {
+    Ok(
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm_id} AND entry_id={entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+    )
+}
+
+async fn assert_title_status(firm_id: i64, id: i64, expected: &str) -> laravel::Result<()> {
+    let status = query!("SELECT status FROM finance_titles WHERE firm_id={firm_id} AND id={id}")
+        .scalar::<String>()
+        .await?;
+    assert_eq!(status.as_deref(), Some(expected));
+    Ok(())
+}

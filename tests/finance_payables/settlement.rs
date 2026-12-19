@@ -1,6 +1,6 @@
-use super::{account, settle, setup, title};
+use super::{account, assert_title_status, settle, settlement_of, setup, title};
 use crate::common::finance::{category, member_id};
-use app::models::Firm;
+use app::models::{Firm, User};
 use app::services::finance;
 use laravel::crypt::Encrypted;
 use laravel::db::query;
@@ -39,152 +39,145 @@ async fn installments_split_remainder_first_and_follow_cc132_months(_: Applicati
     Ok(())
 }
 
-#[laravel::test]
-async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
-    let account = account(firm.id, &admin, "Baixas").await?;
-    let id = title(
-        firm.id,
-        &admin,
-        "receber",
-        category(firm.id, "honorarios_contratuais").await?,
-        10_000,
-        "2027-02-15",
-        1,
-        None,
-        None,
-    )
-    .await?[0];
-    let first = settle(firm.id, id, &admin, account, 4_000, 500, 100, "2027-02-01").await?;
+/// Settles part of a title, then checks the reversal route, the guard trigger and the audit.
+async fn assert_partial_settlement_rules(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    first: i64,
+    id: i64,
+) -> laravel::Result<()> {
     app.post(format!("/erp/financeiro/lancamentos/{first}/estornos"))
         .acting_as(&admin)
         .json(json!({"reason":"Ajuste","occurred_on":"2027-02-03"}))
         .await
         .assert_status(422);
-    let original = query!("SELECT account_id,category_id,amount_cents,direction,occurred_on::text,competence_month::text,created_by FROM finance_entries WHERE firm_id={firm.id} AND id={first}")
+    let original = query!("SELECT account_id,category_id,amount_cents,direction,occurred_on::text,competence_month::text,created_by FROM finance_entries WHERE firm_id={firm_id} AND id={first}")
         .select_one_as::<(i64,i64,i64,String,String,String,i64)>().await?.unwrap();
     let reverse_direction = if original.3 == "entrada" { "saida" } else { "entrada" };
     let reversal_reason = laravel::crypt::encrypt_string("Ajuste")?;
-    assert!(query!("INSERT INTO finance_entries (firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason_encrypted) VALUES ({firm.id},{original.0},{original.1},{original.2},{reverse_direction},{original.4},{original.5},'directo',{original.6},{first},{reversal_reason})")
+    assert!(query!("INSERT INTO finance_entries (firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason_encrypted) VALUES ({firm_id},{original.0},{original.1},{original.2},{reverse_direction},{original.4},{original.5},'directo',{original.6},{first},{reversal_reason})")
         .insert().await.is_err());
-    let settlement_audit=query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.title.settled' AND subject_id={id}").scalar::<serde_json::Value>().await?.unwrap();
+    let settlement_audit=query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.title.settled' AND subject_id={id}").scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(settlement_audit, json!({"kind":"receber"}));
+    assert_title_status(firm_id, id, "parcial").await?;
     assert_eq!(
-        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("parcial")
-    );
-    assert_eq!(
-        query!("SELECT amount_cents FROM finance_entries WHERE firm_id={firm.id} AND id={first}")
+        query!("SELECT amount_cents FROM finance_entries WHERE firm_id={firm_id} AND id={first}")
             .scalar::<i64>()
             .await?,
         Some(4_400)
     );
-    let second = settle(firm.id, id, &admin, account, 6_000, 0, 0, "2027-02-02").await?;
-    assert_eq!(
-        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("quitado")
-    );
+    Ok(())
+}
+
+async fn assert_full_settlement_locks_the_title(
+    firm_id: i64,
+    admin: &User,
+    account: i64,
+    id: i64,
+) -> laravel::Result<i64> {
+    let second = settle(firm_id, id, admin, account, 6_000, 0, 0, "2027-02-02").await?;
+    assert_title_status(firm_id, id, "quitado").await?;
     assert!(
-        query!("UPDATE finance_titles SET status='parcial' WHERE firm_id={firm.id} AND id={id}")
+        query!("UPDATE finance_titles SET status='parcial' WHERE firm_id={firm_id} AND id={id}")
             .update()
             .await
             .is_err()
     );
     assert!(
-        finance::cancel_title(firm.id, id, "não deve cancelar", admin.id)
+        finance::cancel_title(firm_id, id, "não deve cancelar", admin.id)
             .await
             .is_err()
     );
-    assert!(finance::cancel_title(firm.id, id, "  ", admin.id).await.is_err());
-    let settlement_id =
-        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={second}")
-            .scalar::<i64>()
-            .await?
-            .unwrap();
+    assert!(finance::cancel_title(firm_id, id, "  ", admin.id).await.is_err());
+    Ok(second)
+}
+
+async fn undo_both_settlements(
+    firm_id: i64,
+    admin: &User,
+    id: i64,
+    (first, second): (i64, i64),
+) -> laravel::Result<()> {
+    let settlement_id = settlement_of(firm_id, second).await?;
     finance::undo_title_settlement(
-        firm.id,
+        firm_id,
         settlement_id,
-        member_id(firm.id, admin.id).await?,
+        member_id(firm_id, admin.id).await?,
         admin.id,
         "2027-02-03",
     )
     .await?;
-    assert_eq!(
-        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("parcial")
-    );
-    let first_settlement =
-        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={first}")
-            .scalar::<i64>()
-            .await?
-            .unwrap();
+    assert_title_status(firm_id, id, "parcial").await?;
+    let first_settlement = settlement_of(firm_id, first).await?;
     finance::undo_title_settlement(
-        firm.id,
+        firm_id,
         first_settlement,
-        member_id(firm.id, admin.id).await?,
+        member_id(firm_id, admin.id).await?,
         admin.id,
         "2027-02-04",
     )
     .await?;
+    assert_title_status(firm_id, id, "aberto").await?;
+    Ok(())
+}
+
+async fn assert_cancelled_title_is_immutable(firm_id: i64, admin: &User, id: i64) -> laravel::Result<()> {
+    finance::cancel_title(firm_id, id, "Contrato encerrado", admin.id).await?;
     assert_eq!(
-        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("aberto")
-    );
-    finance::cancel_title(firm.id, id, "Contrato encerrado", admin.id).await?;
-    assert_eq!(
-        query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.title.cancelled' AND subject_id={id}")
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.title.cancelled' AND subject_id={id}")
             .scalar::<serde_json::Value>().await?,
         Some(json!({"kind":"receber"}))
     );
     assert_eq!(
-        query!("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
+        query!("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id={firm_id} AND id={id}")
             .scalar::<Encrypted<String>>()
             .await?
             .map(|value| value.as_str().to_owned())
             .as_deref(),
         Some("Contrato encerrado")
     );
+    assert_title_rows_are_immutable(firm_id, admin, id).await
+}
+
+async fn assert_title_rows_are_immutable(firm_id: i64, admin: &User, id: i64) -> laravel::Result<()> {
     assert!(
-        query!("DELETE FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
+        query!("DELETE FROM finance_titles WHERE firm_id={firm_id} AND id={id}")
             .delete()
             .await
             .is_err()
     );
     assert!(
-        query!("UPDATE finance_titles SET amount_cents=1 WHERE firm_id={firm.id} AND id={id}")
+        query!("UPDATE finance_titles SET amount_cents=1 WHERE firm_id={firm_id} AND id={id}")
             .update()
             .await
             .is_err()
     );
-    let payable_category = category(firm.id, "aluguel").await?;
+    let payable_category = category(firm_id, "aluguel").await?;
     assert!(
-        query!("UPDATE finance_titles SET kind='pagar' WHERE firm_id={firm.id} AND id={id}")
+        query!("UPDATE finance_titles SET kind='pagar' WHERE firm_id={firm_id} AND id={id}")
             .update()
             .await
             .is_err()
     );
-    let other_firm = create!(Firm::factory(){name:"Firma immutable"}).await?;
+    let other_firm_id = create!(Firm::factory(){name:"Firma immutable"}).await?.id;
     assert!(
-        query!("UPDATE finance_titles SET firm_id={other_firm.id} WHERE firm_id={firm.id} AND id={id}")
+        query!("UPDATE finance_titles SET firm_id={other_firm_id} WHERE firm_id={firm_id} AND id={id}")
             .update()
             .await
             .is_err()
     );
+    assert_unsettled_payable_cannot_be_deleted(firm_id, admin, payable_category).await
+}
+
+async fn assert_unsettled_payable_cannot_be_deleted(
+    firm_id: i64,
+    admin: &User,
+    payable_category: i64,
+) -> laravel::Result<()> {
     let no_settlement = title(
-        firm.id,
-        &admin,
+        firm_id,
+        admin,
         "pagar",
         payable_category,
         100,
@@ -195,12 +188,25 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
     )
     .await?[0];
     assert!(
-        query!("DELETE FROM finance_titles WHERE firm_id={firm.id} AND id={no_settlement}")
+        query!("DELETE FROM finance_titles WHERE firm_id={firm_id} AND id={no_settlement}")
             .delete()
             .await
             .is_err()
     );
     Ok(())
+}
+
+#[laravel::test]
+async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let account = account(firm.id, &admin, "Baixas").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    let id = title(firm.id, &admin, "receber", revenue, 10_000, "2027-02-15", 1, None, None).await?[0];
+    let first = settle(firm.id, id, &admin, account, 4_000, 500, 100, "2027-02-01").await?;
+    assert_partial_settlement_rules(&app, &admin, firm.id, first, id).await?;
+    let second = assert_full_settlement_locks_the_title(firm.id, &admin, account, id).await?;
+    undo_both_settlements(firm.id, &admin, id, (first, second)).await?;
+    assert_cancelled_title_is_immutable(firm.id, &admin, id).await
 }
 
 #[laravel::test]
