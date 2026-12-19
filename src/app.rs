@@ -146,7 +146,7 @@ fn warn_production_misconfiguration(config: &laravel::config::Config) {
     if !local.is_empty() {
         tracing::warn!(
             disks = ?local,
-            "durable disks use container-local storage in production and are wiped on each deploy; set VAULT_STORAGE_DRIVER=s3 or PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3 (or attach a Laravel Cloud bucket)"
+            "durable disks use container-local storage in production and are wiped on each deploy; set *_STORAGE_DRIVER=s3 (VAULT, PUBLIC_SITE_ASSETS, FILING_PROOFS, CASE_EXPENSE_RECEIPTS) or attach a Laravel Cloud bucket"
         );
     }
 }
