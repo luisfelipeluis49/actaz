@@ -256,11 +256,13 @@ async fn erasure_export_and_key_rotation(_: Application) -> laravel::Result<()> 
 }
 
 async fn seed_contact_message(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let phone = app::services::whatsapp::webhook::normalize_whatsapp_phone("+5511955554444");
+    let phone_hash = app::services::whatsapp::webhook::phone_hash_for_firm(firm_id, &phone)?;
     let thread = create!(WhatsappThread {
         firm_id: firm_id,
         contact_id: Some(contact_id),
-        phone_hash: "hash-exp".to_string(),
-        phone_encrypted: "+5511955554444".to_string(),
+        phone_hash: phone_hash,
+        phone_encrypted: phone,
     })
     .await?;
 

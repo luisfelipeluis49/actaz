@@ -13,9 +13,9 @@ const STUCK_PROCESSING_SECONDS: i64 = 10 * 60;
 pub const MAX_WEBHOOK_ATTEMPTS: i32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct NormalizedWebhookMessage {
+pub(crate) struct NormalizedWebhookMessage {
     wamid: String,
-    from: String,
+    pub(crate) from: String,
     timestamp: i64,
     message_type: String,
     body: String,

@@ -261,7 +261,7 @@ async fn find_or_create_thread(
     normalized_phone: &str,
     event_ts: Timestamp,
 ) -> laravel::Result<WhatsappThread> {
-    let phone_hash = phone_hash_for_firm(firm_id, normalized_phone);
+    let phone_hash = phone_hash_for_firm(firm_id, normalized_phone)?;
     let existing = WhatsappThread::query()
         .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::phone_hash.eq(&phone_hash))
         .first()

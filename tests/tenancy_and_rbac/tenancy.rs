@@ -143,6 +143,17 @@ async fn login_dispatches_activity_log_event(app: Application) -> laravel::Resul
     )
     .await;
 
+    let entry = app::models::ActivityLog::query()
+        .filter(
+            app::models::ActivityLog::firm_id.eq(Some(firm_a.id))
+                & app::models::ActivityLog::user_id.eq(Some(admin_a.id))
+                & app::models::ActivityLog::action.eq("auth.login"),
+        )
+        .first_or_fail()
+        .await?;
+    assert_eq!(entry.metadata["user_id"], json!(admin_a.id));
+    assert!(entry.metadata.get("email").is_none());
+
     Ok(())
 }
 

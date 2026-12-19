@@ -4,8 +4,8 @@
 //! the firm's immutable logs is replaced by an opaque `usuario_removido_<uuid>`:
 //!
 //! - the sealed-case view log gets the pseudonym instead of the user id (the trigger's pseudonymization write);
-//! - the activity log keeps its rows and its `user_id`; an e-mail address in their metadata (`auth.login`) is
-//!   replaced by the pseudonym;
+//! - the activity log keeps its rows and its `user_id`; new `auth.login` entries log `user_id` only, and any
+//!   legacy `email` key in metadata is stripped on removal;
 //! - once the person has no active membership left, the `users` row itself is pseudonymized (name, e-mail),
 //!   its password is scrambled, its sessions are deleted and `deleted_at` is set. Every log and workflow record
 //!   (deadline assignments, filing proofs, reviews, publications…) points at that row by id, so it now shows the
@@ -83,7 +83,7 @@ async fn erase_member(
     let views_pseudonymized = pseudonymize_audit_logs(firm_id, user_id, pseudonym).await?;
     pseudonymize_vault_logs(firm_id, user_id, pseudonym).await?;
     release_member_duties(firm_id, user_id, pseudonym).await?;
-    let activity_entries_pseudonymized = scrub_member_traces(firm_id, user_id, pseudonym, pseudonym_email).await?;
+    let activity_entries_pseudonymized = scrub_member_traces(firm_id, user_id, pseudonym).await?;
 
     let attachment_objects = Box::pin(erase_run_attachment_documents(firm_id, user_id)).await?;
     Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
@@ -237,12 +237,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     Ok(())
 }
 
-async fn scrub_member_traces(
-    firm_id: i64,
-    user_id: i64,
-    pseudonym: &str,
-    pseudonym_email: &str,
-) -> laravel::Result<u64> {
+async fn scrub_member_traces(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<u64> {
     db::query!("DELETE FROM in_app_notifications WHERE firm_id = {firm_id} AND user_id = {user_id}")
         .delete()
         .await?;
@@ -254,11 +249,11 @@ async fn scrub_member_traces(
     .update()
     .await?;
     let activity_entries_pseudonymized = db::query!(
-            "UPDATE activity_log SET metadata = jsonb_set(metadata::jsonb, ARRAY['email'], to_jsonb({pseudonym_email}::text))::json \
-             WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND metadata::jsonb -> 'email' IS NOT NULL"
-        )
-        .update()
-        .await?;
+        "UPDATE activity_log SET metadata = (metadata::jsonb - 'email')::json \
+         WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND jsonb_exists(metadata::jsonb, 'email')"
+    )
+    .update()
+    .await?;
     Ok(activity_entries_pseudonymized)
 }
 

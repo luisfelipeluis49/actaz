@@ -24,7 +24,7 @@ async fn hourly_turn_rate_limit_caps_llm_calls(app: Application) -> laravel::Res
     seed_client(firm.id, "Cliente Flood", "+55 11 98888-7777").await?;
 
     let bucket_start = current_hour_start();
-    let phone_hash = app::services::whatsapp::webhook::phone_hash_for_firm(firm.id, "+5511988887777");
+    let phone_hash = app::services::whatsapp::webhook::phone_hash_for_firm(firm.id, "+5511988887777")?;
     laravel::db::query!(
         "INSERT INTO whatsapp_hourly_turn_caps (firm_id, phone_hash, bucket_start, turn_count)
          VALUES ({firm.id}, {phone_hash}, {bucket_start}, 20)"

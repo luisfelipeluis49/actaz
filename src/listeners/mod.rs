@@ -15,7 +15,7 @@ pub async fn log_user_logged_in(event: Event<UserLoggedIn>) -> laravel::Result<(
         "auth.login",
         Some("User"),
         Some(event.user_id),
-        serde_json::json!({ "email": event.email }),
+        serde_json::json!({ "user_id": event.user_id }),
     )
     .await?;
 
