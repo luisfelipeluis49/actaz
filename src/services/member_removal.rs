@@ -228,6 +228,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     crate::services::signing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
     crate::services::taxes::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
+    crate::services::reports::schedules::remove_member_from_schedules(firm_id, user_id).await?;
     db::query!(
         "UPDATE document_obligation_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
              WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"

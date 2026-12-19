@@ -15,6 +15,7 @@ use crate::services::crm_reports::{self, Filters, RawFilters};
 mod finance;
 mod funnel;
 mod operational;
+pub mod schedules;
 
 use finance::finance;
 use funnel::{conversion, losses, success_rate};

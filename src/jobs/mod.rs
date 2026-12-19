@@ -93,3 +93,8 @@ pub use deliver_mail_outbox::DeliverMailOutbox;
 pub use send_daily_notification_digests::SendDailyNotificationDigests;
 pub use sweep_deadline_reminders::SweepDeadlineReminders;
 pub use sweep_hearing_reminders::SweepHearingReminders;
+
+// Scheduled management reports (#222)
+mod send_scheduled_reports;
+
+pub use send_scheduled_reports::SendScheduledReports;

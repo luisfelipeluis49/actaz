@@ -174,6 +174,13 @@ fn schedule_notifications(schedule: &mut Schedule) {
         .daily_at("11:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    // Scheduled management reports (#222): 10:30 UTC = 07:30 in São Paulo.
+    schedule
+        .job(crate::jobs::SendScheduledReports)
+        .name("reports.scheduled.send")
+        .daily_at("10:30")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(10));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {
