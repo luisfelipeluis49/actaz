@@ -1,2 +1,18 @@
-# Placeholder CODEOWNERS — update with team GitHub handles as the team grows.
+# Default owner for everything.
 * @luisfelipeluis49
+
+# Harness and high-risk paths. Listed explicitly so ownership stays visible
+# when more owners are added; the last matching pattern wins in GitHub.
+/.github/ @luisfelipeluis49
+/.claude/ @luisfelipeluis49
+/scripts/check.sh @luisfelipeluis49
+/scripts/stylus-guard.py @luisfelipeluis49
+/.stylus-baseline.json @luisfelipeluis49
+/REVIEW.md @luisfelipeluis49
+/tests/sealed_cases.rs @luisfelipeluis49
+/src/support/deadlines/ @luisfelipeluis49
+/src/support/blind_index.rs @luisfelipeluis49
+/src/http/middleware/ @luisfelipeluis49
+/package.json @luisfelipeluis49
+/Cargo.toml @luisfelipeluis49
+/Cargo.lock @luisfelipeluis49
