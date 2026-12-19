@@ -56,12 +56,7 @@ fn wrap(text: &str, columns: usize) -> Vec<String> {
         }
         // A single word longer than a line is hard-cut so the page never overflows.
         if word_len > columns {
-            for chunk in word.chars().collect::<Vec<_>>().chunks(columns) {
-                if !current.is_empty() {
-                    out.push(std::mem::take(&mut current));
-                }
-                out.push(chunk.iter().collect());
-            }
+            hard_cut(word, columns, &mut current, &mut out);
             continue;
         }
         current.push_str(word);
@@ -72,12 +67,46 @@ fn wrap(text: &str, columns: usize) -> Vec<String> {
     out
 }
 
+fn hard_cut(word: &str, columns: usize, current: &mut String, out: &mut Vec<String>) {
+    for chunk in word.chars().collect::<Vec<_>>().chunks(columns) {
+        if !current.is_empty() {
+            out.push(std::mem::take(current));
+        }
+        out.push(chunk.iter().collect());
+    }
+}
+
 /// Renders the lines to PDF bytes.
 pub fn render(lines: &[Line]) -> Vec<u8> {
-    let pages = paginate(lines);
+    let objects = build_objects(&paginate(lines));
+    let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets = Vec::with_capacity(objects.len());
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_at = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// Object numbering: 1 catalog, 2 pages tree, 3 regular font, 4 bold font, then one page and one content stream per
+/// page.
+fn build_objects(pages: &[&[Line]]) -> Vec<Vec<u8>> {
     let page_count = pages.len();
-    // Object numbering: 1 catalog, 2 pages tree, 3 regular font, 4 bold font, then one page and one content stream
-    // per page.
     let mut objects: Vec<Vec<u8>> = Vec::with_capacity(4 + page_count * 2);
     let kids: Vec<String> = (0..page_count).map(|i| format!("{} 0 R", 5 + i * 2)).collect();
 
@@ -101,29 +130,7 @@ pub fn render(lines: &[Line]) -> Vec<u8> {
         object.extend_from_slice(b"\nendstream");
         objects.push(object);
     }
-
-    let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
-    let mut offsets = Vec::with_capacity(objects.len());
-    for (index, body) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
-        out.extend_from_slice(body);
-        out.extend_from_slice(b"\nendobj\n");
-    }
-    let xref_at = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
-    out.extend_from_slice(b"0000000000 65535 f \n");
-    for offset in offsets {
-        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    out
+    objects
 }
 
 fn paginate(lines: &[Line]) -> Vec<&[Line]> {

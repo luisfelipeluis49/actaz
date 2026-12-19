@@ -119,44 +119,32 @@ const fn next_tier_up(tier: ModelTier) -> ModelTier {
 
 /// Default routing table documented in ADR 0055.
 fn default_rule(purpose: &RoutingPurpose, features: &RoutingFeatures) -> (ModelTier, &'static str) {
+    let complex = features.classified_complexity == Some(PromptComplexity::Complexo);
     match purpose {
         RoutingPurpose::Classificador => (ModelTier::Fast, "default_classifier"),
         RoutingPurpose::ValidacaoDocumento => (ModelTier::Fast, "default_document_check"),
         RoutingPurpose::Transcricao => (ModelTier::Fast, "default_transcription"),
-        RoutingPurpose::Orquestrador => {
-            if features.classified_complexity == Some(PromptComplexity::Complexo) {
-                (ModelTier::Reasoning, "classifier_complex_orchestrator")
-            } else {
-                (ModelTier::Balanced, "default_orchestrator")
-            }
-        }
-        RoutingPurpose::Sintetizador => {
-            if features.classified_complexity == Some(PromptComplexity::Complexo) {
-                (ModelTier::Reasoning, "classifier_complex_synthesiser")
-            } else {
-                (ModelTier::Balanced, "default_synthesiser")
-            }
-        }
-        RoutingPurpose::Subagente(_) => {
-            if features.has_attachments {
-                (ModelTier::Balanced, "default_multimodal")
-            } else if features.classified_complexity == Some(PromptComplexity::Complexo) {
-                (ModelTier::Balanced, "classifier_complex_subagent")
-            } else if features.estimated_input_chars >= DEFAULT_LARGE_INPUT_CHARS {
-                (ModelTier::Balanced, "default_large_input")
-            } else if features.tool_steps_used >= DEFAULT_MULTI_STEP_THRESHOLD {
-                (ModelTier::Balanced, "default_multi_step")
-            } else {
-                (ModelTier::Fast, "default_subagent_lookup")
-            }
-        }
-        RoutingPurpose::Outro => {
-            if features.has_attachments {
-                (ModelTier::Balanced, "default_multimodal")
-            } else {
-                (ModelTier::Balanced, "default_other")
-            }
-        }
+        RoutingPurpose::Orquestrador if complex => (ModelTier::Reasoning, "classifier_complex_orchestrator"),
+        RoutingPurpose::Orquestrador => (ModelTier::Balanced, "default_orchestrator"),
+        RoutingPurpose::Sintetizador if complex => (ModelTier::Reasoning, "classifier_complex_synthesiser"),
+        RoutingPurpose::Sintetizador => (ModelTier::Balanced, "default_synthesiser"),
+        RoutingPurpose::Subagente(_) => subagent_rule(features),
+        RoutingPurpose::Outro if features.has_attachments => (ModelTier::Balanced, "default_multimodal"),
+        RoutingPurpose::Outro => (ModelTier::Balanced, "default_other"),
+    }
+}
+
+fn subagent_rule(features: &RoutingFeatures) -> (ModelTier, &'static str) {
+    if features.has_attachments {
+        (ModelTier::Balanced, "default_multimodal")
+    } else if features.classified_complexity == Some(PromptComplexity::Complexo) {
+        (ModelTier::Balanced, "classifier_complex_subagent")
+    } else if features.estimated_input_chars >= DEFAULT_LARGE_INPUT_CHARS {
+        (ModelTier::Balanced, "default_large_input")
+    } else if features.tool_steps_used >= DEFAULT_MULTI_STEP_THRESHOLD {
+        (ModelTier::Balanced, "default_multi_step")
+    } else {
+        (ModelTier::Fast, "default_subagent_lookup")
     }
 }
 
@@ -178,6 +166,49 @@ fn find_multimodal_tier_within_cap(
         .find(|&t| features.tier_supports_multimodal(t))
 }
 
+/// Tier to switch to when attachments need multimodal support the current tier lacks (`None` = no switch).
+fn multimodal_switch(
+    features: &RoutingFeatures,
+    tier: ModelTier,
+    cap: ModelTier,
+) -> Result<Option<ModelTier>, RoutingBlocked> {
+    if !features.has_attachments || features.tier_supports_multimodal(tier) {
+        return Ok(None);
+    }
+    find_multimodal_tier_within_cap(features, tier, cap)
+        .map(Some)
+        .ok_or(RoutingBlocked::MultimodalUnsupportedWithinCap)
+}
+
+/// True when the exhausted monthly budget degrades the call to Fast; blocks when it cannot.
+fn budget_degrades(
+    features: &RoutingFeatures,
+    firm_settings: &FirmRoutingSettings,
+    usage: &FirmMonthlyUsage,
+) -> Result<bool, RoutingBlocked> {
+    let Some(budget) = firm_settings.monthly_token_budget else {
+        return Ok(false);
+    };
+    if usage.tokens_used < budget {
+        return Ok(false);
+    }
+    if features.is_read_only && (!features.has_attachments || features.tier_supports_multimodal(ModelTier::Fast)) {
+        Ok(true)
+    } else {
+        Err(RoutingBlocked::MonthlyBudgetExhausted)
+    }
+}
+
+/// Explicit user mode, otherwise the default rule.
+fn base_choice(purpose: &RoutingPurpose, features: &RoutingFeatures) -> (ModelTier, &'static str) {
+    match features.user_mode {
+        Some(UserRoutingMode::Rapido) => (ModelTier::Fast, "user_mode_fast"),
+        Some(UserRoutingMode::Equilibrado) => (ModelTier::Balanced, "user_mode_balanced"),
+        Some(UserRoutingMode::RaciocinioProfundo) => (ModelTier::Reasoning, "user_mode_reasoning"),
+        None | Some(UserRoutingMode::Automatico) => default_rule(purpose, features),
+    }
+}
+
 /// Deterministically selects the model tier for a single LLM call.
 pub fn select(
     purpose: &RoutingPurpose,
@@ -185,68 +216,29 @@ pub fn select(
     firm_settings: &FirmRoutingSettings,
     usage: &FirmMonthlyUsage,
 ) -> Result<RoutingDecision, RoutingBlocked> {
-    // 1. Default rule or explicit user mode.
-    let (mut tier, mut reason_code) = match features.user_mode {
-        Some(UserRoutingMode::Rapido) => (ModelTier::Fast, "user_mode_fast"),
-        Some(UserRoutingMode::Equilibrado) => (ModelTier::Balanced, "user_mode_balanced"),
-        Some(UserRoutingMode::RaciocinioProfundo) => (ModelTier::Reasoning, "user_mode_reasoning"),
-        None | Some(UserRoutingMode::Automatico) => default_rule(purpose, features),
-    };
-
-    // 2. Escalation after failure (at most once per subtask/call).
+    // Steps: base choice, escalation, multimodal safety, firm cap, monthly budget.
+    let (mut tier, mut reason_code) = base_choice(purpose, features);
     let escalated = features.retry_count > 0;
     if escalated {
-        tier = next_tier_up(tier);
-        reason_code = "escalated_after_failure";
+        (tier, reason_code) = (next_tier_up(tier), "escalated_after_failure");
     }
-
-    // 3. Multimodal safety: never route multimodal input to a non-multimodal tier.
-    if features.has_attachments && !features.tier_supports_multimodal(tier) {
-        if let Some(capable) = find_multimodal_tier_within_cap(features, tier, ModelTier::Reasoning) {
-            tier = capable;
-            reason_code = "multimodal_requires_capable_tier";
-        } else {
-            return Err(RoutingBlocked::MultimodalUnsupportedWithinCap);
-        }
+    if let Some(capable) = multimodal_switch(features, tier, ModelTier::Reasoning)? {
+        (tier, reason_code) = (capable, "multimodal_requires_capable_tier");
     }
-
     let requested_tier = tier;
-
-    // 4. Firm max-tier cap.
-    let mut capped = false;
-    if tier_index(tier) > tier_index(firm_settings.max_tier) {
-        tier = firm_settings.max_tier;
-        capped = true;
-        reason_code = "capped_by_firm_max_tier";
+    let mut capped = tier_index(tier) > tier_index(firm_settings.max_tier);
+    if capped {
+        (tier, reason_code) = (firm_settings.max_tier, "capped_by_firm_max_tier");
     }
-
-    // Re-verify multimodal support after capping.
-    if features.has_attachments && !features.tier_supports_multimodal(tier) {
-        if let Some(capable) = find_multimodal_tier_within_cap(features, tier, firm_settings.max_tier) {
-            tier = capable;
-            if tier != requested_tier && tier_index(tier) < tier_index(requested_tier) {
-                capped = true;
-            }
-            reason_code = "multimodal_requires_capable_tier";
-        } else {
-            return Err(RoutingBlocked::MultimodalUnsupportedWithinCap);
-        }
+    if let Some(capable) = multimodal_switch(features, tier, firm_settings.max_tier)? {
+        tier = capable;
+        capped |= tier_index(tier) < tier_index(requested_tier);
+        reason_code = "multimodal_requires_capable_tier";
     }
-
-    // 5. Firm monthly token budget check.
-    let mut degraded = false;
-    if let Some(budget) = firm_settings.monthly_token_budget
-        && usage.tokens_used >= budget
-    {
-        if features.is_read_only && (!features.has_attachments || features.tier_supports_multimodal(ModelTier::Fast)) {
-            tier = ModelTier::Fast;
-            degraded = true;
-            reason_code = "degraded_budget_exhausted";
-        } else {
-            return Err(RoutingBlocked::MonthlyBudgetExhausted);
-        }
+    let degraded = budget_degrades(features, firm_settings, usage)?;
+    if degraded {
+        (tier, reason_code) = (ModelTier::Fast, "degraded_budget_exhausted");
     }
-
     Ok(RoutingDecision {
         tier,
         requested_tier,

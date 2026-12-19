@@ -33,28 +33,8 @@ pub fn normalize_document(raw: &str) -> Option<String> {
     }
 }
 
-/// Finds matching contacts strictly within `firm_id` in priority order:
-/// 1) email, 2) normalized Brazilian phone, 3) CPF/CNPJ document.
-///
-/// Never matches on name alone. Returns `potential_duplicate = true` with all candidate IDs
-/// when more than one contact matches on the winning identifier.
-/// When `lock_primary` is true (verified identity), locks the primary contact `FOR UPDATE`.
-pub async fn find_matches(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    sender: &CaptureSender,
-    open_leads_only: bool,
-    lock_primary: bool,
-) -> laravel::Result<Option<MatchOutcome>> {
-    let email = sender.email.as_deref().and_then(normalize_email);
-    let phone = sender.phone.as_deref().and_then(normalize_phone);
-    let document = sender.document.as_deref().and_then(normalize_document);
-
-    if email.is_none() && phone.is_none() && document.is_none() {
-        return Ok(None);
-    }
-
-    let sql = if open_leads_only {
+fn candidate_sql(open_leads_only: bool) -> &'static str {
+    if open_leads_only {
         "SELECT c.id, c.email, c.phone, c.tax_document_encrypted,
                 fcd.document_encrypted AS finance_document_encrypted
          FROM contacts c
@@ -76,51 +56,88 @@ pub async fn find_matches(
                   COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
                       WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC,
                   c.id"
+    }
+}
+
+fn candidate_document_matches(candidate: &CandidateRow, target: &str) -> bool {
+    let normalized = |enc: &Option<Encrypted<String>>| enc.as_ref().and_then(|e| normalize_document(e.as_str()));
+    normalized(&candidate.tax_document_encrypted).as_deref() == Some(target)
+        || normalized(&candidate.finance_document_encrypted).as_deref() == Some(target)
+}
+
+/// Collects candidates per identifier and returns the highest-priority non-empty group.
+fn pick_winning_identifier(
+    candidates: &[CandidateRow],
+    email: Option<&String>,
+    phone: Option<&String>,
+    document: Option<&String>,
+) -> Option<(MatchedBy, Vec<i64>)> {
+    let ids_where = |keep: &dyn Fn(&CandidateRow) -> bool| -> Vec<i64> {
+        candidates.iter().filter(|c| keep(c)).map(|c| c.id).collect()
     };
+    let by_email = email.map_or_else(Vec::new, |target| {
+        ids_where(&|c| c.email.as_deref().and_then(normalize_email).as_ref() == Some(target))
+    });
+    if !by_email.is_empty() {
+        return Some((MatchedBy::Email, by_email));
+    }
+    let by_phone = phone.map_or_else(Vec::new, |target| {
+        ids_where(&|c| c.phone.as_deref().and_then(normalize_phone).as_ref() == Some(target))
+    });
+    if !by_phone.is_empty() {
+        return Some((MatchedBy::Phone, by_phone));
+    }
+    let by_doc = document.map_or_else(Vec::new, |target| ids_where(&|c| candidate_document_matches(c, target)));
+    (!by_doc.is_empty()).then_some((MatchedBy::Document, by_doc))
+}
 
-    let candidates = tx.query(sql).bind(firm_id).select_as::<CandidateRow>().await?;
+async fn load_candidates(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    open_leads_only: bool,
+) -> laravel::Result<Vec<CandidateRow>> {
+    tx.query(candidate_sql(open_leads_only))
+        .bind(firm_id)
+        .select_as::<CandidateRow>()
+        .await
+}
 
-    let mut email_matches = Vec::new();
-    let mut phone_matches = Vec::new();
-    let mut doc_matches = Vec::new();
+async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}
 
-    for candidate in candidates {
-        if let Some(target_email) = &email
-            && candidate.email.as_deref().and_then(normalize_email).as_ref() == Some(target_email)
-        {
-            email_matches.push(candidate.id);
-        }
-        if let Some(target_phone) = &phone
-            && candidate.phone.as_deref().and_then(normalize_phone).as_ref() == Some(target_phone)
-        {
-            phone_matches.push(candidate.id);
-        }
-        if let Some(target_doc) = &document {
-            let tax_doc = candidate
-                .tax_document_encrypted
-                .as_ref()
-                .and_then(|enc| normalize_document(enc.as_str()));
-            let fin_doc = candidate
-                .finance_document_encrypted
-                .as_ref()
-                .and_then(|enc| normalize_document(enc.as_str()));
-            if tax_doc.as_ref() == Some(target_doc) || fin_doc.as_ref() == Some(target_doc) {
-                doc_matches.push(candidate.id);
-            }
-        }
+/// Finds matching contacts strictly within `firm_id` in priority order:
+/// 1) email, 2) normalized Brazilian phone, 3) CPF/CNPJ document.
+///
+/// Never matches on name alone. Returns `potential_duplicate = true` with all candidate IDs
+/// when more than one contact matches on the winning identifier.
+/// When `lock_primary` is true (verified identity), locks the primary contact `FOR UPDATE`.
+pub async fn find_matches(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    sender: &CaptureSender,
+    open_leads_only: bool,
+    lock_primary: bool,
+) -> laravel::Result<Option<MatchOutcome>> {
+    let email = sender.email.as_deref().and_then(normalize_email);
+    let phone = sender.phone.as_deref().and_then(normalize_phone);
+    let document = sender.document.as_deref().and_then(normalize_document);
+
+    if email.is_none() && phone.is_none() && document.is_none() {
+        return Ok(None);
     }
 
-    let chosen = if !email_matches.is_empty() {
-        Some((MatchedBy::Email, email_matches))
-    } else if !phone_matches.is_empty() {
-        Some((MatchedBy::Phone, phone_matches))
-    } else if !doc_matches.is_empty() {
-        Some((MatchedBy::Document, doc_matches))
-    } else {
-        None
-    };
+    let candidates = load_candidates(tx, firm_id, open_leads_only).await?;
 
-    let Some((matched_by, candidate_ids)) = chosen else {
+    let Some((matched_by, candidate_ids)) =
+        pick_winning_identifier(&candidates, email.as_ref(), phone.as_ref(), document.as_ref())
+    else {
         return Ok(None);
     };
 
@@ -129,12 +146,7 @@ pub async fn find_matches(
     let duplicate_ids = if potential_duplicate { candidate_ids } else { Vec::new() };
 
     if lock_primary {
-        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(primary_contact_id)
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
+        lock_contact(tx, firm_id, primary_contact_id).await?;
     }
 
     Ok(Some(MatchOutcome {

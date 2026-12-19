@@ -148,32 +148,7 @@ impl DomicilioClient {
         let mut items = Vec::new();
 
         for page in 0..MAX_PAGES {
-            let url = format!("{}{LIST_PATH}", self.base_url);
-            let params = [
-                ("dataInicio", format!("{}T00:00:00Z", query.from)),
-                ("dataFim", format!("{}T23:59:59Z", query.to)),
-                ("statusCiente", "A".to_string()),
-                ("page", page.to_string()),
-                ("size", PAGE_SIZE.to_string()),
-            ];
-            let response = self
-                .call("list", || {
-                    client::get(&url)
-                        .query(params.clone())
-                        .token(&token)
-                        .header("On-behalf-Of", auth.on_behalf_of.as_str())
-                        .header("tenantId", tenant.as_str())
-                        .accept_json()
-                        .timeout(30.seconds())
-                })
-                .await?;
-            let status = response.status().as_u16();
-            if !response.successful() {
-                return Err(error("list", Some(status), "unexpected status"));
-            }
-            let body = response
-                .json::<Value>()
-                .map_err(|_| error("list", Some(status), "invalid JSON"))?;
+            let body = self.list_page(auth, query, &tenant, &token, page).await?;
             let data = body["data"].as_array().cloned().unwrap_or_default();
             let received = data.len();
             items.extend(data.iter().filter_map(parse_item));
@@ -185,6 +160,43 @@ impl DomicilioClient {
         }
 
         Ok(items)
+    }
+
+    /// One page of the listing, as JSON.
+    async fn list_page(
+        &self,
+        auth: &ApiAuth,
+        query: &ListQuery,
+        tenant: &str,
+        token: &str,
+        page: u32,
+    ) -> Result<Value, ApiError> {
+        let url = format!("{}{LIST_PATH}", self.base_url);
+        let params = [
+            ("dataInicio", format!("{}T00:00:00Z", query.from)),
+            ("dataFim", format!("{}T23:59:59Z", query.to)),
+            ("statusCiente", "A".to_string()),
+            ("page", page.to_string()),
+            ("size", PAGE_SIZE.to_string()),
+        ];
+        let response = self
+            .call("list", || {
+                client::get(&url)
+                    .query(params.clone())
+                    .token(token)
+                    .header("On-behalf-Of", auth.on_behalf_of.as_str())
+                    .header("tenantId", tenant)
+                    .accept_json()
+                    .timeout(30.seconds())
+            })
+            .await?;
+        let status = response.status().as_u16();
+        if !response.successful() {
+            return Err(error("list", Some(status), "unexpected status"));
+        }
+        response
+            .json::<Value>()
+            .map_err(|_| error("list", Some(status), "invalid JSON"))
     }
 
     async fn open_one(&self, auth: &ApiAuth, process: &str, communication: &str) -> Result<OpenResult, ApiError> {

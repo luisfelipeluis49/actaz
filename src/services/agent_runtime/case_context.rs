@@ -74,33 +74,33 @@ pub async fn run_has_inaccessible_case(
         .get()
         .await?;
 
-    let mut linked_case_ids: HashSet<i64> = HashSet::new();
-    if let Some(cid) = session_case_id {
-        linked_case_ids.insert(cid);
-    }
-    if let Some(cid) = run_case_id {
-        linked_case_ids.insert(cid);
-    }
-    for tc in &touched_cases {
-        linked_case_ids.insert(tc.legal_case_id);
-    }
-    for &cid in proposal_case_ids {
-        linked_case_ids.insert(cid);
-    }
+    let linked_case_ids: HashSet<i64> = session_case_id
+        .into_iter()
+        .chain(run_case_id)
+        .chain(touched_cases.iter().map(|tc| tc.legal_case_id))
+        .chain(proposal_case_ids.iter().copied())
+        .collect();
 
     for cid in linked_case_ids {
-        let allowed = if let Some(&cached) = cache.get(&cid) {
-            cached
-        } else {
-            let ok = matches!(resolve_case(user, firm_id, cid).await?, CaseAccess::Open(_));
-            cache.insert(cid, ok);
-            ok
-        };
-        if !allowed {
+        if !case_open_cached(user, firm_id, cid, cache).await? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+async fn case_open_cached(
+    user: &User,
+    firm_id: i64,
+    case_id: i64,
+    cache: &mut HashMap<i64, bool>,
+) -> laravel::Result<bool> {
+    if let Some(&cached) = cache.get(&case_id) {
+        return Ok(cached);
+    }
+    let ok = matches!(resolve_case(user, firm_id, case_id).await?, CaseAccess::Open(_));
+    cache.insert(case_id, ok);
+    Ok(ok)
 }
 
 /// Resolves a case for `user` in `firm_id` through `LegalCase::visible_to` and `LegalCasePolicy::view`.
@@ -124,31 +124,35 @@ pub async fn resolve_case(user: &User, firm_id: i64, case_id: i64) -> laravel::R
             return Ok(CaseAccess::Sealed { id: legal_case.id });
         }
 
-        let text = legal_case.text();
-        Ok(CaseAccess::Open(Box::new(OpenCase {
-            id: legal_case.id,
-            firm_id: legal_case.firm_id,
-            title: text.title,
-            case_number: text.case_number,
-            status: legal_case.status,
-            case_type: legal_case.case_type,
-            practice_area: legal_case.practice_area,
-            court: legal_case.court,
-            court_unit: legal_case.court_unit,
-            district: legal_case.district,
-            state: legal_case.state,
-            phase: legal_case.phase,
-            subject: text.subject,
-            opposing_party: text.opposing_party,
-            description: text.description,
-            contracted_fee_cents: legal_case.contracted_fee_cents,
-            currency: legal_case.currency,
-            cause_value_cents: legal_case.cause_value_cents,
-            opened_on: legal_case.opened_on.map(|d| d.to_string()),
-            closed_on: legal_case.closed_on.map(|d| d.to_string()),
-        })))
+        Ok(open_case(legal_case))
     })
     .await
+}
+
+fn open_case(legal_case: LegalCase) -> CaseAccess {
+    let text = legal_case.text();
+    CaseAccess::Open(Box::new(OpenCase {
+        id: legal_case.id,
+        firm_id: legal_case.firm_id,
+        title: text.title,
+        case_number: text.case_number,
+        status: legal_case.status,
+        case_type: legal_case.case_type,
+        practice_area: legal_case.practice_area,
+        court: legal_case.court,
+        court_unit: legal_case.court_unit,
+        district: legal_case.district,
+        state: legal_case.state,
+        phase: legal_case.phase,
+        subject: text.subject,
+        opposing_party: text.opposing_party,
+        description: text.description,
+        contracted_fee_cents: legal_case.contracted_fee_cents,
+        currency: legal_case.currency,
+        cause_value_cents: legal_case.cause_value_cents,
+        opened_on: legal_case.opened_on.map(|d| d.to_string()),
+        closed_on: legal_case.closed_on.map(|d| d.to_string()),
+    }))
 }
 
 /// Resolves a case for a portal-originated operation without a staff `User`.
@@ -171,29 +175,7 @@ pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Res
             return Ok(CaseAccess::NotFound);
         }
 
-        let text = legal_case.text();
-        Ok(CaseAccess::Open(Box::new(OpenCase {
-            id: legal_case.id,
-            firm_id: legal_case.firm_id,
-            title: text.title,
-            case_number: text.case_number,
-            status: legal_case.status,
-            case_type: legal_case.case_type,
-            practice_area: legal_case.practice_area,
-            court: legal_case.court,
-            court_unit: legal_case.court_unit,
-            district: legal_case.district,
-            state: legal_case.state,
-            phase: legal_case.phase,
-            subject: text.subject,
-            opposing_party: text.opposing_party,
-            description: text.description,
-            contracted_fee_cents: legal_case.contracted_fee_cents,
-            currency: legal_case.currency,
-            cause_value_cents: legal_case.cause_value_cents,
-            opened_on: legal_case.opened_on.map(|d| d.to_string()),
-            closed_on: legal_case.closed_on.map(|d| d.to_string()),
-        })))
+        Ok(open_case(legal_case))
     })
     .await
 }
@@ -250,114 +232,141 @@ pub async fn load_portal_visible_cases_for_contact(
             return Ok(Vec::new());
         }
 
-        let cases = LegalCase::query()
-            .filter(
-                LegalCase::firm_id.eq(firm_id)
-                    & LegalCase::contact_id.eq(Some(contact_id))
-                    & LegalCase::portal_enabled.eq(true)
-                    & LegalCase::is_sealed.eq(false),
-            )
-            .order_by(LegalCase::updated_at.desc())
-            .order_by(LegalCase::id.desc())
-            .limit(20)
-            .get()
-            .await?;
-
+        let cases = portal_enabled_cases(firm_id, contact_id).await?;
         let mut out = Vec::with_capacity(cases.len());
         for legal_case in cases {
             // Defense in depth: never read text if sealed or portal disabled.
             if legal_case.is_sealed || !legal_case.portal_enabled {
                 continue;
             }
-            let text = legal_case.text();
-            let movements = Publication::query()
-                .filter(
-                    Publication::firm_id.eq(firm_id)
-                        & Publication::legal_case_id.eq(Some(legal_case.id))
-                        & Publication::portal_visible.eq(true)
-                        & Publication::portal_summary_approved_at.is_not_null()
-                        & Publication::portal_summary_encrypted.is_not_null(),
-                )
-                .order_by(Publication::availability_date.desc())
-                .order_by(Publication::id.desc())
-                .limit(10)
-                .get()
-                .await?
-                .into_iter()
-                .filter_map(|p| {
-                    let summary = p.portal_summary_encrypted.as_ref()?.as_str().to_string();
-                    Some(PortalVisibleMovement {
-                        id: p.id,
-                        availability_date: p.availability_date.to_string(),
-                        summary,
-                    })
-                })
-                .collect();
-
-            let deadlines = Deadline::query()
-                .filter(
-                    Deadline::firm_id.eq(firm_id)
-                        & Deadline::legal_case_id.eq(legal_case.id)
-                        & Deadline::portal_visible.eq(true)
-                        & Deadline::cancelled_at.is_null(),
-                )
-                .order_by(Deadline::fatal_deadline.asc())
-                .order_by(Deadline::id.asc())
-                .limit(10)
-                .get()
-                .await?
-                .into_iter()
-                .map(|d| PortalVisibleDeadline {
-                    id: d.id,
-                    title: d.title,
-                    kind: d.kind,
-                    soft_deadline: Some(d.soft_deadline.to_string()),
-                    fatal_deadline: d.fatal_deadline.to_string(),
-                    completed: d.completed_at.is_some(),
-                })
-                .collect();
-
-            let open_document_requests = DocumentRequirement::query()
-                .filter(
-                    DocumentRequirement::firm_id.eq(firm_id)
-                        & DocumentRequirement::legal_case_id.eq(legal_case.id)
-                        & DocumentRequirement::contact_id.eq(contact_id)
-                        & DocumentRequirement::portal_requested.eq(true)
-                        & DocumentRequirement::status.is_in(vec!["pendente", "requer_atencao", "recusado"]),
-                )
-                .order_by(DocumentRequirement::id.desc())
-                .limit(10)
-                .get()
-                .await?
-                .into_iter()
-                .map(|r| PortalVisibleDocumentRequest {
-                    id: r.id,
-                    label: r.label_encrypted.as_str().to_string(),
-                    expected_kind_label: expected_kind_label_pt(&r.expected_kind).to_string(),
-                    instruction: r.portal_instruction_encrypted.as_ref().map(|i| i.as_str().to_string()),
-                    due_on: r.portal_due_on.map(|d| d.to_string()),
-                    status: r.status,
-                })
-                .collect();
-
-            out.push(PortalVisibleCase {
-                id: legal_case.id,
-                title: text.title,
-                case_number: text.case_number,
-                status: legal_case.status,
-                court: legal_case.court,
-                portal_status_summary: legal_case
-                    .portal_status_summary_encrypted
-                    .as_ref()
-                    .map(|s| s.as_str().to_string()),
-                movements,
-                deadlines,
-                open_document_requests,
-            });
+            out.push(portal_visible_case(firm_id, contact_id, legal_case).await?);
         }
         Ok(out)
     })
     .await
+}
+
+async fn portal_enabled_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
+    LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(firm_id)
+                & LegalCase::contact_id.eq(Some(contact_id))
+                & LegalCase::portal_enabled.eq(true)
+                & LegalCase::is_sealed.eq(false),
+        )
+        .order_by(LegalCase::updated_at.desc())
+        .order_by(LegalCase::id.desc())
+        .limit(20)
+        .get()
+        .await
+}
+
+async fn portal_visible_case(
+    firm_id: i64,
+    contact_id: i64,
+    legal_case: LegalCase,
+) -> laravel::Result<PortalVisibleCase> {
+    let text = legal_case.text();
+    let movements = portal_movements(firm_id, legal_case.id).await?;
+    let deadlines = portal_deadlines(firm_id, legal_case.id).await?;
+    let open_document_requests = portal_document_requests(firm_id, contact_id, legal_case.id).await?;
+    Ok(PortalVisibleCase {
+        id: legal_case.id,
+        title: text.title,
+        case_number: text.case_number,
+        status: legal_case.status,
+        court: legal_case.court,
+        portal_status_summary: legal_case
+            .portal_status_summary_encrypted
+            .as_ref()
+            .map(|s| s.as_str().to_string()),
+        movements,
+        deadlines,
+        open_document_requests,
+    })
+}
+
+async fn portal_movements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<PortalVisibleMovement>> {
+    let publications = Publication::query()
+        .filter(
+            Publication::firm_id.eq(firm_id)
+                & Publication::legal_case_id.eq(Some(case_id))
+                & Publication::portal_visible.eq(true)
+                & Publication::portal_summary_approved_at.is_not_null()
+                & Publication::portal_summary_encrypted.is_not_null(),
+        )
+        .order_by(Publication::availability_date.desc())
+        .order_by(Publication::id.desc())
+        .limit(10)
+        .get()
+        .await?;
+    Ok(publications
+        .into_iter()
+        .filter_map(|p| {
+            let summary = p.portal_summary_encrypted.as_ref()?.as_str().to_string();
+            Some(PortalVisibleMovement {
+                id: p.id,
+                availability_date: p.availability_date.to_string(),
+                summary,
+            })
+        })
+        .collect())
+}
+
+async fn portal_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Vec<PortalVisibleDeadline>> {
+    let deadlines = Deadline::query()
+        .filter(
+            Deadline::firm_id.eq(firm_id)
+                & Deadline::legal_case_id.eq(case_id)
+                & Deadline::portal_visible.eq(true)
+                & Deadline::cancelled_at.is_null(),
+        )
+        .order_by(Deadline::fatal_deadline.asc())
+        .order_by(Deadline::id.asc())
+        .limit(10)
+        .get()
+        .await?;
+    Ok(deadlines
+        .into_iter()
+        .map(|d| PortalVisibleDeadline {
+            id: d.id,
+            title: d.title,
+            kind: d.kind,
+            soft_deadline: Some(d.soft_deadline.to_string()),
+            fatal_deadline: d.fatal_deadline.to_string(),
+            completed: d.completed_at.is_some(),
+        })
+        .collect())
+}
+
+async fn portal_document_requests(
+    firm_id: i64,
+    contact_id: i64,
+    case_id: i64,
+) -> laravel::Result<Vec<PortalVisibleDocumentRequest>> {
+    let requirements = DocumentRequirement::query()
+        .filter(
+            DocumentRequirement::firm_id.eq(firm_id)
+                & DocumentRequirement::legal_case_id.eq(case_id)
+                & DocumentRequirement::contact_id.eq(contact_id)
+                & DocumentRequirement::portal_requested.eq(true)
+                & DocumentRequirement::status.is_in(vec!["pendente", "requer_atencao", "recusado"]),
+        )
+        .order_by(DocumentRequirement::id.desc())
+        .limit(10)
+        .get()
+        .await?;
+    Ok(requirements
+        .into_iter()
+        .map(|r| PortalVisibleDocumentRequest {
+            id: r.id,
+            label: r.label_encrypted.as_str().to_string(),
+            expected_kind_label: expected_kind_label_pt(&r.expected_kind).to_string(),
+            instruction: r.portal_instruction_encrypted.as_ref().map(|i| i.as_str().to_string()),
+            due_on: r.portal_due_on.map(|d| d.to_string()),
+            status: r.status,
+        })
+        .collect())
 }
 
 /// Lists cases visible to `user` in `firm_id` for the Assistente session form selector.

@@ -17,32 +17,39 @@ pub async fn verify_phone_number_ownership(
     let base = graph_base_url.trim_end_matches('/');
     let url = format!("{base}/{phone_number_id}?fields=id");
     match transport.get_bytes(&url, access_token).await {
-        Ok(resp) if (200..300).contains(&resp.status) => {
-            let matched = serde_json::from_slice::<Value>(&resp.body)
-                .ok()
-                .and_then(|json| json.get("id").and_then(Value::as_str).map(|id| id == phone_number_id))
-                .unwrap_or(false);
-            if !matched {
-                return Err(WhatsappError {
-                    kind: WhatsappErrorKind::InvalidToken { code: 190 },
-                });
-            }
-            Ok(())
-        }
-        Ok(resp) => {
-            let json: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
-            let err = json.get("error");
-            let code = err.and_then(|e| e.get("code")).and_then(Value::as_i64);
-            let message = err
-                .and_then(|e| e.get("message"))
-                .and_then(Value::as_str)
-                .unwrap_or("Graph API error")
-                .to_string();
-            Err(WhatsappError::from_graph_error(resp.status, code, message))
-        }
+        Ok(resp) if (200..300).contains(&resp.status) => ensure_owned(&resp.body, phone_number_id),
+        Ok(resp) => Err(graph_error(&resp)),
         Err(err) if matches!(err.kind, WhatsappErrorKind::NetworkDisabled) => Ok(()),
         Err(err) => Err(err),
     }
+}
+
+fn ensure_owned(body: &[u8], phone_number_id: &str) -> Result<(), WhatsappError> {
+    if owns_phone_number(body, phone_number_id) {
+        return Ok(());
+    }
+    Err(WhatsappError {
+        kind: WhatsappErrorKind::InvalidToken { code: 190 },
+    })
+}
+
+fn owns_phone_number(body: &[u8], phone_number_id: &str) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|json| json.get("id").and_then(Value::as_str).map(|id| id == phone_number_id))
+        .unwrap_or(false)
+}
+
+fn graph_error(resp: &TransportResponse) -> WhatsappError {
+    let json: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
+    let err = json.get("error");
+    let code = err.and_then(|e| e.get("code")).and_then(Value::as_i64);
+    let message = err
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("Graph API error")
+        .to_string();
+    WhatsappError::from_graph_error(resp.status, code, message)
 }
 
 #[derive(Clone)]

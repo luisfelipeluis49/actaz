@@ -67,7 +67,6 @@ pub fn decide(facts: &Facts, calendar: &dyn NonWorkingDays, court: &CourtRef) ->
         return Decision::Cancelled;
     }
     let citation = facts.communication_type == TYPE_CITATION;
-
     let tacit_by_portal = facts.portal_status == STATUS_AUTOMATIC;
     if let Some(aware_on) = facts.aware_on.filter(|_| !tacit_by_portal) {
         let trigger = if citation {
@@ -80,21 +79,9 @@ pub fn decide(facts: &Facts, calendar: &dyn NonWorkingDays, court: &CourtRef) ->
             date: aware_on,
         };
     }
-
     if citation && !facts.public_law {
-        let mut window_end = add_business_days(calendar, court, facts.sent_on, CITATION_CONFIRMATION_BUSINESS_DAYS);
-        // The court's own "data final para ciência", when earlier, ends the window (earlier alert).
-        if let Some(due) = facts.ciencia_due_on {
-            window_end = window_end.min(due);
-        }
-        if facts.today <= window_end {
-            return Decision::Wait;
-        }
-        let alert_on = window_end.checked_add(1.day()).unwrap_or(window_end);
-        let task_due_on = add_business_days(calendar, court, alert_on, JUSTIFICATION_TASK_BUSINESS_DAYS);
-        return Decision::CitationNotConfirmed { alert_on, task_due_on };
+        return decide_citation(facts, calendar, court);
     }
-
     let tacit_on = facts
         .sent_on
         .checked_add(TACIT_CALENDAR_DAYS.days())
@@ -106,6 +93,21 @@ pub fn decide(facts: &Facts, calendar: &dyn NonWorkingDays, court: &CourtRef) ->
         };
     }
     Decision::Wait
+}
+
+/// J4: a private-law citation waits out its confirmation window, then asks for a justification task.
+fn decide_citation(facts: &Facts, calendar: &dyn NonWorkingDays, court: &CourtRef) -> Decision {
+    let mut window_end = add_business_days(calendar, court, facts.sent_on, CITATION_CONFIRMATION_BUSINESS_DAYS);
+    // The court's own "data final para ciência", when earlier, ends the window (earlier alert).
+    if let Some(due) = facts.ciencia_due_on {
+        window_end = window_end.min(due);
+    }
+    if facts.today <= window_end {
+        return Decision::Wait;
+    }
+    let alert_on = window_end.checked_add(1.day()).unwrap_or(window_end);
+    let task_due_on = add_business_days(calendar, court, alert_on, JUSTIFICATION_TASK_BUSINESS_DAYS);
+    Decision::CitationNotConfirmed { alert_on, task_due_on }
 }
 
 /// `n` business days after `from` (`from` excluded, as Art. 224 excludes the start day), skipping weekends,

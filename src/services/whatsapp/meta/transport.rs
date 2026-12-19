@@ -133,42 +133,47 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
         let client = self.client.clone();
         Box::pin(async move {
             let headers = auth_headers(bearer_token, false)?;
-            let mut resp = client
+            let resp = client
                 .get(url)
                 .headers(headers)
                 .send()
                 .await
-                .map_err(|_| WhatsappError {
-                    kind: WhatsappErrorKind::Transport,
-                })?;
-            let status = resp.status().as_u16();
-            let content_type = resp
-                .headers()
-                .get(CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string);
-            if let Some(len) = resp.content_length()
-                && len > MAX_MEDIA_BYTES as u64
-            {
-                return Err(WhatsappError {
-                    kind: WhatsappErrorKind::ApiError {
-                        status,
-                        code: None,
-                        message: "Media exceeds maximum allowed size".to_string(),
-                    },
-                });
-            }
-            let mut buf = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(|_| WhatsappError {
-                kind: WhatsappErrorKind::Transport,
-            })? {
-                push_capped_chunk(&mut buf, &chunk, MAX_MEDIA_BYTES, status)?;
-            }
-            Ok(TransportResponse {
-                status,
-                content_type,
-                body: buf,
-            })
+                .map_err(|_| transport_error())?;
+            read_capped(resp).await
         })
     }
+}
+
+fn transport_error() -> WhatsappError {
+    WhatsappError {
+        kind: WhatsappErrorKind::Transport,
+    }
+}
+
+/// Reads the body in chunks, refusing media larger than `MAX_MEDIA_BYTES`.
+async fn read_capped(mut resp: reqwest::Response) -> Result<TransportResponse, WhatsappError> {
+    let status = resp.status().as_u16();
+    let content_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if resp.content_length().is_some_and(|len| len > MAX_MEDIA_BYTES as u64) {
+        return Err(WhatsappError {
+            kind: WhatsappErrorKind::ApiError {
+                status,
+                code: None,
+                message: "Media exceeds maximum allowed size".to_string(),
+            },
+        });
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| transport_error())? {
+        push_capped_chunk(&mut buf, &chunk, MAX_MEDIA_BYTES, status)?;
+    }
+    Ok(TransportResponse {
+        status,
+        content_type,
+        body: buf,
+    })
 }

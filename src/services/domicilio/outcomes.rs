@@ -57,81 +57,96 @@ pub async fn apply(
     let legal_case = linked_case(&communication).await?;
     let court = court_of(&communication, legal_case.as_ref());
     let zone = time_zone_for(&court).await?;
-    let today = laravel::now().in_tz(&zone)?.date();
     let from = communication
         .sent_on
         .checked_sub(7.days())
         .unwrap_or(communication.sent_on);
     let calendar = court_calendar(communication.firm_id, &court, from).await?;
+    let today = laravel::now().in_tz(&zone)?.date();
+    let facts = facts_for(client, &communication, today).await?;
 
-    let facts = Facts {
+    match decide(&facts, &calendar, &court) {
+        Decision::Wait => Ok(Applied::Waiting),
+        Decision::Cancelled => cancel(communication, actor_id).await,
+        Decision::CitationNotConfirmed { alert_on, task_due_on } => {
+            citation_not_confirmed(&mut communication, alert_on, task_due_on, actor_id).await
+        }
+        Decision::Deadline { trigger, date } => match legal_case {
+            None => needs_case(&mut communication, trigger, date, actor_id).await,
+            Some(legal_case) => {
+                let deadline = create_deadline(communication, &legal_case, court, trigger, date, actor_id);
+                Box::pin(deadline).await
+            }
+        },
+    }
+}
+
+async fn facts_for(
+    client: &DomicilioClient,
+    communication: &DomicilioCommunication,
+    today: Date,
+) -> laravel::Result<Facts> {
+    Ok(Facts {
         communication_type: communication.communication_type.clone(),
         public_law: client.is_public_law(),
         portal_status: communication.portal_status.clone(),
         sent_on: communication.sent_on,
         ciencia_due_on: communication.ciencia_due_on,
-        aware_on: aware_on(&communication).await?,
+        aware_on: aware_on(communication).await?,
         today,
-    };
+    })
+}
 
-    match decide(&facts, &calendar, &court) {
-        Decision::Wait => Ok(Applied::Waiting),
-        Decision::Cancelled => {
-            update!(communication {
-                outcome: OUTCOME_CANCELLED.to_string()
-            })
-            .await?;
-            log(&communication, actor_id, "domicilio.communication_cancelled", json!({})).await?;
-            Ok(Applied::Cancelled)
-        }
-        Decision::CitationNotConfirmed { alert_on, task_due_on } => {
-            update!(communication {
-                outcome: OUTCOME_CITATION_NOT_CONFIRMED.to_string(),
-                alert_kind: Some(ALERT_CITATION_NOT_CONFIRMED.to_string()),
-                alert_raised_at: Some(laravel::now().timestamp()),
-                suggested_task_due_on: Some(task_due_on),
-            })
-            .await?;
-            log(
-                &communication,
-                actor_id,
-                "domicilio.citation_not_confirmed",
-                json!({ "alert_on": alert_on, "suggested_task_due_on": task_due_on }),
-            )
-            .await?;
-            Ok(Applied::CitationNotConfirmed)
-        }
-        Decision::Deadline { trigger, date } => match legal_case {
-            None => {
-                if communication.alert_kind.as_deref() != Some(ALERT_NEEDS_CASE) {
-                    update!(communication {
-                        alert_kind: Some(ALERT_NEEDS_CASE.to_string()),
-                        alert_raised_at: Some(laravel::now().timestamp()),
-                    })
-                    .await?;
-                    log(
-                        &communication,
-                        actor_id,
-                        "domicilio.needs_case",
-                        json!({ "trigger": trigger, "date": date }),
-                    )
-                    .await?;
-                }
-                Ok(Applied::NeedsCase)
-            }
-            Some(legal_case) => {
-                Box::pin(create_deadline(
-                    communication,
-                    &legal_case,
-                    court,
-                    trigger,
-                    date,
-                    actor_id,
-                ))
-                .await
-            }
-        },
+async fn cancel(mut communication: DomicilioCommunication, actor_id: Option<i64>) -> laravel::Result<Applied> {
+    update!(communication {
+        outcome: OUTCOME_CANCELLED.to_string()
+    })
+    .await?;
+    log(&communication, actor_id, "domicilio.communication_cancelled", json!({})).await?;
+    Ok(Applied::Cancelled)
+}
+
+async fn citation_not_confirmed(
+    communication: &mut DomicilioCommunication,
+    alert_on: Date,
+    task_due_on: Date,
+    actor_id: Option<i64>,
+) -> laravel::Result<Applied> {
+    update!(communication {
+        outcome: OUTCOME_CITATION_NOT_CONFIRMED.to_string(),
+        alert_kind: Some(ALERT_CITATION_NOT_CONFIRMED.to_string()),
+        alert_raised_at: Some(laravel::now().timestamp()),
+        suggested_task_due_on: Some(task_due_on),
+    })
+    .await?;
+    let metadata = json!({ "alert_on": alert_on, "suggested_task_due_on": task_due_on });
+    log(communication, actor_id, "domicilio.citation_not_confirmed", metadata).await?;
+    Ok(Applied::CitationNotConfirmed)
+}
+
+/// Raises the "needs a case" alert once; later evaluations leave it alone.
+async fn needs_case(
+    communication: &mut DomicilioCommunication,
+    trigger: TriggerKind,
+    date: Date,
+    actor_id: Option<i64>,
+) -> laravel::Result<Applied> {
+    if communication.alert_kind.as_deref() == Some(ALERT_NEEDS_CASE) {
+        return Ok(Applied::NeedsCase);
     }
+    update!(communication {
+        alert_kind: Some(ALERT_NEEDS_CASE.to_string()),
+        alert_raised_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    log(
+        communication,
+        actor_id,
+        "domicilio.needs_case",
+        json!({ "trigger": trigger, "date": date }),
+    )
+    .await?;
+    Ok(Applied::NeedsCase)
 }
 
 /// Creates the deadline of a communication whose ciência was taken (or deemed taken), or adds the portal date to the
@@ -147,34 +162,79 @@ pub async fn create_deadline(
 ) -> laravel::Result<Applied> {
     let portal = AlternateTrigger { kind: trigger, date };
     let publication = paired_publication(&communication, legal_case).await?;
-
     if let Some(publication) = &publication
-        && let Some(existing) = open_deadline_of(publication).await?
-        && let Some(updated) = Box::pin(add_alternate_trigger(existing, portal, actor_id)).await?
+        && let Some(id) = Box::pin(update_paired_deadline(publication, portal, actor_id)).await?
     {
-        let id = updated.id;
-        update!(communication {
-            outcome: OUTCOME_DEADLINE.to_string(),
-            deadline_id: Some(id),
-            alert_kind: kept_alert(&communication),
-        })
-        .await?;
-        log(
-            &communication,
-            actor_id,
-            "domicilio.deadline_updated",
-            json!({ "deadline_id": id }),
-        )
-        .await?;
+        let metadata = json!({ "deadline_id": id });
+        finish_deadline(&mut communication, id, "domicilio.deadline_updated", metadata, actor_id).await?;
         return Ok(Applied::DeadlineUpdated(id));
     }
 
     let (length, provisional) = length_of(&communication);
-    let (trigger_kind, trigger_date, alternate_trigger) = match &publication {
-        Some(publication) => (TriggerKind::Availability, publication.availability_date, Some(portal)),
+    let new = NewDeadline {
+        title: title_of(&communication, provisional),
+        assignee_id: legal_case.responsible_user_id,
+        request: deadline_request(court, trigger, date, length, publication.as_ref()),
+    };
+    let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
+    if calendar.calculate(&new.request).is_err() {
+        return fail_deadline(&mut communication, trigger, actor_id).await;
+    }
+
+    let id = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new))
+        .await?
+        .id;
+    if let Some(publication) = &publication {
+        link_publication(publication, id, actor_id).await?;
+    }
+    let metadata = json!({ "deadline_id": id, "trigger": trigger, "provisional_length": provisional });
+    finish_deadline(&mut communication, id, "domicilio.deadline_created", metadata, actor_id).await?;
+    Ok(Applied::DeadlineCreated(id))
+}
+
+async fn link_publication(publication: &Publication, deadline_id: i64, actor_id: Option<i64>) -> laravel::Result<()> {
+    create!(PublicationDeadline {
+        firm_id: publication.firm_id,
+        publication_id: publication.id,
+        deadline_id: deadline_id,
+        created_by_id: actor_id,
+    })
+    .await?;
+    Ok(())
+}
+
+/// Adds the portal date to the open deadline of the paired DJEN publication; its id when there was one to update.
+async fn update_paired_deadline(
+    publication: &Publication,
+    portal: AlternateTrigger,
+    actor_id: Option<i64>,
+) -> laravel::Result<Option<i64>> {
+    let Some(existing) = open_deadline_of(publication).await? else {
+        return Ok(None);
+    };
+    Ok(Box::pin(add_alternate_trigger(existing, portal, actor_id))
+        .await?
+        .map(|updated| updated.id))
+}
+
+/// The procedural-deadline request; paired with a DJEN publication it counts from the availability date and the
+/// portal date becomes the alternate trigger.
+fn deadline_request(
+    court: CourtRef,
+    trigger: TriggerKind,
+    date: Date,
+    length: u32,
+    publication: Option<&Publication>,
+) -> DeadlineRequest {
+    let (trigger_kind, trigger_date, alternate_trigger) = match publication {
+        Some(publication) => (
+            TriggerKind::Availability,
+            publication.availability_date,
+            Some(AlternateTrigger { kind: trigger, date }),
+        ),
         None => (trigger, date, None),
     };
-    let request = DeadlineRequest {
+    DeadlineRequest {
         kind: DeadlineKind::Procedural,
         trigger_kind,
         trigger_date,
@@ -186,56 +246,45 @@ pub async fn create_deadline(
         court,
         soft_offset_days: SOFT_OFFSET_DAYS,
         alternate_trigger,
-    };
-    let new = NewDeadline {
-        title: title_of(&communication, provisional),
-        assignee_id: legal_case.responsible_user_id,
-        request,
-    };
-
-    let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
-    if calendar.calculate(&new.request).is_err() {
-        update!(communication {
-            outcome: OUTCOME_DEADLINE_FAILED.to_string(),
-            alert_kind: Some(ALERT_DEADLINE_FAILED.to_string()),
-            alert_raised_at: Some(laravel::now().timestamp()),
-        })
-        .await?;
-        log(
-            &communication,
-            actor_id,
-            "domicilio.deadline_failed",
-            json!({ "trigger": trigger }),
-        )
-        .await?;
-        return Ok(Applied::DeadlineFailed);
     }
+}
 
-    let deadline = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new)).await?;
-    if let Some(publication) = &publication {
-        create!(PublicationDeadline {
-            firm_id: publication.firm_id,
-            publication_id: publication.id,
-            deadline_id: deadline.id,
-            created_by_id: actor_id,
-        })
-        .await?;
-    }
-    let id = deadline.id;
+async fn fail_deadline(
+    communication: &mut DomicilioCommunication,
+    trigger: TriggerKind,
+    actor_id: Option<i64>,
+) -> laravel::Result<Applied> {
     update!(communication {
-        outcome: OUTCOME_DEADLINE.to_string(),
-        deadline_id: Some(id),
-        alert_kind: kept_alert(&communication),
+        outcome: OUTCOME_DEADLINE_FAILED.to_string(),
+        alert_kind: Some(ALERT_DEADLINE_FAILED.to_string()),
+        alert_raised_at: Some(laravel::now().timestamp()),
     })
     .await?;
     log(
-        &communication,
+        communication,
         actor_id,
-        "domicilio.deadline_created",
-        json!({ "deadline_id": id, "trigger": trigger, "provisional_length": provisional }),
+        "domicilio.deadline_failed",
+        json!({ "trigger": trigger }),
     )
     .await?;
-    Ok(Applied::DeadlineCreated(id))
+    Ok(Applied::DeadlineFailed)
+}
+
+/// Marks the communication as having a deadline (keeping only the J4 alert) and logs it.
+async fn finish_deadline(
+    communication: &mut DomicilioCommunication,
+    deadline_id: i64,
+    action: &str,
+    metadata: serde_json::Value,
+    actor_id: Option<i64>,
+) -> laravel::Result<()> {
+    update!(communication {
+        outcome: OUTCOME_DEADLINE.to_string(),
+        deadline_id: Some(deadline_id),
+        alert_kind: kept_alert(communication),
+    })
+    .await?;
+    log(communication, actor_id, action, metadata).await
 }
 
 /// The J4 alert outlives the deadline (the fine risk and the justification task remain); other alerts are resolved.

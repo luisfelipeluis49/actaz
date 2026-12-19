@@ -1,307 +1,279 @@
 use super::*;
 
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn run_subtask_attempt<'a>(
-    provider: &'a dyn LlmProvider,
-    user: &'a User,
-    run: &'a AgentRun,
-    subtask: &'a mut AgentSubtask,
-    agent_type: SubagentType,
-    user_prompt: &'a str,
-    linked_case_id: Option<i64>,
-    allow_proposals: bool,
-    budgets: &'a RuntimeBudgets,
+/// Everything one subagent run needs besides its own subtask row and routing context.
+pub(super) struct SubtaskEnv<'a> {
+    pub(super) provider: &'a dyn LlmProvider,
+    pub(super) user: &'a User,
+    pub(super) run: &'a AgentRun,
+    pub(super) agent_type: SubagentType,
+    pub(super) linked_case_id: Option<i64>,
+    pub(super) allow_proposals: bool,
+    pub(super) budgets: &'a RuntimeBudgets,
+    pub(super) connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
+    pub(super) run_tokens_used: &'a AtomicU64,
+    pub(super) deadline: Instant,
+}
+
+#[derive(Default)]
+struct StepTotals {
+    steps: i32,
+    tokens: u64,
+}
+
+/// What every step of one attempt needs to call the model.
+struct StepCtx<'a> {
+    subtask_id: i64,
     decision: &'a RoutingDecision,
     purpose_str: &'a str,
-    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
-    run_tokens_used: &'a AtomicU64,
-    deadline: Instant,
+    can_escalate: bool,
+}
+
+/// Why an attempt ended without an outcome.
+struct AttemptStop {
+    should_escalate: bool,
+    reason: String,
+}
+
+impl AttemptStop {
+    fn fatal(reason: impl Into<String>) -> Self {
+        Self {
+            should_escalate: false,
+            reason: reason.into(),
+        }
+    }
+
+    fn escalatable(should_escalate: bool, reason: &str) -> Self {
+        Self {
+            should_escalate,
+            reason: reason.to_string(),
+        }
+    }
+}
+
+#[inline(never)]
+fn run_subtask_attempt<'a>(
+    env: &'a SubtaskEnv<'a>,
+    subtask_id: i64,
+    user_prompt: &'a str,
+    decision: &'a RoutingDecision,
+    purpose_str: &'a str,
     can_escalate: bool,
 ) -> Pin<Box<dyn Future<Output = AttemptResult> + Send + 'a>> {
     Box::pin(async move {
-        let mut turns = vec![
-            AgentTurn::Message(AgentMessage::text(MessageRole::System, agent_type.system_prompt())),
-            AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt.to_string())),
-        ];
-        let tools = if allow_proposals {
-            tool_definitions_for(agent_type)
-        } else {
-            read_only_tool_definitions_for(agent_type)
+        let mut totals = StepTotals::default();
+        let step = StepCtx {
+            subtask_id,
+            decision,
+            purpose_str,
+            can_escalate,
         };
-        let mut citations = Vec::new();
-        let mut attempt_tokens: u64 = 0;
-        let mut attempt_steps: i32 = 0;
-
-        for step in 0..budgets.max_tool_steps {
-            if run_tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
-                return AttemptResult {
-                    outcome: None,
-                    should_escalate: false,
-                    failure_reason: "Orçamento de tokens excedido.".to_string(),
-                    steps_used: attempt_steps,
-                    tokens_used: attempt_tokens,
-                };
-            }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return AttemptResult {
-                    outcome: None,
-                    should_escalate: false,
-                    failure_reason: "Tempo limite excedido.".to_string(),
-                    steps_used: attempt_steps,
-                    tokens_used: attempt_tokens,
-                };
-            };
-
-            let completion = match call_subtask_llm(
-                provider,
-                run,
-                subtask.id,
-                decision,
-                purpose_str,
-                turns.clone(),
-                tools.clone(),
-                remaining,
-                run_tokens_used,
-                can_escalate,
-            )
-            .await
-            {
-                Ok(c) => c,
-                Err(SubtaskLlmFailure {
-                    should_escalate,
-                    reason,
-                }) => {
-                    return AttemptResult {
-                        outcome: None,
-                        should_escalate,
-                        failure_reason: reason,
-                        steps_used: attempt_steps,
-                        tokens_used: attempt_tokens,
-                    };
-                }
-            };
-
-            let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
-            attempt_tokens += added;
-            attempt_steps += 1;
-
-            if completion.tool_calls.is_empty() {
-                if completion.content.trim().is_empty() {
-                    return AttemptResult {
-                        outcome: None,
-                        should_escalate: can_escalate,
-                        failure_reason: "Resposta vazia do provedor.".to_string(),
-                        steps_used: attempt_steps,
-                        tokens_used: attempt_tokens,
-                    };
-                }
-                return AttemptResult {
-                    outcome: Some(SubtaskOutcome {
-                        subtask_id: subtask.id,
-                        agent_type,
-                        succeeded: true,
-                        text: completion.content,
-                        citations,
-                    }),
-                    should_escalate: false,
-                    failure_reason: String::new(),
-                    steps_used: attempt_steps,
-                    tokens_used: attempt_tokens,
-                };
-            }
-
-            if step + 1 >= budgets.max_tool_steps {
-                return AttemptResult {
-                    outcome: None,
-                    should_escalate: can_escalate,
-                    failure_reason: "Limite de passos de ferramentas atingido.".to_string(),
-                    steps_used: attempt_steps,
-                    tokens_used: attempt_tokens,
-                };
-            }
-
-            let continuation = completion.continuation.unwrap_or_else(|| ProviderContinuation {
-                provider: completion.provider.clone(),
-                model: completion.model.clone(),
-                opaque: Vec::new(),
-            });
-            turns.push(AgentTurn::AssistantToolCalls {
-                content: completion.content,
-                calls: completion.tool_calls.clone(),
-                continuation,
-            });
-
-            let tool_exec = tokio::time::timeout_at(
-                deadline.into(),
-                run_tool_calls(
-                    user,
-                    run.firm_id,
-                    run.id,
-                    subtask.id,
-                    agent_type,
-                    linked_case_id,
-                    provider,
-                    connector_transport.clone(),
-                    &completion.tool_calls,
-                    allow_proposals,
-                    &mut turns,
-                    &mut citations,
-                ),
-            )
-            .await;
-            match tool_exec {
-                Ok(Ok(())) => {}
-                Ok(Err(failure_reason)) => {
-                    return AttemptResult {
-                        outcome: None,
-                        should_escalate: false,
-                        failure_reason,
-                        steps_used: attempt_steps,
-                        tokens_used: attempt_tokens,
-                    };
-                }
-                Err(_) => {
-                    return AttemptResult {
-                        outcome: None,
-                        should_escalate: false,
-                        failure_reason: "timeout".to_string(),
-                        steps_used: attempt_steps,
-                        tokens_used: attempt_tokens,
-                    };
-                }
-            }
-        }
-
+        let steps = attempt_steps(env, &step, user_prompt, &mut totals);
+        let (outcome, should_escalate, failure_reason) = match Box::pin(steps).await {
+            Ok(outcome) => (Some(outcome), false, String::new()),
+            Err(stop) => (None, stop.should_escalate, stop.reason),
+        };
         AttemptResult {
-            outcome: None,
-            should_escalate: can_escalate,
-            failure_reason: "Limite de passos de ferramentas atingido.".to_string(),
-            steps_used: attempt_steps,
-            tokens_used: attempt_tokens,
+            outcome,
+            should_escalate,
+            failure_reason,
+            steps_used: totals.steps,
+            tokens_used: totals.tokens,
         }
     })
 }
 
+fn initial_turns(env: &SubtaskEnv<'_>, user_prompt: &str) -> Vec<AgentTurn> {
+    vec![
+        AgentTurn::Message(AgentMessage::text(MessageRole::System, env.agent_type.system_prompt())),
+        AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt.to_string())),
+    ]
+}
+
+fn available_tools(env: &SubtaskEnv<'_>) -> Vec<crate::services::agents::ToolDefinition> {
+    if env.allow_proposals {
+        tool_definitions_for(env.agent_type)
+    } else {
+        read_only_tool_definitions_for(env.agent_type)
+    }
+}
+
+/// The tool-use loop of one attempt: LLM call, then tool calls, until a final answer or a limit.
+async fn attempt_steps(
+    env: &SubtaskEnv<'_>,
+    step: &StepCtx<'_>,
+    user_prompt: &str,
+    totals: &mut StepTotals,
+) -> Result<SubtaskOutcome, AttemptStop> {
+    let (subtask_id, can_escalate) = (step.subtask_id, step.can_escalate);
+    let mut turns = initial_turns(env, user_prompt);
+    let tools = available_tools(env);
+    let mut citations = Vec::new();
+    for n in 0..env.budgets.max_tool_steps {
+        let completion = next_completion(env, step, &turns, &tools).await?;
+        totals.tokens += completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+        totals.steps += 1;
+
+        if completion.tool_calls.is_empty() {
+            return final_outcome(env, subtask_id, completion, citations, can_escalate);
+        }
+        if n + 1 >= env.budgets.max_tool_steps {
+            break;
+        }
+        let calls = completion.tool_calls.clone();
+        turns.push(assistant_tool_turn(completion));
+        run_tools_until_deadline(env, subtask_id, &calls, &mut turns, &mut citations).await?;
+    }
+    Err(AttemptStop::escalatable(
+        can_escalate,
+        "Limite de passos de ferramentas atingido.",
+    ))
+}
+
+/// One model call within the remaining token and time budget.
+async fn next_completion(
+    env: &SubtaskEnv<'_>,
+    step: &StepCtx<'_>,
+    turns: &[AgentTurn],
+    tools: &[crate::services::agents::ToolDefinition],
+) -> Result<AgentCompletion, AttemptStop> {
+    let remaining = attempt_remaining(env)?;
+    let llm = call_subtask_llm(
+        env.provider,
+        env.run,
+        step.subtask_id,
+        step.decision,
+        step.purpose_str,
+        turns.to_vec(),
+        tools.to_vec(),
+        remaining,
+        env.run_tokens_used,
+        step.can_escalate,
+    );
+    llm.await
+        .map_err(|f| AttemptStop::escalatable(f.should_escalate, &f.reason))
+}
+
+fn attempt_remaining(env: &SubtaskEnv<'_>) -> Result<Duration, AttemptStop> {
+    if env.run_tokens_used.load(Ordering::Relaxed) >= env.budgets.token_budget {
+        return Err(AttemptStop::fatal("Orçamento de tokens excedido."));
+    }
+    env.deadline
+        .checked_duration_since(Instant::now())
+        .ok_or_else(|| AttemptStop::fatal("Tempo limite excedido."))
+}
+
+fn final_outcome(
+    env: &SubtaskEnv<'_>,
+    subtask_id: i64,
+    completion: AgentCompletion,
+    citations: Vec<ToolCitation>,
+    can_escalate: bool,
+) -> Result<SubtaskOutcome, AttemptStop> {
+    if completion.content.trim().is_empty() {
+        return Err(AttemptStop::escalatable(can_escalate, "Resposta vazia do provedor."));
+    }
+    Ok(SubtaskOutcome {
+        subtask_id,
+        agent_type: env.agent_type,
+        succeeded: true,
+        text: completion.content,
+        citations,
+    })
+}
+
+fn assistant_tool_turn(completion: AgentCompletion) -> AgentTurn {
+    let continuation = completion.continuation.unwrap_or_else(|| ProviderContinuation {
+        provider: completion.provider.clone(),
+        model: completion.model.clone(),
+        opaque: Vec::new(),
+    });
+    AgentTurn::AssistantToolCalls {
+        content: completion.content,
+        calls: completion.tool_calls,
+        continuation,
+    }
+}
+
+async fn run_tools_until_deadline(
+    env: &SubtaskEnv<'_>,
+    subtask_id: i64,
+    calls: &[crate::services::agents::ToolCall],
+    turns: &mut Vec<AgentTurn>,
+    citations: &mut Vec<ToolCitation>,
+) -> Result<(), AttemptStop> {
+    let exec = run_tool_calls(env, subtask_id, calls, turns, citations);
+    match tokio::time::timeout_at(env.deadline.into(), exec).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(failure_reason)) => Err(AttemptStop::fatal(failure_reason)),
+        Err(_) => Err(AttemptStop::fatal("timeout")),
+    }
+}
+
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_subtask<'a>(
-    provider: &'a dyn LlmProvider,
-    user: &'a User,
-    run: &'a AgentRun,
+    env: SubtaskEnv<'a>,
     mut subtask: AgentSubtask,
-    agent_type: SubagentType,
     objective: &'a str,
-    linked_case_id: Option<i64>,
-    allow_proposals: bool,
-    budgets: &'a RuntimeBudgets,
     routing: &'a RunRoutingContext,
-    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
-    run_tokens_used: &'a AtomicU64,
-    deadline: Instant,
 ) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>> {
     Box::pin(async move {
         if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
-            return failed_subtask_outcome(subtask.id, agent_type, format!("Erro interno: {err}"));
+            return failed_subtask_outcome(subtask.id, env.agent_type, format!("Erro interno: {err}"));
         }
-
-        let user_prompt = match linked_case_id {
+        let user_prompt = match env.linked_case_id {
             Some(id) => format!("Processo vinculado (legal_case_id): {id}\nObjetivo: {objective}"),
             None => objective.to_string(),
         };
-        let purpose = RoutingPurpose::Subagente(agent_type);
-        let purpose_str = purpose.as_str();
-        let mut subtask_tokens: u64 = 0;
-        let mut total_steps_used: i32 = 0;
-        let mut prev_tier: Option<ModelTier> = None;
-        let mut last_failure_reason = String::from("Falha na execução da subtarefa.");
-
-        for retry_count in 0..=1usize {
-            let features = RoutingFeatures {
-                estimated_input_chars: user_prompt.len(),
-                has_attachments: false,
-                tool_steps_used: 0,
-                retry_count,
-                user_mode: routing.user_mode,
-                is_read_only: routing.is_read_only,
-                classified_complexity: routing.classified_complexity,
-                ..Default::default()
-            };
-            let usage_now = live_usage(&routing.usage, run_tokens_used);
-            let decision = match agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now) {
-                Ok(d) => d,
-                Err(blocked) => {
-                    return mark_subtask_failed(
-                        subtask,
-                        agent_type,
-                        blocked.pt_br_message(),
-                        total_steps_used,
-                        subtask_tokens,
-                    )
-                    .await;
-                }
-            };
-
-            if retry_count == 1 && prev_tier == Some(decision.tier) {
-                return mark_subtask_failed(
-                    subtask,
-                    agent_type,
-                    &last_failure_reason,
-                    total_steps_used,
-                    subtask_tokens,
-                )
-                .await;
+        let mut totals = StepTotals::default();
+        let attempts = run_attempts(&env, subtask.id, &user_prompt, routing, &mut totals);
+        match Box::pin(attempts).await {
+            Ok(outcome) => {
+                let (steps, tokens) = (totals.steps, totals.tokens as i64);
+                Box::pin(mark_subtask_done(&mut subtask, outcome.text.clone(), steps, tokens)).await;
+                outcome
             }
-            prev_tier = Some(decision.tier);
-
-            let result = run_subtask_attempt(
-                provider,
-                user,
-                run,
-                &mut subtask,
-                agent_type,
-                &user_prompt,
-                linked_case_id,
-                allow_proposals,
-                budgets,
-                &decision,
-                &purpose_str,
-                connector_transport.clone(),
-                run_tokens_used,
-                deadline,
-                retry_count == 0,
-            )
-            .await;
-
-            subtask_tokens += result.tokens_used;
-            total_steps_used += result.steps_used;
-            last_failure_reason = result.failure_reason;
-
-            if let Some(outcome) = result.outcome {
-                Box::pin(mark_subtask_done(
-                    &mut subtask,
-                    outcome.text.clone(),
-                    total_steps_used,
-                    subtask_tokens as i64,
-                ))
-                .await;
-                return outcome;
-            }
-
-            if !result.should_escalate {
-                break;
-            }
+            Err(reason) => mark_subtask_failed(subtask, env.agent_type, &reason, totals.steps, totals.tokens).await,
         }
-
-        mark_subtask_failed(
-            subtask,
-            agent_type,
-            &last_failure_reason,
-            total_steps_used,
-            subtask_tokens,
-        )
-        .await
     })
+}
+
+/// Runs the first attempt and, when it asks for it, one retry on a stronger tier. `Err` carries the
+/// last failure reason.
+async fn run_attempts(
+    env: &SubtaskEnv<'_>,
+    subtask_id: i64,
+    user_prompt: &str,
+    routing: &RunRoutingContext,
+    totals: &mut StepTotals,
+) -> Result<SubtaskOutcome, String> {
+    let purpose = RoutingPurpose::Subagente(env.agent_type);
+    let purpose_str = purpose.as_str();
+    let mut prev_tier: Option<ModelTier> = None;
+    let mut last_failure_reason = String::from("Falha na execução da subtarefa.");
+
+    for retry_count in 0..=1usize {
+        let features = stage_features(routing, user_prompt.len(), false, retry_count);
+        let usage_now = live_usage(&routing.usage, env.run_tokens_used);
+        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now)
+            .map_err(|blocked| blocked.pt_br_message().to_string())?;
+        if retry_count == 1 && prev_tier == Some(decision.tier) {
+            break;
+        }
+        prev_tier = Some(decision.tier);
+
+        let attempt = run_subtask_attempt(env, subtask_id, user_prompt, &decision, &purpose_str, retry_count == 0);
+        let result = attempt.await;
+        totals.tokens += result.tokens_used;
+        totals.steps += result.steps_used;
+        if let Some(outcome) = result.outcome {
+            return Ok(outcome);
+        }
+        last_failure_reason = result.failure_reason;
+        if !result.should_escalate {
+            break;
+        }
+    }
+    Err(last_failure_reason)
 }
 
 #[inline(never)]

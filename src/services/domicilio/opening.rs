@@ -15,8 +15,8 @@ use laravel::time::ToSpan;
 use serde_json::json;
 
 use super::outcomes::{self, Applied};
-use super::sync::auth_for;
-use super::{DomicilioApi, ListQuery, OpenResult};
+use super::sync::{auth_for, ensure_tenant};
+use super::{CommunicationContent, DomicilioApi, ListQuery, OpenResult};
 use crate::models::court::time_zone_for;
 use crate::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
@@ -27,6 +27,9 @@ use crate::models::{User, record_activity};
 
 /// A claim older than this is considered abandoned (the request died mid-way) and may be taken again.
 const CLAIM_MINUTES: i64 = 5;
+
+const NO_CREDENTIALS: &str = "Cadastre as credenciais da API desta empresa antes de abrir comunicações.";
+const ALREADY_CLAIMED: &str = "Esta comunicação já foi aberta ou está sendo aberta por outra pessoa.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Opened {
@@ -46,93 +49,85 @@ pub async fn open(
     representative: &DomicilioRepresentative,
     confirmation_text: String,
 ) -> laravel::Result<Result<Opened, String>> {
-    let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
-        return Ok(Err(
-            "Cadastre as credenciais da API desta empresa antes de abrir comunicações.".to_string(),
-        ));
+    let auth = match claim_and_authenticate(api, client, &communication, representative).await? {
+        Ok(auth) => auth,
+        Err(message) => return Ok(Err(message)),
     };
-    if !claim(&communication).await? {
-        return Ok(Err(
-            "Esta comunicação já foi aberta ou está sendo aberta por outra pessoa.".to_string(),
-        ));
-    }
-
-    let mut auth = auth_for(client, &credential, representative);
-    if auth.tenant_id.is_none() {
-        match api.whoami(&auth).await {
-            Ok(tenant) => {
-                update!(credential {
-                    tenant_id: Some(tenant.clone())
-                })
-                .await?;
-                auth.tenant_id = Some(tenant);
-            }
-            Err(error) => {
-                release(&communication).await?;
-                return Ok(Err(error.message_pt()));
-            }
-        }
-    }
-
-    let process = communication.process_number();
-    let result = api.open(&auth, &process, &communication.source_id).await;
-
-    let legal_case = outcomes::linked_case(&communication).await?;
-    let court = outcomes::court_of(&communication, legal_case.as_ref());
-    let zone = time_zone_for(&court).await?;
-    let now = laravel::now();
-    let local = now.in_tz(&zone)?;
-    let opening = |result: &'static str, http_status: Option<u16>| NewOpening {
+    let result = api
+        .open(&auth, &communication.process_number(), &communication.source_id)
+        .await;
+    let ctx = OpeningCtx {
         client,
         communication: &communication,
-        user_id: user.id,
+        user,
         cpf: representative.cpf.as_str(),
-        opened_at: now.timestamp(),
-        court_local_at: local.to_string(),
-        court_time_zone: zone.clone(),
-        court_local_date: local.date(),
-        http_status,
-        result,
-        confirmation_text: confirmation_text.clone(),
+        confirmation_text,
+        stamp: CourtStamp::now(&communication).await?,
     };
+    let recorded = match ctx.record_result(result).await? {
+        Ok(recorded) => recorded,
+        Err(message) => return Ok(Err(message)),
+    };
+    let stamp = ctx.stamp;
+    let opened = finish_opening(api, &auth, client, user, communication, stamp, recorded).await?;
+    Ok(Ok(opened))
+}
 
-    let (content, already) = match result {
-        Err(error) => {
-            DomicilioOpening::record(opening(OPENING_FAILED, error.http_status)).await?;
-            release(&communication).await?;
-            log(
-                &communication,
-                user,
-                "domicilio.opening_failed",
-                json!({ "http_status": error.http_status }),
-            )
-            .await?;
-            return Ok(Err(error.message_pt()));
-        }
-        Ok(OpenResult::Opened(content)) => {
-            DomicilioOpening::record(opening(OPENING_OPENED, Some(200))).await?;
-            (Some(content), false)
-        }
-        Ok(OpenResult::AlreadyOpened) => {
-            DomicilioOpening::record(opening(OPENING_ALREADY_OPENED, Some(422))).await?;
-            (None, true)
-        }
+/// Claims the row (one request wins) and authenticates; the claim is released when the tenant lookup fails.
+async fn claim_and_authenticate(
+    api: &dyn DomicilioApi,
+    client: &DomicilioClient,
+    communication: &DomicilioCommunication,
+    representative: &DomicilioRepresentative,
+) -> laravel::Result<Result<super::ApiAuth, String>> {
+    let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
+        return Ok(Err(NO_CREDENTIALS.to_string()));
     };
+    if !claim(communication).await? {
+        return Ok(Err(ALREADY_CLAIMED.to_string()));
+    }
+    let mut auth = auth_for(client, &credential, representative);
+    if let Err(message) = ensure_tenant(api, &mut auth, &mut credential).await? {
+        release(communication).await?;
+        return Ok(Err(message));
+    }
+    Ok(Ok(auth))
+}
 
-    let mut communication = communication;
-    let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED {
-        // Ciência happened (now, or earlier in the portal when HTTP 422), so the deadline must exist.
-        OUTCOME_PENDING.to_string()
-    } else {
-        communication.outcome.clone()
-    };
+/// What the API returned once the opening log is written.
+struct Recorded {
+    content: Option<CommunicationContent>,
+    /// HTTP 422: ciência had already been taken elsewhere.
+    already: bool,
+}
+
+/// Ciência happened (now, or earlier in the portal when HTTP 422), so the deadline must exist.
+fn outcome_after_ciencia(outcome: &str) -> String {
+    match outcome {
+        OUTCOME_CITATION_NOT_CONFIRMED => OUTCOME_PENDING.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Stores the opened state on the communication, logs it and creates the deadline right away.
+async fn finish_opening(
+    api: &dyn DomicilioApi,
+    auth: &super::ApiAuth,
+    client: &DomicilioClient,
+    user: &User,
+    mut communication: DomicilioCommunication,
+    stamp: CourtStamp,
+    recorded: Recorded,
+) -> laravel::Result<Opened> {
+    let Recorded { content, already } = recorded;
     let portal_ciencia_on = if already {
-        ciencia_taken_elsewhere(api, &auth, &communication, &zone).await
+        ciencia_taken_elsewhere(api, auth, &communication, &stamp.zone).await
     } else {
         communication.portal_ciencia_on
     };
+    let outcome = outcome_after_ciencia(&communication.outcome);
     update!(communication {
-        opened_at: Some(now.timestamp()),
+        opened_at: Some(stamp.opened_at),
         opened_by_id: Some(user.id),
         content: content,
         portal_status: STATUS_AWARE.to_string(),
@@ -140,20 +135,101 @@ pub async fn open(
         outcome: outcome,
     })
     .await?;
-    log(
-        &communication,
-        user,
-        "domicilio.opened",
-        json!({ "result": if already { OPENING_ALREADY_OPENED } else { OPENING_OPENED }, "court_time_zone": zone }),
-    )
-    .await?;
+    let opening_result = if already {
+        OPENING_ALREADY_OPENED
+    } else {
+        OPENING_OPENED
+    };
+    let metadata = json!({ "result": opening_result, "court_time_zone": stamp.zone });
+    log(&communication, user, "domicilio.opened", metadata).await?;
 
     let applied = Box::pin(outcomes::apply(client, communication, Some(user.id))).await?;
-    Ok(Ok(if already {
+    Ok(if already {
         Opened::Before(applied)
     } else {
         Opened::Now(applied)
-    }))
+    })
+}
+
+/// The instant of the opening and its court-local rendering (#103 G1 zone resolver).
+struct CourtStamp {
+    opened_at: laravel::time::Timestamp,
+    court_local_at: String,
+    zone: String,
+    court_local_date: laravel::time::civil::Date,
+}
+
+impl CourtStamp {
+    async fn now(communication: &DomicilioCommunication) -> laravel::Result<Self> {
+        let legal_case = outcomes::linked_case(communication).await?;
+        let court = outcomes::court_of(communication, legal_case.as_ref());
+        let zone = time_zone_for(&court).await?;
+        let now = laravel::now();
+        let local = now.in_tz(&zone)?;
+        Ok(Self {
+            opened_at: now.timestamp(),
+            court_local_at: local.to_string(),
+            court_local_date: local.date(),
+            zone,
+        })
+    }
+}
+
+struct OpeningCtx<'a> {
+    client: &'a DomicilioClient,
+    communication: &'a DomicilioCommunication,
+    user: &'a User,
+    cpf: &'a str,
+    confirmation_text: String,
+    stamp: CourtStamp,
+}
+
+impl OpeningCtx<'_> {
+    fn row(&self, result: &'static str, http_status: Option<u16>) -> NewOpening<'_> {
+        NewOpening {
+            client: self.client,
+            communication: self.communication,
+            user_id: self.user.id,
+            cpf: self.cpf,
+            opened_at: self.stamp.opened_at,
+            court_local_at: self.stamp.court_local_at.clone(),
+            court_time_zone: self.stamp.zone.clone(),
+            court_local_date: self.stamp.court_local_date,
+            http_status,
+            result,
+            confirmation_text: self.confirmation_text.clone(),
+        }
+    }
+
+    /// Writes the immutable opening log for the API result: `(content, already_opened)`, or the user message on failure.
+    async fn record_result(
+        &self,
+        result: Result<OpenResult, super::ApiError>,
+    ) -> laravel::Result<Result<Recorded, String>> {
+        match result {
+            Err(error) => {
+                DomicilioOpening::record(self.row(OPENING_FAILED, error.http_status)).await?;
+                release(self.communication).await?;
+                let metadata = json!({ "http_status": error.http_status });
+                log(self.communication, self.user, "domicilio.opening_failed", metadata).await?;
+                Ok(Err(error.message_pt()))
+            }
+            Ok(OpenResult::Opened(content)) => {
+                DomicilioOpening::record(self.row(OPENING_OPENED, Some(200))).await?;
+                Ok(Ok(Recorded {
+                    content: Some(content),
+                    already: false,
+                }))
+            }
+            Ok(OpenResult::AlreadyOpened) => {
+                DomicilioOpening::record(self.row(OPENING_ALREADY_OPENED, Some(422))).await?;
+                Ok(Ok(Recorded {
+                    content: None,
+                    already: true,
+                }))
+            }
+        }
+    }
 }
 
 /// `UPDATE … WHERE opened_at IS NULL AND (no claim or a stale one)`: exactly one request wins.
