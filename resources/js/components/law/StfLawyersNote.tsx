@@ -16,7 +16,7 @@ export default function StfLawyersNote({ caseNumber }: { caseNumber: string | nu
     return (
         <aside
             aria-label="Intimações no STF"
-            className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+            className="rounded-card border border-border bg-warning-subtle p-4 text-sm text-warning-emphasis"
         >
             Basta o nome de um dos advogados constituídos na publicação para o prazo correr (RISTF art. 82, § 2º);
             monitore pelo número do processo e por todos os patronos constituídos.
