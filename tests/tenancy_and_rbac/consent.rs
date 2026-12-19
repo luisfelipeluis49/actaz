@@ -86,10 +86,10 @@ async fn create_consent_lead(app: &Application, firm: &Firm, admin: &User, name:
         .await
         .assert_redirect();
 
-    Ok(Contact::query()
+    Contact::query()
         .filter(Contact::firm_id.eq(firm.id) & Contact::name.eq(name))
         .first_or_fail()
-        .await?)
+        .await
 }
 
 async fn post_interaction(app: &Application, admin: &User, contact: &Contact) {
