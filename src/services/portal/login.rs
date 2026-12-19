@@ -3,20 +3,19 @@ use std::time::{Duration, Instant};
 
 use crate::jobs::DeliverMailOutbox;
 use crate::mail::PortalLoginCodeMail;
-use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken, PortalSession};
+use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken};
 use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, NewOutboxMail};
 use laravel::config::app::Environment;
 use laravel::crypt;
 use laravel::db;
-use laravel::model::{create, update};
 use laravel::queue;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
+use super::login_tx::complete_login;
 use super::{
-    LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, SESSION_MAX_HOURS, TOKEN_TTL_MINUTES,
-    ct_eq_str, email_hash, generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
-    trimmed_or_none,
+    LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, TOKEN_TTL_MINUTES, ct_eq_str, email_hash,
+    generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
 };
 
 const MIN_LOGIN_RESPONSE_MS: u64 = 150;
@@ -35,6 +34,9 @@ pub async fn request_login(
         run_dummy_crypto_work()?;
     }
     enforce_timing_floor(started).await;
+    if issued {
+        let _ = queue::dispatch(DeliverMailOutbox::default()).await;
+    }
     Ok(())
 }
 
@@ -59,9 +61,6 @@ async fn try_issue_login(
     }
 
     let inserted = issue_login_tokens_and_enqueue_mail(firm, &contact, &normalized, base_origin, now).await?;
-    if inserted.is_some() {
-        let _ = queue::dispatch(DeliverMailOutbox::default()).await;
-    }
 
     record_audit(
         firm.id,
@@ -75,7 +74,7 @@ async fn try_issue_login(
     )
     .await?;
 
-    Ok(true)
+    Ok(inserted.is_some())
 }
 
 /// Runs equivalent hash and encryption work on non-issuing branches to minimize timing differences.
@@ -317,21 +316,19 @@ async fn find_open_otp_tokens(firm_id: i64, e_hash: &str, now: Timestamp) -> lar
         .await
 }
 
-/// Counts a wrong OTP attempt across all open tokens for the email, burning any that reach the cap.
+/// Counts a wrong OTP attempt across all open tokens without burning `consumed_at` (preserves magic links).
 async fn record_failed_otp_batch(
     firm: &Firm,
     tokens: &[PortalLoginToken],
-    now: Timestamp,
+    _now: Timestamp,
     ip: Option<&str>,
     user_agent: Option<&str>,
 ) -> laravel::Result<()> {
-    let max_attempts = MAX_OTP_ATTEMPTS;
     let mut last_attempts = 1;
     for token in tokens {
         let next_attempts: i32 = db::query!(
             "UPDATE portal_login_tokens
-             SET attempt_count = attempt_count + 1,
-                 consumed_at = CASE WHEN attempt_count + 1 >= {max_attempts} THEN {now} ELSE consumed_at END
+             SET attempt_count = attempt_count + 1
              WHERE id = {token.id} AND firm_id = {firm.id} AND consumed_at IS NULL
              RETURNING attempt_count"
         )
@@ -351,63 +348,6 @@ async fn record_failed_otp_batch(
         json!({ "attempts": last_attempts }),
     )
     .await
-}
-
-async fn complete_login(
-    firm: &Firm,
-    token: &mut PortalLoginToken,
-    ip: Option<&str>,
-    user_agent: Option<&str>,
-) -> laravel::Result<Option<(Contact, String)>> {
-    let now = laravel::now().timestamp();
-    let Some((contact, access)) = load_login_subject(firm.id, token.contact_id).await? else {
-        return Ok(None);
-    };
-
-    if !consume_token(firm, token, now).await? {
-        return Ok(None);
-    }
-    invalidate_other_tokens(firm.id, contact.id, now).await?;
-    activate_portal_access(access, now).await?;
-    let raw_session = create_session(firm, &contact, now, ip, user_agent).await?;
-
-    record_audit(
-        firm.id,
-        Some(contact.id),
-        None,
-        None,
-        "portal.login.succeeded",
-        ip,
-        user_agent,
-        json!({}),
-    )
-    .await?;
-
-    Ok(Some((contact, raw_session)))
-}
-
-async fn activate_portal_access(mut access: PortalAccess, now: Timestamp) -> laravel::Result<()> {
-    let activated_at = access.activated_at.or(Some(now));
-    let privacy_acknowledged_at = access.privacy_acknowledged_at.or(Some(now));
-    update!(access {
-        status: "ativo".to_string(),
-        activated_at: activated_at,
-        privacy_acknowledged_at: privacy_acknowledged_at,
-        last_login_at: Some(now),
-    })
-    .await?;
-    Ok(())
-}
-
-/// Invalidates remaining unused tokens for `contact_id` once a real login succeeds.
-async fn invalidate_other_tokens(firm_id: i64, contact_id: i64, now: Timestamp) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE portal_login_tokens SET consumed_at = {now}
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND consumed_at IS NULL"
-    )
-    .update()
-    .await?;
-    Ok(())
 }
 
 /// The contact and portal access behind a token, when both still allow logging in.
@@ -430,38 +370,4 @@ pub(super) async fn load_login_subject(
         return Ok(None);
     }
     Ok(Some((contact, access)))
-}
-
-/// Single-use: consumes the token atomically. Returns false when another request already used it.
-async fn consume_token(firm: &Firm, token: &PortalLoginToken, now: Timestamp) -> laravel::Result<bool> {
-    let updated = db::query!(
-        "UPDATE portal_login_tokens SET consumed_at = {now}
-         WHERE id = {token.id} AND firm_id = {firm.id} AND consumed_at IS NULL"
-    )
-    .update()
-    .await?;
-    Ok(updated != 0)
-}
-
-async fn create_session(
-    firm: &Firm,
-    contact: &Contact,
-    now: Timestamp,
-    ip: Option<&str>,
-    user_agent: Option<&str>,
-) -> laravel::Result<String> {
-    let raw_session = generate_token();
-    let session_hash = sha256_hex(&raw_session);
-    create!(PortalSession {
-        firm_id: firm.id,
-        contact_id: contact.id,
-        token_hash: session_hash,
-        ip_address_encrypted: trimmed_or_none(ip),
-        user_agent_encrypted: trimmed_or_none(user_agent),
-        last_activity_at: now,
-        expires_at: now + SESSION_MAX_HOURS.hours(),
-        revoked_at: None::<Timestamp>,
-    })
-    .await?;
-    Ok(raw_session)
 }

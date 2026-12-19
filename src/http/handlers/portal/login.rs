@@ -87,7 +87,8 @@ pub async fn show_magic_confirm(Query(query): Query<MagicQuery>, request: Reques
     let firm = resolve_public_firm(&request)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let token = query.token.unwrap_or_default().trim().to_owned();
+    let raw = query.token.unwrap_or_default().trim().to_owned();
+    let token = if raw.len() <= 256 { raw } else { String::new() };
     let has_token = !token.is_empty();
     Ok(inertia::render(
         "Portal/MagicConfirm",

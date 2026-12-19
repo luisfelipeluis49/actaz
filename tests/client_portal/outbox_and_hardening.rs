@@ -245,3 +245,23 @@ async fn per_firm_auth_rate_limit_throttles_cross_ip_flood(app: Application) -> 
         .assert_status(429);
     Ok(())
 }
+
+#[laravel::test]
+async fn failed_otp_lockout_preserves_unused_magic_link(app: Application) -> laravel::Result<()> {
+    let (_firm_a, admin_a, _collab, _firm_b, _admin_b, contact, _case) = setup_fixture().await?;
+    let fake_mail = mail::fake();
+    invite_contact(&app, &admin_a, &contact).await;
+
+    let magic = request_and_extract_magic(&app, &fake_mail, 0).await?;
+    for _ in 0..5 {
+        app.post("/portal/codigo")
+            .form([("email", "ana@cliente.com.br"), ("code", "000000")])
+            .await
+            .assert_redirect();
+    }
+
+    let login_res = app.post("/portal/magic").form([("token", magic.as_str())]).await;
+    login_res.assert_redirect_to("/portal");
+    app.get("/portal").with_cookies_from(&login_res).await.assert_ok();
+    Ok(())
+}
