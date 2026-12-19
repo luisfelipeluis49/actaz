@@ -54,7 +54,11 @@ async fn explain_actual_rows(tx: &mut db::Transaction<'_>, firm_id: i64, index: 
         .scalar::<serde_json::Value>()
         .await?
         .expect("explain json");
-    Ok(json_plan[0]["Plan"]["Actual Rows"].as_i64().unwrap_or(-1))
+    let actual = &json_plan[0]["Plan"]["Actual Rows"];
+    Ok(actual
+        .as_i64()
+        .or_else(|| actual.as_f64().map(|rows| rows.round() as i64))
+        .unwrap_or(-1))
 }
 
 #[laravel::test]
