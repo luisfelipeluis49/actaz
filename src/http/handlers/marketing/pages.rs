@@ -1,0 +1,177 @@
+use laravel::head::{self, Head};
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use super::contact::MARKETING_CONTACT_FLASH_KEY;
+use crate::config::site::Site;
+
+const LOGIN_URL: &str = "/login";
+const SITEMAP_PATHS: [&str; 4] = ["/", "/seguranca", "/planos", "/contato"];
+
+struct MarketingMeta {
+    component: &'static str,
+    path: &'static str,
+    page_type: &'static str,
+    title: &'static str,
+    description: &'static str,
+    og_image: &'static str,
+    og_image_alt: &'static str,
+    breadcrumb_label: Option<&'static str>,
+}
+
+const HOME_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Home",
+    path: "/",
+    page_type: "home",
+    title: "ERP jurídico em nuvem para escritórios de advocacia",
+    description: "ERP jurídico em nuvem para escritórios brasileiros: prazos determinísticos (Art. 219 CPC), publicações DJEN, CRM, financeiro, GED e sigilo por padrão.",
+    og_image: "/images/marketing/og-home.jpg",
+    og_image_alt: "ActaZ — ERP jurídico em nuvem para escritórios de advocacia brasileiros",
+    breadcrumb_label: None,
+};
+
+const SEGURANCA_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Seguranca",
+    path: "/seguranca",
+    page_type: "seguranca",
+    title: "Segurança, sigilo e LGPD",
+    description: "Isolamento por escritório, processos em segredo de justiça criptografados (Art. 189 CPC), prazos determinísticos e auditoria imutável no ActaZ.",
+    og_image: "/images/marketing/og-seguranca.jpg",
+    og_image_alt: "Segurança, sigilo processual e conformidade LGPD no ActaZ",
+    breadcrumb_label: Some("Segurança"),
+};
+
+const PLANOS_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Planos",
+    path: "/planos",
+    page_type: "planos",
+    title: "Planos sob consulta",
+    description: "Conheça os planos do ActaZ sob consulta para advogados autônomos e escritórios de advocacia, com implantação assistida e suporte em português.",
+    og_image: "/images/marketing/og-planos.jpg",
+    og_image_alt: "Planos sob consulta do ActaZ para escritórios de advocacia",
+    breadcrumb_label: Some("Planos"),
+};
+
+const CONTATO_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Contato",
+    path: "/contato",
+    page_type: "contato",
+    title: "Solicite uma demonstração",
+    description: "Solicite uma demonstração do ActaZ com dados fictícios e receba uma proposta sob consulta para o seu escritório de advocacia.",
+    og_image: "/images/marketing/og-contato.jpg",
+    og_image_alt: "Solicite uma demonstração do ActaZ para o seu escritório",
+    breadcrumb_label: Some("Contato"),
+};
+
+pub async fn home(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&HOME_META, None)
+}
+
+pub async fn seguranca(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&SEGURANCA_META, None)
+}
+
+pub async fn planos(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&PLANOS_META, None)
+}
+
+pub async fn contato(request: Request) -> laravel::Result<Page> {
+    let flash = contact_flash(&request);
+    render_marketing_page(&CONTATO_META, Some(flash))
+}
+
+pub async fn sitemap(_request: Request) -> laravel::Result<Response> {
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let origin = xml_escape(&canonical_origin()?);
+    let urls: String = SITEMAP_PATHS
+        .iter()
+        .map(|path| format!("<url><loc>{origin}{path}</loc></url>"))
+        .collect();
+    let response = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{urls}</urlset>"
+    )
+    .with_header("content-type", "application/xml; charset=utf-8");
+    if site.marketing_allow_indexing() {
+        Ok(response)
+    } else {
+        Ok(response.with_header("x-robots-tag", "noindex, nofollow"))
+    }
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+pub async fn robots(_request: Request) -> laravel::Result<Response> {
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let body = if site.marketing_allow_indexing() {
+        let origin = canonical_origin()?;
+        format!("User-agent: *\nAllow: /\nSitemap: {origin}/sitemap.xml\n")
+    } else {
+        "User-agent: *\nDisallow: /\n".to_owned()
+    };
+    Ok(body.with_header("content-type", "text/plain; charset=utf-8"))
+}
+
+fn render_marketing_page(meta: &MarketingMeta, contact_flash: Option<Option<Value>>) -> laravel::Result<Page> {
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let origin = canonical_origin()?;
+    let seo = build_seo(meta, &origin);
+    head::merge(Head::new().exact_title(format!("{} | ActaZ", meta.title)));
+
+    let page: Page = match contact_flash {
+        Some(flash) => inertia::render(
+            meta.component,
+            props! { seo, origin, loginUrl => LOGIN_URL, contactFlash => flash },
+        ),
+        None => inertia::render(meta.component, props! { seo, origin, loginUrl => LOGIN_URL }),
+    };
+
+    if site.marketing_allow_indexing() {
+        Ok(page)
+    } else {
+        Ok(page.with_header("x-robots-tag", "noindex, nofollow"))
+    }
+}
+
+fn build_seo(meta: &MarketingMeta, origin: &str) -> Value {
+    let canonical_url = format!("{origin}{}", meta.path);
+    let mut breadcrumbs = vec![json!({ "name": "Início", "url": format!("{origin}/") })];
+    if let Some(label) = meta.breadcrumb_label {
+        breadcrumbs.push(json!({ "name": label, "url": canonical_url }));
+    }
+    json!({
+        "title": meta.title,
+        "description": meta.description,
+        "canonicalUrl": canonical_url,
+        "ogImageUrl": format!("{origin}{}", meta.og_image),
+        "ogImageAlt": meta.og_image_alt,
+        "pageType": meta.page_type,
+        "breadcrumbs": breadcrumbs,
+    })
+}
+
+fn canonical_origin() -> laravel::Result<String> {
+    let config = laravel::config();
+    config
+        .section::<Site>()
+        .marketing_origin()
+        .ok_or_else(|| laravel::abort(404))
+}
+
+fn contact_flash(request: &Request) -> Option<Value> {
+    let message = request
+        .session()
+        .ok()
+        .and_then(|session| session.get::<String>(MARKETING_CONTACT_FLASH_KEY))?;
+    Some(json!({ "status": "sent", "message": message }))
+}

@@ -1,16 +1,19 @@
 use crate::services::whatsapp::BoxFuture;
 use laravel::http::client::reqwest;
-use laravel::http::client::reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
+use laravel::http::client::reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION};
 use serde_json::Value;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::error::{WhatsappError, WhatsappErrorKind, push_capped_chunk};
+use super::ssrf::PublicIpDnsResolver;
 use super::{DEFAULT_TIMEOUT_SECS, MAX_MEDIA_BYTES};
 
 #[derive(Clone, Debug)]
 pub struct TransportResponse {
     pub status: u16,
     pub content_type: Option<String>,
+    pub location: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -68,6 +71,8 @@ pub struct ReqwestWhatsappTransport {
 impl ReqwestWhatsappTransport {
     pub fn new() -> laravel::Result<Self> {
         let client = reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(PublicIpDnsResolver))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
             .build()
@@ -78,11 +83,13 @@ impl ReqwestWhatsappTransport {
 
 fn auth_headers(bearer_token: &str, is_json: bool) -> Result<HeaderMap, WhatsappError> {
     let mut headers = HeaderMap::new();
-    let mut auth = HeaderValue::from_str(&format!("Bearer {bearer_token}")).map_err(|_| WhatsappError {
-        kind: WhatsappErrorKind::InvalidToken { code: 190 },
-    })?;
-    auth.set_sensitive(true);
-    headers.insert(AUTHORIZATION, auth);
+    if !bearer_token.is_empty() {
+        let mut auth = HeaderValue::from_str(&format!("Bearer {bearer_token}")).map_err(|_| WhatsappError {
+            kind: WhatsappErrorKind::InvalidToken { code: 190 },
+        })?;
+        auth.set_sensitive(true);
+        headers.insert(AUTHORIZATION, auth);
+    }
     if is_json {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     }
@@ -114,12 +121,18 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
                 .get(CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
+            let location = resp
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let bytes = resp.bytes().await.map_err(|_| WhatsappError {
                 kind: WhatsappErrorKind::Transport,
             })?;
             Ok(TransportResponse {
                 status,
                 content_type,
+                location,
                 body: bytes.to_vec(),
             })
         })
@@ -158,13 +171,14 @@ async fn read_capped(mut resp: reqwest::Response) -> Result<TransportResponse, W
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let location = resp
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     if resp.content_length().is_some_and(|len| len > MAX_MEDIA_BYTES as u64) {
         return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status,
-                code: None,
-                message: "Media exceeds maximum allowed size".to_string(),
-            },
+            kind: WhatsappErrorKind::MediaTooLarge,
         });
     }
     let mut buf = Vec::new();
@@ -174,6 +188,7 @@ async fn read_capped(mut resp: reqwest::Response) -> Result<TransportResponse, W
     Ok(TransportResponse {
         status,
         content_type,
+        location,
         body: buf,
     })
 }

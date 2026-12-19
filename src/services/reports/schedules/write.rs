@@ -171,6 +171,15 @@ pub async fn update_schedule(
     now: Timestamp,
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
+        let locked = tx
+            .query("SELECT id FROM scheduled_reports WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(schedule_id)
+            .scalar::<i64>()
+            .await?;
+        if locked.is_none() {
+            return Err(laravel::abort(404));
+        }
         update_schedule_row(tx, firm_id, schedule_id, data, next_run_at, now).await?;
         sync_recipients(tx, firm_id, schedule_id, &data.recipient_user_ids, now).await
     })

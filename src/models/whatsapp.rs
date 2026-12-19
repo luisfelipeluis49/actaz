@@ -111,6 +111,9 @@ pub struct WhatsappMessage {
     #[default]
     pub delivery_status: String,
     pub error_code: Option<String>,
+    pub vault_document_id: Option<i64>,
+    pub media_mime_type: Option<String>,
+    pub media_status: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

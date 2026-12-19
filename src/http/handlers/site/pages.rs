@@ -6,7 +6,8 @@ use serde_json::json;
 
 use super::seo::{canonical_origin, merge_site_title, public_identity, site_seo};
 use crate::config::services::Gemini;
-use crate::http::middleware::resolve_firm::resolve_public_firm;
+use crate::http::handlers::marketing;
+use crate::http::middleware::resolve_firm::{is_marketing_request, resolve_public_firm};
 use crate::models::firm::LegacyRevocationContact;
 use crate::services::site_assistant;
 use crate::services::site_theme;
@@ -14,6 +15,9 @@ use crate::support::br_phone::normalize_phone;
 use crate::support::practice_areas::PRACTICE_AREAS;
 
 pub async fn home(request: Request) -> laravel::Result<Page> {
+    if is_marketing_request(&request) {
+        return marketing::home(request).await;
+    }
     render_site_page(&request, "Site/Home", "/", "Home").await
 }
 
@@ -50,6 +54,9 @@ pub async fn clients(request: Request) -> laravel::Result<Page> {
 }
 
 pub async fn contact(request: Request) -> laravel::Result<Page> {
+    if is_marketing_request(&request) {
+        return marketing::contato(request).await;
+    }
     render_site_page(&request, "Site/Contact", "/contato", "Contato").await
 }
 
@@ -120,6 +127,9 @@ pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Resu
 }
 
 pub async fn sitemap(request: Request) -> laravel::Result<Response> {
+    if is_marketing_request(&request) {
+        return marketing::sitemap(request).await;
+    }
     let firm = resolve_public_firm(&request).await?;
     let origin = canonical_origin(firm.as_ref());
     let paths = [
@@ -148,6 +158,9 @@ pub async fn sitemap(request: Request) -> laravel::Result<Response> {
 }
 
 pub async fn robots(request: Request) -> laravel::Result<Response> {
+    if is_marketing_request(&request) {
+        return marketing::robots(request).await;
+    }
     let firm = resolve_public_firm(&request).await?;
     let sitemap = canonical_origin(firm.as_ref())
         .map(|origin| format!("Sitemap: {origin}/sitemap.xml\n"))

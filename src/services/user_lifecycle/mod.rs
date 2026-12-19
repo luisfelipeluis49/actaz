@@ -77,6 +77,7 @@ pub async fn revoke_member_access(firm_id: i64, user_id: i64) -> laravel::Result
     db::query!("DELETE FROM connector_oauth_states WHERE firm_id = {firm_id} AND user_id = {user_id}")
         .delete()
         .await?;
+    crate::services::public_api::revoke_all_for_member(firm_id, user_id).await?;
     db::query!(
         "UPDATE break_glass_requests SET status = 'revoked', updated_at = {now_ts}
          WHERE firm_id = {firm_id} AND requester_user_id = {user_id} AND status IN ('pending', 'approved')"

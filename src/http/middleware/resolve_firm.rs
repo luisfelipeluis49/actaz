@@ -23,16 +23,34 @@ impl FirmContext {
     }
 }
 
+pub fn is_marketing_request(request: &Request) -> bool {
+    let config = laravel::config();
+    config.section::<Site>().is_marketing_host(&request.host())
+}
+
+#[middleware]
+pub async fn require_marketing_host(request: Request, next: Next) -> laravel::Result<Response> {
+    if !is_marketing_request(&request) {
+        return Err(laravel::abort(404));
+    }
+    Ok(next.run(request).await)
+}
+
 pub async fn resolve_public_firm(request: &Request) -> laravel::Result<Option<Firm>> {
-    // The framework resolves the trusted host and strips its port.
+    // Marketing host never resolves to a tenant firm or the development fallback slug.
     let host = request.host();
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    if site.is_marketing_host(&host) {
+        return Err(laravel::abort(404));
+    }
+
+    // The framework resolves the trusted host and strips its port.
     let domain = host.strip_suffix('.').unwrap_or(&host).to_ascii_lowercase();
     if let Some(firm) = Firm::query().filter(Firm::domain.eq(domain)).first().await? {
         return Ok(Some(firm));
     }
 
-    let config = laravel::config();
-    let site = config.section::<Site>();
     let Some(slug) = site.development_fallback_slug() else {
         return Err(laravel::abort(404));
     };

@@ -43,19 +43,22 @@ struct ActiveRecipient {
     email: String,
 }
 
-/// Claims due active schedules atomically and enqueues per-recipient reports via `mail_outbox`.
+/// Claims due active schedules in bounded batches until drained and enqueues per-recipient reports via `mail_outbox`.
 pub async fn run_due_schedules(now: Timestamp) -> laravel::Result<RunSummary> {
     let run_for_date = sao_paulo_date(now)?;
-    let claimed = claim_due_schedules(now).await?;
-    let mut summary = RunSummary {
-        schedules_claimed: claimed.len() as u64,
-        ..RunSummary::default()
-    };
+    let mut summary = RunSummary::default();
 
-    for schedule in &claimed {
-        let (enqueued, skipped) = execute_schedule(schedule, run_for_date).await?;
-        summary.recipients_enqueued += enqueued;
-        summary.recipients_skipped += skipped;
+    loop {
+        let claimed = claim_due_schedules(now).await?;
+        if claimed.is_empty() {
+            break;
+        }
+        summary.schedules_claimed += claimed.len() as u64;
+        for schedule in &claimed {
+            let (enqueued, skipped) = execute_schedule(schedule, run_for_date).await?;
+            summary.recipients_enqueued += enqueued;
+            summary.recipients_skipped += skipped;
+        }
     }
 
     Ok(summary)
@@ -176,12 +179,26 @@ async fn deliver_to_recipient(
     .await?;
 
     let csv = reports::to_csv(&report);
-    let export_kind = format!("scheduled_report_{}", schedule.report_tab);
-    export_guard::record_export(schedule.firm_id, recipient.user_id, &export_kind, report.rows.len()).await?;
-
     let (subject, body) = format_email(schedule, &report, period, &csv, run_for_date);
-    let dedupe_key = format!("scheduled_report:{}:{}:{run_for_date}", schedule.id, recipient.user_id);
+    let enqueued = enqueue_report_mail(schedule, recipient, run_for_date, subject, body).await?;
 
+    if enqueued {
+        let export_kind = format!("scheduled_report_{}", schedule.report_tab);
+        export_guard::record_scheduled_export(schedule.firm_id, recipient.user_id, &export_kind, report.rows.len())
+            .await?;
+    }
+
+    Ok(enqueued)
+}
+
+async fn enqueue_report_mail(
+    schedule: &ClaimedSchedule,
+    recipient: &ActiveRecipient,
+    run_for_date: Date,
+    subject: String,
+    body: String,
+) -> laravel::Result<bool> {
+    let dedupe_key = format!("scheduled_report:{}:{}:{run_for_date}", schedule.id, recipient.user_id);
     let inserted = mail_outbox::enqueue_and_dispatch(NewOutboxMail {
         firm_id: schedule.firm_id,
         recipient_user_id: Some(recipient.user_id),
@@ -192,7 +209,6 @@ async fn deliver_to_recipient(
         dedupe_key: Some(dedupe_key),
     })
     .await?;
-
     Ok(inserted.is_some())
 }
 
@@ -318,9 +334,11 @@ fn format_numeric_metric(format: &str, value: Option<i64>) -> String {
     let Some(n) = value else {
         return "—".to_string();
     };
+    let sign = if n < 0 { "-" } else { "" };
+    let abs = n.unsigned_abs();
     match format {
-        "brl" => format!("R$ {:.2}", (n as f64) / 100.0).replace('.', ","),
-        "pct_bp" => format!("{:.2}%", (n as f64) / 100.0).replace('.', ","),
+        "brl" => format!("{sign}R$ {},{:02}", abs / 100, abs % 100),
+        "pct_bp" => format!("{sign}{},{:02}%", abs / 100, abs % 100),
         "days" => format!("{n} dia(s)"),
         _ => n.to_string(),
     }

@@ -5,6 +5,7 @@ use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
 use crate::models::ScheduledReport;
+use crate::models::scheduled_report::user_has_tab_permission;
 use crate::services::mail_outbox::{CATEGORY_SCHEDULED_REPORT, OutboxFailureRow};
 
 #[derive(Serialize)]
@@ -66,7 +67,7 @@ struct RunRow {
 }
 
 /// Lists scheduled reports visible to `user_id` inside `firm_id`.
-/// Managers see all firm schedules; non-managers see only schedules where they are a recipient.
+/// Managers see firm schedules for tabs they can access; non-managers see only their own subscriptions.
 pub async fn list_for_user(firm_id: i64, user_id: i64, can_manage: bool) -> laravel::Result<Vec<ScheduledReportView>> {
     let schedules = load_schedules(firm_id, user_id, can_manage).await?;
     if schedules.is_empty() {
@@ -74,24 +75,32 @@ pub async fn list_for_user(firm_id: i64, user_id: i64, can_manage: bool) -> lara
     }
     let ids: Vec<i64> = schedules.iter().map(|s| s.id).collect();
     let mut recipients_map = load_recipients(firm_id, &ids).await?;
-    let mut runs_map = load_recent_runs(firm_id, &ids).await?;
+    let mut runs_map = if can_manage {
+        load_recent_runs(firm_id, &ids).await?
+    } else {
+        HashMap::new()
+    };
 
     Ok(schedules
         .into_iter()
-        .map(|s| build_view(s, user_id, &mut recipients_map, &mut runs_map))
+        .map(|s| build_view(s, user_id, can_manage, &mut recipients_map, &mut runs_map))
         .collect())
 }
 
 fn build_view(
     s: ScheduledReport,
     user_id: i64,
+    can_manage: bool,
     recipients_map: &mut HashMap<i64, Vec<RecipientView>>,
     runs_map: &mut HashMap<i64, Vec<RunView>>,
 ) -> ScheduledReportView {
-    let recipients = recipients_map.remove(&s.id).unwrap_or_default();
+    let mut recipients = recipients_map.remove(&s.id).unwrap_or_default();
     let current = recipients.iter().find(|r| r.user_id == user_id);
     let is_current_user_recipient = current.is_some();
     let current_user_unsubscribed = current.is_some_and(|r| r.unsubscribed_at.is_some());
+    if !can_manage {
+        recipients.retain(|r| r.user_id == user_id);
+    }
     let recent_runs = runs_map.remove(&s.id).unwrap_or_default();
 
     ScheduledReportView {
@@ -116,13 +125,20 @@ fn build_view(
 
 async fn load_schedules(firm_id: i64, user_id: i64, can_manage: bool) -> laravel::Result<Vec<ScheduledReport>> {
     if can_manage {
-        return db::query!(
+        let all = db::query!(
             "SELECT * FROM scheduled_reports
              WHERE firm_id = {firm_id}
              ORDER BY id DESC"
         )
         .select_as::<ScheduledReport>()
-        .await;
+        .await?;
+        let mut allowed = Vec::with_capacity(all.len());
+        for schedule in all {
+            if user_has_tab_permission(user_id, firm_id, &schedule.report_tab).await {
+                allowed.push(schedule);
+            }
+        }
+        return Ok(allowed);
     }
 
     db::query!(

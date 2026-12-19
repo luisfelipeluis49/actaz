@@ -1,7 +1,9 @@
 use laravel::crypt;
 use laravel::db;
+use laravel::storage;
 
 use crate::models::WhatsappThread;
+use crate::services::vault;
 
 /// Scrubs or deletes WhatsApp data during CRM contact erasure or anonymization (ADR 0030).
 pub async fn scrub_for_contact(
@@ -22,6 +24,7 @@ pub async fn scrub_for_contact(
 }
 
 async fn erase(firm_id: i64, contact_id: i64, threads: &[WhatsappThread]) -> laravel::Result<()> {
+    erase_unlinked_media_documents(firm_id, contact_id).await?;
     db::query!(
         "DELETE FROM whatsapp_messages
          WHERE firm_id = {firm_id}
@@ -50,12 +53,16 @@ async fn anonymize(
     threads: &[WhatsappThread],
     placeholder: &str,
 ) -> laravel::Result<()> {
+    erase_unlinked_media_documents(firm_id, contact_id).await?;
     let scrubbed = crypt::encrypt_string(placeholder)?;
     let scrubbed_event_payload = crypt::encrypt_string(&placeholder_event_payload(placeholder).to_string())?;
 
     db::query!(
         "UPDATE whatsapp_messages
-         SET body_encrypted = {scrubbed}
+         SET body_encrypted = {scrubbed},
+             vault_document_id = NULL,
+             media_mime_type = NULL,
+             media_status = NULL
          WHERE firm_id = {firm_id}
            AND (contact_id = {contact_id}
                 OR thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))"
@@ -74,6 +81,44 @@ async fn anonymize(
     }
 
     anonymize_threads(firm_id, threads, &scrubbed).await
+}
+
+/// Erases any unlinked (`contact_id IS NULL`) Vault media documents referenced by this contact's WhatsApp messages
+/// so they are never orphaned when the messages are deleted or anonymized.
+async fn erase_unlinked_media_documents(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let rows = db::query!(
+        "SELECT DISTINCT m.vault_document_id AS doc_id
+         FROM whatsapp_messages m
+         JOIN vault_documents d ON d.firm_id = m.firm_id AND d.id = m.vault_document_id
+         WHERE m.firm_id = {firm_id}
+           AND (m.contact_id = {contact_id}
+                OR m.thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))
+           AND m.vault_document_id IS NOT NULL
+           AND d.contact_id IS NULL
+           AND d.legal_case_id IS NULL
+           AND d.erased_at IS NULL
+           AND d.retention_obligation = false"
+    )
+    .select_as::<(i64,)>()
+    .await?;
+    let doc_ids: Vec<i64> = rows.into_iter().map(|(id,)| id).collect();
+    if doc_ids.is_empty() {
+        return Ok(());
+    }
+    let paths = db::transaction(async |tx| {
+        let mut collected = Vec::new();
+        for doc_id in &doc_ids {
+            collected.extend(vault::erase_document_and_versions_in(tx, firm_id, *doc_id).await?);
+        }
+        Ok(collected)
+    })
+    .await?;
+    for (disk, path) in paths {
+        if let Ok(store) = storage::disk(&disk) {
+            let _ = store.delete(&path).await;
+        }
+    }
+    Ok(())
 }
 
 async fn anonymize_threads(firm_id: i64, threads: &[WhatsappThread], scrubbed: &str) -> laravel::Result<()> {

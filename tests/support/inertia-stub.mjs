@@ -17,25 +17,38 @@ export const router = {
     delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),
 };
 
-/** useForm subset: data/setData/errors/processing, transform() and put/post/patch/delete recording the payload. */
+/** useForm subset supporting both __INERTIA_FORM_ERRORS__ (initial) and __INERTIA_ERRORS__ (submit). */
 export function useForm(initial) {
-    const [data, setState] = useState(initial);
-    const transformer = useRef((value) => value);
-    const errors = globalThis.__INERTIA_FORM_ERRORS__ ?? {};
-    const setData = (key, value) => setState((current) => ({ ...current, [key]: value }));
-    const send = (method) => (url) => globalThis.__INERTIA_CALLS__.push([method, url, transformer.current(data)]);
+    const [data, setDataState] = useState(initial);
+    const [localErrors, setErrors] = useState({});
+    const transformRef = useRef((value) => value);
+    const errors = { ...globalThis.__INERTIA_FORM_ERRORS__, ...localErrors };
+    const setData = (keyOrData, value) =>
+        setDataState((prev) => (typeof keyOrData === 'string' ? { ...prev, [keyOrData]: value } : keyOrData));
+    const send =
+        (method) =>
+        (url, options = {}) => {
+            globalThis.__INERTIA_CALLS__.push([method, url, transformRef.current(data)]);
+            const failure = globalThis.__INERTIA_ERRORS__;
+            if (failure) setErrors(failure);
+            else options.onSuccess?.();
+        };
     return {
         data,
-        setData,
         errors,
         processing: false,
-        transform: (callback) => {
-            transformer.current = callback;
-        },
-        put: send('put'),
+        setData,
         post: send('post'),
+        put: send('put'),
         patch: send('patch'),
         delete: send('delete'),
+        transform: (fn) => {
+            transformRef.current = fn;
+        },
+        setError: (key, message) =>
+            setErrors((prev) => ({ ...prev, ...(typeof key === 'string' ? { [key]: message } : key) })),
+        clearErrors: () => setErrors({}),
+        reset: () => setDataState(initial),
     };
 }
 

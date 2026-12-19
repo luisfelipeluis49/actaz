@@ -1,4 +1,10 @@
-import { type MessageItem, type ThreadItem, ThreadList, ThreadPanel } from '../../../components/crm/WhatsappThread';
+import {
+    type MessageItem,
+    type ThreadItem,
+    ThreadList,
+    ThreadPanel,
+    type WhatsappTemplate,
+} from '../../../components/crm/WhatsappThread';
 import { whatsappText } from '../../../i18n/whatsapp';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -7,9 +13,10 @@ interface Props {
     threads: ThreadItem[];
     active_thread: ThreadItem | null;
     messages: MessageItem[];
+    templates?: WhatsappTemplate[];
 }
 
-export default function CrmWhatsapp({ firm, threads, active_thread, messages }: Props) {
+export default function CrmWhatsapp({ firm, threads, active_thread, messages, templates = [] }: Props) {
     return (
         <ErpLayout firmName={firm.name} title={whatsappText.inboxTitle}>
             <div className="space-y-4">
@@ -23,7 +30,7 @@ export default function CrmWhatsapp({ firm, threads, active_thread, messages }: 
                         <ThreadList threads={threads} activeId={active_thread?.id} />
                         <section className="flex flex-col rounded-card border border-border bg-surface text-foreground shadow-elev-1 lg:col-span-2">
                             {active_thread ? (
-                                <ThreadPanel thread={active_thread} messages={messages} />
+                                <ThreadPanel thread={active_thread} messages={messages} templates={templates} />
                             ) : (
                                 <div className="p-8 text-center text-sm text-foreground-muted">
                                     {whatsappText.inbox.selectThread}

@@ -87,7 +87,7 @@ pub async fn store(
     )
     .await?;
 
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Agendamento criado com sucesso."))
 }
 
 pub async fn update(
@@ -115,7 +115,7 @@ pub async fn update(
     )
     .await?;
 
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Agendamento atualizado com sucesso."))
 }
 
 pub async fn pause(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
@@ -139,7 +139,7 @@ pub async fn pause(Authenticated(user): Authenticated<User>, Params(id): Params<
         &schedule.report_tab,
     )
     .await?;
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Agendamento pausado."))
 }
 
 pub async fn resume(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
@@ -165,7 +165,7 @@ pub async fn resume(Authenticated(user): Authenticated<User>, Params(id): Params
         &schedule.report_tab,
     )
     .await?;
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Agendamento retomado."))
 }
 
 pub async fn unsubscribe(
@@ -196,7 +196,7 @@ pub async fn unsubscribe(
         &schedule.report_tab,
     )
     .await?;
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Inscrição cancelada para este relatório."))
 }
 
 pub async fn resubscribe(
@@ -226,7 +226,7 @@ pub async fn resubscribe(
         &schedule.report_tab,
     )
     .await?;
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Inscrição reativada para este relatório."))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
@@ -245,7 +245,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Param
         &schedule.report_tab,
     )
     .await?;
-    Ok(Redirect::to(REPORTS_PATH))
+    Ok(Redirect::to(REPORTS_PATH).with("status", "Agendamento excluído."))
 }
 
 async fn find_in_firm(firm_id: i64, id: i64) -> laravel::Result<ScheduledReport> {
