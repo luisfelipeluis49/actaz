@@ -4,6 +4,11 @@ import type { FormEvent } from 'react';
 import { tabLabel, type Report } from '../../../components/erp/relatorios/format';
 import { REPORTS_PATH, ReportFilterForm, ReportTabs } from '../../../components/erp/relatorios/ReportFilters';
 import { MetricsGrid, ReportTable } from '../../../components/erp/relatorios/ReportResults';
+import type { ScheduledReport, ScheduleOutboxFailure } from '../../../components/erp/relatorios/schedule-format';
+import {
+    hasScheduleContent,
+    ScheduledReportsSection,
+} from '../../../components/erp/relatorios/ScheduledReportsSection';
 import { buttonClasses } from '../../../components/ui';
 import { reportsText } from '../../../i18n/relatorios';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -15,6 +20,39 @@ interface Props {
     filters: { de: string; ate: string; responsavel: number | null };
     members: { id: number; name: string }[];
     report: Report;
+    can_manage_schedules?: boolean;
+    scheduled_reports?: ScheduledReport[];
+    schedule_outbox_failures?: ScheduleOutboxFailure[];
+}
+
+/** Flash message from the session (`status`), announced politely. */
+function StatusBanner() {
+    const { status } = usePage<{ status?: string | null }>().props;
+    if (!status) return null;
+    return (
+        <p
+            role="status"
+            className="rounded-card border border-success bg-success-subtle px-4 py-3 text-sm font-medium text-success-emphasis"
+        >
+            {status}
+        </p>
+    );
+}
+
+function Schedules(props: Props) {
+    const canManage = props.can_manage_schedules ?? false;
+    const schedules = props.scheduled_reports ?? [];
+    const failures = props.schedule_outbox_failures ?? [];
+    if (!hasScheduleContent(canManage, schedules, failures)) return null;
+    return (
+        <ScheduledReportsSection
+            canManage={canManage}
+            schedules={schedules}
+            failures={failures}
+            tabs={props.tabs}
+            members={props.members}
+        />
+    );
 }
 
 /** Query string shared by the tab links and the CSV export. */
@@ -64,7 +102,8 @@ function ReportSection({ report, tab, suffix }: { report: Report; tab: string; s
     );
 }
 
-export default function RelatoriosIndex({ firm, tabs, tab, filters, members, report }: Props) {
+export default function RelatoriosIndex(props: Props) {
+    const { firm, tabs, tab, filters, members, report } = props;
     const { form, fieldErrors, submit } = useReportFilters(filters, tab);
     const usesResponsible = tab === 'kpis' || tab === 'tarefas' || tab === 'exito';
     const suffix = filterSuffix(filters, usesResponsible);
@@ -73,6 +112,7 @@ export default function RelatoriosIndex({ firm, tabs, tab, filters, members, rep
         <ErpLayout firmName={firm.name} title={reportsText.title}>
             <Head title={reportsText.title} />
             <div className="space-y-6">
+                <StatusBanner />
                 <header className="space-y-1">
                     <h1 className="font-serif text-2xl leading-tight text-foreground">{reportsText.title}</h1>
                     <p className="text-sm text-foreground-muted">{reportsText.intro}</p>
@@ -87,6 +127,7 @@ export default function RelatoriosIndex({ firm, tabs, tab, filters, members, rep
                     onSubmit={submit}
                 />
                 <ReportSection report={report} tab={tab} suffix={suffix} />
+                <Schedules {...props} />
             </div>
         </ErpLayout>
     );

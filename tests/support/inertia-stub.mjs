@@ -14,9 +14,10 @@ export function usePage() {
 export const router = {
     post: (url) => globalThis.__INERTIA_CALLS__.push(['post', url]),
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
+    delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),
 };
 
-/** useForm subset: data/setData/errors/processing, transform() and put() recording the payload. */
+/** useForm subset: data/setData/errors/processing, transform() and put/post/patch/delete recording the payload. */
 export function useForm(initial) {
     const [data, setState] = useState(initial);
     const transformer = useRef((value) => value);
@@ -33,6 +34,8 @@ export function useForm(initial) {
         },
         put: send('put'),
         post: send('post'),
+        patch: send('patch'),
+        delete: send('delete'),
     };
 }
 
