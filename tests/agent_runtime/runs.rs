@@ -1,31 +1,97 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
+use super::{
+    ScriptedProvider, app_with_gemini, case_tool_call, completion, enable_erp_ai, has_tool_result,
+    procedural_deadline_request, queued_run, setup_firm_and_admin, system_prompt,
+};
 use app::jobs::RunAgentSession;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
-use app::models::{AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, LegalCase};
+use app::models::{AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Firm, LegalCase, User};
 use app::services::agent_runtime::{RuntimeBudgets, RuntimeLlmOverride, execute_run_with_budgets};
 use app::services::agents::{
-    AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
-    MessageRole, ToolCall,
+    AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, ToolCall,
 };
 use app::services::vault::{NewDocument, store_bytes};
-use app::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 use laravel::db;
 use laravel::model::create;
 use laravel::queue::dispatch;
 use laravel::testing::prelude::*;
-use laravel::time::civil;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Barrier;
 
-#[laravel::test(app = app_with_gemini)]
-async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
+struct ParallelBarrierProvider {
+    plan_json: String,
+    case_id: i64,
+    deadline_id: i64,
+    barrier: Arc<Barrier>,
+}
 
+impl ParallelBarrierProvider {
+    fn reply(&self, sys: &str, has_tool_result: bool) -> Result<AgentCompletion, LlmError> {
+        let (case_id, deadline_id) = (self.case_id, self.deadline_id);
+        if sys.contains("orquestrador") {
+            return completion(&self.plan_json, vec![], 50, "req-orch");
+        }
+        let is_processo = sys.contains("especializado em Processos");
+        let is_prazos = sys.contains("especializado em Prazos");
+        match (is_processo, is_prazos, has_tool_result) {
+            (true, _, false) => {
+                let call = case_tool_call("c1", "get_case_summary", case_id);
+                completion("", vec![call], 40, "req-sub-1a")
+            }
+            (_, true, false) => {
+                let call = case_tool_call("c2", "list_case_deadlines", case_id);
+                completion("", vec![call], 40, "req-sub-2a")
+            }
+            (true, _, true) => completion(
+                &format!("Processo ativo [processo:{case_id}]"),
+                vec![],
+                30,
+                "req-sub-1b",
+            ),
+            (_, true, true) => completion(
+                &format!("Prazo fatal encontrado [prazo:{deadline_id}]"),
+                vec![],
+                30,
+                "req-sub-2b",
+            ),
+            _ => completion(
+                &format!(
+                    "O processo Ação de Cobrança Alfa [processo:{case_id}] possui o prazo Contestação [prazo:{deadline_id}]."
+                ),
+                vec![],
+                60,
+                "req-synth",
+            ),
+        }
+    }
+}
+
+impl LlmProvider for ParallelBarrierProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        let sys = system_prompt(request);
+        let has_tool_result = has_tool_result(request);
+        let is_specialist = sys.contains("especializado em Processos") || sys.contains("especializado em Prazos");
+        let barrier = self.barrier.clone();
+        let res = self.reply(sys, has_tool_result);
+
+        Box::pin(async move {
+            if is_specialist && !has_tool_result {
+                barrier.wait().await;
+            }
+            res
+        })
+    }
+
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async { Err(LlmError::NotConfigured) })
+    }
+}
+
+/// A case with a deadline and a Vault document linked to it.
+async fn seed_case_with_deadline_and_document(firm_id: i64, admin: &User) -> laravel::Result<(LegalCase, i64)> {
     let legal_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Ação de Cobrança Alfa".to_string(),
         case_number: Some("0000001-23.2026.8.26.0100".to_string()),
     })
@@ -37,25 +103,14 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
         NewDeadline {
             title: "Contestação".to_string(),
             assignee_id: Some(admin.id),
-            request: DeadlineRequest {
-                kind: DeadlineKind::Procedural,
-                trigger_kind: TriggerKind::Publication,
-                trigger_date: civil::date(2026, 12, 1),
-                length: 15,
-                unit: LengthUnit::BusinessDays,
-                doubled_reason: None,
-                substantive_nature: None,
-                court: CourtRef::default(),
-                soft_offset_days: 2,
-                alternate_trigger: None,
-            },
+            request: procedural_deadline_request(),
         },
     ))
     .await?;
 
     // Upload a Vault document linked to the case.
     Box::pin(store_bytes(
-        firm.id,
+        firm_id,
         NewDocument {
             title: "Contrato Social",
             kind: "contract",
@@ -69,124 +124,12 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
         b"%PDF-1.4\n%test\n".to_vec(),
     ))
     .await?;
+    Ok((legal_case, deadline.id))
+}
 
-    // Barrier of 2 proves `processo` and `prazos` subagents run concurrently (would deadlock if sequential).
-    let barrier = Arc::new(Barrier::new(2));
-    let plan_json = json!({
-        "subtasks": [
-            { "agent_type": "processo", "objective": "Ler dados do processo" },
-            { "agent_type": "prazos", "objective": "Ler prazos determinísticos" }
-        ]
-    })
-    .to_string();
-
-    struct ParallelBarrierProvider {
-        plan_json: String,
-        case_id: i64,
-        deadline_id: i64,
-        barrier: Arc<Barrier>,
-    }
-    impl LlmProvider for ParallelBarrierProvider {
-        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-            let sys = request
-                .turns
-                .iter()
-                .find_map(|t| match t {
-                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("");
-            let has_tool_result = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
-            let is_processo = sys.contains("especializado em Processos");
-            let is_prazos = sys.contains("especializado em Prazos");
-            let barrier = self.barrier.clone();
-            let plan_json = self.plan_json.clone();
-            let case_id = self.case_id;
-            let deadline_id = self.deadline_id;
-
-            Box::pin(async move {
-                if (is_processo || is_prazos) && !has_tool_result {
-                    barrier.wait().await;
-                }
-                if sys.contains("orquestrador") {
-                    completion(&plan_json, vec![], 50, "req-orch")
-                } else if is_processo && !has_tool_result {
-                    completion(
-                        "",
-                        vec![ToolCall {
-                            id: "c1".to_string(),
-                            name: "get_case_summary".to_string(),
-                            arguments: json!({ "legal_case_id": case_id }),
-                        }],
-                        40,
-                        "req-sub-1a",
-                    )
-                } else if is_prazos && !has_tool_result {
-                    completion(
-                        "",
-                        vec![ToolCall {
-                            id: "c2".to_string(),
-                            name: "list_case_deadlines".to_string(),
-                            arguments: json!({ "legal_case_id": case_id }),
-                        }],
-                        40,
-                        "req-sub-2a",
-                    )
-                } else if is_processo {
-                    completion(
-                        &format!("Processo ativo [processo:{case_id}]"),
-                        vec![],
-                        30,
-                        "req-sub-1b",
-                    )
-                } else if is_prazos {
-                    completion(
-                        &format!("Prazo fatal encontrado [prazo:{deadline_id}]"),
-                        vec![],
-                        30,
-                        "req-sub-2b",
-                    )
-                } else {
-                    completion(
-                        &format!(
-                            "O processo Ação de Cobrança Alfa [processo:{case_id}] possui o prazo Contestação [prazo:{deadline_id}]."
-                        ),
-                        vec![],
-                        60,
-                        "req-synth",
-                    )
-                }
-            })
-        }
-        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-            Box::pin(async { Err(LlmError::NotConfigured) })
-        }
-    }
-
-    let scripted = Arc::new(ParallelBarrierProvider {
-        plan_json,
-        case_id: legal_case.id,
-        deadline_id: deadline.id,
-        barrier,
-    });
-
-    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
-
-    let res = Box::pin(
-        app.post("/erp/juridico/agentes")
-            .json(json!({
-                "prompt": "Resuma o processo e seus prazos.",
-                "legal_case_id": legal_case.id
-            }))
-            .acting_as(&admin)
-            .into_future(),
-    )
-    .await;
-    let session = AgentSession::query().first().await?.expect("session created");
-    res.assert_redirect_to(format!("/erp/juridico/agentes/{}", session.id));
-
+async fn assert_parallel_run_completed(session_id: i64, case_id: i64) -> laravel::Result<AgentRun> {
     let run = AgentRun::query()
-        .filter(AgentRun::session_id.eq(session.id))
+        .filter(AgentRun::session_id.eq(session_id))
         .first()
         .await?
         .expect("run created");
@@ -197,7 +140,7 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
             .as_ref()
             .unwrap()
             .as_str()
-            .contains(&format!("[processo:{}]", legal_case.id))
+            .contains(&format!("[processo:{case_id}]"))
     );
 
     let tool_calls = AgentToolCall::query()
@@ -214,11 +157,30 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
             .await
             .is_err()
     );
+    Ok(run)
+}
 
+/// Barrier of 2 proves `processo` and `prazos` subagents run concurrently (would deadlock if sequential).
+fn parallel_provider(case_id: i64, deadline_id: i64) -> ParallelBarrierProvider {
+    ParallelBarrierProvider {
+        plan_json: json!({
+            "subtasks": [
+                { "agent_type": "processo", "objective": "Ler dados do processo" },
+                { "agent_type": "prazos", "objective": "Ler prazos determinísticos" }
+            ]
+        })
+        .to_string(),
+        case_id,
+        deadline_id,
+        barrier: Arc::new(Barrier::new(2)),
+    }
+}
+
+async fn assert_show_page_cites_sources(app: &Application, admin: &User, session_id: i64) {
     // Show page renders citations, encrypt_history, and no-store.
     let show = Box::pin(
-        app.get(format!("/erp/juridico/agentes/{}", session.id))
-            .acting_as(&admin)
+        app.get(format!("/erp/juridico/agentes/{}", session_id))
+            .acting_as(admin)
             .into_future(),
     )
     .await;
@@ -227,6 +189,32 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
     assert!(page.page().encrypt_history);
     let citations = page.page().props["runs"][0]["citations"].as_array().unwrap();
     assert_eq!(citations.len(), 2);
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    let (legal_case, deadline_id) = seed_case_with_deadline_and_document(firm.id, &admin).await?;
+
+    let scripted = Arc::new(parallel_provider(legal_case.id, deadline_id));
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    let res = Box::pin(
+        app.post("/erp/juridico/agentes")
+            .json(json!({
+                "prompt": "Resuma o processo e seus prazos.",
+                "legal_case_id": legal_case.id
+            }))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await;
+    let session = AgentSession::query().first().await?.expect("session created");
+    res.assert_redirect_to(format!("/erp/juridico/agentes/{}", session.id));
+    assert_parallel_run_completed(session.id, legal_case.id).await?;
+
+    assert_show_page_cites_sources(&app, &admin, session.id).await;
 
     // Key rotation command succeeds.
     Box::pin(app.command("sealed:rotate-keys").into_future())
@@ -236,95 +224,50 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
     Ok(())
 }
 
-#[laravel::test]
-async fn step_limit_token_budget_and_partial_failure_behave_deterministically(_: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
+struct RoleRoutedProvider {
+    plan_json: String,
+    loop_tool: ToolCall,
+}
 
-    let legal_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: "Caso Orçamento".to_string(),
-    })
-    .await?;
-
-    let session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: Some(legal_case.id),
-        title_encrypted: "Teste limites".to_string(),
-    })
-    .await?;
-
-    // 1. Partial failure: one subtask fails (step limit), sibling succeeds -> run.status = "partial".
-    let run_partial = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(legal_case.id),
-        status: "queued".to_string(),
-        prompt_encrypted: "Teste parcial".to_string(),
-        token_budget: 10_000,
-        tokens_used: 0,
-    })
-    .await?;
-
-    let plan_json = json!({
-        "subtasks": [
-            { "agent_type": "processo", "objective": "Vai estourar passos" },
-            { "agent_type": "prazos", "objective": "Vai concluir" }
-        ]
-    })
-    .to_string();
-
-    let loop_tool = ToolCall {
-        id: "loop".to_string(),
-        name: "get_case_summary".to_string(),
-        arguments: json!({ "legal_case_id": legal_case.id }),
-    };
-
-    struct RoleRoutedProvider {
-        plan_json: String,
-        loop_tool: ToolCall,
-    }
-    impl LlmProvider for RoleRoutedProvider {
-        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-            let sys = request
-                .turns
-                .iter()
-                .find_map(|t| match t {
-                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("");
-            let res = if sys.contains("orquestrador") {
-                completion(&self.plan_json, vec![], 10, "p1")
-            } else if sys.contains("especializado em Processos") {
-                completion("", vec![self.loop_tool.clone()], 10, "p-proc")
-            } else if sys.contains("especializado em Prazos") {
-                completion("Sem prazos abertos.", vec![], 10, "p-prazo")
-            } else {
-                completion(
-                    "Prazos verificados; resumo do processo falhou [sem fonte vinculada].",
-                    vec![],
-                    10,
-                    "p-synth",
-                )
-            };
-            Box::pin(async move { res })
-        }
-        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-            Box::pin(async { Err(LlmError::NotConfigured) })
-        }
+impl LlmProvider for RoleRoutedProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        let sys = system_prompt(request);
+        let res = if sys.contains("orquestrador") {
+            completion(&self.plan_json, vec![], 10, "p1")
+        } else if sys.contains("especializado em Processos") {
+            completion("", vec![self.loop_tool.clone()], 10, "p-proc")
+        } else if sys.contains("especializado em Prazos") {
+            completion("Sem prazos abertos.", vec![], 10, "p-prazo")
+        } else {
+            completion(
+                "Prazos verificados; resumo do processo falhou [sem fonte vinculada].",
+                vec![],
+                10,
+                "p-synth",
+            )
+        };
+        Box::pin(async move { res })
     }
 
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async { Err(LlmError::NotConfigured) })
+    }
+}
+
+/// One subtask fails (step limit), its sibling succeeds -> run.status = "partial".
+async fn assert_partial_failure(
+    admin: &User,
+    run_partial: AgentRun,
+    case_id: i64,
+    plan_json: &str,
+) -> laravel::Result<()> {
     let provider_partial = RoleRoutedProvider {
-        plan_json: plan_json.clone(),
-        loop_tool,
+        plan_json: plan_json.to_string(),
+        loop_tool: case_tool_call("loop", "get_case_summary", case_id),
     };
-
     let finished = execute_run_with_budgets(
         &provider_partial,
-        &admin,
+        admin,
         run_partial,
         RuntimeBudgets {
             max_subtasks: 4,
@@ -342,26 +285,23 @@ async fn step_limit_token_budget_and_partial_failure_behave_deterministically(_:
         .await?;
     assert!(subtasks.iter().any(|s| s.status == "failed"));
     assert!(subtasks.iter().any(|s| s.status == "done"));
+    Ok(())
+}
 
-    // 2. Token budget exceeded stops the run cleanly.
-    let run_budget = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(legal_case.id),
-        status: "queued".to_string(),
-        prompt_encrypted: "Teste orçamento tokens".to_string(),
-        token_budget: 15,
-        tokens_used: 0,
-    })
-    .await?;
-
+async fn assert_token_budget_fails_run(
+    admin: &User,
+    session: &AgentSession,
+    case_id: i64,
+    plan_json: &str,
+) -> laravel::Result<()> {
+    // Token budget exceeded stops the run cleanly.
+    let run_budget = queued_run(session, admin.id, case_id, ("Teste orçamento tokens", 15)).await?;
     let provider_budget = ScriptedProvider::new([
-        completion(&plan_json, vec![], 20, "b1"), // uses 20 > budget 15
+        completion(plan_json, vec![], 20, "b1"), // uses 20 > budget 15
     ]);
     let finished_budget = execute_run_with_budgets(
         &provider_budget,
-        &admin,
+        admin,
         run_budget,
         RuntimeBudgets {
             token_budget: 15,
@@ -370,6 +310,38 @@ async fn step_limit_token_budget_and_partial_failure_behave_deterministically(_:
     )
     .await?;
     assert_eq!(finished_budget.status, "failed");
+    Ok(())
+}
+
+#[laravel::test]
+async fn step_limit_token_budget_and_partial_failure_behave_deterministically(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Orçamento".to_string(),
+    })
+    .await?;
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(legal_case.id),
+        title_encrypted: "Teste limites".to_string(),
+    })
+    .await?;
+    let plan_json = json!({
+        "subtasks": [
+            { "agent_type": "processo", "objective": "Vai estourar passos" },
+            { "agent_type": "prazos", "objective": "Vai concluir" }
+        ]
+    })
+    .to_string();
+
+    let run_partial = queued_run(&session, admin.id, legal_case.id, ("Teste parcial", 10_000)).await?;
+    assert_partial_failure(&admin, run_partial, legal_case.id, &plan_json).await?;
+
+    assert_token_budget_fails_run(&admin, &session, legal_case.id, &plan_json).await?;
 
     let _ = AgentMessageRecord::query().count().await?;
     Ok(())
@@ -380,6 +352,38 @@ fn app_with_paid_services_false() -> Application {
         .with_env("GEMINI_API_KEY", "synthetic-test-key")
         .with_env("GEMINI_PAID_SERVICES", "false")
         .create()
+}
+
+/// If a queued run reaches RunAgentSession while the gate is off, it marks failed (`ai_disabled`) + finished_at.
+async fn assert_late_job_fails_closed(
+    firm: &Firm,
+    admin: &User,
+    session_id: i64,
+    spy: &ScriptedProvider,
+) -> laravel::Result<()> {
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session_id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "queued".to_string(),
+        prompt_encrypted: "Execução tardia".to_string(),
+        token_budget: 1000,
+        tokens_used: 0,
+    })
+    .await?;
+    dispatch(RunAgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        run_id: run.id,
+    })
+    .await?;
+    let updated = AgentRun::find_or_fail(run.id).await?;
+    assert_eq!(updated.status, "failed");
+    assert_eq!(updated.error_code.as_deref(), Some("ai_disabled"));
+    assert!(updated.finished_at.is_some());
+    assert!(spy.requests().is_empty());
+    Ok(())
 }
 
 #[laravel::test(app = app_with_paid_services_false)]
@@ -413,29 +417,6 @@ async fn paid_services_false_or_disabled_job_fails_closed_without_provider_calls
         .assert_unprocessable();
     assert!(spy.requests().is_empty());
 
-    // If a queued run reaches RunAgentSession while the gate is off, it marks failed (`ai_disabled`) + finished_at.
-    let run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        status: "queued".to_string(),
-        prompt_encrypted: "Execução tardia".to_string(),
-        token_budget: 1000,
-        tokens_used: 0,
-    })
-    .await?;
-    dispatch(RunAgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        run_id: run.id,
-    })
-    .await?;
-    let updated = AgentRun::find_or_fail(run.id).await?;
-    assert_eq!(updated.status, "failed");
-    assert_eq!(updated.error_code.as_deref(), Some("ai_disabled"));
-    assert!(updated.finished_at.is_some());
-    assert!(spy.requests().is_empty());
-
+    assert_late_job_fails_closed(&firm, &admin, session.id, &spy).await?;
     Ok(())
 }

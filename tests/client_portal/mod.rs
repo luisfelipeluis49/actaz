@@ -2,11 +2,15 @@ mod auth;
 mod lifecycle;
 mod visibility;
 
+use app::mail::PortalLoginCodeMail;
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, TokenUsage,
 };
+use laravel::Application;
+use laravel::mail::MailFake;
 use laravel::model::create;
+use laravel::testing::{MakesHttpRequests, TestResponse};
 use std::sync::Mutex;
 
 struct FakeLlmProvider {
@@ -87,6 +91,28 @@ async fn setup_fixture() -> laravel::Result<(Firm, User, User, Firm, User, Conta
         .await?
         .expect("seeded collaborator");
 
+    let (firm_b, admin_b) = create_firm_b_with_admin().await?;
+
+    let contact = create!(Contact::factory() {
+        firm_id: firm_a.id,
+        name: "Ana Cliente",
+        email: Some("ana@cliente.com.br".to_string()),
+    })
+    .await?;
+
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm_a.id,
+        contact_id: Some(contact.id),
+        title: "Ação Indenizatória",
+        case_number: Some("1000111-22.2026.8.26.0100".to_string()),
+    })
+    .await?;
+
+    Ok((firm_a, admin_a, collaborator, firm_b, admin_b, contact, legal_case))
+}
+
+/// The second firm used for cross-tenant checks, with its administrator.
+async fn create_firm_b_with_admin() -> laravel::Result<(Firm, User)> {
     let mut firm_b = create!(Firm::factory() {
         name: "Escritório B",
         slug: "escritorio-b",
@@ -112,21 +138,22 @@ async fn setup_fixture() -> laravel::Result<(Firm, User, User, Firm, User, Conta
         active: true,
     })
     .await?;
+    Ok((firm_b, admin_b))
+}
 
-    let contact = create!(Contact::factory() {
-        firm_id: firm_a.id,
-        name: "Ana Cliente",
-        email: Some("ana@cliente.com.br".to_string()),
-    })
-    .await?;
+/// Invites `contact` to the portal as `admin`.
+async fn invite_contact(app: &Application, admin: &User, contact: &Contact) {
+    app.post(format!("/erp/crm/contacts/{}/portal/convite", contact.id))
+        .acting_as(admin)
+        .await
+        .assert_redirect();
+}
 
-    let legal_case = create!(LegalCase::factory() {
-        firm_id: firm_a.id,
-        contact_id: Some(contact.id),
-        title: "Ação Indenizatória",
-        case_number: Some("1000111-22.2026.8.26.0100".to_string()),
-    })
-    .await?;
-
-    Ok((firm_a, admin_a, collaborator, firm_b, admin_b, contact, legal_case))
+/// Requests a portal login code for `email`, then submits the code that was mailed.
+async fn login_portal(app: &Application, mail: &MailFake, email: &str) -> TestResponse {
+    app.post("/portal/entrar").form([("email", email)]).await;
+    let otp = mail.sent::<PortalLoginCodeMail>()[0].mailable().otp_code.clone();
+    app.post("/portal/codigo")
+        .form([("email", email), ("code", otp.as_str())])
+        .await
 }

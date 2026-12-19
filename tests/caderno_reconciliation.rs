@@ -28,6 +28,29 @@ struct World {
     admin_b: User,
 }
 
+/// Firm B, whose administrator is an active member and has no publications.
+async fn seed_firm_b() -> laravel::Result<(Firm, User)> {
+    let firm_b = create!(Firm::factory() {
+        name: "Outro Escritório",
+        slug: "outro-escritorio",
+    })
+    .await?;
+    let admin_b = create!(User::factory() { email: "admin-b@outro.com.br" }).await?;
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("profile");
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: admin_b.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+    Ok((firm_b, admin_b))
+}
+
 async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -53,24 +76,7 @@ async fn world() -> laravel::Result<World> {
     })
     .await?;
 
-    let firm_b = create!(Firm::factory() {
-        name: "Outro Escritório",
-        slug: "outro-escritorio",
-    })
-    .await?;
-    let admin_b = create!(User::factory() { email: "admin-b@outro.com.br" }).await?;
-    let admin_profile = Profile::query()
-        .filter(Profile::name.eq("Administrator"))
-        .first()
-        .await?
-        .expect("profile");
-    create!(FirmUser {
-        firm_id: firm_b.id,
-        user_id: admin_b.id,
-        profile_id: admin_profile.id,
-        active: true,
-    })
-    .await?;
+    let (firm_b, admin_b) = seed_firm_b().await?;
 
     Ok(World {
         firm_a,
@@ -121,6 +127,26 @@ async fn import_first_item(firm_id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Nothing from the third party is stored anywhere (LGPD), and firm B received no publication.
+async fn assert_nothing_stored_for_others(firm_b_id: i64) -> laravel::Result<()> {
+    // LGPD: the third party's communication is stored nowhere.
+    assert_eq!(
+        Publication::query()
+            .filter(Publication::source_id.eq("900000003"))
+            .count()
+            .await?,
+        0
+    );
+    assert_eq!(
+        Publication::query()
+            .filter(Publication::firm_id.eq(firm_b_id))
+            .count()
+            .await?,
+        0
+    );
+    Ok(())
+}
+
 #[laravel::test]
 async fn imports_only_what_the_targeted_queries_missed_and_discards_the_rest(_: Application) -> laravel::Result<()> {
     let w = world().await?;
@@ -142,26 +168,12 @@ async fn imports_only_what_the_targeted_queries_missed_and_discards_the_rest(_: 
     assert_eq!((a.items_already_imported, a.items_missed), (1, 1));
     assert!(a.bytes > 0);
     assert!(stored(w.firm_a.id, "900000002").await?, "missed item imported");
-    // LGPD: the third party's communication is stored nowhere.
-    assert_eq!(
-        Publication::query()
-            .filter(Publication::source_id.eq("900000003"))
-            .count()
-            .await?,
-        0
-    );
 
     // One download served both firms; firm B has nothing in it.
     let b = &runs[1];
     assert_eq!(b.firm_id, w.firm_b.id);
     assert_eq!((b.items_scanned, b.items_matched, b.items_missed), (3, 0, 0));
-    assert_eq!(
-        Publication::query()
-            .filter(Publication::firm_id.eq(w.firm_b.id))
-            .count()
-            .await?,
-        0
-    );
+    assert_nothing_stored_for_others(w.firm_b.id).await?;
 
     // A second pass finds nothing new.
     let again = reconcile_tribunal(&source_with(items()), "TJSP", date(2026, 12, 2), &[w.firm_a.id]).await?;
@@ -306,7 +318,13 @@ async fn administrators_see_their_firms_runs(app: Application) -> laravel::Resul
         .assert_inertia()
         .has_count("runs", 0);
 
-    // Lawyers without the audit permission cannot open the page.
+    assert_lawyer_cannot_audit(&app).await?;
+
+    Ok(())
+}
+
+/// Lawyers without the audit permission cannot open the reconciliation page.
+async fn assert_lawyer_cannot_audit(app: &Application) -> laravel::Result<()> {
     let lawyer = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first()
@@ -321,6 +339,5 @@ async fn administrators_see_their_firms_runs(app: Application) -> laravel::Resul
         .await
         .assert_inertia()
         .equals("can_audit", false);
-
     Ok(())
 }

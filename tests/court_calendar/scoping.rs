@@ -1,12 +1,6 @@
 use super::*;
 
-#[laravel::test]
-async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> laravel::Result<()> {
-    let w = world().await?;
-    // Portaria CATRF3R nº 53/2026 (Torre Sul only) stays a suggestion (#97).
-    let trf3 = seeded("trf3-2026-03-02").await?;
-    let cnj = seeded("cnj-portaria-551-2026").await?;
-
+async fn assert_suggestions_listed_for_admin_a(app: &Application, w: &World) {
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_a)
         .await
@@ -14,8 +8,11 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .assert_inertia()
         .component("Erp/Law/Calendar/Suggestions")
         .has_count("suggestions", 3);
+}
 
-    let mut payload = holiday_payload(&w);
+/// Supervisors cannot approve a suggestion; an administrator's approval stores a firm-owned entry.
+async fn approve_trf3_suggestion(app: &Application, w: &World, trf3: &CalendarEntry) {
+    let mut payload = holiday_payload(w);
     payload["court_id"] = json!(trf3.court_id);
     payload["starts_on"] = json!("2026-03-02");
     payload["ends_on"] = json!("2026-03-02");
@@ -30,12 +27,9 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .json(payload)
         .await
         .assert_redirect();
-    app.post(format!("/erp/juridico/calendario/sugestoes/{}/rejeicao", cnj.id))
-        .acting_as(&w.admin_a)
-        .json(json!({ "reason": "Aguardando confirmação do alcance (TODO(legal) L9)" }))
-        .await
-        .assert_redirect();
+}
 
+async fn assert_trf3_approved(app: &Application, w: &World, trf3: &CalendarEntry) -> laravel::Result<()> {
     let approved = CalendarEntry::query()
         .filter(CalendarEntry::firm_id.eq(w.firm_a.id) & CalendarEntry::status.eq(CalendarEntryStatus::Active))
         .first()
@@ -53,6 +47,24 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         json!({ "firm_id": w.firm_a.id, "action": "calendar_entry.suggestion_approved", "subject_id": approved.id }),
     )
     .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    // Portaria CATRF3R nº 53/2026 (Torre Sul only) stays a suggestion (#97).
+    let trf3 = seeded("trf3-2026-03-02").await?;
+    let cnj = seeded("cnj-portaria-551-2026").await?;
+
+    assert_suggestions_listed_for_admin_a(&app, &w).await;
+    approve_trf3_suggestion(&app, &w, &trf3).await;
+    app.post(format!("/erp/juridico/calendario/sugestoes/{}/rejeicao", cnj.id))
+        .acting_as(&w.admin_a)
+        .json(json!({ "reason": "Aguardando confirmação do alcance (TODO(legal) L9)" }))
+        .await
+        .assert_redirect();
+    assert_trf3_approved(&app, &w, &trf3).await?;
 
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_a)
@@ -124,6 +136,72 @@ fn outage_payload(w: &World, minutes: Option<i32>, late_night: bool) -> serde_js
     payload
 }
 
+/// Stores a 45-minute daytime outage, which does not qualify, so no recalculation review is created.
+async fn assert_daytime_outage_stored_without_review(
+    app: &Application,
+    w: &World,
+    deadline_id: i64,
+) -> laravel::Result<()> {
+    app.post("/erp/juridico/calendario")
+        .acting_as(&w.admin_a)
+        .json(outage_payload(w, Some(45), false))
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "calendar_entries",
+        json!({
+            "firm_id": w.firm_a.id,
+            "entry_type": "system_unavailability",
+            "outage_daytime_minutes": 45,
+            "outage_late_night": false,
+            "outage_extension_granted": false,
+        }),
+    )
+    .await;
+    assert_eq!(
+        DeadlineReview::query()
+            .filter(DeadlineReview::deadline_id.eq(deadline_id))
+            .count()
+            .await?,
+        0
+    );
+    Ok(())
+}
+
+/// Revising the outage to a late-night one qualifies it, so a pending review proposes Wed 30/09/2026.
+async fn revise_to_late_night_outage(app: &Application, w: &World, deadline_id: i64) -> laravel::Result<()> {
+    let entry = firm_entry(w.firm_a.id).await?;
+    let mut revised = outage_payload(w, Some(45), true);
+    revised["change_reason"] = json!("Certidão de indisponibilidade 23h15–23h30");
+    app.put(format!("/erp/juridico/calendario/{}", entry.id))
+        .acting_as(&w.admin_a)
+        .json(revised)
+        .await
+        .assert_redirect();
+    let review = DeadlineReview::query()
+        .filter(DeadlineReview::deadline_id.eq(deadline_id) & DeadlineReview::status.eq("pending"))
+        .first()
+        .await?
+        .expect("pending review");
+    assert_eq!(review.proposed_fatal_deadline, d("2026-09-30"));
+    Ok(())
+}
+
+/// Revoking an outage entry copies its outage details into the new revision.
+async fn assert_revocation_keeps_outage_details(app: &Application, w: &World) -> laravel::Result<()> {
+    let current = firm_entry(w.firm_a.id).await?;
+    assert_eq!(current.outage_late_night, Some(true));
+    app.post(format!("/erp/juridico/calendario/{}/revogacao", current.id))
+        .acting_as(&w.admin_a)
+        .json(json!({ "reason": "Lançada em duplicidade" }))
+        .await
+        .assert_redirect();
+    let revoked = firm_entry(w.firm_a.id).await?;
+    assert_eq!(revoked.outage_daytime_minutes, Some(45));
+    assert_eq!(revoked.outage_late_night, Some(true));
+    Ok(())
+}
+
 #[laravel::test]
 async fn outage_entries_record_their_details_and_extend_only_when_they_qualify(
     app: Application,
@@ -145,58 +223,9 @@ async fn outage_entries_record_their_details_and_extend_only_when_they_qualify(
         .await
         .assert_invalid(&["outage_daytime_minutes"]);
 
-    // 45 minutes at 14h on the end day: stored, but it does not qualify, so no recalculation is proposed.
-    app.post("/erp/juridico/calendario")
-        .acting_as(&w.admin_a)
-        .json(outage_payload(&w, Some(45), false))
-        .await
-        .assert_redirect();
-    app.assert_database_has(
-        "calendar_entries",
-        json!({
-            "firm_id": w.firm_a.id,
-            "entry_type": "system_unavailability",
-            "outage_daytime_minutes": 45,
-            "outage_late_night": false,
-            "outage_extension_granted": false,
-        }),
-    )
-    .await;
-    assert_eq!(
-        DeadlineReview::query()
-            .filter(DeadlineReview::deadline_id.eq(deadline.id))
-            .count()
-            .await?,
-        0
-    );
-
-    // Revised to add an outage between 23h and 24h: it qualifies, so a review proposes Wed 30/09/2026.
-    let entry = firm_entry(w.firm_a.id).await?;
-    let mut revised = outage_payload(&w, Some(45), true);
-    revised["change_reason"] = json!("Certidão de indisponibilidade 23h15–23h30");
-    app.put(format!("/erp/juridico/calendario/{}", entry.id))
-        .acting_as(&w.admin_a)
-        .json(revised)
-        .await
-        .assert_redirect();
-    let review = DeadlineReview::query()
-        .filter(DeadlineReview::deadline_id.eq(deadline.id) & DeadlineReview::status.eq("pending"))
-        .first()
-        .await?
-        .expect("pending review");
-    assert_eq!(review.proposed_fatal_deadline, d("2026-09-30"));
-
-    // Revoking copies the outage details into the new revision.
-    let current = firm_entry(w.firm_a.id).await?;
-    assert_eq!(current.outage_late_night, Some(true));
-    app.post(format!("/erp/juridico/calendario/{}/revogacao", current.id))
-        .acting_as(&w.admin_a)
-        .json(json!({ "reason": "Lançada em duplicidade" }))
-        .await
-        .assert_redirect();
-    let revoked = firm_entry(w.firm_a.id).await?;
-    assert_eq!(revoked.outage_daytime_minutes, Some(45));
-    assert_eq!(revoked.outage_late_night, Some(true));
+    assert_daytime_outage_stored_without_review(&app, &w, deadline.id).await?;
+    revise_to_late_night_outage(&app, &w, deadline.id).await?;
+    assert_revocation_keeps_outage_details(&app, &w).await?;
 
     Ok(())
 }

@@ -3,8 +3,8 @@ use app::services::connectors::{
     is_allowed_redirect_host, validate_redirect_target,
 };
 
-#[test]
-fn redirect_policy_enforces_https_allowlist_hops_and_blocks_private_hosts() {
+/// Allowlisted Microsoft hosts pass, and same-origin redirects are flagged for Authorization handling.
+fn assert_allowlisted_redirects_pass() {
     // Allowlisted Microsoft hosts pass and detect cross-origin for Authorization stripping
     let (url, same) = validate_redirect_target(
         "https://graph.microsoft.com/v1.0/drives/d1/items/i1/content",
@@ -34,7 +34,10 @@ fn redirect_policy_enforces_https_allowlist_hops_and_blocks_private_hosts() {
     )
     .expect("same origin allowed");
     assert!(same_origin);
+}
 
+/// At most three redirect hops are allowed, and HTTP downgrades are rejected.
+fn assert_hop_limit_and_downgrade_rejected() {
     // Max 3 hops enforced (hop 0, 1, 2 allowed; hop 3 rejected)
     assert!(matches!(
         validate_redirect_target("https://graph.microsoft.com/a", "https://tenant.sharepoint.com/b", 3),
@@ -43,8 +46,10 @@ fn redirect_policy_enforces_https_allowlist_hops_and_blocks_private_hosts() {
 
     // HTTP downgrade rejected
     assert!(validate_redirect_target("https://graph.microsoft.com/a", "http://tenant.sharepoint.com/b", 0).is_err());
+}
 
-    // IP literals, loopback, link-local, private/internal, and unallowlisted hosts rejected
+/// IP literals, loopback, link-local, private/internal, and unallowlisted hosts are rejected.
+fn assert_private_and_unlisted_targets_rejected() {
     for bad in [
         "https://127.0.0.1/secret",
         "https://169.254.169.254/latest/meta-data",
@@ -63,6 +68,13 @@ fn redirect_policy_enforces_https_allowlist_hops_and_blocks_private_hosts() {
             "expected {bad} to be rejected"
         );
     }
+}
+
+#[test]
+fn redirect_policy_enforces_https_allowlist_hops_and_blocks_private_hosts() {
+    assert_allowlisted_redirects_pass();
+    assert_hop_limit_and_downgrade_rejected();
+    assert_private_and_unlisted_targets_rejected();
 }
 
 #[tokio::test]

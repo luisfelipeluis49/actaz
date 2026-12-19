@@ -31,19 +31,17 @@ async fn user(email: &str) -> laravel::Result<User> {
         .expect("seeded user"))
 }
 
-async fn world() -> laravel::Result<World> {
-    let firm_a = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first()
-        .await?
-        .expect("seeded firm");
-    let case_a = create!(LegalCase::factory() {
+async fn seed_case_a(firm_a: &Firm) -> laravel::Result<LegalCase> {
+    create!(LegalCase::factory() {
         firm_id: firm_a.id,
         title: "Ação de Cobrança A",
         case_number: Some("0001234-56.2026.8.26.0100".to_string()),
     })
-    .await?;
+    .await
+}
 
+/// Firm B with its own administrator, who is an active member of that firm.
+async fn seed_firm_b() -> laravel::Result<(Firm, User)> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -66,12 +64,26 @@ async fn world() -> laravel::Result<World> {
         active: true,
     })
     .await?;
+    Ok((firm_b, admin_b))
+}
 
-    let tjsp = Court::query()
+async fn seed_tjsp() -> laravel::Result<Court> {
+    Ok(Court::query()
         .filter(Court::segment.eq(8) & Court::tribunal_code.eq(26))
         .first()
         .await?
-        .expect("seeded TJSP");
+        .expect("seeded TJSP"))
+}
+
+async fn world() -> laravel::Result<World> {
+    let firm_a = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm");
+    let case_a = seed_case_a(&firm_a).await?;
+    let (firm_b, admin_b) = seed_firm_b().await?;
+    let tjsp = seed_tjsp().await?;
 
     Ok(World {
         firm_a,

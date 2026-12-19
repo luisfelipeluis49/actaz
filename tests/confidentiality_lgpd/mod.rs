@@ -19,6 +19,48 @@ async fn ensure_permission(key: &str, area: &str, desc: &str) -> laravel::Result
     .await
 }
 
+/// The firm membership row linking `user` to `firm_id`.
+async fn find_membership(firm_id: i64, user: &User) -> laravel::Result<FirmUser> {
+    let membership = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm_id) & FirmUser::user_id.eq(user.id))
+        .first()
+        .await?
+        .unwrap();
+    Ok(membership)
+}
+
+/// Copies one permission onto a profile unless the profile already holds it.
+async fn ensure_profile_permission(profile_id: i64, permission_id: i64) -> laravel::Result<()> {
+    let exists = ProfilePermission::query()
+        .filter(ProfilePermission::profile_id.eq(profile_id) & ProfilePermission::permission_id.eq(permission_id))
+        .first()
+        .await?;
+    if exists.is_none() {
+        create!(ProfilePermission {
+            profile_id,
+            permission_id,
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Also copies law.cases.view and law.vault.view so the user can reach case/vault routes.
+async fn grant_base_permissions(profile_id: i64) -> laravel::Result<()> {
+    for base in [
+        "law.cases.view",
+        "law.cases.manage",
+        "law.vault.view",
+        "crm.contacts.view",
+        "finance.view",
+    ] {
+        if let Some(bp) = Permission::query().filter(Permission::key.eq(base)).first().await? {
+            ensure_profile_permission(profile_id, bp.id).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn grant_permission_to_user(firm_id: i64, user_id: i64, perm_key: &str) -> laravel::Result<()> {
     let perm = ensure_permission(perm_key, "law", perm_key).await?;
     let profile = create!(Profile::factory() {
@@ -31,32 +73,29 @@ async fn grant_permission_to_user(firm_id: i64, user_id: i64, perm_key: &str) ->
         permission_id: perm.id,
     })
     .await?;
-    // Also copy law.cases.view and law.vault.view so the user can reach case/vault routes.
-    for base in [
-        "law.cases.view",
-        "law.cases.manage",
-        "law.vault.view",
-        "crm.contacts.view",
-        "finance.view",
-    ] {
-        if let Some(bp) = Permission::query().filter(Permission::key.eq(base)).first().await? {
-            let exists = ProfilePermission::query()
-                .filter(ProfilePermission::profile_id.eq(profile.id) & ProfilePermission::permission_id.eq(bp.id))
-                .first()
-                .await?;
-            if exists.is_none() {
-                create!(ProfilePermission {
-                    profile_id: profile.id,
-                    permission_id: bp.id,
-                })
-                .await?;
-            }
-        }
-    }
+    grant_base_permissions(profile.id).await?;
     db::query!("UPDATE firm_user SET profile_id = {profile.id} WHERE firm_id = {firm_id} AND user_id = {user_id}")
         .update()
         .await?;
     Ok(())
+}
+
+/// Creates a user with the given name and email and links them to the firm with an active membership.
+async fn create_member(firm_id: i64, profile: &Profile, name: &str, email: &str) -> laravel::Result<User> {
+    let user = create!(User::factory() {
+        name: name,
+        email: email,
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id,
+        user_id: user.id,
+        profile_id: profile.id,
+        active: true,
+        status: "ativo".to_string(),
+    })
+    .await?;
+    Ok(user)
 }
 
 async fn setup_fixture() -> laravel::Result<(Firm, Firm, User, User, User, User)> {
@@ -83,61 +122,10 @@ async fn setup_fixture() -> laravel::Result<(Firm, Firm, User, User, User, User)
         .await?
         .unwrap();
 
-    let admin_a = create!(User::factory() {
-        name: "Admin Alpha",
-        email: "admin-a-74@example.test",
-    })
-    .await?;
-    create!(FirmUser {
-        firm_id: firm_a.id,
-        user_id: admin_a.id,
-        profile_id: admin_profile.id,
-        active: true,
-        status: "ativo".to_string(),
-    })
-    .await?;
-
-    let lawyer_1 = create!(User::factory() {
-        name: "Advogada Um",
-        email: "lawyer1-74@example.test",
-    })
-    .await?;
-    create!(FirmUser {
-        firm_id: firm_a.id,
-        user_id: lawyer_1.id,
-        profile_id: lawyer_profile.id,
-        active: true,
-        status: "ativo".to_string(),
-    })
-    .await?;
-
-    let lawyer_2 = create!(User::factory() {
-        name: "Advogado Dois",
-        email: "lawyer2-74@example.test",
-    })
-    .await?;
-    create!(FirmUser {
-        firm_id: firm_a.id,
-        user_id: lawyer_2.id,
-        profile_id: lawyer_profile.id,
-        active: true,
-        status: "ativo".to_string(),
-    })
-    .await?;
-
-    let admin_b = create!(User::factory() {
-        name: "Admin Beta",
-        email: "admin-b-74@example.test",
-    })
-    .await?;
-    create!(FirmUser {
-        firm_id: firm_b.id,
-        user_id: admin_b.id,
-        profile_id: admin_profile.id,
-        active: true,
-        status: "ativo".to_string(),
-    })
-    .await?;
+    let admin_a = create_member(firm_a.id, &admin_profile, "Admin Alpha", "admin-a-74@example.test").await?;
+    let lawyer_1 = create_member(firm_a.id, &lawyer_profile, "Advogada Um", "lawyer1-74@example.test").await?;
+    let lawyer_2 = create_member(firm_a.id, &lawyer_profile, "Advogado Dois", "lawyer2-74@example.test").await?;
+    let admin_b = create_member(firm_b.id, &admin_profile, "Admin Beta", "admin-b-74@example.test").await?;
 
     Ok((firm_a, firm_b, admin_a, lawyer_1, lawyer_2, admin_b))
 }

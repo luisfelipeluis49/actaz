@@ -83,6 +83,25 @@ fn assert_no_secret(body: &str) {
     }
 }
 
+/// The raw row and the only activity log entry must not contain any credential value.
+async fn assert_no_values_at_rest_or_in_log(stored: &CourtCredential) -> laravel::Result<()> {
+    let id = stored.id;
+    let raw: Vec<String> = db::query!(
+        "SELECT login || '|' || password || '|' || COALESCE(notes, '') FROM court_credentials WHERE id = {id}"
+    )
+    .select_as::<String>()
+    .await?;
+    assert_no_secret(&raw.join(""));
+
+    let logs = ActivityLog::query()
+        .filter(ActivityLog::subject_type.eq("CourtCredential"))
+        .get()
+        .await?;
+    assert_eq!(logs.len(), 1);
+    assert_no_secret(&logs[0].metadata.to_string());
+    Ok(())
+}
+
 #[laravel::test]
 async fn storing_a_credential_encrypts_it_at_rest_and_logs_no_values(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
@@ -108,20 +127,7 @@ async fn storing_a_credential_encrypts_it_at_rest_and_logs_no_values(app: Applic
     assert_eq!(stored.court_ref.as_deref(), Some("5.02"));
     assert_no_secret(&format!("{stored:?}"));
 
-    let id = stored.id;
-    let raw: Vec<String> = db::query!(
-        "SELECT login || '|' || password || '|' || COALESCE(notes, '') FROM court_credentials WHERE id = {id}"
-    )
-    .select_as::<String>()
-    .await?;
-    assert_no_secret(&raw.join(""));
-
-    let logs = ActivityLog::query()
-        .filter(ActivityLog::subject_type.eq("CourtCredential"))
-        .get()
-        .await?;
-    assert_eq!(logs.len(), 1);
-    assert_no_secret(&logs[0].metadata.to_string());
+    assert_no_values_at_rest_or_in_log(&stored).await?;
 
     Ok(())
 }
@@ -160,12 +166,9 @@ impl Fixture {
     }
 }
 
-#[laravel::test]
-async fn revealing_requires_the_current_password_and_is_logged_without_values(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let credential = credential(f.firm_a.id, None).await?;
-    let path = format!("/erp/juridico/cofre/{}/revelacao", credential.id);
-
+/// A wrong password is rejected with no reveal logged.
+async fn assert_wrong_password_rejected(app: &Application, f: &Fixture, credential_id: i64) {
+    let path = format!("/erp/juridico/cofre/{}/revelacao", credential_id);
     let wrong = app
         .post(&path)
         .acting_as(&f.admin_a)
@@ -177,6 +180,15 @@ async fn revealing_requires_the_current_password_and_is_logged_without_values(ap
         .assert_json_path("errors.password.0", "Senha incorreta.");
     app.assert_database_missing("activity_log", json!({ "action": "court_credential.revealed" }))
         .await;
+}
+
+#[laravel::test]
+async fn revealing_requires_the_current_password_and_is_logged_without_values(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let credential = credential(f.firm_a.id, None).await?;
+    let path = format!("/erp/juridico/cofre/{}/revelacao", credential.id);
+
+    assert_wrong_password_rejected(&app, &f, credential.id).await;
 
     app.post(&path)
         .acting_as(&f.admin_a)
@@ -206,24 +218,15 @@ async fn revealing_requires_the_current_password_and_is_logged_without_values(ap
     Ok(())
 }
 
-#[laravel::test]
-async fn credentials_of_a_sealed_case_follow_its_allow_list(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let mut sealed = create!(LegalCase::factory() {
-        firm_id: f.firm_a.id,
-        title: "Caso sigiloso",
-    })
-    .await?;
-    sealed.seal(f.admin_a.id).await?;
-    let credential = credential(f.firm_a.id, Some(sealed.id)).await?;
-
+/// An outsider sees no sealed-case credentials and cannot reveal or attach one to the sealed case.
+async fn assert_outsider_blind_to_sealed_case(app: &Application, f: &Fixture, credential_id: i64, sealed_id: i64) {
     app.get("/erp/juridico/cofre")
         .acting_as(&f.outsider)
         .await
         .assert_inertia()
         .has_count("credentials", 0)
         .has_count("cases", 0);
-    app.post(format!("/erp/juridico/cofre/{}/revelacao", credential.id))
+    app.post(format!("/erp/juridico/cofre/{}/revelacao", credential_id))
         .acting_as(&f.outsider)
         .json(json!({ "password": USER_PASSWORD }))
         .await
@@ -235,10 +238,24 @@ async fn credentials_of_a_sealed_case_follow_its_allow_list(app: Application) ->
             ("portal_name", "PJe".to_string()),
             ("portal_login", "x".to_string()),
             ("portal_password", "y".to_string()),
-            ("legal_case_id", sealed.id.to_string()),
+            ("legal_case_id", sealed_id.to_string()),
         ])
         .await
         .assert_redirect_back_with_errors(&["legal_case_id"]);
+}
+
+#[laravel::test]
+async fn credentials_of_a_sealed_case_follow_its_allow_list(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let mut sealed = create!(LegalCase::factory() {
+        firm_id: f.firm_a.id,
+        title: "Caso sigiloso",
+    })
+    .await?;
+    sealed.seal(f.admin_a.id).await?;
+    let credential = credential(f.firm_a.id, Some(sealed.id)).await?;
+
+    assert_outsider_blind_to_sealed_case(&app, &f, credential.id, sealed.id).await;
 
     app.get(format!("/erp/juridico/cases/{}", sealed.id))
         .acting_as(&f.admin_a)

@@ -59,13 +59,11 @@ async fn a_new_deadline_skips_the_seeded_tjsp_holidays(app: Application) -> lara
     Ok(())
 }
 
-#[laravel::test]
-async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(app: Application) -> laravel::Result<()> {
-    let w = world().await?;
-
+/// Posts the holiday closure and the deadline it affects, then checks the fatal date before any revocation.
+async fn seed_closure_and_deadline(app: &Application, w: &World) -> laravel::Result<()> {
     app.post("/erp/juridico/calendario")
         .acting_as(&w.admin_a)
-        .json(holiday_payload(&w))
+        .json(holiday_payload(w))
         .await
         .assert_redirect();
     app.post("/erp/juridico/prazos")
@@ -74,7 +72,11 @@ async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(ap
         .await
         .assert_redirect();
     assert_eq!(deadline_of(w.case_a.id).await?.fatal_deadline, d("2026-09-30"));
+    Ok(())
+}
 
+/// Revokes the closure and checks that only a pending review is created, leaving the stored date unchanged.
+async fn revoke_closure_and_expect_review(app: &Application, w: &World) -> laravel::Result<DeadlineReview> {
     let entry = firm_entry(w.firm_a.id).await?;
     app.post(format!("/erp/juridico/calendario/{}/revogacao", entry.id))
         .acting_as(&w.admin_a)
@@ -107,7 +109,10 @@ async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(ap
         json!({ "firm_id": w.firm_a.id, "action": "deadline.review_created", "subject_id": deadline.id }),
     )
     .await;
+    Ok(review)
+}
 
+async fn assert_review_listed(app: &Application, w: &World) {
     app.get("/erp/juridico/prazos")
         .acting_as(&w.collaborator_a)
         .await
@@ -115,8 +120,10 @@ async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(ap
         .assert_inertia()
         .has_count("reviews", 1)
         .first("reviews", |r| r.equals("proposed_fatal_deadline", "2026-09-29").etc());
+}
 
-    // Accepting needs law.cases.manage.
+/// Accepting needs law.cases.manage; once accepted the recalculated date and the review status are stored.
+async fn accept_review_and_check(app: &Application, w: &World, review: &DeadlineReview) -> laravel::Result<()> {
     app.post(format!("/erp/juridico/prazos/revisoes/{}/aceite", review.id))
         .acting_as(&w.collaborator_a)
         .await
@@ -145,6 +152,16 @@ async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(ap
     .await;
     app.assert_database_has("deadline_reviews", json!({ "id": review.id, "status": "accepted" }))
         .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    seed_closure_and_deadline(&app, &w).await?;
+    let review = revoke_closure_and_expect_review(&app, &w).await?;
+    assert_review_listed(&app, &w).await;
+    accept_review_and_check(&app, &w, &review).await?;
 
     Ok(())
 }
@@ -190,6 +207,25 @@ async fn a_new_entry_proposes_a_later_date_and_dismissal_keeps_the_stored_one(ap
     Ok(())
 }
 
+/// Moves the closure to Wed 16/09: a change without a reason is rejected, with one it is saved.
+async fn revise_closure_to_sixteenth(app: &Application, w: &World, entry_id: i64) {
+    let mut payload = holiday_payload(w);
+    payload["starts_on"] = json!("2026-09-16");
+    payload["ends_on"] = json!("2026-09-16");
+    app.put(format!("/erp/juridico/calendario/{}", entry_id))
+        .acting_as(&w.admin_a)
+        .json(payload.clone())
+        .await
+        .assert_invalid(&["change_reason"]);
+
+    payload["change_reason"] = json!("Data corrigida pelo comunicado");
+    app.put(format!("/erp/juridico/calendario/{}", entry_id))
+        .acting_as(&w.admin_a)
+        .json(payload)
+        .await
+        .assert_redirect();
+}
+
 #[laravel::test]
 async fn revising_an_entry_keeps_the_old_revision(app: Application) -> laravel::Result<()> {
     let w = world().await?;
@@ -200,21 +236,7 @@ async fn revising_an_entry_keeps_the_old_revision(app: Application) -> laravel::
         .assert_redirect();
     let first = firm_entry(w.firm_a.id).await?;
 
-    let mut payload = holiday_payload(&w);
-    payload["starts_on"] = json!("2026-09-16");
-    payload["ends_on"] = json!("2026-09-16");
-    app.put(format!("/erp/juridico/calendario/{}", first.id))
-        .acting_as(&w.admin_a)
-        .json(payload.clone())
-        .await
-        .assert_invalid(&["change_reason"]);
-
-    payload["change_reason"] = json!("Data corrigida pelo comunicado");
-    app.put(format!("/erp/juridico/calendario/{}", first.id))
-        .acting_as(&w.admin_a)
-        .json(payload)
-        .await
-        .assert_redirect();
+    revise_closure_to_sixteenth(&app, &w, first.id).await;
 
     let current = firm_entry(w.firm_a.id).await?;
     assert_eq!(
@@ -234,16 +256,8 @@ async fn revising_an_entry_keeps_the_old_revision(app: Application) -> laravel::
     Ok(())
 }
 
-#[laravel::test]
-async fn firm_entries_are_isolated_across_tenants(app: Application) -> laravel::Result<()> {
-    let w = world().await?;
-    let entry_b = CalendarEntry::create_for_firm(
-        w.firm_b.id,
-        &w.admin_b,
-        tjsp_closure(w.tjsp.id, "Fechamento exclusivo do escritório B"),
-    )
-    .await?;
-
+/// Firm B's closure must not show in firm A's calendar and cannot be edited or revoked from firm A.
+async fn assert_firm_b_entry_hidden_from_firm_a(app: &Application, w: &World, entry_b_id: i64) {
     app.get(format!("/erp/juridico/calendario?court_id={}&year=2026", w.tjsp.id))
         .acting_as(&w.admin_a)
         .await
@@ -255,15 +269,28 @@ async fn firm_entries_are_isolated_across_tenants(app: Application) -> laravel::
                 .iter()
                 .any(|e| e["title"] == "Fechamento exclusivo do escritório B")
         });
-    app.get(format!("/erp/juridico/calendario/{}/editar", entry_b.id))
+    app.get(format!("/erp/juridico/calendario/{}/editar", entry_b_id))
         .acting_as(&w.admin_a)
         .await
         .assert_not_found();
-    app.post(format!("/erp/juridico/calendario/{}/revogacao", entry_b.id))
+    app.post(format!("/erp/juridico/calendario/{}/revogacao", entry_b_id))
         .acting_as(&w.admin_a)
         .json(json!({ "reason": "x" }))
         .await
         .assert_not_found();
+}
+
+#[laravel::test]
+async fn firm_entries_are_isolated_across_tenants(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let entry_b = CalendarEntry::create_for_firm(
+        w.firm_b.id,
+        &w.admin_b,
+        tjsp_closure(w.tjsp.id, "Fechamento exclusivo do escritório B"),
+    )
+    .await?;
+
+    assert_firm_b_entry_hidden_from_firm_a(&app, &w, entry_b.id).await;
 
     // Firm B's closure on 15/09 is never applied to firm A's deadline: still Tue 29/09/2026.
     app.post("/erp/juridico/prazos")
