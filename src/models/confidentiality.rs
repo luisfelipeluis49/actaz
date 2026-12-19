@@ -253,15 +253,50 @@ pub struct InAppNotification {
     pub id: i64,
     pub firm_id: i64,
     pub user_id: i64,
+    #[serde(skip)]
+    pub legal_case_id: Option<i64>,
     pub kind: String,
     pub title: String,
     pub body: String,
     pub link_url: Option<String>,
+    #[serde(skip)]
+    pub dedupe_key: Option<String>,
+    #[serde(skip)]
+    pub digest_sent_at: Option<Timestamp>,
     pub read_at: Option<Timestamp>,
     pub created_at: Timestamp,
 }
 
+pub struct InAppNotificationPolicy;
+
+#[policy]
+impl InAppNotificationPolicy {
+    pub async fn view_any(user: &User, firm_id: i64) -> bool {
+        FirmUser::active_in_firm(user.id, firm_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub async fn view(user: &User, notification: &InAppNotification) -> bool {
+        notification.user_id == user.id && Self::view_any(user, notification.firm_id).await
+    }
+
+    pub async fn mark_read(user: &User, notification: &InAppNotification) -> bool {
+        Self::view(user, notification).await
+    }
+}
+
 impl InAppNotification {
+    /// Notifications belonging to `(firm_id, user_id)` whose linked case (if any) the user can still view.
+    pub fn visible_to(user_id: i64, firm_id: i64) -> db::Condition {
+        InAppNotification::firm_id.eq(firm_id)
+            & InAppNotification::user_id.eq(user_id)
+            & (InAppNotification::legal_case_id.is_null()
+                | InAppNotification::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)))
+    }
+
     pub async fn notify(
         firm_id: i64,
         user_id: i64,

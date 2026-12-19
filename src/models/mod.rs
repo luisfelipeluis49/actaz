@@ -37,6 +37,7 @@ pub mod intake_checklist;
 pub mod intake_checklist_template;
 pub mod legal_case;
 pub mod member_oab_registration;
+pub mod notification;
 pub mod opportunity;
 pub mod payment;
 pub mod portal;
@@ -81,8 +82,8 @@ pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use channel_capture::{ChannelCaptureEntry, ChannelCaptureEntryPolicy};
 pub use confidentiality::{
     BreakGlassRequest, BreakGlassRequestPolicy, CONFIDENTIAL_VIEW_ALL_PERMISSION, ConfidentialAccessLog,
-    ConfidentialAccessLogPolicy, EXPORT_DATA_PERMISSION, InAppNotification, LEVEL_CONFIDENCIAL, LEVEL_NORMAL,
-    LEVEL_SIGILOSO,
+    ConfidentialAccessLogPolicy, EXPORT_DATA_PERMISSION, InAppNotification, InAppNotificationPolicy,
+    LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LEVEL_SIGILOSO,
 };
 pub use connector::{
     ConnectorAuditLog, ConnectorConnection, ConnectorOAuthState, ConnectorPolicy, PROVIDER_MICROSOFT_365,
@@ -116,6 +117,7 @@ pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
+pub use notification::{MailOutbox, MailOutboxPolicy, NotificationPreference, NotificationPreferencePolicy};
 pub use payment::{
     FinanceCharge, FinanceChargePolicy, PaymentProviderConnection, PaymentProviderConnectionPolicy,
     PaymentWebhookInbox, PaymentWebhookInboxPolicy,

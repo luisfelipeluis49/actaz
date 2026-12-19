@@ -198,6 +198,8 @@ pub async fn assign(
         json!({ "assignee_id": assignee_id, "previous_assignee_id": previous_assignee_id }),
     )
     .await?;
+    crate::services::notifications::events::notify_deadline_assigned(&deadline, legal_case, actor.id, assignee_id)
+        .await?;
 
     Ok(deadline)
 }
@@ -254,14 +256,7 @@ pub async fn file(
     new: NewFilingProof,
 ) -> laravel::Result<Filing> {
     let (from, to) = transition(&deadline, WorkflowAction::File)?;
-    // A minute of tolerance for clock drift between the browser and the server...
-    if new.filed_at > laravel::now().timestamp() + 1.minute() {
-        return Err(invalid(
-            "filed_at",
-            "A data e hora do protocolo não podem estar no futuro.",
-        ));
-    }
-    // CPC Art. 213 parágrafo único: the court's local time counts (#103, G1). Warning only.
+    validate_filing_time(new.filed_at)?;
     let time_zone = court_time_zone(&deadline, legal_case).await?;
     let late = filed_after(new.filed_at, deadline.fatal_deadline, &time_zone)?;
 
@@ -279,6 +274,7 @@ pub async fn file(
         json!({ "filing_proof_id": proof.id, "after_fatal_deadline": late, "time_zone": time_zone }),
     )
     .await?;
+    crate::services::notifications::events::notify_deadline_filed(&deadline, legal_case, actor.id).await?;
 
     Ok(Filing {
         deadline,
@@ -286,6 +282,17 @@ pub async fn file(
         late,
         time_zone,
     })
+}
+
+fn validate_filing_time(filed_at: Timestamp) -> laravel::Result<()> {
+    // A minute of tolerance for clock drift between the browser and the server...
+    if filed_at > laravel::now().timestamp() + 1.minute() {
+        return Err(invalid(
+            "filed_at",
+            "A data e hora do protocolo não podem estar no futuro.",
+        ));
+    }
+    Ok(())
 }
 
 /// The double-check: a second user confirms the proof matches the deadline. Only now is the deadline cumprido.
@@ -329,6 +336,13 @@ pub async fn return_to_work(mut deadline: Deadline, actor: &User, reason: String
         json!({ "filing_proof_id": proof.id }),
     )
     .await?;
+    if let Some(legal_case) = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(deadline.firm_id) & LegalCase::id.eq(deadline.legal_case_id))
+        .first()
+        .await?
+    {
+        crate::services::notifications::events::notify_deadline_returned(&deadline, &legal_case, actor.id).await?;
+    }
 
     Ok(deadline)
 }
