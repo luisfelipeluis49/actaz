@@ -37,3 +37,71 @@ The contact and booking forms include an optional, labeled “Área do assunto�
 ### Chatbot intake contact details (#121)
 
 The chatbot confirmation adds an optional phone field so visitors can provide a callback number for the team.
+
+## ActaZ Marketing Website (#210)
+
+ActaZ's own product site, which sells ActaZ to law firms. It is separate from the per-firm tenant site above: `Marketing/*` pages, `MarketingLayout` and `components/marketing/` never import `Site/*`, `SiteLayout` or `components/site/*`, and tenant sites are unchanged.
+
+### Structure
+
+| Route | Inertia page | Notes |
+| --- | --- | --- |
+| `/` | `Marketing/Home` | Hero, architecture pillars, seven-module tabbed showcase, security band, FAQ (also `FAQPage` JSON-LD), demo CTA |
+| `/seguranca` | `Marketing/Seguranca` | Tenant isolation, sealed cases (Art. 189 CPC), deterministic deadlines (Art. 219 CPC), LGPD minimization before LLMs, append-only audit |
+| `/planos` | `Marketing/Planos` | Placeholder tiers, all "Sob consulta" (real pricing is out of scope), comparison `Table`, FAQ (also `FAQPage` JSON-LD) |
+| `/contato` | `Marketing/Contato` | Demo request form with explicit LGPD consent, posts to `/contato-comercial` |
+
+- **Design:** the M8 design system (light tokens only, no theme toggle), Instrument Serif for display and Instrument Sans for UI. Glass appears only on chrome, as design-system.md §4 allows: the sticky header, the mobile drawer, the hero product cards (hero cards) and the module tab bar (`Tabs variant="glass"`). Tables, pricing, legal text and forms stay on solid surfaces. `app.html` skips the theme script for `Marketing/*`, so the site never flashes the ERP dark theme. `data-ui-app` on the layout root applies the M8 reduced-motion rules. `.ax-glass` keeps its reduced-transparency, more-contrast and forced-colors fallbacks.
+- **Product previews:** the hero cards and the seven module tabs are built from the real `@/components/ui` primitives (`Card`, `Badge`, `Table`, `Button`, `GlassSurface`). All data in them is fictitious. The hero deadline example is real Art. 219/224 CPC arithmetic: DJEN availability on 01/03/2027, publication on 02/03/2027, counting from 03/03/2027, and 15 business days ending on 23/03/2027, with no national holiday in that span. Preview buttons are decorative (`aria-hidden`, `tabIndex={-1}`).
+- **Copy rules:** every claim describes shipped behaviour (roadmap M0–M8). The site shows no certifications or seals, no customer logos, no testimonials, no prices and no promised legal outcomes. Court filing (M10) and Legal AI (M11) are not mentioned. The footer states that ActaZ is a management tool and does not provide legal services.
+- **SEO:** `MarketingHead` renders the title, description, canonical, `hreflang` `pt-BR` and `x-default`, the full Open Graph and X `summary_large_image` tags, and one JSON-LD `@graph` (`Organization`, `SoftwareApplication`, `BreadcrumbList`, plus `FAQPage` on Home and Planos). The builders live in `components/marketing/seo.ts`, are pure and run unchanged under SSR. The structured data deliberately omits `offers`, `aggregateRating`, `review`, `logo` and `sameAs`, because none of those exist yet. Inertia's SSR head serializer writes `undefined` props literally, so `MarketingHead` passes only defined attributes, and the test stub enforces this. JSON-LD escapes `<` so its `<script>` cannot be closed early.
+
+### Props contract (Rust handlers)
+
+Defined in `resources/js/components/marketing/types.ts` (`MarketingPageProps`). Marketing pages must stay server-rendered: do **not** call `.without_ssr()` on them.
+
+```ts
+{
+  seo: {
+    title: string;            // without " | ActaZ"
+    description: string;
+    canonicalUrl: string;     // absolute https
+    ogImageUrl: string;       // absolute https, or a path resolved against origin
+    ogImageAlt: string;
+    pageType: 'home' | 'seguranca' | 'planos' | 'contato';
+    breadcrumbs: { name: string; url: string }[]; // Início first, current page last
+  };
+  origin: string;             // e.g. "https://actaz.com.br", no trailing slash
+  loginUrl: string;           // ERP login
+  contactFlash?: { status: 'sent'; message: string } | null;
+}
+```
+
+`POST /contato-comercial` (Inertia `useForm`) sends `name`*, `email`*, `firm`, `phone`, `team_size` (`1` · `2-5` · `6-20` · `21+`), `message`*, `lgpd_consent`* (`true`), `consent_text_version` (`marketing-demo-2026-12`) and the `website` honeypot, which must be empty. Fields marked * are required. Validation errors come back through the standard Inertia `errors` keys, using the same field names. Success redirects back with `contactFlash`.
+
+### Images (`public/images/marketing/`)
+
+Served unhashed from `public/`, so Open Graph URLs stay stable. Source: two editorial artworks generated for ActaZ with Nano Banana (Google Gemini image generation). The copyright is ActaZ-owned, there is no third-party licence and no real person is depicted: a Themis/Justitia marble statue on a portico at dusk, and a classical travertine arcade on navy with liquid-glass accents. Both originals are 1344×756 JPEG. `scripts/build-marketing-images.py <source-dir> <repo>` regenerates every file below with Pillow. The OG typography uses Instrument Serif and Instrument Sans (SIL OFL 1.1, from `@fontsource`).
+
+| File | Source | Size (px) | Bytes | Use |
+| --- | --- | --- | --- | --- |
+| `hero-themis-800.webp` | Themis | 800×450 | 20,790 | Hero `srcset` (mobile) |
+| `hero-themis-1440.webp` | Themis | 1440×810 | 48,722 | Hero `srcset` (desktop). LANCZOS upscale of about 7% from 1344px |
+| `hero-themis-1440.jpg` | Themis | 1440×810 | 105,481 | Hero fallback `src`, progressive JPEG |
+| `og-home.jpg` | Themis + pt-BR overlay | 1200×630 | 101,363 | Open Graph and X for `/` |
+| `og-seguranca.jpg` | Arcade + pt-BR overlay | 1200×630 | 95,505 | `/seguranca` |
+| `og-planos.jpg` | Arcade + pt-BR overlay | 1200×630 | 89,878 | `/planos` |
+| `og-contato.jpg` | Themis + pt-BR overlay | 1200×630 | 96,928 | `/contato` |
+
+The hero `<img>` has `fetchpriority="high"` and intrinsic `width`/`height` (1440×810) for LCP and CLS. `tests/marketing-site.test.mjs` fails if an OG image is not exactly 1200×630 or reaches 300 KB (307,200 bytes). WhatsApp drops larger previews.
+
+### Social-sharing verification checklist
+
+Run these checks on the deployed marketing host for `/`, `/seguranca`, `/planos` and `/contato`. Previews are cached, so re-scrape after every image or copy change.
+
+1. **Facebook Sharing Debugger** (`https://developers.facebook.com/tools/debug/`): paste the URL and click **Debug**, then **Scrape Again**. Expect no warnings for `og:image`, the image at 1200×630, and the pt-BR title and description. Fix any "inferred property" warning.
+2. **LinkedIn Post Inspector** (`https://www.linkedin.com/post-inspector/`): inspect the URL. Expect the large image, the title and the description. LinkedIn caches for about 7 days, and inspecting refreshes the cache.
+3. **X card preview:** X no longer offers the standalone Card Validator. Paste the URL into a new post on x.com (do not publish it) and check the `summary_large_image` card, its image and its title. If the card is missing, check `twitter:card` and the image's absolute https URL.
+4. **WhatsApp:** send each URL in a real chat, for example to yourself, from WhatsApp mobile. Expect the thumbnail, the title and the description. WhatsApp needs an absolute https image under 300 KB and caches per URL, so append `?v=2` to retest after a change.
+5. Validate the structured data with the Schema.org validator (`https://validator.schema.org/`) and Google's Rich Results Test (`https://search.google.com/test/rich-results`). `FAQPage` should parse on `/` and `/planos`, and `BreadcrumbList` on every page.
+6. Record the date, URL, checker and result for each page in the PR before marking #210's acceptance criteria done.
