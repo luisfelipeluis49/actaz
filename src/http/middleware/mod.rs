@@ -1,6 +1,7 @@
 mod active_membership;
 mod handle_inertia_requests;
 mod payment_webhook_throttle;
+pub mod public_api_auth;
 pub mod resolve_firm;
 mod signature_webhook_throttle;
 mod whatsapp_webhook_throttle;
@@ -14,6 +15,7 @@ use subtle::ConstantTimeEq;
 pub use active_membership::ensure_active_membership;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use payment_webhook_throttle::throttle_payment_webhook;
+pub use public_api_auth::require_public_api_token;
 pub use signature_webhook_throttle::throttle_signature_webhook;
 pub use whatsapp_webhook_throttle::throttle_whatsapp_webhook;
 

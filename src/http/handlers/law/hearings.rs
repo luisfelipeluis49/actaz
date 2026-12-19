@@ -119,6 +119,14 @@ pub async fn store(
     .await?;
 
     record_created(&ctx, &user, &hearing).await?;
+    crate::services::webhooks_outbound::enqueue_event(
+        ctx.firm.id,
+        crate::services::webhooks_outbound::EVENT_HEARING_SCHEDULED,
+        "hearing",
+        hearing.id,
+        legal_case.is_sealed,
+    )
+    .await?;
 
     Ok(Redirect::back().with("status", "Audiência cadastrada."))
 }

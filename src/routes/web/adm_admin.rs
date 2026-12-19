@@ -15,6 +15,7 @@ pub(super) fn routes(route: &mut Router) {
     lgpd_data_subject(route);
     adm_admin_routes_5(route);
     adm_admin_routes_6(route);
+    adm_public_api_routes(route);
 }
 
 fn adm_taxes_and_identity(route: &mut Router) {
@@ -157,4 +158,23 @@ fn adm_admin_routes_6(route: &mut Router) {
     route.post("/adm/eliminacao-documentos/solicitar", adm::disposal::store_request);
     route.post("/adm/eliminacao-documentos/{id}/aprovar", adm::disposal::approve);
     route.post("/adm/eliminacao-documentos/{id}/rejeitar", adm::disposal::reject);
+}
+
+fn adm_public_api_routes(route: &mut Router) {
+    // Public API: personal access tokens & signed outbound webhooks (#221, ADR 0078)
+    route.get("/adm/api", adm::public_api::index);
+    route.post("/adm/api/tokens", adm::public_api::store_token);
+    route.post("/adm/api/tokens/{id}/rotate", adm::public_api::rotate_token);
+    route.delete("/adm/api/tokens/{id}", adm::public_api::destroy_token);
+    route.post("/adm/api/webhooks", adm::public_api::store_webhook);
+    route.patch("/adm/api/webhooks/{id}", adm::public_api::update_webhook);
+    route.delete("/adm/api/webhooks/{id}", adm::public_api::destroy_webhook);
+    route.post(
+        "/adm/api/webhooks/{id}/rotate-secret",
+        adm::public_api::rotate_webhook_secret,
+    );
+    route.post(
+        "/adm/api/webhooks/{id}/deliveries/{delivery_id}/redeliver",
+        adm::public_api::redeliver_webhook,
+    );
 }

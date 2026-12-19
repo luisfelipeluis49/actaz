@@ -35,6 +35,15 @@ pub async fn store(
     ))
     .await?;
 
+    crate::services::webhooks_outbound::enqueue_event(
+        ctx.firm.id,
+        crate::services::webhooks_outbound::EVENT_DEADLINE_FILED,
+        "deadline",
+        filing.deadline.id,
+        legal_case.is_sealed,
+    )
+    .await?;
+
     Ok(filing_redirect(&filing))
 }
 
