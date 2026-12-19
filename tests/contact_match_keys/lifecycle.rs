@@ -12,20 +12,20 @@ use laravel::testing::prelude::*;
 
 use super::find_match_once;
 
-async fn seed_admin_for_firm(firm_id: i64) -> laravel::Result<User> {
+async fn seed_admin_for_firm(firm_id: i64) -> laravel::Result<(User, FirmUser)> {
     let user = create!(User::factory() {}).await?;
     let profile = Profile::query()
         .filter(Profile::name.eq("Administrator"))
         .first_or_fail()
         .await?;
-    create!(FirmUser {
+    let member = create!(FirmUser {
         firm_id,
         user_id: user.id,
         profile_id: profile.id,
         active: true,
     })
     .await?;
-    Ok(user)
+    Ok((user, member))
 }
 
 async fn count_firm_keys(firm_id: i64) -> laravel::Result<i64> {
@@ -40,7 +40,7 @@ async fn count_firm_keys(firm_id: i64) -> laravel::Result<i64> {
 #[laravel::test]
 async fn merge_transfers_match_keys_to_target_and_removes_source(_: Application) -> laravel::Result<()> {
     let firm = create!(Firm::factory() {}).await?;
-    let admin = seed_admin_for_firm(firm.id).await?;
+    let (admin, member) = seed_admin_for_firm(firm.id).await?;
     let target = create!(Contact::factory() {
         firm_id: firm.id,
         email: Some("target@example.test".to_string()),
@@ -53,7 +53,7 @@ async fn merge_transfers_match_keys_to_target_and_removes_source(_: Application)
         phone: Some("11966665555".to_string()),
     })
     .await?;
-    payments::save_payer_document(firm.id, source.id, "cpf", "52998224725", admin.id, admin.id).await?;
+    payments::save_payer_document(firm.id, source.id, "cpf", "52998224725", member.id, admin.id).await?;
 
     contact_merge::merge(&admin, firm.id, source.id, target.id).await?;
 
@@ -70,7 +70,7 @@ async fn merge_transfers_match_keys_to_target_and_removes_source(_: Application)
 #[laravel::test]
 async fn lead_erasure_clears_all_match_keys(_: Application) -> laravel::Result<()> {
     let firm = create!(Firm::factory() {}).await?;
-    let admin = seed_admin_for_firm(firm.id).await?;
+    let (admin, _) = seed_admin_for_firm(firm.id).await?;
     let lead = create!(Contact::factory() {
         firm_id: firm.id,
         email: Some("erase-lead@example.test".to_string()),

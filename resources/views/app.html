@@ -3,6 +3,23 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        {% if page.component is not startingwith("Site/") %}
+        <script>
+            (function () {
+                var root = document.documentElement;
+                var preference = 'system';
+                try {
+                    var stored = window.localStorage.getItem('actaz:theme');
+                    if (stored === 'light' || stored === 'dark') preference = stored;
+                } catch (error) {
+                    preference = 'system';
+                }
+                var dark = preference === 'dark' || (preference === 'system' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                root.setAttribute('data-theme', dark ? 'dark' : 'light');
+                root.setAttribute('data-theme-preference', preference);
+            })();
+        </script>
+        {% endif %}
 
         {{ vite_react_refresh() }}
         {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}

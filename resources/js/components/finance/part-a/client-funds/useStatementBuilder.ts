@@ -1,0 +1,185 @@
+import { useForm } from '@inertiajs/react';
+import { type FormEvent, useMemo, useState } from 'react';
+
+import { clientFundsText as text } from '../../../../i18n/client-funds';
+import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fund-account-warning.js';
+import { centsFromBrl, type ClientFundsProps, path } from './funds-types';
+
+type StatementData = {
+    receipt_ids: number[];
+    authorization_id: string;
+    case_fee_agreement_id: string;
+    fee_brl: string;
+    expense_ids: number[];
+    fee_title_ids: number[];
+    confirm_free_standing_fee_retention: boolean;
+    tax_brl: string;
+    tax_description: string;
+    holding_account_id: string;
+    firm_account_id: string;
+    destination_account_id: string;
+    transferred_on: string;
+    proof_reference: string;
+};
+
+function useStatementForm() {
+    return useForm<StatementData>({
+        receipt_ids: [],
+        authorization_id: '',
+        case_fee_agreement_id: '',
+        fee_brl: '0,00',
+        expense_ids: [],
+        fee_title_ids: [],
+        confirm_free_standing_fee_retention: false,
+        tax_brl: '0,00',
+        tax_description: '',
+        holding_account_id: '',
+        firm_account_id: '',
+        destination_account_id: '',
+        transferred_on: new Date().toISOString().slice(0, 10),
+        proof_reference: '',
+    });
+}
+export type StatementForm = ReturnType<typeof useStatementForm>;
+
+/** Picked receipts and the client/case they share (null when mixed). */
+function usePicked(props: ClientFundsProps, selectedReceipts: number[]) {
+    const picked = useMemo(
+        () => props.receipts.filter((receipt) => selectedReceipts.includes(receipt.id)),
+        [props.receipts, selectedReceipts],
+    );
+    const pickedClient =
+        picked.length && picked.every((receipt) => receipt.contact_id === picked[0].contact_id)
+            ? picked[0].contact_id
+            : null;
+    const pickedCaseId =
+        picked.length &&
+        picked[0].legal_case_id !== null &&
+        picked.every((receipt) => receipt.legal_case_id === picked[0].legal_case_id)
+            ? picked[0].legal_case_id
+            : null;
+    const pickedSameCase =
+        picked.length > 0 && picked.every((receipt) => receipt.legal_case_id === picked[0].legal_case_id);
+    return { picked, pickedClient, pickedCaseId, pickedSameCase };
+}
+
+/** BigInt money totals of the statement being built (i64 cents, never floats). */
+function useStatementMoney(
+    props: ClientFundsProps,
+    form: StatementForm,
+    selectedExpenses: number[],
+    picked: ReturnType<typeof usePicked>,
+) {
+    const eligibleExpenses = props.expenses.filter((expense) => expense.contact_id === picked.pickedClient);
+    const gross = picked.picked.reduce((sum, receipt) => sum + BigInt(receipt.balance_cents), 0n);
+    const expenses = eligibleExpenses
+        .filter((expense) => selectedExpenses.includes(expense.id))
+        .reduce((sum, expense) => sum + BigInt(expense.amount_cents), 0n);
+    const fees = BigInt(centsFromBrl(form.data.fee_brl));
+    const tax = BigInt(centsFromBrl(form.data.tax_brl));
+    const net = gross - fees - expenses - tax;
+    const retentionBasisMissing = fees > 0n && !form.data.authorization_id && !form.data.case_fee_agreement_id;
+    return { eligibleExpenses, gross, expenses, fees, tax, net, retentionBasisMissing };
+}
+
+/** Retention bases (authorizations, case fee agreements, fee titles) valid for the picked receipts. */
+function useRetentionOptions(props: ClientFundsProps, picked: ReturnType<typeof usePicked>) {
+    const { pickedClient, pickedCaseId, pickedSameCase } = picked;
+    const authorizationsForClient = props.authorizations.filter(
+        (authorization) => authorization.contact_id === pickedClient && !authorization.revoked,
+    );
+    const retentionAgreementsForSelection = props.retention_agreements.filter(
+        (agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId,
+    );
+    const feeTitlesForSelection = props.fee_titles.filter(
+        (title) =>
+            pickedSameCase &&
+            title.contact_id === pickedClient &&
+            title.legal_case_id === picked.picked[0]?.legal_case_id,
+    );
+    return { authorizationsForClient, retentionAgreementsForSelection, feeTitlesForSelection };
+}
+
+type Selection = {
+    selectedReceipts: number[];
+    setSelectedReceipts: (ids: number[]) => void;
+    selectedExpenses: number[];
+    setSelectedExpenses: (ids: number[]) => void;
+};
+
+function postStatement(
+    props: ClientFundsProps,
+    form: StatementForm,
+    selectedReceipts: number[],
+    selectedExpenses: number[],
+    event: FormEvent,
+) {
+    event.preventDefault();
+    const account = props.accounts.find((item) => item.id === Number(form.data.holding_account_id));
+    if (
+        account &&
+        requiresClientFundAccountConfirmation(account.kind) &&
+        !window.confirm(text.statementAccountConfirmation)
+    )
+        return;
+    form.transform((data) => ({
+        ...data,
+        fee_cents: centsFromBrl(data.fee_brl),
+        tax_cents: centsFromBrl(data.tax_brl),
+        authorization_id: data.authorization_id ? Number(data.authorization_id) : null,
+        case_fee_agreement_id: data.case_fee_agreement_id ? Number(data.case_fee_agreement_id) : null,
+        fee_title_ids: form.data.fee_title_ids,
+        confirm_free_standing_fee_retention: data.confirm_free_standing_fee_retention,
+        receipt_ids: selectedReceipts,
+        expense_ids: selectedExpenses,
+    }));
+    form.post(`${path}/prestacoes`);
+}
+
+function useStatementActions(props: ClientFundsProps, form: StatementForm, selection: Selection) {
+    const { selectedReceipts, setSelectedReceipts, selectedExpenses, setSelectedExpenses } = selection;
+    const submitStatement = (event: FormEvent) => postStatement(props, form, selectedReceipts, selectedExpenses, event);
+    function toggleReceipt(id: number, checked: boolean) {
+        const next = checked ? [...selectedReceipts, id] : selectedReceipts.filter((item) => item !== id);
+        setSelectedReceipts(next);
+        setSelectedExpenses([]);
+        form.setData('receipt_ids', next);
+        form.setData('authorization_id', '');
+        form.setData('case_fee_agreement_id', '');
+        form.setData('fee_title_ids', []);
+        form.setData('confirm_free_standing_fee_retention', false);
+    }
+    function toggleExpense(id: number, checked: boolean) {
+        const next = checked ? [...selectedExpenses, id] : selectedExpenses.filter((item) => item !== id);
+        setSelectedExpenses(next);
+        form.setData('expense_ids', next);
+    }
+    return { submitStatement, toggleReceipt, toggleExpense };
+}
+
+/**
+ * State of the statement (prestação de contas) builder. Shared by the receipt form (fee-title
+ * retention options) and the builder section, exactly as in the original single-file page.
+ */
+export function useStatementBuilder(props: ClientFundsProps) {
+    const [selectedReceipts, setSelectedReceipts] = useState<number[]>([]);
+    const [selectedExpenses, setSelectedExpenses] = useState<number[]>([]);
+    const [holdingAccount, setHoldingAccount] = useState('');
+    const statementForm = useStatementForm();
+    const picked = usePicked(props, selectedReceipts);
+    const money = useStatementMoney(props, statementForm, selectedExpenses, picked);
+    const options = useRetentionOptions(props, picked);
+    const selection = { selectedReceipts, setSelectedReceipts, selectedExpenses, setSelectedExpenses };
+    const actions = useStatementActions(props, statementForm, selection);
+    return {
+        ...selection,
+        ...picked,
+        ...money,
+        ...options,
+        ...actions,
+        statementForm,
+        holdingAccount,
+        setHoldingAccount,
+    };
+}
+export type StatementBuilder = ReturnType<typeof useStatementBuilder>;

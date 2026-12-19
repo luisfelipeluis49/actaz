@@ -14,26 +14,77 @@ import {
 import { proposalText as text } from '../../../../i18n/proposals';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
+type Audit = { review: { assessment: Assessment }; confirmation: { codes: string[] } };
+
 interface Props extends DocumentProps {
     firm: { name: string };
     opportunity: Opportunity;
-    audit: { review: { assessment: Assessment }; confirmation: { codes: string[] } } | null;
+    audit: Audit | null;
     can_manage: boolean;
     can_revise: boolean;
+}
+
+type Action = { path: string; label: string; primary?: boolean };
+
+function availableActions(props: Props): Action[] {
+    const decide =
+        props.can_manage && props.proposal.status === 'sent'
+            ? [
+                  { path: 'aceitar', label: text.accept, primary: true },
+                  { path: 'recusar', label: text.reject },
+              ]
+            : [];
+    return [...decide, ...(props.can_revise ? [{ path: 'revisar', label: text.revise }] : [])];
+}
+
+function ActionForms({ href, actions }: { href: string; actions: Action[] }) {
+    return (
+        <div className="flex flex-wrap items-start gap-3">
+            {actions.map((action) => (
+                <Form
+                    key={action.path}
+                    action={`${href}/${action.path}`}
+                    method="post"
+                    aria-label={action.label}
+                    errorBag={action.path}
+                >
+                    {({ errors, processing }) => (
+                        <>
+                            <button
+                                className={action.primary ? primaryClass : buttonClass}
+                                type="submit"
+                                disabled={processing}
+                            >
+                                {action.label}
+                            </button>
+                            <Errors errors={errors} />
+                        </>
+                    )}
+                </Form>
+            ))}
+        </div>
+    );
+}
+
+function AuditPanel({ audit }: { audit: Audit }) {
+    return (
+        <section className={panelClass}>
+            <h2 className="font-serif text-xl leading-tight text-foreground">{text.audit}</h2>
+            <FeeResult assessment={audit.review.assessment}>
+                {(finding) =>
+                    audit.confirmation.codes.includes(finding.code) ? (
+                        <p className="text-sm">✓ {text.confirmed}</p>
+                    ) : null
+                }
+            </FeeResult>
+        </section>
+    );
 }
 
 export default function Show(props: Props) {
     const base = proposalPath(props.opportunity.id);
     const href = `${base}/${props.proposal.id}`;
-    const actions = [
-        ...(props.can_manage && props.proposal.status === 'sent'
-            ? [
-                  { path: 'aceitar', label: text.accept, primary: true },
-                  { path: 'recusar', label: text.reject },
-              ]
-            : []),
-        ...(props.can_revise ? [{ path: 'revisar', label: text.revise }] : []),
-    ];
+    const actions = availableActions(props);
     return (
         <ErpLayout compact firmName={props.firm.name} title={text.proposal}>
             <div className="mx-auto max-w-4xl space-y-4">
@@ -48,44 +99,8 @@ export default function Show(props: Props) {
                 <div className={panelClass}>
                     <ProposalDocument {...props} />
                 </div>
-                {!!actions.length && (
-                    <div className="flex flex-wrap items-start gap-3">
-                        {actions.map((action) => (
-                            <Form
-                                key={action.path}
-                                action={`${href}/${action.path}`}
-                                method="post"
-                                aria-label={action.label}
-                                errorBag={action.path}
-                            >
-                                {({ errors, processing }) => (
-                                    <>
-                                        <button
-                                            className={action.primary ? primaryClass : buttonClass}
-                                            type="submit"
-                                            disabled={processing}
-                                        >
-                                            {action.label}
-                                        </button>
-                                        <Errors errors={errors} />
-                                    </>
-                                )}
-                            </Form>
-                        ))}
-                    </div>
-                )}
-                {props.audit && (
-                    <section className={panelClass}>
-                        <h2 className="text-lg font-semibold">{text.audit}</h2>
-                        <FeeResult assessment={props.audit.review.assessment}>
-                            {(finding) =>
-                                props.audit?.confirmation.codes.includes(finding.code) ? (
-                                    <p className="text-sm">✓ {text.confirmed}</p>
-                                ) : null
-                            }
-                        </FeeResult>
-                    </section>
-                )}
+                {!!actions.length && <ActionForms href={href} actions={actions} />}
+                {props.audit && <AuditPanel audit={props.audit} />}
             </div>
         </ErpLayout>
     );

@@ -1,0 +1,106 @@
+import { useForm } from '@inertiajs/react';
+import type { FormEvent } from 'react';
+
+import { formatDateBr } from '../../../i18n/lgpd';
+import {
+    Button,
+    FormField,
+    Input,
+    Select,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeaderCell,
+    TableRow,
+} from '../../ui';
+import { Notice, SectionCard } from '../AdmUi';
+import type { DeletionPreview, LgpdRequestDetail } from './types';
+
+const DECISIONS = [
+    { value: 'atendida', label: 'Executar eliminação / anonimização' },
+    { value: 'negada_parcial', label: 'Anonimização parcial com retenção' },
+    { value: 'negada', label: 'Recusar integralmente' },
+];
+
+function DeletionMatrix({ preview }: { preview: DeletionPreview }) {
+    return (
+        <Table caption="Matriz de decisão de eliminação" captionHidden>
+            <TableHead>
+                <tr>
+                    <TableHeaderCell>Categoria</TableHeaderCell>
+                    <TableHeaderCell>Ação</TableHeaderCell>
+                    <TableHeaderCell>Base legal / Prazo</TableHeaderCell>
+                </tr>
+            </TableHead>
+            <TableBody>
+                {preview.categories.map((cat) => (
+                    <TableRow key={cat.category}>
+                        <TableCell className="font-medium">
+                            {cat.label} ({cat.count})
+                        </TableCell>
+                        <TableCell>{cat.action_label}</TableCell>
+                        <TableCell className="text-foreground-muted">
+                            {cat.legal_basis ?? 'Sem retenção legal obrigatória'}
+                            {cat.retained_until ? ` — até ${formatDateBr(cat.retained_until)}` : ''}
+                        </TableCell>
+                    </TableRow>
+                ))}
+            </TableBody>
+        </Table>
+    );
+}
+
+function DeletionForm({ request, preview }: { request: LgpdRequestDetail; preview: DeletionPreview | null }) {
+    const form = useForm({
+        expected_revision: request.revision,
+        status: preview?.can_erase_completely ? 'atendida' : 'negada_parcial',
+        reason: request.decision_reason ?? '',
+        response_text: request.response_text,
+    });
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        form.post(`/adm/lgpd/${request.id}/decisao-eliminacao`, { preserveScroll: true });
+    };
+    return (
+        <form onSubmit={submit} className="space-y-3 pt-2">
+            <div className="grid gap-3 sm:grid-cols-2">
+                <FormField id="del-status" label="Decisão">
+                    <Select
+                        value={form.data.status}
+                        onChange={(e) => form.setData('status', e.target.value)}
+                        options={DECISIONS}
+                    />
+                </FormField>
+                <FormField id="del-reason" label="Motivo legal (obrigatório em retenção/recusa)">
+                    <Input
+                        value={form.data.reason}
+                        onChange={(e) => form.setData('reason', e.target.value)}
+                        placeholder="Ex.: Processo em andamento (art. 7º, VI, e art. 16, I, LGPD)"
+                    />
+                </FormField>
+            </div>
+            <Button type="submit" variant="danger" loading={form.processing}>
+                Executar decisão de eliminação
+            </Button>
+        </form>
+    );
+}
+
+/** Erasure decision matrix (what is deleted, anonymised or retained by law) and the decision form. */
+export function DeletionSection({ request, preview }: { request: LgpdRequestDetail; preview: DeletionPreview | null }) {
+    return (
+        <SectionCard title="Matriz de decisão de eliminação">
+            <div className="space-y-4">
+                {preview && <DeletionMatrix preview={preview} />}
+                {request.can_decide_deletion ? (
+                    <DeletionForm request={request} preview={preview} />
+                ) : (
+                    <Notice tone="warning">
+                        Segregação de funções: outro membro com permissão lgpd.gerir deve decidir esta eliminação.
+                    </Notice>
+                )}
+            </div>
+        </SectionCard>
+    );
+}

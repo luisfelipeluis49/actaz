@@ -1,7 +1,20 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { useState, type FormEvent } from 'react';
-import ErpLayout from '../../../layouts/ErpLayout';
+import { type FormEvent, useState } from 'react';
+
+import { Notice } from '../../../components/law/tools/Notice';
+import { xsrfToken } from '../../../components/law/tools/templates/shared';
+import {
+    Button,
+    Input,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeaderCell,
+    TableRow,
+} from '../../../components/ui';
 import { documentTemplatesPtBR as t } from '../../../i18n/document-templates';
+import ErpLayout from '../../../layouts/ErpLayout';
 
 interface PreviewField {
     name: string;
@@ -24,131 +37,119 @@ interface Props {
     request_id: string;
 }
 
-const inputClass =
-    'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700';
-const buttonClass =
-    'rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
-
-function xsrfToken() {
-    const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
-    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
-}
-
-export default function DocumentTemplateGenerate({
-    firm,
-    template_id,
-    template_name,
-    version_number,
-    fields,
-    missing,
-    case_visible,
-    legal_case_id,
-    contact_id,
-    request_id,
-}: Props) {
-    const { errors: pageErrors } = usePage<{ errors?: Record<string, string> }>().props;
+function useGenerate(props: Props) {
     const [manual, setManual] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
-    const missingSet = new Set(missing);
-
     const submit = (event: FormEvent) => {
         event.preventDefault();
         setBusy(true);
+        const missingSet = new Set(props.missing);
         const values = Object.fromEntries(
             Object.entries(manual).filter(([name, value]) => missingSet.has(name) && value.trim() !== ''),
         );
         router.post(
-            `/erp/juridico/modelos/${template_id}/gerar`,
+            `/erp/juridico/modelos/${props.template_id}/gerar`,
             {
-                request_id,
-                legal_case_id,
-                contact_id,
+                request_id: props.request_id,
+                legal_case_id: props.legal_case_id,
+                contact_id: props.contact_id,
                 values_json: JSON.stringify(values),
             },
-            {
-                headers: { 'X-XSRF-TOKEN': xsrfToken() },
-                onFinish: () => setBusy(false),
-            },
+            { headers: { 'X-XSRF-TOKEN': xsrfToken() }, onFinish: () => setBusy(false) },
         );
     };
+    return { manual, setManual, busy, submit };
+}
 
+function PageHeader({ props }: { props: Props }) {
     return (
-        <ErpLayout firmName={firm.name} title={t.generate.title}>
-            <Head title={`${t.generate.title} — ActaZ`} />
+        <header className="mb-6">
+            <p className="text-sm text-foreground-muted">
+                <Link href="/erp/juridico/modelos" className="ax-focus-ring rounded-control underline">
+                    {t.generate.back}
+                </Link>
+            </p>
+            <h1 className="mt-2 font-serif text-2xl text-foreground">{props.template_name}</h1>
+            <p className="mt-1 text-sm text-foreground-muted">
+                {t.generate.description} Versão {props.version_number}.
+            </p>
+            {!props.case_visible && props.legal_case_id !== null && (
+                <p className="mt-2 text-sm text-warning-emphasis">{t.generate.caseHidden}</p>
+            )}
+            <p className="mt-1 text-xs text-foreground-muted">{t.generate.sealedNote}</p>
+        </header>
+    );
+}
 
-            <header className="mb-6">
-                <p className="text-sm text-slate-600">
-                    <Link href="/erp/juridico/modelos" className="underline">
-                        {t.generate.back}
-                    </Link>
-                </p>
-                <h1 className="mt-2 text-2xl font-semibold text-slate-900">{template_name}</h1>
-                <p className="mt-1 text-sm text-slate-600">
-                    {t.generate.description} Versão {version_number}.
-                </p>
-                {!case_visible && legal_case_id !== null && (
-                    <p className="mt-2 text-sm text-amber-900">{t.generate.caseHidden}</p>
+type FieldTableProps = {
+    fields: PreviewField[];
+    manual: Record<string, string>;
+    onChange: (name: string, value: string) => void;
+};
+
+function FieldRow({ field, manual, onChange }: Omit<FieldTableProps, 'fields'> & { field: PreviewField }) {
+    return (
+        <TableRow>
+            <TableCell className="py-2">{field.label}</TableCell>
+            <TableCell className="py-2">
+                {field.status === 'ausente' ? (
+                    <Input
+                        aria-label={field.label}
+                        placeholder={t.generate.manualPlaceholder}
+                        maxLength={2000}
+                        value={manual[field.name] ?? ''}
+                        onChange={(event) => onChange(field.name, event.target.value)}
+                    />
+                ) : (
+                    <span className="whitespace-pre-wrap">{field.value ?? '—'}</span>
                 )}
-                <p className="mt-1 text-xs text-slate-500">{t.generate.sealedNote}</p>
-            </header>
+            </TableCell>
+            <TableCell className="py-2">{t.generate.status[field.status] ?? field.status}</TableCell>
+        </TableRow>
+    );
+}
 
+function FieldTable({ fields, manual, onChange }: FieldTableProps) {
+    return (
+        <Table caption={t.generate.missingTitle} captionHidden>
+            <TableHead>
+                <tr>
+                    <TableHeaderCell>{t.generate.missingTitle}</TableHeaderCell>
+                    <TableHeaderCell>{t.generate.valueHeader}</TableHeaderCell>
+                    <TableHeaderCell>{t.generate.statusHeader}</TableHeaderCell>
+                </tr>
+            </TableHead>
+            <TableBody>
+                {fields.map((field) => (
+                    <FieldRow key={field.name} field={field} manual={manual} onChange={onChange} />
+                ))}
+            </TableBody>
+        </Table>
+    );
+}
+
+export default function DocumentTemplateGenerate(props: Props) {
+    const { errors: pageErrors } = usePage<{ errors?: Record<string, string> }>().props;
+    const { manual, setManual, busy, submit } = useGenerate(props);
+    return (
+        <ErpLayout firmName={props.firm.name} title={t.generate.title}>
+            <Head title={`${t.generate.title} — ActaZ`} />
+            <PageHeader props={props} />
             {pageErrors &&
                 Object.values(pageErrors).map((message) => (
-                    <div
-                        key={message}
-                        role="alert"
-                        className="mb-4 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900"
-                    >
+                    <Notice key={message} tone="danger" role="alert" className="mb-4">
                         {message}
-                    </div>
+                    </Notice>
                 ))}
-
             <form onSubmit={submit} className="space-y-6">
-                <table className="w-full border-collapse text-left text-sm">
-                    <thead>
-                        <tr className="border-b border-slate-300">
-                            <th scope="col" className="py-2 pr-3 font-semibold text-slate-900">
-                                {t.generate.missingTitle}
-                            </th>
-                            <th scope="col" className="py-2 pr-3 font-semibold text-slate-900">
-                                {t.generate.valueHeader}
-                            </th>
-                            <th scope="col" className="py-2 font-semibold text-slate-900">
-                                {t.generate.statusHeader}
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {fields.map((field) => (
-                            <tr key={field.name} className="border-b border-slate-200 align-top">
-                                <td className="py-2 pr-3 text-slate-800">{field.label}</td>
-                                <td className="py-2 pr-3">
-                                    {field.status === 'ausente' ? (
-                                        <input
-                                            className={inputClass}
-                                            aria-label={field.label}
-                                            placeholder={t.generate.manualPlaceholder}
-                                            maxLength={2000}
-                                            value={manual[field.name] ?? ''}
-                                            onChange={(event) =>
-                                                setManual({ ...manual, [field.name]: event.target.value })
-                                            }
-                                        />
-                                    ) : (
-                                        <span className="whitespace-pre-wrap text-slate-900">{field.value ?? '—'}</span>
-                                    )}
-                                </td>
-                                <td className="py-2 text-slate-700">
-                                    {t.generate.status[field.status] ?? field.status}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-
-                <button type="submit" className={buttonClass} disabled={busy}>
+                <FieldTable
+                    fields={props.fields}
+                    manual={manual}
+                    onChange={(name, value) => setManual({ ...manual, [name]: value })}
+                />
+                <Button type="submit" disabled={busy}>
                     {t.generate.submit}
-                </button>
+                </Button>
             </form>
         </ErpLayout>
     );

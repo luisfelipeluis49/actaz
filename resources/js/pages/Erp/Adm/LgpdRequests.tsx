@@ -1,7 +1,23 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
-import ErpLayout from '../../../layouts/ErpLayout';
+
+import { checkClass, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import {
+    Badge,
+    Button,
+    FormField,
+    Input,
+    Select,
+    Table,
+    TableBody,
+    TableCell,
+    TableEmpty,
+    TableHead,
+    TableHeaderCell,
+    TableRow,
+} from '../../../components/ui';
 import { formatDateBr, lgpdText } from '../../../i18n/lgpd';
+import ErpLayout from '../../../layouts/ErpLayout';
 
 interface RequestRow {
     id: number;
@@ -32,7 +48,10 @@ interface Props {
     today: string;
 }
 
-export default function LgpdRequests({ firm, requests, contacts, today }: Props) {
+const TYPE_OPTIONS = Object.entries(lgpdText.requestTypes).map(([value, label]) => ({ value, label }));
+const CHANNEL_OPTIONS = Object.entries(lgpdText.channels).map(([value, label]) => ({ value, label }));
+
+function useRequestForm(contacts: ContactOption[], today: string) {
     const form = useForm({
         contact_id: contacts[0]?.id ? String(contacts[0].id) : '',
         request_type: 'acesso',
@@ -40,183 +59,137 @@ export default function LgpdRequests({ firm, requests, contacts, today }: Props)
         received_on: today,
         simplified_immediate: false,
     });
-
-    const handleSubmit = (e: FormEvent) => {
+    const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post('/adm/lgpd', {
-            preserveScroll: true,
-        });
+        form.post('/adm/lgpd', { preserveScroll: true });
     };
+    return { form, submit };
+}
 
+type RequestForm = ReturnType<typeof useRequestForm>['form'];
+
+function RequestFields({ form, contacts }: { form: RequestForm; contacts: ContactOption[] }) {
+    const contactOptions = contacts.map((c) => ({
+        value: String(c.id),
+        label: `${c.name} ${c.email ? `(${c.email})` : ''}`,
+    }));
+    return (
+        <>
+            <FormField id="lgpd-contact" label="Titular (Contato)" required error={form.errors.contact_id}>
+                <Select
+                    value={form.data.contact_id}
+                    onChange={(e) => form.setData('contact_id', e.target.value)}
+                    placeholder="Selecione..."
+                    options={contactOptions}
+                />
+            </FormField>
+            <FormField id="lgpd-type" label="Tipo (Art. 18 LGPD)">
+                <Select
+                    value={form.data.request_type}
+                    onChange={(e) => form.setData('request_type', e.target.value)}
+                    options={TYPE_OPTIONS}
+                />
+            </FormField>
+            <FormField id="lgpd-channel" label="Canal de recebimento">
+                <Select
+                    value={form.data.channel}
+                    onChange={(e) => form.setData('channel', e.target.value)}
+                    options={CHANNEL_OPTIONS}
+                />
+            </FormField>
+            <FormField id="lgpd-received" label="Data do pedido">
+                <Input
+                    type="date"
+                    value={form.data.received_on}
+                    onChange={(e) => form.setData('received_on', e.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function NewRequestForm({ contacts, today }: { contacts: ContactOption[]; today: string }) {
+    const { form, submit } = useRequestForm(contacts, today);
+    return (
+        <SectionCard title="Registrar nova solicitação">
+            <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <RequestFields form={form} contacts={contacts} />
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 sm:col-span-2 lg:col-span-4">
+                    <label className="inline-flex items-center gap-2 text-sm text-foreground">
+                        <input
+                            type="checkbox"
+                            className={checkClass}
+                            checked={form.data.simplified_immediate}
+                            onChange={(e) => form.setData('simplified_immediate', e.target.checked)}
+                        />
+                        Declaração simplificada imediata já entregue (art. 19, I)
+                    </label>
+                    <Button type="submit" loading={form.processing}>
+                        Registrar solicitação
+                    </Button>
+                </div>
+            </form>
+        </SectionCard>
+    );
+}
+
+function RequestTableRow({ req }: { req: RequestRow }) {
+    return (
+        <TableRow>
+            <TableCell className="font-medium tabular-nums">#{req.id}</TableCell>
+            <TableCell>{req.contact_name ?? 'Titular eliminado/anonimizado'}</TableCell>
+            <TableCell>{lgpdText.requestTypes[req.request_type] ?? req.request_type}</TableCell>
+            <TableCell className="text-foreground-muted">{lgpdText.channels[req.channel] ?? req.channel}</TableCell>
+            <TableCell>
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className="tabular-nums">{formatDateBr(req.due_on)}</span>
+                    {req.is_overdue && <Badge tone="danger">{lgpdText.overdueBadge}</Badge>}
+                </div>
+            </TableCell>
+            <TableCell>
+                <Badge>{lgpdText.statuses[req.status] ?? req.status}</Badge>
+            </TableCell>
+            <TableCell className="text-right">
+                <Link href={`/adm/lgpd/${req.id}`} className={textLink}>
+                    Abrir
+                </Link>
+            </TableCell>
+        </TableRow>
+    );
+}
+
+const COLUMNS = ['Protocolo', 'Titular', 'Tipo', 'Canal', 'Prazo legal (15 dias)', 'Status'];
+
+function RequestsTable({ requests }: { requests: RequestRow[] }) {
+    return (
+        <Table caption={lgpdText.pageTitle} captionHidden>
+            <TableHead>
+                <tr>
+                    {COLUMNS.map((h) => (
+                        <TableHeaderCell key={h}>{h}</TableHeaderCell>
+                    ))}
+                    <TableHeaderCell className="text-right">Ações</TableHeaderCell>
+                </tr>
+            </TableHead>
+            <TableBody>
+                {requests.length === 0 ? (
+                    <TableEmpty colSpan={7}>Nenhuma solicitação LGPD registrada.</TableEmpty>
+                ) : (
+                    requests.map((req) => <RequestTableRow key={req.id} req={req} />)
+                )}
+            </TableBody>
+        </Table>
+    );
+}
+
+export default function LgpdRequests({ firm, requests, contacts, today }: Props) {
     return (
         <ErpLayout firmName={firm.name} title={lgpdText.pageTitle}>
             <Head title={lgpdText.pageTitle} />
-
             <div className="space-y-6">
-                <div>
-                    <h1 className="text-2xl font-semibold text-slate-900">{lgpdText.pageTitle}</h1>
-                    <p className="mt-1 text-sm text-slate-600">{lgpdText.pageSubtitle}</p>
-                </div>
-
-                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <h2 className="text-base font-semibold text-slate-900">Registrar nova solicitação</h2>
-                    <form onSubmit={handleSubmit} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        <div>
-                            <label htmlFor="lgpd-contact" className="block text-xs font-medium text-slate-700">
-                                Titular (Contato)
-                            </label>
-                            <select
-                                id="lgpd-contact"
-                                value={form.data.contact_id}
-                                onChange={(e) => form.setData('contact_id', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                                required
-                            >
-                                <option value="">Selecione...</option>
-                                {contacts.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                        {c.name} {c.email ? `(${c.email})` : ''}
-                                    </option>
-                                ))}
-                            </select>
-                            {form.errors.contact_id && (
-                                <p className="mt-1 text-xs text-red-600">{form.errors.contact_id}</p>
-                            )}
-                        </div>
-
-                        <div>
-                            <label htmlFor="lgpd-type" className="block text-xs font-medium text-slate-700">
-                                Tipo (Art. 18 LGPD)
-                            </label>
-                            <select
-                                id="lgpd-type"
-                                value={form.data.request_type}
-                                onChange={(e) => form.setData('request_type', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            >
-                                {Object.entries(lgpdText.requestTypes).map(([key, label]) => (
-                                    <option key={key} value={key}>
-                                        {label}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-
-                        <div>
-                            <label htmlFor="lgpd-channel" className="block text-xs font-medium text-slate-700">
-                                Canal de recebimento
-                            </label>
-                            <select
-                                id="lgpd-channel"
-                                value={form.data.channel}
-                                onChange={(e) => form.setData('channel', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            >
-                                {Object.entries(lgpdText.channels).map(([key, label]) => (
-                                    <option key={key} value={key}>
-                                        {label}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-
-                        <div>
-                            <label htmlFor="lgpd-received" className="block text-xs font-medium text-slate-700">
-                                Data do pedido
-                            </label>
-                            <input
-                                id="lgpd-received"
-                                type="date"
-                                value={form.data.received_on}
-                                onChange={(e) => form.setData('received_on', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                        </div>
-
-                        <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
-                            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-                                <input
-                                    type="checkbox"
-                                    checked={form.data.simplified_immediate}
-                                    onChange={(e) => form.setData('simplified_immediate', e.target.checked)}
-                                    className="rounded border-slate-300"
-                                />
-                                Declaração simplificada imediata já entregue (art. 19, I)
-                            </label>
-
-                            <button
-                                type="submit"
-                                disabled={form.processing}
-                                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                            >
-                                Registrar solicitação
-                            </button>
-                        </div>
-                    </form>
-                </section>
-
-                <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                    <table className="min-w-full divide-y divide-slate-200 text-sm">
-                        <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
-                            <tr>
-                                <th className="px-4 py-3">Protocolo</th>
-                                <th className="px-4 py-3">Titular</th>
-                                <th className="px-4 py-3">Tipo</th>
-                                <th className="px-4 py-3">Canal</th>
-                                <th className="px-4 py-3">Prazo legal (15 dias)</th>
-                                <th className="px-4 py-3">Status</th>
-                                <th className="px-4 py-3 text-right">Ações</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                            {requests.length === 0 ? (
-                                <tr>
-                                    <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
-                                        Nenhuma solicitação LGPD registrada.
-                                    </td>
-                                </tr>
-                            ) : (
-                                requests.map((req) => (
-                                    <tr key={req.id} className="hover:bg-slate-50">
-                                        <td className="px-4 py-3 font-medium text-slate-900">#{req.id}</td>
-                                        <td className="px-4 py-3 text-slate-700">
-                                            {req.contact_name ?? 'Titular eliminado/anonimizado'}
-                                        </td>
-                                        <td className="px-4 py-3 text-slate-700">
-                                            {lgpdText.requestTypes[req.request_type] ?? req.request_type}
-                                        </td>
-                                        <td className="px-4 py-3 text-slate-600">
-                                            {lgpdText.channels[req.channel] ?? req.channel}
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <span className="text-slate-700">{formatDateBr(req.due_on)}</span>
-                                                {req.is_overdue && (
-                                                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
-                                                        {lgpdText.overdueBadge}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800">
-                                                {lgpdText.statuses[req.status] ?? req.status}
-                                            </span>
-                                        </td>
-                                        <td className="px-4 py-3 text-right">
-                                            <Link
-                                                href={`/adm/lgpd/${req.id}`}
-                                                className="font-medium text-slate-900 underline hover:text-slate-700"
-                                            >
-                                                Abrir
-                                            </Link>
-                                        </td>
-                                    </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </table>
-                </section>
+                <p className="text-sm text-foreground-muted">{lgpdText.pageSubtitle}</p>
+                <NewRequestForm contacts={contacts} today={today} />
+                <RequestsTable requests={requests} />
             </div>
         </ErpLayout>
     );

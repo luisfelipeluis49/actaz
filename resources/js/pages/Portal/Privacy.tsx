@@ -1,4 +1,6 @@
 import { Link } from '@inertiajs/react';
+
+import { buttonClasses, Card } from '../../components/ui';
 import { portalStrings } from '../../i18n/portal';
 import PortalLayout from '../../layouts/PortalLayout';
 
@@ -11,51 +13,37 @@ interface Props {
     privacy_version: string;
 }
 
-export default function PortalPrivacy({ firm, privacy_version }: Props) {
+/** One heading + body block of the privacy notice (legal text: solid, comfortable line length). */
+function NoticeSection({ heading, children }: { heading: string; children: string }) {
     return (
-        <PortalLayout title={portalStrings.privacy.title} firmName={firm.name}>
-            <article className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="space-y-1">
+            <h2 className="font-serif text-xl leading-tight text-foreground">{heading}</h2>
+            <p className="max-w-prose text-sm leading-relaxed text-foreground">{children}</p>
+        </section>
+    );
+}
+
+export default function PortalPrivacy({ firm, privacy_version }: Props) {
+    const t = portalStrings.privacy;
+    const controller = `${firm.name}${firm.oab_registration ? ` — ${firm.oab_registration}` : ''}${firm.phone ? ` — ${firm.phone}` : ''}`;
+    return (
+        <PortalLayout title={t.title} firmName={firm.name}>
+            <Card as="article" className="space-y-6 p-6">
                 <header>
-                    <h1 className="text-2xl font-semibold text-slate-900">{portalStrings.privacy.title}</h1>
-                    <p className="mt-2 text-sm text-slate-600">{portalStrings.privacy.subtitle}</p>
-                    <p className="mt-1 text-xs text-slate-500">Versão {privacy_version}</p>
+                    <h1 className="font-serif text-3xl leading-tight text-foreground">{t.title}</h1>
+                    <p className="mt-2 text-sm text-foreground-muted">{t.subtitle}</p>
+                    <p className="mt-1 text-xs text-foreground-muted">Versão {privacy_version}</p>
                 </header>
-
-                <section className="space-y-1">
-                    <h2 className="text-base font-semibold text-slate-900">
-                        {portalStrings.privacy.controllerHeading}
-                    </h2>
-                    <p className="text-sm text-slate-700">
-                        {firm.name}
-                        {firm.oab_registration ? ` — ${firm.oab_registration}` : ''}
-                        {firm.phone ? ` — ${firm.phone}` : ''}
-                    </p>
-                </section>
-
-                <section className="space-y-1">
-                    <h2 className="text-base font-semibold text-slate-900">{portalStrings.privacy.purposeHeading}</h2>
-                    <p className="text-sm text-slate-700">{portalStrings.privacy.purposeBody}</p>
-                </section>
-
-                <section className="space-y-1">
-                    <h2 className="text-base font-semibold text-slate-900">{portalStrings.privacy.securityHeading}</h2>
-                    <p className="text-sm text-slate-700">{portalStrings.privacy.securityBody}</p>
-                </section>
-
-                <section className="space-y-1">
-                    <h2 className="text-base font-semibold text-slate-900">{portalStrings.privacy.retentionHeading}</h2>
-                    <p className="text-sm text-slate-700">{portalStrings.privacy.retentionBody}</p>
-                </section>
-
+                <NoticeSection heading={t.controllerHeading}>{controller}</NoticeSection>
+                <NoticeSection heading={t.purposeHeading}>{t.purposeBody}</NoticeSection>
+                <NoticeSection heading={t.securityHeading}>{t.securityBody}</NoticeSection>
+                <NoticeSection heading={t.retentionHeading}>{t.retentionBody}</NoticeSection>
                 <div className="pt-2">
-                    <Link
-                        href="/portal"
-                        className="inline-flex rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                    >
-                        {portalStrings.privacy.backToPortal}
+                    <Link href="/portal" className={buttonClasses('secondary')}>
+                        {t.backToPortal}
                     </Link>
                 </div>
-            </article>
+            </Card>
         </PortalLayout>
     );
 }

@@ -1,6 +1,8 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../i18n/cases';
+import { FlashStatus, linkClass } from '../deadlines/surface';
+import { Table, TableBody, TableCell, TableHead, TableHeaderCell } from '../ui';
 
 /** One Domicílio communication as listed (metadata only: no content, no links). */
 export interface CommunicationRow {
@@ -61,18 +63,40 @@ export function label(map: Record<string, string>, value: string | null | undefi
     return map[value] ?? value;
 }
 
+/** The server's flash status (kept as `Toast` for the Domicílio pages). */
 export function Toast() {
-    const { status } = usePage<{ status?: string }>().props;
-    if (typeof status !== 'string' || status === '') {
-        return null;
-    }
+    return <FlashStatus />;
+}
+
+const COLUMNS = ['Enviada em', 'Tipo', 'Empresa', 'Processo', 'Situação no Domicílio', 'Acompanhamento', 'Prazo fatal'];
+
+function CommunicationRowView({ row, showClient }: { row: CommunicationRow; showClient: boolean }) {
     return (
-        <div
-            role="status"
-            className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-        >
-            {status}
-        </div>
+        <tr className={row.alert_kind ? 'bg-danger-subtle' : 'bg-surface hover:bg-surface-subtle'}>
+            <TableCell className="whitespace-nowrap tabular-nums">{formatIsoDateBR(row.sent_on)}</TableCell>
+            <TableCell>
+                <Link href={`/erp/juridico/domicilio/comunicacoes/${row.id}`} className={linkClass}>
+                    {row.type_label}
+                </Link>
+            </TableCell>
+            {showClient && <TableCell>{row.client_name}</TableCell>}
+            <TableCell>
+                <span className="block tabular-nums">{row.case_number}</span>
+                {row.case_title && <span className="block text-xs text-foreground-muted">{row.case_title}</span>}
+            </TableCell>
+            <TableCell>{label(PORTAL_STATUS, row.portal_status)}</TableCell>
+            <TableCell>
+                {label(OUTCOME, row.outcome)}
+                {row.alert_kind && (
+                    <span className="mt-1 block text-xs font-medium text-danger">
+                        Alerta: {label(ALERT, row.alert_kind)}
+                    </span>
+                )}
+            </TableCell>
+            <TableCell className="whitespace-nowrap tabular-nums">
+                {row.fatal_deadline ? formatIsoDateBR(row.fatal_deadline) : '—'}
+            </TableCell>
+        </tr>
     );
 }
 
@@ -87,74 +111,22 @@ export function CommunicationsTable({
     showClient: boolean;
 }) {
     if (rows.length === 0) {
-        return <p className="text-sm text-slate-600">Nenhuma comunicação.</p>;
+        return <p className="text-sm text-foreground-muted">Nenhuma comunicação.</p>;
     }
     return (
-        <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <caption className="sr-only">{caption}</caption>
-                <thead>
-                    <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
-                        <th scope="col" className="px-2 py-2">
-                            Enviada em
-                        </th>
-                        <th scope="col" className="px-2 py-2">
-                            Tipo
-                        </th>
-                        {showClient && (
-                            <th scope="col" className="px-2 py-2">
-                                Empresa
-                            </th>
-                        )}
-                        <th scope="col" className="px-2 py-2">
-                            Processo
-                        </th>
-                        <th scope="col" className="px-2 py-2">
-                            Situação no Domicílio
-                        </th>
-                        <th scope="col" className="px-2 py-2">
-                            Acompanhamento
-                        </th>
-                        <th scope="col" className="px-2 py-2">
-                            Prazo fatal
-                        </th>
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                    {rows.map((row) => (
-                        <tr key={row.id} className={row.alert_kind ? 'bg-red-50' : undefined}>
-                            <td className="px-2 py-2 whitespace-nowrap">{formatIsoDateBR(row.sent_on)}</td>
-                            <td className="px-2 py-2">
-                                <Link
-                                    href={`/erp/juridico/domicilio/comunicacoes/${row.id}`}
-                                    className="font-medium text-indigo-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
-                                >
-                                    {row.type_label}
-                                </Link>
-                            </td>
-                            {showClient && <td className="px-2 py-2">{row.client_name}</td>}
-                            <td className="px-2 py-2">
-                                <span className="block">{row.case_number}</span>
-                                {row.case_title && (
-                                    <span className="block text-xs text-slate-500">{row.case_title}</span>
-                                )}
-                            </td>
-                            <td className="px-2 py-2">{label(PORTAL_STATUS, row.portal_status)}</td>
-                            <td className="px-2 py-2">
-                                {label(OUTCOME, row.outcome)}
-                                {row.alert_kind && (
-                                    <span className="mt-1 block text-xs font-medium text-red-700">
-                                        Alerta: {label(ALERT, row.alert_kind)}
-                                    </span>
-                                )}
-                            </td>
-                            <td className="px-2 py-2 whitespace-nowrap">
-                                {row.fatal_deadline ? formatIsoDateBR(row.fatal_deadline) : '—'}
-                            </td>
-                        </tr>
+        <Table caption={caption} captionHidden>
+            <TableHead>
+                <tr>
+                    {COLUMNS.filter((column) => showClient || column !== 'Empresa').map((column) => (
+                        <TableHeaderCell key={column}>{column}</TableHeaderCell>
                     ))}
-                </tbody>
-            </table>
-        </div>
+                </tr>
+            </TableHead>
+            <TableBody>
+                {rows.map((row) => (
+                    <CommunicationRowView key={row.id} row={row} showClient={showClient} />
+                ))}
+            </TableBody>
+        </Table>
     );
 }
