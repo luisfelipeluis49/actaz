@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { InAppNotification } from '../../i18n/notifications';
 import { type NavAuth, type SiteIdentityChecklist, visibleNavSections } from './nav';
 import type { ShellUser } from './Sidebar';
 
@@ -10,6 +11,9 @@ export type ErpPageProps = {
     supervisor_name?: string;
     auth?: NavAuth & { user?: { name: string; email: string } };
     siteIdentity?: SiteIdentityChecklist | null;
+    /** Latest unread in-app notifications (at most 10) and the total unread count (#101). */
+    notifications?: InAppNotification[];
+    unread_notifications_count?: number;
 };
 
 /** Shared page props the shell needs, with the navigation already filtered by permission. */
@@ -18,7 +22,9 @@ export function useShellProps() {
     const { auth, siteIdentity, supervisor_name: supervisorName } = page.props;
     const sections = useMemo(() => visibleNavSections(auth, siteIdentity), [auth, siteIdentity]);
     const user: ShellUser = auth?.user;
-    return { url: page.url, sections, siteIdentity, supervisorName, user };
+    const notifications = Array.isArray(page.props.notifications) ? page.props.notifications : [];
+    const unreadCount = Math.max(0, Number(page.props.unread_notifications_count ?? 0) || 0);
+    return { url: page.url, sections, siteIdentity, supervisorName, user, notifications, unreadCount };
 }
 
 /** The drawer is hidden from `lg` up; close it there so the page never stays inert behind it. */
