@@ -105,11 +105,7 @@ fn adopt_earlier_channel(
         AdoptedChannel::Alternate => (alternate, primary),
     };
 
-    let mut entries = chosen.calendar_entries.clone();
-    entries.extend(other.calendar_entries.iter().cloned());
-    entries.sort();
-    entries.dedup();
-    chosen.calendar_entries = entries;
+    merge_calendar_entries(&mut chosen, &other);
 
     let message = format!(
         "Duplicidade de canais (Tema 1.180 STJ × Res. CNJ 455/2022): data mais cedo adotada ({}). Data pelo outro \
@@ -220,6 +216,29 @@ pub fn format_date_br(date: Date) -> String {
 fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, calculation: &mut Calculation) {
     let has_local_calendar = calendar.has_local_calendar(&request.court);
 
+    warn_court_calendar_missing(request, calculation, has_local_calendar);
+
+    if !request.court.observes_federal_justice_holidays() && !has_local_calendar {
+        push_warning(
+            calculation,
+            "movable_court_holidays_not_applied",
+            "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal e aos Tribunais Superiores \
+             (STF, STJ, TST, TSE e STM; Lei 5.010/1966, Art. 62). Para os demais tribunais, dependem do \
+             calendário local do tribunal."
+                .to_string(),
+        );
+    }
+
+    if calculation.start_date.year() < 2003 || calculation.fatal_date.year() < 2003 {
+        push_warning(
+            calculation,
+            "calendar_before_2003",
+            "O calendário nacional foi validado apenas a partir de 2003 (Lei 10.607/2002).".to_string(),
+        );
+    }
+}
+
+fn warn_court_calendar_missing(request: &DeadlineRequest, calculation: &mut Calculation, has_local_calendar: bool) {
     if !has_local_calendar && request.trigger_kind == TriggerKind::BackwardFromEvent {
         // Counting backwards, a missing holiday makes the date LATER than the real one: the opposite of the
         // forward case, so the user is told plainly (#103, F4).
@@ -252,25 +271,14 @@ fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, c
             ),
         );
     }
+}
 
-    if !request.court.observes_federal_justice_holidays() && !has_local_calendar {
-        push_warning(
-            calculation,
-            "movable_court_holidays_not_applied",
-            "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal e aos Tribunais Superiores \
-             (STF, STJ, TST, TSE e STM; Lei 5.010/1966, Art. 62). Para os demais tribunais, dependem do \
-             calendário local do tribunal."
-                .to_string(),
-        );
-    }
-
-    if calculation.start_date.year() < 2003 || calculation.fatal_date.year() < 2003 {
-        push_warning(
-            calculation,
-            "calendar_before_2003",
-            "O calendário nacional foi validado apenas a partir de 2003 (Lei 10.607/2002).".to_string(),
-        );
-    }
+fn merge_calendar_entries(chosen: &mut Calculation, other: &Calculation) {
+    let mut entries = chosen.calendar_entries.clone();
+    entries.extend(other.calendar_entries.iter().cloned());
+    entries.sort();
+    entries.dedup();
+    chosen.calendar_entries = entries;
 }
 
 pub(crate) fn push_warning(calculation: &mut Calculation, code: &str, message: String) {
