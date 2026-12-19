@@ -1,10 +1,10 @@
 use super::{
-    CNJ, CNJ_DIGITS, DESCRIPTION, OPPOSING, SUBJECT, TITLE, assert_no_secret, deadline_with_proof, fixture,
+    CNJ, CNJ_DIGITS, DESCRIPTION, Fixture, OPPOSING, SUBJECT, TITLE, assert_no_secret, deadline_with_proof, fixture,
     linked_publication, make_strict, seeded_profile, strict_url, views_of, visible,
 };
 use app::config::filesystems::VAULT_DISK;
 use app::models::legal_case::{CaseText, SEALED_TITLE};
-use app::models::{ActivityLog, CaseMember, Deadline, FirmUser, LegalCase, User};
+use app::models::{ActivityLog, CaseMember, Deadline, FilingProof, FirmUser, LegalCase, Publication, User};
 use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
@@ -24,7 +24,17 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
 
     make_strict(&mut f.sealed).await?;
 
-    // The list and search.
+    assert_hidden_from_case_lists(&app, &f).await;
+    assert_dossier_pages_404(&app, &f, &deadline, &proof, &publication).await;
+    assert_hidden_from_linked_lists(&app, &f).await?;
+    assert_helpers_hide_case(&f).await?;
+    assert_allow_list_still_sees(&app, &f, &deadline, &proof, &publication).await?;
+
+    Ok(())
+}
+
+/// The case list and its search show nothing of the strict case to the partner.
+async fn assert_hidden_from_case_lists(app: &Application, f: &Fixture) {
     let index = app.get("/erp/juridico/processos").acting_as(&f.partner_out).await;
     assert_no_secret(&index.text());
     assert!(!index.text().contains(SEALED_TITLE));
@@ -34,21 +44,10 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
         .await
         .assert_inertia()
         .has_count("cases.data", 0);
+}
 
-    // The dossier, the edit form, the deadline page, the proof download and the publication.
-    for path in [
-        format!("/erp/juridico/cases/{}", f.sealed.id),
-        format!("/erp/juridico/cases/{}/editar", f.sealed.id),
-        format!("/erp/juridico/prazos/{}", deadline.id),
-        format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id),
-        format!("/erp/juridico/publicacoes/{}", publication.id),
-    ] {
-        let response = app.get(&path).acting_as(&f.partner_out).await;
-        assert_no_secret(&response.text());
-        response.assert_not_found();
-    }
-
-    // Lists of linked records: deadlines and publications.
+/// The deadline list and the publication list show nothing of the strict case to the partner.
+async fn assert_hidden_from_linked_lists(app: &Application, f: &Fixture) -> laravel::Result<()> {
     let deadlines = app.get("/erp/juridico/prazos").acting_as(&f.partner_out).await;
     assert!(!deadlines.text().contains("Contestação"));
     deadlines
@@ -65,8 +64,32 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
         .assert_ok()
         .assert_inertia()
         .has_count("publications.data", 0);
+    Ok(())
+}
 
-    // The helpers every other surface uses (agenda, hearings, vault, alerts, reviews) follow it too.
+/// The dossier, the edit form, the deadline page, the proof download and the publication all answer 404.
+async fn assert_dossier_pages_404(
+    app: &Application,
+    f: &Fixture,
+    deadline: &Deadline,
+    proof: &FilingProof,
+    publication: &Publication,
+) {
+    for path in [
+        format!("/erp/juridico/cases/{}", f.sealed.id),
+        format!("/erp/juridico/cases/{}/editar", f.sealed.id),
+        format!("/erp/juridico/prazos/{}", deadline.id),
+        format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id),
+        format!("/erp/juridico/publicacoes/{}", publication.id),
+    ] {
+        let response = app.get(&path).acting_as(&f.partner_out).await;
+        assert_no_secret(&response.text());
+        response.assert_not_found();
+    }
+}
+
+/// The helpers every other surface uses (agenda, hearings, vault, alerts, reviews) follow it too.
+async fn assert_helpers_hide_case(f: &Fixture) -> laravel::Result<()> {
     assert!(!visible(&f.partner_out, f.firm_a.id, f.sealed.id).await?);
     assert!(!LegalCase::can_view(f.partner_out.id, &f.sealed).await?);
     assert!(!LegalCase::can_view_id(f.partner_out.id, f.firm_a.id, Some(f.sealed.id)).await?);
@@ -75,8 +98,17 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
         .exists()
         .await?;
     assert!(!linked);
+    Ok(())
+}
 
-    // The allow-list still sees everything: the partner on it and the responsible lawyer.
+/// The allow-list still sees everything: the partner on it and the responsible lawyer.
+async fn assert_allow_list_still_sees(
+    app: &Application,
+    f: &Fixture,
+    deadline: &Deadline,
+    proof: &FilingProof,
+    publication: &Publication,
+) -> laravel::Result<()> {
     for member in [&f.partner_in, &f.responsible] {
         app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
             .acting_as(member)
@@ -104,7 +136,6 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
         .assert_inertia()
         .has_count("publications.data", 1)
         .equals("publications.data.0.id", publication.id);
-
     Ok(())
 }
 
@@ -172,7 +203,12 @@ async fn other_firms_never_see_or_toggle_a_strict_case(app: Application) -> lara
         .await?;
     assert_eq!(logs, 0);
 
-    // The real text stays encrypted throughout.
+    assert_sealed_text_unchanged(&f).await?;
+    Ok(())
+}
+
+/// The real text stays encrypted throughout.
+async fn assert_sealed_text_unchanged(f: &Fixture) -> laravel::Result<()> {
     assert_eq!(
         LegalCase::find_or_fail(f.sealed.id).await?.text(),
         CaseText {
@@ -183,7 +219,6 @@ async fn other_firms_never_see_or_toggle_a_strict_case(app: Application) -> lara
             description: Some(DESCRIPTION.into()),
         }
     );
-
     Ok(())
 }
 

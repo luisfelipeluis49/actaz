@@ -230,7 +230,22 @@ async fn enforcement_alerts_run_on_suspended_and_archived_cases_and_ignore_movem
     assert_eq!(open_alerts(&archived).await?.len(), 1);
     assert!(open_alerts(&closed).await?.is_empty());
 
-    // Movement in the case (an edit logged on the case) does not end an enforcement alert.
+    assert_movement_does_not_end_the_alert(&fx, &suspended).await?;
+
+    // 180 days before 08/03/2033 is 09/09/2032.
+    stagnation::sweep(instant("2032-09-09T18:00:00Z")).await?;
+    let alerts = open_alerts(&suspended).await?;
+    assert!(kinds(&alerts).contains(&("intercurrent_prescription".into(), Some("180".into()))));
+    let prescription = alerts.iter().find(|a| a.kind == "intercurrent_prescription").unwrap();
+    assert_eq!(prescription.legal_date, Some(date("2033-03-08")));
+
+    // Never touches the case.
+    assert_eq!(LegalCase::find_or_fail(suspended.id).await?.status, "suspended");
+    Ok(())
+}
+
+/// Movement in the case (an edit logged on the case) does not end an enforcement alert.
+async fn assert_movement_does_not_end_the_alert(fx: &Fixture, suspended: &LegalCase) -> laravel::Result<()> {
     app::models::record_activity(
         Some(fx.firm.id),
         Some(fx.admin.id),
@@ -242,19 +257,9 @@ async fn enforcement_alerts_run_on_suspended_and_archived_cases_and_ignore_movem
     .await?;
     stagnation::sweep(instant("2028-03-08T18:00:00Z")).await?;
     assert_eq!(
-        kinds(&open_alerts(&suspended).await?),
+        kinds(&open_alerts(suspended).await?),
         vec![("enforcement_suspension".into(), Some("end".into()))]
     );
-
-    // 180 days before 08/03/2033 is 09/09/2032.
-    stagnation::sweep(instant("2032-09-09T18:00:00Z")).await?;
-    let alerts = open_alerts(&suspended).await?;
-    assert!(kinds(&alerts).contains(&("intercurrent_prescription".into(), Some("180".into()))));
-    let prescription = alerts.iter().find(|a| a.kind == "intercurrent_prescription").unwrap();
-    assert_eq!(prescription.legal_date, Some(date("2033-03-08")));
-
-    // Never touches the case.
-    assert_eq!(LegalCase::find_or_fail(suspended.id).await?.status, "suspended");
     Ok(())
 }
 
@@ -349,8 +354,16 @@ async fn the_case_page_edits_the_fields_and_it_is_not_movement(app: Application)
     let last = stagnation::last_movement_on(fx.firm.id, case.id, instant("2026-06-30T18:00:00Z")).await?;
     assert_eq!(last, Some(date("2025-01-06")));
 
-    // Without an enforcement kind, the milestone and N are dropped.
-    app.put(stall_url(&case))
+    assert_milestone_is_dropped_without_an_enforcement_kind(&app, &fx, &case).await
+}
+
+/// Without an enforcement kind, the milestone and N are dropped.
+async fn assert_milestone_is_dropped_without_an_enforcement_kind(
+    app: &Application,
+    fx: &Fixture,
+    case: &LegalCase,
+) -> laravel::Result<()> {
+    app.put(stall_url(case))
         .acting_as(&fx.admin)
         .json(json!({
             "enforcement_kind": null,

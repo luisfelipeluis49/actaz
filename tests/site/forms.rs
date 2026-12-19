@@ -22,6 +22,19 @@ async fn contact_form_records_precontract_basis_and_separate_consent(app: Applic
         .await
         .assert_redirect_back_without_errors();
 
+    assert_lead_and_consent_rows(&app).await;
+    let lead = Contact::query()
+        .filter(Contact::email.eq("joana@exemplo.com.br"))
+        .first()
+        .await?
+        .unwrap();
+    assert_consent_evidence(&lead).await?;
+    assert!(lead.privacy_acknowledged_at.is_some());
+    Ok(())
+}
+
+/// The lead is stored as a pre-contract lead, with consent for the sensitive-data purpose and none for newsletters.
+async fn assert_lead_and_consent_rows(app: &Application) {
     app.assert_database_has(
         "contacts",
         json!({
@@ -47,11 +60,10 @@ async fn contact_form_records_precontract_basis_and_separate_consent(app: Applic
     .await;
     app.assert_database_missing("contact_consents", json!({ "purpose": "newsletter" }))
         .await;
-    let lead = Contact::query()
-        .filter(Contact::email.eq("joana@exemplo.com.br"))
-        .first()
-        .await?
-        .unwrap();
+}
+
+/// The consent evidence stores the hash of the shown text, the IP and the user agent of the submission.
+async fn assert_consent_evidence(lead: &Contact) -> laravel::Result<()> {
     let evidence = current_consent(lead.firm_id, lead.id, ConsentPurpose::ServiceSensitiveData)
         .await?
         .unwrap();
@@ -66,7 +78,6 @@ async fn contact_form_records_precontract_basis_and_separate_consent(app: Applic
         evidence.user_agent.as_deref().map(String::as_str),
         Some("ActaZ test browser")
     );
-    assert!(lead.privacy_acknowledged_at.is_some());
     Ok(())
 }
 
@@ -151,6 +162,13 @@ async fn honeypot_submissions_are_discarded(app: Application) -> laravel::Result
 
 #[laravel::test]
 async fn booking_form_records_area_date_and_time(app: Application) -> laravel::Result<()> {
+    assert_first_booking_recorded(&app).await;
+    assert_second_booking_is_potential_duplicate(&app).await?;
+    Ok(())
+}
+
+/// A first booking is stored as a contact from the website form.
+async fn assert_first_booking_recorded(app: &Application) {
     app.post("/agendamento")
         .from("/agendamento")
         .form([
@@ -174,21 +192,11 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
         }),
     )
     .await;
+}
 
-    app.post("/agendamento")
-        .from("/agendamento")
-        .form([
-            ("name", "Carlos Lima"),
-            ("email", "carlos@exemplo.com.br"),
-            ("phone", "(11) 99999-0000"),
-            ("area", "direito-do-trabalho"),
-            ("date", "2027-01-16"),
-            ("time", "11:30"),
-            ("message", "Gostaria de discutir meu contrato."),
-            ("privacy_acknowledged", "1"),
-        ])
-        .await
-        .assert_redirect_back_without_errors();
+/// The second booking's subject and description are stored encrypted, with the slot and the message. Returns the
+/// contact id.
+async fn assert_second_booking_text() -> laravel::Result<i64> {
     let (second_id, subject, description) = laravel::db::query!(
         "SELECT c.id, c.subject, c.description FROM contacts c
          JOIN firms f ON f.id = c.firm_id
@@ -203,6 +211,26 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
     assert!(subject.starts_with("Agendamento: Direito do Trabalho"));
     assert!(subject.ends_with("2027-01-16 às 11:30"));
     assert_eq!(description, "Gostaria de discutir meu contrato.");
+    Ok(second_id)
+}
+
+/// A second booking by the same person is recorded with its subject, description and a duplicate capture entry.
+async fn assert_second_booking_is_potential_duplicate(app: &Application) -> laravel::Result<()> {
+    app.post("/agendamento")
+        .from("/agendamento")
+        .form([
+            ("name", "Carlos Lima"),
+            ("email", "carlos@exemplo.com.br"),
+            ("phone", "(11) 99999-0000"),
+            ("area", "direito-do-trabalho"),
+            ("date", "2027-01-16"),
+            ("time", "11:30"),
+            ("message", "Gostaria de discutir meu contrato."),
+            ("privacy_acknowledged", "1"),
+        ])
+        .await
+        .assert_redirect_back_without_errors();
+    let second_id = assert_second_booking_text().await?;
     app.assert_database_has(
         "channel_capture_entries",
         json!({
@@ -213,7 +241,6 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
         }),
     )
     .await;
-
     Ok(())
 }
 

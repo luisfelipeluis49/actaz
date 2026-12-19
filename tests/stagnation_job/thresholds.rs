@@ -94,6 +94,29 @@ async fn only_active_cases_alert(_: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// The next day the alert stays open and only its day count moves; its own log is not movement.
+async fn assert_next_day_refreshes_open_alert(case: &LegalCase) -> laravel::Result<()> {
+    let report = sweep_at("2026-07-01T18:00:00Z").await?;
+    assert_eq!(
+        report,
+        SweepReport {
+            refreshed: 1,
+            ..SweepReport::default()
+        }
+    );
+    let alerts = alerts_for(case).await?;
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].status, "open");
+    assert_eq!(alerts[0].days_without_movement, 61);
+
+    let opened = ActivityLog::query()
+        .filter(ActivityLog::action.eq("stagnation_alert.opened") & ActivityLog::subject_id.eq(alerts[0].id))
+        .count()
+        .await?;
+    assert_eq!(opened, 1);
+    Ok(())
+}
+
 #[laravel::test]
 async fn the_job_is_idempotent_and_keeps_its_alert_open(app: Application) -> laravel::Result<()> {
     let firm = demo_firm().await?;
@@ -112,25 +135,7 @@ async fn the_job_is_idempotent_and_keeps_its_alert_open(app: Application) -> lar
     assert_eq!(alerts.len(), 1, "one open alert per case");
     assert_eq!(alerts[0].responsible_user_id, Some(lawyer.id));
 
-    // The next day the alert stays open and only its day count moves; its own log is not movement.
-    let report = sweep_at("2026-07-01T18:00:00Z").await?;
-    assert_eq!(
-        report,
-        SweepReport {
-            refreshed: 1,
-            ..SweepReport::default()
-        }
-    );
-    let alerts = alerts_for(&case).await?;
-    assert_eq!(alerts.len(), 1);
-    assert_eq!(alerts[0].status, "open");
-    assert_eq!(alerts[0].days_without_movement, 61);
-
-    let opened = ActivityLog::query()
-        .filter(ActivityLog::action.eq("stagnation_alert.opened") & ActivityLog::subject_id.eq(alerts[0].id))
-        .count()
-        .await?;
-    assert_eq!(opened, 1);
+    assert_next_day_refreshes_open_alert(&case).await?;
 
     let case = LegalCase::find_or_fail(case.id).await?;
     assert_eq!(case.status, "active", "an alert never changes the case");

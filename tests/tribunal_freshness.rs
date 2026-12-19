@@ -120,6 +120,24 @@ async fn the_scheduled_check_does_nothing_while_the_flags_are_off(app: Applicati
     Ok(())
 }
 
+async fn seed_tjsp_closure(firm_id: i64) -> laravel::Result<()> {
+    let court = Court::query()
+        .filter(Court::segment.eq(8) & Court::tribunal_code.eq(26))
+        .first()
+        .await?
+        .expect("TJSP seeded");
+    create!(CalendarEntry::factory() {
+        firm_id: Some(firm_id),
+        scope: CalendarScope::Tribunal,
+        court_id: Some(court.id),
+        entry_type: CalendarEntryType::NoCourtBusiness,
+        starts_on: date(2026, 11, 10),
+        ends_on: date(2026, 11, 10),
+    })
+    .await?;
+    Ok(())
+}
+
 #[laravel::test]
 async fn counts_business_days_with_the_court_calendar(_: Application) -> laravel::Result<()> {
     let firm = firm_a().await?;
@@ -137,20 +155,7 @@ async fn counts_business_days_with_the_court_calendar(_: Application) -> laravel
     );
 
     // A TJSP-only closure (#25 court calendar) is skipped for TJSP but not for TRT2.
-    let court = Court::query()
-        .filter(Court::segment.eq(8) & Court::tribunal_code.eq(26))
-        .first()
-        .await?
-        .expect("TJSP seeded");
-    create!(CalendarEntry::factory() {
-        firm_id: Some(firm.id),
-        scope: CalendarScope::Tribunal,
-        court_id: Some(court.id),
-        entry_type: CalendarEntryType::NoCourtBusiness,
-        starts_on: date(2026, 11, 10),
-        ends_on: date(2026, 11, 10),
-    })
-    .await?;
+    seed_tjsp_closure(firm.id).await?;
     assert_eq!(
         business_days_without_batch(firm.id, &tjsp, date(2026, 11, 9), date(2026, 11, 12)).await?,
         1
@@ -200,13 +205,7 @@ async fn flags_only_stale_tribunals_of_the_users_active_visible_cases(_: Applica
     Ok(())
 }
 
-#[laravel::test]
-async fn the_inbox_and_dashboard_show_the_warning_per_firm(app: Application) -> laravel::Result<()> {
-    let firm = firm_a().await?;
-    let admin = user("admin@gammarogoncalves.com.br").await?;
-    store_fixture().await?;
-    active_case(firm.id, "0001234-32.2023.5.02.0001").await?;
-
+async fn seed_other_firm_admin() -> laravel::Result<User> {
     let firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -225,6 +224,17 @@ async fn the_inbox_and_dashboard_show_the_warning_per_firm(app: Application) -> 
         active: true,
     })
     .await?;
+    Ok(admin_b)
+}
+
+#[laravel::test]
+async fn the_inbox_and_dashboard_show_the_warning_per_firm(app: Application) -> laravel::Result<()> {
+    let firm = firm_a().await?;
+    let admin = user("admin@gammarogoncalves.com.br").await?;
+    store_fixture().await?;
+    active_case(firm.id, "0001234-32.2023.5.02.0001").await?;
+
+    let admin_b = seed_other_firm_admin().await?;
 
     // TRT2's last batch (30/11/2026) is at least 2 business days old from any day after 02/12/2026.
     app.get("/erp/juridico/publicacoes")

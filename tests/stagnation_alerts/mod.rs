@@ -25,6 +25,34 @@ struct Fixture {
 }
 
 async fn seed() -> laravel::Result<Fixture> {
+    let (firm_a, admin_a, firm_b, admin_b) = seed_firms().await?;
+    let (lawyer, viewer) = seed_members(&firm_a).await?;
+    let (case_mine, case_other, sealed, case_b) = seed_cases(&firm_a, &firm_b, &admin_a, &lawyer).await?;
+
+    let alert_mine = alert(&case_mine, 75).await?;
+    let alert_other = alert(&case_other, 90).await?;
+    let alert_sealed = alert(&sealed, 80).await?;
+    let alert_b = alert(&case_b, 100).await?;
+
+    Ok(Fixture {
+        firm_a,
+        firm_b,
+        admin_a,
+        admin_b,
+        lawyer,
+        viewer,
+        case_mine,
+        case_other,
+        sealed,
+        alert_mine,
+        alert_other,
+        alert_sealed,
+        alert_b,
+    })
+}
+
+/// Firm A (seeded) with its admin, and a second firm with an administrator of its own.
+async fn seed_firms() -> laravel::Result<(Firm, User, Firm, User)> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -44,11 +72,23 @@ async fn seed() -> laravel::Result<Fixture> {
         .expect("seeded profile");
     let admin_b = User::factory().create().await?;
     add_member(&firm_b, &admin_b, admin_profile.id).await?;
+    Ok((firm_a, admin_a, firm_b, admin_b))
+}
 
-    // A lawyer who may view cases but not manage them, and a viewer with the same permissions.
-    let lawyer = member_with_permissions(&firm_a, &["law.cases.view"]).await?;
-    let viewer = member_with_permissions(&firm_a, &["law.cases.view"]).await?;
+/// A lawyer who may view cases but not manage them, and a viewer with the same permissions.
+async fn seed_members(firm_a: &Firm) -> laravel::Result<(User, User)> {
+    let lawyer = member_with_permissions(firm_a, &["law.cases.view"]).await?;
+    let viewer = member_with_permissions(firm_a, &["law.cases.view"]).await?;
+    Ok((lawyer, viewer))
+}
 
+/// The cases behind the alerts: two open in firm A, one sealed in firm A, one in firm B.
+async fn seed_cases(
+    firm_a: &Firm,
+    firm_b: &Firm,
+    admin_a: &User,
+    lawyer: &User,
+) -> laravel::Result<(LegalCase, LegalCase, LegalCase, LegalCase)> {
     let case_mine = create!(LegalCase::factory() {
         firm_id: firm_a.id,
         title: "Ação de cobrança parada",
@@ -75,27 +115,7 @@ async fn seed() -> laravel::Result<Fixture> {
         title: "Caso do outro escritório",
     })
     .await?;
-
-    let alert_mine = alert(&case_mine, 75).await?;
-    let alert_other = alert(&case_other, 90).await?;
-    let alert_sealed = alert(&sealed, 80).await?;
-    let alert_b = alert(&case_b, 100).await?;
-
-    Ok(Fixture {
-        firm_a,
-        firm_b,
-        admin_a,
-        admin_b,
-        lawyer,
-        viewer,
-        case_mine,
-        case_other,
-        sealed,
-        alert_mine,
-        alert_other,
-        alert_sealed,
-        alert_b,
-    })
+    Ok((case_mine, case_other, sealed, case_b))
 }
 
 async fn alert(case: &LegalCase, days: i32) -> laravel::Result<StagnationAlert> {

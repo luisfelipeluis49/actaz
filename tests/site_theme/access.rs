@@ -1,5 +1,5 @@
 use app::config::filesystems::PUBLIC_SITE_ASSETS_DISK;
-use app::models::FirmSiteTheme;
+use app::models::{Firm, FirmSiteTheme, User};
 use app::services::site_theme::ResolvedSiteTheme;
 use laravel::http::client::Attachment;
 use laravel::storage;
@@ -58,59 +58,8 @@ async fn non_admin_cannot_manage_theme_and_cross_firm_returns_404(app: Applicati
     let lawyer = seeded_user(LAWYER_EMAIL).await?;
     let (other_firm, other_admin) = second_firm_with_admin().await?;
 
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&lawyer)
-        .json(json!({
-            "palette_key": "forest_ochre",
-            "font_pair_key": "instrument",
-            "theme_revision": 0,
-        }))
-        .await
-        .assert_forbidden();
-
-    app.post(format!("{SETTINGS}/{}/theme/reset", firm.id))
-        .acting_as(&lawyer)
-        .json(json!({ "theme_revision": 0 }))
-        .await
-        .assert_forbidden();
-
-    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
-        .acting_as(&lawyer)
-        .header("sec-fetch-site", "same-origin")
-        .form([("theme_revision", "0")])
-        .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
-        .await
-        .assert_forbidden();
-
-    // Cross-firm writes and reads return 404
-    app.put(format!("{SETTINGS}/{}/theme", firm.id))
-        .acting_as(&other_admin)
-        .json(json!({
-            "palette_key": "forest_ochre",
-            "font_pair_key": "instrument",
-            "theme_revision": 0,
-        }))
-        .await
-        .assert_status(404);
-
-    app.post(format!("{SETTINGS}/{}/theme/reset", firm.id))
-        .acting_as(&other_admin)
-        .json(json!({ "theme_revision": 0 }))
-        .await
-        .assert_status(404);
-
-    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
-        .acting_as(&other_admin)
-        .header("sec-fetch-site", "same-origin")
-        .form([("theme_revision", "0")])
-        .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
-        .await
-        .assert_status(404);
-
-    app.get(format!("{SETTINGS}/{}/theme/logo", firm.id))
-        .acting_as(&other_admin)
-        .await
-        .assert_status(404);
+    assert_non_admin_forbidden(&app, &firm, &lawyer).await;
+    assert_cross_firm_not_found(&app, &firm, &other_admin).await;
 
     assert!(
         FirmSiteTheme::query()
@@ -120,4 +69,63 @@ async fn non_admin_cannot_manage_theme_and_cross_firm_returns_404(app: Applicati
             .is_none()
     );
     Ok(())
+}
+
+/// A lawyer without the admin permission is forbidden from saving, resetting or uploading the theme.
+async fn assert_non_admin_forbidden(app: &Application, firm: &Firm, lawyer: &User) {
+    app.put(format!("{SETTINGS}/{}/theme", firm.id))
+        .acting_as(lawyer)
+        .json(json!({
+            "palette_key": "forest_ochre",
+            "font_pair_key": "instrument",
+            "theme_revision": 0,
+        }))
+        .await
+        .assert_forbidden();
+
+    app.post(format!("{SETTINGS}/{}/theme/reset", firm.id))
+        .acting_as(lawyer)
+        .json(json!({ "theme_revision": 0 }))
+        .await
+        .assert_forbidden();
+
+    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
+        .acting_as(lawyer)
+        .header("sec-fetch-site", "same-origin")
+        .form([("theme_revision", "0")])
+        .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
+        .await
+        .assert_forbidden();
+}
+
+/// Another firm's administrator gets 404 on every write and read of this firm's theme.
+async fn assert_cross_firm_not_found(app: &Application, firm: &Firm, other_admin: &User) {
+    app.put(format!("{SETTINGS}/{}/theme", firm.id))
+        .acting_as(other_admin)
+        .json(json!({
+            "palette_key": "forest_ochre",
+            "font_pair_key": "instrument",
+            "theme_revision": 0,
+        }))
+        .await
+        .assert_status(404);
+
+    app.post(format!("{SETTINGS}/{}/theme/reset", firm.id))
+        .acting_as(other_admin)
+        .json(json!({ "theme_revision": 0 }))
+        .await
+        .assert_status(404);
+
+    app.post(format!("{SETTINGS}/{}/theme/logo", firm.id))
+        .acting_as(other_admin)
+        .header("sec-fetch-site", "same-origin")
+        .form([("theme_revision", "0")])
+        .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
+        .await
+        .assert_status(404);
+
+    app.get(format!("{SETTINGS}/{}/theme/logo", firm.id))
+        .acting_as(other_admin)
+        .await
+        .assert_status(404);
 }

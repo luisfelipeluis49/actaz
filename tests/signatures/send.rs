@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use super::{
-    APP_URL, PDF, approved_pdf, as_signer, fixture, provider_ref, request, secret_from, send_pending, signers,
+    APP_URL, Fixture, PDF, approved_pdf, as_signer, fixture, provider_ref, request, secret_from, send_pending, signers,
 };
 use app::config::filesystems::VAULT_DISK;
-use app::models::LegalCase;
+use app::models::{LegalCase, SignatureRequest};
 use app::services::signing::{self, FakeSigner, SignerOverride, sha256_hex};
 use laravel::db;
 use laravel::model::create;
@@ -82,8 +84,24 @@ async fn a_wrong_digest_or_a_stale_revision_sends_nothing(app: Application) -> l
     .await;
     assert!(stale.is_err(), "a stale tab is refused");
 
-    // The same refusals, seen by the member over HTTP, carry 422 and 409.
-    app.swap(SignerOverride(Some(as_signer(&fake))));
+    assert_http_refusals(&app, &f, &fake, id, &req, &doc.sha256).await;
+
+    assert!(fake.sent().is_empty());
+    assert_eq!(request(id).await?.status, "pending");
+    Ok(())
+}
+
+/// The same refusals, seen by the member over HTTP: a wrong digest is redirected back with an error, a stale
+/// revision answers 409.
+async fn assert_http_refusals(
+    app: &Application,
+    f: &Fixture,
+    fake: &Arc<FakeSigner>,
+    id: i64,
+    req: &SignatureRequest,
+    sha256: &str,
+) {
+    app.swap(SignerOverride(Some(as_signer(fake))));
     app.post(format!("/erp/juridico/assinaturas/{id}/envio"))
         .acting_as(&f.admin)
         .form([
@@ -96,14 +114,10 @@ async fn a_wrong_digest_or_a_stale_revision_sends_nothing(app: Application) -> l
         .acting_as(&f.admin)
         .form([
             ("revision", (req.revision + 5).to_string()),
-            ("confirmed_sha256", doc.sha256.clone()),
+            ("confirmed_sha256", sha256.to_string()),
         ])
         .await
         .assert_status(409);
-
-    assert!(fake.sent().is_empty());
-    assert_eq!(request(id).await?.status, "pending");
-    Ok(())
 }
 
 #[laravel::test]

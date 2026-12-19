@@ -4,7 +4,9 @@ use laravel::db::query;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-use super::{DAY, OLD_KEY, band_id, create_http_entry, direct_entry, direct_non_billable_entry, set_rate, setup};
+use super::{
+    DAY, Fixture, OLD_KEY, band_id, create_http_entry, direct_entry, direct_non_billable_entry, set_rate, setup,
+};
 
 #[laravel::test]
 async fn billable_false_survives_the_form_handler_round_trip(app: Application) -> laravel::Result<()> {
@@ -84,11 +86,7 @@ async fn only_administrators_manage_rate_bands_and_member_rates(app: Application
     Ok(())
 }
 
-#[laravel::test]
-async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
-    app: Application,
-) -> laravel::Result<()> {
-    let f = setup().await?;
+async fn seed_rates_and_fee(f: &Fixture) -> laravel::Result<(i64, i64)> {
     let admin_member = member(f.firm.id, f.admin.id).await?;
     let collaborator_member = member(f.firm.id, f.collaborator.id).await?;
     let junior_band = band_id(f.firm.id, "associado_junior").await?;
@@ -103,6 +101,10 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
     )
     .update()
     .await?;
+    Ok((admin_member, collaborator_member))
+}
+
+async fn seed_client_entries(f: &Fixture, admin_member: i64, collaborator_member: i64) -> laravel::Result<()> {
     direct_entry(
         f.firm.id,
         admin_member,
@@ -128,11 +130,11 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
     )
     .await?;
     query!("INSERT INTO case_billing_configs (firm_id, legal_case_id, billing_mode, mask_rates) VALUES ({f.firm.id}, {f.legal_case.id}, 'por_hora', false)").insert().await?;
-    let path = format!(
-        "/erp/horas/relatorio?case_id={}&from={DAY}&until={DAY}",
-        f.legal_case.id
-    );
-    let unmasked = app.get(&path).acting_as(&f.admin).await.assert_ok().assert_inertia();
+    Ok(())
+}
+
+async fn assert_unmasked_report(app: &Application, f: &Fixture, path: &str) {
+    let unmasked = app.get(path).acting_as(&f.admin).await.assert_ok().assert_inertia();
     assert_eq!(
         unmasked.prop("report.lines.0.member_name").unwrap(),
         "Administrador Demo"
@@ -143,11 +145,13 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
         "Atividade jurídica"
     );
     assert_eq!(unmasked.prop("report.warning").unwrap(), false);
+}
 
+async fn assert_masked_modes(app: &Application, f: &Fixture, path: &str) -> laravel::Result<()> {
     for mode in ["fixo", "mensal", "blended"] {
         let blended: Option<i64> = if mode == "blended" { Some(25_000) } else { None };
         query!("UPDATE case_billing_configs SET billing_mode = {mode}, blended_rate_cents = {blended}, mask_rates = true WHERE firm_id = {f.firm.id} AND legal_case_id = {f.legal_case.id}").update().await?;
-        let report = app.get(&path).acting_as(&f.admin).await.assert_ok().assert_inertia();
+        let report = app.get(path).acting_as(&f.admin).await.assert_ok().assert_inertia();
         assert_eq!(report.prop("report.warning").unwrap(), false);
         assert!(report.prop("report.lines.0.member_name").unwrap().is_null());
         assert!(report.prop("report.lines.0.rate_cents").unwrap().is_null());
@@ -168,8 +172,12 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
             assert_eq!(report.prop("report.total_amount_cents").unwrap(), "55000");
         }
     }
+    Ok(())
+}
+
+async fn assert_masked_hourly_and_csv(app: &Application, f: &Fixture, path: &str) -> laravel::Result<()> {
     query!("UPDATE case_billing_configs SET billing_mode = 'por_hora', blended_rate_cents = NULL, mask_rates = true WHERE firm_id = {f.firm.id} AND legal_case_id = {f.legal_case.id}").update().await?;
-    let masked_hourly = app.get(&path).acting_as(&f.admin).await.assert_ok().assert_inertia();
+    let masked_hourly = app.get(path).acting_as(&f.admin).await.assert_ok().assert_inertia();
     assert_eq!(masked_hourly.prop("report.warning").unwrap(), true);
     assert_eq!(
         masked_hourly
@@ -203,10 +211,23 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
 }
 
 #[laravel::test]
-async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_totals(
+async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
     app: Application,
 ) -> laravel::Result<()> {
     let f = setup().await?;
+    let (admin_member, collaborator_member) = seed_rates_and_fee(&f).await?;
+    seed_client_entries(&f, admin_member, collaborator_member).await?;
+    let path = format!(
+        "/erp/horas/relatorio?case_id={}&from={DAY}&until={DAY}",
+        f.legal_case.id
+    );
+    assert_unmasked_report(&app, &f, &path).await;
+    assert_masked_modes(&app, &f, &path).await?;
+    assert_masked_hourly_and_csv(&app, &f, &path).await?;
+    Ok(())
+}
+
+async fn seed_billable_and_non_billable_entries(f: &Fixture) -> laravel::Result<()> {
     let member = member(f.firm.id, f.collaborator.id).await?;
     direct_entry(
         f.firm.id,
@@ -243,6 +264,15 @@ async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_t
         None,
     )
     .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_totals(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup().await?;
+    seed_billable_and_non_billable_entries(&f).await?;
     let path = format!(
         "/erp/horas/relatorio?case_id={}&from={DAY}&until={DAY}",
         f.legal_case.id

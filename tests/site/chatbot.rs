@@ -62,6 +62,27 @@ async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Applicatio
         )],
     );
 
+    ask_about_hours(&app).await;
+
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    let body = &request.body;
+    assert!(request.url.ends_with("/v1beta/interactions"));
+    assert_eq!(request.headers.get("x-goog-api-key").unwrap(), "test-token");
+    assert!(!request.url.contains("test-token"));
+    assert_request_body(body);
+    app.assert_database_has(
+        "activity_log",
+        json!({ "action": "website_chatbot.reply", "subject_type": null }),
+    )
+    .await;
+    assert_audit_holds_no_text().await?;
+    Ok(())
+}
+
+/// The visitor asks for the opening hours, and gets the model's reply back.
+async fn ask_about_hours(app: &Application) {
     app.post("/chatbot/messages")
         .json(json!({
             "message": "Qual o horário de atendimento?",
@@ -72,15 +93,11 @@ async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Applicatio
         .await
         .assert_ok()
         .assert_json(json!({ "reply": "Atendemos de segunda a sexta, das 09:00 às 18:00." }));
+}
 
-    let requests = transport.requests();
-    assert_eq!(requests.len(), 1);
-    let request = &requests[0];
-    let body = &request.body;
+/// The outgoing Gemini body: the grounding prompt, the model, no storage, and the history in order.
+fn assert_request_body(body: &serde_json::Value) {
     let system = body["system_instruction"].as_str().unwrap_or_default();
-    assert!(request.url.ends_with("/v1beta/interactions"));
-    assert_eq!(request.headers.get("x-goog-api-key").unwrap(), "test-token");
-    assert!(!request.url.contains("test-token"));
     assert_eq!(body["model"], "model-a");
     assert_eq!(body["store"], false);
     assert_eq!(body["generation_config"]["thinking_level"], "low");
@@ -92,11 +109,10 @@ async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Applicatio
     assert_eq!(body["input"][0]["content"][0]["text"], "Olá! Como posso ajudar?");
     assert_eq!(body["input"][1]["type"], "user_input");
     assert_eq!(body["input"][1]["content"][0]["text"], "Qual o horário de atendimento?");
-    app.assert_database_has(
-        "activity_log",
-        json!({ "action": "website_chatbot.reply", "subject_type": null }),
-    )
-    .await;
+}
+
+/// The audit row records the model and request id, never the visitor's message or the reply text.
+async fn assert_audit_holds_no_text() -> laravel::Result<()> {
     let audit = laravel::db::query!(
         "SELECT metadata FROM activity_log WHERE action = 'website_chatbot.reply' ORDER BY id DESC LIMIT 1"
     )

@@ -1,4 +1,4 @@
-use super::{assert_no_secret, deadline_with_proof, fixture, linked_publication, views_of};
+use super::{Fixture, assert_no_secret, deadline_with_proof, fixture, linked_publication, views_of};
 use app::config::filesystems::VAULT_DISK;
 use app::models::legal_case::SEALED_TITLE;
 use app::models::{LegalCase, SealedCaseView};
@@ -21,15 +21,7 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
     assert_eq!(views[0].firm_id, f.firm_a.id);
     assert_eq!(views[0].user_id, Some(f.partner_out.id));
     assert_eq!(views[0].surface, "dossier");
-
-    // The raw row holds ids, the surface and a timestamp: no case text.
-    let id = views[0].id;
-    let raw: Option<String> = db::query!("SELECT row_to_json(v)::text FROM sealed_case_views v WHERE id = {id}")
-        .scalar()
-        .await?;
-    let raw = raw.expect("view row");
-    assert_no_secret(&raw);
-    assert!(!raw.contains(SEALED_TITLE));
+    assert_view_row_holds_ids_only(&views[0]).await?;
 
     // The panel shows the log to whoever sees the case.
     app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
@@ -40,7 +32,27 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
         .equals("confidentiality.views.0.surface", "dossier")
         .equals("confidentiality.views.1.user_name", f.partner_out.name.clone());
 
-    // Append-only: the database refuses updates and deletes.
+    assert_append_only(&f, &views[0]).await?;
+    assert_refused_views_not_logged(&app, &f).await?;
+
+    Ok(())
+}
+
+/// The raw row holds ids, the surface and a timestamp: no case text.
+async fn assert_view_row_holds_ids_only(view: &SealedCaseView) -> laravel::Result<()> {
+    let id = view.id;
+    let raw: Option<String> = db::query!("SELECT row_to_json(v)::text FROM sealed_case_views v WHERE id = {id}")
+        .scalar()
+        .await?;
+    let raw = raw.expect("view row");
+    assert_no_secret(&raw);
+    assert!(!raw.contains(SEALED_TITLE));
+    Ok(())
+}
+
+/// Append-only: the database refuses updates and deletes of a view row.
+async fn assert_append_only(f: &Fixture, view: &SealedCaseView) -> laravel::Result<()> {
+    let id = view.id;
     let updated = db::query!("UPDATE sealed_case_views SET surface = 'x' WHERE id = {id}")
         .statement()
         .await;
@@ -50,8 +62,11 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
         .await;
     assert!(deleted.is_err());
     assert_eq!(views_of(f.sealed.id).await?.len(), 2);
+    Ok(())
+}
 
-    // Refused views are not logged, and an unsealed case's dossier logs nothing.
+/// Refused views are not logged, and an unsealed case's dossier logs nothing.
+async fn assert_refused_views_not_logged(app: &Application, f: &Fixture) -> laravel::Result<()> {
     app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
         .acting_as(&f.associate)
         .await
@@ -69,7 +84,6 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
     assert_eq!(views_of(f.sealed.id).await?.len(), 2);
     let total = SealedCaseView::query().count().await?;
     assert_eq!(total, 2);
-
     Ok(())
 }
 

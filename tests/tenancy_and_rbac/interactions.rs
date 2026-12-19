@@ -1,5 +1,5 @@
 use super::{INTERACTION, seed_two_firms_and_users};
-use app::models::{Contact, User};
+use app::models::{Contact, Firm, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -54,27 +54,53 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
     .scalar::<i64>()
     .await?
     .unwrap();
-    let correction = id.to_string();
-    app.get(&detail).acting_as(&other_admin).await.assert_not_found();
-    app.post(&store)
-        .acting_as(&other_admin)
+    assert_other_firm_is_blocked(&app, &other_admin, &other_contact, &detail, &store, id).await;
+    post_correction(&app, &admin, &store, &detail, id).await;
+    assert_correction_redacts_history(&app, &admin, &detail, id).await?;
+    assert_stored_ciphertext_and_audit(&app, &firm, &admin, &contact, id).await?;
+    assert_history_is_append_only(&firm, id).await;
+    Ok(())
+}
+
+async fn assert_other_firm_is_blocked(
+    app: &Application,
+    other_admin: &User,
+    other_contact: &Contact,
+    detail: &str,
+    store: &str,
+    id: i64,
+) {
+    app.get(detail).acting_as(other_admin).await.assert_not_found();
+    app.post(store)
+        .acting_as(other_admin)
         .form(INTERACTION)
         .await
         .assert_not_found();
-    app.post(&store)
-        .acting_as(&other_admin)
+    app.post(store)
+        .acting_as(other_admin)
         .json(json!({ "summary": false }))
         .await
         .assert_not_found();
     app.post(format!("/erp/crm/contacts/{}/interactions", other_contact.id))
-        .acting_as(&other_admin)
+        .acting_as(other_admin)
         .json(json!({ "corrects_interaction_id": id, "summary": false }))
         .await
         .assert_not_found();
+    assert_cross_firm_posts_are_blocked(app, other_admin, other_contact, store, id).await;
+}
+
+async fn assert_cross_firm_posts_are_blocked(
+    app: &Application,
+    other_admin: &User,
+    other_contact: &Contact,
+    store: &str,
+    id: i64,
+) {
+    let correction = id.to_string();
     for (actor, url) in [
-        (&other_admin, store.clone()),
+        (other_admin, store.to_owned()),
         (
-            &other_admin,
+            other_admin,
             format!("/erp/crm/contacts/{}/interactions", other_contact.id),
         ),
     ] {
@@ -89,12 +115,15 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
             .await
             .assert_not_found();
     }
+}
 
+async fn post_correction(app: &Application, admin: &User, store: &str, detail: &str, id: i64) {
+    let correction = id.to_string();
     let mut corrected = INTERACTION;
     corrected[2].1 = "2026-12-02T09:00";
     corrected[3].1 = "Corrected legal summary";
-    app.post(&store)
-        .acting_as(&admin)
+    app.post(store)
+        .acting_as(admin)
         .form(
             corrected
                 .into_iter()
@@ -103,9 +132,9 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
         )
         .await
         .assert_redirect();
-    app.post(&store)
-        .acting_as(&admin)
-        .from(&detail)
+    app.post(store)
+        .acting_as(admin)
+        .from(detail)
         .form(
             corrected
                 .into_iter()
@@ -114,7 +143,15 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
         )
         .await
         .assert_invalid(&["corrects_interaction_id"]);
-    let response = app.get(&detail).acting_as(&admin).await;
+}
+
+async fn assert_correction_redacts_history(
+    app: &Application,
+    admin: &User,
+    detail: &str,
+    id: i64,
+) -> laravel::Result<()> {
+    let response = app.get(detail).acting_as(admin).await;
     response
         .assert_ok()
         .assert_header("cache-control", "private, no-store")
@@ -133,18 +170,35 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
             .parse::<laravel::time::Timestamp>()?,
         "2026-12-02T02:00:00Z".parse::<laravel::time::Timestamp>()?,
     );
+    Ok(())
+}
 
+async fn assert_stored_ciphertext_and_audit(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    contact: &Contact,
+    id: i64,
+) -> laravel::Result<()> {
     let ciphertext =
         laravel::db::query!("SELECT summary FROM contact_interactions WHERE firm_id = {firm.id} AND id = {id}")
             .scalar::<String>()
             .await?
             .unwrap();
     assert!(!ciphertext.contains("Private legal summary"));
-    app.assert_database_has("activity_log", json!({
-        "firm_id": firm.id, "user_id": admin.id, "action": "contact.interaction_logged",
-        "subject_id": id, "metadata": { "contact_id": contact.id, "direction": "interna", "corrects_interaction_id": null },
-    })).await;
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": firm.id, "user_id": admin.id, "action": "contact.interaction_logged",
+            "subject_id": id,
+            "metadata": { "contact_id": contact.id, "direction": "interna", "corrects_interaction_id": null },
+        }),
+    )
+    .await;
+    Ok(())
+}
 
+async fn assert_history_is_append_only(firm: &Firm, id: i64) {
     for statement in [
         "UPDATE contact_interactions SET direction = 'saida' WHERE firm_id = $1 AND id = $2",
         "DELETE FROM contact_interactions WHERE firm_id = $1 AND id = $2",
@@ -165,7 +219,6 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
 
     let result = laravel::db::transaction(async |tx| tx.query("TRUNCATE contact_interactions").statement().await).await;
     assert!(result.unwrap_err().to_string().contains("append-only"));
-    Ok(())
 }
 
 #[laravel::test]
@@ -221,6 +274,25 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
         .await
         .assert_redirect();
 
+    assert_collaborator_entry_kinds(&app, &collaborator, &detail, &store).await;
+    // A supervised member must link the entry to an opportunity they assist (ADR 0032).
+    app.post(&store)
+        .acting_as(&supervised)
+        .form(INTERACTION)
+        .await
+        .assert_invalid(&["opportunity_id"]);
+    assert_collaborator_view_is_restricted(&app, &collaborator, &detail).await?;
+    assert_collaborator_cannot_correct(&app, &firm, &contact, &collaborator, &store).await?;
+    app.get(&detail)
+        .acting_as(&supervised)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("can_log_interactions", false);
+    Ok(())
+}
+
+async fn assert_collaborator_entry_kinds(app: &Application, collaborator: &User, detail: &str, store: &str) {
     // EOAB art. 1º II: legal advice is reserved to lawyers. LGPD art. 6º III: expose only necessary metadata.
     for (kind, direction, scheduling, allowed) in [
         ("ligacao", "entrada", "1", false),
@@ -234,9 +306,9 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
         ("documentos", "entrada", "0", true),
     ] {
         let response = app
-            .post(&store)
-            .acting_as(&collaborator)
-            .from(&detail)
+            .post(store)
+            .acting_as(collaborator)
+            .from(detail)
             .form([
                 ("kind", kind),
                 ("direction", direction),
@@ -251,13 +323,14 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
             response.assert_invalid(&["kind"]);
         }
     }
-    // A supervised member must link the entry to an opportunity they assist (ADR 0032).
-    app.post(&store)
-        .acting_as(&supervised)
-        .form(INTERACTION)
-        .await
-        .assert_invalid(&["opportunity_id"]);
-    let response = app.get(&detail).acting_as(&collaborator).await;
+}
+
+async fn assert_collaborator_view_is_restricted(
+    app: &Application,
+    collaborator: &User,
+    detail: &str,
+) -> laravel::Result<()> {
+    let response = app.get(detail).acting_as(collaborator).await;
     let inertia = response.assert_ok().assert_inertia();
     inertia
         .equals("interactions.data.0.kind", "ligacao")
@@ -268,7 +341,16 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
     assert!(restricted.contains_key("author"));
     assert!(restricted.contains_key("occurred_at"));
     assert!(!serde_json::to_string(&page.props)?.contains("Private legal summary"));
+    Ok(())
+}
 
+async fn assert_collaborator_cannot_correct(
+    app: &Application,
+    firm: &Firm,
+    contact: &Contact,
+    collaborator: &User,
+    store: &str,
+) -> laravel::Result<()> {
     let id = laravel::db::query!(
         "SELECT min(id) FROM contact_interactions WHERE firm_id = {firm.id} AND contact_id = {contact.id}"
     )
@@ -276,8 +358,8 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
     .await?
     .unwrap()
     .to_string();
-    app.post(&store)
-        .acting_as(&collaborator)
+    app.post(store)
+        .acting_as(collaborator)
         .form(
             INTERACTION
                 .into_iter()
@@ -286,12 +368,6 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
         )
         .await
         .assert_not_found();
-    app.get(&detail)
-        .acting_as(&supervised)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .equals("can_log_interactions", false);
     Ok(())
 }
 
@@ -328,7 +404,12 @@ async fn crm_interactions_paginate_and_signal_inbound_replies(app: Application) 
             && event.corrects_interaction_id.is_none()
     });
 
-    let first = app.get(&detail).acting_as(&admin).await;
+    assert_pages_are_ordered(&app, &admin, &detail, oldest_id).await;
+    Ok(())
+}
+
+async fn assert_pages_are_ordered(app: &Application, admin: &User, detail: &str, oldest_id: i64) {
+    let first = app.get(detail).acting_as(admin).await;
     let first_inertia = first.assert_ok().assert_inertia();
     first_inertia.equals("interactions.data.0.direction", "entrada");
     let page = &first_inertia.page().props["interactions"];
@@ -336,7 +417,7 @@ async fn crm_interactions_paginate_and_signal_inbound_replies(app: Application) 
     let next = page["next_page_url"].as_str().unwrap();
     assert!(next.ends_with("?page=2"));
 
-    let second = app.get(format!("{detail}?page=2")).acting_as(&admin).await;
+    let second = app.get(format!("{detail}?page=2")).acting_as(admin).await;
     let second_inertia = second.assert_ok().assert_inertia();
     second_inertia
         .equals("interactions.data.0.id", oldest_id)
@@ -348,5 +429,4 @@ async fn crm_interactions_paginate_and_signal_inbound_replies(app: Application) 
             .len(),
         1
     );
-    Ok(())
 }

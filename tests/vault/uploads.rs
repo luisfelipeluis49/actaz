@@ -1,4 +1,4 @@
-use super::{PDF, fixture};
+use super::{Fixture, PDF, fixture};
 use crate::common::uploads::staged_uploads;
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, Deadline, LegalCase, VaultAccessLog, VaultDocument};
@@ -67,6 +67,41 @@ async fn secure_upload_accepts_a_header_token_without_a_valid_fetch_site(app: Ap
 async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let disk = storage::fake(VAULT_DISK)?;
+    let (contact, legal_case) = seed_contact_and_case(&f).await?;
+    upload_contract(&app, &f, &legal_case, &contact).await;
+
+    let document = VaultDocument::query()
+        .filter(VaultDocument::firm_id.eq(f.firm.id))
+        .order_by(VaultDocument::id.desc())
+        .first_or_fail()
+        .await?;
+    assert_document_metadata(&document, &legal_case, &contact)?;
+
+    let ciphertext = disk.get(&document.storage_path).await?;
+    let ciphertext_text = String::from_utf8_lossy(&ciphertext);
+    assert_ne!(ciphertext_text.as_bytes(), PDF);
+    assert!(!ciphertext_text.contains("private vault document"));
+    assert_eq!(vault::contents(&document).await?, PDF);
+
+    assert_private_listing_and_view(&app, &f, &document).await?;
+    assert_access_trail(&f, &document).await?;
+
+    app.delete(format!("/erp/juridico/documentos/{}", document.id))
+        .acting_as(&f.admin)
+        .await
+        .assert_redirect();
+    let deleted = VaultDocument::find_or_fail(document.id).await?;
+    assert!(deleted.deleted_at.is_some());
+    disk.assert_exists(&document.storage_path).await;
+    app.get(format!("/erp/juridico/documentos/arquivos/{}", document.id))
+        .acting_as(&f.admin)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+/// A client contact and a case linked to it, for the vault upload.
+async fn seed_contact_and_case(f: &Fixture) -> laravel::Result<(Contact, LegalCase)> {
     let contact = create!(Contact::factory() {
         firm_id: f.firm.id,
         contact_type: "client",
@@ -79,7 +114,10 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
         title: "Caso vinculado",
     })
     .await?;
+    Ok((contact, legal_case))
+}
 
+async fn upload_contract(app: &Application, f: &Fixture, legal_case: &LegalCase, contact: &Contact) {
     app.post("/erp/juridico/documentos")
         .acting_as(&f.admin)
         .form([
@@ -91,27 +129,31 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
         .attach("file", Attachment::from_data(PDF.to_vec(), "nome-cliente.pdf"))
         .await
         .assert_redirect();
+}
 
-    let document = VaultDocument::query()
-        .filter(VaultDocument::firm_id.eq(f.firm.id))
-        .order_by(VaultDocument::id.desc())
-        .first_or_fail()
-        .await?;
+/// The stored metadata is linked and encrypted: no plaintext title or file name in the row.
+fn assert_document_metadata(
+    document: &VaultDocument,
+    legal_case: &LegalCase,
+    contact: &Contact,
+) -> laravel::Result<()> {
     assert_eq!(document.kind, "contract");
     assert_eq!(document.legal_case_id, Some(legal_case.id));
     assert_eq!(document.contact_id, Some(contact.id));
     assert_eq!(document.size_bytes, PDF.len() as i64);
     assert_eq!(document.sha256, hex::encode(sha2::Sha256::digest(PDF)));
     assert_ne!(document.title_encrypted, "Contrato reservado");
-    assert_eq!(vault::title(&document)?, "Contrato reservado");
+    assert_eq!(vault::title(document)?, "Contrato reservado");
     assert!(!document.storage_path.contains("nome-cliente"));
+    Ok(())
+}
 
-    let ciphertext = disk.get(&document.storage_path).await?;
-    let ciphertext_text = String::from_utf8_lossy(&ciphertext);
-    assert_ne!(ciphertext_text.as_bytes(), PDF);
-    assert!(!ciphertext_text.contains("private vault document"));
-    assert_eq!(vault::contents(&document).await?, PDF);
-
+/// The vault listing and the file are served privately, and the listing is encrypted client-side.
+async fn assert_private_listing_and_view(
+    app: &Application,
+    f: &Fixture,
+    document: &VaultDocument,
+) -> laravel::Result<()> {
     let listing = app.get("/erp/juridico/documentos").acting_as(&f.admin).await;
     listing
         .assert_ok()
@@ -125,6 +167,11 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
         .assert_ok()
         .assert_header("cache-control", "private, no-store")
         .assert_header("x-content-type-options", "nosniff");
+    Ok(())
+}
+
+/// The document's access log reads upload, view and download in order, and the database refuses to edit it.
+async fn assert_access_trail(f: &Fixture, document: &VaultDocument) -> laravel::Result<()> {
     assert_eq!(
         VaultAccessLog::query()
             .filter(VaultAccessLog::firm_id.eq(f.firm.id) & VaultAccessLog::document_id.eq(document.id))
@@ -144,18 +191,6 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
             .await
             .is_err()
     );
-
-    app.delete(format!("/erp/juridico/documentos/{}", document.id))
-        .acting_as(&f.admin)
-        .await
-        .assert_redirect();
-    let deleted = VaultDocument::find_or_fail(document.id).await?;
-    assert!(deleted.deleted_at.is_some());
-    disk.assert_exists(&document.storage_path).await;
-    app.get(format!("/erp/juridico/documentos/arquivos/{}", document.id))
-        .acting_as(&f.admin)
-        .await
-        .assert_not_found();
     Ok(())
 }
 
@@ -166,7 +201,26 @@ async fn download_maps_multimodal_mime_extensions_and_oversized_body_returns_413
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
-    for (bytes, declared, expected_ext) in [
+    for (bytes, declared, expected_ext) in multimodal_samples() {
+        assert_download_extension(&app, &f, bytes, declared, expected_ext).await?;
+    }
+
+    // Exceeding secure_upload::parse's Limited cap (10 MiB + 1 MiB overhead) must return 413, not 400.
+    let mut too_large = PDF.to_vec();
+    too_large.resize(11 * 1024 * 1024 + 64 * 1024, b' ');
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .form([("title", "Gigante"), ("kind", "other")])
+        .attach("file", Attachment::from_data(too_large, "gigante.pdf"))
+        .await
+        .assert_status(413);
+
+    Ok(())
+}
+
+/// Audio and video payloads with their declared MIME type and the extension the download must carry.
+fn multimodal_samples() -> [(&'static [u8], Option<&'static str>, &'static str); 6] {
+    [
         (b"RIFF\x24\x00\x00\x00WEBPVP8 ".as_slice(), Some("image/webp"), ".webp"),
         (
             b"ID3\x03\x00\x00\x00\x00\x00\x00".as_slice(),
@@ -193,47 +247,45 @@ async fn download_maps_multimodal_mime_extensions_and_oversized_body_returns_413
             Some("video/webm"),
             ".webm",
         ),
-    ] {
-        let doc = vault::store_attachment_bytes(
-            f.firm.id,
-            NewDocument {
-                title: "Anexo multimodal",
-                kind: "other",
-                legal_case_id: None,
-                contact_id: None,
-                uploaded_by_id: Some(f.admin.id),
-                retention_obligation: false,
-                source_filing_proof_id: None,
-                record_upload: true,
-            },
-            bytes.to_vec(),
-            declared,
-        )
-        .await?;
+    ]
+}
 
-        let response = app
-            .get(format!("/erp/juridico/documentos/arquivos/{}", doc.id))
-            .acting_as(&f.admin)
-            .await;
-        response.assert_status(200);
-        let disposition = response
-            .header("content-disposition")
-            .expect("content-disposition header");
-        assert!(
-            disposition.contains(expected_ext),
-            "expected {expected_ext} in {disposition}"
-        );
-    }
+/// Stores `bytes` as an attachment, then checks that its download is served with `expected_ext` in the file name.
+async fn assert_download_extension(
+    app: &Application,
+    f: &Fixture,
+    bytes: &[u8],
+    declared: Option<&str>,
+    expected_ext: &str,
+) -> laravel::Result<()> {
+    let doc = vault::store_attachment_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Anexo multimodal",
+            kind: "other",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        bytes.to_vec(),
+        declared,
+    )
+    .await?;
 
-    // Exceeding secure_upload::parse's Limited cap (10 MiB + 1 MiB overhead) must return 413, not 400.
-    let mut too_large = PDF.to_vec();
-    too_large.resize(11 * 1024 * 1024 + 64 * 1024, b' ');
-    app.post("/erp/juridico/documentos")
+    let response = app
+        .get(format!("/erp/juridico/documentos/arquivos/{}", doc.id))
         .acting_as(&f.admin)
-        .form([("title", "Gigante"), ("kind", "other")])
-        .attach("file", Attachment::from_data(too_large, "gigante.pdf"))
-        .await
-        .assert_status(413);
-
+        .await;
+    response.assert_status(200);
+    let disposition = response
+        .header("content-disposition")
+        .expect("content-disposition header");
+    assert!(
+        disposition.contains(expected_ext),
+        "expected {expected_ext} in {disposition}"
+    );
     Ok(())
 }
