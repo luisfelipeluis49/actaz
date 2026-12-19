@@ -1,5 +1,8 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
+
+import { StandaloneShell } from '../../components/erp/StandaloneShell';
+import { Button, Card, CardTitle, FormField, Input } from '../../components/ui';
 import { securityText } from '../../i18n/security';
 
 interface Props {
@@ -9,178 +12,176 @@ interface Props {
     recovery_codes: string[] | null;
 }
 
-export default function TwoFactorSettings({ enabled, pending_secret, pending_uri, recovery_codes }: Props) {
-    const startForm = useForm({ current_password: '' });
-    const confirmForm = useForm({ code: '' });
-    const disableForm = useForm({ current_password: '' });
-    const passwordForm = useForm({ current_password: '', new_password: '' });
+/** A single-password form (start or disable 2FA). */
+function PasswordGateForm({
+    id,
+    label,
+    action,
+    submitLabel,
+    method,
+    danger = false,
+}: {
+    id: string;
+    label: string;
+    action: string;
+    submitLabel: string;
+    method: 'post' | 'delete';
+    danger?: boolean;
+}) {
+    const form = useForm({ current_password: '' });
 
-    function onStart(e: FormEvent) {
+    function onSubmit(e: FormEvent) {
         e.preventDefault();
-        startForm.post('/seguranca/2fa/iniciar');
-    }
-
-    function onConfirm(e: FormEvent) {
-        e.preventDefault();
-        confirmForm.post('/seguranca/2fa/confirmar');
-    }
-
-    function onDisable(e: FormEvent) {
-        e.preventDefault();
-        disableForm.delete('/seguranca/2fa');
-    }
-
-    function onChangePassword(e: FormEvent) {
-        e.preventDefault();
-        passwordForm.post('/seguranca/senha');
+        form[method](action);
     }
 
     return (
-        <div className="mx-auto max-w-3xl space-y-6 px-4 py-8">
-            <Head title={securityText.twoFactorTitle} />
-            <div className="flex items-center justify-between">
-                <h1 className="text-2xl font-semibold text-slate-900">{securityText.twoFactorTitle}</h1>
-                <Link href="/erp" className="text-sm font-medium text-slate-700 hover:underline">
-                    Voltar ao ERP
-                </Link>
+        <form onSubmit={onSubmit} className="mt-4 space-y-3">
+            <FormField id={id} label={label} error={form.errors.current_password}>
+                <Input
+                    type="password"
+                    value={form.data.current_password}
+                    onChange={(e) => form.setData('current_password', e.target.value)}
+                />
+            </FormField>
+            <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={form.processing}>
+                {submitLabel}
+            </Button>
+        </form>
+    );
+}
+
+function SecretDetails({ secret, uri, codes }: { secret: string; uri: string | null; codes: string[] | null }) {
+    return (
+        <>
+            <div className="rounded-control border border-border bg-surface-subtle p-4 text-sm">
+                <p className="font-medium text-foreground">Chave secreta (Base32):</p>
+                <code className="mt-1 block font-mono text-xs break-all text-foreground">{secret}</code>
+                {uri && <p className="mt-2 text-xs break-all text-foreground-muted">URI: {uri}</p>}
             </div>
+            {codes && codes.length > 0 && (
+                <div className="rounded-control border border-warning bg-warning-subtle p-4 text-sm text-warning-emphasis">
+                    <p className="font-medium">Guarde seus códigos de recuperação (uso único):</p>
+                    <ul className="mt-2 grid grid-cols-2 gap-1 font-mono text-xs">
+                        {codes.map((c) => (
+                            <li key={c}>{c}</li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </>
+    );
+}
 
-            <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-lg font-medium text-slate-900">Status: {enabled ? 'Ativo' : 'Desativado'}</h2>
+function ConfirmForm() {
+    const form = useForm({ code: '' });
 
-                {!enabled && !pending_secret && (
-                    <form onSubmit={onStart} className="mt-4 space-y-3">
-                        <label className="block text-sm font-medium text-slate-700">
-                            Confirme sua senha atual para iniciar o 2FA
-                            <input
-                                type="password"
-                                value={startForm.data.current_password}
-                                onChange={(e) => startForm.setData('current_password', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                        </label>
-                        {startForm.errors.current_password && (
-                            <p className="text-xs text-red-600">{startForm.errors.current_password}</p>
-                        )}
-                        <button
-                            type="submit"
-                            disabled={startForm.processing}
-                            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
-                        >
-                            Gerar chave 2FA
-                        </button>
-                    </form>
-                )}
+    function onConfirm(e: FormEvent) {
+        e.preventDefault();
+        form.post('/seguranca/2fa/confirmar');
+    }
 
-                {!enabled && pending_secret && (
-                    <div className="mt-4 space-y-4">
-                        <div className="rounded-lg bg-slate-50 p-4 text-sm">
-                            <p className="font-medium text-slate-900">Chave secreta (Base32):</p>
-                            <code className="mt-1 block break-all font-mono text-xs text-slate-800">
-                                {pending_secret}
-                            </code>
-                            {pending_uri && <p className="mt-2 break-all text-xs text-slate-600">URI: {pending_uri}</p>}
-                        </div>
+    return (
+        <form onSubmit={onConfirm} className="space-y-3">
+            <FormField id="two-factor-confirm-code" label="Código do aplicativo autenticador" error={form.errors.code}>
+                <Input
+                    value={form.data.code}
+                    onChange={(e) => form.setData('code', e.target.value)}
+                    placeholder="000000"
+                    className="tabular-nums"
+                />
+            </FormField>
+            <Button type="submit" disabled={form.processing}>
+                Confirmar e ativar 2FA
+            </Button>
+        </form>
+    );
+}
 
-                        {recovery_codes && recovery_codes.length > 0 && (
-                            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
-                                <p className="font-medium text-amber-900">
-                                    Guarde seus códigos de recuperação (uso único):
-                                </p>
-                                <ul className="mt-2 grid grid-cols-2 gap-1 font-mono text-xs text-amber-950">
-                                    {recovery_codes.map((c) => (
-                                        <li key={c}>{c}</li>
-                                    ))}
-                                </ul>
-                            </div>
-                        )}
+function TwoFactorSection({ enabled, pending_secret, pending_uri, recovery_codes }: Props) {
+    return (
+        <Card as="section" className="p-6">
+            <CardTitle as="h2">Status: {enabled ? 'Ativo' : 'Desativado'}</CardTitle>
+            {!enabled && !pending_secret && (
+                <PasswordGateForm
+                    id="two-factor-start-password"
+                    label="Confirme sua senha atual para iniciar o 2FA"
+                    action="/seguranca/2fa/iniciar"
+                    method="post"
+                    submitLabel="Gerar chave 2FA"
+                />
+            )}
+            {!enabled && pending_secret && (
+                <div className="mt-4 space-y-4">
+                    <SecretDetails secret={pending_secret} uri={pending_uri} codes={recovery_codes} />
+                    <ConfirmForm />
+                </div>
+            )}
+            {enabled && (
+                <PasswordGateForm
+                    id="two-factor-disable-password"
+                    label="Senha atual para desativar o 2FA"
+                    action="/seguranca/2fa"
+                    method="delete"
+                    submitLabel="Desativar 2FA"
+                    danger
+                />
+            )}
+        </Card>
+    );
+}
 
-                        <form onSubmit={onConfirm} className="space-y-3">
-                            <label className="block text-sm font-medium text-slate-700">
-                                Código do aplicativo autenticador
-                                <input
-                                    type="text"
-                                    value={confirmForm.data.code}
-                                    onChange={(e) => confirmForm.setData('code', e.target.value)}
-                                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                                    placeholder="000000"
-                                />
-                            </label>
-                            {confirmForm.errors.code && (
-                                <p className="text-xs text-red-600">{confirmForm.errors.code}</p>
-                            )}
-                            <button
-                                type="submit"
-                                disabled={confirmForm.processing}
-                                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
-                            >
-                                Confirmar e ativar 2FA
-                            </button>
-                        </form>
-                    </div>
-                )}
+function ChangePasswordSection() {
+    const form = useForm({ current_password: '', new_password: '' });
 
-                {enabled && (
-                    <form onSubmit={onDisable} className="mt-4 space-y-3">
-                        <label className="block text-sm font-medium text-slate-700">
-                            Senha atual para desativar o 2FA
-                            <input
-                                type="password"
-                                value={disableForm.data.current_password}
-                                onChange={(e) => disableForm.setData('current_password', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                        </label>
-                        {disableForm.errors.current_password && (
-                            <p className="text-xs text-red-600">{disableForm.errors.current_password}</p>
-                        )}
-                        <button
-                            type="submit"
-                            disabled={disableForm.processing}
-                            className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-medium text-red-700"
-                        >
-                            Desativar 2FA
-                        </button>
-                    </form>
-                )}
-            </section>
+    function onChangePassword(e: FormEvent) {
+        e.preventDefault();
+        form.post('/seguranca/senha');
+    }
 
-            <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-lg font-medium text-slate-900">Alterar senha</h2>
-                <form onSubmit={onChangePassword} className="mt-4 space-y-3">
-                    <label className="block text-sm font-medium text-slate-700">
-                        Senha atual
-                        <input
-                            type="password"
-                            value={passwordForm.data.current_password}
-                            onChange={(e) => passwordForm.setData('current_password', e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                        />
-                    </label>
-                    {passwordForm.errors.current_password && (
-                        <p className="text-xs text-red-600">{passwordForm.errors.current_password}</p>
-                    )}
-                    <label className="block text-sm font-medium text-slate-700">
-                        Nova senha
-                        <input
-                            type="password"
-                            value={passwordForm.data.new_password}
-                            onChange={(e) => passwordForm.setData('new_password', e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                        />
-                    </label>
-                    {passwordForm.errors.new_password && (
-                        <p className="text-xs text-red-600">{passwordForm.errors.new_password}</p>
-                    )}
-                    <button
-                        type="submit"
-                        disabled={passwordForm.processing}
-                        className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
+    return (
+        <Card as="section" className="p-6">
+            <CardTitle as="h2">Alterar senha</CardTitle>
+            <form onSubmit={onChangePassword} className="mt-4 space-y-3">
+                <FormField id="change-current-password" label="Senha atual" error={form.errors.current_password}>
+                    <Input
+                        type="password"
+                        value={form.data.current_password}
+                        onChange={(e) => form.setData('current_password', e.target.value)}
+                    />
+                </FormField>
+                <FormField id="change-new-password" label="Nova senha" error={form.errors.new_password}>
+                    <Input
+                        type="password"
+                        value={form.data.new_password}
+                        onChange={(e) => form.setData('new_password', e.target.value)}
+                    />
+                </FormField>
+                <Button type="submit" disabled={form.processing}>
+                    Atualizar senha
+                </Button>
+            </form>
+        </Card>
+    );
+}
+
+export default function TwoFactorSettings(props: Props) {
+    return (
+        <StandaloneShell>
+            <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 pt-16 sm:pt-8">
+                <Head title={securityText.twoFactorTitle} />
+                <div className="flex flex-wrap items-center justify-between gap-3 sm:pr-40">
+                    <h1 className="font-serif text-3xl leading-tight text-foreground">{securityText.twoFactorTitle}</h1>
+                    <Link
+                        href="/erp"
+                        className="ax-focus-ring rounded-control text-sm font-medium text-foreground underline-offset-2 hover:underline"
                     >
-                        Atualizar senha
-                    </button>
-                </form>
-            </section>
-        </div>
+                        Voltar ao ERP
+                    </Link>
+                </div>
+                <TwoFactorSection {...props} />
+                <ChangePasswordSection />
+            </main>
+        </StandaloneShell>
     );
 }

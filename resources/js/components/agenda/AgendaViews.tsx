@@ -1,15 +1,25 @@
 import { PublicationReviewWarning } from '../deadlines/PublicationReviews';
+import { cn } from '../ui';
 import { daysBetween, formatPlainDate, weekdayName } from './dates';
 import { agendaStrings as t } from './strings';
 import type { AgendaItem, AppointmentItem } from './types';
 
 /** Visual style per item kind, so appointments, task due dates and deadlines read differently. */
 const KIND_STYLE: Record<AgendaItem['kind'], string> = {
-    appointment: 'border-l-4 border-indigo-500 bg-indigo-50',
-    task: 'border-l-4 border-dashed border-emerald-500 bg-emerald-50',
-    deadline: 'border-l-4 border-amber-500 bg-amber-50',
-    hearing: 'border-l-4 border-sky-600 bg-sky-50',
-    expert_examination: 'border-l-4 border-dotted border-violet-600 bg-violet-50',
+    appointment: 'border-l-4 border-primary bg-neutral-subtle',
+    task: 'border-l-4 border-dashed border-success bg-success-subtle',
+    deadline: 'border-l-4 border-warning bg-warning-subtle',
+    hearing: 'border-l-4 border-info bg-info-subtle',
+    expert_examination: 'border-l-4 border-dotted border-accent bg-gold-subtle',
+};
+
+/** Kind label colour on the matching subtle background (AA in both themes). */
+const KIND_LABEL: Record<AgendaItem['kind'], string> = {
+    appointment: 'text-neutral-emphasis',
+    task: 'text-success-emphasis',
+    deadline: 'text-warning-emphasis',
+    hearing: 'text-info-emphasis',
+    expert_examination: 'text-gold-emphasis',
 };
 
 function kindLabel(item: AgendaItem): string {
@@ -57,24 +67,9 @@ interface ItemProps {
     onEditAppointment: (appointment: AppointmentItem) => void;
 }
 
-export function AgendaItemCard({ item, canManage, onEditAppointment }: ItemProps) {
-    const time = timeLabel(item);
-    const isFatal = item.kind === 'deadline' && item.deadline_date === 'fatal';
-    const isDone = item.kind === 'task' && item.status === 'done';
-
+function ItemDetails({ item }: { item: AgendaItem }) {
     return (
-        <article
-            className={`flex flex-col gap-1 rounded-md p-2 text-xs text-slate-700 ${KIND_STYLE[item.kind]} ${
-                isFatal ? 'ring-1 ring-red-300' : ''
-            }`}
-        >
-            <p className={`font-semibold uppercase tracking-wide ${isFatal ? 'text-red-700' : 'text-slate-600'}`}>
-                {kindLabel(item)}
-                {time && <span className="ml-1 font-normal normal-case text-slate-600">· {time}</span>}
-            </p>
-            <p className={`text-sm font-medium ${isDone ? 'text-slate-600 line-through' : 'text-slate-900'}`}>
-                {item.title}
-            </p>
+        <>
             {(item.kind === 'appointment' || item.kind === 'hearing') && item.location && (
                 <p className="break-words">{item.location}</p>
             )}
@@ -83,10 +78,38 @@ export function AgendaItemCard({ item, canManage, onEditAppointment }: ItemProps
             {item.kind === 'deadline' && <PublicationReviewWarning reviewId={item.publication_review_id} />}
             {item.case_title && <p>{item.case_title}</p>}
             {item.responsible_name && <p>{item.responsible_name}</p>}
+        </>
+    );
+}
+
+export function AgendaItemCard({ item, canManage, onEditAppointment }: ItemProps) {
+    const time = timeLabel(item);
+    const isFatal = item.kind === 'deadline' && item.deadline_date === 'fatal';
+    const isDone = item.kind === 'task' && item.status === 'done';
+
+    return (
+        <article
+            className={cn(
+                'flex flex-col gap-1 rounded-control p-2 text-xs text-foreground',
+                KIND_STYLE[item.kind],
+                isFatal && 'ring-1 ring-danger',
+            )}
+        >
+            <p
+                className={cn(
+                    'font-semibold tracking-wide uppercase',
+                    isFatal ? 'text-danger-emphasis' : KIND_LABEL[item.kind],
+                )}
+            >
+                {kindLabel(item)}
+                {time && <span className="ml-1 font-normal normal-case tabular-nums">· {time}</span>}
+            </p>
+            <p className={cn('text-sm font-medium text-foreground', isDone && 'line-through')}>{item.title}</p>
+            <ItemDetails item={item} />
             {item.kind === 'appointment' && canManage && (
                 <button
                     type="button"
-                    className="self-start text-xs font-medium text-indigo-700 underline hover:text-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                    className="ax-focus-ring self-start rounded-control text-xs font-medium text-foreground underline hover:no-underline"
                     aria-label={`${t.actions.edit}: ${item.title}`}
                     onClick={() => onEditAppointment(item)}
                 >
@@ -123,13 +146,16 @@ export function WeekView({ items, start, end, today, canManage, onEditAppointmen
                     <section
                         key={day}
                         aria-labelledby={headingId}
-                        className={`flex min-h-32 flex-col gap-2 rounded-lg border bg-white p-2 ${
-                            day === today ? 'border-indigo-400' : 'border-slate-200'
-                        }`}
+                        className={cn(
+                            'flex min-h-32 flex-col gap-2 rounded-card border bg-surface p-2',
+                            day === today ? 'border-ring ring-1 ring-ring' : 'border-border',
+                        )}
                     >
-                        <h2 id={headingId} className="text-xs font-semibold text-slate-700">
+                        <h2 id={headingId} className="text-xs font-semibold text-foreground">
                             <span className="capitalize">{weekdayName(day)}</span>
-                            <span className="block font-normal text-slate-600">{formatPlainDate(day)}</span>
+                            <span className="block font-normal text-foreground-muted tabular-nums">
+                                {formatPlainDate(day)}
+                            </span>
                         </h2>
                         {dayItems.map((item) => (
                             <AgendaItemCard
@@ -151,7 +177,7 @@ export function ListView({ items, start, end, canManage, onEditAppointment }: Vi
 
     if (days.length === 0) {
         return (
-            <p className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">
+            <p className="rounded-card border border-dashed border-border-strong bg-surface p-6 text-sm text-foreground-muted">
                 {t.agenda.empty}
             </p>
         );
@@ -161,7 +187,7 @@ export function ListView({ items, start, end, canManage, onEditAppointment }: Vi
         <ol className="flex flex-col gap-4">
             {days.map((day) => (
                 <li key={day} className="flex flex-col gap-2">
-                    <h2 className="text-sm font-semibold text-slate-800">
+                    <h2 className="text-sm font-semibold text-foreground">
                         <span className="capitalize">{weekdayName(day)}</span>, {formatPlainDate(day)}
                     </h2>
                     <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">

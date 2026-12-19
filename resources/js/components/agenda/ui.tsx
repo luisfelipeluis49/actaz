@@ -1,17 +1,20 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 
+import { buttonBase, buttonClasses } from '../ui/Button';
+import { cn } from '../ui/cn';
+import { controlBase } from '../ui/Input';
 import { agendaStrings as t } from './strings';
 
-export const controlClass =
-    'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 aria-invalid:border-red-600';
+export const controlClass = cn(controlBase, 'py-2');
+
+/** Outlined buttons built on the design-system base (focus ring, radius, disabled state). */
+const outlined = cn(buttonBase, 'border bg-surface');
 
 export const buttonClass = {
-    primary:
-        'inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-60',
-    secondary:
-        'inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600',
-    danger: 'inline-flex items-center justify-center rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600',
-    small: 'inline-flex items-center rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600',
+    primary: buttonClasses('primary', 'md'),
+    secondary: buttonClasses('secondary', 'md'),
+    danger: cn(outlined, 'h-10 gap-2 border-danger px-4 text-sm text-danger hover:bg-danger-subtle'),
+    small: cn(outlined, 'h-7 gap-1 border-border-strong px-2 text-xs text-foreground hover:bg-surface-subtle'),
 };
 
 interface FieldProps {
@@ -26,17 +29,17 @@ interface FieldProps {
 export function Field({ id, label, error, hint, children }: FieldProps) {
     return (
         <div className="flex flex-col gap-1">
-            <label htmlFor={id} className="text-sm font-medium text-slate-700">
+            <label htmlFor={id} className="text-sm font-medium text-foreground">
                 {label}
             </label>
             {children}
             {hint && (
-                <p id={`${id}-hint`} className="text-xs text-slate-600">
+                <p id={`${id}-hint`} className="text-xs text-foreground-muted">
                     {hint}
                 </p>
             )}
             {error && (
-                <p id={`${id}-error`} className="text-xs text-red-700">
+                <p id={`${id}-error`} className="text-xs font-medium text-danger">
                     {error}
                 </p>
             )}
@@ -80,12 +83,12 @@ export function Modal({ open, titleId, title, onClose, children }: ModalProps) {
             ref={ref}
             aria-labelledby={titleId}
             onClose={onClose}
-            className="m-auto w-full max-w-xl rounded-xl border border-slate-200 bg-white p-0 shadow-xl overscroll-contain backdrop:bg-slate-900/40"
+            className="m-auto w-[calc(100%-2rem)] max-w-xl overscroll-contain rounded-panel border border-border bg-surface p-0 text-foreground shadow-elev-3 backdrop:bg-black/40"
         >
             {open && (
                 <div className="flex flex-col gap-4 p-6">
                     <div className="flex items-start justify-between gap-4">
-                        <h1 id={titleId} className="text-lg font-semibold text-slate-900">
+                        <h1 id={titleId} className="font-serif text-2xl leading-tight text-foreground">
                             {title}
                         </h1>
                         <button type="button" className={buttonClass.small} onClick={() => ref.current?.close()}>
