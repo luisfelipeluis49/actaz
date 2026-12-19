@@ -64,7 +64,8 @@ All integration tests live in one binary: a new `tests/<name>.rs` must be declar
 
 - The roadmap is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77); GitHub milestones are themed and list their exit criteria in the description.
 - [AGENTS.md](./AGENTS.md) holds all rules, including the recurring review pitfalls (§10).
-- Orca bots work in the flow Tickus → implementation + Stylus → Kisso → Vetto → Docus (→ Healus) → Shippo (AGENTS.md §9).
+- Orca bots (Tickus → implementation + Stylus → Kisso → Vetto → Docus (→ Healus) → Shippo) are paused since 2026-12-17; see AGENTS.md §9.
+- Style limits (files ≤500 lines, functions ≤40 lines, Rust nesting ≤3 levels) are enforced by `scripts/stylus-guard.py` in `make check` and CI.
 
 ## Branch & Merge Rules
 
