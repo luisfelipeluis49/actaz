@@ -22,7 +22,7 @@ pub async fn mirror_whatsapp_opt_in(
 }
 
 pub(super) async fn mirror_whatsapp_opt_in_tx(
-    _tx: &mut Transaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     channel: &str,
@@ -33,10 +33,32 @@ pub(super) async fn mirror_whatsapp_opt_in_tx(
     if opted_out {
         return Ok(());
     }
+    sync_threads_opted_in(tx, firm_id, contact_id, now).await?;
     let latest = latest_whatsapp_consent(firm_id, contact_id).await?;
     if latest.as_ref().is_some_and(|c| c.status == "active") {
         return Ok(());
     }
+    insert_active_whatsapp_consent(firm_id, contact_id, channel, actor_user_id, now).await
+}
+
+/// Records a fresh active WhatsApp messaging consent after an explicit staff-recorded re-grant.
+pub async fn record_whatsapp_opt_in_regrant(
+    firm_id: i64,
+    contact_id: i64,
+    channel: &str,
+    actor_user_id: Option<i64>,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    insert_active_whatsapp_consent(firm_id, contact_id, channel, actor_user_id, now).await
+}
+
+async fn insert_active_whatsapp_consent(
+    firm_id: i64,
+    contact_id: i64,
+    channel: &str,
+    actor_user_id: Option<i64>,
+    now: Timestamp,
+) -> laravel::Result<()> {
     let text = "Autorizo o recebimento de mensagens informativas por WhatsApp.";
     let texts = consent_texts();
     create!(ContactConsent {
@@ -53,6 +75,27 @@ pub(super) async fn mirror_whatsapp_opt_in_tx(
         user_agent: None::<String>,
         recorded_by_id: actor_user_id,
     })
+    .await?;
+    Ok(())
+}
+
+async fn sync_threads_opted_in(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE whatsapp_threads
+         SET opted_in_at = COALESCE(opted_in_at, $1), updated_at = $1
+         WHERE firm_id = $2
+           AND contact_id = $3
+           AND (opted_out_at IS NULL OR (opted_in_at IS NOT NULL AND opted_in_at > opted_out_at))",
+    )
+    .bind(now)
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
     .await?;
     Ok(())
 }
@@ -148,7 +191,10 @@ async fn whatsapp_thread_opted_out(firm_id: i64, contact_id: i64) -> laravel::Re
     let opted_out = query!(
         "SELECT EXISTS (
             SELECT 1 FROM whatsapp_threads
-            WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND opted_out_at IS NOT NULL
+            WHERE firm_id = {firm_id}
+              AND contact_id = {contact_id}
+              AND opted_out_at IS NOT NULL
+              AND (opted_in_at IS NULL OR opted_out_at >= opted_in_at)
         )"
     )
     .scalar::<bool>()

@@ -55,7 +55,10 @@ async fn anonymize(
 
     db::query!(
         "UPDATE whatsapp_messages
-         SET body_encrypted = {scrubbed}
+         SET body_encrypted = {scrubbed},
+             vault_document_id = NULL,
+             media_mime_type = NULL,
+             media_status = NULL
          WHERE firm_id = {firm_id}
            AND (contact_id = {contact_id}
                 OR thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))"

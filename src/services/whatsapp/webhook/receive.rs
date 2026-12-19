@@ -204,6 +204,36 @@ fn message_body(msg: &Value, msg_type: &str) -> String {
     }
 }
 
+#[derive(Default)]
+struct ExtractedMedia {
+    id: Option<String>,
+    mime_type: Option<String>,
+    filename: Option<String>,
+    caption: Option<String>,
+}
+
+fn extract_media(msg: &Value, msg_type: &str) -> ExtractedMedia {
+    if !matches!(msg_type, "image" | "document" | "audio" | "video" | "sticker") {
+        return ExtractedMedia::default();
+    }
+    let Some(obj) = msg.get(msg_type) else {
+        return ExtractedMedia::default();
+    };
+    let field = |key: &str| {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    ExtractedMedia {
+        id: field("id"),
+        mime_type: field("mime_type"),
+        filename: field("filename"),
+        caption: field("caption"),
+    }
+}
+
 fn normalize_message(
     msg: &Value,
     now_secs: i64,
@@ -219,13 +249,22 @@ fn normalize_message(
         .unwrap_or(now_secs);
     let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("text");
     let is_text_like = matches!(msg_type, "text" | "button" | "interactive");
+    let media = extract_media(msg, msg_type);
+    let mut body = message_body(msg, msg_type);
+    if let Some(caption) = &media.caption {
+        body = format!("{body} {caption}");
+    }
     Some(NormalizedWebhookMessage {
         wamid: wamid.to_string(),
         from: from.to_string(),
         timestamp,
         message_type: if is_text_like { "text" } else { "media" }.to_string(),
-        body: message_body(msg, msg_type),
+        body,
         profile_name: profile_names.get(from).cloned(),
+        media_id: media.id,
+        media_mime_type: media.mime_type,
+        media_filename: media.filename,
+        media_caption: media.caption,
     })
 }
 
