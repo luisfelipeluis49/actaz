@@ -34,7 +34,7 @@ export function Table({
             data-surface="solid"
             data-sticky-header={stickyHeader || undefined}
             className={cn(
-                'ax-focus-ring group/table w-full overflow-auto rounded-card border border-border bg-surface',
+                'ax-focus-ring group/table relative w-full overflow-auto rounded-card border border-border bg-surface',
                 wrapperClassName,
             )}
         >

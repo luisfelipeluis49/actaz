@@ -129,21 +129,21 @@ function MoveForm({ card, targets, move }: Pick<CardProps, 'card' | 'targets' | 
 
 function CardLinks({ card }: { card: FunnelCard }) {
     return (
-        <>
+        <div className="flex flex-col items-start gap-1">
             <Link
                 href={`/erp/crm/contacts/${card.contact_id}`}
-                className="ax-focus-ring rounded-sm text-foreground underline underline-offset-2"
+                className="ax-focus-ring inline-flex min-h-6 items-center rounded-sm text-foreground underline underline-offset-2"
             >
                 {card.contact_name}
             </Link>
             <Link
                 href={`/erp/crm/oportunidades/${card.id}/propostas`}
                 aria-label={`${proposalText.title} · ${card.title} · ${card.contact_name}`}
-                className="ax-focus-ring block rounded-sm font-medium text-foreground underline underline-offset-2"
+                className="ax-focus-ring inline-flex min-h-6 items-center rounded-sm font-medium text-foreground underline underline-offset-2"
             >
                 {proposalText.title}
             </Link>
-        </>
+        </div>
     );
 }
 
