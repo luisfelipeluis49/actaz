@@ -50,6 +50,7 @@ pub mod proposal;
 pub mod proposal_template;
 pub mod publication;
 pub mod rag_chunk;
+pub mod scheduled_report;
 pub mod seccional_fee_minimum;
 pub mod signature;
 pub mod tax;
@@ -152,6 +153,7 @@ pub use document_template::{
 pub use process_monitor::{ProcessMonitor, ProcessMonitorPolicy, ProcessMovement};
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use rag_chunk::RagChunk;
+pub use scheduled_report::{ScheduledReport, ScheduledReportPolicy, ScheduledReportRecipient, ScheduledReportRun};
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};
 pub use signature::{SignatureRequest, SignatureRequestPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};

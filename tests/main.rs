@@ -93,6 +93,7 @@ mod publications_import;
 mod rag_memory;
 mod reports;
 mod retention;
+mod scheduled_reports;
 mod sealed_cases;
 mod sealed_publications;
 mod signatures;

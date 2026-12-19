@@ -8,8 +8,10 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::User;
 use crate::models::profile::FirmUserPolicy;
+use crate::models::{Profile, ScheduledReportPolicy, User};
+use crate::services::mail_outbox::OutboxFailureRow;
+use crate::services::reports::schedules::{self, ScheduledReportView};
 use crate::services::reports::{self, ReportQuery};
 
 pub const PATH: &str = "/erp/relatorios";
@@ -17,6 +19,7 @@ pub const PATH: &str = "/erp/relatorios";
 pub fn routes(route: &mut Router) {
     route.get(PATH, index);
     route.get("/erp/relatorios/{aba}/csv", export_csv);
+    super::report_schedules::routes(route);
 }
 
 /// Tab-level permission, checked after the page permission and before any data is read.
@@ -48,6 +51,8 @@ async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<Repor
         .into_iter()
         .map(|(id, name)| json!({ "id": id, "name": name }))
         .collect();
+    let (can_manage_schedules, scheduled_reports, schedule_outbox_failures) =
+        load_schedule_props(&user, firm_id, ctx.membership.profile_id).await?;
     Ok(inertia::render(
         "Erp/Relatorios/Index",
         props! {
@@ -61,11 +66,26 @@ async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<Repor
             }),
             members => members,
             report => report,
+            can_manage_schedules => can_manage_schedules,
+            scheduled_reports => scheduled_reports,
+            schedule_outbox_failures => schedule_outbox_failures,
         },
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+async fn load_schedule_props(
+    user: &User,
+    firm_id: i64,
+    profile_id: i64,
+) -> laravel::Result<(bool, Vec<ScheduledReportView>, Vec<OutboxFailureRow>)> {
+    let can_manage = ScheduledReportPolicy::manage(user, firm_id).await;
+    let is_admin = matches!(Profile::find(profile_id).await?, Some(profile) if profile.name == "Administrator");
+    let items = schedules::list_for_user(firm_id, user.id, can_manage).await?;
+    let failures = schedules::recent_outbox_failures(firm_id, user.id, is_admin).await?;
+    Ok((can_manage, items, failures))
 }
 
 async fn export_csv(

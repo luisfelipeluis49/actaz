@@ -14,6 +14,7 @@ export function usePage() {
 export const router = {
     post: (url) => globalThis.__INERTIA_CALLS__.push(['post', url]),
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
+    delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),
 };
 
 /** useForm subset supporting both __INERTIA_FORM_ERRORS__ (initial) and __INERTIA_ERRORS__ (submit). */

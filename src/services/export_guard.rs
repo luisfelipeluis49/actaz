@@ -61,6 +61,38 @@ pub async fn record_export(firm_id: i64, user_id: i64, export_kind: &str, row_co
     Ok(())
 }
 
+/// Logs a system-scheduled export to `export_logs` and `activity_log` without consuming the
+/// interactive 10/min per-user cap (so >10 schedules firing together do not drop deliveries).
+pub async fn record_scheduled_export(
+    firm_id: i64,
+    user_id: i64,
+    export_kind: &str,
+    row_count: usize,
+) -> laravel::Result<()> {
+    let count = i64::try_from(row_count).unwrap_or(i64::MAX);
+    db::query!(
+        "INSERT INTO export_logs (firm_id, user_id, export_kind, row_count, created_at)
+         VALUES ({firm_id}, {user_id}, {export_kind}, {count}, NOW())"
+    )
+    .statement()
+    .await?;
+
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        "data.exported",
+        Some("export"),
+        None,
+        json!({
+            "export_kind": export_kind,
+            "row_count": count,
+        }),
+    )
+    .await?;
+
+    Ok(())
+}
+
 async fn claim_export_slot(firm_id: i64, user_id: i64, export_kind: &str, count: i64) -> laravel::Result<Option<i64>> {
     let kind = export_kind.to_string();
     let max_per_min = MAX_EXPORTS_PER_MINUTE;
