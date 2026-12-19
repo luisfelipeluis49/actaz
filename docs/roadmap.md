@@ -47,7 +47,8 @@ The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/
 - Executive KPIs, Jurimetrics & Win-rate analytics, Public data monitoring, Taxes
 
 ## M7 — Platform Upgrade & Hardening
-Issues: #205 laravel-rust 0.3.0, #146 npm advisories, #213 PII redaction gate, #174 indexed contact matching, #177 durable site assets, #223 hardening review.
+Issues: #205 laravel-rust 0.3.0, #146 npm advisories, #213 PII redaction gate, #174 indexed contact matching, #177 durable site assets, #223 hardening review, #227 restore drill, #228 WhatsApp blind index, #229 durable storage for proofs and receipts.
+Done 2026-12-17/19 (codebase optimization): Cranelift + kache dev builds (#323), test seeding once per DB slot, style conformance (#231, #341: files ≤500, functions ≤40 lines, nesting ≤3), foreign-key indexes (#339).
 Exit: CI green on 0.3, no high npm advisories, PII redaction gate live, restore drill documented.
 
 ## M8 — Design System & New UI

@@ -46,3 +46,8 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - Rust nesting limit is 3 brace levels inside a function body (was a written 2-indent rule, unchecked). The guard now ratchets it.
 - `database/migrations/*` is exempt: applied migrations are history and are not refactored.
 - Next: drive `src/` and `tests/` to zero functions over 40 lines and zero over 3 levels, largest first. TSX stays with M8 ([#209](https://github.com/luisfelipeluis49/actaz/issues/209)).
+
+## 2026-12-19 — Codebase optimization closed
+- Forge (non-LLVM rustc backend with a shared build cache) was evaluated against Cranelift + kache and rejected. Measured on the integration binary: cold 374 s vs 355 s, new worktree 284 s vs 182 s, one-file edit 136 s vs 246 s; all tests pass on both. Dev builds stay on Cranelift + kache.
+- Stored procedures are not used for application logic; database functions and triggers stay limited to invariants (tenancy, append-only tables). The suggested SQL clean-up (query builder for plain CRUD, one helper per repeated statement such as the firm lock) was not scheduled.
+- The codebase optimization (Go revert, Cranelift + kache, test seeding, style conformance #231/#341, foreign-key indexes #339) is complete. Work returns to the remaining M7 issues.
