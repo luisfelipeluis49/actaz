@@ -65,7 +65,7 @@ Controlled browser automation is permitted **only** when **all** of the followin
    - **Key rotation:** Covered by `sealed:rotate-keys` (`APP_PREVIOUS_KEYS` supported) to re-wrap DEKs cleanly.
    - **Write-only & never logged:** Ciphertext and PIN are never logged, never flashed in sessions (`dont_flash`), never sent back to the browser, and zeroized in memory immediately after each signing/auth operation.
    - **Revocable with immediate purge:** Revocation by the lawyer or a firm Administrator immediately hard-deletes the ciphertext and wrapped DEK (inside `actaz.erasure = 'on'`) and marks the credential `revoked`.
-   - **Every use audited:** Every decrypt, sign, or portal authentication appends an immutable row to `certificate_usage_logs` (protected by append-only DB triggers like `vault_access_logs`), recording only IDs, action, outcome, and timestamp — never key material, PINs, or sealed-case text.
+   - **Every use audited:** Every decrypt, sign, or portal authentication appends an immutable row to `certificate_usage_logs` (protected by append-only DB triggers with the `actaz.erasure = 'on'` lifecycle exception used by `domicilio_openings`, `signature_events`, and `confidential_access_logs`), recording only IDs, action, outcome, and timestamp — never key material, PINs, or sealed-case text.
 3. **Local firm desktop agent (deferred follow-up):** Planned in M10 so lawyers with physical A3 USB tokens or zero-cloud-custody policies can execute signing/filing locally without key material ever leaving the firm's workstation.
 
 ### 5. Partner / Sub-Processor Gate
@@ -94,7 +94,7 @@ Every table introduced by court-filing automation (`filing_credentials`, `filing
 | --- | --- |
 | **Credential revocation** | Immediate hard-delete of encrypted `.pfx`/PIN and wrapped DEK (`actaz.erasure = 'on'`); append `revoked` event to `certificate_usage_logs`. |
 | **Member removal (`member_removal.rs`)** | Immediately revoke and purge the departed member's personal A1 credentials; nullify actor FKs and pseudonymize user references in `filing_attempts` and `certificate_usage_logs` while preserving immutable audit history. |
-| **Case erasure (`retention.md`)** | Filing proofs follow ADR 0015/ADR 0047 case retention (5 years after final archiving); `filing_attempts` linked to the case are purged or tombstoned on case erasure. |
+| **Case erasure (`retention.md`)** | Filing proofs follow ADR 0015/ADR 0047 case retention (5 years after final archiving); `filing_attempts` linked to the case are purged or tombstoned on case erasure; `certificate_usage_logs` are retained for 5 years after the linked case's final archiving (or 5 years after the operation for non-case events), then purged under `actaz.erasure = 'on'` (`TODO(legal)` in `#81`). |
 | **Contact erasure / merge** | No-op on credential/attempt tables if they carry no `contact_id`; any contact-linked metadata follows standard scrub/merge rules. |
 | **LGPD export (ADR 0063/0064)** | Non-sealed filing metadata (date, status, protocol number) may be included in case exports; sealed cases, credentials, PINs, and internal audit logs are excluded. |
 | **`sealed:rotate-keys`** | Re-wraps all active `filing_credentials` DEKs and re-encrypts any `APP_KEY`-encrypted fields on `filing_attempts`. |
