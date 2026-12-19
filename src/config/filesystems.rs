@@ -2,10 +2,12 @@ use laravel::config::filesystems::{DiskConfig, Filesystems, LocalDisk, S3Disk};
 use laravel::config::{self, Env};
 
 /// Private disk for filing proofs (comprovantes de protocolo, #29, ADR 0015). It has no `.mount()`, so it is never
-/// served over HTTP: downloads go through an authorised handler. On Laravel Cloud, attach a private bucket named
-/// `filing_proofs`, which replaces this local disk (container disks are wiped on each deploy).
+/// served over HTTP: downloads go through an authorised handler. Local by default; use `FILING_PROOFS_STORAGE_DRIVER=s3`
+/// with `FILING_PROOFS_S3_BUCKET`, or attach a private Laravel Cloud bucket named `filing_proofs`.
 pub const FILING_PROOFS_DISK: &str = "filing_proofs";
-/// Dedicated, unmounted private storage for receipt ciphertext. Never follows `FILESYSTEM_DISK`.
+/// Dedicated, unmounted private storage for receipt ciphertext. Never follows `FILESYSTEM_DISK`. Local by default;
+/// use `CASE_EXPENSE_RECEIPTS_STORAGE_DRIVER=s3` with `CASE_EXPENSE_RECEIPTS_S3_BUCKET`, or attach a private Laravel
+/// Cloud bucket named `case_expense_receipts`.
 pub const CASE_EXPENSE_RECEIPTS_DISK: &str = "case_expense_receipts";
 /// Dedicated unmounted disk for encrypted Vault objects.
 pub const VAULT_DISK: &str = "vault";
@@ -16,8 +18,7 @@ pub const PUBLIC_SITE_ASSETS_DISK: &str = "public_site_assets";
 fn filesystems(env: &Env) -> Filesystems {
     let mut filesystems = Filesystems::from_env(env);
 
-    // A Laravel Cloud bucket with the same name (from `LARAVEL_CLOUD_DISK_CONFIG`) takes precedence in both helpers below.
-    add_local_disks(&mut filesystems);
+    // A Laravel Cloud bucket with the same name (from `LARAVEL_CLOUD_DISK_CONFIG`) takes precedence.
     for disk in DURABLE_DISKS {
         add_durable_disk(&mut filesystems, env, disk);
     }
@@ -25,21 +26,9 @@ fn filesystems(env: &Env) -> Filesystems {
     filesystems
 }
 
-/// Adds the local-only private disks unless a Laravel Cloud bucket with the same name already exists.
-fn add_local_disks(filesystems: &mut Filesystems) {
-    let locals = [
-        (FILING_PROOFS_DISK, "storage/app/filing-proofs"),
-        (CASE_EXPENSE_RECEIPTS_DISK, "storage/app/private/case-expense-receipts"),
-    ];
-    for (name, root) in locals {
-        if !filesystems.disks.contains_key(name) {
-            filesystems.add_disk(name, LocalDisk::new(root));
-        }
-    }
-}
-
-/// The Vault (ADR 0047) and public site assets (ADR 0059) disks, each local by default and S3 on request.
-const DURABLE_DISKS: [DurableDisk; 2] = [
+/// The durable disks (Vault, public site assets, filing proofs, and case expense receipts), each local by default
+/// and S3 on request.
+const DURABLE_DISKS: [DurableDisk; 4] = [
     DurableDisk {
         name: VAULT_DISK,
         driver_var: "VAULT_STORAGE_DRIVER",
@@ -52,9 +41,21 @@ const DURABLE_DISKS: [DurableDisk; 2] = [
         bucket_var: "PUBLIC_SITE_ASSETS_S3_BUCKET",
         local_root: "storage/app/public/site-assets",
     },
+    DurableDisk {
+        name: FILING_PROOFS_DISK,
+        driver_var: "FILING_PROOFS_STORAGE_DRIVER",
+        bucket_var: "FILING_PROOFS_S3_BUCKET",
+        local_root: "storage/app/filing-proofs",
+    },
+    DurableDisk {
+        name: CASE_EXPENSE_RECEIPTS_DISK,
+        driver_var: "CASE_EXPENSE_RECEIPTS_STORAGE_DRIVER",
+        bucket_var: "CASE_EXPENSE_RECEIPTS_S3_BUCKET",
+        local_root: "storage/app/private/case-expense-receipts",
+    },
 ];
 
-/// A disk that is local by default and S3 when `driver_var` is `s3` (ADR 0047, ADR 0059).
+/// A disk that is local by default and S3 when `driver_var` is `s3` (ADR 0015, ADR 0047, ADR 0059).
 #[derive(Clone, Copy)]
 struct DurableDisk {
     name: &'static str,
@@ -95,8 +96,8 @@ fn s3_disk_from_env(env: &Env, bucket_var: &str) -> S3Disk {
     disk
 }
 
-/// Names of the durable disks (Vault, public site assets) that resolve to a container-local disk. The caller
-/// decides whether that matters (it does only in production).
+/// Names of the durable disks (Vault, public site assets, filing proofs, case expense receipts) that resolve to a
+/// container-local disk. The caller decides whether that matters (it does only in production).
 pub fn ephemeral_durable_disks(filesystems: &Filesystems) -> Vec<&'static str> {
     DURABLE_DISKS
         .into_iter()
@@ -113,64 +114,90 @@ mod tests {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
-    fn assets_s3_env() -> Env {
+    fn s3_env(disk: DurableDisk, bucket: &str) -> Env {
         env(&[
-            ("PUBLIC_SITE_ASSETS_STORAGE_DRIVER", "s3"),
-            ("PUBLIC_SITE_ASSETS_S3_BUCKET", "assets-bucket"),
+            (disk.driver_var, "s3"),
+            (disk.bucket_var, bucket),
             ("AWS_DEFAULT_REGION", "sa-east-1"),
         ])
     }
 
+    fn durable_disk(name: &str) -> DurableDisk {
+        DURABLE_DISKS
+            .into_iter()
+            .find(|disk| disk.name == name)
+            .expect("durable disk is declared")
+    }
+
     #[test]
-    fn site_assets_default_to_local_disk() {
-        let fs = filesystems(&env(&[]));
-        assert!(matches!(fs.disks[PUBLIC_SITE_ASSETS_DISK], DiskConfig::Local(_)));
-        let other_driver = filesystems(&env(&[("PUBLIC_SITE_ASSETS_STORAGE_DRIVER", "local")]));
-        assert!(matches!(
-            other_driver.disks[PUBLIC_SITE_ASSETS_DISK],
-            DiskConfig::Local(_)
-        ));
+    fn durable_disks_default_to_local_disk() {
+        let empty = filesystems(&env(&[]));
+        for disk in DURABLE_DISKS {
+            assert!(matches!(empty.disks[disk.name], DiskConfig::Local(_)));
+            let other = filesystems(&env(&[(disk.driver_var, "local")]));
+            assert!(matches!(other.disks[disk.name], DiskConfig::Local(_)));
+        }
     }
 
     #[test]
     fn site_assets_use_s3_when_driver_is_s3() {
-        let fs = filesystems(&assets_s3_env());
+        let fs = filesystems(&s3_env(durable_disk(PUBLIC_SITE_ASSETS_DISK), "assets-bucket"));
         assert!(matches!(fs.disks[PUBLIC_SITE_ASSETS_DISK], DiskConfig::S3(_)));
         assert!(matches!(fs.disks[VAULT_DISK], DiskConfig::Local(_)));
     }
 
     #[test]
     fn vault_uses_s3_when_driver_is_s3() {
-        let fs = filesystems(&env(&[
-            ("VAULT_STORAGE_DRIVER", "s3"),
-            ("VAULT_S3_BUCKET", "vault-bucket"),
-        ]));
+        let fs = filesystems(&s3_env(durable_disk(VAULT_DISK), "vault-bucket"));
         assert!(matches!(fs.disks[VAULT_DISK], DiskConfig::S3(_)));
         assert!(matches!(fs.disks[PUBLIC_SITE_ASSETS_DISK], DiskConfig::Local(_)));
     }
 
-    fn site_assets_disk() -> DurableDisk {
-        DURABLE_DISKS
-            .into_iter()
-            .find(|disk| disk.name == PUBLIC_SITE_ASSETS_DISK)
-            .expect("site assets disk is declared")
+    #[test]
+    fn filing_proofs_use_s3_when_driver_is_s3() {
+        let fs = filesystems(&s3_env(durable_disk(FILING_PROOFS_DISK), "proofs-bucket"));
+        let DiskConfig::S3(disk) = &fs.disks[FILING_PROOFS_DISK] else {
+            panic!("expected filing_proofs to use S3");
+        };
+        assert_eq!(disk.bucket, "proofs-bucket");
+        assert!(matches!(fs.disks[CASE_EXPENSE_RECEIPTS_DISK], DiskConfig::Local(_)));
+    }
+
+    #[test]
+    fn case_expense_receipts_use_s3_when_driver_is_s3() {
+        let fs = filesystems(&s3_env(durable_disk(CASE_EXPENSE_RECEIPTS_DISK), "receipts-bucket"));
+        let DiskConfig::S3(disk) = &fs.disks[CASE_EXPENSE_RECEIPTS_DISK] else {
+            panic!("expected case_expense_receipts to use S3");
+        };
+        assert_eq!(disk.bucket, "receipts-bucket");
+        assert!(matches!(fs.disks[FILING_PROOFS_DISK], DiskConfig::Local(_)));
     }
 
     #[test]
     fn laravel_cloud_bucket_wins_over_variables() {
-        let mut fs = Filesystems::default();
-        fs.add_disk(PUBLIC_SITE_ASSETS_DISK, S3Disk::new("cloud-bucket", "sa-east-1"));
-        add_durable_disk(&mut fs, &assets_s3_env(), site_assets_disk());
-        let DiskConfig::S3(disk) = &fs.disks[PUBLIC_SITE_ASSETS_DISK] else {
-            panic!("expected the pre-existing S3 disk to stay");
-        };
-        assert_eq!(disk.bucket, "cloud-bucket");
+        for disk in DURABLE_DISKS {
+            let mut fs = Filesystems::default();
+            fs.add_disk(disk.name, S3Disk::new("cloud-bucket", "sa-east-1"));
+            add_durable_disk(&mut fs, &s3_env(disk, "env-bucket"), disk);
+            let DiskConfig::S3(configured) = &fs.disks[disk.name] else {
+                panic!("expected pre-existing S3 disk for {}", disk.name);
+            };
+            assert_eq!(configured.bucket, "cloud-bucket");
+        }
     }
 
     #[test]
     fn warning_lists_local_durable_disks() {
         let fs = filesystems(&env(&[]));
-        assert_eq!(ephemeral_durable_disks(&fs), vec![VAULT_DISK, PUBLIC_SITE_ASSETS_DISK]);
+        assert_eq!(
+            ephemeral_durable_disks(&fs),
+            vec![
+                VAULT_DISK,
+                PUBLIC_SITE_ASSETS_DISK,
+                FILING_PROOFS_DISK,
+                CASE_EXPENSE_RECEIPTS_DISK,
+            ]
+        );
     }
 
     #[test]
@@ -180,17 +207,25 @@ mod tests {
             ("VAULT_S3_BUCKET", "v"),
             ("PUBLIC_SITE_ASSETS_STORAGE_DRIVER", "s3"),
             ("PUBLIC_SITE_ASSETS_S3_BUCKET", "a"),
+            ("FILING_PROOFS_STORAGE_DRIVER", "s3"),
+            ("FILING_PROOFS_S3_BUCKET", "p"),
+            ("CASE_EXPENSE_RECEIPTS_STORAGE_DRIVER", "s3"),
+            ("CASE_EXPENSE_RECEIPTS_S3_BUCKET", "r"),
         ]));
         assert!(ephemeral_durable_disks(&s3).is_empty());
     }
 
     #[test]
-    fn warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket() {
+    fn warning_reports_only_local_disks_when_others_use_cloud_buckets() {
         let mut fs = Filesystems::default();
         fs.add_disk(VAULT_DISK, S3Disk::new("cloud-vault", "sa-east-1"));
+        fs.add_disk(FILING_PROOFS_DISK, S3Disk::new("cloud-proofs", "sa-east-1"));
         for disk in DURABLE_DISKS {
             add_durable_disk(&mut fs, &env(&[]), disk);
         }
-        assert_eq!(ephemeral_durable_disks(&fs), vec![PUBLIC_SITE_ASSETS_DISK]);
+        assert_eq!(
+            ephemeral_durable_disks(&fs),
+            vec![PUBLIC_SITE_ASSETS_DISK, CASE_EXPENSE_RECEIPTS_DISK]
+        );
     }
 }
