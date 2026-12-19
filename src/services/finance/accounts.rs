@@ -1,5 +1,5 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
@@ -64,45 +64,53 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
     )
     .select_as::<StoredEntry>()
     .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(Entry {
-                id: row.id,
-                account_id: row.account_id,
-                account_name: row.account_name,
-                category_id: row.category_id,
-                category_name: row.category_name,
-                nature: row.nature,
-                amount_cents: row.amount_cents.to_string(),
-                direction: row.direction,
-                occurred_on: row.occurred_on,
-                competence_month: row.competence_month,
-                description: row.description.as_str().to_owned(),
-                contact_id: row.contact_id,
-                legal_case_id: row.legal_case_id,
-                case_reference: None,
-                reverses_entry_id: row.reverses_entry_id,
-                reversal_reason: row.reversal_reason.map(|value| value.as_str().to_owned()),
-                active_title_settlement_id: row.active_title_settlement_id,
-                transfer_group_id: row.transfer_group_id,
-            })
-        })
-        .collect()
+    Ok(rows.into_iter().map(to_entry).collect())
+}
+
+/// Converts a stored entry to its response shape; the description and reversal reason are decrypted.
+fn to_entry(row: StoredEntry) -> Entry {
+    Entry {
+        id: row.id,
+        account_id: row.account_id,
+        account_name: row.account_name,
+        category_id: row.category_id,
+        category_name: row.category_name,
+        nature: row.nature,
+        amount_cents: row.amount_cents.to_string(),
+        direction: row.direction,
+        occurred_on: row.occurred_on,
+        competence_month: row.competence_month,
+        description: row.description.as_str().to_owned(),
+        contact_id: row.contact_id,
+        legal_case_id: row.legal_case_id,
+        case_reference: None,
+        reverses_entry_id: row.reverses_entry_id,
+        reversal_reason: row.reversal_reason.map(|value| value.as_str().to_owned()),
+        active_title_settlement_id: row.active_title_settlement_id,
+        transfer_group_id: row.transfer_group_id,
+    }
+}
+
+/// Locks the firm row, so concurrent finance changes of the firm wait for this transaction.
+async fn lock_firm_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
 }
 
 pub async fn create_account(firm_id: i64, input: NewAccount<'_>) -> laravel::Result<i64> {
-    let NewAccount {
-        kind,
-        name,
-        bank_code,
-        branch,
-        account_number,
-        opening_balance_cents,
-        opened_on,
-        audit_user_id,
-    } = input;
-    let encrypted = account_number.map(crypt::encrypt_string).transpose()?;
-    let last4: Option<String> = account_number.and_then(|number| {
+    let encrypted = input.account_number.map(crypt::encrypt_string).transpose()?;
+    let last4 = account_last4(input.account_number);
+    db::transaction(async |tx| create_account_tx(tx, firm_id, &input, encrypted, last4).await).await
+}
+
+/// The last four characters of an account number, when it has at least six.
+fn account_last4(number: Option<&str>) -> Option<String> {
+    number.and_then(|number| {
         (number.len() >= 6).then(|| {
             number
                 .chars()
@@ -113,48 +121,58 @@ pub async fn create_account(firm_id: i64, input: NewAccount<'_>) -> laravel::Res
                 .rev()
                 .collect::<String>()
         })
-    });
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
-        let id = tx
-            .query(
-                "INSERT INTO finance_accounts (firm_id, kind, name, bank_code, branch,
+    })
+}
+
+async fn insert_account_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewAccount<'_>,
+    encrypted: Option<String>,
+    last4: Option<String>,
+) -> laravel::Result<i64> {
+    tx.query(
+        "INSERT INTO finance_accounts (firm_id, kind, name, bank_code, branch,
                 account_number_encrypted, account_number_last4, opening_balance_cents, opened_on)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date) RETURNING id",
-            )
-            .bind(firm_id)
-            .bind(kind)
-            .bind(name)
-            .bind(bank_code)
-            .bind(branch)
-            .bind(encrypted)
-            .bind(last4)
-            .bind(opening_balance_cents)
-            .bind(opened_on)
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(500))?;
-        audit_tx(
-            tx,
-            AuditEvent {
-                firm_id,
-                user_id: audit_user_id,
-                action: "finance.account.created",
-                subject_type: "FinanceAccount",
-                subject_id: Some(id),
-                subject_key: None,
-                metadata: json!({"kind": kind}),
-            },
-        )
-        .await?;
-        Ok(id)
-    })
-    .await
+    )
+    .bind(firm_id)
+    .bind(input.kind)
+    .bind(input.name)
+    .bind(input.bank_code)
+    .bind(input.branch)
+    .bind(encrypted)
+    .bind(last4)
+    .bind(input.opening_balance_cents)
+    .bind(input.opened_on)
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
+}
+
+async fn create_account_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewAccount<'_>,
+    encrypted: Option<String>,
+    last4: Option<String>,
+) -> laravel::Result<i64> {
+    lock_firm_tx(tx, firm_id).await?;
+    let id = insert_account_tx(tx, firm_id, input, encrypted, last4).await?;
+    audit_tx(
+        tx,
+        AuditEvent {
+            firm_id,
+            user_id: input.audit_user_id,
+            action: "finance.account.created",
+            subject_type: "FinanceAccount",
+            subject_id: Some(id),
+            subject_key: None,
+            metadata: json!({"kind": input.kind}),
+        },
+    )
+    .await?;
+    Ok(id)
 }
 
 pub async fn deactivate_account(firm_id: i64, id: i64, audit_user_id: i64) -> laravel::Result<()> {
@@ -167,12 +185,7 @@ pub async fn reactivate_account(firm_id: i64, id: i64, audit_user_id: i64) -> la
 
 async fn set_account_active(firm_id: i64, id: i64, active: bool, audit_user_id: i64) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
+        lock_firm_tx(tx, firm_id).await?;
         tx.query("SELECT id FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
             .bind(firm_id)
             .bind(id)
@@ -216,12 +229,7 @@ pub async fn create_category(
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
+        lock_firm_tx(tx, firm_id).await?;
         let id = tx
             .query("INSERT INTO finance_categories (firm_id, code, name, nature) VALUES ($1, $2, $3, $4) RETURNING id")
             .bind(firm_id)
@@ -258,56 +266,7 @@ pub async fn update_category(
     audit_user_id: i64,
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        let exists = tx
-            .query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?;
-        if exists.is_empty() {
-            return Err(laravel::abort(404));
-        }
-        let current = tx
-            .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(id)
-            .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        if current != nature
-            && !tx
-                .query("SELECT EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = $1 AND category_id = $2)")
-                .bind(firm_id)
-                .bind(id)
-                .scalar::<bool>()
-                .await?
-                .unwrap_or(false)
-        {
-            tx.query(
-                "UPDATE finance_categories SET name = $1, active = $2, nature = $3 WHERE firm_id = $4 AND id = $5",
-            )
-            .bind(name)
-            .bind(active)
-            .bind(nature)
-            .bind(firm_id)
-            .bind(id)
-            .update()
-            .await?;
-        } else if current != nature {
-            let mut errors = InvalidInput::new();
-            errors.add(
-                "nature",
-                "A natureza não pode ser alterada após o primeiro lançamento nesta categoria.",
-            );
-            return Err(errors.into());
-        } else {
-            tx.query("UPDATE finance_categories SET name = $1, active = $2 WHERE firm_id = $3 AND id = $4")
-                .bind(name)
-                .bind(active)
-                .bind(firm_id)
-                .bind(id)
-                .update()
-                .await?;
-        }
+        update_category_tx(tx, firm_id, id, name, active, nature).await?;
         audit_tx(
             tx,
             AuditEvent {
@@ -326,6 +285,65 @@ pub async fn update_category(
     .await
 }
 
+/// Renames or reactivates a category. Its nature can only change while it has no entries.
+async fn update_category_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    id: i64,
+    name: &str,
+    active: bool,
+    nature: &str,
+) -> laravel::Result<()> {
+    lock_firm_tx(tx, firm_id).await?;
+    let current = tx
+        .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if current == nature {
+        tx.query("UPDATE finance_categories SET name = $1, active = $2 WHERE firm_id = $3 AND id = $4")
+            .bind(name)
+            .bind(active)
+            .bind(firm_id)
+            .bind(id)
+            .update()
+            .await?;
+        return Ok(());
+    }
+    ensure_nature_can_change_tx(tx, firm_id, id).await?;
+    tx.query("UPDATE finance_categories SET name = $1, active = $2, nature = $3 WHERE firm_id = $4 AND id = $5")
+        .bind(name)
+        .bind(active)
+        .bind(nature)
+        .bind(firm_id)
+        .bind(id)
+        .update()
+        .await?;
+    Ok(())
+}
+
+/// Fails once the category has entries: its nature is then fixed.
+async fn ensure_nature_can_change_tx(tx: &mut Transaction<'_>, firm_id: i64, category_id: i64) -> laravel::Result<()> {
+    let has_entries = tx
+        .query("SELECT EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = $1 AND category_id = $2)")
+        .bind(firm_id)
+        .bind(category_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if !has_entries {
+        return Ok(());
+    }
+    let mut errors = InvalidInput::new();
+    errors.add(
+        "nature",
+        "A natureza não pode ser alterada após o primeiro lançamento nesta categoria.",
+    );
+    Err(errors.into())
+}
+
 pub async fn update_fiscal_profile(
     firm_id: i64,
     legal_form: &str,
@@ -335,26 +353,15 @@ pub async fn update_fiscal_profile(
     audit_user_id: i64,
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
-        if explicit_recognition_override {
-            tx.query("SET LOCAL actaz.finance_recognition_override = 'on'")
-                .statement()
-                .await?;
-        }
-        tx.query(
-            "UPDATE firms SET legal_form = $1, tax_regime = $2, revenue_recognition = $3, updated_at = now()
-             WHERE id = $4",
+        lock_firm_tx(tx, firm_id).await?;
+        write_fiscal_profile_tx(
+            tx,
+            firm_id,
+            legal_form,
+            tax_regime,
+            revenue_recognition,
+            explicit_recognition_override,
         )
-        .bind(legal_form)
-        .bind(tax_regime)
-        .bind(revenue_recognition)
-        .bind(firm_id)
-        .update()
         .await?;
         audit_tx(
             tx,
@@ -372,4 +379,31 @@ pub async fn update_fiscal_profile(
         Ok(())
     })
     .await
+}
+
+/// Stores the firm's fiscal profile; the recognition override is only switched on when explicitly requested.
+async fn write_fiscal_profile_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    legal_form: &str,
+    tax_regime: &str,
+    revenue_recognition: &str,
+    explicit_recognition_override: bool,
+) -> laravel::Result<()> {
+    if explicit_recognition_override {
+        tx.query("SET LOCAL actaz.finance_recognition_override = 'on'")
+            .statement()
+            .await?;
+    }
+    tx.query(
+        "UPDATE firms SET legal_form = $1, tax_regime = $2, revenue_recognition = $3, updated_at = now()
+             WHERE id = $4",
+    )
+    .bind(legal_form)
+    .bind(tax_regime)
+    .bind(revenue_recognition)
+    .bind(firm_id)
+    .update()
+    .await?;
+    Ok(())
 }

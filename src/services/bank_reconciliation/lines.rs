@@ -5,6 +5,8 @@ use super::{
     StoredSuggestion, Suggestion,
 };
 
+const PAGE_SIZE: i64 = 100;
+
 pub async fn statement_lines(firm_id: i64, account_id: i64, status: &str) -> laravel::Result<Vec<StatementLineView>> {
     Ok(
         statement_lines_page(firm_id, account_id, status, "0001-01", "9999-12", 1)
@@ -21,8 +23,26 @@ pub async fn statement_lines_page(
     until: &str,
     page: i64,
 ) -> laravel::Result<StatementLinePage> {
-    const PAGE_SIZE: i64 = 100;
     let requested_page = page.max(1);
+    let count = count_statement_lines(firm_id, account_id, status, from, until).await?;
+    let last_page = (count + PAGE_SIZE - 1) / PAGE_SIZE;
+    let page = requested_page.min(last_page.max(1));
+    let offset = (page - 1) * PAGE_SIZE;
+    let rows = statement_line_rows(firm_id, account_id, status, from, until, offset).await?;
+    Ok(StatementLinePage {
+        lines: statement_line_views(firm_id, rows).await?,
+        page,
+        last_page: last_page.max(1),
+    })
+}
+
+async fn count_statement_lines(
+    firm_id: i64,
+    account_id: i64,
+    status: &str,
+    from: &str,
+    until: &str,
+) -> laravel::Result<i64> {
     let count = db::query!(
         "SELECT count(*) FROM bank_statement_lines WHERE firm_id = {firm_id} AND account_id = {account_id}
         AND status = {status} AND posted_on >= (({from} || '-01')::date)
@@ -31,10 +51,18 @@ pub async fn statement_lines_page(
     .scalar::<i64>()
     .await?
     .unwrap_or(0);
-    let last_page = (count + PAGE_SIZE - 1) / PAGE_SIZE;
-    let page = requested_page.min(last_page.max(1));
-    let offset = (page - 1) * PAGE_SIZE;
-    let rows = db::query!(
+    Ok(count)
+}
+
+async fn statement_line_rows(
+    firm_id: i64,
+    account_id: i64,
+    status: &str,
+    from: &str,
+    until: &str,
+    offset: i64,
+) -> laravel::Result<Vec<StoredStatementLine>> {
+    db::query!(
         "SELECT l.id, l.posted_on::text AS posted_on, l.amount_cents, l.memo_encrypted,
         l.status, l.ignored_reason, m.entry_id AS matched_entry_id, e.description AS matched_description,
         efl.legal_case_id AS matched_legal_case_id
@@ -48,7 +76,11 @@ pub async fn statement_lines_page(
         ORDER BY l.posted_on DESC, l.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"
     )
     .select_as::<StoredStatementLine>()
-    .await?;
+    .await
+}
+
+/// Builds the page view; suggestions are only looked up for lines still pending.
+async fn statement_line_views(firm_id: i64, rows: Vec<StoredStatementLine>) -> laravel::Result<Vec<StatementLineView>> {
     let mut result = Vec::with_capacity(rows.len());
     for row in rows {
         let suggestions = if row.status == "pendente" {
@@ -70,11 +102,7 @@ pub async fn statement_lines_page(
             matched_entry_legal_case_id: row.matched_legal_case_id,
         });
     }
-    Ok(StatementLinePage {
-        lines: result,
-        page,
-        last_page: last_page.max(1),
-    })
+    Ok(result)
 }
 
 pub(super) async fn suggestions(firm_id: i64, line_id: i64) -> laravel::Result<Vec<Suggestion>> {

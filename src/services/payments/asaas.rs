@@ -99,37 +99,13 @@ impl PaymentProvider for AsaasProvider {
         kind: &'a str,
     ) -> BoxFuture<'a, laravel::Result<(Option<String>, Option<String>)>> {
         Box::pin(async move {
-            let base = base_url(&credentials.environment);
+            let base = format!("{}/payments/{charge_id}", base_url(&credentials.environment));
             if kind == "pix" {
-                let response = client::get(format!("{base}/payments/{charge_id}/pixQrCode"))
-                    .header("access_token", &credentials.api_key)
-                    .timeout(15.seconds())
-                    .await
-                    .map_err(|_| laravel::abort(502))?;
-                if !response.successful() {
-                    return Err(laravel::abort(502));
-                }
-                let body: Value = response.json().map_err(|_| laravel::abort(502))?;
+                let body = get_json(credentials, format!("{base}/pixQrCode")).await?;
                 return Ok((body.get("payload").and_then(Value::as_str).map(str::to_owned), None));
             }
-            let payment = client::get(format!("{base}/payments/{charge_id}"))
-                .header("access_token", &credentials.api_key)
-                .timeout(15.seconds())
-                .await
-                .map_err(|_| laravel::abort(502))?;
-            if !payment.successful() {
-                return Err(laravel::abort(502));
-            }
-            let payment: Value = payment.json().map_err(|_| laravel::abort(502))?;
-            let line = client::get(format!("{base}/payments/{charge_id}/identificationField"))
-                .header("access_token", &credentials.api_key)
-                .timeout(15.seconds())
-                .await
-                .map_err(|_| laravel::abort(502))?;
-            if !line.successful() {
-                return Err(laravel::abort(502));
-            }
-            let line: Value = line.json().map_err(|_| laravel::abort(502))?;
+            let payment = get_json(credentials, base.clone()).await?;
+            let line = get_json(credentials, format!("{base}/identificationField")).await?;
             Ok((
                 payment
                     .get("bankSlipUrl")
@@ -203,6 +179,18 @@ pub fn asaas_base_url(environment: &str) -> &'static str {
     } else {
         "https://api.asaas.com/v3"
     }
+}
+
+async fn get_json(credentials: &Credentials, url: String) -> laravel::Result<Value> {
+    let response = client::get(url)
+        .header("access_token", &credentials.api_key)
+        .timeout(15.seconds())
+        .await
+        .map_err(|_| laravel::abort(502))?;
+    if !response.successful() {
+        return Err(laravel::abort(502));
+    }
+    response.json().map_err(|_| laravel::abort(502))
 }
 
 fn base_url(environment: &str) -> &'static str {

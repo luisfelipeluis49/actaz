@@ -37,11 +37,53 @@ pub async fn add_case_expense(
     expense_id: i64,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
-    db::transaction(async |tx| {
-        lock_firm(tx, firm_id).await?;
-        let client_id = tx.query("SELECT client_contact_id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
-            .bind(firm_id).bind(invoice_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
-        let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,e.incurred_on::text,
+    db::transaction(async |tx| add_case_expense_tx(tx, firm_id, invoice_id, expense_id, audit_user_id).await).await
+}
+
+async fn add_case_expense_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+    expense_id: i64,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    lock_firm(tx, firm_id).await?;
+    let client_id = tx
+        .query("SELECT client_contact_id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
+        .bind(firm_id)
+        .bind(invoice_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let amount = check_billable_expense(tx, firm_id, client_id, expense_id).await?;
+    super::drafts::attach_expense_to_invoice(tx, firm_id, invoice_id, expense_id).await?;
+    let description = crypt::encrypt_string("Reembolso de despesas")?;
+    let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
+            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+            WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
+        .bind(firm_id).bind(invoice_id).bind(expense_id).bind(description).bind(amount)
+        .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+    refresh_draft_total(tx, firm_id, invoice_id).await?;
+    audit_tx(
+        tx,
+        firm_id,
+        audit_user_id,
+        "finance.invoice.item_added",
+        invoice_id,
+        json!({"kind":"despesa","item_id":item_id}),
+    )
+    .await
+}
+
+/// Locks the expense and checks it belongs to the client and is a reimbursable, receipted advance; returns its outstanding cents.
+async fn check_billable_expense(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+    expense_id: i64,
+) -> laravel::Result<i64> {
+    let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,e.incurred_on::text,
             case_expense_outstanding_cents(e.firm_id,e.id),
             e.invoice_id,e.status,e.funding_state,e.reimbursable,
             EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
@@ -49,29 +91,27 @@ pub async fn add_case_expense(
             e.client_fund_statement_id IS NOT NULL
             FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
-            .bind(firm_id).bind(expense_id)
-            .select_one_as::<(i64,Option<i64>,String,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
-            .await?.ok_or_else(|| laravel::abort(404))?;
-        if expense.1 != Some(client_id) { return Err(laravel::abort(404)); }
-        if expense.4.is_some() || expense.5 != "registrada" || expense.6 != "adiantada_escritorio_pendente"
-            || !expense.7 || !expense.8 || expense.9 || expense.10 || expense.3 <= 0 {
-            return Err(field_error("expense_id", "Selecione uma despesa reembolsável com comprovante disponível."));
-        }
-        tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)").statement().await?;
-        tx.query("UPDATE case_expenses SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND invoice_id IS NULL")
-            .bind(invoice_id).bind(firm_id).bind(expense_id).update().await?;
-        tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)").statement().await?;
-        let description = crypt::encrypt_string("Reembolso de despesas")?;
-        let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
-            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
-            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-            WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
-            .bind(firm_id).bind(invoice_id).bind(expense_id).bind(description).bind(expense.3)
-            .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
-        refresh_draft_total(tx, firm_id, invoice_id).await?;
-        audit_tx(tx, firm_id, audit_user_id, "finance.invoice.item_added", invoice_id,
-            json!({"kind":"despesa","item_id":item_id})).await
-    }).await
+        .bind(firm_id).bind(expense_id)
+        .select_one_as::<(i64,Option<i64>,String,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
+        .await?.ok_or_else(|| laravel::abort(404))?;
+    if expense.1 != Some(client_id) {
+        return Err(laravel::abort(404));
+    }
+    if expense.4.is_some()
+        || expense.5 != "registrada"
+        || expense.6 != "adiantada_escritorio_pendente"
+        || !expense.7
+        || !expense.8
+        || expense.9
+        || expense.10
+        || expense.3 <= 0
+    {
+        return Err(field_error(
+            "expense_id",
+            "Selecione uma despesa reembolsável com comprovante disponível.",
+        ));
+    }
+    Ok(expense.3)
 }
 
 pub async fn refresh_case_expense_item(

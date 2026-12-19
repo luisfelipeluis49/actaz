@@ -26,6 +26,42 @@ pub fn configured_test_provider() -> &'static FakeProvider {
     PROVIDER.get_or_init(FakeProvider::default)
 }
 
+/// Records the charge unless one already exists for the same local id; returns it and whether it is new.
+fn register_charge(
+    charges: &Mutex<Vec<ProviderCharge>>,
+    requests: &Mutex<Vec<NewCharge>>,
+    charge: &NewCharge,
+) -> (ProviderCharge, bool) {
+    let mut guard = charges.lock().expect("payment fake mutex poisoned");
+    let existing = requests
+        .lock()
+        .expect("payment fake requests mutex poisoned")
+        .iter()
+        .position(|request| request.local_charge_id == charge.local_charge_id);
+    if let Some(index) = existing {
+        return (guard[index].clone(), false);
+    }
+    let id = format!("fake-{}", guard.len() + 1);
+    let result = ProviderCharge {
+        id: id.clone(),
+        external_reference: Some(charge.external_reference.clone()),
+        status: "PENDING".into(),
+        currency: "BRL".into(),
+        amount_cents: charge.amount_cents,
+        net_cents: None,
+        payment_id: Some(id),
+        paid_on: None,
+        payment_payload: None,
+        payment_line: None,
+    };
+    requests
+        .lock()
+        .expect("payment fake requests mutex poisoned")
+        .push(charge.clone());
+    guard.push(result.clone());
+    (result, true)
+}
+
 impl PaymentProvider for FakeProvider {
     fn create_charge<'a>(
         &'a self,
@@ -38,36 +74,10 @@ impl PaymentProvider for FakeProvider {
         let create_started = Arc::clone(&self.create_started);
         let release_create = Arc::clone(&self.release_create);
         Box::pin(async move {
-            let result = {
-                let mut guard = charges.lock().expect("payment fake mutex poisoned");
-                let existing = requests
-                    .lock()
-                    .expect("payment fake requests mutex poisoned")
-                    .iter()
-                    .position(|request| request.local_charge_id == charge.local_charge_id);
-                if let Some(index) = existing {
-                    return Ok(guard[index].clone());
-                }
-                let id = format!("fake-{}", guard.len() + 1);
-                let result = ProviderCharge {
-                    id: id.clone(),
-                    external_reference: Some(charge.external_reference.clone()),
-                    status: "PENDING".into(),
-                    currency: "BRL".into(),
-                    amount_cents: charge.amount_cents,
-                    net_cents: None,
-                    payment_id: Some(id),
-                    paid_on: None,
-                    payment_payload: None,
-                    payment_line: None,
-                };
-                requests
-                    .lock()
-                    .expect("payment fake requests mutex poisoned")
-                    .push(charge.clone());
-                guard.push(result.clone());
-                result
-            };
+            let (result, created) = register_charge(&charges, &requests, charge);
+            if !created {
+                return Ok(result);
+            }
             if block_create.load(Ordering::SeqCst) {
                 create_started.notify_one();
                 release_create.notified().await;

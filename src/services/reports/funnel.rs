@@ -3,13 +3,46 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Column, Metric, Period, TabReport, members};
-use crate::services::crm_reports::{self};
-use crate::services::jurimetrics;
+use crate::services::crm_reports::{self, Summary};
+use crate::services::jurimetrics::{self, Overview};
 
 pub(super) async fn conversion(firm_id: i64, period: &Period) -> laravel::Result<TabReport> {
     let summary = crm_reports::summary(firm_id, &period.filters).await?;
+    Ok(TabReport {
+        metrics: conversion_metrics(&summary),
+        columns: conversion_columns(),
+        rows: conversion_rows(&summary),
+    })
+}
+
+fn conversion_metrics(summary: &Summary) -> Vec<Metric> {
     let totals = &summary.totals;
-    let rows = summary
+    vec![
+        Metric {
+            label: "Leads criados",
+            format: "int",
+            value: json!(totals.created),
+        },
+        Metric {
+            label: "Ganhos",
+            format: "int",
+            value: json!(totals.won),
+        },
+        Metric {
+            label: "Perdidos",
+            format: "int",
+            value: json!(totals.lost),
+        },
+        Metric {
+            label: "Conversão",
+            format: "pct_bp",
+            value: json!(totals.conversion_bp),
+        },
+    ]
+}
+
+fn conversion_rows(summary: &Summary) -> Vec<Vec<Value>> {
+    summary
         .by_month
         .iter()
         .map(|row| {
@@ -21,54 +54,32 @@ pub(super) async fn conversion(firm_id: i64, period: &Period) -> laravel::Result
                 json!(crm_reports::conversion_bp(row.won, row.lost)),
             ]
         })
-        .collect();
-    Ok(TabReport {
-        metrics: vec![
-            Metric {
-                label: "Leads criados",
-                format: "int",
-                value: json!(totals.created),
-            },
-            Metric {
-                label: "Ganhos",
-                format: "int",
-                value: json!(totals.won),
-            },
-            Metric {
-                label: "Perdidos",
-                format: "int",
-                value: json!(totals.lost),
-            },
-            Metric {
-                label: "Conversão",
-                format: "pct_bp",
-                value: json!(totals.conversion_bp),
-            },
-        ],
-        columns: vec![
-            Column {
-                label: "Mês",
-                format: "text",
-            },
-            Column {
-                label: "Criados",
-                format: "int",
-            },
-            Column {
-                label: "Ganhos",
-                format: "int",
-            },
-            Column {
-                label: "Perdidos",
-                format: "int",
-            },
-            Column {
-                label: "Conversão",
-                format: "pct_bp",
-            },
-        ],
-        rows,
-    })
+        .collect()
+}
+
+fn conversion_columns() -> Vec<Column> {
+    vec![
+        Column {
+            label: "Mês",
+            format: "text",
+        },
+        Column {
+            label: "Criados",
+            format: "int",
+        },
+        Column {
+            label: "Ganhos",
+            format: "int",
+        },
+        Column {
+            label: "Perdidos",
+            format: "int",
+        },
+        Column {
+            label: "Conversão",
+            format: "pct_bp",
+        },
+    ]
 }
 
 pub(super) async fn losses(firm_id: i64, period: &Period) -> laravel::Result<TabReport> {
@@ -114,13 +125,41 @@ pub(super) async fn success_rate(
     );
     let names: BTreeMap<i64, String> = members(firm_id).await?.into_iter().collect();
     let overview = jurimetrics::overview(&facts, &names.into_iter().collect());
-    let total = overview.total.as_ref();
-    let metric = |label: &'static str, format: &'static str, value: Option<i64>| Metric {
+    Ok(TabReport {
+        metrics: success_metrics(&overview),
+        columns: success_columns(),
+        rows: area_success_rows(&overview),
+    })
+}
+
+fn optional_metric(label: &'static str, format: &'static str, value: Option<i64>) -> Metric {
+    Metric {
         label,
         format,
         value: value.map_or(Value::Null, |number| json!(number)),
-    };
-    let rows = overview
+    }
+}
+
+fn success_metrics(overview: &Overview) -> Vec<Metric> {
+    let total = overview.total.as_ref();
+    vec![
+        optional_metric("Desfechos registrados", "int", total.map(|summary| summary.n)),
+        optional_metric("Taxa de êxito", "pct_bp", total.and_then(|summary| summary.success_bp)),
+        optional_metric(
+            "Taxa de acordo",
+            "pct_bp",
+            total.and_then(|summary| summary.settlement_bp),
+        ),
+        optional_metric(
+            "Duração média (dias)",
+            "days",
+            total.and_then(|summary| summary.average_days),
+        ),
+    ]
+}
+
+fn area_success_rows(overview: &Overview) -> Vec<Vec<Value>> {
+    overview
         .dimensions
         .iter()
         .find(|table| table.key == "area")
@@ -140,54 +179,40 @@ pub(super) async fn success_rate(
                         json!(summary.average_days),
                     ]
                 })
-                .collect()
+                .collect::<Vec<Vec<Value>>>()
         })
-        .unwrap_or_default();
-    Ok(TabReport {
-        metrics: vec![
-            metric("Desfechos registrados", "int", total.map(|summary| summary.n)),
-            metric("Taxa de êxito", "pct_bp", total.and_then(|summary| summary.success_bp)),
-            metric(
-                "Taxa de acordo",
-                "pct_bp",
-                total.and_then(|summary| summary.settlement_bp),
-            ),
-            metric(
-                "Duração média (dias)",
-                "days",
-                total.and_then(|summary| summary.average_days),
-            ),
-        ],
-        columns: vec![
-            Column {
-                label: "Área de atuação",
-                format: "text",
-            },
-            Column {
-                label: "Processos",
-                format: "int",
-            },
-            Column {
-                label: "Êxito",
-                format: "pct_bp",
-            },
-            Column {
-                label: "Êxito (IC 95% inferior)",
-                format: "pct_bp",
-            },
-            Column {
-                label: "Êxito (IC 95% superior)",
-                format: "pct_bp",
-            },
-            Column {
-                label: "Acordos",
-                format: "pct_bp",
-            },
-            Column {
-                label: "Duração média (dias)",
-                format: "days",
-            },
-        ],
-        rows,
-    })
+        .unwrap_or_default()
+}
+
+fn success_columns() -> Vec<Column> {
+    vec![
+        Column {
+            label: "Área de atuação",
+            format: "text",
+        },
+        Column {
+            label: "Processos",
+            format: "int",
+        },
+        Column {
+            label: "Êxito",
+            format: "pct_bp",
+        },
+        Column {
+            label: "Êxito (IC 95% inferior)",
+            format: "pct_bp",
+        },
+        Column {
+            label: "Êxito (IC 95% superior)",
+            format: "pct_bp",
+        },
+        Column {
+            label: "Acordos",
+            format: "pct_bp",
+        },
+        Column {
+            label: "Duração média (dias)",
+            format: "days",
+        },
+    ]
 }

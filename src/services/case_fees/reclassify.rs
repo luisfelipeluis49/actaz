@@ -36,6 +36,18 @@ pub async fn reclassify_paid_pending_event(firm_id: i64, event_id: i64) -> larav
     }).await
 }
 
+/// An unpaid holding event that may be reissued: (event, case, amount, opposing contact, as-of date, relation, old title).
+type Candidate = (i64, i64, i64, Option<i64>, String, i64, i64);
+
+/// The firm, member and actor shared by every event of one reissue run.
+struct Reissue<'a> {
+    firm_id: i64,
+    member_id: i64,
+    membership_id: i64,
+    actor_id: i64,
+    as_of: &'a str,
+}
+
 pub(super) async fn reissue_unpaid_holding_events(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -43,7 +55,28 @@ pub(super) async fn reissue_unpaid_holding_events(
     membership_id: i64,
     actor_id: i64,
 ) -> laravel::Result<()> {
-    let candidates = tx.query("SELECT e.id,e.legal_case_id,e.amount_cents,e.opposing_contact_id,stage.transitioned_on::text,ft.id,ft.finance_title_id
+    let candidates = unpaid_holding_candidates_tx(tx, firm_id, member_id).await?;
+    lock_cases_tx(tx, firm_id, &candidates).await?;
+    for candidate in candidates {
+        let as_of = candidate.4.clone();
+        let reissue = Reissue {
+            firm_id,
+            member_id,
+            membership_id,
+            actor_id,
+            as_of: &as_of,
+        };
+        reissue.event_tx(tx, candidate).await?;
+    }
+    Ok(())
+}
+
+async fn unpaid_holding_candidates_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    member_id: i64,
+) -> laravel::Result<Vec<Candidate>> {
+    tx.query("SELECT e.id,e.legal_case_id,e.amount_cents,e.opposing_contact_id,stage.transitioned_on::text,ft.id,ft.finance_title_id
         FROM case_fee_events e
         JOIN LATERAL (SELECT transitioned_on FROM case_fee_event_transitions tr WHERE tr.firm_id=e.firm_id AND tr.event_id=e.id AND tr.to_stage='a_receber' ORDER BY tr.id DESC LIMIT 1) stage ON true
         JOIN case_fee_event_titles ft ON ft.firm_id=e.firm_id AND ft.event_id=e.id AND ft.owner_kind='holding' AND ft.category_code='sucumbencia_pendente_rateio'
@@ -54,7 +87,11 @@ pub(super) async fn reissue_unpaid_holding_events(
           AND NOT EXISTS(SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=t.firm_id AND s.title_id=t.id)
         ORDER BY e.legal_case_id,e.id")
         .bind(firm_id).bind(member_id)
-        .select_as::<(i64,i64,i64,Option<i64>,String,i64,i64)>().await?;
+        .select_as::<Candidate>().await
+}
+
+/// Locks the cases in id order, so concurrent reissues cannot deadlock.
+async fn lock_cases_tx(tx: &mut Transaction<'_>, firm_id: i64, candidates: &[Candidate]) -> laravel::Result<()> {
     let mut case_ids = candidates.iter().map(|row| row.1).collect::<Vec<_>>();
     case_ids.sort_unstable();
     case_ids.dedup();
@@ -67,59 +104,129 @@ pub(super) async fn reissue_unpaid_holding_events(
             .first()
             .ok_or_else(|| laravel::abort(404))?;
     }
-    for (event_id, case_id, amount, opposing, as_of, relation_id, old_title_id) in candidates {
+    Ok(())
+}
+
+impl Reissue<'_> {
+    /// Reissues one event's holding title when it is still unchanged and unpaid.
+    async fn event_tx(&self, tx: &mut Transaction<'_>, candidate: Candidate) -> laravel::Result<()> {
+        let (event_id, case_id, amount, opposing, _, relation_id, old_title_id) = candidate;
+        if !self.event_unchanged_tx(tx, event_id, amount, opposing).await?
+            || !self
+                .title_still_open_tx(tx, event_id, relation_id, old_title_id)
+                .await?
+        {
+            return Ok(());
+        }
+        let specs = title_specs(
+            tx,
+            self.firm_id,
+            "sucumbencia",
+            amount,
+            Some(self.member_id),
+            self.as_of,
+        )
+        .await?;
+        if specs.len() != 2 {
+            return Ok(());
+        }
+        self.cancel_old_title_tx(tx, old_title_id).await?;
+        let primary = self
+            .create_titles_tx(tx, event_id, case_id, opposing, relation_id, specs)
+            .await?;
+        tx.query("UPDATE case_fee_events SET receivable_title_id=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
+            .bind(primary)
+            .bind(self.firm_id)
+            .bind(event_id)
+            .update()
+            .await?;
+        self.record_tx(tx, event_id).await
+    }
+
+    /// Locks the event and checks it still matches what the candidate query saw.
+    async fn event_unchanged_tx(
+        &self,
+        tx: &mut Transaction<'_>,
+        event_id: i64,
+        amount: i64,
+        opposing: Option<i64>,
+    ) -> laravel::Result<bool> {
         let row = tx
             .query(
                 "SELECT e.event_kind,e.amount_cents,e.stage,e.opposing_contact_id,e.responsible_membership_id
             FROM case_fee_events e WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE",
             )
-            .bind(firm_id)
+            .bind(self.firm_id)
             .bind(event_id)
             .select_one_as::<(String, i64, String, Option<i64>, Option<i64>)>()
             .await?;
-        let Some((kind, current_amount, stage, current_opposing, responsible)) = row else {
-            continue;
-        };
-        if kind != "sucumbencia"
-            || stage != "a_receber"
-            || current_amount != amount
-            || responsible != Some(member_id)
-            || current_opposing != opposing
-        {
-            continue;
-        }
+        Ok(
+            row.is_some_and(|(kind, current_amount, stage, current_opposing, responsible)| {
+                kind == "sucumbencia"
+                    && stage == "a_receber"
+                    && current_amount == amount
+                    && responsible == Some(self.member_id)
+                    && current_opposing == opposing
+            }),
+        )
+    }
+
+    /// Locks the relation and its title and checks that it is still the open holding title.
+    async fn title_still_open_tx(
+        &self,
+        tx: &mut Transaction<'_>,
+        event_id: i64,
+        relation_id: i64,
+        old_title_id: i64,
+    ) -> laravel::Result<bool> {
         let old_status = tx
             .query(
                 "SELECT t.status,ft.owner_kind,ft.category_code FROM case_fee_event_titles ft
             JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
             WHERE ft.firm_id=$1 AND ft.event_id=$2 AND ft.id=$3 AND ft.finance_title_id=$4 FOR UPDATE OF ft,t",
             )
-            .bind(firm_id)
+            .bind(self.firm_id)
             .bind(event_id)
             .bind(relation_id)
             .bind(old_title_id)
             .select_one_as::<(String, String, String)>()
             .await?;
-        if old_status
-            .as_ref()
-            .is_none_or(|row| row.0 != "aberto" || row.1 != "holding" || row.2 != "sucumbencia_pendente_rateio")
-        {
-            continue;
-        }
-        let specs = title_specs(tx, firm_id, "sucumbencia", amount, Some(member_id), &as_of).await?;
-        if specs.len() != 2 {
-            continue;
-        }
+        Ok(old_status
+            .is_some_and(|row| row.0 == "aberto" && row.1 == "holding" && row.2 == "sucumbencia_pendente_rateio"))
+    }
+
+    async fn cancel_old_title_tx(&self, tx: &mut Transaction<'_>, old_title_id: i64) -> laravel::Result<()> {
         tx.query("SELECT set_config('actaz.case_fee_title_cancel','on',true)")
             .statement()
             .await?;
-        finance::cancel_title_in_transaction(tx, firm_id, old_title_id, "Reemissão após acordo de rateio", actor_id)
-            .await?;
+        finance::cancel_title_in_transaction(
+            tx,
+            self.firm_id,
+            old_title_id,
+            "Reemissão após acordo de rateio",
+            self.actor_id,
+        )
+        .await?;
         tx.query("SELECT set_config('actaz.case_fee_title_cancel','off',true)")
             .statement()
             .await?;
+        Ok(())
+    }
+
+    /// Creates the new titles; the firm's title (or else the first) becomes the event's receivable.
+    async fn create_titles_tx(
+        &self,
+        tx: &mut Transaction<'_>,
+        event_id: i64,
+        case_id: i64,
+        opposing: Option<i64>,
+        relation_id: i64,
+        specs: Vec<EventTitleSpec>,
+    ) -> laravel::Result<i64> {
         let mut primary = None;
         for spec in specs {
+            let (firm_id, as_of, membership_id, actor_id) =
+                (self.firm_id, self.as_of, self.membership_id, self.actor_id);
             let title_id = create_event_receivable_title(
                 tx,
                 firm_id,
@@ -127,7 +234,7 @@ pub(super) async fn reissue_unpaid_holding_events(
                 case_id,
                 spec,
                 opposing,
-                &as_of,
+                as_of,
                 membership_id,
                 actor_id,
                 Some(relation_id),
@@ -137,34 +244,32 @@ pub(super) async fn reissue_unpaid_holding_events(
                 primary = Some(title_id);
             }
         }
-        let primary = primary.ok_or_else(|| laravel::abort(500))?;
-        tx.query("UPDATE case_fee_events SET receivable_title_id=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
-            .bind(primary)
-            .bind(firm_id)
-            .bind(event_id)
-            .update()
-            .await?;
+        primary.ok_or_else(|| laravel::abort(500))
+    }
+
+    async fn record_tx(&self, tx: &mut Transaction<'_>, event_id: i64) -> laravel::Result<()> {
+        let note = Some("Títulos reemitidos após acordo de rateio");
         record_transition(
             tx,
-            firm_id,
+            self.firm_id,
             event_id,
             Some("a_receber"),
             "a_receber",
-            &as_of,
-            Some("Títulos reemitidos após acordo de rateio"),
-            membership_id,
+            self.as_of,
+            note,
+            self.membership_id,
         )
         .await?;
+        let metadata = json!({"kind":"sucumbencia","reason":"split_agreement_reissue"});
         audit_tx(
             tx,
-            firm_id,
-            actor_id,
+            self.firm_id,
+            self.actor_id,
             "finance.case_fee_event.titles_reissued",
             "CaseFeeEvent",
             event_id,
-            json!({"kind":"sucumbencia","reason":"split_agreement_reissue"}),
+            metadata,
         )
-        .await?;
+        .await
     }
-    Ok(())
 }

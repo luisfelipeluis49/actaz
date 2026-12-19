@@ -70,6 +70,31 @@ pub async fn books_report(firm_id: i64, user_id: i64, from: &str, until: &str) -
             basis_rows(firm_id, from, until, "accrual").await?,
         )
     };
+    let (withholding, withholding_totals) = withholding_sections(firm_id, from, until).await?;
+    let (autonomo, autonomo_year_summary) = autonomo_sections(&fiscal.0, firm_id, from, until).await?;
+    let personal_expenses_cents = personal_expenses_total(firm_id, from, until).await?;
+    let third_party_subledger = visible_client_fund_subledger(firm_id, user_id).await?;
+    Ok(BooksReport {
+        legal_form: fiscal.0,
+        recognition: fiscal.1,
+        cash_book,
+        cash_basis,
+        accrual_basis,
+        withholding,
+        withholding_totals,
+        autonomo,
+        autonomo_year_summary,
+        personal_expenses_cents,
+        third_party_subledger,
+    })
+}
+
+/// Withheld taxes per invoice, and their totals per payer and month.
+async fn withholding_sections(
+    firm_id: i64,
+    from: &str,
+    until: &str,
+) -> laravel::Result<(Vec<WithholdingRow>, Vec<WithholdingTotalRow>)> {
     let withholding = db::query!(
         "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
          COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
@@ -90,35 +115,30 @@ pub async fn books_report(firm_id: i64, user_id: i64, from: &str, until: &str) -
           AND i.issued_on < (({until}||'-01')::date + interval '1 month')
           AND (i.irrf_cents+i.csrf_cents+i.iss_cents)>0 GROUP BY 1,c.id,c.name,c.firm_id ORDER BY 1,c.id"
     ).select_as::<WithholdingTotalRow>().await?;
-    let autonomo = if fiscal.0 == "autonomo_pf" {
-        autonomo_rows(firm_id, from, until).await?
-    } else {
-        Vec::new()
-    };
-    let autonomo_year_summary = if fiscal.0 == "autonomo_pf" {
-        autonomo_summary(&autonomo)
-    } else {
-        Vec::new()
-    };
-    let personal_expenses_cents = db::query!(
+    Ok((withholding, withholding_totals))
+}
+
+/// Autónomo rows and their yearly summary; both empty unless the firm is an autônomo (PF).
+async fn autonomo_sections(
+    legal_form: &str,
+    firm_id: i64,
+    from: &str,
+    until: &str,
+) -> laravel::Result<(Vec<AutonomoRow>, Vec<AutonomoRow>)> {
+    if legal_form != "autonomo_pf" {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let autonomo = autonomo_rows(firm_id, from, until).await?;
+    let summary = autonomo_summary(&autonomo);
+    Ok((autonomo, summary))
+}
+
+async fn personal_expenses_total(firm_id: i64, from: &str, until: &str) -> laravel::Result<String> {
+    db::query!(
         "SELECT COALESCE(sum(CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END),0)::text FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal' AND e.occurred_on >= ({from}||'-01')::date
           AND e.occurred_on < (({until}||'-01')::date + interval '1 month')"
-    ).scalar::<String>().await?.unwrap_or_else(|| "0".to_owned());
-    let third_party_subledger = visible_client_fund_subledger(firm_id, user_id).await?;
-    Ok(BooksReport {
-        legal_form: fiscal.0,
-        recognition: fiscal.1,
-        cash_book,
-        cash_basis,
-        accrual_basis,
-        withholding,
-        withholding_totals,
-        autonomo,
-        autonomo_year_summary,
-        personal_expenses_cents,
-        third_party_subledger,
-    })
+    ).scalar::<String>().await.map(|value| value.unwrap_or_else(|| "0".to_owned()))
 }
 
 /// Keep the liability subledger case-aware for the books page and accountant export.

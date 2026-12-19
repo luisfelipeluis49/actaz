@@ -1,9 +1,42 @@
 use laravel::db;
+use laravel::db::Transaction;
 use serde_json::json;
 
-use super::helpers::{audit, case_contact, field_error, user_can_manage_tx};
-use super::settlement::lock_title_expenses_tx;
+use super::helpers::{audit, field_error};
 use crate::services::finance;
+
+/// An advance expense selected for reimbursement, with the amount still owed on it.
+struct SelectedExpense {
+    id: i64,
+    remaining_cents: i64,
+    funding_state: String,
+    status: String,
+    reimbursable: bool,
+    incurred_on: String,
+    contact_id: Option<i64>,
+    has_receipt: bool,
+    has_active_title: bool,
+    invoice_id: Option<i64>,
+}
+
+/// The inputs of one reimbursement request: the selected expense ids and the requested due date.
+struct ReimbursementRequest<'a> {
+    firm_id: i64,
+    ids: &'a [i64],
+    due_on: &'a str,
+    created_by: i64,
+    audit_user_id: i64,
+}
+
+/// The data of the receivable title that collects a reimbursement.
+struct ReimbursementTitle<'a> {
+    category_id: i64,
+    contact_id: i64,
+    due_on: &'a str,
+    selected: &'a [SelectedExpense],
+    created_by: i64,
+    audit_user_id: i64,
+}
 
 pub async fn request_reimbursement(
     firm_id: i64,
@@ -22,198 +55,268 @@ pub async fn request_reimbursement(
     let mut ids = expense_ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        let category_id = tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code='reembolso_despesas' AND nature='receita' AND active FOR SHARE")
-            .bind(firm_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
-        let mut selected = Vec::new();
-        for expense_id in &ids {
-            let row = tx.query("SELECT e.amount_cents,e.funding_state,e.status,e.reimbursable,e.incurred_on::text,lc.contact_id,e.invoice_id FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
-                .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,bool,String,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
-            let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
-                .bind(firm_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
-            let receipt = tx.query("SELECT EXISTS(SELECT 1 FROM case_expense_receipts WHERE firm_id=$1 AND expense_id=$2)").bind(firm_id).bind(expense_id).scalar::<bool>().await?.unwrap_or(false);
-            let active_title = tx.query("SELECT EXISTS(SELECT 1 FROM case_expense_title_links WHERE firm_id=$1 AND expense_id=$2 AND active)")
-                .bind(firm_id).bind(expense_id).scalar::<bool>().await?.unwrap_or(false);
-            selected.push((*expense_id,row.0.saturating_sub(already_received),row.1,row.2,row.3,row.4,row.5,receipt,active_title,row.6));
-        }
-        let eligible = selected.iter().all(|row| row.2 == "adiantada_escritorio_pendente" && row.3 == "registrada" && row.4 && row.1 > 0 && !row.8 && row.9.is_none());
-        if !eligible { return Err(field_error("expense_ids", "Selecione despesas adiantadas pelo escritório ainda não reembolsadas.")); }
-        let missing = selected.iter().filter(|row| !row.7).map(|row| row.0.to_string()).collect::<Vec<_>>();
-        if !missing.is_empty() { return Err(field_error("missing_receipts", &format!("Inclua ao menos um comprovante nas despesas: {}.", missing.join(", ")))); }
-        let contact_id = selected[0].6.ok_or_else(|| field_error("expense_ids", "As despesas precisam estar vinculadas a um cliente."))?;
-        let same_client = selected.iter().all(|row| row.6 == Some(contact_id));
-        if !same_client { return Err(field_error("expense_ids", "Selecione despesas de um único cliente.")); }
-        let client_type = tx.query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
-            .bind(firm_id).bind(contact_id).scalar::<String>().await?.ok_or_else(|| laravel::abort(404))?;
-        if client_type != "client" { return Err(field_error("expense_ids", "O reembolso exige despesas de um cliente.")); }
-        let amount = selected.iter().try_fold(0_i64, |sum,row| sum.checked_add(row.1)).ok_or_else(|| field_error("expense_ids", "O total excede o limite permitido."))?;
-        let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-        let month = selected.iter().map(|row| &row.5[..7]).min().unwrap_or(&today[..7]);
-        let reference = format!("{}/{}", &month[5..7], &month[..4]);
-        let due_on = due.to_string();
-        let competence_month = format!("{month}-01");
-        let title_description = format!("Reembolso de despesas — Ref. {reference}");
-        let title_ids = finance::create_titles_tx(
-            tx,
-            firm_id,
-            finance::NewTitle {
-                kind: "receber",
-                category_id,
-                default_account_id: None,
-                contact_id: Some(contact_id),
-                legal_case_id: None,
-                description: &title_description,
-                document_number: None,
-                issued_on: &today,
-                due_on: &due_on,
-                competence_month: &competence_month,
-                amount_cents: amount,
-                installments: 1,
-                created_by,
-                audit_user_id,
-            },
-        )
-        .await?;
-        let title_id = *title_ids.first().ok_or_else(|| laravel::abort(500))?;
-        for (expense_id,allocation_cents, ..) in &selected {
-            tx.query("INSERT INTO case_expense_title_links (firm_id,expense_id,title_id,allocation_cents,active) VALUES ($1,$2,$3,$4,TRUE)")
-                .bind(firm_id).bind(expense_id).bind(title_id).bind(allocation_cents).insert().await?;
-        }
-        tx.query("SET LOCAL actaz.case_expense_state='on'").statement().await?;
-        for expense_id in &ids {
-            tx.query("UPDATE case_expenses SET status='em_reembolso',updated_at=now() WHERE firm_id=$1 AND id=$2")
-                .bind(firm_id).bind(expense_id).update().await?;
-        }
-        tx.query("SET LOCAL actaz.case_expense_state='off'").statement().await?;
-        audit(tx, firm_id, audit_user_id, "finance.expense.reimbursement_requested", "FinanceTitle", title_id,
-            json!({"kind":"reembolso","expense_ids":ids})).await?;
-        Ok(title_id)
-    }).await
+    let due_text = due.to_string();
+    let request = ReimbursementRequest {
+        firm_id,
+        ids: &ids,
+        due_on: &due_text,
+        created_by,
+        audit_user_id,
+    };
+    db::transaction(async |tx| request_reimbursement_tx(tx, &request).await).await
 }
 
-pub async fn opponent_reimbursement(
+/// Creates the receivable for the selected advances and links them to it, all in one transaction.
+async fn request_reimbursement_tx(
+    tx: &mut Transaction<'_>,
+    request: &ReimbursementRequest<'_>,
+) -> laravel::Result<i64> {
+    let firm_id = request.firm_id;
+    lock_firm_tx(tx, firm_id).await?;
+    let category_id = reimbursement_category_tx(tx, firm_id).await?;
+    let selected = load_selected_expenses_tx(tx, firm_id, request.ids).await?;
+    let contact_id = eligible_contact(&selected)?;
+    ensure_client_contact_tx(tx, firm_id, contact_id).await?;
+    let title = ReimbursementTitle {
+        category_id,
+        contact_id,
+        due_on: request.due_on,
+        selected: &selected,
+        created_by: request.created_by,
+        audit_user_id: request.audit_user_id,
+    };
+    let title_id = create_reimbursement_title_tx(tx, firm_id, &title).await?;
+    link_expenses_to_title_tx(tx, firm_id, title_id, &selected).await?;
+    mark_expenses_reimbursing_tx(tx, firm_id, request.ids).await?;
+    audit(
+        tx,
+        firm_id,
+        request.audit_user_id,
+        "finance.expense.reimbursement_requested",
+        "FinanceTitle",
+        title_id,
+        json!({"kind":"reembolso","expense_ids":request.ids}),
+    )
+    .await?;
+    Ok(title_id)
+}
+
+/// Locks the firm row, so concurrent finance changes of the firm wait for this transaction.
+pub(super) async fn lock_firm_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}
+
+/// The firm's reimbursement income category, which must be active.
+async fn reimbursement_category_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<i64> {
+    tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code='reembolso_despesas' AND nature='receita' AND active FOR SHARE")
+        .bind(firm_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))
+}
+
+/// Loads each selected expense with the amount still owed on it (its advance minus what the opponent already paid).
+async fn load_selected_expenses_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    ids: &[i64],
+) -> laravel::Result<Vec<SelectedExpense>> {
+    let mut selected = Vec::new();
+    for &expense_id in ids {
+        let row = tx.query("SELECT e.amount_cents,e.funding_state,e.status,e.reimbursable,e.incurred_on::text,lc.contact_id,e.invoice_id FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
+            .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,bool,String,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
+        let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
+            .bind(firm_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
+        let receipt = expense_flag_tx(
+            tx,
+            "SELECT EXISTS(SELECT 1 FROM case_expense_receipts WHERE firm_id=$1 AND expense_id=$2)",
+            firm_id,
+            expense_id,
+        )
+        .await?;
+        let active_title = expense_flag_tx(
+            tx,
+            "SELECT EXISTS(SELECT 1 FROM case_expense_title_links WHERE firm_id=$1 AND expense_id=$2 AND active)",
+            firm_id,
+            expense_id,
+        )
+        .await?;
+        selected.push(SelectedExpense {
+            id: expense_id,
+            remaining_cents: row.0.saturating_sub(already_received),
+            funding_state: row.1,
+            status: row.2,
+            reimbursable: row.3,
+            incurred_on: row.4,
+            contact_id: row.5,
+            has_receipt: receipt,
+            has_active_title: active_title,
+            invoice_id: row.6,
+        });
+    }
+    Ok(selected)
+}
+
+/// Runs an `EXISTS` query on (firm, expense).
+async fn expense_flag_tx(
+    tx: &mut Transaction<'_>,
+    sql: &'static str,
     firm_id: i64,
     expense_id: i64,
-    account_id: i64,
-    amount_cents: i64,
-    received_on: &str,
-    created_by: i64,
-    audit_user_id: i64,
-) -> laravel::Result<i64> {
-    if amount_cents <= 0 || received_on.parse::<laravel::time::civil::Date>().is_err() {
+) -> laravel::Result<bool> {
+    Ok(tx
+        .query(sql)
+        .bind(firm_id)
+        .bind(expense_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false))
+}
+
+/// Checks that the selected expenses can be reimbursed together and returns their shared client.
+fn eligible_contact(selected: &[SelectedExpense]) -> laravel::Result<i64> {
+    let eligible = selected.iter().all(|row| {
+        row.funding_state == "adiantada_escritorio_pendente"
+            && row.status == "registrada"
+            && row.reimbursable
+            && row.remaining_cents > 0
+            && !row.has_active_title
+            && row.invoice_id.is_none()
+    });
+    if !eligible {
         return Err(field_error(
-            "amount_brl",
-            "Informe um valor positivo e uma data válida.",
+            "expense_ids",
+            "Selecione despesas adiantadas pelo escritório ainda não reembolsadas.",
         ));
     }
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        if !user_can_manage_tx(tx, firm_id, audit_user_id).await? { return Err(laravel::abort(403)); }
-        tx.query("SELECT id FROM case_expenses WHERE firm_id=$1 AND id=$2")
-            .bind(firm_id).bind(expense_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
-        let categories = tx.query("SELECT id,code,nature,active FROM finance_categories WHERE firm_id=$1 AND code IN ('reembolso_despesas','valores_terceiros') ORDER BY id FOR SHARE")
-            .bind(firm_id).select_as::<(i64,String,String,bool)>().await?;
-        let active = tx.query("SELECT active FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
-            .bind(firm_id).bind(account_id).scalar::<bool>().await?.ok_or_else(|| laravel::abort(404))?;
-        if !active { return Err(field_error("account_id", "Selecione uma conta ativa.")); }
-        let active_link = tx.query("SELECT title_id,allocation_cents FROM case_expense_title_links WHERE firm_id=$1 AND expense_id=$2 AND active")
-            .bind(firm_id).bind(expense_id).select_one_as::<(i64,i64)>().await?;
-        let linked_title = if let Some((title_id,share)) = active_link {
-            let title = tx.query("SELECT id,category_id,status,amount_cents,competence_month::text FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-                .bind(firm_id).bind(title_id).select_one_as::<(i64,i64,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-            Some((title.0,share,title.1,title.2,title.3,title.4))
-        } else { None };
-        if let Some((title_id,_,_,_,_,_)) = linked_title.as_ref() {
-            lock_title_expenses_tx(tx, firm_id, *title_id).await?;
-        }
-        let expense = tx.query("SELECT amount_cents,funding_state,status,legal_case_id,incurred_on::text FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-        if expense.2 == "cancelada" {
-            return Err(field_error("expense_id", "Não é possível registrar reembolso para uma despesa cancelada."));
-        }
-        let pending_advance = expense.1 == "adiantada_escritorio_pendente";
-        let income_category = categories.iter().find(|row| row.1 == "reembolso_despesas" && row.2 == "receita" && row.3).map(|row| row.0);
-        let mut firm_share = 0_i64;
-        let open_title = linked_title.as_ref().filter(|row| pending_advance && matches!(row.3.as_str(), "aberto" | "parcial"));
-        if let Some((title_id, allocation_cents, _, _, _, _)) = open_title {
-            let paid_share = tx.query("SELECT COALESCE(sum(a.amount_cents),0)::bigint
-                FROM case_expense_settlement_allocations a JOIN finance_title_settlements s ON s.firm_id=a.firm_id AND s.id=a.settlement_id
-                WHERE a.firm_id=$1 AND a.title_id=$2 AND a.expense_id=$3 AND s.reversed_by_entry_id IS NULL")
-                .bind(firm_id).bind(title_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
-            firm_share = allocation_cents.saturating_sub(paid_share);
-        } else if pending_advance && linked_title.is_none() {
-            let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(
-                    SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint
-                FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
-                .bind(firm_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
-            firm_share = expense.0.saturating_sub(already_received);
-        }
-        let firm_cents = amount_cents.min(firm_share);
-        let client_cents = amount_cents - firm_cents;
-        if firm_cents > 0 && income_category.is_none() { return Err(laravel::abort(404)); }
-        let mut firm_entry_id = None;
-        if let Some((title_id, _, title_category, _, _, _)) = open_title {
-            if Some(*title_category) != income_category {
-                return Err(field_error("expense_id", "A categoria do título não é compatível com o reembolso."));
-            }
-            if firm_cents > 0 {
-                firm_entry_id = Some(finance::settle_title_from_opponent_tx(tx, firm_id, *title_id, expense_id, finance::NewSettlement {
-                    account_id, principal_cents: firm_cents, acrescimo_cents: 0, desconto_cents: 0,
-                    paid_on: received_on, created_by, audit_user_id,
-                }).await?);
-            }
-        }
-        let contact_id = case_contact(tx, firm_id, expense.3).await?;
-        if firm_cents > 0 && open_title.is_none() {
-            firm_entry_id = Some(finance::create_entry_tx(tx, firm_id, finance::NewEntry {
-                account_id, category_id: income_category.unwrap(), amount_cents: firm_cents, direction: "entrada",
-                occurred_on: received_on, competence_month: &format!("{}-01", &received_on[..7]),
-                description: "Reembolso pela parte contrária", contact_id, legal_case_id: Some(expense.3), created_by, audit_user_id,
-            }).await?);
-        }
-        let mut client_entry_id = None;
-        if client_cents > 0 {
-            let client_fund_id = crate::services::client_funds::create_receipt_tx(
-                tx,
-                firm_id,
-                crate::services::client_funds::NewReceipt {
-                    contact_id: contact_id.ok_or_else(|| field_error("expense_id", "Vincule a despesa a um cliente."))?,
-                    legal_case_id: Some(expense.3),
-                    origin: "reembolso_parte_contraria",
-                    gross_cents: client_cents,
-                    cleared_on: received_on,
-                    description: "Reembolso da parte contrária destinado ao cliente",
-                    account_id,
-                    created_by,
-                    audit_user_id,
-                },
-            )
+    let missing: Vec<String> = selected
+        .iter()
+        .filter(|row| !row.has_receipt)
+        .map(|row| row.id.to_string())
+        .collect();
+    if !missing.is_empty() {
+        let message = format!("Inclua ao menos um comprovante nas despesas: {}.", missing.join(", "));
+        return Err(field_error("missing_receipts", &message));
+    }
+    let contact_id = selected[0]
+        .contact_id
+        .ok_or_else(|| field_error("expense_ids", "As despesas precisam estar vinculadas a um cliente."))?;
+    if !selected.iter().all(|row| row.contact_id == Some(contact_id)) {
+        return Err(field_error("expense_ids", "Selecione despesas de um único cliente."));
+    }
+    Ok(contact_id)
+}
+
+/// The reimbursement is charged to a contact of type `client`.
+async fn ensure_client_contact_tx(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let client_type = tx
+        .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if client_type != "client" {
+        return Err(field_error("expense_ids", "O reembolso exige despesas de um cliente."));
+    }
+    Ok(())
+}
+
+/// Creates the receivable title for the total owed on the selected expenses, dated by their month.
+async fn create_reimbursement_title_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    title: &ReimbursementTitle<'_>,
+) -> laravel::Result<i64> {
+    let amount = total_remaining(title.selected)?;
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    let month = title
+        .selected
+        .iter()
+        .map(|row| &row.incurred_on[..7])
+        .min()
+        .unwrap_or(&today[..7]);
+    let reference = format!("{}/{}", &month[5..7], &month[..4]);
+    let competence_month = format!("{month}-01");
+    let description = format!("Reembolso de despesas — Ref. {reference}");
+    let title_ids = finance::create_titles_tx(
+        tx,
+        firm_id,
+        finance::NewTitle {
+            kind: "receber",
+            category_id: title.category_id,
+            default_account_id: None,
+            contact_id: Some(title.contact_id),
+            legal_case_id: None,
+            description: &description,
+            document_number: None,
+            issued_on: &today,
+            due_on: title.due_on,
+            competence_month: &competence_month,
+            amount_cents: amount,
+            installments: 1,
+            created_by: title.created_by,
+            audit_user_id: title.audit_user_id,
+        },
+    )
+    .await?;
+    title_ids.first().copied().ok_or_else(|| laravel::abort(500))
+}
+
+/// The sum still owed on the selected expenses.
+fn total_remaining(selected: &[SelectedExpense]) -> laravel::Result<i64> {
+    selected
+        .iter()
+        .try_fold(0_i64, |sum, row| sum.checked_add(row.remaining_cents))
+        .ok_or_else(|| field_error("expense_ids", "O total excede o limite permitido."))
+}
+
+/// Links each selected expense to the new title, with the amount it contributes.
+async fn link_expenses_to_title_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    selected: &[SelectedExpense],
+) -> laravel::Result<()> {
+    for row in selected {
+        tx.query("INSERT INTO case_expense_title_links (firm_id,expense_id,title_id,allocation_cents,active) VALUES ($1,$2,$3,$4,TRUE)")
+            .bind(firm_id).bind(row.id).bind(title_id).bind(row.remaining_cents).insert().await?;
+    }
+    Ok(())
+}
+
+/// Sets the selected expenses to `em_reembolso`, inside the expense state guard.
+async fn mark_expenses_reimbursing_tx(tx: &mut Transaction<'_>, firm_id: i64, ids: &[i64]) -> laravel::Result<()> {
+    tx.query("SET LOCAL actaz.case_expense_state='on'").statement().await?;
+    for expense_id in ids {
+        tx.query("UPDATE case_expenses SET status='em_reembolso',updated_at=now() WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id)
+            .bind(expense_id)
+            .update()
             .await?;
-            client_entry_id = tx.query("SELECT entry_id FROM client_fund_receipts WHERE firm_id=$1 AND id=$2")
-                .bind(firm_id).bind(client_fund_id).scalar::<i64>().await?;
-        }
-        let title_id = open_title.map(|row| row.0);
-        tx.query("INSERT INTO case_expense_opponent_reimbursements(firm_id,expense_id,account_id,amount_cents,firm_cents,client_cents,received_on,firm_entry_id,client_entry_id,created_by)
-            VALUES($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10)")
-            .bind(firm_id).bind(expense_id).bind(account_id).bind(amount_cents).bind(firm_cents).bind(client_cents)
-            .bind(received_on).bind(firm_entry_id).bind(client_entry_id).bind(created_by).insert().await?;
-        if pending_advance && open_title.is_none() && firm_cents >= firm_share {
-            tx.query("SET LOCAL actaz.case_expense_state='on'").statement().await?;
-            tx.query("UPDATE case_expenses SET funding_state='adiantada_escritorio_ja_reembolsada',status='reembolsada',updated_at=now() WHERE firm_id=$1 AND id=$2")
-                .bind(firm_id).bind(expense_id).update().await?;
-            tx.query("SET LOCAL actaz.case_expense_state='off'").statement().await?;
-        }
-        let return_entry_id = firm_entry_id.or(client_entry_id).ok_or_else(|| laravel::abort(500))?;
-        let metadata = match (firm_entry_id,client_entry_id,title_id) {
-            (Some(firm_entry_id),Some(client_entry_id),Some(title_id)) => json!({"kind":"opponent_reimbursement","firm_entry_id":firm_entry_id,"client_entry_id":client_entry_id,"title_id":title_id}),
-            (Some(firm_entry_id),Some(client_entry_id),None) => json!({"kind":"opponent_reimbursement","firm_entry_id":firm_entry_id,"client_entry_id":client_entry_id}),
-            (Some(entry_id),None,Some(title_id)) => json!({"kind":"opponent_reimbursement","entry_id":entry_id,"title_id":title_id}),
-            (Some(entry_id),None,None) | (None,Some(entry_id),None) => json!({"kind":"opponent_reimbursement","entry_id":entry_id}),
-            (None,Some(entry_id),Some(title_id)) => json!({"kind":"opponent_reimbursement","entry_id":entry_id,"title_id":title_id}),
-            _ => return Err(laravel::abort(500)),
-        };
-        audit(tx,firm_id,audit_user_id,"finance.expense.opponent_reimbursed","CaseExpense",expense_id,metadata).await?;
-        Ok(return_entry_id)
-    }).await
+    }
+    tx.query("SET LOCAL actaz.case_expense_state='off'").statement().await?;
+    Ok(())
+}
+
+/// Checks that the account used for the receipt exists and is active.
+pub(super) async fn ensure_active_account_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    account_id: i64,
+) -> laravel::Result<()> {
+    let active = tx
+        .query("SELECT active FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .bind(firm_id)
+        .bind(account_id)
+        .scalar::<bool>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if !active {
+        return Err(field_error("account_id", "Selecione uma conta ativa."));
+    }
+    Ok(())
 }

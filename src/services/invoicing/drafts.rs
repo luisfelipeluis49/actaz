@@ -1,5 +1,7 @@
+use std::collections::BTreeSet;
+
 use laravel::crypt;
-use laravel::db;
+use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::{
@@ -32,6 +34,19 @@ pub async fn create_draft(
     .await
 }
 
+/// Validated, de-duplicated input for one draft invoice.
+struct DraftRequest<'a> {
+    firm_id: i64,
+    client_id: i64,
+    time_ids: BTreeSet<i64>,
+    expense_ids: BTreeSet<i64>,
+    competence_month: &'a str,
+    public_body_payer: bool,
+    client_is_company: Option<bool>,
+    free_text: Option<&'a str>,
+    created_by: i64,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn create_draft_with_expenses(
     firm_id: i64,
@@ -44,6 +59,38 @@ pub async fn create_draft_with_expenses(
     free_text: Option<&str>,
     created_by: i64,
 ) -> laravel::Result<i64> {
+    validate_draft_input(time_entry_ids, case_expense_ids, competence_month, free_text)?;
+    let time_ids = unique_ids(
+        time_entry_ids,
+        "time_entry_ids",
+        "A lista de atividades contém duplicidades.",
+    )?;
+    let expense_ids = unique_ids(
+        case_expense_ids,
+        "expense_ids",
+        "A lista de despesas contém duplicidades.",
+    )?;
+    let req = DraftRequest {
+        firm_id,
+        client_id,
+        time_ids,
+        expense_ids,
+        competence_month,
+        public_body_payer,
+        client_is_company,
+        free_text,
+        created_by,
+    };
+    db::transaction(async |tx| create_draft_tx(tx, req).await).await
+}
+
+/// Something must be billed, the competence must be a month and the free text, if any, 1-255 characters.
+fn validate_draft_input(
+    time_entry_ids: &[i64],
+    case_expense_ids: &[i64],
+    competence_month: &str,
+    free_text: Option<&str>,
+) -> laravel::Result<()> {
     if (time_entry_ids.is_empty() && case_expense_ids.is_empty())
         || !valid_month(competence_month)
         || free_text.is_some_and(|text| text.trim().is_empty() || text.chars().count() > 255)
@@ -53,59 +100,160 @@ pub async fn create_draft_with_expenses(
             "Selecione atividades aprovadas e informe a competência.",
         ));
     }
-    let ids = time_entry_ids
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if ids.len() != time_entry_ids.len() {
-        return Err(field_error(
-            "time_entry_ids",
-            "A lista de atividades contém duplicidades.",
-        ));
+    Ok(())
+}
+
+/// Returns the ids as a set, rejecting any duplicate with a field error.
+fn unique_ids(ids: &[i64], field: &'static str, message: &'static str) -> laravel::Result<BTreeSet<i64>> {
+    let set = ids.iter().copied().collect::<BTreeSet<_>>();
+    if set.len() != ids.len() {
+        return Err(field_error(field, message));
     }
-    let expense_ids = case_expense_ids
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if expense_ids.len() != case_expense_ids.len() {
-        return Err(field_error("expense_ids", "A lista de despesas contém duplicidades."));
+    Ok(set)
+}
+
+/// The contact must exist in the firm and be a client.
+async fn ensure_client_tx(tx: &mut Transaction<'_>, firm_id: i64, client_id: i64) -> laravel::Result<()> {
+    let client = tx
+        .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(client_id)
+        .select_one_as::<(String,)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if client.0 != "client" {
+        return Err(laravel::abort(404));
     }
-    db::transaction(async |tx| {
-        lock_firm(tx, firm_id).await?;
-        let client = tx.query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
-            .bind(firm_id).bind(client_id).select_one_as::<(String,)>().await?.ok_or_else(|| laravel::abort(404))?;
-        if client.0 != "client" { return Err(laravel::abort(404)); }
-        let created_by_member = member_id(tx, firm_id, created_by).await?;
-        if let Some(is_company)=client_is_company {
-            tx.query("UPDATE contacts SET is_company=$1 WHERE firm_id=$2 AND id=$3 AND contact_type='client'")
-                .bind(is_company).bind(firm_id).bind(client_id).update().await?;
-            audit_contact_classification_tx(tx, firm_id, created_by, client_id).await?;
-        }
-        let encrypted_free_text=free_text.map(crypt::encrypt_string).transpose()?;
-        let invoice_id = tx.query(
-            "INSERT INTO invoices (firm_id,client_contact_id,competence_month,public_body_payer,free_text_encrypted,created_by)
+    Ok(())
+}
+
+/// Records whether the client is a company, when the request says so.
+async fn classify_client_tx(tx: &mut Transaction<'_>, req: &DraftRequest<'_>) -> laravel::Result<()> {
+    if let Some(is_company) = req.client_is_company {
+        tx.query("UPDATE contacts SET is_company=$1 WHERE firm_id=$2 AND id=$3 AND contact_type='client'")
+            .bind(is_company)
+            .bind(req.firm_id)
+            .bind(req.client_id)
+            .update()
+            .await?;
+        audit_contact_classification_tx(tx, req.firm_id, req.created_by, req.client_id).await?;
+    }
+    Ok(())
+}
+
+async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> laravel::Result<i64> {
+    lock_firm(tx, req.firm_id).await?;
+    ensure_client_tx(tx, req.firm_id, req.client_id).await?;
+    let created_by_member = member_id(tx, req.firm_id, req.created_by).await?;
+    classify_client_tx(tx, &req).await?;
+    let encrypted_free_text = req.free_text.map(crypt::encrypt_string).transpose()?;
+    let invoice_id = insert_draft_invoice(tx, &req, created_by_member, encrypted_free_text).await?;
+    for id in req.time_ids {
+        add_time_entry_item(tx, req.firm_id, req.client_id, invoice_id, id).await?;
+    }
+    for expense_id in req.expense_ids {
+        add_expense_item(tx, req.firm_id, req.client_id, invoice_id, req.created_by, expense_id).await?;
+    }
+    refresh_draft_total(tx, req.firm_id, invoice_id).await?;
+    audit_tx(
+        tx,
+        req.firm_id,
+        req.created_by,
+        "finance.invoice.draft_created",
+        invoice_id,
+        json!({"kind":"invoice"}),
+    )
+    .await?;
+    Ok(invoice_id)
+}
+
+async fn insert_draft_invoice(
+    tx: &mut Transaction<'_>,
+    req: &DraftRequest<'_>,
+    created_by_member: i64,
+    encrypted_free_text: Option<String>,
+) -> laravel::Result<i64> {
+    tx.query(
+        "INSERT INTO invoices (firm_id,client_contact_id,competence_month,public_body_payer,free_text_encrypted,created_by)
              VALUES ($1,$2,$3::date,$4,$5,$6) RETURNING id")
-            .bind(firm_id).bind(client_id).bind(competence_month).bind(public_body_payer).bind(encrypted_free_text).bind(created_by_member)
-            .scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?;
-        for id in ids {
-            // Resolve each supplied id independently so a foreign or hidden case cannot be inferred from validation.
-            let row = tx.query(
-                "SELECT te.legal_case_id,lc.contact_id,te.minutes,te.rate_cents_snapshot
+        .bind(req.firm_id).bind(req.client_id).bind(req.competence_month).bind(req.public_body_payer)
+        .bind(encrypted_free_text).bind(created_by_member)
+        .scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))
+}
+
+/// Attaches one approved, billable time entry of the client to the draft.
+async fn add_time_entry_item(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+    invoice_id: i64,
+    time_entry_id: i64,
+) -> laravel::Result<()> {
+    // Resolve each supplied id independently so a foreign or hidden case cannot be inferred from validation.
+    let row = tx.query(
+        "SELECT te.legal_case_id,lc.contact_id,te.minutes,te.rate_cents_snapshot
                  FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
                  WHERE te.firm_id=$1 AND te.id=$2 AND te.status='aprovado' AND te.billable AND te.invoice_id IS NULL FOR UPDATE OF te")
-                .bind(firm_id).bind(id).select_one_as::<(i64,Option<i64>,i32,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
-            if row.1 != Some(client_id) { return Err(laravel::abort(404)); }
-            let rate = row.3.ok_or_else(|| laravel::abort(422))?;
-            let amount = crate::services::timesheets::amount_cents(rate,row.2).ok_or_else(|| laravel::abort(422))?;
-            let encrypted = crypt::encrypt_string("Serviços advocatícios")?;
-            tx.query("INSERT INTO invoice_items (firm_id,invoice_id,kind,time_entry_id,description,quantity_minutes,amount_cents,reservation_active)
+        .bind(firm_id).bind(time_entry_id).select_one_as::<(i64,Option<i64>,i32,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
+    if row.1 != Some(client_id) {
+        return Err(laravel::abort(404));
+    }
+    let rate = row.3.ok_or_else(|| laravel::abort(422))?;
+    let amount = crate::services::timesheets::amount_cents(rate, row.2).ok_or_else(|| laravel::abort(422))?;
+    let encrypted = crypt::encrypt_string("Serviços advocatícios")?;
+    tx.query("INSERT INTO invoice_items (firm_id,invoice_id,kind,time_entry_id,description,quantity_minutes,amount_cents,reservation_active)
                 VALUES ($1,$2,'tempo',$3,$4,$5,$6,true)")
-                .bind(firm_id).bind(invoice_id).bind(id).bind(encrypted).bind(row.2).bind(amount).insert().await?;
-            tx.query("UPDATE time_entries SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND status='aprovado' AND invoice_id IS NULL")
-                .bind(invoice_id).bind(firm_id).bind(id).update().await?;
-        }
-        for expense_id in expense_ids {
-            let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,
+        .bind(firm_id).bind(invoice_id).bind(time_entry_id).bind(encrypted).bind(row.2).bind(amount).insert().await?;
+    tx.query(
+        "UPDATE time_entries SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND status='aprovado' AND invoice_id IS NULL",
+    )
+    .bind(invoice_id)
+    .bind(firm_id)
+    .bind(time_entry_id)
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// Attaches one reimbursable case expense to the draft and adds its item and audit entry.
+async fn add_expense_item(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+    invoice_id: i64,
+    created_by: i64,
+    expense_id: i64,
+) -> laravel::Result<()> {
+    let outstanding = check_expense_reimbursable(tx, firm_id, client_id, expense_id).await?;
+    attach_expense_to_invoice(tx, firm_id, invoice_id, expense_id).await?;
+    let encrypted = crypt::encrypt_string("Reembolso de despesas")?;
+    let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
+                SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,
+                    CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+                FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+                WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
+        .bind(firm_id).bind(invoice_id).bind(expense_id).bind(encrypted).bind(outstanding)
+        .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+    audit_tx(
+        tx,
+        firm_id,
+        created_by,
+        "finance.invoice.item_added",
+        invoice_id,
+        json!({"kind":"despesa","item_id":item_id}),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Locks the expense and checks it belongs to the client and is reimbursable; returns its outstanding cents.
+async fn check_expense_reimbursable(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+    expense_id: i64,
+) -> laravel::Result<i64> {
+    let (_case_id, contact, outstanding, invoice, status, funding, reimbursable, has_receipt, has_link, statement_linked) = tx.query("SELECT e.legal_case_id,lc.contact_id,
                 case_expense_outstanding_cents(e.firm_id,e.id),
                 e.invoice_id,e.status,e.funding_state,e.reimbursable,
                 EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
@@ -113,31 +261,47 @@ pub async fn create_draft_with_expenses(
                 e.client_fund_statement_id IS NOT NULL
                 FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                 WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
-                .bind(firm_id).bind(expense_id)
-                .select_one_as::<(i64,Option<i64>,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
-                .await?.ok_or_else(|| laravel::abort(404))?;
-            if expense.1 != Some(client_id) { return Err(laravel::abort(404)); }
-            if expense.3.is_some() || expense.4 != "registrada" || expense.5 != "adiantada_escritorio_pendente"
-                || !expense.6 || !expense.7 || expense.8 || expense.9 || expense.2 <= 0 {
-                return Err(field_error("expense_ids", "Selecione despesas reembolsáveis com comprovante disponível."));
-            }
-            tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)").statement().await?;
-            tx.query("UPDATE case_expenses SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND invoice_id IS NULL")
-                .bind(invoice_id).bind(firm_id).bind(expense_id).update().await?;
-            tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)").statement().await?;
-            let encrypted = crypt::encrypt_string("Reembolso de despesas")?;
-            let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
-                SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,
-                    CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
-                FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-                WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
-                .bind(firm_id).bind(invoice_id).bind(expense_id).bind(encrypted).bind(expense.2)
-                .scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
-            audit_tx(tx,firm_id,created_by,"finance.invoice.item_added",invoice_id,
-                json!({"kind":"despesa","item_id":item_id})).await?;
-        }
-        refresh_draft_total(tx, firm_id, invoice_id).await?;
-        audit_tx(tx,firm_id,created_by,"finance.invoice.draft_created",invoice_id,json!({"kind":"invoice"})).await?;
-        Ok(invoice_id)
-    }).await
+        .bind(firm_id).bind(expense_id)
+        .select_one_as::<(i64,Option<i64>,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
+        .await?.ok_or_else(|| laravel::abort(404))?;
+    if contact != Some(client_id) {
+        return Err(laravel::abort(404));
+    }
+    if invoice.is_some()
+        || status != "registrada"
+        || funding != "adiantada_escritorio_pendente"
+        || !reimbursable
+        || !has_receipt
+        || has_link
+        || statement_linked
+        || outstanding <= 0
+    {
+        return Err(field_error(
+            "expense_ids",
+            "Selecione despesas reembolsáveis com comprovante disponível.",
+        ));
+    }
+    Ok(outstanding)
+}
+
+/// Points the expense at the draft invoice while the case-expense invoice guard is switched on.
+pub(super) async fn attach_expense_to_invoice(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+    expense_id: i64,
+) -> laravel::Result<()> {
+    tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)")
+        .statement()
+        .await?;
+    tx.query("UPDATE case_expenses SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND invoice_id IS NULL")
+        .bind(invoice_id)
+        .bind(firm_id)
+        .bind(expense_id)
+        .update()
+        .await?;
+    tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)")
+        .statement()
+        .await?;
+    Ok(())
 }

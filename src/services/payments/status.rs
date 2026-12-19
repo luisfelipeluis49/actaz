@@ -11,45 +11,23 @@ pub(super) fn map_charge_status(status: &str) -> &'static str {
 }
 
 fn next_charge_status(current: &str, proposed: &str) -> String {
-    match current {
-        "recebido" => {
-            if proposed == "refundado" {
-                "refundado".to_owned()
-            } else {
-                "recebido".to_owned()
-            }
-        }
-        "pago_simulado" => "pago_simulado".to_owned(),
-        "pago_apos_cancelamento" => "pago_apos_cancelamento".to_owned(),
-        "refundado" => "refundado".to_owned(),
-        "requer_conciliacao" => "requer_conciliacao".to_owned(),
-        "cancelado" => {
-            if proposed == "recebido" || proposed == "pago_apos_cancelamento" {
-                "pago_apos_cancelamento".to_owned()
-            } else {
-                "cancelado".to_owned()
-            }
-        }
+    let next = match current {
+        "recebido" if proposed == "refundado" => "refundado",
+        "recebido" => "recebido",
+        "pago_simulado" | "pago_apos_cancelamento" | "refundado" | "requer_conciliacao" => current,
+        "cancelado" if matches!(proposed, "recebido" | "pago_apos_cancelamento") => "pago_apos_cancelamento",
+        "cancelado" => "cancelado",
         "cancelamento_pendente" => match proposed {
-            "cancelado" => "cancelado".to_owned(),
-            "erro" => "erro".to_owned(),
-            "recebido" | "pago_apos_cancelamento" => "pago_apos_cancelamento".to_owned(),
-            _ => "cancelamento_pendente".to_owned(),
+            "cancelado" | "erro" => proposed,
+            "recebido" | "pago_apos_cancelamento" => "pago_apos_cancelamento",
+            _ => "cancelamento_pendente",
         },
-        "confirmado" => match proposed {
-            "criando" | "aguardando_dados" | "pendente" | "erro" => "confirmado".to_owned(),
-            _ => proposed.to_owned(),
-        },
-        "pendente" => match proposed {
-            "criando" | "aguardando_dados" | "erro" => "pendente".to_owned(),
-            _ => proposed.to_owned(),
-        },
-        "aguardando_dados" => match proposed {
-            "criando" | "erro" => "aguardando_dados".to_owned(),
-            _ => proposed.to_owned(),
-        },
-        _ => proposed.to_owned(),
-    }
+        "confirmado" if matches!(proposed, "criando" | "aguardando_dados" | "pendente" | "erro") => "confirmado",
+        "pendente" if matches!(proposed, "criando" | "aguardando_dados" | "erro") => "pendente",
+        "aguardando_dados" if matches!(proposed, "criando" | "erro") => "aguardando_dados",
+        _ => proposed,
+    };
+    next.to_owned()
 }
 
 pub(crate) async fn transition_charge_status_tx(

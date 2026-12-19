@@ -1,4 +1,5 @@
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
+use laravel::db::Transaction;
 use laravel::http::UploadedFile;
 use laravel::{crypt, db, storage};
 use serde_json::json;
@@ -39,34 +40,105 @@ pub async fn store_receipt(
     let checksum = hex::encode(Sha256::digest(&bytes));
     let name = clean_filename(file.client_name());
     let encrypted_name = crypt::encrypt_string(&name)?;
-    let data_key = Encrypter::generate_key(Cipher::Aes256Gcm);
-    let data_encrypter = Encrypter::new(data_key.as_bytes(), Cipher::Aes256Gcm)?;
-    let encrypted_bytes = data_encrypter.encrypt(hex::encode(&bytes))?.into_bytes();
-    let encrypted_data_key = crypt::encrypt_string(&data_key)?;
-    let random = db::query!("SELECT gen_random_uuid()::text AS key")
-        .scalar::<String>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-    let key = format!("case-expenses/{firm_id}/{expense_id}/{random}.enc");
+    let (encrypted_bytes, encrypted_data_key) = encrypt_receipt_payload(&bytes)?;
+    let key = new_receipt_storage_key(firm_id, expense_id).await?;
     // TODO(#59): migrate receipt objects and metadata into the Vault when it lands.
     let disk = storage::disk(CASE_EXPENSE_RECEIPTS_DISK)?;
     disk.put(&key, encrypted_bytes).await?;
-    let result = db::transaction(async |tx| {
-        let status = tx.query("SELECT status FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(expense_id).scalar::<String>().await?.ok_or_else(|| laravel::abort(404))?;
-        if status != "registrada" { return Err(field_error("receipt", "Só é possível anexar comprovantes a despesas registradas.")); }
-        let id = tx.query("INSERT INTO case_expense_receipts (firm_id,expense_id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted,data_key_encrypted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
-            .bind(firm_id).bind(expense_id).bind(&key).bind(checksum).bind(bytes.len() as i64).bind(mime).bind(encrypted_name).bind(encrypted_data_key)
-            .insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
-        audit(tx, firm_id, audit_user_id, "finance.expense.receipt_added", "CaseExpenseReceipt", id,
-            json!({"kind":"receipt","expense_id":expense_id})).await?;
-        Ok(id)
-    }).await;
+    let metadata = ReceiptMetadata {
+        checksum,
+        size_bytes: bytes.len() as i64,
+        mime,
+        name_encrypted: encrypted_name,
+        data_key_encrypted: encrypted_data_key,
+    };
+    let result =
+        db::transaction(async |tx| insert_receipt_tx(tx, firm_id, expense_id, audit_user_id, &key, metadata).await)
+            .await;
     if result.is_err() && disk.delete(&key).await.is_err() {
         let _ = db::query!("INSERT INTO case_expense_receipt_deletion_outbox(firm_id,storage_key) VALUES ({firm_id},{key}) ON CONFLICT (firm_id,storage_key) DO NOTHING")
             .insert().await;
     }
     result
+}
+
+/// Encrypted receipt fields written next to the stored object.
+struct ReceiptMetadata {
+    checksum: String,
+    size_bytes: i64,
+    mime: &'static str,
+    name_encrypted: String,
+    data_key_encrypted: String,
+}
+
+/// Encrypts the receipt bytes under a fresh data key; returns the ciphertext and the encrypted data key.
+fn encrypt_receipt_payload(bytes: &[u8]) -> laravel::Result<(Vec<u8>, String)> {
+    let data_key = Encrypter::generate_key(Cipher::Aes256Gcm);
+    let data_encrypter = Encrypter::new(data_key.as_bytes(), Cipher::Aes256Gcm)?;
+    let encrypted_bytes = data_encrypter.encrypt(hex::encode(bytes))?.into_bytes();
+    let encrypted_data_key = crypt::encrypt_string(&data_key)?;
+    Ok((encrypted_bytes, encrypted_data_key))
+}
+
+async fn new_receipt_storage_key(firm_id: i64, expense_id: i64) -> laravel::Result<String> {
+    let random = db::query!("SELECT gen_random_uuid()::text AS key")
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+    Ok(format!("case-expenses/{firm_id}/{expense_id}/{random}.enc"))
+}
+
+/// Receipts can only be attached while the expense is still registered (row locked for the insert).
+async fn ensure_expense_registered_tx(tx: &mut Transaction<'_>, firm_id: i64, expense_id: i64) -> laravel::Result<()> {
+    let status = tx
+        .query("SELECT status FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(expense_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if status != "registrada" {
+        return Err(field_error(
+            "receipt",
+            "Só é possível anexar comprovantes a despesas registradas.",
+        ));
+    }
+    Ok(())
+}
+
+async fn insert_receipt_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    expense_id: i64,
+    audit_user_id: i64,
+    key: &str,
+    metadata: ReceiptMetadata,
+) -> laravel::Result<i64> {
+    ensure_expense_registered_tx(tx, firm_id, expense_id).await?;
+    let id = tx
+        .query("INSERT INTO case_expense_receipts (firm_id,expense_id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted,data_key_encrypted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
+        .bind(firm_id)
+        .bind(expense_id)
+        .bind(key)
+        .bind(metadata.checksum)
+        .bind(metadata.size_bytes)
+        .bind(metadata.mime)
+        .bind(metadata.name_encrypted)
+        .bind(metadata.data_key_encrypted)
+        .insert_returning_id()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+    audit(
+        tx,
+        firm_id,
+        audit_user_id,
+        "finance.expense.receipt_added",
+        "CaseExpenseReceipt",
+        id,
+        json!({"kind":"receipt","expense_id":expense_id}),
+    )
+    .await?;
+    Ok(id)
 }
 
 pub async fn download_receipt(firm_id: i64, receipt_id: i64) -> laravel::Result<(Vec<u8>, String, String)> {
