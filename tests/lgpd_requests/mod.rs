@@ -1,8 +1,12 @@
 use std::io::Read as _;
 
-use app::models::{Firm, FirmUser, Profile, User};
+use app::mail::PortalLoginCodeMail;
+use app::models::{Contact, Firm, FirmUser, Profile, User};
+use app::services::portal;
 use flate2::read::DeflateDecoder;
+use laravel::mail;
 use laravel::model::create;
+use laravel::testing::{TestResponse, prelude::*};
 
 mod erasure;
 mod exports;
@@ -15,6 +19,36 @@ struct LgpdFixture {
     admin_a2: User,
     collaborator: User,
     admin_b: User,
+}
+
+async fn add_active_member(
+    firm: &Firm,
+    profile: &Profile,
+    name: &'static str,
+    email: &'static str,
+) -> laravel::Result<User> {
+    let user = create!(User::factory() {
+        name: name,
+        email: email,
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: user.id,
+        profile_id: profile.id,
+        active: true,
+    })
+    .await?;
+    Ok(user)
+}
+
+async fn escritorio_b_admin(profile: &Profile) -> laravel::Result<User> {
+    let firm_b = create!(Firm::factory() {
+        name: "Escritório B",
+        slug: "escritorio-b",
+    })
+    .await?;
+    add_active_member(&firm_b, profile, "Admin B", "admin@escritoriob.com.br").await
 }
 
 async fn setup_fixture() -> laravel::Result<LgpdFixture> {
@@ -40,36 +74,14 @@ async fn setup_fixture() -> laravel::Result<LgpdFixture> {
         .await?
         .expect("admin profile");
 
-    let admin_a2 = create!(User::factory() {
-        name: "Segunda Administradora",
-        email: "admin2@gammarogoncalves.com.br",
-    })
+    let admin_a2 = add_active_member(
+        &firm_a,
+        &admin_profile,
+        "Segunda Administradora",
+        "admin2@gammarogoncalves.com.br",
+    )
     .await?;
-    create!(FirmUser {
-        firm_id: firm_a.id,
-        user_id: admin_a2.id,
-        profile_id: admin_profile.id,
-        active: true,
-    })
-    .await?;
-
-    let firm_b = create!(Firm::factory() {
-        name: "Escritório B",
-        slug: "escritorio-b",
-    })
-    .await?;
-    let admin_b = create!(User::factory() {
-        name: "Admin B",
-        email: "admin@escritoriob.com.br",
-    })
-    .await?;
-    create!(FirmUser {
-        firm_id: firm_b.id,
-        user_id: admin_b.id,
-        profile_id: admin_profile.id,
-        active: true,
-    })
-    .await?;
+    let admin_b = escritorio_b_admin(&admin_profile).await?;
 
     Ok(LgpdFixture {
         firm_a,
@@ -78,6 +90,31 @@ async fn setup_fixture() -> laravel::Result<LgpdFixture> {
         collaborator,
         admin_b,
     })
+}
+
+async fn portal_login(
+    app: &Application,
+    f: &LgpdFixture,
+    contact: &Contact,
+    email: &str,
+) -> laravel::Result<TestResponse> {
+    let mail = mail::fake();
+    portal::invite_contact(&f.firm_a, contact, f.admin_a.id, None, None).await?;
+    app.post("/portal/entrar")
+        .form([("email", email)])
+        .await
+        .assert_redirect_to("/portal/codigo");
+    let sent = mail.sent::<PortalLoginCodeMail>();
+    let magic_token = sent[0]
+        .mailable()
+        .magic_url
+        .split("token=")
+        .nth(1)
+        .expect("token")
+        .to_string();
+    let login_res = app.get(format!("/portal/magic?token={magic_token}")).await;
+    login_res.assert_redirect_to("/portal");
+    Ok(login_res)
 }
 
 fn find_zip_entry(zip_bytes: &[u8], filename: &str) -> Option<String> {

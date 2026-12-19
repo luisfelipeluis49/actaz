@@ -4,26 +4,20 @@ use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use super::setup_fixture;
+use super::{LgpdFixture, setup_fixture};
 
-#[laravel::test]
-async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards(
-    _: Application,
-) -> laravel::Result<()> {
+fn assert_zip_entry_names_rejected() {
     // ZIP entry name validation.
     assert!(zip::build_zip(&[("", b"x")]).is_err());
     assert!(zip::build_zip(&[("../evil.txt", b"x")]).is_err());
     assert!(zip::build_zip(&[("a/b.txt", b"x")]).is_err());
     assert!(zip::build_zip(&[(r"a\b.txt", b"x")]).is_err());
+}
 
-    let f = setup_fixture().await?;
-    let contact = create!(Contact::factory() {
-        firm_id: f.firm_a.id,
-        name: "Boundary Titular",
-        email: Some("boundary@exemplo.com.br".to_string()),
-    })
-    .await?;
-
+async fn cancelled_terminal_requests(
+    f: &LgpdFixture,
+    contact: &Contact,
+) -> laravel::Result<(DataSubjectRequest, DataSubjectRequest)> {
     // Terminal guards on record_correction and execute_consent_revocation.
     let corr = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "correcao").await?;
     let corr =
@@ -50,7 +44,15 @@ async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards
             .await
             .is_err()
     );
+    Ok((corr, rev))
+}
 
+async fn backdate_and_add_open_request(
+    f: &LgpdFixture,
+    contact: &Contact,
+    corr: &DataSubjectRequest,
+    rev: &DataSubjectRequest,
+) -> laravel::Result<DataSubjectRequest> {
     // Pseudonymization boundary using (created_at AT TIME ZONE 'America/Sao_Paulo')::date < cutoff:
     // Set created_at on `corr` to 2020-01-10 02:00 UTC (2020-01-09 23:00 America/Sao_Paulo)
     // and on `rev` to 2020-01-10 04:00 UTC (2020-01-10 01:00 America/Sao_Paulo).
@@ -69,7 +71,14 @@ async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards
     db::query!("UPDATE data_subject_requests SET created_at = '2019-01-01T12:00:00Z' WHERE id = {open.id}")
         .update()
         .await?;
+    Ok(open)
+}
 
+async fn assert_purge_boundary(
+    corr: &DataSubjectRequest,
+    rev: &DataSubjectRequest,
+    open: &DataSubjectRequest,
+) -> laravel::Result<()> {
     let today: laravel::time::civil::Date = "2025-01-10".parse().expect("date");
     let count = lgpd_requests::purge_expired(today).await?;
     assert_eq!(count, 1);
@@ -91,6 +100,26 @@ async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards
             .pseudonymized_at
             .is_none()
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards(
+    _: Application,
+) -> laravel::Result<()> {
+    assert_zip_entry_names_rejected();
+
+    let f = setup_fixture().await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Boundary Titular",
+        email: Some("boundary@exemplo.com.br".to_string()),
+    })
+    .await?;
+
+    let (corr, rev) = cancelled_terminal_requests(&f, &contact).await?;
+    let open = backdate_and_add_open_request(&f, &contact, &corr, &rev).await?;
+    assert_purge_boundary(&corr, &rev, &open).await?;
 
     Ok(())
 }

@@ -127,15 +127,7 @@ async fn recalculating_reruns_the_engine_with_the_confirmed_trigger_date(app: Ap
         "one more day of availability moves it"
     );
 
-    app.post(decision_path(&review))
-        .acting_as(&w.admin_a)
-        .form([
-            ("decision", "recalculate".to_string()),
-            ("trigger_date", new_trigger.to_string()),
-            ("confirmed_fatal_deadline", fatal.clone()),
-        ])
-        .await
-        .assert_redirect();
+    recalculate_with_confirmed_date(&app, &w, &review, new_trigger, fatal.clone()).await;
 
     let deadline = Deadline::find_or_fail(w.deadline.id).await?;
     assert_eq!(deadline.fatal_deadline.to_string(), fatal);
@@ -194,64 +186,13 @@ async fn cancelling_requires_a_reason_and_closes_the_deadline(app: Application) 
     import(w.firm_a.id, vec![cancelled()]).await?;
     let review = pending(w.deadline.id).await?;
 
-    app.post(decision_path(&review))
-        .acting_as(&w.admin_a)
-        .form([("decision", "cancel")])
-        .await
-        .assert_invalid_messages(&[("reason", "Informe o motivo do cancelamento do prazo.")]);
+    assert_reason_is_required(&app, &w, &review).await;
 
-    app.post(decision_path(&review))
-        .acting_as(&w.admin_a)
-        .form([
-            ("decision", "cancel"),
-            ("reason", "Publicação cancelada pelo tribunal."),
-        ])
-        .await
-        .assert_redirect();
+    cancel_with_reason(&app, &w, &review).await?;
 
-    let deadline = Deadline::find_or_fail(w.deadline.id).await?;
-    assert!(deadline.cancelled_at.is_some());
-    assert_eq!(deadline.cancelled_by_id, Some(w.admin_a.id));
-    assert_eq!(
-        deadline.cancellation_reason.as_deref(),
-        Some("Publicação cancelada pelo tribunal.")
-    );
-    assert!(deadline.completed_at.is_none());
-    assert_eq!(PublicationReview::find_or_fail(review.id).await?.status, "cancelled");
+    assert_cancelled_leaves_open_list(&app, &w).await;
 
-    let log = ActivityLog::query()
-        .filter(ActivityLog::action.eq("deadline.cancelled") & ActivityLog::subject_id.eq(w.deadline.id))
-        .first()
-        .await?
-        .expect("logged");
-    assert!(
-        !log.metadata.to_string().contains("tribunal"),
-        "free-text reason is not logged"
-    );
-
-    // A cancelled deadline is closed: gone from the open list.
-    app.get("/erp/juridico/prazos")
-        .acting_as(&w.admin_a)
-        .await
-        .assert_inertia()
-        .has_count("deadlines", 0)
-        .has_count("publication_reviews", 0);
-
-    // ...and closed to the #29 workflow: it can't be started, filed or completed any more.
-    app.post(format!("/erp/juridico/prazos/{}/inicio", w.deadline.id))
-        .acting_as(&w.admin_a)
-        .await
-        .assert_invalid_messages(&[("workflow", "Este prazo foi cancelado e não admite mais andamento.")]);
-    app.get(format!("/erp/juridico/prazos/{}", w.deadline.id))
-        .acting_as(&w.admin_a)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .satisfies::<Option<String>>("deadline.cancelled_on", |on| on.is_some())
-        .equals("abilities.assign", false)
-        .equals("abilities.start", false)
-        .equals("abilities.file", false)
-        .equals("abilities.check", false);
+    assert_cancelled_is_closed_to_workflow(&app, &w).await;
     let deadline = Deadline::find_or_fail(w.deadline.id).await?;
     assert!(
         deadline
@@ -351,4 +292,90 @@ async fn a_publication_decision_supersedes_a_pending_calendar_review(app: Applic
     );
 
     Ok(())
+}
+
+async fn recalculate_with_confirmed_date(
+    app: &Application,
+    w: &World,
+    review: &PublicationReview,
+    new_trigger: Date,
+    fatal: String,
+) {
+    app.post(decision_path(review))
+        .acting_as(&w.admin_a)
+        .form([
+            ("decision", "recalculate".to_string()),
+            ("trigger_date", new_trigger.to_string()),
+            ("confirmed_fatal_deadline", fatal.clone()),
+        ])
+        .await
+        .assert_redirect();
+}
+
+async fn assert_reason_is_required(app: &Application, w: &World, review: &PublicationReview) {
+    app.post(decision_path(review))
+        .acting_as(&w.admin_a)
+        .form([("decision", "cancel")])
+        .await
+        .assert_invalid_messages(&[("reason", "Informe o motivo do cancelamento do prazo.")]);
+}
+
+async fn cancel_with_reason(app: &Application, w: &World, review: &PublicationReview) -> laravel::Result<()> {
+    app.post(decision_path(review))
+        .acting_as(&w.admin_a)
+        .form([
+            ("decision", "cancel"),
+            ("reason", "Publicação cancelada pelo tribunal."),
+        ])
+        .await
+        .assert_redirect();
+
+    let deadline = Deadline::find_or_fail(w.deadline.id).await?;
+    assert!(deadline.cancelled_at.is_some());
+    assert_eq!(deadline.cancelled_by_id, Some(w.admin_a.id));
+    assert_eq!(
+        deadline.cancellation_reason.as_deref(),
+        Some("Publicação cancelada pelo tribunal.")
+    );
+    assert!(deadline.completed_at.is_none());
+    assert_eq!(PublicationReview::find_or_fail(review.id).await?.status, "cancelled");
+
+    let log = ActivityLog::query()
+        .filter(ActivityLog::action.eq("deadline.cancelled") & ActivityLog::subject_id.eq(w.deadline.id))
+        .first()
+        .await?
+        .expect("logged");
+    assert!(
+        !log.metadata.to_string().contains("tribunal"),
+        "free-text reason is not logged"
+    );
+    Ok(())
+}
+
+async fn assert_cancelled_leaves_open_list(app: &Application, w: &World) {
+    // A cancelled deadline is closed: gone from the open list.
+    app.get("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .has_count("deadlines", 0)
+        .has_count("publication_reviews", 0);
+}
+
+async fn assert_cancelled_is_closed_to_workflow(app: &Application, w: &World) {
+    // ...and closed to the #29 workflow: it can't be started, filed or completed any more.
+    app.post(format!("/erp/juridico/prazos/{}/inicio", w.deadline.id))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_invalid_messages(&[("workflow", "Este prazo foi cancelado e não admite mais andamento.")]);
+    app.get(format!("/erp/juridico/prazos/{}", w.deadline.id))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies::<Option<String>>("deadline.cancelled_on", |on| on.is_some())
+        .equals("abilities.assign", false)
+        .equals("abilities.start", false)
+        .equals("abilities.file", false)
+        .equals("abilities.check", false);
 }

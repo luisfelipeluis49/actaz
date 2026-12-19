@@ -118,6 +118,6 @@ async fn seed_other_firm_admin(firm_b: &Firm) -> laravel::Result<User> {
         email: "admin-b@outro.com.br",
     })
     .await?;
-    add_member(&firm_b, &admin_b, admin_profile.id).await?;
+    add_member(firm_b, &admin_b, admin_profile.id).await?;
     Ok(admin_b)
 }

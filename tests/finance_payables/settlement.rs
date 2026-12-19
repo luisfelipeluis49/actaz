@@ -48,7 +48,7 @@ async fn assert_partial_settlement_rules(
     id: i64,
 ) -> laravel::Result<()> {
     app.post(format!("/erp/financeiro/lancamentos/{first}/estornos"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"reason":"Ajuste","occurred_on":"2027-02-03"}))
         .await
         .assert_status(422);

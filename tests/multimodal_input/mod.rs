@@ -56,29 +56,31 @@ impl RecordingProvider {
     }
 }
 
+fn transcript_completion(text: String) -> AgentCompletion {
+    AgentCompletion {
+        content: text,
+        provider: "fake".to_string(),
+        model: "fake-fast-v1".to_string(),
+        tool_calls: Vec::new(),
+        citations: Vec::new(),
+        finish_reason: Some("completed".to_string()),
+        usage: Some(TokenUsage {
+            input_tokens: Some(15),
+            output_tokens: Some(25),
+            thought_tokens: None,
+            total_tokens: Some(40),
+        }),
+        request_id: Some("req-multimodal".to_string()),
+        continuation: None,
+    }
+}
+
 impl LlmProvider for RecordingProvider {
     fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
         self.requests.lock().unwrap().push(request.clone());
         let reply = self.transcript_reply.lock().unwrap().clone();
         if let Some(text) = reply {
-            return Box::pin(async move {
-                Ok(AgentCompletion {
-                    content: text,
-                    provider: "fake".to_string(),
-                    model: "fake-fast-v1".to_string(),
-                    tool_calls: Vec::new(),
-                    citations: Vec::new(),
-                    finish_reason: Some("completed".to_string()),
-                    usage: Some(TokenUsage {
-                        input_tokens: Some(15),
-                        output_tokens: Some(25),
-                        thought_tokens: None,
-                        total_tokens: Some(40),
-                    }),
-                    request_id: Some("req-multimodal".to_string()),
-                    continuation: None,
-                })
-            });
+            return Box::pin(async move { Ok(transcript_completion(text)) });
         }
         self.inner.complete(request)
     }

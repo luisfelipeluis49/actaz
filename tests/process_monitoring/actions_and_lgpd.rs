@@ -59,11 +59,7 @@ async fn pages_load_for_managers_only(app: Application) -> laravel::Result<()> {
 
 // --- LGPD, rotation, retention and member removal -------------------------------------------------------------------------
 
-#[laravel::test]
-async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_references(
-    _: Application,
-) -> laravel::Result<()> {
-    let w = world().await?;
+async fn seed_contact_with_cases(w: &World) -> laravel::Result<(Contact, LegalCase, LegalCase)> {
     let contact = create!(Contact::factory() { firm_id: w.firm.id, name: "Maria Cliente" }).await?;
     let open = create!(LegalCase::factory() {
         firm_id: w.firm.id,
@@ -72,27 +68,17 @@ async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_reference
         contact_id: Some(contact.id),
     })
     .await?;
-    let mut sealed = create!(LegalCase::factory() {
+    let sealed = create!(LegalCase::factory() {
         firm_id: w.firm.id,
         title: "Caso sigiloso",
         case_number: Some(OTHER_CASE_NUMBER.to_string()),
         contact_id: Some(contact.id),
     })
     .await?;
-    let open_monitor = process_monitoring::enable(w.firm.id, w.admin.id, &open, "fake").await?;
-    process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await?;
-    let fake = FakeProcessDataSource::new();
-    fake.add(CNJ_DIGITS, movement("o-1", 1_790_000_000, "Andamento público"));
-    fake.add(OTHER_DIGITS, movement("s-1", 1_790_000_000, SECRET_TEXT));
-    let (limiter, _) = limiter();
-    Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
-    // Sealed after it was monitored (a sealed case cannot be enabled any more): its movements stay out of the export.
-    sealed.seal(w.admin.id).await?;
+    Ok((contact, open, sealed))
+}
 
-    let package = build_contact_export_package(w.firm.id, contact.id).await?;
-    assert_eq!(package.process_movements.len(), 1);
-    assert_eq!(package.process_movements[0].description, "Andamento público");
-
+async fn member_removal_cuts_references(w: &World, open: &LegalCase, open_monitor: i64) -> laravel::Result<()> {
     // Member removal: the user references on monitors and movements are cut, the rows stay.
     let m = db::query!("SELECT id, revision FROM process_movements WHERE monitor_id = {open_monitor}")
         .select_as::<(i64, i64)>()
@@ -111,6 +97,30 @@ async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_reference
         .scalar::<i64>()
         .await?;
     assert_eq!(creators, Some(0));
+    Ok(())
+}
+
+#[laravel::test]
+async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_references(
+    _: Application,
+) -> laravel::Result<()> {
+    let w = world().await?;
+    let (contact, open, mut sealed) = seed_contact_with_cases(&w).await?;
+    let open_monitor = process_monitoring::enable(w.firm.id, w.admin.id, &open, "fake").await?;
+    process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await?;
+    let fake = FakeProcessDataSource::new();
+    fake.add(CNJ_DIGITS, movement("o-1", 1_790_000_000, "Andamento público"));
+    fake.add(OTHER_DIGITS, movement("s-1", 1_790_000_000, SECRET_TEXT));
+    let (limiter, _) = limiter();
+    Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
+    // Sealed after it was monitored (a sealed case cannot be enabled any more): its movements stay out of the export.
+    sealed.seal(w.admin.id).await?;
+
+    let package = build_contact_export_package(w.firm.id, contact.id).await?;
+    assert_eq!(package.process_movements.len(), 1);
+    assert_eq!(package.process_movements[0].description, "Andamento público");
+
+    member_removal_cuts_references(&w, &open, open_monitor).await?;
     Ok(())
 }
 
@@ -157,12 +167,9 @@ fn with_previous_key() -> Application {
         .create()
 }
 
-#[laravel::test(app = with_previous_key)]
-async fn key_rotation_rewraps_the_cnj_and_the_movement_text(app: Application) -> laravel::Result<()> {
-    use laravel::crypt::{Cipher, Encrypted, Encrypter};
+async fn seed_previous_key_rows(w: &World, legal_case: &LegalCase) -> laravel::Result<(i64, String)> {
+    use laravel::crypt::{Cipher, Encrypter};
 
-    let w = world().await?;
-    let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let old = Encrypter::new("0123456789abcdef0123456789abcdef", Cipher::Aes256Cbc)?;
     let cnj = old.encrypt_string(CNJ_DIGITS)?;
     let monitor_id = db::query!(
@@ -180,6 +187,16 @@ async fn key_rotation_rewraps_the_cnj_and_the_movement_text(app: Application) ->
     )
     .statement()
     .await?;
+    Ok((monitor_id, digest))
+}
+
+#[laravel::test(app = with_previous_key)]
+async fn key_rotation_rewraps_the_cnj_and_the_movement_text(app: Application) -> laravel::Result<()> {
+    use laravel::crypt::Encrypted;
+
+    let w = world().await?;
+    let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
+    let (monitor_id, digest) = seed_previous_key_rows(&w, &legal_case).await?;
 
     app.command("sealed:rotate-keys").await.assert_successful();
 
@@ -206,6 +223,24 @@ async fn key_rotation_rewraps_the_cnj_and_the_movement_text(app: Application) ->
 
 // --- Source guards -----------------------------------------------------------------------------------------------------
 
+fn assert_no_movement_reads_under(root: &std::path::Path, dir: &str) {
+    use std::fs;
+
+    let mut stack = vec![root.join(dir)];
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(fs::read_dir(&path).expect("dir").flatten().map(|e| e.path()));
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            let content = fs::read_to_string(&path).expect("read");
+            assert!(
+                !content.contains("process_movements"),
+                "{} reads movements",
+                path.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_code() {
     use std::fs;
@@ -220,19 +255,7 @@ fn llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_
         "src/services/whatsapp",
         "src/services/channel_capture",
     ] {
-        let mut stack = vec![root.join(dir)];
-        while let Some(path) = stack.pop() {
-            if path.is_dir() {
-                stack.extend(fs::read_dir(&path).expect("dir").flatten().map(|e| e.path()));
-            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-                let content = fs::read_to_string(&path).expect("read");
-                assert!(
-                    !content.contains("process_movements"),
-                    "{} reads movements",
-                    path.display()
-                );
-            }
-        }
+        assert_no_movement_reads_under(&root, dir);
     }
     // The module itself never calls an LLM, never scrapes and has no DataJud adapter.
     let mut stack = vec![root.join("src/services/process_monitoring")];

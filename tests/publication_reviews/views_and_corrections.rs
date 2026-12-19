@@ -8,43 +8,11 @@ async fn pending_reviews_show_on_prazos_the_case_page_and_the_agenda(app: Applic
     import(w.firm_a.id, vec![cancelled()]).await?;
     let review = pending(w.deadline.id).await?;
 
-    app.get("/erp/juridico/prazos")
-        .acting_as(&w.admin_a)
-        .await
-        .assert_inertia()
-        .component("Erp/Law/Deadlines/Index")
-        .has_count("publication_reviews", 1)
-        .equals("publication_reviews.0.id", review.id)
-        .equals("publication_reviews.0.deadline_id", w.deadline.id)
-        .equals("publication_reviews.0.kind", "cancelled")
-        .equals("publication_reviews.0.case_label", CASE_NUMBER);
+    assert_prazos_lists_review(&app, &w, &review).await;
 
-    app.get(format!("/erp/juridico/cases/{}", w.case_a.id))
-        .acting_as(&w.admin_a)
-        .await
-        .assert_inertia()
-        .equals("deadlines.0.publication_review_id", review.id);
+    assert_case_and_agenda_show_review(&app, &w, &review).await;
 
-    let fatal = w.deadline.fatal_deadline;
-    app.get(format!("/erp/juridico/agenda?view=list&from={fatal}&to={fatal}"))
-        .acting_as(&w.admin_a)
-        .await
-        .assert_inertia()
-        .satisfies("items", |items: Vec<Value>| {
-            items
-                .iter()
-                .any(|i| i["kind"] == "deadline" && i["publication_review_id"] == review.id)
-        });
-
-    app.get(review_path(&review))
-        .acting_as(&w.admin_a)
-        .await
-        .assert_inertia()
-        .component("Erp/Law/PublicationReviews/Show")
-        .equals("review.status", "pending")
-        .equals("deadline.id", w.deadline.id)
-        .equals("legal_case.case_number", CASE_NUMBER)
-        .equals("can_decide", true);
+    assert_review_page_shows_pending(&app, &w, &review).await;
 
     Ok(())
 }
@@ -250,4 +218,48 @@ async fn only_availability_triggered_deadlines_get_a_corrected_date(app: Applica
         .equals("review.kind", KIND_CHANGED)
         .equals("correction", Value::Null);
     Ok(())
+}
+
+async fn assert_prazos_lists_review(app: &Application, w: &World, review: &PublicationReview) {
+    app.get("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .component("Erp/Law/Deadlines/Index")
+        .has_count("publication_reviews", 1)
+        .equals("publication_reviews.0.id", review.id)
+        .equals("publication_reviews.0.deadline_id", w.deadline.id)
+        .equals("publication_reviews.0.kind", "cancelled")
+        .equals("publication_reviews.0.case_label", CASE_NUMBER);
+}
+
+async fn assert_case_and_agenda_show_review(app: &Application, w: &World, review: &PublicationReview) {
+    app.get(format!("/erp/juridico/cases/{}", w.case_a.id))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .equals("deadlines.0.publication_review_id", review.id);
+
+    let fatal = w.deadline.fatal_deadline;
+    app.get(format!("/erp/juridico/agenda?view=list&from={fatal}&to={fatal}"))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .satisfies("items", |items: Vec<Value>| {
+            items
+                .iter()
+                .any(|i| i["kind"] == "deadline" && i["publication_review_id"] == review.id)
+        });
+}
+
+async fn assert_review_page_shows_pending(app: &Application, w: &World, review: &PublicationReview) {
+    app.get(review_path(review))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .component("Erp/Law/PublicationReviews/Show")
+        .equals("review.status", "pending")
+        .equals("deadline.id", w.deadline.id)
+        .equals("legal_case.case_number", CASE_NUMBER)
+        .equals("can_decide", true);
 }
