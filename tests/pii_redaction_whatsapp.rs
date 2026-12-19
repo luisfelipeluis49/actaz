@@ -27,15 +27,20 @@ fn app_with_whatsapp_and_gemini() -> Application {
         .create()
 }
 
+fn text_message_value(from: &str, body: &str, ts: i64) -> serde_json::Value {
+    json!({
+        "messaging_product": "whatsapp",
+        "metadata": {"display_phone_number": "+5511999990000", "phone_number_id": "pn-pii"},
+        "contacts": [{"profile": {"name": "Maria Silva"}, "wa_id": from}],
+        "messages": [{"from": from, "id": "wamid.pii1", "timestamp": ts.to_string(), "type": "text", "text": {"body": body}}]
+    })
+}
+
 fn signed_payload(from: &str, body: &str, ts: i64) -> (Vec<u8>, String) {
+    let change = json!({"field": "messages", "value": text_message_value(from, body, ts)});
     let payload = serde_json::to_vec(&json!({
         "object": "whatsapp_business_account",
-        "entry": [{"id": "waba-1", "changes": [{"field": "messages", "value": {
-            "messaging_product": "whatsapp",
-            "metadata": {"display_phone_number": "+5511999990000", "phone_number_id": "pn-pii"},
-            "contacts": [{"profile": {"name": "Maria Silva"}, "wa_id": from}],
-            "messages": [{"from": from, "id": "wamid.pii1", "timestamp": ts.to_string(), "type": "text", "text": {"body": body}}]
-        }}]}]
+        "entry": [{"id": "waba-1", "changes": [change]}]
     }))
     .unwrap();
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(SECRET.as_bytes()).unwrap();

@@ -31,17 +31,7 @@ async fn seed() -> laravel::Result<Fixture> {
         slug: "outro-escritorio",
     })
     .await?;
-    let admin_profile = Profile::query()
-        .filter(Profile::name.eq("Administrator"))
-        .first()
-        .await?
-        .expect("seeded profile");
-    let admin_b = create!(User::factory() {
-        name: "Admin B",
-        email: "admin-b@outro.com.br",
-    })
-    .await?;
-    add_member(&firm_b, &admin_b, admin_profile.id).await?;
+    let admin_b = seed_other_firm_admin(&firm_b).await?;
 
     let case_a = create!(LegalCase::factory() {
         firm_id: firm_a.id,
@@ -115,4 +105,19 @@ fn derived_deadline_form(rule: &str, trigger_date: &str) -> Vec<(&'static str, S
         ("trigger_date", trigger_date.to_string()),
         ("soft_offset_days", "2".to_string()),
     ]
+}
+
+async fn seed_other_firm_admin(firm_b: &Firm) -> laravel::Result<User> {
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("seeded profile");
+    let admin_b = create!(User::factory() {
+        name: "Admin B",
+        email: "admin-b@outro.com.br",
+    })
+    .await?;
+    add_member(&firm_b, &admin_b, admin_profile.id).await?;
+    Ok(admin_b)
 }

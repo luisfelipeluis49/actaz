@@ -1,4 +1,4 @@
-use super::{PDF_V1, fixture};
+use super::{Fixture, PDF_V1, fixture, store_pdf_v1};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LegalCase, VaultDisposalTerm, VaultDocument, VaultDocumentLifecycleLog};
 use app::services::ged;
@@ -10,16 +10,7 @@ use laravel::testing::prelude::*;
 use laravel::{db, storage};
 use serde_json::json;
 
-#[laravel::test]
-async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let _disk = storage::fake(VAULT_DISK)?;
-    let contact = create!(Contact::factory() {
-        firm_id: f.firm.id,
-        name: "Titular Digitalizado",
-    })
-    .await?;
-
+async fn digitized_upload_flow(app: &Application, f: &Fixture, contact: &Contact) {
     // Missing digitization fields when origin = digitalizado is rejected
     app.post("/erp/juridico/documentos")
         .acting_as(&f.admin)
@@ -49,7 +40,9 @@ async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application
         .attach("file", Attachment::from_data(PDF_V1.to_vec(), "scan.pdf"))
         .await
         .assert_status(302);
+}
 
+async fn hide_contact_document_as_sigiloso(f: &Fixture, contact: &Contact) -> laravel::Result<()> {
     // Also add a sigiloso document for the same contact (must be excluded from LGPD export)
     let sigiloso_doc = vault::store_bytes(
         f.firm.id,
@@ -71,6 +64,21 @@ async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application
     )
     .update()
     .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm.id,
+        name: "Titular Digitalizado",
+    })
+    .await?;
+
+    digitized_upload_flow(&app, &f, &contact).await;
+    hide_contact_document_as_sigiloso(&f, &contact).await?;
 
     let pkg = build_contact_export_package(f.firm.id, contact.id).await?;
     assert_eq!(pkg.vault_documents.len(), 1);
@@ -83,11 +91,7 @@ async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application
     Ok(())
 }
 
-#[laravel::test]
-async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let _disk = storage::fake(VAULT_DISK)?;
-
+async fn retention_floor_and_extension(app: &Application, f: &Fixture) {
     // Cannot shorten below legal floor (5 years for contract)
     app.post("/adm/eliminacao-documentos/politicas")
         .acting_as(&f.admin)
@@ -102,13 +106,9 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
         .json(json!({ "document_kind": "contract", "retention_years": 7 }))
         .await
         .assert_status(302);
+}
 
-    // Case-linked document gets retention_ends_on when case closes
-    let legal_case = create!(LegalCase::factory() {
-        firm_id: f.firm.id,
-        status: "active",
-    })
-    .await?;
+async fn store_case_linked_doc(f: &Fixture, legal_case: &LegalCase) -> laravel::Result<VaultDocument> {
     let case_doc = vault::store_bytes(
         f.firm.id,
         NewDocument {
@@ -125,7 +125,10 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
     )
     .await?;
     assert!(case_doc.retention_ends_on.is_none());
+    Ok(case_doc)
+}
 
+async fn close_case_recomputing_retention(f: &Fixture, legal_case: &LegalCase) -> laravel::Result<()> {
     // Simulate case close 6 years ago so document becomes due
     let closed_on: laravel::time::civil::Date = "2020-01-10".parse().unwrap();
     db::transaction(async |tx| {
@@ -138,10 +141,15 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
         ged::recompute_case_documents_retention_in(tx, f.firm.id, legal_case.id, "closed", Some(closed_on)).await
     })
     .await?;
+    Ok(())
+}
 
-    let refreshed = VaultDocument::find_or_fail(case_doc.id).await?;
-    assert_eq!(refreshed.retention_ends_on, Some("2025-01-10".parse().unwrap()));
-
+async fn legal_hold_blocks_disposal(
+    app: &Application,
+    f: &Fixture,
+    case_doc: &VaultDocument,
+    refreshed: &VaultDocument,
+) {
     // Legal hold blocks disposal request
     app.post(format!("/erp/juridico/documentos/{}/bloqueio-legal", case_doc.id))
         .acting_as(&f.admin)
@@ -162,7 +170,13 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
         }))
         .await
         .assert_status(422);
+}
 
+async fn release_hold_and_request_disposal(
+    app: &Application,
+    f: &Fixture,
+    case_doc: &VaultDocument,
+) -> laravel::Result<i64> {
     // Release legal hold
     let held = VaultDocument::find_or_fail(case_doc.id).await?;
     app.post(format!("/erp/juridico/documentos/{}/bloqueio-legal", case_doc.id))
@@ -189,7 +203,10 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
             .scalar::<i64>()
             .await?
             .unwrap();
+    Ok(req_id)
+}
 
+async fn approve_disposal(app: &Application, f: &Fixture, req_id: i64) {
     // Requester cannot approve own request (two-person SoD)
     app.post(format!("/adm/eliminacao-documentos/{req_id}/aprovar"))
         .acting_as(&f.admin)
@@ -199,13 +216,19 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
         .assert_status(422);
 
     // Second admin approves disposal
-    let old_path = refreshed.storage_path.clone();
     app.post(format!("/adm/eliminacao-documentos/{req_id}/aprovar"))
         .acting_as(&f.second_admin)
         .json(json!({ "expected_revision": 1, "decision_note": "Conferido e aprovado" }))
         .await
         .assert_status(302);
+}
 
+async fn verify_disposal_persisted(
+    f: &Fixture,
+    case_doc: &VaultDocument,
+    req_id: i64,
+    old_path: String,
+) -> laravel::Result<()> {
     // Verify disposal term written, object deleted, lifecycle log kept
     let term = VaultDisposalTerm::query()
         .filter(VaultDisposalTerm::firm_id.eq(f.firm.id))
@@ -226,6 +249,33 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
         .get()
         .await?;
     assert!(logs.iter().any(|l| l.to_state == "descartado"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    retention_floor_and_extension(&app, &f).await;
+
+    // Case-linked document gets retention_ends_on when case closes
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        status: "active",
+    })
+    .await?;
+    let case_doc = store_case_linked_doc(&f, &legal_case).await?;
+    close_case_recomputing_retention(&f, &legal_case).await?;
+
+    let refreshed = VaultDocument::find_or_fail(case_doc.id).await?;
+    assert_eq!(refreshed.retention_ends_on, Some("2025-01-10".parse().unwrap()));
+
+    legal_hold_blocks_disposal(&app, &f, &case_doc, &refreshed).await;
+    let req_id = release_hold_and_request_disposal(&app, &f, &case_doc).await?;
+
+    let old_path = refreshed.storage_path.clone();
+    approve_disposal(&app, &f, req_id).await;
+    verify_disposal_persisted(&f, &case_doc, req_id, old_path).await?;
 
     Ok(())
 }
@@ -234,21 +284,7 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
 async fn disposed_documents_ignore_digitization_and_integrity_updates(_: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
-    let doc = vault::store_bytes(
-        f.firm.id,
-        NewDocument {
-            title: "Doc Descartado",
-            kind: "other",
-            legal_case_id: None,
-            contact_id: None,
-            uploaded_by_id: Some(f.admin.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        PDF_V1.to_vec(),
-    )
-    .await?;
+    let doc = store_pdf_v1(&f, "Doc Descartado", "other").await?;
     db::query!(
         "UPDATE vault_documents SET lifecycle_state = 'descartado', erased_at = now()
          WHERE firm_id = {f.firm.id} AND id = {doc.id}"
@@ -283,21 +319,7 @@ async fn disposed_documents_ignore_digitization_and_integrity_updates(_: Applica
 async fn cross_firm_404_and_permission_403_guards(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
-    let doc = vault::store_bytes(
-        f.firm.id,
-        NewDocument {
-            title: "Doc Restrito",
-            kind: "other",
-            legal_case_id: None,
-            contact_id: None,
-            uploaded_by_id: Some(f.admin.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        PDF_V1.to_vec(),
-    )
-    .await?;
+    let doc = store_pdf_v1(&f, "Doc Restrito", "other").await?;
 
     // Cross-firm returns 404
     app.post(format!("/erp/juridico/documentos/{}/ciclo", doc.id))

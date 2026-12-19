@@ -54,98 +54,123 @@ fn withholding_uses_integer_rounding_and_the_month_threshold() {
     );
 }
 
-#[laravel::test]
-async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoice_number(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup().await?;
-    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
-        .update()
-        .await?;
-    query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
-        .update()
-        .await?;
-    let entry = approved_entry(firm.id, admin.id, case.id, 1_000_000).await?;
+/// Ids shared by the phases of the invoice lifecycle test.
+#[derive(Clone, Copy)]
+struct Flow {
+    firm_id: i64,
+    admin_id: i64,
+    client_id: i64,
+    case_id: i64,
+    entry: i64,
+}
+
+async fn assert_reservation_is_released_on_draft_deletion(f: &Flow) -> laravel::Result<i64> {
+    let Flow {
+        firm_id,
+        admin_id,
+        client_id,
+        entry,
+        ..
+    } = *f;
     let first =
-        invoicing::create_draft(firm.id, client.id, &[entry], "2027-02-01", false, None, None, admin.id).await?;
-    let reserved = query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm.id} AND id={entry}")
+        invoicing::create_draft(firm_id, client_id, &[entry], "2027-02-01", false, None, None, admin_id).await?;
+    let reserved = query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm_id} AND id={entry}")
         .scalar::<i64>()
         .await?;
     assert_eq!(reserved, Some(first));
     assert!(
-        invoicing::create_draft(firm.id, client.id, &[entry], "2027-02-01", false, None, None, admin.id)
+        invoicing::create_draft(firm_id, client_id, &[entry], "2027-02-01", false, None, None, admin_id)
             .await
             .is_err()
     );
-    invoicing::delete_draft(firm.id, first, admin.id).await?;
+    invoicing::delete_draft(firm_id, first, admin_id).await?;
     assert_eq!(
-        query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm.id} AND id={entry}")
+        query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm_id} AND id={entry}")
             .scalar::<Option<i64>>()
             .await?
             .flatten(),
         None
     );
     let draft = invoicing::create_draft(
-        firm.id,
-        client.id,
+        firm_id,
+        client_id,
         &[entry],
         "2027-02-01",
         false,
         Some(true),
         Some("Observação adicional"),
-        admin.id,
+        admin_id,
     )
     .await?;
-    let additional_entry = approved_entry(firm.id, admin.id, case.id, 20_000).await?;
-    invoicing::add_time_entry(firm.id, draft, additional_entry, admin.id).await?;
-    let additional_item = query!("SELECT id FROM invoice_items WHERE firm_id={firm.id} AND invoice_id={draft} AND time_entry_id={additional_entry}")
+    Ok(draft)
+}
+
+async fn assert_draft_items_can_be_added_and_removed(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let Flow {
+        firm_id,
+        admin_id,
+        case_id,
+        ..
+    } = *f;
+    let additional_entry = approved_entry(firm_id, admin_id, case_id, 20_000).await?;
+    invoicing::add_time_entry(firm_id, draft, additional_entry, admin_id).await?;
+    let additional_item = query!("SELECT id FROM invoice_items WHERE firm_id={firm_id} AND invoice_id={draft} AND time_entry_id={additional_entry}")
         .scalar::<i64>().await?.expect("additional time item");
     assert_eq!(
-        query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={draft} AND action='finance.invoice.item_added'")
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={draft} AND action='finance.invoice.item_added'")
             .scalar::<serde_json::Value>().await?.unwrap(),
         json!({"kind":"tempo","item_id":additional_item})
     );
-    assert_eq!(invoicing::draft_items(firm.id, draft).await?.len(), 2);
-    invoicing::remove_draft_item(firm.id, draft, additional_item, admin.id).await?;
+    assert_eq!(invoicing::draft_items(firm_id, draft).await?.len(), 2);
+    invoicing::remove_draft_item(firm_id, draft, additional_item, admin_id).await?;
     assert_eq!(
-        query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm.id} AND id={additional_entry}")
+        query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm_id} AND id={additional_entry}")
             .scalar::<Option<i64>>()
             .await?
             .flatten(),
         None
     );
-    let manual_item = invoicing::add_manual_item(firm.id, draft, "Custas judiciais", "50,00", admin.id).await?;
+    let manual_item = invoicing::add_manual_item(firm_id, draft, "Custas judiciais", "50,00", admin_id).await?;
     assert!(
-        invoicing::invoices(firm.id)
+        invoicing::invoices(firm_id)
             .await?
             .iter()
             .any(|invoice| invoice.id == draft && invoice.has_free_text)
     );
     assert_eq!(
-        query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={draft} AND action='finance.invoice.item_added' ORDER BY id DESC LIMIT 1")
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={draft} AND action='finance.invoice.item_added' ORDER BY id DESC LIMIT 1")
             .scalar::<serde_json::Value>().await?.unwrap(),
         json!({"kind":"manual","item_id":manual_item})
     );
-    let manual_cipher = query!("SELECT description FROM invoice_items WHERE firm_id={firm.id} AND id={manual_item}")
+    let manual_cipher = query!("SELECT description FROM invoice_items WHERE firm_id={firm_id} AND id={manual_item}")
         .scalar::<Encrypted<String>>()
         .await?
         .expect("manual item encryption");
     assert_eq!(manual_cipher.as_str(), "Custas judiciais");
     assert_eq!(
-        invoicing::draft_items(firm.id, draft).await?[0].description,
+        invoicing::draft_items(firm_id, draft).await?[0].description,
         "Serviços advocatícios"
     );
-    invoicing::remove_draft_item(firm.id, draft, manual_item, admin.id).await?;
+    invoicing::remove_draft_item(firm_id, draft, manual_item, admin_id).await?;
+    Ok(())
+}
+
+async fn emit_first_invoice(f: &Flow, draft: i64) -> laravel::Result<(i64, String)> {
+    let Flow { firm_id, admin_id, .. } = *f;
     let category =
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
+        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
             .await?
             .unwrap();
-    let number = invoicing::emit(firm.id, draft, category, "2027-02-28", "2027-02-01", admin.id).await?;
+    let number = invoicing::emit(firm_id, draft, category, "2027-02-28", "2027-02-01", admin_id).await?;
     assert_eq!(number, "2027/000001");
+    Ok((category, number))
+}
+
+async fn assert_invoice_listing_flags_free_text(app: &Application, admin: &User, draft: i64) {
     let invoices_page = app
         .get("/erp/financeiro/faturamento")
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_inertia();
@@ -158,14 +183,18 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
             .iter()
             .any(|invoice| invoice["id"].as_i64() == Some(draft) && invoice["has_free_text"] == true)
     );
+}
+
+async fn assert_invoice_amounts_and_texts(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let firm_id = f.firm_id;
     let invoice = query!(
-        "SELECT gross_cents,irrf_cents,csrf_cents,net_cents FROM invoices WHERE firm_id={firm.id} AND id={draft}"
+        "SELECT gross_cents,irrf_cents,csrf_cents,net_cents FROM invoices WHERE firm_id={firm_id} AND id={draft}"
     )
     .select_one_as::<(i64, i64, i64, i64)>()
     .await?
     .unwrap();
     assert_eq!(invoice, (1_000_000, 15_000, 46_500, 938_500));
-    let description = query!("SELECT service_description FROM invoices WHERE firm_id={firm.id} AND id={draft}")
+    let description = query!("SELECT service_description FROM invoices WHERE firm_id={firm_id} AND id={draft}")
         .scalar::<Encrypted<String>>()
         .await?
         .unwrap();
@@ -173,60 +202,75 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
         description.as_str(),
         "Honorários advocatícios — Fatura nº 2027/000001 — Ref. 02/2027"
     );
-    let free_text = query!("SELECT free_text_encrypted FROM invoices WHERE firm_id={firm.id} AND id={draft}")
+    let free_text = query!("SELECT free_text_encrypted FROM invoices WHERE firm_id={firm_id} AND id={draft}")
         .scalar::<Encrypted<String>>()
         .await?
         .unwrap();
     assert_eq!(free_text.as_str(), "Observação adicional");
-    let classification = query!("SELECT subject_type,metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={client.id} AND action='finance.invoice.client_classified'")
+    Ok(())
+}
+
+async fn assert_client_classification_and_ciphertext(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let Flow { firm_id, client_id, .. } = *f;
+    let classification = query!("SELECT subject_type,metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={client_id} AND action='finance.invoice.client_classified'")
         .select_one_as::<(String,serde_json::Value)>().await?.unwrap();
     assert_eq!(classification.0, "Contact");
     assert_eq!(classification.1, json!({"kind":"company_type"}));
-    let cipher = query!("SELECT free_text_encrypted FROM invoices WHERE firm_id={firm.id} AND id={draft}")
+    let cipher = query!("SELECT free_text_encrypted FROM invoices WHERE firm_id={firm_id} AND id={draft}")
         .scalar::<String>()
         .await?
         .unwrap();
     assert!(!cipher.contains("Observação adicional"));
     let item_description =
-        query!("SELECT description FROM invoice_items WHERE firm_id={firm.id} AND invoice_id={draft}")
+        query!("SELECT description FROM invoice_items WHERE firm_id={firm_id} AND invoice_id={draft}")
             .scalar::<Encrypted<String>>()
             .await?
             .unwrap();
     assert_eq!(item_description.as_str(), "Serviços advocatícios");
+    Ok(())
+}
+
+async fn assert_title_and_billing_state(f: &Flow, number: &str) -> laravel::Result<()> {
+    let Flow { firm_id, entry, .. } = *f;
     let title =
-        query!("SELECT t.amount_cents FROM finance_titles t WHERE t.firm_id={firm.id} AND t.document_number={number}")
+        query!("SELECT t.amount_cents FROM finance_titles t WHERE t.firm_id={firm_id} AND t.document_number={number}")
             .scalar::<i64>()
             .await?;
     assert_eq!(title, Some(938_500));
-    let invoice_title_id = title_id_for_number(firm.id, &number).await?;
+    let invoice_title_id = title_id_for_number(firm_id, &number).await?;
     assert_eq!(
-        query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.title.created' AND subject_id={invoice_title_id}")
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.title.created' AND subject_id={invoice_title_id}")
             .scalar::<serde_json::Value>()
             .await?
             .unwrap(),
         json!({"kind":"receber"})
     );
     assert_eq!(
-        query!("SELECT status FROM time_entries WHERE firm_id={firm.id} AND id={entry}")
+        query!("SELECT status FROM time_entries WHERE firm_id={firm_id} AND id={entry}")
             .scalar::<String>()
             .await?
             .as_deref(),
         Some("faturado")
     );
+    Ok(())
+}
+
+async fn assert_issued_invoice_is_immutable(f: &Flow, draft: i64) -> laravel::Result<()> {
+    let Flow { firm_id, entry, .. } = *f;
     assert!(
-        query!("UPDATE invoices SET gross_cents=gross_cents+1 WHERE firm_id={firm.id} AND id={draft}")
+        query!("UPDATE invoices SET gross_cents=gross_cents+1 WHERE firm_id={firm_id} AND id={draft}")
             .update()
             .await
             .is_err()
     );
     assert!(
-        query!("UPDATE invoice_items SET amount_cents=amount_cents+1 WHERE firm_id={firm.id} AND invoice_id={draft}")
+        query!("UPDATE invoice_items SET amount_cents=amount_cents+1 WHERE firm_id={firm_id} AND invoice_id={draft}")
             .update()
             .await
             .is_err()
     );
     assert!(
-        query!("UPDATE time_entries SET minutes=minutes+1 WHERE firm_id={firm.id} AND id={entry}")
+        query!("UPDATE time_entries SET minutes=minutes+1 WHERE firm_id={firm_id} AND id={entry}")
             .update()
             .await
             .is_err()
@@ -236,7 +280,7 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
             .statement()
             .await?;
         tx.query("UPDATE time_entries SET status='aprovado',invoice_id=NULL WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id)
+            .bind(firm_id)
             .bind(entry)
             .update()
             .await?;
@@ -248,99 +292,146 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
         "unbilling must fail outside the cancellation transaction"
     );
     query!(
-        "UPDATE invoices SET nsfe_number='NFS-45',nsfe_issued_on='2027-02-20' WHERE firm_id={firm.id} AND id={draft}"
+        "UPDATE invoices SET nsfe_number='NFS-45',nsfe_issued_on='2027-02-20' WHERE firm_id={firm_id} AND id={draft}"
     )
     .update()
     .await?;
-    let title_id = title_id_for_number(firm.id, &number).await?;
+    Ok(())
+}
+
+/// Runs a cancellation that also tampers with the billed time entry; the database must refuse it.
+async fn assert_cancellation_exception_rejects(
+    f: &Flow,
+    draft: i64,
+    title_id: i64,
+    tamper_sql: &'static str,
+    message: &str,
+) {
+    let Flow {
+        firm_id,
+        admin_id,
+        entry,
+        ..
+    } = *f;
     let abuse = db::transaction(async |tx| {
         tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
             .statement()
             .await?;
-        finance::cancel_title_in_transaction(tx, firm.id, title_id, "tentativa de abuso", admin.id).await?;
+        finance::cancel_title_in_transaction(tx, firm_id, title_id, "tentativa de abuso", admin_id).await?;
         let reason = tx
             .query("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id)
+            .bind(firm_id)
             .bind(title_id)
             .scalar::<Encrypted<String>>()
             .await?
             .ok_or_else(|| laravel::abort(500))?;
         tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
             .bind(reason)
-            .bind(firm.id)
+            .bind(firm_id)
             .bind(draft)
             .update()
             .await?;
         tx.query("UPDATE invoice_items SET reservation_active=false WHERE firm_id=$1 AND invoice_id=$2")
-            .bind(firm.id)
+            .bind(firm_id)
             .bind(draft)
             .update()
             .await?;
-        tx.query(
-            "UPDATE time_entries SET status='aprovado',invoice_id=NULL,minutes=minutes+1 WHERE firm_id=$1 AND id=$2",
-        )
-        .bind(firm.id)
-        .bind(entry)
-        .update()
-        .await?;
+        tx.query(tamper_sql).bind(firm_id).bind(entry).update().await?;
         Ok(())
     })
     .await;
-    assert!(
-        abuse.is_err(),
-        "the cancellation exception must not permit minute changes"
-    );
-    let rate_abuse = db::transaction(async |tx| {
-        tx.query("SELECT set_config('actaz.invoice_cancel','on',true)").statement().await?;
-        finance::cancel_title_in_transaction(tx, firm.id, title_id, "tentativa de abuso", admin.id).await?;
-        let reason = tx.query("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id).bind(title_id).scalar::<Encrypted<String>>().await?.ok_or_else(||laravel::abort(500))?;
-        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(reason).bind(firm.id).bind(draft).update().await?;
-        tx.query("UPDATE invoice_items SET reservation_active=false WHERE firm_id=$1 AND invoice_id=$2")
-            .bind(firm.id).bind(draft).update().await?;
-        tx.query("UPDATE time_entries SET status='aprovado',invoice_id=NULL,rate_cents_snapshot=rate_cents_snapshot+1 WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id).bind(entry).update().await?;
-        Ok(())
-    }).await;
-    assert!(
-        rate_abuse.is_err(),
-        "the cancellation exception must not permit rate changes"
-    );
-    invoicing::cancel(firm.id, draft, "Cancelamento de teste", admin.id).await?;
+    assert!(abuse.is_err(), "{message}");
+}
+
+async fn assert_cancellation_and_reissue(f: &Flow, draft: i64, category: i64, number: &str) -> laravel::Result<()> {
+    let Flow {
+        firm_id,
+        admin_id,
+        client_id,
+        entry,
+        ..
+    } = *f;
+    invoicing::cancel(firm_id, draft, "Cancelamento de teste", admin_id).await?;
     assert_eq!(
-        query!("SELECT status FROM time_entries WHERE firm_id={firm.id} AND id={entry}")
+        query!("SELECT status FROM time_entries WHERE firm_id={firm_id} AND id={entry}")
             .scalar::<String>()
             .await?
             .as_deref(),
         Some("aprovado")
     );
     assert_eq!(
-        query!("SELECT status FROM invoices WHERE firm_id={firm.id} AND id={draft}")
+        query!("SELECT status FROM invoices WHERE firm_id={firm_id} AND id={draft}")
             .scalar::<String>()
             .await?
             .as_deref(),
         Some("cancelada")
     );
-    let cancel_metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={draft} AND action='finance.invoice.cancelled'")
+    let cancel_metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={draft} AND action='finance.invoice.cancelled'")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(cancel_metadata, json!({"kind":"invoice"}));
-    let draft_metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={draft} AND action='finance.invoice.draft_created'")
+    let draft_metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={draft} AND action='finance.invoice.draft_created'")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(draft_metadata, json!({"kind":"invoice"}));
-    let next = invoicing::create_draft(firm.id, client.id, &[entry], "2027-02-01", false, None, None, admin.id).await?;
+    let next = invoicing::create_draft(firm_id, client_id, &[entry], "2027-02-01", false, None, None, admin_id).await?;
     assert_eq!(
-        invoicing::emit(firm.id, next, category, "2027-02-28", "2027-02-01", admin.id).await?,
+        invoicing::emit(firm_id, next, category, "2027-02-28", "2027-02-01", admin_id).await?,
         "2027/000002"
     );
-    let audits=query!("SELECT action,metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={draft} AND action='finance.invoice.issued'")
+    let audits=query!("SELECT action,metadata FROM activity_log WHERE firm_id={firm_id} AND subject_id={draft} AND action='finance.invoice.issued'")
         .select_one_as::<(String,serde_json::Value)>().await?.unwrap();
     assert_eq!(audits.0, "finance.invoice.issued");
     assert_eq!(
         audits.1,
-        json!({"kind":"invoice","title_id":title_id_for_number(firm.id,&number).await?})
+        json!({"kind":"invoice","title_id":title_id_for_number(firm_id,&number).await?})
     );
     Ok(())
+}
+
+#[laravel::test]
+async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoice_number(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
+    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
+        .update()
+        .await?;
+    query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
+        .update()
+        .await?;
+    let entry = approved_entry(firm.id, admin.id, case.id, 1_000_000).await?;
+    let flow = Flow {
+        firm_id: firm.id,
+        admin_id: admin.id,
+        client_id: client.id,
+        case_id: case.id,
+        entry,
+    };
+    let draft = assert_reservation_is_released_on_draft_deletion(&flow).await?;
+    assert_draft_items_can_be_added_and_removed(&flow, draft).await?;
+    let (category, number) = emit_first_invoice(&flow, draft).await?;
+    assert_invoice_listing_flags_free_text(&app, &admin, draft).await;
+    assert_invoice_amounts_and_texts(&flow, draft).await?;
+    assert_client_classification_and_ciphertext(&flow, draft).await?;
+    assert_title_and_billing_state(&flow, &number).await?;
+    assert_issued_invoice_is_immutable(&flow, draft).await?;
+    let title_id = title_id_for_number(firm.id, &number).await?;
+    assert_cancellation_exception_rejects(
+        &flow,
+        draft,
+        title_id,
+        "UPDATE time_entries SET status='aprovado',invoice_id=NULL,minutes=minutes+1 WHERE firm_id=$1 AND id=$2",
+        "the cancellation exception must not permit minute changes",
+    )
+    .await;
+    assert_cancellation_exception_rejects(
+        &flow,
+        draft,
+        title_id,
+        "UPDATE time_entries SET status='aprovado',invoice_id=NULL,rate_cents_snapshot=rate_cents_snapshot+1 WHERE firm_id=$1 AND id=$2",
+        "the cancellation exception must not permit rate changes",
+    )
+    .await;
+    assert_cancellation_and_reissue(&flow, draft, category, &number).await
 }
 
 #[laravel::test]
