@@ -46,3 +46,319 @@
     --color-field: #022a3a;
     --color-muted: #777777;
 }
+
+/* ==========================================================================
+   ActaZ app design system (#207). Everything below is additive: the institutional
+   website (Site/*) uses only the tokens above and never sets [data-ui-app], so
+   none of these rules reach it. Reference: docs/design/design-system.md.
+   ========================================================================== */
+
+/* `dark:` follows the resolved theme on <html data-theme>, not only the OS preference. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* Raw semantic tokens. Hex only: tests/ui-tokens-contrast.test.mjs parses these blocks. */
+:root {
+    --ax-background: #f6f4ee;
+    --ax-surface: #ffffff;
+    --ax-surface-elevated: #ffffff;
+    --ax-surface-subtle: #eeebe3;
+    --ax-foreground: #18202e;
+    --ax-foreground-muted: #4d5566;
+    --ax-border: #dcd6c8;
+    --ax-border-strong: #7d7666;
+    --ax-ring: #2a62a8;
+    --ax-primary: #1e2e45;
+    --ax-primary-hover: #2b3e5a;
+    --ax-primary-foreground: #ffffff;
+    --ax-accent: #6f5f24;
+    --ax-accent-foreground: #ffffff;
+    --ax-success: #1d6a3a;
+    --ax-success-foreground: #ffffff;
+    --ax-warning: #8a5300;
+    --ax-warning-foreground: #ffffff;
+    --ax-danger: #b02a20;
+    --ax-danger-foreground: #ffffff;
+    --ax-info: #1d5c96;
+    --ax-info-foreground: #ffffff;
+    --ax-neutral-subtle: #ebe8e0;
+    --ax-neutral-emphasis: #3b4252;
+    --ax-info-subtle: #e3edf8;
+    --ax-info-emphasis: #174d80;
+    --ax-success-subtle: #e1f1e6;
+    --ax-success-emphasis: #185a31;
+    --ax-warning-subtle: #fbefd9;
+    --ax-warning-emphasis: #784800;
+    --ax-danger-subtle: #fbe4e2;
+    --ax-danger-emphasis: #992219;
+    --ax-gold-subtle: #f3ecd6;
+    --ax-gold-emphasis: #5e5020;
+    /* Glass tints (alpha over the live backdrop) and their solid fallback. */
+    --ax-glass-frosted: rgba(255, 255, 255, 0.86);
+    --ax-glass-clear: rgba(255, 255, 255, 0.72);
+    --ax-glass-solid: #ffffff;
+    --ax-glass-border: rgba(255, 255, 255, 0.7);
+    --ax-glass-edge: rgba(24, 32, 46, 0.12);
+    --ax-shadow-color: 24 32 46;
+    /* Motion. */
+    --ax-duration-instant: 0ms;
+    --ax-duration-fast: 120ms;
+    --ax-duration-base: 200ms;
+    --ax-duration-slow: 320ms;
+    --ax-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ax-ease-emphasized: cubic-bezier(0.3, 0, 0, 1.2);
+    --ax-ease-exit: cubic-bezier(0.3, 0, 1, 1);
+    /* Glass levels. */
+    --ax-glass-blur-frosted: 18px;
+    --ax-glass-blur-clear: 8px;
+    --ax-glass-saturate: 1.6;
+}
+
+:root[data-theme='dark'] {
+    --ax-background: #0d131e;
+    --ax-surface: #141b29;
+    --ax-surface-elevated: #1a2334;
+    --ax-surface-subtle: #101724;
+    --ax-foreground: #ece7dc;
+    --ax-foreground-muted: #a6adbb;
+    --ax-border: #283246;
+    --ax-border-strong: #7a859a;
+    --ax-ring: #8fb8f2;
+    --ax-primary: #cdd8ea;
+    --ax-primary-hover: #e0e7f3;
+    --ax-primary-foreground: #0d131e;
+    --ax-accent: #d9c78f;
+    --ax-accent-foreground: #1a1608;
+    --ax-success: #6fcd8e;
+    --ax-success-foreground: #0d131e;
+    --ax-warning: #e9b75c;
+    --ax-warning-foreground: #0d131e;
+    --ax-danger: #f2877d;
+    --ax-danger-foreground: #0d131e;
+    --ax-info: #86b6ee;
+    --ax-info-foreground: #0d131e;
+    --ax-neutral-subtle: #232c3d;
+    --ax-neutral-emphasis: #d7dbe3;
+    --ax-info-subtle: #16304d;
+    --ax-info-emphasis: #a9cdf6;
+    --ax-success-subtle: #123824;
+    --ax-success-emphasis: #93dcab;
+    --ax-warning-subtle: #3d2c0c;
+    --ax-warning-emphasis: #f0c97c;
+    --ax-danger-subtle: #47191a;
+    --ax-danger-emphasis: #f6a8a1;
+    --ax-gold-subtle: #352d16;
+    --ax-gold-emphasis: #e6d6a3;
+    --ax-glass-frosted: rgba(20, 27, 41, 0.88);
+    --ax-glass-clear: rgba(20, 27, 41, 0.74);
+    --ax-glass-solid: #1a2334;
+    --ax-glass-border: rgba(236, 231, 220, 0.14);
+    --ax-glass-edge: rgba(0, 0, 0, 0.4);
+    --ax-shadow-color: 0 0 0;
+}
+
+/* Tailwind utilities (bg-surface, text-foreground-muted, rounded-control, shadow-elev-2, ...).
+   New names only: no default Tailwind key and no Site token is redefined. */
+@theme inline {
+    --color-background: var(--ax-background);
+    --color-surface: var(--ax-surface);
+    --color-surface-elevated: var(--ax-surface-elevated);
+    --color-surface-subtle: var(--ax-surface-subtle);
+    --color-foreground: var(--ax-foreground);
+    --color-foreground-muted: var(--ax-foreground-muted);
+    --color-border: var(--ax-border);
+    --color-border-strong: var(--ax-border-strong);
+    --color-ring: var(--ax-ring);
+    --color-primary: var(--ax-primary);
+    --color-primary-hover: var(--ax-primary-hover);
+    --color-primary-foreground: var(--ax-primary-foreground);
+    --color-accent: var(--ax-accent);
+    --color-accent-foreground: var(--ax-accent-foreground);
+    --color-success: var(--ax-success);
+    --color-success-foreground: var(--ax-success-foreground);
+    --color-warning: var(--ax-warning);
+    --color-warning-foreground: var(--ax-warning-foreground);
+    --color-danger: var(--ax-danger);
+    --color-danger-foreground: var(--ax-danger-foreground);
+    --color-info: var(--ax-info);
+    --color-info-foreground: var(--ax-info-foreground);
+    --color-neutral-subtle: var(--ax-neutral-subtle);
+    --color-neutral-emphasis: var(--ax-neutral-emphasis);
+    --color-info-subtle: var(--ax-info-subtle);
+    --color-info-emphasis: var(--ax-info-emphasis);
+    --color-success-subtle: var(--ax-success-subtle);
+    --color-success-emphasis: var(--ax-success-emphasis);
+    --color-warning-subtle: var(--ax-warning-subtle);
+    --color-warning-emphasis: var(--ax-warning-emphasis);
+    --color-danger-subtle: var(--ax-danger-subtle);
+    --color-danger-emphasis: var(--ax-danger-emphasis);
+    --color-gold-subtle: var(--ax-gold-subtle);
+    --color-gold-emphasis: var(--ax-gold-emphasis);
+
+    --radius-control: 0.5rem;
+    --radius-card: 0.75rem;
+    --radius-panel: 1rem;
+    --radius-pill: 9999px;
+
+    --shadow-elev-1: 0 1px 2px rgb(var(--ax-shadow-color) / 0.08), 0 1px 1px rgb(var(--ax-shadow-color) / 0.04);
+    --shadow-elev-2: 0 4px 12px rgb(var(--ax-shadow-color) / 0.1), 0 1px 3px rgb(var(--ax-shadow-color) / 0.06);
+    --shadow-elev-3: 0 16px 40px rgb(var(--ax-shadow-color) / 0.16), 0 4px 12px rgb(var(--ax-shadow-color) / 0.08);
+
+    --spacing-gutter: 1.5rem;
+    --spacing-stack: 1rem;
+    --spacing-section: 2.5rem;
+
+    --ease-standard: var(--ax-ease-standard);
+    --ease-emphasized: var(--ax-ease-emphasized);
+    --ease-exit: var(--ax-ease-exit);
+}
+
+/* Viewport theming only once the new shell ([data-ui-app]) is mounted, so pages not migrated
+   yet (and Site pages) keep their own background and form-control scheme. */
+:root[data-theme]:has([data-ui-app]) {
+    color-scheme: light;
+    background-color: var(--ax-background);
+    color: var(--ax-foreground);
+}
+
+:root[data-theme='dark']:has([data-ui-app]) {
+    color-scheme: dark;
+}
+
+[data-ui-app] {
+    background-color: var(--ax-background);
+    color: var(--ax-foreground);
+    font-family: var(--font-sans);
+    accent-color: var(--ax-primary);
+}
+
+@layer components {
+    /* Liquid-glass material (resources/js/lib/liquid-glass). Chrome only: never tables,
+       dense forms, legal text, calculators, document viewers or long scrolling lists. */
+    .ax-glass {
+        isolation: isolate;
+        color: var(--ax-foreground);
+        border: 1px solid var(--ax-glass-border);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.18),
+            0 0 0 1px var(--ax-glass-edge),
+            var(--shadow-elev-2);
+        transition:
+            background-color var(--ax-duration-base) var(--ax-ease-standard),
+            box-shadow var(--ax-duration-base) var(--ax-ease-standard);
+    }
+
+    /* Not on <dialog>: the UA's `dialog:modal { position: fixed }` must keep modals in the viewport. */
+    .ax-glass:not(dialog) {
+        position: relative;
+    }
+
+    .ax-glass[data-glass='frosted'] {
+        --ax-glass-fill: var(--ax-glass-frosted);
+        --ax-glass-blur: var(--ax-glass-blur-frosted);
+    }
+
+    .ax-glass[data-glass='clear'] {
+        --ax-glass-fill: var(--ax-glass-clear);
+        --ax-glass-blur: var(--ax-glass-blur-clear);
+    }
+
+    .ax-glass:is([data-glass-mode='css'], [data-glass-mode='webgl']) {
+        background-color: var(--ax-glass-fill, var(--ax-glass-solid));
+        -webkit-backdrop-filter: blur(var(--ax-glass-blur, 0)) saturate(var(--ax-glass-saturate));
+        backdrop-filter: blur(var(--ax-glass-blur, 0)) saturate(var(--ax-glass-saturate));
+    }
+
+    .ax-glass:is([data-glass='none'], [data-glass-mode='solid']) {
+        background-color: var(--ax-glass-solid);
+        border-color: var(--ax-border);
+        box-shadow: var(--shadow-elev-1);
+    }
+
+    .ax-glass[data-glass-mode='solid-contrast'] {
+        background-color: var(--ax-surface);
+        border-color: var(--ax-border-strong);
+        box-shadow: none;
+    }
+
+    /* The WebGL2 optics layer: above the element's own background, below its content. */
+    .ax-glass-canvas {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        width: 100%;
+        height: 100%;
+        border-radius: inherit;
+        pointer-events: none;
+    }
+
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        .ax-glass:is([data-glass-mode='css'], [data-glass-mode='webgl']) {
+            background-color: var(--ax-glass-solid);
+        }
+    }
+
+    .ax-focus-ring:focus-visible {
+        outline: 2px solid var(--ax-ring);
+        outline-offset: 2px;
+    }
+}
+
+/* Accessibility fallbacks. JS resolves the same queries (lib/liquid-glass/capabilities.ts);
+   these rules keep the result correct before hydration and if JS fails. */
+@media (prefers-reduced-transparency: reduce) {
+    .ax-glass:is([data-glass], [data-glass-mode]) {
+        background-color: var(--ax-glass-solid);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+
+    .ax-glass-canvas {
+        display: none;
+    }
+}
+
+@media (prefers-contrast: more) {
+    .ax-glass:is([data-glass], [data-glass-mode]) {
+        background-color: var(--ax-surface);
+        border-color: var(--ax-border-strong);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        box-shadow: none;
+    }
+
+    .ax-glass-canvas {
+        display: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .ax-glass:is([data-glass], [data-glass-mode]) {
+        background-color: Canvas;
+        color: CanvasText;
+        border: 1px solid CanvasText;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        box-shadow: none;
+    }
+
+    .ax-glass-canvas {
+        display: none;
+    }
+
+    .ax-focus-ring:focus-visible {
+        outline-color: Highlight;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-ui-app] *,
+    [data-ui-app] *::before,
+    [data-ui-app] *::after,
+    .ax-glass,
+    .ax-motion {
+        transition-duration: 0ms !important;
+        animation-duration: 0ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+    }
+}

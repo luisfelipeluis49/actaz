@@ -1,0 +1,1137 @@
+<!doctype html>
+<html lang="pt-BR">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>ActaZ — Linguagem visual (M8, #207)</title>
+        <style>
+            :root {
+                font-family: 'Instrument Sans', Inter, ui-sans-serif, system-ui, sans-serif;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: #d8d4ca;
+                color: #18202e;
+            }
+            .light {
+                --background: #f6f4ee;
+                --surface: #ffffff;
+                --elevated: #ffffff;
+                --subtle: #eeebe3;
+                --fg: #18202e;
+                --muted: #4d5566;
+                --border: #dcd6c8;
+                --strong: #7d7666;
+                --ring: #2a62a8;
+                --primary: #1e2e45;
+                --pfg: #ffffff;
+                --accent: #6f5f24;
+                --afg: #ffffff;
+                --danger: #b02a20;
+                --frosted: rgba(255, 255, 255, 0.86);
+                --clear: rgba(255, 255, 255, 0.72);
+                --gborder: rgba(255, 255, 255, 0.7);
+                --shadow: 24 32 46;
+                --ns: #ebe8e0;
+                --ne: #3b4252;
+                --is: #e3edf8;
+                --ie: #174d80;
+                --ss: #e1f1e6;
+                --se: #185a31;
+                --ws: #fbefd9;
+                --we: #784800;
+                --ds: #fbe4e2;
+                --de: #992219;
+                --gs: #f3ecd6;
+                --ge: #5e5020;
+                color-scheme: light;
+            }
+            .dark {
+                --background: #0d131e;
+                --surface: #141b29;
+                --elevated: #1a2334;
+                --subtle: #101724;
+                --fg: #ece7dc;
+                --muted: #a6adbb;
+                --border: #283246;
+                --strong: #7a859a;
+                --ring: #8fb8f2;
+                --primary: #cdd8ea;
+                --pfg: #0d131e;
+                --accent: #d9c78f;
+                --afg: #1a1608;
+                --danger: #f2877d;
+                --frosted: rgba(20, 27, 41, 0.88);
+                --clear: rgba(20, 27, 41, 0.74);
+                --gborder: rgba(236, 231, 220, 0.14);
+                --shadow: 0 0 0;
+                --ns: #232c3d;
+                --ne: #d7dbe3;
+                --is: #16304d;
+                --ie: #a9cdf6;
+                --ss: #123824;
+                --se: #93dcab;
+                --ws: #3d2c0c;
+                --we: #f0c97c;
+                --ds: #47191a;
+                --de: #f6a8a1;
+                --gs: #352d16;
+                --ge: #e6d6a3;
+                color-scheme: dark;
+            }
+            .page-head {
+                padding: 32px 40px 8px;
+                max-width: 1400px;
+                margin: 0 auto;
+            }
+            .page-head h1 {
+                font-family: 'Instrument Serif', 'DM Serif Display', Georgia, serif;
+                font-weight: 400;
+                font-size: 40px;
+                margin: 0 0 8px;
+            }
+            .page-head p {
+                margin: 0;
+                max-width: 72ch;
+                line-height: 1.5;
+            }
+            .screen {
+                max-width: 1400px;
+                margin: 0 auto;
+                padding: 24px 40px;
+            }
+            .screen > h2 {
+                font-family: 'Instrument Serif', Georgia, serif;
+                font-weight: 400;
+                font-size: 28px;
+                margin: 8px 0 12px;
+            }
+            .pair {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
+                gap: 20px;
+            }
+            .frame {
+                position: relative;
+                background: var(--background);
+                color: var(--fg);
+                border-radius: 14px;
+                overflow: hidden;
+                min-height: 420px;
+                box-shadow: 0 10px 30px rgb(0 0 0 / 0.15);
+            }
+            .frame-label {
+                position: absolute;
+                bottom: 10px;
+                right: 12px;
+                z-index: 5;
+                font-size: 11px;
+                letter-spacing: 0.06em;
+                text-transform: uppercase;
+                color: var(--muted);
+                background: var(--surface);
+                border: 1px solid var(--border);
+                padding: 2px 8px;
+                border-radius: 999px;
+            }
+            .backdrop-art {
+                position: absolute;
+                inset: 0;
+                background:
+                    radial-gradient(
+                        40% 50% at 15% 10%,
+                        color-mix(in srgb, var(--accent) 35%, transparent),
+                        transparent
+                    ),
+                    radial-gradient(35% 45% at 85% 0%, color-mix(in srgb, var(--primary) 30%, transparent), transparent);
+            }
+            .glass {
+                position: relative;
+                background: var(--frosted);
+                border: 1px solid var(--gborder);
+                box-shadow:
+                    inset 0 1px 0 rgb(255 255 255 / 0.18),
+                    0 0 0 1px rgb(var(--shadow) / 0.12),
+                    0 4px 12px rgb(var(--shadow) / 0.1);
+                -webkit-backdrop-filter: blur(18px) saturate(1.6);
+                backdrop-filter: blur(18px) saturate(1.6);
+            }
+            .glass.clear {
+                background: var(--clear);
+                -webkit-backdrop-filter: blur(8px) saturate(1.6);
+                backdrop-filter: blur(8px) saturate(1.6);
+            }
+            @media (prefers-reduced-transparency: reduce) {
+                .glass {
+                    background: var(--elevated);
+                    backdrop-filter: none;
+                }
+            }
+            .solid {
+                background: var(--surface);
+                border: 1px solid var(--border);
+                box-shadow: 0 1px 2px rgb(var(--shadow) / 0.08);
+            }
+            .serif {
+                font-family: 'Instrument Serif', 'DM Serif Display', Georgia, serif;
+                font-weight: 400;
+            }
+            .muted {
+                color: var(--muted);
+            }
+            .shell {
+                position: relative;
+                display: grid;
+                grid-template-columns: 200px 1fr;
+                min-height: 420px;
+            }
+            .sidebar {
+                margin: 10px;
+                border-radius: 16px;
+                padding: 16px 12px;
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+            }
+            .brand {
+                font-size: 22px;
+                margin-bottom: 12px;
+                padding: 0 8px;
+            }
+            .nav a {
+                display: block;
+                padding: 7px 10px;
+                border-radius: 8px;
+                color: var(--muted);
+                text-decoration: none;
+                font-size: 14px;
+            }
+            .nav a[aria-current] {
+                background: var(--surface);
+                color: var(--fg);
+                box-shadow: 0 1px 2px rgb(var(--shadow) / 0.08);
+                font-weight: 600;
+            }
+            .main {
+                padding: 10px 14px 14px 4px;
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+            }
+            .topbar {
+                border-radius: 14px;
+                padding: 10px 12px;
+                display: flex;
+                align-items: center;
+                gap: 10px;
+            }
+            .search {
+                flex: 1;
+                display: flex;
+                justify-content: space-between;
+                padding: 8px 12px;
+                border-radius: 999px;
+                background: var(--surface);
+                border: 1px solid var(--border);
+                color: var(--muted);
+                font-size: 13px;
+            }
+            kbd {
+                font:
+                    11px ui-monospace,
+                    monospace;
+                border: 1px solid var(--border);
+                border-radius: 4px;
+                padding: 1px 5px;
+                color: var(--muted);
+            }
+            .avatar {
+                width: 30px;
+                height: 30px;
+                border-radius: 50%;
+                background: var(--accent);
+                color: var(--afg);
+                display: grid;
+                place-items: center;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            .kpis {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 10px;
+            }
+            .kpi {
+                border-radius: 12px;
+                padding: 12px 14px;
+            }
+            .kpi strong {
+                display: block;
+                font-size: 26px;
+                white-space: nowrap;
+            }
+            .kpi span {
+                font-size: 12px;
+            }
+            .card {
+                border-radius: 12px;
+                padding: 14px;
+            }
+            .card h3 {
+                margin: 0 0 8px;
+                font-size: 20px;
+            }
+            .list {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+                font-size: 14px;
+            }
+            .list li {
+                display: flex;
+                justify-content: space-between;
+                padding: 8px 0;
+                border-top: 1px solid var(--border);
+            }
+            .badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                font-size: 12px;
+                font-weight: 600;
+                padding: 2px 9px;
+                border-radius: 999px;
+                white-space: nowrap;
+            }
+            .b-neutral {
+                background: var(--ns);
+                color: var(--ne);
+            }
+            .b-info {
+                background: var(--is);
+                color: var(--ie);
+            }
+            .b-success {
+                background: var(--ss);
+                color: var(--se);
+            }
+            .b-warning {
+                background: var(--ws);
+                color: var(--we);
+            }
+            .b-danger {
+                background: var(--ds);
+                color: var(--de);
+            }
+            .b-gold {
+                background: var(--gs);
+                color: var(--ge);
+            }
+            .content {
+                padding: 18px;
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+            }
+            .toolbar {
+                display: flex;
+                gap: 8px;
+                align-items: center;
+                flex-wrap: wrap;
+            }
+            .tabs {
+                display: inline-flex;
+                gap: 4px;
+                padding: 4px;
+                border-radius: 999px;
+            }
+            .tabs span {
+                padding: 5px 14px;
+                border-radius: 999px;
+                font-size: 13px;
+                color: var(--muted);
+            }
+            .tabs span[aria-selected] {
+                background: var(--surface);
+                color: var(--fg);
+                font-weight: 600;
+                box-shadow: 0 1px 2px rgb(var(--shadow) / 0.1);
+            }
+            .btn {
+                display: inline-flex;
+                align-items: center;
+                height: 36px;
+                padding: 0 14px;
+                border-radius: 8px;
+                font: 600 13px inherit;
+                font-family: inherit;
+                border: 0;
+            }
+            .btn-primary {
+                background: var(--primary);
+                color: var(--pfg);
+            }
+            .btn-secondary {
+                background: var(--surface);
+                color: var(--fg);
+                border: 1px solid var(--strong);
+            }
+            .btn-ghost {
+                background: transparent;
+                color: var(--fg);
+            }
+            .btn-danger {
+                background: var(--danger);
+                color: var(--pfg);
+            }
+            .table-wrap {
+                border-radius: 12px;
+                overflow: hidden;
+            }
+            table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 13px;
+            }
+            caption {
+                text-align: left;
+                padding: 12px 14px;
+                font-size: 18px;
+            }
+            th {
+                text-align: left;
+                background: var(--subtle);
+                color: var(--muted);
+                font-size: 11px;
+                letter-spacing: 0.05em;
+                text-transform: uppercase;
+                padding: 9px 14px;
+            }
+            td {
+                padding: 10px 14px;
+                border-top: 1px solid var(--border);
+                vertical-align: top;
+            }
+            td.num {
+                font-variant-numeric: tabular-nums;
+                font-family: ui-monospace, monospace;
+                font-size: 12px;
+            }
+            .form {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 12px 16px;
+                padding: 18px;
+                border-radius: 12px;
+            }
+            .field {
+                display: flex;
+                flex-direction: column;
+                gap: 5px;
+                font-size: 13px;
+            }
+            .field label {
+                font-weight: 600;
+            }
+            .field .control {
+                height: 36px;
+                border: 1px solid var(--strong);
+                border-radius: 8px;
+                background: var(--surface);
+                padding: 0 10px;
+                display: flex;
+                align-items: center;
+                color: var(--fg);
+            }
+            .field .control.invalid {
+                border-color: var(--danger);
+            }
+            .field .control.focus {
+                outline: 2px solid var(--ring);
+                outline-offset: 2px;
+            }
+            .field .hint {
+                color: var(--muted);
+            }
+            .field .error {
+                color: var(--danger);
+                font-weight: 600;
+            }
+            .field.wide {
+                grid-column: 1 / -1;
+            }
+            .field textarea {
+                min-height: 60px;
+            }
+            .dialog-scene {
+                position: relative;
+                min-height: 420px;
+                padding: 18px;
+            }
+            .dialog-scene .dim {
+                position: absolute;
+                inset: 0;
+                background: rgb(0 0 0 / 0.4);
+            }
+            .dialog {
+                position: relative;
+                margin: 30px auto 0;
+                max-width: 440px;
+                border-radius: 16px;
+                overflow: hidden;
+            }
+            .dialog header {
+                padding: 16px 20px 12px;
+                display: flex;
+                justify-content: space-between;
+                gap: 12px;
+            }
+            .dialog header h3 {
+                margin: 0;
+                font-size: 24px;
+            }
+            .dialog header p {
+                margin: 4px 0 0;
+                font-size: 13px;
+            }
+            .dialog .body {
+                background: var(--surface);
+                border-block: 1px solid var(--border);
+                padding: 16px 20px;
+                font-size: 14px;
+                line-height: 1.5;
+            }
+            .dialog footer {
+                background: var(--subtle);
+                padding: 12px 20px;
+                display: flex;
+                justify-content: flex-end;
+                gap: 8px;
+            }
+            .funnel {
+                display: grid;
+                grid-template-columns: repeat(4, minmax(150px, 1fr));
+                gap: 10px;
+                padding: 18px;
+                overflow-x: auto;
+            }
+            .column {
+                background: var(--subtle);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 10px;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+            .column h4 {
+                margin: 0 0 2px;
+                font-size: 13px;
+                display: flex;
+                justify-content: space-between;
+            }
+            .deal {
+                border-radius: 10px;
+                padding: 10px;
+                font-size: 13px;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .deal strong {
+                font-size: 14px;
+            }
+            .swatches {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+                gap: 8px;
+                padding: 18px;
+            }
+            .swatch {
+                border-radius: 10px;
+                overflow: hidden;
+                border: 1px solid var(--border);
+                font-size: 12px;
+                background: var(--surface);
+            }
+            .swatch i {
+                display: block;
+                height: 44px;
+            }
+            .swatch span {
+                display: block;
+                padding: 6px 8px;
+            }
+        </style>
+    </head>
+    <body>
+        <header class="page-head">
+            <h1>ActaZ — linguagem visual do ERP</h1>
+            <p>
+                Prévia estática das cinco telas-base do M8 nos temas claro e escuro. Vidro líquido apenas na moldura
+                (sidebar, topbar, busca, abas, diálogos, KPIs); tabelas, formulários densos e listas ficam em
+                superfícies sólidas. Cores idênticas aos tokens de <code>resources/css/app.css</code>. Arquivo
+                autossuficiente: sem scripts nem recursos externos. Dados fictícios.
+            </p>
+        </header>
+        <main>
+            <section class="screen">
+                <h2>Tokens e badges</h2>
+                <div class="pair">
+                    <div class="light frame">
+                        <span class="frame-label">Claro</span>
+                        <div class="swatches">
+                            <div class="swatch"><i style="background: var(--background)"></i><span>Fundo</span></div>
+                            <div class="swatch"><i style="background: var(--surface)"></i><span>Superfície</span></div>
+                            <div class="swatch">
+                                <i style="background: var(--subtle)"></i><span>Superfície sutil</span>
+                            </div>
+                            <div class="swatch"><i style="background: var(--fg)"></i><span>Texto</span></div>
+                            <div class="swatch">
+                                <i style="background: var(--muted)"></i><span>Texto secundário</span>
+                            </div>
+                            <div class="swatch"><i style="background: var(--strong)"></i><span>Borda forte</span></div>
+                            <div class="swatch"><i style="background: var(--primary)"></i><span>Primária</span></div>
+                            <div class="swatch"><i style="background: var(--accent)"></i><span>Ouro antigo</span></div>
+                            <div class="swatch"><i style="background: var(--danger)"></i><span>Perigo</span></div>
+                            <div class="swatch"><i style="background: var(--ring)"></i><span>Foco</span></div>
+                            <div class="swatch" style="padding: 8px; display: flex; flex-wrap: wrap; gap: 4px">
+                                <span class="badge b-neutral">Neutro</span><span class="badge b-info">Info</span
+                                ><span class="badge b-success">Sucesso</span><span class="badge b-warning">Atenção</span
+                                ><span class="badge b-danger">Perigo</span><span class="badge b-gold">Ouro</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dark frame">
+                        <span class="frame-label">Escuro</span>
+                        <div class="swatches">
+                            <div class="swatch"><i style="background: var(--background)"></i><span>Fundo</span></div>
+                            <div class="swatch"><i style="background: var(--surface)"></i><span>Superfície</span></div>
+                            <div class="swatch">
+                                <i style="background: var(--subtle)"></i><span>Superfície sutil</span>
+                            </div>
+                            <div class="swatch"><i style="background: var(--fg)"></i><span>Texto</span></div>
+                            <div class="swatch">
+                                <i style="background: var(--muted)"></i><span>Texto secundário</span>
+                            </div>
+                            <div class="swatch"><i style="background: var(--strong)"></i><span>Borda forte</span></div>
+                            <div class="swatch"><i style="background: var(--primary)"></i><span>Primária</span></div>
+                            <div class="swatch"><i style="background: var(--accent)"></i><span>Ouro antigo</span></div>
+                            <div class="swatch"><i style="background: var(--danger)"></i><span>Perigo</span></div>
+                            <div class="swatch"><i style="background: var(--ring)"></i><span>Foco</span></div>
+                            <div class="swatch" style="padding: 8px; display: flex; flex-wrap: wrap; gap: 4px">
+                                <span class="badge b-neutral">Neutro</span><span class="badge b-info">Info</span
+                                ><span class="badge b-success">Sucesso</span><span class="badge b-warning">Atenção</span
+                                ><span class="badge b-danger">Perigo</span><span class="badge b-gold">Ouro</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="screen">
+                <h2>1. Estrutura do app (sidebar, topbar e KPIs em vidro)</h2>
+                <div class="pair">
+                    <div class="light frame">
+                        <span class="frame-label">Claro</span>
+                        <div class="backdrop-art"></div>
+                        <div class="shell">
+                            <aside class="glass sidebar">
+                                <div class="serif brand">ActaZ</div>
+                                <nav class="nav">
+                                    <a href="#" aria-current="page">Painel</a><a href="#">Processos</a
+                                    ><a href="#">Prazos</a><a href="#">Agenda</a><a href="#">CRM</a
+                                    ><a href="#">Financeiro</a><a href="#">Documentos</a>
+                                </nav>
+                            </aside>
+                            <div class="main">
+                                <div class="glass topbar">
+                                    <div class="search">Buscar ações, processos e clientes… <kbd>Ctrl K</kbd></div>
+                                    <span class="avatar">MS</span>
+                                </div>
+                                <div class="kpis">
+                                    <div class="glass clear kpi">
+                                        <span class="muted">Prazos nesta semana</span><strong class="serif">14</strong
+                                        ><span class="badge b-danger">3 fatais</span>
+                                    </div>
+                                    <div class="glass clear kpi">
+                                        <span class="muted">Publicações novas</span><strong class="serif">27</strong
+                                        ><span class="badge b-info">DJEN</span>
+                                    </div>
+                                    <div class="glass clear kpi">
+                                        <span class="muted">A receber (mês)</span
+                                        ><strong class="serif">R$ 48.320,00</strong
+                                        ><span class="badge b-success">+12%</span>
+                                    </div>
+                                </div>
+                                <div class="solid card">
+                                    <h3 class="serif">Próximos prazos</h3>
+                                    <ul class="list">
+                                        <li>
+                                            <span>Contestação — 0001234-56.2026.8.26.0100</span
+                                            ><span class="badge b-danger">22/12/2026</span>
+                                        </li>
+                                        <li>
+                                            <span>Réplica — 1009876-10.2026.8.26.0002</span
+                                            ><span class="badge b-warning">05/01/2027</span>
+                                        </li>
+                                        <li>
+                                            <span>Perícia contábil — Silva &amp; Filhos Ltda.</span
+                                            ><span class="badge b-gold">12/01/2027</span>
+                                        </li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dark frame">
+                        <span class="frame-label">Escuro</span>
+                        <div class="backdrop-art"></div>
+                        <div class="shell">
+                            <aside class="glass sidebar">
+                                <div class="serif brand">ActaZ</div>
+                                <nav class="nav">
+                                    <a href="#" aria-current="page">Painel</a><a href="#">Processos</a
+                                    ><a href="#">Prazos</a><a href="#">Agenda</a><a href="#">CRM</a
+                                    ><a href="#">Financeiro</a><a href="#">Documentos</a>
+                                </nav>
+                            </aside>
+                            <div class="main">
+                                <div class="glass topbar">
+                                    <div class="search">Buscar ações, processos e clientes… <kbd>Ctrl K</kbd></div>
+                                    <span class="avatar">MS</span>
+                                </div>
+                                <div class="kpis">
+                                    <div class="glass clear kpi">
+                                        <span class="muted">Prazos nesta semana</span><strong class="serif">14</strong
+                                        ><span class="badge b-danger">3 fatais</span>
+                                    </div>
+                                    <div class="glass clear kpi">
+                                        <span class="muted">Publicações novas</span><strong class="serif">27</strong
+                                        ><span class="badge b-info">DJEN</span>
+                                    </div>
+                                    <div class="glass clear kpi">
+                                        <span class="muted">A receber (mês)</span
+                                        ><strong class="serif">R$ 48.320,00</strong
+                                        ><span class="badge b-success">+12%</span>
+                                    </div>
+                                </div>
+                                <div class="solid card">
+                                    <h3 class="serif">Próximos prazos</h3>
+                                    <ul class="list">
+                                        <li>
+                                            <span>Contestação — 0001234-56.2026.8.26.0100</span
+                                            ><span class="badge b-danger">22/12/2026</span>
+                                        </li>
+                                        <li>
+                                            <span>Réplica — 1009876-10.2026.8.26.0002</span
+                                            ><span class="badge b-warning">05/01/2027</span>
+                                        </li>
+                                        <li>
+                                            <span>Perícia contábil — Silva &amp; Filhos Ltda.</span
+                                            ><span class="badge b-gold">12/01/2027</span>
+                                        </li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="screen">
+                <h2>2. Lista de processos (tabela sempre sólida)</h2>
+                <div class="pair">
+                    <div class="light frame">
+                        <span class="frame-label">Claro</span>
+                        <div class="backdrop-art"></div>
+                        <div class="content" style="position: relative">
+                            <div class="toolbar">
+                                <div class="glass tabs" role="tablist">
+                                    <span aria-selected="true">Todos</span><span>Meus</span><span>Sigilosos</span>
+                                </div>
+                                <span style="flex: 1"></span><button class="btn btn-secondary">Filtros</button
+                                ><button class="btn btn-primary">Novo processo</button>
+                            </div>
+                            <div class="solid table-wrap">
+                                <table>
+                                    <caption class="serif">
+                                        Processos ativos
+                                    </caption>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Número CNJ ▲</th>
+                                            <th scope="col">Cliente</th>
+                                            <th scope="col">Área</th>
+                                            <th scope="col">Situação</th>
+                                            <th scope="col">Próximo prazo</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td class="num">0001234-56.2026.8.26.0100</td>
+                                            <td>Maria Souza</td>
+                                            <td>Cível</td>
+                                            <td><span class="badge b-success">Ativo</span></td>
+                                            <td class="num">22/12/2026</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">1009876-10.2026.8.26.0002</td>
+                                            <td>Construtora Alfa S.A.</td>
+                                            <td>Trabalhista</td>
+                                            <td><span class="badge b-warning">Aguardando</span></td>
+                                            <td class="num">05/01/2027</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">5003321-77.2025.4.03.6100</td>
+                                            <td>João Pereira</td>
+                                            <td>Previdenciário</td>
+                                            <td><span class="badge b-info">Em recurso</span></td>
+                                            <td class="num">18/01/2027</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">0004455-12.2024.8.26.0053</td>
+                                            <td>Silva &amp; Filhos Ltda.</td>
+                                            <td>Tributário</td>
+                                            <td><span class="badge b-neutral">Arquivado</span></td>
+                                            <td class="num">—</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">0007788-90.2026.5.02.0011</td>
+                                            <td>Ana Lima</td>
+                                            <td>Trabalhista</td>
+                                            <td><span class="badge b-danger">Prazo vencido</span></td>
+                                            <td class="num">15/12/2026</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dark frame">
+                        <span class="frame-label">Escuro</span>
+                        <div class="backdrop-art"></div>
+                        <div class="content" style="position: relative">
+                            <div class="toolbar">
+                                <div class="glass tabs" role="tablist">
+                                    <span aria-selected="true">Todos</span><span>Meus</span><span>Sigilosos</span>
+                                </div>
+                                <span style="flex: 1"></span><button class="btn btn-secondary">Filtros</button
+                                ><button class="btn btn-primary">Novo processo</button>
+                            </div>
+                            <div class="solid table-wrap">
+                                <table>
+                                    <caption class="serif">
+                                        Processos ativos
+                                    </caption>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Número CNJ ▲</th>
+                                            <th scope="col">Cliente</th>
+                                            <th scope="col">Área</th>
+                                            <th scope="col">Situação</th>
+                                            <th scope="col">Próximo prazo</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td class="num">0001234-56.2026.8.26.0100</td>
+                                            <td>Maria Souza</td>
+                                            <td>Cível</td>
+                                            <td><span class="badge b-success">Ativo</span></td>
+                                            <td class="num">22/12/2026</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">1009876-10.2026.8.26.0002</td>
+                                            <td>Construtora Alfa S.A.</td>
+                                            <td>Trabalhista</td>
+                                            <td><span class="badge b-warning">Aguardando</span></td>
+                                            <td class="num">05/01/2027</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">5003321-77.2025.4.03.6100</td>
+                                            <td>João Pereira</td>
+                                            <td>Previdenciário</td>
+                                            <td><span class="badge b-info">Em recurso</span></td>
+                                            <td class="num">18/01/2027</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">0004455-12.2024.8.26.0053</td>
+                                            <td>Silva &amp; Filhos Ltda.</td>
+                                            <td>Tributário</td>
+                                            <td><span class="badge b-neutral">Arquivado</span></td>
+                                            <td class="num">—</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="num">0007788-90.2026.5.02.0011</td>
+                                            <td>Ana Lima</td>
+                                            <td>Trabalhista</td>
+                                            <td><span class="badge b-danger">Prazo vencido</span></td>
+                                            <td class="num">15/12/2026</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="screen">
+                <h2>3. Formulário denso (superfície sólida)</h2>
+                <div class="pair">
+                    <div class="light frame">
+                        <span class="frame-label">Claro</span>
+                        <div class="content">
+                            <h3 class="serif" style="margin: 0; font-size: 26px">Cadastro de cliente</h3>
+                            <div class="solid form">
+                                <div class="field">
+                                    <label>Nome completo *</label>
+                                    <div class="control">Maria Aparecida Souza</div>
+                                </div>
+                                <div class="field">
+                                    <label>CPF *</label>
+                                    <div class="control invalid">123.456.789-00</div>
+                                    <span class="error">CPF inválido.</span>
+                                </div>
+                                <div class="field">
+                                    <label>E-mail</label>
+                                    <div class="control focus">maria@exemplo.com.br</div>
+                                    <span class="hint">Usado para o Portal do Cliente.</span>
+                                </div>
+                                <div class="field">
+                                    <label>Origem</label>
+                                    <div class="control" style="justify-content: space-between">
+                                        Formulário do site <span class="muted">▾</span>
+                                    </div>
+                                </div>
+                                <div class="field">
+                                    <label>Data de nascimento</label>
+                                    <div class="control">14/03/1985</div>
+                                </div>
+                                <div class="field">
+                                    <label>Honorários (BRL)</label>
+                                    <div class="control">R$ 5.000,00</div>
+                                </div>
+                                <div class="field wide">
+                                    <label>Observações</label>
+                                    <div
+                                        class="control"
+                                        style="height: 64px; align-items: flex-start; padding-top: 8px"
+                                    >
+                                        Consentimento LGPD registrado em 19/12/2026.
+                                    </div>
+                                </div>
+                                <div
+                                    class="field wide"
+                                    style="flex-direction: row; justify-content: flex-end; gap: 8px"
+                                >
+                                    <button class="btn btn-ghost">Cancelar</button
+                                    ><button class="btn btn-primary">Salvar cliente</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dark frame">
+                        <span class="frame-label">Escuro</span>
+                        <div class="content">
+                            <h3 class="serif" style="margin: 0; font-size: 26px">Cadastro de cliente</h3>
+                            <div class="solid form">
+                                <div class="field">
+                                    <label>Nome completo *</label>
+                                    <div class="control">Maria Aparecida Souza</div>
+                                </div>
+                                <div class="field">
+                                    <label>CPF *</label>
+                                    <div class="control invalid">123.456.789-00</div>
+                                    <span class="error">CPF inválido.</span>
+                                </div>
+                                <div class="field">
+                                    <label>E-mail</label>
+                                    <div class="control focus">maria@exemplo.com.br</div>
+                                    <span class="hint">Usado para o Portal do Cliente.</span>
+                                </div>
+                                <div class="field">
+                                    <label>Origem</label>
+                                    <div class="control" style="justify-content: space-between">
+                                        Formulário do site <span class="muted">▾</span>
+                                    </div>
+                                </div>
+                                <div class="field">
+                                    <label>Data de nascimento</label>
+                                    <div class="control">14/03/1985</div>
+                                </div>
+                                <div class="field">
+                                    <label>Honorários (BRL)</label>
+                                    <div class="control">R$ 5.000,00</div>
+                                </div>
+                                <div class="field wide">
+                                    <label>Observações</label>
+                                    <div
+                                        class="control"
+                                        style="height: 64px; align-items: flex-start; padding-top: 8px"
+                                    >
+                                        Consentimento LGPD registrado em 19/12/2026.
+                                    </div>
+                                </div>
+                                <div
+                                    class="field wide"
+                                    style="flex-direction: row; justify-content: flex-end; gap: 8px"
+                                >
+                                    <button class="btn btn-ghost">Cancelar</button
+                                    ><button class="btn btn-primary">Salvar cliente</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="screen">
+                <h2>4. Diálogo (moldura em vidro, corpo sólido)</h2>
+                <div class="pair">
+                    <div class="light frame">
+                        <span class="frame-label">Claro</span>
+                        <div class="dialog-scene">
+                            <div class="backdrop-art"></div>
+                            <div class="dim"></div>
+                            <div class="glass dialog">
+                                <header>
+                                    <div>
+                                        <h3 class="serif">Arquivar processo</h3>
+                                        <p class="muted">0004455-12.2024.8.26.0053 · Silva &amp; Filhos Ltda.</p>
+                                    </div>
+                                    <span class="muted" aria-label="Fechar">✕</span>
+                                </header>
+                                <div class="body">
+                                    O processo sai das listas ativas e os prazos abertos são cancelados. O histórico e
+                                    os documentos continuam disponíveis no GED.
+                                </div>
+                                <footer>
+                                    <button class="btn btn-secondary">Cancelar</button
+                                    ><button class="btn btn-danger">Arquivar</button>
+                                </footer>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dark frame">
+                        <span class="frame-label">Escuro</span>
+                        <div class="dialog-scene">
+                            <div class="backdrop-art"></div>
+                            <div class="dim"></div>
+                            <div class="glass dialog">
+                                <header>
+                                    <div>
+                                        <h3 class="serif">Arquivar processo</h3>
+                                        <p class="muted">0004455-12.2024.8.26.0053 · Silva &amp; Filhos Ltda.</p>
+                                    </div>
+                                    <span class="muted" aria-label="Fechar">✕</span>
+                                </header>
+                                <div class="body">
+                                    O processo sai das listas ativas e os prazos abertos são cancelados. O histórico e
+                                    os documentos continuam disponíveis no GED.
+                                </div>
+                                <footer>
+                                    <button class="btn btn-secondary">Cancelar</button
+                                    ><button class="btn btn-danger">Arquivar</button>
+                                </footer>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="screen">
+                <h2>5. Funil do CRM</h2>
+                <div class="pair">
+                    <div class="light frame">
+                        <span class="frame-label">Claro</span>
+                        <div class="content" style="padding-bottom: 0">
+                            <h3 class="serif" style="margin: 0; font-size: 26px">Funil de atendimento</h3>
+                        </div>
+                        <div class="funnel">
+                            <div class="column">
+                                <h4><span>Novo contato</span><span class="badge b-neutral">4</span></h4>
+                                <div class="solid deal">
+                                    <strong>Maria Souza</strong><span class="muted">Indenização — voo cancelado</span
+                                    ><span class="badge b-info" style="width: fit-content">Site</span>
+                                </div>
+                                <div class="solid deal">
+                                    <strong>Pedro Alves</strong><span class="muted">Revisão de aposentadoria</span
+                                    ><span class="badge b-gold" style="width: fit-content">WhatsApp</span>
+                                </div>
+                            </div>
+                            <div class="column">
+                                <h4><span>Em análise</span><span class="badge b-neutral">3</span></h4>
+                                <div class="solid deal">
+                                    <strong>Construtora Alfa</strong><span class="muted">Reclamação trabalhista</span
+                                    ><span class="badge b-warning" style="width: fit-content">Follow-up 2/3</span>
+                                </div>
+                            </div>
+                            <div class="column">
+                                <h4><span>Proposta enviada</span><span class="badge b-neutral">2</span></h4>
+                                <div class="solid deal">
+                                    <strong>Ana Lima</strong><span class="muted">Divórcio consensual</span
+                                    ><span class="badge b-neutral" style="width: fit-content">R$ 4.500,00</span>
+                                </div>
+                                <div class="solid deal">
+                                    <strong>Silva &amp; Filhos</strong><span class="muted">Planejamento tributário</span
+                                    ><span class="badge b-success" style="width: fit-content">R$ 18.000,00</span>
+                                </div>
+                            </div>
+                            <div class="column">
+                                <h4><span>Contratado</span><span class="badge b-neutral">5</span></h4>
+                                <div class="solid deal">
+                                    <strong>João Pereira</strong><span class="muted">INSS — auxílio-doença</span
+                                    ><span class="badge b-success" style="width: fit-content">Assinado</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dark frame">
+                        <span class="frame-label">Escuro</span>
+                        <div class="content" style="padding-bottom: 0">
+                            <h3 class="serif" style="margin: 0; font-size: 26px">Funil de atendimento</h3>
+                        </div>
+                        <div class="funnel">
+                            <div class="column">
+                                <h4><span>Novo contato</span><span class="badge b-neutral">4</span></h4>
+                                <div class="solid deal">
+                                    <strong>Maria Souza</strong><span class="muted">Indenização — voo cancelado</span
+                                    ><span class="badge b-info" style="width: fit-content">Site</span>
+                                </div>
+                                <div class="solid deal">
+                                    <strong>Pedro Alves</strong><span class="muted">Revisão de aposentadoria</span
+                                    ><span class="badge b-gold" style="width: fit-content">WhatsApp</span>
+                                </div>
+                            </div>
+                            <div class="column">
+                                <h4><span>Em análise</span><span class="badge b-neutral">3</span></h4>
+                                <div class="solid deal">
+                                    <strong>Construtora Alfa</strong><span class="muted">Reclamação trabalhista</span
+                                    ><span class="badge b-warning" style="width: fit-content">Follow-up 2/3</span>
+                                </div>
+                            </div>
+                            <div class="column">
+                                <h4><span>Proposta enviada</span><span class="badge b-neutral">2</span></h4>
+                                <div class="solid deal">
+                                    <strong>Ana Lima</strong><span class="muted">Divórcio consensual</span
+                                    ><span class="badge b-neutral" style="width: fit-content">R$ 4.500,00</span>
+                                </div>
+                                <div class="solid deal">
+                                    <strong>Silva &amp; Filhos</strong><span class="muted">Planejamento tributário</span
+                                    ><span class="badge b-success" style="width: fit-content">R$ 18.000,00</span>
+                                </div>
+                            </div>
+                            <div class="column">
+                                <h4><span>Contratado</span><span class="badge b-neutral">5</span></h4>
+                                <div class="solid deal">
+                                    <strong>João Pereira</strong><span class="muted">INSS — auxílio-doença</span
+                                    ><span class="badge b-success" style="width: fit-content">Assinado</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </body>
+</html>
