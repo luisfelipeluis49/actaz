@@ -1,6 +1,6 @@
 # ActaZ Roadmap
 
-The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. M0–M6 are complete. Each open milestone's exit criteria are in its GitHub milestone description. Order: M7 → M11, with an owner checkpoint between milestones.
+The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. M0–M8 are complete. Each open milestone's exit criteria are in its GitHub milestone description. Order: M9 → M11, with an owner checkpoint between milestones.
 
 ## M0 — Foundation + Website
 - Repository, `AGENTS.md`, ADRs, CI/CD, and Laravel Cloud deploy guide
@@ -46,14 +46,12 @@ The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/
 - LGPD export/delete workflows & retention automation
 - Executive KPIs, Jurimetrics & Win-rate analytics, Public data monitoring, Taxes
 
-## M7 — Platform Upgrade & Hardening
-Issues: #205 laravel-rust 0.3.0, #146 npm advisories, #213 PII redaction gate, #174 indexed contact matching, #177 durable site assets, #223 hardening review, #227 restore drill, #228 WhatsApp blind index, #229 durable storage for proofs and receipts.
-Done 2026-12-17/19 (codebase optimization): Cranelift + kache dev builds (#323), test seeding once per DB slot, style conformance (#231, #341: files ≤500, functions ≤40 lines, nesting ≤3), foreign-key indexes (#339).
-Exit: CI green on 0.3, no high npm advisories, PII redaction gate live, restore drill documented.
+## M7 — Platform Upgrade & Hardening *(complete 2026-12-19)*
+Issues: #205 laravel-rust 0.3.0, #146 npm advisories, #213 PII redaction gate, #174 indexed contact matching (#346), #177 durable site assets, #223 hardening review, #227 restore drill, #228 WhatsApp blind index & `auth.login` metadata (#347), #229 durable storage for proofs and receipts (#345).
+Done 2026-12-17/19 (codebase optimization): Cranelift + kache dev builds (#323), test seeding once per DB slot, style conformance (#231, #341: files ≤500, functions ≤40 lines, nesting ≤3), foreign-key indexes (#339), Claude Code review/check harness (#344).
 
-## M8 — Design System & New UI
-Issues: #206 liquid-glass epic, #207 tokens/dark mode/primitives, #208 app shell, #95 responsive sidebar, #209 page migration, #133 axe check.
-Exit: owner-approved mockups, all pages on the new system, axe checks pass, mobile layout fixed.
+## M8 — Design System & New UI *(complete 2026-12-19)*
+Issues (closed in #348): #206 liquid-glass epic, #207 tokens/dark mode/primitives, #208 app shell, #95 responsive sidebar, #209 full 153-file ERP/CRM/Portal migration (0 ERP/CRM/Portal/Layout entries left in `.stylus-baseline.json`), #133 axe WCAG 2.1/2.2 AA E2E verification.
 
 ## M9 — Website, Communications & Integrations
 Issues: #101 notifications, #176 portal outbox, #175 WhatsApp templates, #210 marketing site, #221 public API and webhooks, #222 scheduled reports.
