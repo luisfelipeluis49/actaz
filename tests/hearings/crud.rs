@@ -6,6 +6,82 @@ use super::*;
 async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Application) -> laravel::Result<()> {
     let fx = seed().await?;
 
+    let hearing = create_hearing_via_form(&app, &fx).await?;
+
+    update_hearing_to_held(&app, &fx, &hearing).await;
+
+    assert_hearing_updated(&app, &fx, &hearing).await?;
+
+    assert_hearing_deleted(&app, &fx, &hearing).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn hearing_validation_messages_are_in_portuguese(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+
+    assert_required_fields_are_reported(&app, &fx).await;
+
+    assert_conditional_fields_are_checked(&app, &fx).await;
+
+    app.assert_database_count("hearings", 0).await;
+
+    Ok(())
+}
+
+// --- Expert examinations -----------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+
+    let examination = create_examination_and_check_fields(&app, &fx).await?;
+
+    update_examination_to_report_filed(&app, &fx, &examination).await?;
+
+    assert_examination_deleted(&app, &fx, &examination).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn expert_examination_validation_messages_are_in_portuguese(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+
+    app.post("/erp/juridico/pericias")
+        .acting_as(&fx.admin_a)
+        .form([
+            ("legal_case_id", fx.case_a.id.to_string()),
+            ("fee", "1234.56".to_string()),
+            ("status", "unknown".to_string()),
+            ("examination_at", "15/12/2026".to_string()),
+        ])
+        .await
+        .assert_invalid_messages(&[
+            ("expert_name", "Informe o nome do perito"),
+            ("fee", "Informe o valor em reais"),
+            ("status", "Selecione uma situação válida"),
+            ("examination_at", "Informe data e hora válidas"),
+        ]);
+
+    app.assert_database_count("expert_examinations", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_dialog_json_payloads_with_blank_optionals_are_accepted(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+
+    assert_blank_examination_is_accepted(&app, &fx).await?;
+
+    assert_blank_hearing_is_accepted(&app, &fx).await?;
+
+    Ok(())
+}
+
+async fn create_hearing_via_form(app: &Application, fx: &Fixture) -> laravel::Result<Hearing> {
     let mut form = hearing_form(fx.case_a.id);
     form.push(("responsible_user_id", fx.collaborator_a.id.to_string()));
     app.post("/erp/juridico/audiencias")
@@ -28,7 +104,10 @@ async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Appl
     assert_eq!(hearing.ends_at, Some(instant("2026-12-11T03:30:00Z")));
     assert_eq!(hearing.status, "scheduled");
     assert_eq!(hearing.created_by_id, Some(fx.admin_a.id));
+    Ok(hearing)
+}
 
+async fn update_hearing_to_held(app: &Application, fx: &Fixture, hearing: &Hearing) {
     let mut form = hearing_form(fx.case_a.id);
     form.retain(|(key, _)| *key != "status");
     form.push(("status", "held".to_string()));
@@ -39,7 +118,9 @@ async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Appl
         .form(form)
         .await
         .assert_redirect();
+}
 
+async fn assert_hearing_updated(app: &Application, fx: &Fixture, hearing: &Hearing) -> laravel::Result<()> {
     let updated = Hearing::find_or_fail(hearing.id).await?;
     assert_eq!(updated.status, "held");
     app.assert_database_has(
@@ -61,7 +142,10 @@ async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Appl
         json!(["status", "outcome_notes"]),
         "metadata keeps field names, never values"
     );
+    Ok(())
+}
 
+async fn assert_hearing_deleted(app: &Application, fx: &Fixture, hearing: &Hearing) -> laravel::Result<()> {
     app.delete(format!("/erp/juridico/audiencias/{}", hearing.id))
         .acting_as(&fx.admin_a)
         .await
@@ -77,14 +161,10 @@ async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Appl
             "hearing.deleted"
         ]
     );
-
     Ok(())
 }
 
-#[laravel::test]
-async fn hearing_validation_messages_are_in_portuguese(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-
+async fn assert_required_fields_are_reported(app: &Application, fx: &Fixture) {
     app.post("/erp/juridico/audiencias")
         .acting_as(&fx.admin_a)
         .form([("legal_case_id", fx.case_a.id.to_string())])
@@ -95,7 +175,9 @@ async fn hearing_validation_messages_are_in_portuguese(app: Application) -> lara
             ("mode", "Selecione a modalidade"),
             ("status", "Selecione a situação"),
         ]);
+}
 
+async fn assert_conditional_fields_are_checked(app: &Application, fx: &Fixture) {
     let mut form = hearing_form(fx.case_a.id);
     form.retain(|(key, _)| *key != "link");
     app.post("/erp/juridico/audiencias")
@@ -131,18 +213,9 @@ async fn hearing_validation_messages_are_in_portuguese(app: Application) -> lara
         .form(form)
         .await
         .assert_invalid_messages(&[("ends_at", "O término deve ser depois do início")]);
-
-    app.assert_database_count("hearings", 0).await;
-
-    Ok(())
 }
 
-// --- Expert examinations -----------------------------------------------------------------------------------------
-
-#[laravel::test]
-async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-
+async fn create_examination_and_check_fields(app: &Application, fx: &Fixture) -> laravel::Result<ExpertExamination> {
     app.post("/erp/juridico/pericias")
         .acting_as(&fx.admin_a)
         .form(examination_form(fx.case_a.id))
@@ -160,7 +233,14 @@ async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: App
     assert_eq!(examination.appointment_order_date, Some(date("2026-12-01")));
     assert_eq!(examination.report_due_on, Some(date("2027-02-10")));
     assert_eq!(examination.examination_at, Some(instant("2026-12-15T17:00:00Z")));
+    Ok(examination)
+}
 
+async fn update_examination_to_report_filed(
+    app: &Application,
+    fx: &Fixture,
+    examination: &ExpertExamination,
+) -> laravel::Result<()> {
     let mut form = examination_form(fx.case_a.id);
     form.retain(|(key, _)| *key != "status");
     form.push(("status", "report_filed".to_string()));
@@ -173,7 +253,14 @@ async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: App
         ExpertExamination::find_or_fail(examination.id).await?.status,
         "report_filed"
     );
+    Ok(())
+}
 
+async fn assert_examination_deleted(
+    app: &Application,
+    fx: &Fixture,
+    examination: &ExpertExamination,
+) -> laravel::Result<()> {
     app.delete(format!("/erp/juridico/pericias/{}", examination.id))
         .acting_as(&fx.admin_a)
         .await
@@ -189,39 +276,10 @@ async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: App
             "expert_examination.deleted"
         ]
     );
-
     Ok(())
 }
 
-#[laravel::test]
-async fn expert_examination_validation_messages_are_in_portuguese(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-
-    app.post("/erp/juridico/pericias")
-        .acting_as(&fx.admin_a)
-        .form([
-            ("legal_case_id", fx.case_a.id.to_string()),
-            ("fee", "1234.56".to_string()),
-            ("status", "unknown".to_string()),
-            ("examination_at", "15/12/2026".to_string()),
-        ])
-        .await
-        .assert_invalid_messages(&[
-            ("expert_name", "Informe o nome do perito"),
-            ("fee", "Informe o valor em reais"),
-            ("status", "Selecione uma situação válida"),
-            ("examination_at", "Informe data e hora válidas"),
-        ]);
-
-    app.assert_database_count("expert_examinations", 0).await;
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn the_dialog_json_payloads_with_blank_optionals_are_accepted(app: Application) -> laravel::Result<()> {
-    let fx = seed().await?;
-
+async fn assert_blank_examination_is_accepted(app: &Application, fx: &Fixture) -> laravel::Result<()> {
     app.post("/erp/juridico/pericias")
         .acting_as(&fx.admin_a)
         .json(json!({
@@ -247,7 +305,10 @@ async fn the_dialog_json_payloads_with_blank_optionals_are_accepted(app: Applica
         .expect("examination created");
     assert_eq!(examination.fee_cents, None);
     assert_eq!(examination.examination_at, None);
+    Ok(())
+}
 
+async fn assert_blank_hearing_is_accepted(app: &Application, fx: &Fixture) -> laravel::Result<()> {
     app.post("/erp/juridico/audiencias")
         .acting_as(&fx.admin_a)
         .json(json!({
@@ -271,6 +332,5 @@ async fn the_dialog_json_payloads_with_blank_optionals_are_accepted(app: Applica
         .expect("hearing created");
     assert_eq!(hearing.ends_at, None);
     assert_eq!(hearing.link, None);
-
     Ok(())
 }

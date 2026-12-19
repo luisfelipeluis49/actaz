@@ -5,50 +5,11 @@ async fn creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity(ap
     let f = fixture().await?;
     let client = create!(Contact::factory() { firm_id: f.firm_a.id }).await?;
 
-    app.get("/erp/juridico/processos/novo")
-        .acting_as(&f.admin_a)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .component("Erp/Law/Cases/Form");
+    assert_new_case_form_renders(&app, &f).await;
 
-    let form = with(
-        judicial_form("Cobrança contra Ré"),
-        "contact_id",
-        &client.id.to_string(),
-    );
-    let form = with(form, "responsible_user_id", &f.admin_a.id.to_string());
-    app.post("/erp/juridico/processos")
-        .acting_as(&f.admin_a)
-        .form(form)
-        .await
-        .assert_redirect();
+    create_judicial_case(&app, &f, &client).await;
 
-    let legal_case = LegalCase::query()
-        .filter(LegalCase::title.eq("Cobrança contra Ré"))
-        .first()
-        .await?
-        .expect("created case");
-    assert_eq!(legal_case.firm_id, f.firm_a.id);
-    assert_eq!(legal_case.case_number.as_deref(), Some("1000123-35.2024.8.26.0100"));
-    assert_eq!(legal_case.cause_value_cents, Some(123_456));
-    assert_eq!(legal_case.case_type, "judicial");
-    assert_eq!(legal_case.contact_id, Some(client.id));
-    assert_eq!(legal_case.responsible_user_id, Some(f.admin_a.id));
-    assert_eq!(legal_case.state.as_deref(), Some("SP"));
-    assert!(!legal_case.is_sealed);
-
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "firm_id": f.firm_a.id,
-            "user_id": f.admin_a.id,
-            "action": "legal_case.created",
-            "subject_type": "LegalCase",
-            "subject_id": legal_case.id,
-        }),
-    )
-    .await;
+    assert_created_case_is_logged(&app, &f, &client).await?;
 
     Ok(())
 }
@@ -250,65 +211,13 @@ async fn updating_a_case_logs_changes_and_status_transitions(app: Application) -
     })
     .await?;
 
-    app.get(format!("/erp/juridico/cases/{}/editar", legal_case.id))
-        .acting_as(&f.admin_a)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .component("Erp/Law/Cases/Form")
-        .equals("legal_case.id", legal_case.id);
+    assert_edit_page_renders(&app, &f, &legal_case).await;
 
-    let form = with(judicial_form("Depois"), "status", "archived");
-    app.put(format!("/erp/juridico/cases/{}", legal_case.id))
-        .acting_as(&f.admin_a)
-        .form(form)
-        .await
-        .assert_redirect();
+    archive_case_with_new_title(&app, &f, &legal_case).await?;
 
-    let updated = LegalCase::find_or_fail(legal_case.id).await?;
-    assert_eq!(updated.title, "Depois");
-    assert_eq!(updated.status, "archived");
-    assert_eq!(updated.case_number.as_deref(), Some("1000123-35.2024.8.26.0100"));
-    assert!(
-        updated.closed_on.is_none(),
-        "archiving without a date leaves closed_on empty"
-    );
+    assert_update_activity_logged(&app, &f, &legal_case).await;
 
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "firm_id": f.firm_a.id,
-            "action": "legal_case.updated",
-            "subject_id": legal_case.id,
-        }),
-    )
-    .await;
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "firm_id": f.firm_a.id,
-            "action": "legal_case.status_changed",
-            "subject_id": legal_case.id,
-        }),
-    )
-    .await;
-
-    let status_log = ActivityLog::query()
-        .filter(ActivityLog::action.eq("legal_case.status_changed") & ActivityLog::subject_id.eq(legal_case.id))
-        .first()
-        .await?
-        .expect("status log");
-    assert_eq!(status_log.metadata, json!({ "from": "active", "to": "archived" }));
-
-    let update_log = ActivityLog::query()
-        .filter(ActivityLog::action.eq("legal_case.updated") & ActivityLog::subject_id.eq(legal_case.id))
-        .first()
-        .await?
-        .expect("update log");
-    assert!(
-        !update_log.metadata.to_string().contains("Depois"),
-        "activity metadata lists changed fields, never values"
-    );
+    assert_update_logs_hold_fields_not_values(&legal_case).await?;
 
     Ok(())
 }
@@ -332,6 +241,138 @@ async fn editing_keeps_a_deactivated_responsible_but_rejects_assigning_one(app: 
     .await?;
     let other_case = create!(LegalCase::factory() { firm_id: f.firm_a.id }).await?;
 
+    assert_deactivated_member_listed(&app, &f, &legal_case).await;
+
+    let form = save_deactivated_responsible(&app, &f, &legal_case, &former).await?;
+
+    assert_assigning_deactivated_is_rejected(&app, &f, &other_case, form).await;
+
+    Ok(())
+}
+
+async fn assert_new_case_form_renders(app: &Application, f: &Fixture) {
+    app.get("/erp/juridico/processos/novo")
+        .acting_as(&f.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Law/Cases/Form");
+}
+
+async fn create_judicial_case(app: &Application, f: &Fixture, client: &Contact) {
+    let form = with(
+        judicial_form("Cobrança contra Ré"),
+        "contact_id",
+        &client.id.to_string(),
+    );
+    let form = with(form, "responsible_user_id", &f.admin_a.id.to_string());
+    app.post("/erp/juridico/processos")
+        .acting_as(&f.admin_a)
+        .form(form)
+        .await
+        .assert_redirect();
+}
+
+async fn assert_created_case_is_logged(app: &Application, f: &Fixture, client: &Contact) -> laravel::Result<()> {
+    let legal_case = LegalCase::query()
+        .filter(LegalCase::title.eq("Cobrança contra Ré"))
+        .first()
+        .await?
+        .expect("created case");
+    assert_eq!(legal_case.firm_id, f.firm_a.id);
+    assert_eq!(legal_case.case_number.as_deref(), Some("1000123-35.2024.8.26.0100"));
+    assert_eq!(legal_case.cause_value_cents, Some(123_456));
+    assert_eq!(legal_case.case_type, "judicial");
+    assert_eq!(legal_case.contact_id, Some(client.id));
+    assert_eq!(legal_case.responsible_user_id, Some(f.admin_a.id));
+    assert_eq!(legal_case.state.as_deref(), Some("SP"));
+    assert!(!legal_case.is_sealed);
+
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": f.firm_a.id,
+            "user_id": f.admin_a.id,
+            "action": "legal_case.created",
+            "subject_type": "LegalCase",
+            "subject_id": legal_case.id,
+        }),
+    )
+    .await;
+    Ok(())
+}
+
+async fn assert_edit_page_renders(app: &Application, f: &Fixture, legal_case: &LegalCase) {
+    app.get(format!("/erp/juridico/cases/{}/editar", legal_case.id))
+        .acting_as(&f.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Law/Cases/Form")
+        .equals("legal_case.id", legal_case.id);
+}
+
+async fn archive_case_with_new_title(app: &Application, f: &Fixture, legal_case: &LegalCase) -> laravel::Result<()> {
+    let form = with(judicial_form("Depois"), "status", "archived");
+    app.put(format!("/erp/juridico/cases/{}", legal_case.id))
+        .acting_as(&f.admin_a)
+        .form(form)
+        .await
+        .assert_redirect();
+
+    let updated = LegalCase::find_or_fail(legal_case.id).await?;
+    assert_eq!(updated.title, "Depois");
+    assert_eq!(updated.status, "archived");
+    assert_eq!(updated.case_number.as_deref(), Some("1000123-35.2024.8.26.0100"));
+    assert!(
+        updated.closed_on.is_none(),
+        "archiving without a date leaves closed_on empty"
+    );
+    Ok(())
+}
+
+async fn assert_update_activity_logged(app: &Application, f: &Fixture, legal_case: &LegalCase) {
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": f.firm_a.id,
+            "action": "legal_case.updated",
+            "subject_id": legal_case.id,
+        }),
+    )
+    .await;
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": f.firm_a.id,
+            "action": "legal_case.status_changed",
+            "subject_id": legal_case.id,
+        }),
+    )
+    .await;
+}
+
+async fn assert_update_logs_hold_fields_not_values(legal_case: &LegalCase) -> laravel::Result<()> {
+    let status_log = ActivityLog::query()
+        .filter(ActivityLog::action.eq("legal_case.status_changed") & ActivityLog::subject_id.eq(legal_case.id))
+        .first()
+        .await?
+        .expect("status log");
+    assert_eq!(status_log.metadata, json!({ "from": "active", "to": "archived" }));
+
+    let update_log = ActivityLog::query()
+        .filter(ActivityLog::action.eq("legal_case.updated") & ActivityLog::subject_id.eq(legal_case.id))
+        .first()
+        .await?
+        .expect("update log");
+    assert!(
+        !update_log.metadata.to_string().contains("Depois"),
+        "activity metadata lists changed fields, never values"
+    );
+    Ok(())
+}
+
+async fn assert_deactivated_member_listed(app: &Application, f: &Fixture, legal_case: &LegalCase) {
     app.get(format!("/erp/juridico/cases/{}/editar", legal_case.id))
         .acting_as(&f.admin_a)
         .await
@@ -342,7 +383,14 @@ async fn editing_keeps_a_deactivated_responsible_but_rejects_assigning_one(app: 
                 .iter()
                 .any(|m| m["name"].as_str().is_some_and(|n| n.ends_with("(inativo)")))
         });
+}
 
+async fn save_deactivated_responsible(
+    app: &Application,
+    f: &Fixture,
+    legal_case: &LegalCase,
+    former: &User,
+) -> laravel::Result<Vec<(&'static str, String)>> {
     let form = with(
         judicial_form("Caso antigo renomeado"),
         "responsible_user_id",
@@ -356,12 +404,18 @@ async fn editing_keeps_a_deactivated_responsible_but_rejects_assigning_one(app: 
     let updated = LegalCase::find_or_fail(legal_case.id).await?;
     assert_eq!(updated.responsible_user_id, Some(former.id));
     assert_eq!(updated.title, "Caso antigo renomeado");
+    Ok(form)
+}
 
+async fn assert_assigning_deactivated_is_rejected(
+    app: &Application,
+    f: &Fixture,
+    other_case: &LegalCase,
+    form: Vec<(&'static str, String)>,
+) {
     app.put(format!("/erp/juridico/cases/{}", other_case.id))
         .acting_as(&f.admin_a)
         .form(form)
         .await
         .assert_invalid(&["responsible_user_id"]);
-
-    Ok(())
 }

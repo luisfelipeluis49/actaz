@@ -40,10 +40,8 @@ fn parser_rejects_size_line_and_format_violations() {
     );
 }
 
-#[test]
-fn parser_enforces_ofx_structure_and_strict_dates_and_decodes_entities() {
-    let source = std::str::from_utf8(include_bytes!("../fixtures/ofx/statement-1x.ofx")).unwrap();
-    let malformed = [
+fn malformed_statements(source: &str) -> [String; 11] {
+    [
         source.replace("<DTPOSTED>20270403120000[-3:BRT]", "<DTPOSTED>20270403junk"),
         source.replace("</OFX>", ""),
         source.replace("</BANKTRANLIST>", ""),
@@ -61,7 +59,13 @@ fn parser_enforces_ofx_structure_and_strict_dates_and_decodes_entities() {
         source
             .replace("<BANKTRANLIST>", "<IGNORED>")
             .replace("</BANKTRANLIST>", "</IGNORED>"),
-    ];
+    ]
+}
+
+#[test]
+fn parser_enforces_ofx_structure_and_strict_dates_and_decodes_entities() {
+    let source = std::str::from_utf8(include_bytes!("../fixtures/ofx/statement-1x.ofx")).unwrap();
+    let malformed = malformed_statements(source);
     for invalid in malformed.iter().take(7) {
         assert!(
             reconciliation::parse_statement(invalid.as_bytes()).is_err(),

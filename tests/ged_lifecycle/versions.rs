@@ -1,6 +1,6 @@
-use super::{PDF_V1, PDF_V2, fixture};
+use super::{Fixture, PDF_V1, PDF_V2, add_firm_user, fixture, store_pdf_v1};
 use app::config::filesystems::VAULT_DISK;
-use app::models::{FirmUser, Profile, User, VaultDocument, VaultDocumentVersion};
+use app::models::{Profile, User, VaultDocument, VaultDocumentVersion};
 use app::services::ged::{self, TransitionInput};
 use app::services::vault::{self, NewDocument};
 use laravel::http::client::Attachment;
@@ -9,26 +9,11 @@ use laravel::testing::prelude::*;
 use laravel::{db, storage};
 use serde_json::json;
 
-#[laravel::test]
-async fn version_replacement_state_gate_and_reabrir_transition(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let _disk = storage::fake(VAULT_DISK)?;
-    let doc = vault::store_bytes(
-        f.firm.id,
-        NewDocument {
-            title: "Documento Controlado",
-            kind: "contract",
-            legal_case_id: None,
-            contact_id: None,
-            uploaded_by_id: Some(f.admin.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        PDF_V1.to_vec(),
-    )
-    .await?;
-
+async fn arquivado_upload_moves_to_rascunho(
+    app: &Application,
+    f: &Fixture,
+    doc: &VaultDocument,
+) -> laravel::Result<VaultDocument> {
     // arquivado without requires_review: keeps arquivado and logs
     app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
         .acting_as(&f.admin)
@@ -51,7 +36,15 @@ async fn version_replacement_state_gate_and_reabrir_transition(app: Application)
         .assert_status(302);
     let d3 = VaultDocument::find_or_fail(doc.id).await?;
     assert_eq!(d3.lifecycle_state, "rascunho");
+    Ok(d3)
+}
 
+async fn review_and_approval_then_em_assinatura(
+    app: &Application,
+    f: &Fixture,
+    doc: &VaultDocument,
+    d3: &VaultDocument,
+) {
     // Move through em_revisao -> aprovado -> em_assinatura -> assinado
     app.post(format!("/erp/juridico/documentos/{}/ciclo", doc.id))
         .acting_as(&f.admin)
@@ -78,7 +71,14 @@ async fn version_replacement_state_gate_and_reabrir_transition(app: Application)
         .json(json!({ "to_state": "em_assinatura", "expected_revision": d3.revision + 2 }))
         .await
         .assert_status(302);
+}
 
+async fn signing_blocks_uploads_until_assinado(
+    app: &Application,
+    f: &Fixture,
+    doc: &VaultDocument,
+    d3: &VaultDocument,
+) {
     // Blocked in em_assinatura
     app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
         .acting_as(&f.admin)
@@ -107,7 +107,14 @@ async fn version_replacement_state_gate_and_reabrir_transition(app: Application)
         .attach("file", Attachment::from_data(PDF_V2.to_vec(), "blocked.pdf"))
         .await
         .assert_status(422);
+}
 
+async fn reabrir_unlocks_new_version(
+    app: &Application,
+    f: &Fixture,
+    doc: &VaultDocument,
+    d3: &VaultDocument,
+) -> laravel::Result<()> {
     // reabrir from assinado requires signed_justification
     app.post(format!("/erp/juridico/documentos/{}/reabrir", doc.id))
         .acting_as(&f.second_admin)
@@ -138,15 +145,24 @@ async fn version_replacement_state_gate_and_reabrir_transition(app: Application)
         .attach("file", Attachment::from_data(PDF_V2.to_vec(), "v4.pdf"))
         .await
         .assert_status(302);
-
     Ok(())
 }
 
 #[laravel::test]
-async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app: Application) -> laravel::Result<()> {
+async fn version_replacement_state_gate_and_reabrir_transition(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
+    let doc = store_pdf_v1(&f, "Documento Controlado", "contract").await?;
 
+    let d3 = arquivado_upload_moves_to_rascunho(&app, &f, &doc).await?;
+    review_and_approval_then_em_assinatura(&app, &f, &doc, &d3).await;
+    signing_blocks_uploads_until_assinado(&app, &f, &doc, &d3).await;
+    reabrir_unlocks_new_version(&app, &f, &doc, &d3).await?;
+
+    Ok(())
+}
+
+async fn restricted_operator(f: &Fixture) -> laravel::Result<User> {
     // Create a user with documentos.descartar + law.vault.view but WITHOUT confidencial.ver_todos / law.cases.all.view
     let profile = create!(Profile {
         name: "Descarte Restrito".to_string(),
@@ -160,36 +176,42 @@ async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app:
     )
     .insert()
     .await?;
-    let disposal_user = create!(User::factory() {
-        name: "Operador Descarte",
-        email: "descarte-restrito@gammarogoncalves.com.br",
-    })
-    .await?;
-    create!(FirmUser {
-        firm_id: f.firm.id,
-        user_id: disposal_user.id,
-        profile_id: profile.id,
-        active: true,
-        status: "ativo".to_string(),
-    })
-    .await?;
+    add_firm_user(
+        &f.firm,
+        &profile,
+        "Operador Descarte",
+        "descarte-restrito@gammarogoncalves.com.br",
+    )
+    .await
+}
+
+async fn assert_due_listing_redacted(
+    app: &Application,
+    f: &Fixture,
+    operator: &User,
+    doc: &VaultDocument,
+    secret_title: &str,
+) -> laravel::Result<()> {
+    let today: laravel::time::civil::Date = "2026-12-06".parse().unwrap();
+    let due = ged::list_due_documents(f.firm.id, operator, today).await?;
+    let item = due.iter().find(|d| d.id == doc.id).expect("due doc present");
+    assert_eq!(item.title, format!("Documento restrito #{}", doc.id));
+
+    let page = app.get("/adm/eliminacao-documentos").acting_as(operator).await;
+    page.assert_status(200);
+    assert!(!page.text().contains(secret_title));
+    assert!(page.text().contains(&format!("Documento restrito #{}", doc.id)));
+    Ok(())
+}
+
+#[laravel::test]
+async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let disposal_user = restricted_operator(&f).await?;
 
     let secret_title = "Segredo Confidencial Ultrassecreto";
-    let doc = vault::store_bytes(
-        f.firm.id,
-        NewDocument {
-            title: secret_title,
-            kind: "other",
-            legal_case_id: None,
-            contact_id: None,
-            uploaded_by_id: Some(f.admin.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        PDF_V1.to_vec(),
-    )
-    .await?;
+    let doc = store_pdf_v1(&f, secret_title, "other").await?;
     db::query!(
         "UPDATE vault_documents
          SET confidentiality_level = 'confidencial', retention_ends_on = '2024-01-01'
@@ -198,24 +220,11 @@ async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app:
     .update()
     .await?;
 
-    let today: laravel::time::civil::Date = "2026-12-06".parse().unwrap();
-    let due = ged::list_due_documents(f.firm.id, &disposal_user, today).await?;
-    let item = due.iter().find(|d| d.id == doc.id).expect("due doc present");
-    assert_eq!(item.title, format!("Documento restrito #{}", doc.id));
-
-    let page = app.get("/adm/eliminacao-documentos").acting_as(&disposal_user).await;
-    page.assert_status(200);
-    assert!(!page.text().contains(secret_title));
-    assert!(page.text().contains(&format!("Documento restrito #{}", doc.id)));
-
+    assert_due_listing_redacted(&app, &f, &disposal_user, &doc, secret_title).await?;
     Ok(())
 }
 
-#[laravel::test]
-async fn small_firm_single_approver_logs_sod_small_firm_relaxed(_: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let _disk = storage::fake(VAULT_DISK)?;
-
+async fn store_foreign_draft(f: &Fixture) -> laravel::Result<VaultDocument> {
     let doc = vault::store_bytes(
         f.foreign_firm.id,
         NewDocument {
@@ -237,7 +246,10 @@ async fn small_firm_single_approver_logs_sod_small_firm_relaxed(_: Application) 
     )
     .update()
     .await?;
+    Ok(doc)
+}
 
+async fn approve_as_sole_approver(f: &Fixture, doc: &VaultDocument) -> laravel::Result<()> {
     ged::transition_document(
         f.foreign_firm.id,
         doc.id,
@@ -251,6 +263,16 @@ async fn small_firm_single_approver_logs_sod_small_firm_relaxed(_: Application) 
         },
     )
     .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn small_firm_single_approver_logs_sod_small_firm_relaxed(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+
+    let doc = store_foreign_draft(&f).await?;
+    approve_as_sole_approver(&f, &doc).await?;
 
     let logged = db::query!(
         "SELECT EXISTS(
@@ -272,21 +294,7 @@ async fn small_firm_single_approver_logs_sod_small_firm_relaxed(_: Application) 
 async fn rotate_keys_preserves_multiversion_titles_and_content(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
-    let doc = vault::store_bytes(
-        f.firm.id,
-        NewDocument {
-            title: "Documento Rotação",
-            kind: "contract",
-            legal_case_id: None,
-            contact_id: None,
-            uploaded_by_id: Some(f.admin.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        PDF_V1.to_vec(),
-    )
-    .await?;
+    let doc = store_pdf_v1(&f, "Documento Rotação", "contract").await?;
 
     let v2 = Box::pin(ged::upload_new_version(
         f.firm.id,

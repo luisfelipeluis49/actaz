@@ -55,9 +55,7 @@ const RAG_ALLOWLIST: [(&str, &[Site]); 4] = [
     ),
 ];
 
-#[test]
-fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+fn scanned_files(manifest_dir: &Path) -> Vec<PathBuf> {
     let targets = [
         manifest_dir.join("src/services/rag"),
         manifest_dir.join("src/services/agent_routing"),
@@ -67,20 +65,82 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
         manifest_dir.join("src/services/channel_capture"),
         manifest_dir.join("src/services/agent_runtime/case_context.rs"),
     ];
-
     let mut files = Vec::new();
     for target in &targets {
         collect_rs_files(target, &mut files);
     }
-    assert!(!files.is_empty(), "expected files to scan");
+    files
+}
 
+fn assert_never_forbidden(rel: &str, content: &str) {
     let always_forbidden = [
         "CourtCredential",
         "court_credentials",
         "sealed_text",
         "secrecy_lift_decision",
     ];
+    for token in always_forbidden {
+        assert!(
+            !content.contains(token),
+            "{rel} must never reference {token} (sealed/credential isolation)"
+        );
+    }
+}
+
+fn assert_case_context_guards(rel: &str, content: &str) {
+    // case_context.rs is the sanctioned LegalCase accessor for agent_runtime and WhatsApp.
+    assert!(
+        content.contains("LegalCase::is_sealed.eq(false)"),
+        "{rel} must filter LegalCase::is_sealed.eq(false) for portal-visible cases"
+    );
+    assert!(
+        content.contains("if legal_case.is_sealed"),
+        "{rel} must fail-closed on legal_case.is_sealed"
+    );
+}
+
+fn assert_no_case_tokens(rel: &str, content: &str) {
     let case_tokens = ["LegalCase", "legal_cases"];
+    for token in case_tokens {
+        assert!(
+            !content.contains(token),
+            "{rel} must not reference {token} outside the documented allowlist"
+        );
+    }
+}
+
+/// Checks one scanned file and returns how many `case.text()` calls it has.
+fn check_file(manifest_dir: &Path, file: &Path) -> usize {
+    let rel = file
+        .strip_prefix(manifest_dir)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let content = fs::read_to_string(file).expect("read source file");
+    assert_never_forbidden(&rel, &content);
+
+    if let Some((_, sites)) = RAG_ALLOWLIST.iter().find(|(allowed, _)| *allowed == rel) {
+        // Narrow allowlist: only these rag files may query LegalCase / legal_cases, and only to enforce
+        // `is_sealed = FALSE` / `case.is_sealed` checks in their sanctioned sites.
+        for (needle, why) in *sites {
+            assert!(content.contains(needle), "{rel} {why}");
+        }
+        // Must never call `.text()` on a LegalCase without checking `case.is_sealed` first.
+        return content.matches("case.text()").count();
+    }
+    if rel == "src/services/agent_runtime/case_context.rs" {
+        assert_case_context_guards(&rel, &content);
+    } else {
+        assert_no_case_tokens(&rel, &content);
+    }
+    0
+}
+
+#[test]
+fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let files = scanned_files(&manifest_dir);
+    assert!(!files.is_empty(), "expected files to scan");
 
     for (file, _) in RAG_ALLOWLIST {
         assert!(
@@ -88,53 +148,7 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
             "{file} is allowlisted but missing: update RAG_ALLOWLIST"
         );
     }
-    let mut rag_text_calls = 0;
-    for file in files {
-        let rel = file
-            .strip_prefix(&manifest_dir)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        let content = fs::read_to_string(&file).expect("read source file");
-
-        for token in always_forbidden {
-            assert!(
-                !content.contains(token),
-                "{rel} must never reference {token} (sealed/credential isolation)"
-            );
-        }
-
-        if let Some(sites) = RAG_ALLOWLIST
-            .iter()
-            .find(|(file, _)| *file == rel)
-            .map(|(_, sites)| sites)
-        {
-            // Narrow allowlist: only these rag files may query LegalCase / legal_cases, and only to enforce
-            // `is_sealed = FALSE` / `case.is_sealed` checks in their sanctioned sites.
-            for (needle, why) in *sites {
-                assert!(content.contains(needle), "{rel} {why}");
-            }
-            // Must never call `.text()` on a LegalCase without checking `case.is_sealed` first.
-            rag_text_calls += content.matches("case.text()").count();
-        } else if rel == "src/services/agent_runtime/case_context.rs" {
-            // case_context.rs is the sanctioned LegalCase accessor for agent_runtime and WhatsApp.
-            assert!(
-                content.contains("LegalCase::is_sealed.eq(false)"),
-                "{rel} must filter LegalCase::is_sealed.eq(false) for portal-visible cases"
-            );
-            assert!(
-                content.contains("if legal_case.is_sealed"),
-                "{rel} must fail-closed on legal_case.is_sealed"
-            );
-        } else {
-            for token in case_tokens {
-                assert!(
-                    !content.contains(token),
-                    "{rel} must not reference {token} outside the documented allowlist"
-                );
-            }
-        }
-    }
+    let rag_text_calls: usize = files.iter().map(|file| check_file(&manifest_dir, file)).sum();
     assert!(
         rag_text_calls <= 2,
         "unexpected case.text() calls in rag ({rag_text_calls}); update and audit allowlist"

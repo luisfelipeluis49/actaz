@@ -1,5 +1,4 @@
 use app::jobs::GenerateLgpdExport;
-use app::mail::PortalLoginCodeMail;
 use app::models::contact_interaction::ContactInteraction;
 use app::models::court_credential::CourtCredential;
 use app::models::{
@@ -7,20 +6,16 @@ use app::models::{
 };
 use app::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use app::services::lgpd_requests::{self, export};
-use app::services::portal;
 use app::services::retention;
 use laravel::db;
-use laravel::mail;
 use laravel::model::create;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use super::{find_zip_entry, setup_fixture};
+use super::{LgpdFixture, find_zip_entry, portal_login, setup_fixture};
 
-#[laravel::test]
-async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture().await?;
+async fn seed_export_contacts(f: &LgpdFixture) -> laravel::Result<(Contact, Contact)> {
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Carlos Export",
@@ -35,7 +30,10 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
         email: Some("outro-cliente@exemplo.com.br".to_string()),
     })
     .await?;
+    Ok((contact, other_contact))
+}
 
+async fn seed_cases_and_credential(f: &LgpdFixture, contact: &Contact) -> laravel::Result<LegalCase> {
     // Non-sealed case (included) & sealed case (excluded).
     let public_case = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
@@ -61,7 +59,10 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
         notes: Some("Nota privilegiada interna".to_string()),
     })
     .await?;
+    Ok(public_case)
+}
 
+async fn seed_interaction_and_whatsapp(f: &LgpdFixture, contact: &Contact) -> laravel::Result<()> {
     // Interaction + WhatsApp + Capture.
     create!(ContactInteraction {
         firm_id: f.firm_a.id,
@@ -96,7 +97,10 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
         delivery_status: "received".to_string(),
     })
     .await?;
+    Ok(())
+}
 
+async fn capture_inbound_email(f: &LgpdFixture, contact: &Contact) -> laravel::Result<()> {
     Box::pin(channel_capture::capture(
         f.firm_a.id,
         CaptureChannel::Manual,
@@ -115,7 +119,10 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
         },
     ))
     .await?;
+    Ok(())
+}
 
+async fn enqueue_and_process_export(f: &LgpdFixture, contact: &Contact) -> laravel::Result<DataSubjectRequest> {
     // Portal request + enqueue export.
     let req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "portabilidade").await?;
     let fake_queue = queue::fake();
@@ -129,7 +136,6 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
 
     let req = DataSubjectRequest::find_or_fail(req.id).await?;
     assert_eq!(req.export_status.as_deref(), Some("ready"));
-    let doc_id = req.export_vault_document_id.expect("vault doc");
     assert_eq!(
         VaultDocument::query()
             .filter(VaultDocument::firm_id.eq(f.firm_a.id) & VaultDocument::contact_id.eq(Some(contact.id)))
@@ -137,23 +143,29 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
             .await?,
         1
     );
+    Ok(req)
+}
 
+async fn download_export_texts(app: &Application, f: &LgpdFixture, req_id: i64) -> laravel::Result<(String, String)> {
     // Download via staff endpoint and inspect ZIP contents.
     let download_res = app
-        .get(format!("/adm/lgpd/{}/exportar/download", req.id))
+        .get(format!("/adm/lgpd/{}/exportar/download", req_id))
         .acting_as(&f.admin_a)
         .await;
     download_res.assert_ok();
     download_res.assert_header("content-type", "application/zip");
     download_res.assert_header("cache-control", "private, no-store");
-    let zip_bytes = lgpd_requests::download_export(f.firm_a.id, req.id, "staff", Some(f.admin_a.id)).await?;
+    let zip_bytes = lgpd_requests::download_export(f.firm_a.id, req_id, "staff", Some(f.admin_a.id)).await?;
     assert!(zip_bytes.starts_with(b"PK\x03\x04"));
 
     let json_text = find_zip_entry(&zip_bytes, "dados-titular.json").expect("dados-titular.json");
     let summary_text = find_zip_entry(&zip_bytes, "resumo-titular.txt").expect("resumo-titular.txt");
+    Ok((json_text, summary_text))
+}
 
+fn assert_export_texts(json_text: &str, summary_text: &str, case_title: &str, other_name: &str) {
     assert!(json_text.contains("Carlos Export"));
-    assert!(json_text.contains(&public_case.title));
+    assert!(json_text.contains(case_title));
     assert!(json_text.contains("Olá, gostaria dos meus dados."));
     assert!(summary_text.contains("RELATÓRIO DE DADOS PESSOAIS"));
 
@@ -161,22 +173,32 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
     assert!(!json_text.contains("Segredo Absoluto Família"));
     assert!(!json_text.contains("SUPER_SECRET_LOGIN_TOKEN"));
     assert!(!json_text.contains("SUPER_SECRET_PASSWORD"));
-    assert!(!json_text.contains(&other_contact.name));
+    assert!(!json_text.contains(other_name));
+}
 
+async fn assert_download_logged(req_id: i64) -> laravel::Result<()> {
     // Download was logged.
     assert!(
         DataSubjectRequestEvent::query()
             .filter(
-                DataSubjectRequestEvent::request_id.eq(req.id)
+                DataSubjectRequestEvent::request_id.eq(req_id)
                     & DataSubjectRequestEvent::event_type.eq("export_downloaded")
             )
             .exists()
             .await?
     );
+    Ok(())
+}
 
+async fn assert_expired_and_purged(
+    app: &Application,
+    f: &LgpdFixture,
+    req_id: i64,
+    doc_id: i64,
+) -> laravel::Result<()> {
     // Advance 8 days -> export link expired (410), and purge_expired erases Vault document.
     app.travel(8.days());
-    app.get(format!("/adm/lgpd/{}/exportar/download", req.id))
+    app.get(format!("/adm/lgpd/{}/exportar/download", req_id))
         .acting_as(&f.admin_a)
         .await
         .assert_status(410);
@@ -184,22 +206,32 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
     lgpd_requests::purge_expired(retention::today()?).await?;
     let erased_doc = VaultDocument::find_or_fail(doc_id).await?;
     assert!(erased_doc.erased_at.is_some());
-
     Ok(())
 }
 
 #[laravel::test]
-async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cases(
-    _: Application,
-) -> laravel::Result<()> {
+async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app: Application) -> laravel::Result<()> {
     let f = setup_fixture().await?;
-    let contact = create!(Contact::factory() {
-        firm_id: f.firm_a.id,
-        name: "Helena Export",
-        email: Some("helena@exemplo.com.br".to_string()),
-        contact_type: "client",
-    })
-    .await?;
+    let (contact, other_contact) = seed_export_contacts(&f).await?;
+    let public_case = seed_cases_and_credential(&f, &contact).await?;
+    seed_interaction_and_whatsapp(&f, &contact).await?;
+    capture_inbound_email(&f, &contact).await?;
+
+    let req = enqueue_and_process_export(&f, &contact).await?;
+    let doc_id = req.export_vault_document_id.expect("vault doc");
+
+    let (json_text, summary_text) = download_export_texts(&app, &f, req.id).await?;
+    assert_export_texts(&json_text, &summary_text, &public_case.title, &other_contact.name);
+    assert_download_logged(req.id).await?;
+    assert_expired_and_purged(&app, &f, req.id, doc_id).await?;
+
+    Ok(())
+}
+
+async fn seed_visibility_cases(
+    f: &LgpdFixture,
+    contact: &Contact,
+) -> laravel::Result<(LegalCase, LegalCase, LegalCase)> {
     let normal = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         contact_id: Some(contact.id),
@@ -224,7 +256,16 @@ async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cas
         .await?;
     let mut sealed = sealed;
     sealed.seal(f.admin_a.id).await?;
+    Ok((normal, confidential, sealed))
+}
 
+async fn insert_obligations(
+    f: &LgpdFixture,
+    contact: &Contact,
+    normal: &LegalCase,
+    confidential: &LegalCase,
+    sealed: &LegalCase,
+) -> laravel::Result<()> {
     for (case_id, title) in [
         (None, "Obrigacao Avulsa Visivel"),
         (Some(normal.id), "Obrigacao Caso Normal Visivel"),
@@ -241,13 +282,33 @@ async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cas
         .update()
         .await?;
     }
+    Ok(())
+}
 
+async fn export_titular_json(f: &LgpdFixture, contact: &Contact) -> laravel::Result<String> {
     let req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "portabilidade").await?;
     let _queue = queue::fake();
     let req = lgpd_requests::enqueue_export(f.firm_a.id, req.id, f.admin_a.id, req.revision).await?;
     Box::pin(export::process_export_job(f.firm_a.id, req.id)).await?;
     let zip_bytes = lgpd_requests::download_export(f.firm_a.id, req.id, "staff", Some(f.admin_a.id)).await?;
-    let json_text = find_zip_entry(&zip_bytes, "dados-titular.json").expect("dados-titular.json");
+    Ok(find_zip_entry(&zip_bytes, "dados-titular.json").expect("dados-titular.json"))
+}
+
+#[laravel::test]
+async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cases(
+    _: Application,
+) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Helena Export",
+        email: Some("helena@exemplo.com.br".to_string()),
+        contact_type: "client",
+    })
+    .await?;
+    let (normal, confidential, sealed) = seed_visibility_cases(&f, &contact).await?;
+    insert_obligations(&f, &contact, &normal, &confidential, &sealed).await?;
+    let json_text = export_titular_json(&f, &contact).await?;
 
     assert!(json_text.contains("Caso Normal Visivel"));
     assert!(json_text.contains("Obrigacao Avulsa Visivel"));
@@ -260,36 +321,11 @@ async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cas
     Ok(())
 }
 
-#[laravel::test]
-async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture().await?;
-    let mail = mail::fake();
-    let contact = create!(Contact::factory() {
-        firm_id: f.firm_a.id,
-        name: "Export Double",
-        email: Some("export-double@exemplo.com.br".to_string()),
-    })
-    .await?;
-
-    portal::invite_contact(&f.firm_a, &contact, f.admin_a.id, None, None).await?;
-    app.post("/portal/entrar")
-        .form([("email", "export-double@exemplo.com.br")])
-        .await
-        .assert_redirect_to("/portal/codigo");
-    let sent = mail.sent::<PortalLoginCodeMail>();
-    let magic_token = sent[0]
-        .mailable()
-        .magic_url
-        .split("token=")
-        .nth(1)
-        .expect("token")
-        .to_string();
-    let login_res = app.get(format!("/portal/magic?token={magic_token}")).await;
-    login_res.assert_redirect_to("/portal");
-
-    let req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "acesso").await?;
-    let _queue = queue::fake();
-
+async fn assert_processing_blocks_enqueue(
+    app: &Application,
+    f: &LgpdFixture,
+    req: &DataSubjectRequest,
+) -> laravel::Result<()> {
     // Simulate in-flight 'processing' state -> enqueue_export returns 409.
     db::query!("UPDATE data_subject_requests SET export_status = 'processing' WHERE id = {req.id}")
         .update()
@@ -299,7 +335,13 @@ async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app:
         .form([("expected_revision", req.revision.to_string())])
         .await
         .assert_status(409);
+    Ok(())
+}
 
+async fn reset_and_export_first(
+    f: &LgpdFixture,
+    req: &DataSubjectRequest,
+) -> laravel::Result<(DataSubjectRequest, i64)> {
     // Reset to failed, enqueue and run export #1.
     db::query!("UPDATE data_subject_requests SET export_status = 'failed' WHERE id = {req.id}")
         .update()
@@ -308,6 +350,25 @@ async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app:
     Box::pin(export::process_export_job(f.firm_a.id, req.id)).await?;
     let req = DataSubjectRequest::find_or_fail(req.id).await?;
     let first_doc_id = req.export_vault_document_id.expect("first export doc");
+    Ok((req, first_doc_id))
+}
+
+#[laravel::test]
+async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Export Double",
+        email: Some("export-double@exemplo.com.br".to_string()),
+    })
+    .await?;
+    let login_res = portal_login(&app, &f, &contact, "export-double@exemplo.com.br").await?;
+
+    let req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "acesso").await?;
+    let _queue = queue::fake();
+
+    assert_processing_blocks_enqueue(&app, &f, &req).await?;
+    let (req, first_doc_id) = reset_and_export_first(&f, &req).await?;
 
     // Portal download carries cache-control: private, no-store.
     app.get(format!("/portal/meus-dados/{}/download", req.id))

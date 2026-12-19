@@ -6,12 +6,9 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use super::setup_fixture;
+use super::{LgpdFixture, setup_fixture};
 
-#[laravel::test]
-async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture().await?;
-
+async fn create_clean_lead_thread(f: &LgpdFixture) -> laravel::Result<Contact> {
     // 1. Clean lead: delete removes everything + SoD blocks requester from deciding.
     let lead = create!(Contact::factory() {
         firm_id: f.firm_a.id,
@@ -38,7 +35,10 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
         delivery_status: "received".to_string(),
     })
     .await?;
+    Ok(lead)
+}
 
+async fn erase_clean_lead(app: &Application, f: &LgpdFixture, lead: &Contact) -> laravel::Result<i64> {
     let req =
         lgpd_requests::create_staff_request(f.firm_a.id, lead.id, "eliminacao", "manual", None, false, f.admin_a.id)
             .await?;
@@ -63,7 +63,15 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
         ])
         .await
         .assert_redirect();
+    Ok(req.id)
+}
 
+async fn assert_erased_and_terminal(
+    app: &Application,
+    f: &LgpdFixture,
+    lead: &Contact,
+    req_id: i64,
+) -> laravel::Result<()> {
     assert!(Contact::find(lead.id).await?.is_none());
     assert_eq!(
         WhatsappThread::query()
@@ -73,11 +81,11 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
         0
     );
 
-    let req_after = DataSubjectRequest::find_or_fail(req.id).await?;
+    let req_after = DataSubjectRequest::find_or_fail(req_id).await?;
     assert_eq!(req_after.status, "atendida");
 
     // Terminal deletion request cannot be decided again (422).
-    app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req.id))
+    app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req_id))
         .acting_as(&f.admin_a2)
         .form([
             ("expected_revision", req_after.revision.to_string()),
@@ -85,8 +93,10 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
         ])
         .await
         .assert_status(422);
+    Ok(())
+}
 
-    // 2. Contact with open case -> partial anonymization with required reason.
+async fn create_open_case_client(f: &LgpdFixture) -> laravel::Result<Contact> {
     let client = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Cliente Processo Aberto",
@@ -101,7 +111,15 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
         status: "active",
     })
     .await?;
+    Ok(client)
+}
 
+async fn assert_partial_anonymization_with_reason(
+    app: &Application,
+    f: &LgpdFixture,
+    client: &Contact,
+) -> laravel::Result<()> {
+    // 2. Contact with open case -> partial anonymization with required reason.
     let preview = deletion::preview_deletion_decision(f.firm_a.id, client.id).await?;
     assert!(!preview.can_erase_completely);
     assert!(preview.requires_partial_anonymization);
@@ -133,22 +151,23 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
     let req2_after = DataSubjectRequest::find_or_fail(req2.id).await?;
     assert_eq!(req2_after.status, "negada_parcial");
     assert!(Contact::find(client.id).await?.is_some());
-
     Ok(())
 }
 
 #[laravel::test]
-async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymization(
-    app: Application,
-) -> laravel::Result<()> {
+async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application) -> laravel::Result<()> {
     let f = setup_fixture().await?;
-    let contact = create!(Contact::factory() {
-        firm_id: f.firm_a.id,
-        name: "Joao Antigo",
-        email: Some("joao@exemplo.com.br".to_string()),
-    })
-    .await?;
+    let lead = create_clean_lead_thread(&f).await?;
+    let req_id = erase_clean_lead(&app, &f, &lead).await?;
+    assert_erased_and_terminal(&app, &f, &lead, req_id).await?;
 
+    let client = create_open_case_client(&f).await?;
+    assert_partial_anonymization_with_reason(&app, &f, &client).await?;
+
+    Ok(())
+}
+
+async fn correction_updates_contact(f: &LgpdFixture, contact: &Contact) -> laravel::Result<()> {
     // Correction creates task and updates contact.
     let corr_req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "correcao").await?;
     let corr_req = lgpd_requests::record_correction(
@@ -166,7 +185,10 @@ async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymiz
     let task_id = corr_req.correction_task_id.expect("correction task");
     assert!(Task::find(task_id).await?.is_some());
     assert_eq!(Contact::find_or_fail(contact.id).await?.name, "João Corrigido");
+    Ok(())
+}
 
+async fn revoke_consent_and_mirror_optout(f: &LgpdFixture, contact: &Contact) -> laravel::Result<DataSubjectRequest> {
     // Consent revocation revokes newsletter and mirrors WhatsApp opt-out.
     create!(ContactConsent {
         firm_id: f.firm_a.id,
@@ -192,7 +214,14 @@ async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymiz
         lgpd_requests::execute_consent_revocation(f.firm_a.id, rev_req.id, f.admin_a.id, rev_req.revision).await?;
     assert_eq!(rev_req.status, "atendida");
     assert!(WhatsappThread::find_or_fail(wt.id).await?.opted_out_at.is_some());
+    Ok(rev_req)
+}
 
+async fn respond_rotate_and_expire(
+    app: &Application,
+    f: &LgpdFixture,
+    rev_req: DataSubjectRequest,
+) -> laravel::Result<()> {
     // Response sent to portal inbox.
     let rev_req = lgpd_requests::send_response(
         f.firm_a.id,
@@ -215,22 +244,33 @@ async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymiz
     assert!(after.pseudonymized_at.is_some());
     assert!(after.contact_id.is_none());
     assert!(after.response_text_encrypted.is_none());
-
     Ok(())
 }
 
 #[laravel::test]
-async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
+async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymization(
     app: Application,
 ) -> laravel::Result<()> {
     let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
-        name: "Titular Estado",
-        email: Some("estado@exemplo.com.br".to_string()),
+        name: "Joao Antigo",
+        email: Some("joao@exemplo.com.br".to_string()),
     })
     .await?;
 
+    correction_updates_contact(&f, &contact).await?;
+    let rev_req = revoke_consent_and_mirror_optout(&f, &contact).await?;
+    respond_rotate_and_expire(&app, &f, rev_req).await?;
+
+    Ok(())
+}
+
+async fn create_identity_pending_deletion(
+    app: &Application,
+    f: &LgpdFixture,
+    contact: &Contact,
+) -> laravel::Result<DataSubjectRequest> {
     let del_req = lgpd_requests::create_staff_request(
         f.firm_a.id,
         contact.id,
@@ -252,9 +292,10 @@ async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
         .await
         .assert_status(422);
 
-    let del_req =
-        lgpd_requests::verify_identity(f.firm_a.id, del_req.id, f.admin_a.id, del_req.revision, "E-mail").await?;
+    lgpd_requests::verify_identity(f.firm_a.id, del_req.id, f.admin_a.id, del_req.revision, "E-mail").await
+}
 
+async fn refuse_self_close_and_backwards(app: &Application, f: &LgpdFixture, del_req: &DataSubjectRequest) {
     // Requester cannot close their own deletion request via /status (422).
     app.post(format!("/adm/lgpd/{}/status", del_req.id))
         .acting_as(&f.admin_a)
@@ -274,7 +315,13 @@ async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
         ])
         .await
         .assert_status(422);
+}
 
+async fn cancel_then_refuse_reopen(
+    app: &Application,
+    f: &LgpdFixture,
+    del_req: &DataSubjectRequest,
+) -> laravel::Result<()> {
     // Cancel request (terminal) -> cannot be reopened via /status (422).
     app.post(format!("/adm/lgpd/{}/status", del_req.id))
         .acting_as(&f.admin_a)
@@ -296,15 +343,29 @@ async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
         ])
         .await
         .assert_status(422);
-
     Ok(())
 }
 
 #[laravel::test]
-async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_atomic(
+async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
     app: Application,
 ) -> laravel::Result<()> {
     let f = setup_fixture().await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Titular Estado",
+        email: Some("estado@exemplo.com.br".to_string()),
+    })
+    .await?;
+
+    let del_req = create_identity_pending_deletion(&app, &f, &contact).await?;
+    refuse_self_close_and_backwards(&app, &f, &del_req).await;
+    cancel_then_refuse_reopen(&app, &f, &del_req).await?;
+
+    Ok(())
+}
+
+async fn client_with_case_and_newsletter(f: &LgpdFixture) -> laravel::Result<Contact> {
     let client = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Cliente Consentimentos",
@@ -331,9 +392,15 @@ async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_
         channel: "website_form",
     })
     .await?;
+    Ok(client)
+}
 
-    let req = lgpd_requests::create_portal_request(f.firm_a.id, client.id, "eliminacao").await?;
-
+async fn stale_revision_keeps_consents(
+    app: &Application,
+    f: &LgpdFixture,
+    client: &Contact,
+    req: &DataSubjectRequest,
+) -> laravel::Result<()> {
     // Stale revision -> 409, contact untouched and no revocation consent rows committed.
     app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req.id))
         .acting_as(&f.admin_a)
@@ -356,7 +423,10 @@ async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_
             .await?,
         0
     );
+    Ok(())
+}
 
+async fn partial_anonymization_revokes(app: &Application, f: &LgpdFixture, req: &DataSubjectRequest) {
     // Valid revision -> partial anonymization revokes newsletter while preserving original active grant proof.
     app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req.id))
         .acting_as(&f.admin_a)
@@ -367,7 +437,9 @@ async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_
         ])
         .await
         .assert_redirect();
+}
 
+async fn assert_newsletter_consent_states(f: &LgpdFixture, client: &Contact) -> laravel::Result<()> {
     assert_eq!(
         ContactConsent::query()
             .filter(
@@ -392,6 +464,20 @@ async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_
             .await?,
         1
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_atomic(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    let client = client_with_case_and_newsletter(&f).await?;
+
+    let req = lgpd_requests::create_portal_request(f.firm_a.id, client.id, "eliminacao").await?;
+    stale_revision_keeps_consents(&app, &f, &client, &req).await?;
+    partial_anonymization_revokes(&app, &f, &req).await;
+    assert_newsletter_consent_states(&f, &client).await?;
 
     Ok(())
 }
