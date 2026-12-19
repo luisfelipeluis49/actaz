@@ -1,5 +1,6 @@
 import { Head } from '@inertiajs/react';
 
+import { StandaloneShell } from '../components/erp/StandaloneShell';
 import { ptBR } from '../i18n/pt-BR';
 import { errorMessage } from '../lib/error-message.js';
 
@@ -16,14 +17,14 @@ export default function Error({ error }: Props) {
     return (
         <>
             <Head title={`${error.status} · ${message}`} />
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
+            <StandaloneShell className="flex items-center justify-center px-6">
+                <main className="flex items-center gap-4 text-foreground-muted">
+                    <span className="border-r border-border pr-4 font-serif text-2xl text-foreground tabular-nums">
                         {error.status}
                     </span>
                     <p className="text-sm">{message}</p>
                 </main>
-            </div>
+            </StandaloneShell>
         </>
     );
 }

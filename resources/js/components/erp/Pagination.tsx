@@ -1,5 +1,7 @@
 import { Link } from '@inertiajs/react';
 
+import { cn } from '../ui';
+
 export interface PaginatorLink {
     url: string | null;
     label: string;
@@ -31,16 +33,17 @@ export default function Pagination({ links }: { links: PaginatorLink[] }) {
                         href={link.url}
                         preserveScroll
                         aria-current={link.active ? 'page' : undefined}
-                        className={`rounded-md px-3 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+                        className={cn(
+                            'ax-focus-ring rounded-control px-3 py-1.5 tabular-nums',
                             link.active
-                                ? 'bg-slate-900 text-white'
-                                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
+                                ? 'bg-primary text-primary-foreground'
+                                : 'border border-border-strong bg-surface text-foreground hover:bg-surface-subtle',
+                        )}
                     >
                         {label(link)}
                     </Link>
                 ) : (
-                    <span key={index} className="px-2 py-1.5 text-slate-400">
+                    <span key={index} className="px-2 py-1.5 text-foreground-muted opacity-70">
                         {label(link)}
                     </span>
                 ),

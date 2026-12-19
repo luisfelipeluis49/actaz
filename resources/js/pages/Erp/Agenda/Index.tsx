@@ -1,5 +1,8 @@
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState, type FormEvent } from 'react';
+
+import { AgendaFilterForm, initialDraft } from '../../../components/agenda/AgendaFilterForm';
+import { AgendaToolbar } from '../../../components/agenda/AgendaToolbar';
 
 import AppointmentDialog from '../../../components/agenda/AppointmentDialog';
 import { ListView, WeekView } from '../../../components/agenda/AgendaViews';
@@ -17,7 +20,7 @@ import type {
     MemberOption,
     TaskCard,
 } from '../../../components/agenda/types';
-import { buttonClass, controlClass } from '../../../components/agenda/ui';
+import { buttonClass } from '../../../components/agenda/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
@@ -66,32 +69,98 @@ type Dialog =
     | { type: 'appointment'; appointment: AppointmentItem | null }
     | null;
 
-export default function AgendaIndex({
-    firm,
-    route_area,
-    filters,
-    range,
-    today,
-    tasks,
-    items,
-    members,
-    cases,
-    current_user_id,
-    permissions,
-}: Props) {
-    const { status } = usePage<{ status?: string }>().props;
-    const toast = typeof status === 'string' ? status : null;
-    const path = AREA_PATHS[route_area];
-    const [dialog, setDialog] = useState<Dialog>(null);
-    const [draft, setDraft] = useState({
-        area: filters.area,
-        assignee: filters.assignee ?? '',
-        from: filters.from ?? '',
-        to: filters.to ?? '',
-        legal_case_id: filters.legal_case_id ? String(filters.legal_case_id) : '',
-    });
+type SetDialog = (dialog: Dialog) => void;
 
+interface PeriodProps {
+    props: Props;
+    visit: (query: Query) => void;
+    setDialog: SetDialog;
+}
+
+function WeekNav({ props, visit }: Omit<PeriodProps, 'setDialog'>) {
+    const { filters, route_area, range, today } = props;
+    const go = (week: string) => visit(queryFor(filters, route_area, { week }));
+    return (
+        <div className="flex gap-2">
+            <button type="button" className={buttonClass.small} onClick={() => go(addDays(range.start, -7))}>
+                {t.actions.previousWeek}
+            </button>
+            <button type="button" className={buttonClass.small} onClick={() => go(today)}>
+                {t.actions.thisWeek}
+            </button>
+            <button type="button" className={buttonClass.small} onClick={() => go(addDays(range.start, 7))}>
+                {t.actions.nextWeek}
+            </button>
+        </div>
+    );
+}
+
+/** Week grid or day list for the selected period. */
+function PeriodSection({ props, visit, setDialog }: PeriodProps) {
+    const { filters, range, today, items, permissions } = props;
+    const viewProps = {
+        items,
+        start: range.start,
+        end: range.end,
+        today,
+        canManage: permissions.can_manage,
+        onEditAppointment: (appointment: AppointmentItem) => setDialog({ type: 'appointment', appointment }),
+    };
+    return (
+        <section aria-labelledby="agenda-period" className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="agenda-period" className="text-sm font-semibold text-foreground tabular-nums">
+                    {t.agenda.period(formatPlainDate(range.start), formatPlainDate(range.end))}
+                </h2>
+                {filters.view === 'week' && <WeekNav props={props} visit={visit} />}
+            </div>
+            {filters.view === 'week' ? <WeekView {...viewProps} /> : <ListView {...viewProps} />}
+        </section>
+    );
+}
+
+function AgendaDialogs({ props, dialog, setDialog }: { props: Props; dialog: Dialog; setDialog: SetDialog }) {
+    const { filters, route_area, members, cases, today, current_user_id, permissions } = props;
     const defaultArea: Area = filters.area === 'all' ? route_area : filters.area;
+    const shared = { defaultArea, members, cases, canViewCases: permissions.can_view_cases };
+    const onClose = () => setDialog(null);
+    if (dialog?.type === 'task') {
+        return <TaskDialog key={dialog.task?.id ?? 'new'} task={dialog.task} {...shared} onClose={onClose} />;
+    }
+    if (dialog?.type === 'appointment') {
+        return (
+            <AppointmentDialog
+                key={dialog.appointment?.id ?? 'new'}
+                appointment={dialog.appointment}
+                defaultStart={today}
+                currentUserId={current_user_id}
+                {...shared}
+                onClose={onClose}
+            />
+        );
+    }
+    return null;
+}
+
+function StatusNotice() {
+    const { status } = usePage<{ status?: string }>().props;
+    if (typeof status !== 'string' || !status) {
+        return null;
+    }
+    return (
+        <div
+            role="status"
+            className="rounded-card border border-success bg-success-subtle px-4 py-3 text-sm text-success-emphasis"
+        >
+            {status}
+        </div>
+    );
+}
+
+function useAgendaNavigation(props: Props) {
+    const { filters, route_area } = props;
+    const path = AREA_PATHS[route_area];
+    const [draft, setDraft] = useState(() => initialDraft(filters));
     const visit = (query: Query) => router.get(path, query, { preserveScroll: true });
 
     const applyFilters = (e: FormEvent) => {
@@ -108,262 +177,56 @@ export default function AgendaIndex({
     };
 
     const viewHref = (view: AgendaView) => {
-        const params = new URLSearchParams(queryFor(filters, route_area, { view }));
-        const search = params.toString();
+        const search = new URLSearchParams(queryFor(filters, route_area, { view })).toString();
         return search ? `${path}?${search}` : path;
     };
+
+    return { path, draft, setDraft, visit, applyFilters, viewHref };
+}
+
+function AgendaContent({ props, visit, setDialog }: PeriodProps) {
+    if (props.filters.view !== 'board') {
+        return <PeriodSection props={props} visit={visit} setDialog={setDialog} />;
+    }
+    return (
+        <TaskBoard
+            tasks={props.tasks}
+            canManage={props.permissions.can_manage}
+            onEdit={(task) => setDialog({ type: 'task', task })}
+        />
+    );
+}
+
+export default function AgendaIndex(props: Props) {
+    const { firm, filters, members, cases, current_user_id, permissions } = props;
+    const nav = useAgendaNavigation(props);
+    const [dialog, setDialog] = useState<Dialog>(null);
 
     return (
         <ErpLayout firmName={firm.name} title={t.title}>
             <Head title={`${t.title} — ActaZ`} />
-
             <div className="flex flex-col gap-6">
-                {toast && (
-                    <div
-                        role="status"
-                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-                    >
-                        {toast}
-                    </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <nav
-                        aria-label="Visualização"
-                        className="inline-flex rounded-lg border border-slate-200 bg-white p-1"
-                    >
-                        {(Object.keys(t.views) as AgendaView[]).map((view) => (
-                            <Link
-                                key={view}
-                                href={viewHref(view)}
-                                preserveScroll
-                                aria-current={filters.view === view ? 'page' : undefined}
-                                className={`rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-indigo-600 ${
-                                    filters.view === view
-                                        ? 'bg-indigo-600 text-white'
-                                        : 'text-slate-700 hover:bg-slate-100'
-                                }`}
-                            >
-                                {t.views[view]}
-                            </Link>
-                        ))}
-                    </nav>
-                    {permissions.can_manage ? (
-                        <div className="flex gap-2">
-                            <button
-                                type="button"
-                                className={buttonClass.secondary}
-                                onClick={() => setDialog({ type: 'appointment', appointment: null })}
-                            >
-                                {t.actions.newAppointment}
-                            </button>
-                            <button
-                                type="button"
-                                className={buttonClass.primary}
-                                onClick={() => setDialog({ type: 'task', task: null })}
-                            >
-                                {t.actions.newTask}
-                            </button>
-                        </div>
-                    ) : (
-                        <p className="text-sm text-slate-600">{t.readOnly}</p>
-                    )}
-                </div>
-
-                <form
-                    onSubmit={applyFilters}
-                    className="rounded-xl border border-slate-200 bg-white p-4"
-                    aria-labelledby="agenda-filters"
-                >
-                    <h2 id="agenda-filters" className="sr-only">
-                        {t.filters.legend}
-                    </h2>
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="filter-area" className="text-xs font-medium text-slate-600">
-                                {t.filters.area}
-                            </label>
-                            <select
-                                id="filter-area"
-                                className={controlClass}
-                                value={draft.area}
-                                onChange={(e) => setDraft({ ...draft, area: e.target.value as AgendaFilters['area'] })}
-                            >
-                                <option value="all">{t.allAreas}</option>
-                                {(Object.keys(t.areas) as Area[]).map((area) => (
-                                    <option key={area} value={area}>
-                                        {t.areas[area]}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="filter-assignee" className="text-xs font-medium text-slate-600">
-                                {t.filters.assignee}
-                            </label>
-                            <select
-                                id="filter-assignee"
-                                className={controlClass}
-                                value={draft.assignee}
-                                onChange={(e) => setDraft({ ...draft, assignee: e.target.value })}
-                            >
-                                <option value="">{t.filters.everyone}</option>
-                                <option value="me">{t.filters.mine}</option>
-                                {members
-                                    .filter((member) => member.id !== current_user_id)
-                                    .map((member) => (
-                                        <option key={member.id} value={member.id}>
-                                            {member.name}
-                                        </option>
-                                    ))}
-                            </select>
-                        </div>
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="filter-from" className="text-xs font-medium text-slate-600">
-                                {t.filters.from}
-                            </label>
-                            <input
-                                id="filter-from"
-                                type="date"
-                                className={controlClass}
-                                value={draft.from}
-                                onChange={(e) => setDraft({ ...draft, from: e.target.value })}
-                            />
-                        </div>
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="filter-to" className="text-xs font-medium text-slate-600">
-                                {t.filters.to}
-                            </label>
-                            <input
-                                id="filter-to"
-                                type="date"
-                                className={controlClass}
-                                value={draft.to}
-                                onChange={(e) => setDraft({ ...draft, to: e.target.value })}
-                            />
-                        </div>
-                        {permissions.can_view_cases && (
-                            <div className="flex flex-col gap-1">
-                                <label htmlFor="filter-case" className="text-xs font-medium text-slate-600">
-                                    {t.filters.case}
-                                </label>
-                                <select
-                                    id="filter-case"
-                                    className={controlClass}
-                                    value={draft.legal_case_id}
-                                    onChange={(e) => setDraft({ ...draft, legal_case_id: e.target.value })}
-                                >
-                                    <option value="">{t.filters.anyCase}</option>
-                                    {cases.map((legalCase) => (
-                                        <option key={legalCase.id} value={legalCase.id}>
-                                            {legalCase.case_number ?? legalCase.title}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
-                        <div className="flex items-end gap-2">
-                            <button type="submit" className={buttonClass.primary}>
-                                {t.filters.apply}
-                            </button>
-                            <Link href={path} className={buttonClass.secondary}>
-                                {t.filters.clear}
-                            </Link>
-                        </div>
-                    </div>
-                </form>
-
-                {filters.view === 'board' && (
-                    <TaskBoard
-                        tasks={tasks}
-                        canManage={permissions.can_manage}
-                        onEdit={(task) => setDialog({ type: 'task', task })}
-                    />
-                )}
-
-                {filters.view !== 'board' && (
-                    <section aria-labelledby="agenda-period" className="flex flex-col gap-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h2 id="agenda-period" className="text-sm font-semibold text-slate-800">
-                                {t.agenda.period(formatPlainDate(range.start), formatPlainDate(range.end))}
-                            </h2>
-                            {filters.view === 'week' && (
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        className={buttonClass.small}
-                                        onClick={() =>
-                                            visit(queryFor(filters, route_area, { week: addDays(range.start, -7) }))
-                                        }
-                                    >
-                                        {t.actions.previousWeek}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={buttonClass.small}
-                                        onClick={() => visit(queryFor(filters, route_area, { week: today }))}
-                                    >
-                                        {t.actions.thisWeek}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={buttonClass.small}
-                                        onClick={() =>
-                                            visit(queryFor(filters, route_area, { week: addDays(range.start, 7) }))
-                                        }
-                                    >
-                                        {t.actions.nextWeek}
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                        {filters.view === 'week' ? (
-                            <WeekView
-                                items={items}
-                                start={range.start}
-                                end={range.end}
-                                today={today}
-                                canManage={permissions.can_manage}
-                                onEditAppointment={(appointment) => setDialog({ type: 'appointment', appointment })}
-                            />
-                        ) : (
-                            <ListView
-                                items={items}
-                                start={range.start}
-                                end={range.end}
-                                today={today}
-                                canManage={permissions.can_manage}
-                                onEditAppointment={(appointment) => setDialog({ type: 'appointment', appointment })}
-                            />
-                        )}
-                    </section>
-                )}
-            </div>
-
-            {dialog?.type === 'task' && (
-                <TaskDialog
-                    key={dialog.task?.id ?? 'new'}
-                    task={dialog.task}
-                    defaultArea={defaultArea}
+                <StatusNotice />
+                <AgendaToolbar
+                    currentView={filters.view}
+                    viewHref={nav.viewHref}
+                    canManage={permissions.can_manage}
+                    onNewAppointment={() => setDialog({ type: 'appointment', appointment: null })}
+                    onNewTask={() => setDialog({ type: 'task', task: null })}
+                />
+                <AgendaFilterForm
+                    draft={nav.draft}
+                    setDraft={nav.setDraft}
+                    onSubmit={nav.applyFilters}
+                    clearHref={nav.path}
                     members={members}
                     cases={cases}
-                    canViewCases={permissions.can_view_cases}
-                    onClose={() => setDialog(null)}
-                />
-            )}
-            {dialog?.type === 'appointment' && (
-                <AppointmentDialog
-                    key={dialog.appointment?.id ?? 'new'}
-                    appointment={dialog.appointment}
-                    defaultArea={defaultArea}
-                    defaultStart={today}
                     currentUserId={current_user_id}
-                    members={members}
-                    cases={cases}
                     canViewCases={permissions.can_view_cases}
-                    onClose={() => setDialog(null)}
                 />
-            )}
+                <AgendaContent props={props} visit={nav.visit} setDialog={setDialog} />
+            </div>
+            <AgendaDialogs props={props} dialog={dialog} setDialog={setDialog} />
         </ErpLayout>
     );
 }

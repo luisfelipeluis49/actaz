@@ -1,9 +1,10 @@
 import { router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { Dialog, FormField, Input, Select, Textarea } from '../ui';
+import { AreaField, CaseField, DialogActions, MemberField } from './DialogFields';
 import { agendaStrings as t } from './strings';
 import type { Area, CaseOption, MemberOption, TaskCard, TaskPriority } from './types';
-import { Field, Modal, buttonClass, controlClass, describedBy } from './ui';
 
 interface Props {
     task: TaskCard | null;
@@ -14,8 +15,7 @@ interface Props {
     onClose: () => void;
 }
 
-/** Create (`task === null`) or edit a task. Mount it with a `key` so its form resets per task. */
-export default function TaskDialog({ task, defaultArea, members, cases, canViewCases, onClose }: Props) {
+function useTaskForm(task: TaskCard | null, defaultArea: Area, onClose: () => void) {
     const form = useForm({
         title: task?.title ?? '',
         description: task?.description ?? '',
@@ -25,7 +25,6 @@ export default function TaskDialog({ task, defaultArea, members, cases, canViewC
         due_on: task?.due_on ?? '',
         legal_case_id: task?.legal_case_id ? String(task.legal_case_id) : '',
     });
-    const { data, setData, errors, processing } = form;
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
@@ -43,141 +42,95 @@ export default function TaskDialog({ task, defaultArea, members, cases, canViewC
         }
     };
 
+    return { form, submit, destroy };
+}
+
+type TaskForm = ReturnType<typeof useTaskForm>['form'];
+
+function TextFields({ form }: { form: TaskForm }) {
+    const { data, setData, errors } = form;
     return (
-        <Modal open titleId="task-dialog-title" title={task ? t.task.editTitle : t.task.createTitle} onClose={onClose}>
+        <>
+            <FormField id="task-title" label={`${t.task.title}*`} error={errors.title}>
+                <Input
+                    value={data.title}
+                    onChange={(e) => setData('title', e.target.value)}
+                    required
+                    maxLength={255}
+                    data-autofocus
+                />
+            </FormField>
+            <FormField id="task-description" label={t.task.description} error={errors.description}>
+                <Textarea rows={3} value={data.description} onChange={(e) => setData('description', e.target.value)} />
+            </FormField>
+        </>
+    );
+}
+
+function PriorityField({ form }: { form: TaskForm }) {
+    const { data, setData, errors } = form;
+    return (
+        <FormField id="task-priority" label={`${t.task.priority}*`} error={errors.priority}>
+            <Select value={data.priority} onChange={(e) => setData('priority', e.target.value as TaskPriority)}>
+                {(Object.keys(t.priorities) as TaskPriority[]).map((priority) => (
+                    <option key={priority} value={priority}>
+                        {t.priorities[priority]}
+                    </option>
+                ))}
+            </Select>
+        </FormField>
+    );
+}
+
+function ScheduleFields({ form, members }: { form: TaskForm; members: MemberOption[] }) {
+    const { data, setData, errors } = form;
+    return (
+        <div className="grid gap-4 sm:grid-cols-2">
+            <AreaField
+                id="task-area"
+                label={`${t.task.area}*`}
+                value={data.area}
+                error={errors.area}
+                onChange={(area) => setData('area', area)}
+            />
+            <PriorityField form={form} />
+            <MemberField
+                id="task-assignee"
+                label={t.task.assignee}
+                members={members}
+                value={data.assignee_id}
+                error={errors.assignee_id}
+                onChange={(value) => setData('assignee_id', value)}
+            />
+            <FormField id="task-due-on" label={t.task.dueOn} error={errors.due_on}>
+                <Input type="date" value={data.due_on} onChange={(e) => setData('due_on', e.target.value)} />
+            </FormField>
+        </div>
+    );
+}
+
+/** Create (`task === null`) or edit a task. Mount it with a `key` so its form resets per task. */
+export default function TaskDialog(props: Props) {
+    const { task, defaultArea, members, cases, canViewCases, onClose } = props;
+    const { form, submit, destroy } = useTaskForm(task, defaultArea, onClose);
+
+    return (
+        <Dialog open onClose={onClose} title={task ? t.task.editTitle : t.task.createTitle} closeOnBackdrop={false}>
             <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-                <Field id="task-title" label={`${t.task.title}*`} error={errors.title}>
-                    <input
-                        id="task-title"
-                        className={controlClass}
-                        value={data.title}
-                        onChange={(e) => setData('title', e.target.value)}
-                        required
-                        maxLength={255}
-                        autoFocus
-                        aria-invalid={errors.title ? true : undefined}
-                        aria-describedby={describedBy('task-title', errors.title)}
-                    />
-                </Field>
-
-                <Field id="task-description" label={t.task.description} error={errors.description}>
-                    <textarea
-                        id="task-description"
-                        className={controlClass}
-                        rows={3}
-                        value={data.description}
-                        onChange={(e) => setData('description', e.target.value)}
-                        aria-invalid={errors.description ? true : undefined}
-                        aria-describedby={describedBy('task-description', errors.description)}
-                    />
-                </Field>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <Field id="task-area" label={`${t.task.area}*`} error={errors.area}>
-                        <select
-                            id="task-area"
-                            className={controlClass}
-                            value={data.area}
-                            onChange={(e) => setData('area', e.target.value as Area)}
-                            aria-invalid={errors.area ? true : undefined}
-                            aria-describedby={describedBy('task-area', errors.area)}
-                        >
-                            {(Object.keys(t.areas) as Area[]).map((area) => (
-                                <option key={area} value={area}>
-                                    {t.areas[area]}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-
-                    <Field id="task-priority" label={`${t.task.priority}*`} error={errors.priority}>
-                        <select
-                            id="task-priority"
-                            className={controlClass}
-                            value={data.priority}
-                            onChange={(e) => setData('priority', e.target.value as TaskPriority)}
-                            aria-invalid={errors.priority ? true : undefined}
-                            aria-describedby={describedBy('task-priority', errors.priority)}
-                        >
-                            {(Object.keys(t.priorities) as TaskPriority[]).map((priority) => (
-                                <option key={priority} value={priority}>
-                                    {t.priorities[priority]}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-
-                    <Field id="task-assignee" label={t.task.assignee} error={errors.assignee_id}>
-                        <select
-                            id="task-assignee"
-                            className={controlClass}
-                            value={data.assignee_id}
-                            onChange={(e) => setData('assignee_id', e.target.value)}
-                            aria-invalid={errors.assignee_id ? true : undefined}
-                            aria-describedby={describedBy('task-assignee', errors.assignee_id)}
-                        >
-                            <option value="">{t.task.noAssignee}</option>
-                            {members.map((member) => (
-                                <option key={member.id} value={member.id}>
-                                    {member.name}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-
-                    <Field id="task-due-on" label={t.task.dueOn} error={errors.due_on}>
-                        <input
-                            id="task-due-on"
-                            type="date"
-                            className={controlClass}
-                            value={data.due_on}
-                            onChange={(e) => setData('due_on', e.target.value)}
-                            aria-invalid={errors.due_on ? true : undefined}
-                            aria-describedby={describedBy('task-due-on', errors.due_on)}
-                        />
-                    </Field>
-                </div>
-
+                <TextFields form={form} />
+                <ScheduleFields form={form} members={members} />
                 {canViewCases && (
-                    <Field id="task-case" label={t.task.case} error={errors.legal_case_id}>
-                        <select
-                            id="task-case"
-                            className={controlClass}
-                            value={data.legal_case_id}
-                            onChange={(e) => setData('legal_case_id', e.target.value)}
-                            aria-invalid={errors.legal_case_id ? true : undefined}
-                            aria-describedby={describedBy('task-case', errors.legal_case_id)}
-                        >
-                            <option value="">{t.task.noCase}</option>
-                            {cases.map((legalCase) => (
-                                <option key={legalCase.id} value={legalCase.id}>
-                                    {legalCase.case_number
-                                        ? `${legalCase.case_number} — ${legalCase.title}`
-                                        : legalCase.title}
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
+                    <CaseField
+                        id="task-case"
+                        label={t.task.case}
+                        cases={cases}
+                        value={form.data.legal_case_id}
+                        error={form.errors.legal_case_id}
+                        onChange={(value) => form.setData('legal_case_id', value)}
+                    />
                 )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                    <div>
-                        {task && (
-                            <button type="button" className={buttonClass.danger} onClick={destroy}>
-                                {t.actions.delete}
-                            </button>
-                        )}
-                    </div>
-                    <div className="flex gap-2">
-                        <button type="button" className={buttonClass.secondary} onClick={onClose}>
-                            {t.actions.cancel}
-                        </button>
-                        <button type="submit" className={buttonClass.primary} disabled={processing}>
-                            {t.actions.save}
-                        </button>
-                    </div>
-                </div>
+                <DialogActions onDelete={task ? destroy : undefined} onCancel={onClose} processing={form.processing} />
             </form>
-        </Modal>
+        </Dialog>
     );
 }
