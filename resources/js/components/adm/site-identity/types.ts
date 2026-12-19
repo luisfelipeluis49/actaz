@@ -1,0 +1,35 @@
+import type { FontPairPreset, PalettePreset, SiteTheme } from '../../site/siteTheme';
+
+/** Props of Erp/Adm/SiteIdentity. */
+export interface SiteIdentityProps {
+    firm_id: number;
+    firm_name: string;
+    identity: {
+        responsible_name: string | null;
+        registrations: { state: string; number: string }[];
+        revocation_email: string | null;
+        revocation_phone: string | null;
+        website_assistant_enabled: boolean;
+        transfer_basis_confirmed_on: string | null;
+        transfer_mechanism: string | null;
+        transfer_destination_countries: string | null;
+        transfer_settings_revision: number;
+        erp_ai_enabled: boolean;
+        erp_ai_confirmed_on: string | null;
+        erp_ai_auto_run_read_only: boolean;
+        erp_ai_auto_run_confirmed_on: string | null;
+        microsoft_connector_enabled: boolean;
+        microsoft_connector_confirmed_on: string | null;
+        microsoft_connector_revision: number;
+        ai_max_tier: 'fast' | 'balanced' | 'reasoning';
+        ai_monthly_token_budget: number | null;
+        ai_classifier_enabled: boolean;
+        ai_limits_confirmed_on: string | null;
+        ai_monthly_tokens_used: number;
+    };
+    theme: SiteTheme;
+    theme_presets: PalettePreset[];
+    font_pair_presets: FontPairPreset[];
+}
+
+export type Identity = SiteIdentityProps['identity'];

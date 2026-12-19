@@ -1,6 +1,10 @@
-import { useForm, router } from '@inertiajs/react';
-import ErpLayout from '../../../layouts/ErpLayout';
+import { router, useForm } from '@inertiajs/react';
+import type { ComponentProps, FormEvent } from 'react';
+
+import { Notice, Term } from '../../../components/adm/AdmUi';
+import { Badge, Button, Card, FormField, Input } from '../../../components/ui';
 import { whatsappText } from '../../../i18n/whatsapp';
+import ErpLayout from '../../../layouts/ErpLayout';
 
 interface FirmProp {
     id: number;
@@ -37,7 +41,7 @@ function formatTs(ts: number | null): string {
     }).format(new Date(ts * 1000));
 }
 
-export default function AdmWhatsapp({ firm, connection, provider_configured = true }: Props) {
+function useConnectionForm(firmId: number, connection: ConnectionProp | null) {
     const form = useForm({
         waba_id: connection?.waba_id ?? '',
         phone_number_id: connection?.phone_number_id ?? '',
@@ -46,192 +50,145 @@ export default function AdmWhatsapp({ firm, connection, provider_configured = tr
         verify_token: '',
         expected_revision: connection?.revision ?? null,
     });
-
-    function handleSubmit(e: React.FormEvent) {
+    const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post(`/adm/whatsapp/${firm.id}`, {
+        form.post(`/adm/whatsapp/${firmId}`, {
             preserveScroll: true,
             onSuccess: () => {
                 form.setData('access_token', '');
                 form.setData('verify_token', '');
             },
         });
-    }
+    };
+    return { form, submit };
+}
 
-    function handleDisconnect() {
-        router.delete(`/adm/whatsapp/${firm.id}`, { preserveScroll: true });
-    }
+type ConnectionForm = ReturnType<typeof useConnectionForm>['form'];
+type FieldKey = 'waba_id' | 'phone_number_id' | 'display_phone_number' | 'access_token' | 'verify_token';
 
+function Field({
+    form,
+    name,
+    label,
+    ...input
+}: { form: ConnectionForm; name: FieldKey; label: string } & Omit<
+    ComponentProps<typeof Input>,
+    'form' | 'name' | 'value' | 'onChange'
+>) {
+    return (
+        <FormField id={name} label={label} error={form.errors[name]} required={input.required}>
+            <Input {...input} value={form.data[name]} onChange={(e) => form.setData(name, e.target.value)} />
+        </FormField>
+    );
+}
+
+function StatusHeader({ firmId, connection }: { firmId: number; connection: ConnectionProp | null }) {
     const statusLabel = connection
         ? (whatsappText.connectionStatus[connection.status] ?? connection.status)
         : whatsappText.connectionStatus.notConfigured;
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <div>
+                <span className="text-xs font-medium tracking-wide text-foreground-muted uppercase">
+                    Status da conexão
+                </span>
+                <div className="mt-1 flex items-center gap-2">
+                    <Badge tone={connection?.status === 'connected' ? 'success' : 'neutral'}>{statusLabel}</Badge>
+                    {connection && (
+                        <span className="text-xs text-foreground-muted">Revisão #{connection.revision}</span>
+                    )}
+                </div>
+            </div>
+            {connection && connection.status === 'connected' && (
+                <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => router.delete(`/adm/whatsapp/${firmId}`, { preserveScroll: true })}
+                >
+                    {whatsappText.actions.disconnect}
+                </Button>
+            )}
+        </div>
+    );
+}
 
+function ConnectionDetails({ connection }: { connection: ConnectionProp }) {
+    return (
+        <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Term label={whatsappText.hints.lastWebhook}>{formatTs(connection.last_webhook_at)}</Term>
+            <Term label={whatsappText.hints.configuredBy}>
+                {connection.configured_by_name ?? '—'} em {formatTs(connection.configured_at)}
+            </Term>
+        </dl>
+    );
+}
+
+function TokenFields({ form, connection }: { form: ConnectionForm; connection: ConnectionProp | null }) {
+    const saved = '•••••••• (salvo)';
+    return (
+        <>
+            <Field
+                form={form}
+                name="access_token"
+                label={whatsappText.fields.accessToken}
+                type="password"
+                autoComplete="new-password"
+                placeholder={connection?.has_access_token ? saved : ''}
+            />
+            <Field
+                form={form}
+                name="verify_token"
+                label={whatsappText.fields.verifyToken}
+                type="password"
+                autoComplete="new-password"
+                placeholder={connection?.has_verify_token ? saved : ''}
+            />
+            {connection && <p className="text-xs text-foreground-muted">{whatsappText.hints.tokenHidden}</p>}
+        </>
+    );
+}
+
+function ConnectionFormView({ firmId, connection }: { firmId: number; connection: ConnectionProp | null }) {
+    const { form, submit } = useConnectionForm(firmId, connection);
+    return (
+        <form onSubmit={submit} className="mt-5 space-y-4">
+            <Field form={form} name="waba_id" label={whatsappText.fields.wabaId} required />
+            <Field form={form} name="phone_number_id" label={whatsappText.fields.phoneNumberId} required />
+            <Field
+                form={form}
+                name="display_phone_number"
+                label={whatsappText.fields.displayPhoneNumber}
+                placeholder="+55 11 99999-9999"
+            />
+            <TokenFields form={form} connection={connection} />
+            {form.errors.expected_revision && (
+                <p role="alert" className="text-sm font-medium text-danger">
+                    {form.errors.expected_revision}
+                </p>
+            )}
+            <div className="pt-2">
+                <Button type="submit" loading={form.processing}>
+                    {whatsappText.actions.save}
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export default function AdmWhatsapp({ firm, connection, provider_configured = true }: Props) {
     return (
         <ErpLayout firmName={firm.name} title={whatsappText.admTitle}>
             <div className="mx-auto max-w-3xl space-y-6">
-                <div>
-                    <h1 className="text-2xl font-semibold text-slate-900">{whatsappText.admTitle}</h1>
-                    <p className="mt-1 text-sm text-slate-600">{whatsappText.admSubtitle}</p>
-                </div>
-
-                {!provider_configured && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                        {whatsappText.hints.providerNotConfigured}
-                    </div>
-                )}
-
-                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                        <div>
-                            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                                Status da conexão
-                            </span>
-                            <div className="mt-1 flex items-center gap-2">
-                                <span
-                                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                                        connection?.status === 'connected'
-                                            ? 'bg-emerald-50 text-emerald-700'
-                                            : 'bg-slate-100 text-slate-700'
-                                    }`}
-                                >
-                                    {statusLabel}
-                                </span>
-                                {connection && (
-                                    <span className="text-xs text-slate-500">Revisão #{connection.revision}</span>
-                                )}
-                            </div>
-                        </div>
-
-                        {connection && connection.status === 'connected' && (
-                            <button
-                                type="button"
-                                onClick={handleDisconnect}
-                                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                            >
-                                {whatsappText.actions.disconnect}
-                            </button>
-                        )}
-                    </div>
-
-                    {connection && (
-                        <dl className="mt-4 grid grid-cols-1 gap-3 text-xs text-slate-600 sm:grid-cols-2">
-                            <div>
-                                <dt className="font-medium text-slate-500">{whatsappText.hints.lastWebhook}</dt>
-                                <dd className="mt-0.5 text-slate-900">{formatTs(connection.last_webhook_at)}</dd>
-                            </div>
-                            <div>
-                                <dt className="font-medium text-slate-500">{whatsappText.hints.configuredBy}</dt>
-                                <dd className="mt-0.5 text-slate-900">
-                                    {connection.configured_by_name ?? '—'} em {formatTs(connection.configured_at)}
-                                </dd>
-                            </div>
-                        </dl>
-                    )}
-
-                    <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                <p className="text-sm text-foreground-muted">{whatsappText.admSubtitle}</p>
+                {!provider_configured && <Notice tone="warning">{whatsappText.hints.providerNotConfigured}</Notice>}
+                <Card className="p-5">
+                    <StatusHeader firmId={firm.id} connection={connection} />
+                    {connection && <ConnectionDetails connection={connection} />}
+                    <Notice tone="warning" className="mt-4 text-xs">
                         {whatsappText.hints.dedicatedNumber}
-                    </p>
-
-                    <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-                        <div>
-                            <label htmlFor="waba_id" className="block text-sm font-medium text-slate-700">
-                                {whatsappText.fields.wabaId}
-                            </label>
-                            <input
-                                id="waba_id"
-                                type="text"
-                                value={form.data.waba_id}
-                                onChange={(e) => form.setData('waba_id', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                                required
-                            />
-                            {form.errors.waba_id && <p className="mt-1 text-xs text-rose-600">{form.errors.waba_id}</p>}
-                        </div>
-
-                        <div>
-                            <label htmlFor="phone_number_id" className="block text-sm font-medium text-slate-700">
-                                {whatsappText.fields.phoneNumberId}
-                            </label>
-                            <input
-                                id="phone_number_id"
-                                type="text"
-                                value={form.data.phone_number_id}
-                                onChange={(e) => form.setData('phone_number_id', e.target.value)}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                                required
-                            />
-                            {form.errors.phone_number_id && (
-                                <p className="mt-1 text-xs text-rose-600">{form.errors.phone_number_id}</p>
-                            )}
-                        </div>
-
-                        <div>
-                            <label htmlFor="display_phone_number" className="block text-sm font-medium text-slate-700">
-                                {whatsappText.fields.displayPhoneNumber}
-                            </label>
-                            <input
-                                id="display_phone_number"
-                                type="text"
-                                value={form.data.display_phone_number}
-                                onChange={(e) => form.setData('display_phone_number', e.target.value)}
-                                placeholder="+55 11 99999-9999"
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                        </div>
-
-                        <div>
-                            <label htmlFor="access_token" className="block text-sm font-medium text-slate-700">
-                                {whatsappText.fields.accessToken}
-                            </label>
-                            <input
-                                id="access_token"
-                                type="password"
-                                autoComplete="new-password"
-                                value={form.data.access_token}
-                                onChange={(e) => form.setData('access_token', e.target.value)}
-                                placeholder={connection?.has_access_token ? '•••••••• (salvo)' : ''}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                            {form.errors.access_token && (
-                                <p className="mt-1 text-xs text-rose-600">{form.errors.access_token}</p>
-                            )}
-                        </div>
-
-                        <div>
-                            <label htmlFor="verify_token" className="block text-sm font-medium text-slate-700">
-                                {whatsappText.fields.verifyToken}
-                            </label>
-                            <input
-                                id="verify_token"
-                                type="password"
-                                autoComplete="new-password"
-                                value={form.data.verify_token}
-                                onChange={(e) => form.setData('verify_token', e.target.value)}
-                                placeholder={connection?.has_verify_token ? '•••••••• (salvo)' : ''}
-                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                            />
-                            {form.errors.verify_token && (
-                                <p className="mt-1 text-xs text-rose-600">{form.errors.verify_token}</p>
-                            )}
-                        </div>
-
-                        {connection && <p className="text-xs text-slate-500">{whatsappText.hints.tokenHidden}</p>}
-
-                        {form.errors.expected_revision && (
-                            <p className="text-xs text-rose-600">{form.errors.expected_revision}</p>
-                        )}
-
-                        <div className="pt-2">
-                            <button
-                                type="submit"
-                                disabled={form.processing}
-                                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                            >
-                                {whatsappText.actions.save}
-                            </button>
-                        </div>
-                    </form>
-                </div>
+                    </Notice>
+                    <ConnectionFormView firmId={firm.id} connection={connection} />
+                </Card>
             </div>
         </ErpLayout>
     );
