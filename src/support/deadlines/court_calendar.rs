@@ -227,6 +227,12 @@ impl CourtCalendar {
         }
         let backward = request.trigger_kind == TriggerKind::BackwardFromEvent;
 
+        self.warn_missing_years(calculation, from, to, backward);
+        self.outage_warnings(calculation);
+        self.warn_records_specific(calculation, from, to);
+    }
+
+    fn warn_missing_years(&self, calculation: &mut Calculation, from: Date, to: Date, backward: bool) {
         if !self.covered_years.is_empty() {
             let missing: Vec<String> = (from.year()..=to.year())
                 .filter(|year| !self.covered_years.contains(year))
@@ -250,9 +256,9 @@ impl CourtCalendar {
                 );
             }
         }
+    }
 
-        self.outage_warnings(calculation);
-
+    fn warn_records_specific(&self, calculation: &mut Calculation, from: Date, to: Date) {
         let skipped: Vec<String> = self
             .records_specific
             .iter()
@@ -284,14 +290,20 @@ impl CourtCalendar {
     /// #98, item 6: say when an outage on a start or end day did not qualify, and when an end day was extended only
     /// under the "or" reading (Res. CNJ 185/2013 Art. 11) that Res. CNJ 455/2022 Art. 8º's "e" would not allow.
     fn outage_warnings(&self, calculation: &mut Calculation) {
-        let outages = || {
-            self.entries
-                .iter()
-                .filter(|e| e.entry_type == CalendarEntryType::SystemUnavailability)
-        };
+        self.warn_outage_not_qualifying(calculation);
+        self.warn_outage_extension_reading(calculation);
+    }
 
+    fn outages(&self) -> impl Iterator<Item = &LocalCalendarEntry> {
+        self.entries
+            .iter()
+            .filter(|e| e.entry_type == CalendarEntryType::SystemUnavailability)
+    }
+
+    fn warn_outage_not_qualifying(&self, calculation: &mut Calculation) {
         let boundaries = [calculation.start_date, calculation.fatal_date];
-        let ignored: Vec<String> = outages()
+        let ignored: Vec<String> = self
+            .outages()
             .filter(|e| !e.takes_effect() && boundaries.iter().any(|day| e.covers(*day)))
             .map(|e| {
                 format!(
@@ -314,7 +326,9 @@ impl CourtCalendar {
                 ),
             );
         }
+    }
 
+    fn warn_outage_extension_reading(&self, calculation: &mut Calculation) {
         let last_counted = calculation
             .trail
             .iter()
@@ -323,7 +337,7 @@ impl CourtCalendar {
             .map(|s| s.date);
         if let Some(end) = last_counted
             && end != calculation.fatal_date
-            && outages().any(|e| e.outage_or_only() && e.covers(end))
+            && self.outages().any(|e| e.outage_or_only() && e.covers(end))
         {
             let date = format_date_br(end);
             push_warning(

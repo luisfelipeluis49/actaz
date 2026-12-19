@@ -157,12 +157,6 @@
         "resources/js/pages/Site/PracticeAreas.tsx": { "long_fns": 1 },
         "resources/js/pages/Site/Privacy.tsx": { "long_fns": 1 },
         "src/services/bank_reconciliation/summary.rs": { "long_fns": 1 },
-        "src/services/case_expenses/queries.rs": { "long_fns": 1 },
-        "src/support/deadlines/backward.rs": { "long_fns": 1 },
-        "src/support/deadlines/court_calendar.rs": { "long_fns": 2 },
-        "src/support/deadlines/mod.rs": { "long_fns": 2 },
-        "src/support/deadlines/procedural.rs": { "long_fns": 2 },
-        "src/support/deadlines/procedural_walk.rs": { "long_fns": 2, "deep_fns": 2 },
-        "src/support/deadlines/substantive.rs": { "long_fns": 2 }
+        "src/services/case_expenses/queries.rs": { "long_fns": 1 }
     }
 }
