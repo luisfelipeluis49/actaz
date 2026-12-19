@@ -183,3 +183,31 @@ await test('PortalLayout: Menu disclosure toggles, Escape closes and refocuses; 
     assert.equal(button.getAttribute('aria-expanded'), 'false');
     assert.equal(document.activeElement, button);
 });
+
+await test('ErpLayout: a page change keeps data-theme on <html> (no light flash between shells)', async () => {
+    const window = installDom();
+    window.localStorage.setItem('actaz:theme', 'dark');
+    setPage({ url: '/erp/crm/contacts', props: { auth: LIMITED_AUTH } });
+    const view = await mount(h(ErpLayout, { key: 'a', title: 'Contatos' }, 'A'));
+    const root = window.document.documentElement;
+    assert.equal(root.getAttribute('data-theme'), 'dark');
+    const records = [];
+    const observer = new window.MutationObserver((list) => records.push(...list));
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'], attributeOldValue: true });
+    await view.rerender(h(ErpLayout, { key: 'b', title: 'Agenda' }, 'B'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    observer.disconnect();
+    assert.equal(records.filter((record) => record.oldValue === null).length, 0, 'never removed and re-added');
+    assert.equal(root.getAttribute('data-theme'), 'dark');
+    await view.unmount();
+    assert.equal(root.hasAttribute('data-theme'), false, 'leaving the app shell clears the theme');
+});
+
+await test('ErpLayout: the drawer never stays open at desktop width', async () => {
+    installDom({ media: { '(min-width: 64rem)': true } });
+    setPage({ url: '/erp', props: { auth: LIMITED_AUTH } });
+    const view = await mount(h(ErpLayout, { title: 'Painel' }, 'A'));
+    const button = view.container.querySelector('[data-shell="menu-button"]');
+    await act(() => button.click());
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+});

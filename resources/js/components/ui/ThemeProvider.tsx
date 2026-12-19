@@ -23,7 +23,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 /**
  * Owns the theme for the app shell: reads the stored preference after hydration (so SSR and the
  * first client render match), follows the OS while it is `system`, writes `data-theme` on <html>,
- * and removes it on unmount (back to the public site). Wrap the app shell once, inside `[data-ui-app]`.
+ * and removes it on unmount when no app shell remains (back to the public site). Wrap the app shell once, inside `[data-ui-app]`.
  */
 export function ThemeProvider({ children }: { children: ReactNode }) {
     const [preference, setPreferenceState] = useState<ThemePreference>('system');
@@ -40,7 +40,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         if (hydrated) applyTheme(document.documentElement, preference, resolvedTheme);
     }, [hydrated, preference, resolvedTheme]);
-    useEffect(() => () => clearTheme(document.documentElement), []);
+    // Each ERP page mounts its own shell, so the next page's [data-ui-app] is already in the DOM
+    // when this cleanup runs: keep the theme then (no light flash); clear it only on leaving the app.
+    useEffect(
+        () => () => {
+            if (!document.querySelector('[data-ui-app]')) clearTheme(document.documentElement);
+        },
+        [],
+    );
 
     const setPreference = useCallback((next: ThemePreference) => {
         writeThemePreference(next);
