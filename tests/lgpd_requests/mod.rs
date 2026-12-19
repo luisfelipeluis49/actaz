@@ -1,6 +1,7 @@
 use std::io::Read as _;
 
-use app::mail::PortalLoginCodeMail;
+use app::jobs::DeliverMailOutbox;
+use app::mail::OutboxPlainMail;
 use app::models::{Contact, Firm, FirmUser, Profile, User};
 use app::services::portal;
 use flate2::read::DeflateDecoder;
@@ -104,15 +105,18 @@ async fn portal_login(
         .form([("email", email)])
         .await
         .assert_redirect_to("/portal/codigo");
-    let sent = mail.sent::<PortalLoginCodeMail>();
+    DeliverMailOutbox::default().handle().await?;
+    let sent = mail.sent::<OutboxPlainMail>();
     let magic_token = sent[0]
         .mailable()
-        .magic_url
-        .split("token=")
-        .nth(1)
+        .body
+        .lines()
+        .find_map(|line| line.strip_prefix("Link de acesso: "))
+        .and_then(|url| url.split("token=").nth(1))
         .expect("token")
+        .trim()
         .to_string();
-    let login_res = app.get(format!("/portal/magic?token={magic_token}")).await;
+    let login_res = app.post("/portal/magic").form([("token", magic_token.as_str())]).await;
     login_res.assert_redirect_to("/portal");
     Ok(login_res)
 }

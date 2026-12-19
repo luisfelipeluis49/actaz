@@ -7,7 +7,7 @@ pub use account::{
     PortalDataSubjectRequestInput, download_my_data_export, logout, logout_everywhere, my_data, store_my_data_request,
 };
 pub use cases::{index, show_case};
-pub use login::{privacy, request_login, show_code, show_login, verify_code, verify_magic};
+pub use login::{privacy, request_login, show_code, show_login, show_magic_confirm, verify_code, verify_magic};
 pub use uploads::upload_document;
 
 use crate::models::Firm;
@@ -16,6 +16,7 @@ use axum::extract::FromRequestParts;
 use http::request::Parts;
 use laravel::cookie::{Cookie, SameSite};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::time::ToSpan;
 use serde::Serialize;
 use std::sync::Arc;
@@ -60,6 +61,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientMeta {
 #[derive(Serialize)]
 struct PortalFirmView {
     name: String,
+    slug: String,
     oab_registration: Option<String>,
     phone: Option<String>,
     whatsapp_number: Option<String>,
@@ -69,6 +71,7 @@ impl From<&Firm> for PortalFirmView {
     fn from(firm: &Firm) -> Self {
         Self {
             name: firm.name.clone(),
+            slug: firm.slug.clone(),
             oab_registration: firm.oab_registration.clone(),
             phone: firm.phone.clone(),
             whatsapp_number: firm.whatsapp_number.clone(),
@@ -134,9 +137,47 @@ pub struct VerifyOtpInput {
     pub code: String,
 }
 
+#[laravel::input]
+#[validate(anyone)]
+pub struct ConfirmMagicInput {
+    #[validate(required.message("Link de acesso inválido."), max_length(256))]
+    pub token: String,
+}
+
 #[laravel::query]
 pub struct MagicQuery {
     pub token: Option<String>,
+}
+
+pub(super) const FIRM_AUTH_LIMIT_PER_MINUTE: u32 = 60;
+pub(super) const FIRM_UPLOAD_LIMIT_PER_MINUTE: u32 = 120;
+pub(super) const FIRM_IP_LOGIN_LIMIT_PER_HOUR: u32 = 15;
+
+pub(super) async fn enforce_firm_auth_limit(firm_id: i64) -> laravel::Result<()> {
+    rate_limit::attempt(
+        &format!("portal-firm:{firm_id}"),
+        Limit::per_minute(FIRM_AUTH_LIMIT_PER_MINUTE),
+    )
+    .await??;
+    Ok(())
+}
+
+pub(super) async fn enforce_firm_ip_login_limit(firm_id: i64, ip: &str) -> laravel::Result<()> {
+    rate_limit::attempt(
+        &format!("portal-login-ip:{firm_id}:{ip}"),
+        Limit::per_hour(FIRM_IP_LOGIN_LIMIT_PER_HOUR),
+    )
+    .await??;
+    Ok(())
+}
+
+pub(super) async fn enforce_firm_upload_limit(firm_id: i64) -> laravel::Result<()> {
+    rate_limit::attempt(
+        &format!("portal-firm-upload:{firm_id}"),
+        Limit::per_minute(FIRM_UPLOAD_LIMIT_PER_MINUTE),
+    )
+    .await??;
+    Ok(())
 }
 
 fn portal_cookie_secure() -> bool {

@@ -9,9 +9,13 @@ pub struct PortalLoginCodeMail {
     pub ttl_minutes: i64,
 }
 
-impl Mailable for PortalLoginCodeMail {
-    fn build(&self) -> laravel::Result<Message> {
-        let body = format!(
+impl PortalLoginCodeMail {
+    pub fn subject(&self) -> String {
+        format!("Acesso ao Portal do Cliente — {}", self.firm_name)
+    }
+
+    pub fn text_body(&self) -> String {
+        format!(
             "Olá, {contact}.\n\n\
              Use o link abaixo ou o código de uso único para acessar o Portal do Cliente de {firm}:\n\n\
              Link de acesso: {url}\n\
@@ -23,10 +27,13 @@ impl Mailable for PortalLoginCodeMail {
             url = self.magic_url,
             code = self.otp_code,
             ttl = self.ttl_minutes,
-        );
-        Ok(Message::new()
-            .subject(format!("Acesso ao Portal do Cliente — {}", self.firm_name))
-            .text(body))
+        )
+    }
+}
+
+impl Mailable for PortalLoginCodeMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new().subject(self.subject()).text(self.text_body()))
     }
 }
 
@@ -34,24 +41,28 @@ impl Mailable for PortalLoginCodeMail {
 pub struct PortalDocumentRequestMail {
     pub firm_name: String,
     pub contact_name: String,
-    pub document_label: String,
     pub portal_url: String,
+}
+
+impl PortalDocumentRequestMail {
+    pub fn subject(&self) -> String {
+        format!("Solicitação de documento — {}", self.firm_name)
+    }
+
+    pub fn text_body(&self) -> String {
+        format!(
+            "Olá, {contact}.\n\n\
+             O escritório {firm} solicitou um novo documento no Portal do Cliente.\n\n\
+             Acesse o portal para visualizar os detalhes e enviar o arquivo: {url}",
+            contact = self.contact_name,
+            firm = self.firm_name,
+            url = self.portal_url,
+        )
+    }
 }
 
 impl Mailable for PortalDocumentRequestMail {
     fn build(&self) -> laravel::Result<Message> {
-        let body = format!(
-            "Olá, {contact}.\n\n\
-             O escritório {firm} solicitou o envio do seguinte documento no Portal do Cliente:\n\
-             - {label}\n\n\
-             Acesse o portal para enviar o arquivo: {url}",
-            contact = self.contact_name,
-            firm = self.firm_name,
-            label = self.document_label,
-            url = self.portal_url,
-        );
-        Ok(Message::new()
-            .subject(format!("Solicitação de documento — {}", self.firm_name))
-            .text(body))
+        Ok(Message::new().subject(self.subject()).text(self.text_body()))
     }
 }

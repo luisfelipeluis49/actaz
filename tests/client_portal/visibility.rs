@@ -1,4 +1,4 @@
-use app::mail::PortalDocumentRequestMail;
+use app::mail::OutboxPlainMail;
 use app::models::{Contact, Deadline, DocumentRequirement, LegalCase, Publication, User, VaultDocument};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::support::deadlines::{CourtCalendar, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
@@ -11,7 +11,9 @@ use laravel::testing::prelude::*;
 use laravel::time::civil;
 use std::sync::Arc;
 
-use super::{FakeLlmProvider, invite_contact, login_portal, minimal_pdf, multipart_body, setup_fixture};
+use super::{
+    FakeLlmProvider, deliver_outbox, invite_contact, login_portal, minimal_pdf, multipart_body, setup_fixture,
+};
 
 /// Two deadlines on `case_id`: one visible on the portal and one internal. Returns the visible one.
 async fn seed_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Deadline> {
@@ -241,6 +243,18 @@ async fn assert_portal_page_hides_ai_summary(app: &Application, login_res: &Test
     assert!(!case_page.text().contains("RAW_AI_SECRET_SUMMARY"));
 }
 
+/// Delivers the outbox and asserts that the document request e-mail omits the label plaintext.
+async fn assert_neutral_document_request_mail(mail: &mail::MailFake, forbidden_label: &str) -> laravel::Result<()> {
+    deliver_outbox().await?;
+    mail.assert_sent::<OutboxPlainMail>();
+    let doc_mail = mail.sent::<OutboxPlainMail>();
+    assert!(
+        !doc_mail[0].mailable().body.contains(forbidden_label),
+        "document label must never appear in plaintext e-mail"
+    );
+    Ok(())
+}
+
 #[laravel::test]
 async fn document_request_upload_and_validation(app: Application) -> laravel::Result<()> {
     let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, case_a) = Box::pin(setup_fixture()).await?;
@@ -258,9 +272,9 @@ async fn document_request_upload_and_validation(app: Application) -> laravel::Re
     let req_unrequested = create_requirement(firm_a.id, case_a.id, contact_a.id, "Documento interno", "outro").await?;
     enable_case_portal(&app, &admin_a, &contact_a, case_a.id).await;
 
-    // Mark req_open as requested in portal -> sends email notification
+    // Mark req_open as requested in portal -> enqueues neutral email notification in outbox
     request_document_in_portal(&app, &admin_a, case_a.id, req_open.id).await;
-    mail.assert_sent::<PortalDocumentRequestMail>();
+    assert_neutral_document_request_mail(&mail, "Comprovante de residência").await?;
 
     // Log in client
     let login_res = login_portal(&app, &mail, "ana@cliente.com.br").await;

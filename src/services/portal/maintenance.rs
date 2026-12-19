@@ -1,13 +1,31 @@
+use crate::jobs::DeliverMailOutbox;
 use crate::mail::PortalDocumentRequestMail;
 use crate::models::{Contact, DocumentRequirement, Firm, PortalAccess, PortalAuditLog, PortalSession};
+use crate::services::mail_outbox::{self, CATEGORY_PORTAL_DOCUMENT_REQUEST, NewOutboxMail};
 use crate::services::retention::{self, with_erasure};
 use laravel::crypt::{self, Encrypted};
 use laravel::db;
-use laravel::mail;
-use laravel::model::update;
+use laravel::queue;
 use laravel::time::ToSpan;
 
 use super::normalize_email;
+
+fn build_document_request_outbox(firm: &Firm, contact: &Contact, email: String, portal_url: &str) -> NewOutboxMail {
+    let mail_msg = PortalDocumentRequestMail {
+        firm_name: firm.name.clone(),
+        contact_name: contact.name.clone(),
+        portal_url: portal_url.to_string(),
+    };
+    NewOutboxMail {
+        firm_id: firm.id,
+        recipient_user_id: None,
+        recipient_email: email,
+        subject: mail_msg.subject(),
+        text_body: mail_msg.text_body(),
+        category: CATEGORY_PORTAL_DOCUMENT_REQUEST.to_string(),
+        dedupe_key: None,
+    }
+}
 
 pub async fn notify_document_request(
     firm: &Firm,
@@ -24,17 +42,27 @@ pub async fn notify_document_request(
     if !access.is_login_allowed() {
         return Ok(());
     }
-    let mail_msg = PortalDocumentRequestMail {
-        firm_name: firm.name.clone(),
-        contact_name: contact.name.clone(),
-        document_label: requirement.label_encrypted.as_str().to_string(),
-        portal_url: portal_url.to_string(),
-    };
-    mail::to(email).send(mail_msg).await?;
-    update!(requirement {
-        portal_notified_at: Some(laravel::now().timestamp()),
+
+    let outbox_mail = build_document_request_outbox(firm, contact, email, portal_url);
+    let now = laravel::now().timestamp();
+    let (req_id, firm_id) = (requirement.id, firm.id);
+    let inserted = db::transaction(async |tx| {
+        tx.query(
+            "UPDATE document_requirements SET portal_notified_at = $1, updated_at = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .bind(now)
+        .bind(firm_id)
+        .bind(req_id)
+        .update()
+        .await?;
+        mail_outbox::enqueue_in_tx(tx, outbox_mail).await
     })
     .await?;
+
+    requirement.portal_notified_at = Some(now);
+    if inserted.is_some() {
+        let _ = queue::dispatch(DeliverMailOutbox::default()).await;
+    }
     Ok(())
 }
 

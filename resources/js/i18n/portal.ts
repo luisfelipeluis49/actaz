@@ -25,6 +25,26 @@ export const portalStrings = {
         submitting: 'Verificando...',
         backToLogin: 'Solicitar novo código',
     },
+    magic: {
+        title: 'Confirmar acesso ao portal',
+        subtitle: (firm: string) => `Clique no botão abaixo para concluir sua entrada no Portal do Cliente de ${firm}.`,
+        scannerNote:
+            'Pedimos esta confirmação para que programas de segurança de e-mail, que abrem links automaticamente, não usem o seu acesso antes de você.',
+        submit: 'Confirmar acesso ao portal',
+        submitting: 'Confirmando acesso…',
+        alternativesLabel: 'Outras formas de acesso',
+        useCode: 'Usar código de 6 dígitos',
+        requestNewLink: 'Solicitar novo link',
+        missingTitle: 'Link de acesso incompleto',
+        missingSubtitle: (firm: string) => `Não foi possível abrir o Portal do Cliente de ${firm} com este link.`,
+        missingBody:
+            'Este link está incompleto ou não contém o código de acesso. Ele pode ter sido cortado pelo seu programa de e-mail. Solicite um novo acesso ou use o código de 6 dígitos enviado no mesmo e-mail.',
+        requestNewAccess: 'Solicitar novo acesso',
+        haveCode: 'Tenho um código de 6 dígitos',
+        helpPrefix: 'Precisa de ajuda? Fale com o escritório:',
+        phoneLabel: 'Telefone',
+        whatsappLabel: 'WhatsApp',
+    },
     privacy: {
         title: 'Aviso de Privacidade — Portal do Cliente',
         subtitle: 'Como seus dados são tratados neste portal (LGPD — Lei nº 13.709/2018).',

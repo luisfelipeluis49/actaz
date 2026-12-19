@@ -1,16 +1,24 @@
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use crate::jobs::DeliverMailOutbox;
 use crate::mail::PortalLoginCodeMail;
-use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken, PortalSession};
+use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken};
+use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, NewOutboxMail};
+use laravel::config::app::Environment;
+use laravel::crypt;
 use laravel::db;
-use laravel::mail;
-use laravel::model::{create, update};
+use laravel::queue;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
+use super::login_tx::complete_login;
 use super::{
-    LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, SESSION_MAX_HOURS, TOKEN_TTL_MINUTES,
-    ct_eq_str, email_hash, generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
-    trimmed_or_none,
+    LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, TOKEN_TTL_MINUTES, ct_eq_str, email_hash,
+    generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
 };
+
+const MIN_LOGIN_RESPONSE_MS: u64 = 150;
 
 /// Requests a passwordless login (magic link + 6-digit OTP). Never reveals whether the email exists.
 pub async fn request_login(
@@ -20,21 +28,39 @@ pub async fn request_login(
     ip: Option<&str>,
     user_agent: Option<&str>,
 ) -> laravel::Result<()> {
+    let started = Instant::now();
+    let issued = try_issue_login(firm, email, base_origin, ip, user_agent).await?;
+    if !issued {
+        run_dummy_crypto_work()?;
+    }
+    enforce_timing_floor(started).await;
+    if issued {
+        let _ = queue::dispatch(DeliverMailOutbox::default()).await;
+    }
+    Ok(())
+}
+
+async fn try_issue_login(
+    firm: &Firm,
+    email: &str,
+    base_origin: &str,
+    ip: Option<&str>,
+    user_agent: Option<&str>,
+) -> laravel::Result<bool> {
     let normalized = normalize_email(email);
     if normalized.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let Some(contact) = find_loginable_contact(firm.id, &normalized).await? else {
-        return Ok(());
+        return Ok(false);
     };
 
     let now = laravel::now().timestamp();
     if login_throttled(firm.id, contact.id, now).await? {
-        return Ok(());
+        return Ok(false);
     }
 
-    let (raw_magic, raw_otp) = issue_login_tokens(firm, &contact, &normalized, now).await?;
-    send_login_mail(firm, &contact, normalized, base_origin, raw_magic, raw_otp).await?;
+    let inserted = issue_login_tokens_and_enqueue_mail(firm, &contact, &normalized, base_origin, now).await?;
 
     record_audit(
         firm.id,
@@ -48,7 +74,30 @@ pub async fn request_login(
     )
     .await?;
 
+    Ok(inserted.is_some())
+}
+
+/// Runs equivalent hash and encryption work on non-issuing branches to minimize timing differences.
+fn run_dummy_crypto_work() -> laravel::Result<()> {
+    let raw_magic = generate_token();
+    let raw_otp = generate_otp_code();
+    let _ = black_box(sha256_hex(&raw_magic));
+    let _ = black_box(sha256_hex(&raw_otp));
+    let _ = black_box(sha256_hex("0:dummy@invalid.local"));
+    let _ = black_box(crypt::encrypt_string("dummy@invalid.local")?);
+    let _ = black_box(crypt::encrypt_string("Acesso ao Portal do Cliente")?);
+    let _ = black_box(crypt::encrypt_string(&raw_magic)?);
     Ok(())
+}
+
+async fn enforce_timing_floor(started: Instant) {
+    if cfg!(test) || laravel::config().app.env == Environment::Testing {
+        return;
+    }
+    let min_duration = Duration::from_millis(MIN_LOGIN_RESPONSE_MS);
+    if let Some(remaining) = min_duration.checked_sub(started.elapsed()) {
+        tokio::time::sleep(remaining).await;
+    }
 }
 
 /// Finds the contact behind a normalized email, if their portal access currently allows logging in.
@@ -118,59 +167,70 @@ async fn login_throttled(firm_id: i64, contact_id: i64, now: Timestamp) -> larav
     Ok(hourly_count >= MAX_LOGIN_REQUESTS_PER_HOUR)
 }
 
-/// Invalidates the contact's unused tokens and stores a fresh magic link and OTP; returns the raw values.
-async fn issue_login_tokens(
+fn build_login_outbox_mail(
     firm: &Firm,
     contact: &Contact,
     normalized: &str,
-    now: Timestamp,
-) -> laravel::Result<(String, String)> {
-    let expires_at = now + TOKEN_TTL_MINUTES.minutes();
-    let raw_magic = generate_token();
-    let raw_otp = generate_otp_code();
-
-    // Invalidate previous unused tokens for this contact.
-    db::query!(
-        "UPDATE portal_login_tokens SET consumed_at = {now}
-         WHERE firm_id = {firm.id} AND contact_id = {contact.id} AND consumed_at IS NULL"
-    )
-    .update()
-    .await?;
-
-    create!(PortalLoginToken {
-        firm_id: firm.id,
-        contact_id: contact.id,
-        email_hash: email_hash(firm.id, normalized),
-        magic_token_hash: sha256_hex(&raw_magic),
-        otp_code_hash: sha256_hex(&raw_otp),
-        attempt_count: 0,
-        expires_at,
-        consumed_at: None::<Timestamp>,
-        created_at: now,
-    })
-    .await?;
-    Ok((raw_magic, raw_otp))
-}
-
-async fn send_login_mail(
-    firm: &Firm,
-    contact: &Contact,
-    normalized: String,
     base_origin: &str,
-    raw_magic: String,
-    raw_otp: String,
-) -> laravel::Result<()> {
+    raw_magic: &str,
+    raw_otp: &str,
+) -> NewOutboxMail {
     let origin = base_origin.trim_end_matches('/');
-    let magic_url = format!("{origin}/portal/magic?token={raw_magic}");
     let mail_msg = PortalLoginCodeMail {
         firm_name: firm.name.clone(),
         contact_name: contact.name.clone(),
-        magic_url,
-        otp_code: raw_otp,
+        magic_url: format!("{origin}/portal/magic?token={raw_magic}"),
+        otp_code: raw_otp.to_owned(),
         ttl_minutes: TOKEN_TTL_MINUTES,
     };
-    mail::to(normalized).send(mail_msg).await?;
-    Ok(())
+    NewOutboxMail {
+        firm_id: firm.id,
+        recipient_user_id: None,
+        recipient_email: normalized.to_owned(),
+        subject: mail_msg.subject(),
+        text_body: mail_msg.text_body(),
+        category: CATEGORY_PORTAL_LOGIN.to_string(),
+        dedupe_key: None,
+    }
+}
+
+/// Atomically inserts a fresh login token (without burning existing unused tokens) and enqueues its outbox e-mail.
+async fn issue_login_tokens_and_enqueue_mail(
+    firm: &Firm,
+    contact: &Contact,
+    normalized: &str,
+    base_origin: &str,
+    now: Timestamp,
+) -> laravel::Result<Option<i64>> {
+    let expires_at = now + TOKEN_TTL_MINUTES.minutes();
+    let raw_magic = generate_token();
+    let raw_otp = generate_otp_code();
+    let e_hash = email_hash(firm.id, normalized);
+    let magic_hash = sha256_hex(&raw_magic);
+    let otp_hash = sha256_hex(&raw_otp);
+    let outbox_mail = build_login_outbox_mail(firm, contact, normalized, base_origin, &raw_magic, &raw_otp);
+    let (firm_id, contact_id) = (firm.id, contact.id);
+
+    db::transaction(async |tx| {
+        tx.query(
+            "INSERT INTO portal_login_tokens (
+                firm_id, contact_id, email_hash, magic_token_hash, otp_code_hash,
+                attempt_count, expires_at, consumed_at, created_at
+             )
+             VALUES ($1, $2, $3, $4, $5, 0, $6, NULL, $7)",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .bind(e_hash)
+        .bind(magic_hash)
+        .bind(otp_hash)
+        .bind(expires_at)
+        .bind(now)
+        .insert()
+        .await?;
+        mail_outbox::enqueue_in_tx(tx, outbox_mail).await
+    })
+    .await
 }
 
 /// Verifies a magic link token and returns a newly minted raw session token.
@@ -221,107 +281,73 @@ pub async fn verify_otp_code(
 
     let e_hash = email_hash(firm.id, &normalized);
     let now = laravel::now().timestamp();
-    let Some(mut token) = find_open_otp_token(firm.id, &e_hash).await? else {
-        return Ok(None);
-    };
-
-    if token.expires_at < now || token.attempt_count >= MAX_OTP_ATTEMPTS {
+    let open_tokens = find_open_otp_tokens(firm.id, &e_hash, now).await?;
+    if open_tokens.is_empty() {
         return Ok(None);
     }
 
     let code_hash = sha256_hex(trimmed_code);
-    if !ct_eq_str(&token.otp_code_hash, &code_hash) {
-        record_failed_otp(firm, &token, now, ip, user_agent).await?;
-        return Ok(None);
+    let mut matched = None;
+    for token in &open_tokens {
+        if ct_eq_str(&token.otp_code_hash, &code_hash) && matched.is_none() {
+            matched = Some(token.clone());
+        }
     }
+
+    let Some(mut token) = matched else {
+        record_failed_otp_batch(firm, &open_tokens, now, ip, user_agent).await?;
+        return Ok(None);
+    };
 
     complete_login(firm, &mut token, ip, user_agent).await
 }
 
-async fn find_open_otp_token(firm_id: i64, e_hash: &str) -> laravel::Result<Option<PortalLoginToken>> {
-    let token = PortalLoginToken::query()
+async fn find_open_otp_tokens(firm_id: i64, e_hash: &str, now: Timestamp) -> laravel::Result<Vec<PortalLoginToken>> {
+    PortalLoginToken::query()
         .filter(
             PortalLoginToken::firm_id.eq(firm_id)
                 & PortalLoginToken::email_hash.eq(e_hash)
-                & PortalLoginToken::consumed_at.is_null(),
+                & PortalLoginToken::consumed_at.is_null()
+                & PortalLoginToken::expires_at.ge(now)
+                & PortalLoginToken::attempt_count.lt(MAX_OTP_ATTEMPTS),
         )
         .order_by(PortalLoginToken::id.desc())
-        .first()
-        .await?;
-    Ok(token)
+        .get()
+        .await
 }
 
-/// Counts a wrong OTP attempt, burning the token once the cap is reached, and audits it.
-async fn record_failed_otp(
+/// Counts a wrong OTP attempt across all open tokens without burning `consumed_at` (preserves magic links).
+async fn record_failed_otp_batch(
     firm: &Firm,
-    token: &PortalLoginToken,
-    now: Timestamp,
+    tokens: &[PortalLoginToken],
+    _now: Timestamp,
     ip: Option<&str>,
     user_agent: Option<&str>,
 ) -> laravel::Result<()> {
-    let max_attempts = MAX_OTP_ATTEMPTS;
-    let next_attempts: i32 = db::query!(
-        "UPDATE portal_login_tokens
-         SET attempt_count = attempt_count + 1,
-             consumed_at = CASE WHEN attempt_count + 1 >= {max_attempts} THEN {now} ELSE consumed_at END
-         WHERE id = {token.id} AND firm_id = {firm.id} AND consumed_at IS NULL
-         RETURNING attempt_count"
-    )
-    .scalar()
-    .await?
-    .unwrap_or(token.attempt_count + 1);
+    let mut last_attempts = 1;
+    for token in tokens {
+        let next_attempts: i32 = db::query!(
+            "UPDATE portal_login_tokens
+             SET attempt_count = attempt_count + 1
+             WHERE id = {token.id} AND firm_id = {firm.id} AND consumed_at IS NULL
+             RETURNING attempt_count"
+        )
+        .scalar()
+        .await?
+        .unwrap_or(token.attempt_count + 1);
+        last_attempts = last_attempts.max(next_attempts);
+    }
     record_audit(
         firm.id,
-        Some(token.contact_id),
+        Some(tokens[0].contact_id),
         None,
         None,
         "portal.login.failed_otp",
         ip,
         user_agent,
-        json!({ "attempts": next_attempts }),
+        json!({ "attempts": last_attempts }),
     )
     .await
-}
-
-async fn complete_login(
-    firm: &Firm,
-    token: &mut PortalLoginToken,
-    ip: Option<&str>,
-    user_agent: Option<&str>,
-) -> laravel::Result<Option<(Contact, String)>> {
-    let now = laravel::now().timestamp();
-    let Some((contact, mut access)) = load_login_subject(firm.id, token.contact_id).await? else {
-        return Ok(None);
-    };
-
-    if !consume_token(firm, token, now).await? {
-        return Ok(None);
-    }
-
-    let activated_at = access.activated_at.or(Some(now));
-    let privacy_acknowledged_at = access.privacy_acknowledged_at.or(Some(now));
-    update!(access {
-        status: "ativo".to_string(),
-        activated_at: activated_at,
-        privacy_acknowledged_at: privacy_acknowledged_at,
-        last_login_at: Some(now),
-    })
-    .await?;
-    let raw_session = create_session(firm, &contact, now, ip, user_agent).await?;
-
-    record_audit(
-        firm.id,
-        Some(contact.id),
-        None,
-        None,
-        "portal.login.succeeded",
-        ip,
-        user_agent,
-        json!({}),
-    )
-    .await?;
-
-    Ok(Some((contact, raw_session)))
 }
 
 /// The contact and portal access behind a token, when both still allow logging in.
@@ -344,38 +370,4 @@ pub(super) async fn load_login_subject(
         return Ok(None);
     }
     Ok(Some((contact, access)))
-}
-
-/// Single-use: consumes the token atomically. Returns false when another request already used it.
-async fn consume_token(firm: &Firm, token: &PortalLoginToken, now: Timestamp) -> laravel::Result<bool> {
-    let updated = db::query!(
-        "UPDATE portal_login_tokens SET consumed_at = {now}
-         WHERE id = {token.id} AND firm_id = {firm.id} AND consumed_at IS NULL"
-    )
-    .update()
-    .await?;
-    Ok(updated != 0)
-}
-
-async fn create_session(
-    firm: &Firm,
-    contact: &Contact,
-    now: Timestamp,
-    ip: Option<&str>,
-    user_agent: Option<&str>,
-) -> laravel::Result<String> {
-    let raw_session = generate_token();
-    let session_hash = sha256_hex(&raw_session);
-    create!(PortalSession {
-        firm_id: firm.id,
-        contact_id: contact.id,
-        token_hash: session_hash,
-        ip_address_encrypted: trimmed_or_none(ip),
-        user_agent_encrypted: trimmed_or_none(user_agent),
-        last_activity_at: now,
-        expires_at: now + SESSION_MAX_HOURS.hours(),
-        revoked_at: None::<Timestamp>,
-    })
-    .await?;
-    Ok(raw_session)
 }
