@@ -4,8 +4,21 @@ use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
 use super::error::{WhatsappError, WhatsappErrorKind};
-use super::transport::{TransportResponse, WhatsappTransport, validate_media_download_url, validate_media_redirect};
+use super::ssrf::{validate_media_redirect, validate_meta_media_download_url};
+use super::transport::{TransportResponse, WhatsappTransport};
 use super::{MAX_MEDIA_BYTES, MAX_REDIRECT_HOPS};
+
+/// Validates a Meta media ID before interpolating it into Graph API URL paths.
+pub fn validate_media_id(media_id: &str) -> laravel::Result<()> {
+    let valid_len = !media_id.is_empty() && media_id.len() <= 128;
+    let valid_chars = media_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !valid_len || !valid_chars {
+        return Err(laravel::abort_with(422, "Invalid WhatsApp media ID"));
+    }
+    Ok(())
+}
 
 /// Verifies that `phone_number_id` belongs to `access_token` via Graph API `GET /{phone_number_id}?fields=id`.
 /// Returns `Ok(())` when `NoNetworkWhatsappTransport` is active in tests.
@@ -167,10 +180,15 @@ impl WhatsappClient for MetaWhatsappClient {
     }
 
     fn download_media<'a>(&'a self, media_id: &'a str) -> BoxFuture<'a, laravel::Result<DownloadedWhatsappMedia>> {
-        let meta_url = format!("{}/{}", self.graph_base_url, media_id);
+        let graph_base_url = self.graph_base_url.clone();
+        let media_id = media_id.to_string();
         let transport = Arc::clone(&self.transport);
         let token = self.access_token.clone();
-        Box::pin(async move { download_media_checked(transport.as_ref(), &meta_url, &token).await })
+        Box::pin(async move {
+            validate_media_id(&media_id)?;
+            let meta_url = format!("{graph_base_url}/{media_id}");
+            download_media_checked(transport.as_ref(), &graph_base_url, &meta_url, &token).await
+        })
     }
 
     fn verify_webhook_token(&self, token: &str) -> bool {
@@ -180,11 +198,13 @@ impl WhatsappClient for MetaWhatsappClient {
 
 async fn download_media_checked(
     transport: &dyn WhatsappTransport,
+    graph_base_url: &str,
     meta_url: &str,
     token: &str,
 ) -> laravel::Result<DownloadedWhatsappMedia> {
     let (download_url, declared_mime) = fetch_media_metadata(transport, meta_url, token).await?;
-    validate_media_download_url(&download_url).map_err(|e| laravel::abort_with(422, e.to_string()))?;
+    validate_meta_media_download_url(&download_url, graph_base_url)
+        .map_err(|e| laravel::abort_with(422, e.to_string()))?;
 
     let file_resp = fetch_media_bytes(transport, &download_url, token).await?;
     if !(200..300).contains(&file_resp.status) {
@@ -240,10 +260,14 @@ async fn fetch_media_bytes(
     let mut current_url = initial_url.to_string();
     let mut current_token = initial_token;
     for hop in 0..=MAX_REDIRECT_HOPS {
-        let resp = transport
-            .get_bytes(&current_url, current_token)
-            .await
-            .map_err(|e| laravel::abort_with(502, e.to_string()))?;
+        let resp = transport.get_bytes(&current_url, current_token).await.map_err(|e| {
+            let status = if matches!(e.kind, WhatsappErrorKind::MediaTooLarge) {
+                422
+            } else {
+                502
+            };
+            laravel::abort_with(status, e.to_string())
+        })?;
         if !matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
             return Ok(resp);
         }
@@ -263,6 +287,7 @@ async fn fetch_media_bytes(
 
 #[cfg(test)]
 mod tests {
+    use super::super::ssrf::validate_media_download_url;
     use super::*;
     use std::collections::VecDeque;
     use std::sync::Mutex;
@@ -418,5 +443,36 @@ mod tests {
         );
         assert!(client.download_media("media-4").await.is_err());
         assert_eq!(transport.recorded().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn download_media_rejects_invalid_media_id_and_untrusted_hop0_host() {
+        let transport = Arc::new(RecordingTransport::new(vec![]));
+        let client = MetaWhatsappClient::new(
+            "https://graph.facebook.com/v21.0",
+            "pn-1",
+            "secret-tok",
+            "v",
+            transport.clone(),
+        );
+        let too_long = "a".repeat(129);
+        for bad_id in ["", "../etc/passwd", "123?x=1", "bad id", "a/b", too_long.as_str()] {
+            let err = client.download_media(bad_id).await.unwrap_err();
+            assert_eq!(err.status().as_u16(), 422, "expected 422 for media_id {bad_id:?}");
+        }
+        assert!(transport.recorded().is_empty());
+
+        let evil_meta = br#"{"url":"https://evil.example.com/steal-token","mime_type":"image/png"}"#.to_vec();
+        let transport = Arc::new(RecordingTransport::new(vec![ok_resp(evil_meta)]));
+        let client = MetaWhatsappClient::new(
+            "https://graph.facebook.com/v21.0",
+            "pn-1",
+            "secret-tok",
+            "v",
+            transport.clone(),
+        );
+        let err = client.download_media("valid_media-123").await.unwrap_err();
+        assert_eq!(err.status().as_u16(), 422);
+        assert_eq!(transport.recorded().len(), 1, "must not send bearer token to evil host");
     }
 }

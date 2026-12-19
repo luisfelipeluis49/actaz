@@ -1,13 +1,13 @@
 use crate::services::whatsapp::BoxFuture;
 use laravel::http::client::reqwest;
-use laravel::http::client::reqwest::Url;
 use laravel::http::client::reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION};
 use serde_json::Value;
-use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::error::{WhatsappError, WhatsappErrorKind, push_capped_chunk};
-use super::{DEFAULT_TIMEOUT_SECS, MAX_MEDIA_BYTES, MAX_REDIRECT_HOPS};
+use super::ssrf::PublicIpDnsResolver;
+use super::{DEFAULT_TIMEOUT_SECS, MAX_MEDIA_BYTES};
 
 #[derive(Clone, Debug)]
 pub struct TransportResponse {
@@ -15,95 +15,6 @@ pub struct TransportResponse {
     pub content_type: Option<String>,
     pub location: Option<String>,
     pub body: Vec<u8>,
-}
-
-fn is_public_https_host(host: &str) -> bool {
-    let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    if normalized.is_empty() {
-        return false;
-    }
-    let bare = normalized.trim_start_matches('[').trim_end_matches(']');
-    if bare.parse::<IpAddr>().is_ok() {
-        return false;
-    }
-    if normalized == "localhost"
-        || normalized.ends_with(".localhost")
-        || normalized.ends_with(".local")
-        || normalized.ends_with(".internal")
-        || !normalized.contains('.')
-    {
-        return false;
-    }
-    true
-}
-
-/// Validates a WhatsApp media download URL: HTTPS only, no credentials, no IP/loopback/local/internal hosts.
-pub fn validate_media_download_url(raw_url: &str) -> Result<Url, WhatsappError> {
-    let url = Url::parse(raw_url).map_err(|_| WhatsappError {
-        kind: WhatsappErrorKind::ApiError {
-            status: 422,
-            code: None,
-            message: "Invalid WhatsApp media download URL".to_string(),
-        },
-    })?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-        return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status: 422,
-                code: None,
-                message: "WhatsApp media download URL must use HTTPS without credentials".to_string(),
-            },
-        });
-    }
-    let Some(host) = url.host_str() else {
-        return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status: 422,
-                code: None,
-                message: "WhatsApp media download URL missing host".to_string(),
-            },
-        });
-    };
-    if !is_public_https_host(host) {
-        return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status: 422,
-                code: None,
-                message: "WhatsApp media download URL host is not allowed".to_string(),
-            },
-        });
-    }
-    Ok(url)
-}
-
-/// Validates a redirect hop for media downloads, returning `(next_url, same_origin)`.
-pub fn validate_media_redirect(
-    current_url: &str,
-    location: &str,
-    hop_count: usize,
-) -> Result<(String, bool), WhatsappError> {
-    if hop_count >= MAX_REDIRECT_HOPS {
-        return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status: 502,
-                code: None,
-                message: "WhatsApp media redirect limit exceeded".to_string(),
-            },
-        });
-    }
-    let current = validate_media_download_url(current_url)?;
-    let joined = current.join(location).map_err(|_| WhatsappError {
-        kind: WhatsappErrorKind::ApiError {
-            status: 422,
-            code: None,
-            message: "Invalid WhatsApp media redirect target".to_string(),
-        },
-    })?;
-    let next = validate_media_download_url(joined.as_str())?;
-    let same_origin = current.scheme() == next.scheme()
-        && current.host_str().map(str::to_ascii_lowercase) == next.host_str().map(str::to_ascii_lowercase)
-        && current.port_or_known_default() == next.port_or_known_default();
-    Ok((next.to_string(), same_origin))
 }
 
 pub trait WhatsappTransport: Send + Sync {
@@ -160,6 +71,7 @@ pub struct ReqwestWhatsappTransport {
 impl ReqwestWhatsappTransport {
     pub fn new() -> laravel::Result<Self> {
         let client = reqwest::Client::builder()
+            .dns_resolver(Arc::new(PublicIpDnsResolver))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
             .build()
@@ -265,11 +177,7 @@ async fn read_capped(mut resp: reqwest::Response) -> Result<TransportResponse, W
         .map(str::to_string);
     if resp.content_length().is_some_and(|len| len > MAX_MEDIA_BYTES as u64) {
         return Err(WhatsappError {
-            kind: WhatsappErrorKind::ApiError {
-                status,
-                code: None,
-                message: "Media exceeds maximum allowed size".to_string(),
-            },
+            kind: WhatsappErrorKind::MediaTooLarge,
         });
     }
     let mut buf = Vec::new();

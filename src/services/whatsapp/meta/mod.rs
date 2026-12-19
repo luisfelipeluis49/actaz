@@ -1,13 +1,15 @@
 mod client;
 mod error;
+mod ssrf;
 mod transport;
 
-pub use client::{MetaWhatsappClient, verify_phone_number_ownership};
+pub use client::{MetaWhatsappClient, validate_media_id, verify_phone_number_ownership};
 pub use error::{WhatsappError, WhatsappErrorKind, push_capped_chunk};
-pub use transport::{
-    NoNetworkWhatsappTransport, ReqwestWhatsappTransport, TransportResponse, WhatsappTransport,
-    validate_media_download_url, validate_media_redirect,
+pub use ssrf::{
+    is_allowed_meta_media_host, is_blocked_ip, validate_media_download_url, validate_media_redirect,
+    validate_meta_media_download_url,
 };
+pub use transport::{NoNetworkWhatsappTransport, ReqwestWhatsappTransport, TransportResponse, WhatsappTransport};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 pub const MAX_MEDIA_BYTES: usize = crate::services::vault::MAX_DOCUMENT_BYTES;

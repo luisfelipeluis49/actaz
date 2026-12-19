@@ -54,11 +54,9 @@ async fn store_downloaded_media(
         );
         return mark_media_status(firm_id, message_id, None, None, MEDIA_STATUS_REJECTED).await;
     }
-    let declared = parsed
-        .media_mime_type
-        .as_deref()
+    let declared = Some(downloaded.mime_type.as_str())
         .filter(|m| !m.trim().is_empty())
-        .or(Some(downloaded.mime_type.as_str()));
+        .or_else(|| parsed.media_mime_type.as_deref().filter(|m| !m.trim().is_empty()));
     let Some(sniffed_mime) = vault::sniff_multimodal_mime(&downloaded.bytes, declared) else {
         tracing::warn!(
             firm_id,
@@ -108,13 +106,7 @@ async fn persist_in_vault(
 }
 
 fn classify_download_error(err: &laravel::Error) -> &'static str {
-    let msg = err.to_string().to_ascii_lowercase();
-    if msg.contains("size")
-        || msg.contains("mime")
-        || msg.contains("url")
-        || msg.contains("https")
-        || msg.contains("host")
-    {
+    if err.status().is_client_error() {
         MEDIA_STATUS_REJECTED
     } else {
         MEDIA_STATUS_FAILED
