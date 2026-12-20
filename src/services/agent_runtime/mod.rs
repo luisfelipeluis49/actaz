@@ -9,6 +9,7 @@ pub mod registry;
 pub mod rotation;
 pub mod runner;
 pub mod tools;
+pub mod workflows;
 
 pub use case_context::{
     CaseAccess, CasePickerItem, PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest,
@@ -23,6 +24,11 @@ pub use runner::{
     find_fabricated_citations,
 };
 pub use tools::ToolCitation;
+pub use workflows::{
+    DRAFT_DISCLAIMER_PREFIX, DRAFT_DISCLAIMER_PT, LEGAL_REVIEW_STATUS_PENDING, LegalWorkflowCatalogItem,
+    LegalWorkflowKey, LegalWorkflowSpec, PROMPT_VERSION_V1, ensure_draft_disclaimer, legal_workflow_catalog,
+    workflow_spec_from_opt,
+};
 
 use std::sync::Arc;
 

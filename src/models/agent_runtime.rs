@@ -119,6 +119,8 @@ pub struct AgentRun {
     pub error_code: Option<String>,
     pub token_budget: i64,
     pub tokens_used: i64,
+    pub workflow_key: Option<String>,
+    pub prompt_version: Option<String>,
     #[default]
     pub routing_mode: String,
     #[default]

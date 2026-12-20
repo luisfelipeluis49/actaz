@@ -18,6 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             ("FEATURE_STORE", "memory"),
             ("GEMINI_API_KEY", ""),
             ("INERTIA_SSR", "false"),
+            ("LEGAL_WORKFLOWS_ENABLED", "false"),
             ("MAIL_MAILER", "log"),
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),

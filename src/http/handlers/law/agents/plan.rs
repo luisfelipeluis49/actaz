@@ -32,12 +32,22 @@ impl ValidatesRequest for PlanDecisionInput {
     }
 }
 
+const WORKFLOW_DISABLED_MSG: &str = "Os fluxos jurídicos especializados estão desativados aguardando revisão jurídica.";
+
 pub async fn update_plan(
     Authenticated(user): Authenticated<User>,
     Params((session_id, run_id)): Params<(i64, i64)>,
+    legal_workflows_cfg: Section<LegalWorkflows>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    Box::pin(update_plan_inner(user, session_id, run_id, request)).await
+    Box::pin(update_plan_inner(
+        user,
+        session_id,
+        run_id,
+        legal_workflows_cfg.enabled,
+        request,
+    ))
+    .await
 }
 
 /// Resolves the firm and the caller's own session, checking the policy.
@@ -100,7 +110,40 @@ async fn record_revision(entry: RevisionEntry<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-fn validate_plan(subtasks: Vec<PlanSubtaskInput>) -> laravel::Result<Vec<SubtaskPlan>> {
+fn ensure_subagent_allowed(
+    agent_type: SubagentType,
+    workflow_key: Option<&str>,
+    workflows_enabled: bool,
+) -> laravel::Result<()> {
+    let Some(key) = workflow_key else {
+        if agent_type.is_legal_workflow() {
+            return Err(invalid_field(
+                "plan",
+                "Subagentes de fluxos jurídicos especializados só podem ser usados em execuções do respectivo fluxo.",
+            ));
+        }
+        return Ok(());
+    };
+    if !workflows_enabled {
+        return Err(invalid_field("plan", WORKFLOW_DISABLED_MSG));
+    }
+    let Some(spec) = workflow_spec_from_opt(Some(key)) else {
+        return Err(invalid_field("plan", "Fluxo jurídico inválido."));
+    };
+    if agent_type != spec.subagent_type {
+        return Err(invalid_field(
+            "plan",
+            "Todas as subtarefas de um fluxo jurídico devem usar o subagente do fluxo selecionado.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_plan(
+    subtasks: Vec<PlanSubtaskInput>,
+    workflow_key: Option<&str>,
+    workflows_enabled: bool,
+) -> laravel::Result<Vec<SubtaskPlan>> {
     if subtasks.is_empty() || subtasks.len() > MAX_SUBTASKS {
         return Err(invalid_field("plan", "O plano deve conter entre 1 e 4 subtarefas."));
     }
@@ -109,6 +152,7 @@ fn validate_plan(subtasks: Vec<PlanSubtaskInput>) -> laravel::Result<Vec<Subtask
         let Some(agent_type) = SubagentType::from_str_name(&item.agent_type) else {
             return Err(invalid_field("plan", "Tipo de agente inválido no plano."));
         };
+        ensure_subagent_allowed(agent_type, workflow_key, workflows_enabled)?;
         let objective = item.objective.trim().to_string();
         if objective.is_empty() || objective.len() > 2000 {
             return Err(invalid_field(
@@ -121,25 +165,46 @@ fn validate_plan(subtasks: Vec<PlanSubtaskInput>) -> laravel::Result<Vec<Subtask
     Ok(validated_plan)
 }
 
-async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Request) -> laravel::Result<Redirect> {
+const EDIT_MESSAGES: [&str; 2] = [
+    "Apenas planos aguardando aprovação podem ser editados.",
+    "O plano foi alterado em outra aba. Recarregue a página antes de salvar.",
+];
+
+const APPROVE_MESSAGES: [&str; 2] = [
+    "Este plano não está mais aguardando aprovação.",
+    "Este plano já foi alterado ou aprovado em outra aba. Recarregue a página.",
+];
+
+async fn update_plan_inner(
+    user: User,
+    session_id: i64,
+    run_id: i64,
+    workflows_enabled: bool,
+    request: Request,
+) -> laravel::Result<Redirect> {
     let (ctx, session) = owned_session(&user, session_id).await?;
     let input: UpdatePlanInput = request.validate().await?;
-    let validated_plan = validate_plan(input.subtasks)?;
-    let after_json = serde_json::to_string(&validated_plan).map_err(|_| laravel::abort(500))?;
-    let firm_id = ctx.firm.id;
+    save_edited_plan(ctx.firm.id, user.id, session.id, run_id, input, workflows_enabled).await?;
+    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano atualizado."))
+}
 
+async fn save_edited_plan(
+    firm_id: i64,
+    user_id: i64,
+    session_id: i64,
+    run_id: i64,
+    input: UpdatePlanInput,
+    workflows_enabled: bool,
+) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        let mut run = lock_run(tx, firm_id, session.id, run_id).await?;
-        let messages = [
-            "Apenas planos aguardando aprovação podem ser editados.",
-            "O plano foi alterado em outra aba. Recarregue a página antes de salvar.",
-        ];
-        ensure_decidable(&run, input.plan_revision, messages)?;
-        let next_revision = run.plan_revision + 1;
-        let now = laravel::now().timestamp();
+        let mut run = lock_run(tx, firm_id, session_id, run_id).await?;
+        ensure_decidable(&run, input.plan_revision, EDIT_MESSAGES)?;
+        let validated_plan = validate_plan(input.subtasks, run.workflow_key.as_deref(), workflows_enabled)?;
+        let after_json = serde_json::to_string(&validated_plan).map_err(|_| laravel::abort(500))?;
+        let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,
-            user_id: user.id,
+            user_id,
             run_id: run.id,
             revision: next_revision,
             action: "edited",
@@ -156,18 +221,25 @@ async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Re
         .await?;
         Ok(())
     })
-    .await?;
-
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano atualizado."))
+    .await
 }
 
 pub async fn approve_plan(
     Authenticated(user): Authenticated<User>,
     Params((session_id, run_id)): Params<(i64, i64)>,
     gemini: Section<Gemini>,
+    legal_workflows_cfg: Section<LegalWorkflows>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    Box::pin(approve_plan_inner(user, session_id, run_id, gemini, request)).await
+    Box::pin(approve_plan_inner(
+        user,
+        session_id,
+        run_id,
+        gemini,
+        legal_workflows_cfg.enabled,
+        request,
+    ))
+    .await
 }
 
 async fn approve_plan_inner(
@@ -175,6 +247,7 @@ async fn approve_plan_inner(
     session_id: i64,
     run_id: i64,
     gemini: Section<Gemini>,
+    workflows_enabled: bool,
     request: Request,
 ) -> laravel::Result<Redirect> {
     let (ctx, session) = owned_session(&user, session_id).await?;
@@ -187,7 +260,15 @@ async fn approve_plan_inner(
 
     let input: PlanDecisionInput = request.validate().await?;
     let firm_id = ctx.firm.id;
-    approve_run(firm_id, user.id, session.id, run_id, input.plan_revision).await?;
+    approve_run(
+        firm_id,
+        user.id,
+        session.id,
+        run_id,
+        input.plan_revision,
+        workflows_enabled,
+    )
+    .await?;
 
     Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
 
@@ -200,17 +281,16 @@ async fn approve_run(
     session_id: i64,
     run_id: i64,
     expected_revision: Option<i64>,
+    workflows_enabled: bool,
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
         let mut run = lock_run(tx, firm_id, session_id, run_id).await?;
-        let messages = [
-            "Este plano não está mais aguardando aprovação.",
-            "Este plano já foi alterado ou aprovado em outra aba. Recarregue a página.",
-        ];
-        ensure_decidable(&run, expected_revision, messages)?;
-        let plan_json = executable_plan_json(&run)?;
-        let next_revision = run.plan_revision + 1;
-        let now = laravel::now().timestamp();
+        ensure_decidable(&run, expected_revision, APPROVE_MESSAGES)?;
+        if run.workflow_key.is_some() && !workflows_enabled {
+            return Err(invalid_field("plan", WORKFLOW_DISABLED_MSG));
+        }
+        let plan_json = executable_plan_json(&run, workflows_enabled)?;
+        let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,
             user_id,
@@ -236,7 +316,7 @@ async fn approve_run(
 }
 
 /// The stored plan of a run about to execute; it must exist and be valid.
-fn executable_plan_json(run: &AgentRun) -> laravel::Result<String> {
+fn executable_plan_json(run: &AgentRun, workflows_enabled: bool) -> laravel::Result<String> {
     let plan_json = run
         .plan_json_encrypted
         .as_deref()
@@ -246,6 +326,9 @@ fn executable_plan_json(run: &AgentRun) -> laravel::Result<String> {
         .map_err(|_| invalid_field("plan", "Plano inválido para execução."))?;
     if parsed.is_empty() || parsed.len() > MAX_SUBTASKS {
         return Err(invalid_field("plan", "O plano deve conter entre 1 e 4 subtarefas."));
+    }
+    for item in &parsed {
+        ensure_subagent_allowed(item.agent_type, run.workflow_key.as_deref(), workflows_enabled)?;
     }
     Ok(plan_json)
 }

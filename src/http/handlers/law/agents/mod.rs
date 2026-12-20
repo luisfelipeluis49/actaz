@@ -15,7 +15,7 @@ use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::{Value, json};
 
 use crate::config::filesystems::VAULT_DISK;
-use crate::config::services::Gemini;
+use crate::config::services::{Gemini, LegalWorkflows};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::jobs::RunAgentSession;
 use crate::models::agent_runtime::{
@@ -23,14 +23,15 @@ use crate::models::agent_runtime::{
 };
 use crate::models::{
     AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentRunAttachment, AgentSession,
-    AgentSessionPolicy, AgentSubtask, FirmUser, LegalCase, LegalCasePolicy, User,
+    AgentSessionPolicy, AgentSubtask, FirmUser, LegalCase, LegalCasePolicy, User, record_activity,
 };
 use crate::services::agent_routing::{
     self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose, UserRoutingMode,
 };
 use crate::services::agent_runtime::{
-    DEFAULT_TOKEN_BUDGET, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan, effective_erp_ai_enabled,
-    list_visible_cases_for_picker, proposals, run_has_inaccessible_case,
+    DEFAULT_TOKEN_BUDGET, LegalWorkflowKey, LegalWorkflowSpec, MAX_SUBTASKS, StoredCitations, SubagentType,
+    SubtaskPlan, effective_erp_ai_enabled, legal_workflow_catalog, list_visible_cases_for_picker, proposals,
+    run_has_inaccessible_case, workflow_spec_from_opt,
 };
 use crate::services::connectors::ConnectorTransport;
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};

@@ -1,3 +1,5 @@
+import type { WorkflowRunFields } from './WorkflowRunBadge';
+
 export function payloadText(value: unknown, fallback = '—'): string {
     if (typeof value === 'string') {
         return value;
@@ -88,7 +90,7 @@ export interface AttachmentItem {
     size_bytes: number;
 }
 
-export interface RunItem {
+export interface RunItem extends WorkflowRunFields {
     id: number;
     status: 'queued' | 'aguardando_aprovacao' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
     prompt: string;

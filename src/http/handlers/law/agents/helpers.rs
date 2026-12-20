@@ -201,6 +201,8 @@ pub(super) struct NewRun<'a> {
     pub legal_case_id: Option<i64>,
     pub prompt: String,
     pub routing_mode: UserRoutingMode,
+    pub workflow_key: Option<String>,
+    pub prompt_version: Option<String>,
     pub prepared_docs: &'a [vault::PreparedDocument],
 }
 
@@ -213,6 +215,8 @@ async fn create_run(new: &NewRun<'_>) -> laravel::Result<AgentRun> {
         status: RUN_STATUS_QUEUED.to_string(),
         prompt_encrypted: new.prompt.clone(),
         routing_mode: new.routing_mode.as_str().to_string(),
+        workflow_key: new.workflow_key.clone(),
+        prompt_version: new.prompt_version.clone(),
         token_budget: DEFAULT_TOKEN_BUDGET as i64,
         tokens_used: 0,
     })

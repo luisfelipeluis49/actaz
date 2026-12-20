@@ -5,7 +5,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 
-use crate::config::services::Gemini;
+use crate::config::services::{Gemini, LegalWorkflows};
 use crate::models::agent_runtime::RUN_STATUS_FAILED;
 use crate::models::{AgentRun, Firm, FirmUser, User};
 use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run_with_connector};
@@ -25,11 +25,20 @@ impl RunAgentSession {
     pub async fn handle(
         self,
         gemini: Section<Gemini>,
+        legal_workflows: Section<LegalWorkflows>,
         transport: Inject<dyn GeminiTransport>,
         connector_transport: Inject<dyn ConnectorTransport>,
         override_provider: Inject<RuntimeLlmOverride>,
     ) -> laravel::Result<()> {
-        handle_inner(self, gemini, transport, connector_transport, override_provider).await
+        handle_inner(
+            self,
+            gemini,
+            legal_workflows.enabled,
+            transport,
+            connector_transport,
+            override_provider,
+        )
+        .await
     }
 }
 
@@ -37,6 +46,7 @@ impl RunAgentSession {
 fn handle_inner(
     job: RunAgentSession,
     gemini: Section<Gemini>,
+    legal_workflows_enabled: bool,
     transport: Inject<dyn GeminiTransport>,
     connector_transport: Inject<dyn ConnectorTransport>,
     override_provider: Inject<RuntimeLlmOverride>,
@@ -44,6 +54,7 @@ fn handle_inner(
     Box::pin(run_session(
         job,
         gemini,
+        legal_workflows_enabled,
         transport,
         connector_transport,
         override_provider,
@@ -53,6 +64,7 @@ fn handle_inner(
 async fn run_session(
     job: RunAgentSession,
     gemini: Section<Gemini>,
+    legal_workflows_enabled: bool,
     transport: Inject<dyn GeminiTransport>,
     connector_transport: Inject<dyn ConnectorTransport>,
     override_provider: Inject<RuntimeLlmOverride>,
@@ -60,12 +72,15 @@ async fn run_session(
     let Some((firm, user, mut run)) = load_session(&job).await? else {
         return Ok(());
     };
+    if run.workflow_key.is_some() && !legal_workflows_enabled {
+        return fail_run_with_code(&mut run, "workflow_disabled").await;
+    }
     if !effective_erp_ai_enabled(&gemini, Some(&firm)) {
-        return fail_ai_disabled(&mut run).await;
+        return fail_run_with_code(&mut run, "ai_disabled").await;
     }
 
     let Some(provider) = factory::resolve(override_provider.0.as_ref(), &gemini, transport.into()) else {
-        return fail_ai_disabled(&mut run).await;
+        return fail_run_with_code(&mut run, "ai_disabled").await;
     };
     if let Err(err) = Box::pin(execute_run_with_connector(
         provider.as_ref(),
@@ -102,10 +117,10 @@ async fn load_session(job: &RunAgentSession) -> laravel::Result<Option<(Firm, Us
     Ok(Some((firm, user, run)))
 }
 
-async fn fail_ai_disabled(run: &mut AgentRun) -> laravel::Result<()> {
+async fn fail_run_with_code(run: &mut AgentRun, error_code: &str) -> laravel::Result<()> {
     update!(run {
         status: RUN_STATUS_FAILED.to_string(),
-        error_code: Some("ai_disabled".to_string()),
+        error_code: Some(error_code.to_string()),
         finished_at: Some(laravel::now().timestamp()),
     })
     .await?;

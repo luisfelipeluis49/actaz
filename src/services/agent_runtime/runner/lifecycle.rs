@@ -120,6 +120,7 @@ async fn complete_run(
     outcomes: &[SubtaskOutcome],
     tokens_used: &AtomicU64,
 ) -> laravel::Result<()> {
+    let synthesis = ensure_draft_disclaimer(synthesis, run.workflow_key.as_deref());
     let total_tokens = tokens_used.load(Ordering::Relaxed) as i64;
     let all_citations: Vec<ToolCitation> = outcomes.iter().flat_map(|o| o.citations.clone()).collect();
     let stored_citations = extract_citations(&synthesis, &all_citations);
@@ -234,7 +235,7 @@ async fn persist_new_plan(
 
     record_planned_revision(run, &plan_json, next_revision).await?;
 
-    if !firm_auto_run_read_only(run.firm_id).await? {
+    if run.workflow_key.is_some() || !firm_auto_run_read_only(run.firm_id).await? {
         update!(run {
             status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
             plan_json_encrypted: Some(plan_json),

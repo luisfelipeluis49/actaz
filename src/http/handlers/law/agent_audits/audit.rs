@@ -8,6 +8,15 @@ pub(super) async fn find_run_in_session(firm_id: i64, session_id: i64, run_id: i
         .ok_or_else(|| laravel::abort(404))
 }
 
+struct AuditBundle {
+    tools: LoadedToolCalls,
+    proposals: Vec<ProposalAudit>,
+    plan_revisions: Vec<PlanRevisionAudit>,
+    llm_calls: Vec<LlmCallAudit>,
+    is_owner: bool,
+    is_redacted: bool,
+}
+
 pub(super) async fn build_run_audit(
     firm_id: i64,
     user: &User,
@@ -18,33 +27,55 @@ pub(super) async fn build_run_audit(
 ) -> laravel::Result<RunAuditView> {
     let tools = load_tool_calls(firm_id, run.id).await?;
     let (proposals, is_redacted) = load_proposals(firm_id, user, session_case_id, run, case_access_cache).await?;
-    let allow_prose = is_owner && !is_redacted;
+    let bundle = AuditBundle {
+        tools,
+        proposals,
+        plan_revisions: load_plan_revisions(firm_id, run.id).await?,
+        llm_calls: load_llm_calls(firm_id, run.id).await?,
+        is_owner,
+        is_redacted,
+    };
+    Ok(assemble_run_audit(run, bundle))
+}
+
+fn assemble_run_audit(run: &AgentRun, bundle: AuditBundle) -> RunAuditView {
+    let allow_prose = bundle.is_owner && !bundle.is_redacted;
     let (prompt, answer) = visible_prose(run, allow_prose);
-    let (citations, has_uncited_claims, fabricated_citations) =
-        audited_citations(run, tools.has_legacy, tools.valid_refs, is_owner, is_redacted);
-    Ok(RunAuditView {
+    let (citations, has_uncited_claims, fabricated_citations) = audited_citations(
+        run,
+        bundle.tools.has_legacy,
+        bundle.tools.valid_refs,
+        bundle.is_owner,
+        bundle.is_redacted,
+    );
+    let workflow = workflow_spec_from_opt(run.workflow_key.as_deref());
+    RunAuditView {
         id: run.id,
         status: run.status.clone(),
         legal_case_id: run.legal_case_id,
+        workflow_key: run.workflow_key.clone(),
+        workflow_label: workflow.map(|s| s.label_pt),
+        prompt_version: run.prompt_version.clone(),
+        draft_disclaimer: workflow.map(|s| s.draft_disclaimer_pt),
         prompt,
         plan: plan_steps(run, allow_prose),
         plan_auto_approved: run.plan_auto_approved,
-        plan_revisions: load_plan_revisions(firm_id, run.id).await?,
-        proposals,
-        llm_calls: load_llm_calls(firm_id, run.id).await?,
-        tool_calls: tools.calls,
+        plan_revisions: bundle.plan_revisions,
+        proposals: bundle.proposals,
+        llm_calls: bundle.llm_calls,
+        tool_calls: bundle.tools.calls,
         answer,
         citations,
         has_uncited_claims,
         fabricated_citations,
-        citation_verification_unavailable: tools.has_legacy,
+        citation_verification_unavailable: bundle.tools.has_legacy,
         error_code: run.error_code.clone(),
         token_budget: run.token_budget,
         tokens_used: run.tokens_used,
         started_at: run.started_at.map(|t| t.to_string()),
         finished_at: run.finished_at.map(|t| t.to_string()),
         created_at: run.created_at.to_string(),
-    })
+    }
 }
 
 /// The prompt and answer text, only for the run's owner when no linked case is inaccessible.

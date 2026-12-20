@@ -4,6 +4,7 @@ import { assistenteText as text } from '../../i18n/assistente';
 import { Badge } from '../ui';
 import type { RunAuditView, ToolCallAudit } from './audit-types';
 import { CitationList } from './CitationList';
+import { WorkflowRunBadge } from './WorkflowRunBadge';
 
 const itemClass = 'rounded-control border border-border bg-surface-subtle px-3 py-1.5 text-xs text-foreground';
 
@@ -141,6 +142,7 @@ export function AuditAnswer({ run }: { run: RunAuditView }) {
             <h3 id={`answer-${run.id}`} className="text-sm font-semibold text-foreground">
                 {text.answerTitle}
             </h3>
+            <WorkflowRunBadge run={run} />
             <div className={`rounded-control p-3 text-sm whitespace-pre-wrap text-foreground ${tone}`}>
                 {run.answer}
             </div>

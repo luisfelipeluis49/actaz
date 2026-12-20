@@ -30,14 +30,20 @@ pub(super) fn run_orchestrator<'a>(
         ))
         .await;
 
+        let system_prompt = orchestrator_system_prompt(run.workflow_key.as_deref());
         let user_msg = orchestrator_user_message(linked_case_id, prompt);
         let purpose = RoutingPurpose::Orquestrador;
         let decision = select_stage_decision(&purpose, routing, tokens_used, user_msg.len(), has_attachments)?;
-        let request = orchestrator_request(decision.tier, user_msg, &attachments.parts);
+        let request = orchestrator_request(decision.tier, system_prompt, user_msg, &attachments.parts);
         let purpose_str = purpose.as_str();
         let ctx = orchestrator_ctx(run, &purpose_str, &decision, attachments);
         let content = complete_stage(provider, &ctx, &request, remaining, tokens_used).await?;
-        Ok(plan_or_default(&content, budgets.max_subtasks, prompt))
+        Ok(plan_or_default(
+            &content,
+            budgets.max_subtasks,
+            prompt,
+            run.workflow_key.as_deref(),
+        ))
     })
 }
 
@@ -64,12 +70,32 @@ fn orchestrator_ctx<'a>(
     }
 }
 
-/// The parsed plan, or a single `processo` subtask carrying the whole prompt when the model gave none.
-fn plan_or_default(content: &str, max_subtasks: usize, prompt: &str) -> Vec<SubtaskPlan> {
-    let mut parsed = parse_plan(content, max_subtasks);
+fn orchestrator_system_prompt(workflow_key: Option<&str>) -> String {
+    let Some(spec) = workflow_spec_from_opt(workflow_key) else {
+        return ORCHESTRATOR_PROMPT.to_string();
+    };
+    format!(
+        "Você é o orquestrador do Assistente jurídico do ActaZ executando o fluxo versionado '{}' (versão {}). \
+         Planeje de 1 a 4 subtarefas usando obrigatoriamente o subagente `{}`. \
+         Responda exclusivamente em JSON válido no formato {{\"subtasks\":[{{\"agent_type\":\"{}\",\"objective\":\"...\"}}]}}.\n\
+         Diretrizes do fluxo:\n{}",
+        spec.label_pt,
+        spec.prompt_version,
+        spec.subagent_type.as_str(),
+        spec.subagent_type.as_str(),
+        spec.system_instructions_pt,
+    )
+}
+
+/// The parsed plan, or a single fallback subtask carrying the whole prompt when the model gave none.
+fn plan_or_default(content: &str, max_subtasks: usize, prompt: &str, workflow_key: Option<&str>) -> Vec<SubtaskPlan> {
+    let mut parsed = parse_plan(content, max_subtasks, workflow_key);
     if parsed.is_empty() {
+        let fallback_agent = workflow_spec_from_opt(workflow_key)
+            .map(|spec| spec.subagent_type)
+            .unwrap_or(SubagentType::Processo);
         parsed.push(SubtaskPlan {
-            agent_type: SubagentType::Processo,
+            agent_type: fallback_agent,
             objective: prompt.to_string(),
         });
     }
@@ -119,11 +145,16 @@ fn classifier_ctx<'a>(run: &'a AgentRun, purpose: &'a str, decision: &'a Routing
     }
 }
 
-fn orchestrator_request(tier: ModelTier, user_msg: String, attachment_parts: &[ContentPart]) -> CompletionRequest {
+fn orchestrator_request(
+    tier: ModelTier,
+    system_prompt: String,
+    user_msg: String,
+    attachment_parts: &[ContentPart],
+) -> CompletionRequest {
     CompletionRequest {
         tier,
         turns: vec![
-            AgentTurn::Message(AgentMessage::text(MessageRole::System, ORCHESTRATOR_PROMPT)),
+            AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
             AgentTurn::Message(build_user_message(user_msg, attachment_parts)),
         ],
         tools: Vec::new(),
@@ -156,7 +187,14 @@ fn subtask_item_schema() -> serde_json::Value {
     })
 }
 
-fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
+fn subagent_allowed_for_workflow(agent_type: SubagentType, workflow_key: Option<&str>) -> bool {
+    match workflow_key {
+        None => !agent_type.is_legal_workflow(),
+        Some(key) => workflow_spec_from_opt(Some(key)).is_some_and(|spec| agent_type == spec.subagent_type),
+    }
+}
+
+fn parse_plan(raw: &str, max_subtasks: usize, workflow_key: Option<&str>) -> Vec<SubtaskPlan> {
     let Ok(plan) = serde_json::from_str::<RawPlan>(raw.trim()) else {
         return Vec::new();
     };
@@ -164,6 +202,9 @@ fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
         .into_iter()
         .filter_map(|item| {
             let agent_type = SubagentType::from_str_name(&item.agent_type)?;
+            if !subagent_allowed_for_workflow(agent_type, workflow_key) {
+                return None;
+            }
             let objective = item.objective.trim().to_string();
             if objective.is_empty() {
                 return None;

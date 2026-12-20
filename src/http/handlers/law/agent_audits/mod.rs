@@ -17,6 +17,7 @@ use crate::models::{
 };
 use crate::services::agent_runtime::{
     CaseAccess, StoredCitations, ToolCitation, find_fabricated_citations, resolve_case, run_has_inaccessible_case,
+    workflow_spec_from_opt,
 };
 use crate::services::timesheets::csv_cell;
 
@@ -99,6 +100,10 @@ struct RunAuditView {
     id: i64,
     status: String,
     legal_case_id: Option<i64>,
+    workflow_key: Option<String>,
+    workflow_label: Option<&'static str>,
+    prompt_version: Option<String>,
+    draft_disclaimer: Option<&'static str>,
     prompt: Option<String>,
     plan: Vec<PlanStepAudit>,
     plan_auto_approved: bool,
@@ -125,6 +130,10 @@ struct RunAuditJsonExport {
     session_id: i64,
     run_id: i64,
     legal_case_id: Option<i64>,
+    workflow_key: Option<String>,
+    workflow_label: Option<&'static str>,
+    prompt_version: Option<String>,
+    draft_disclaimer: Option<&'static str>,
     status: String,
     error_code: Option<String>,
     token_budget: i64,
@@ -272,17 +281,22 @@ fn export_download(filename: String, content_type: &str, body: Vec<u8>) -> Downl
     ])
 }
 
-pub async fn export_json(
-    Authenticated(user): Authenticated<User>,
-    Params((session_id, run_id)): Params<(i64, i64)>,
-) -> laravel::Result<Download> {
-    let prepared = prepare_export(&user, session_id, run_id, "json").await?;
-    let view = prepared.view;
+fn build_json_export(
+    firm_id: i64,
+    session_id: i64,
+    run_id: i64,
+    legal_case_id: Option<i64>,
+    view: RunAuditView,
+) -> Vec<u8> {
     let export = RunAuditJsonExport {
-        firm_id: prepared.firm_id,
-        session_id: prepared.session_id,
-        run_id: prepared.run.id,
-        legal_case_id: prepared.run.legal_case_id,
+        firm_id,
+        session_id,
+        run_id,
+        legal_case_id,
+        workflow_key: view.workflow_key,
+        workflow_label: view.workflow_label,
+        prompt_version: view.prompt_version,
+        draft_disclaimer: view.draft_disclaimer,
         status: view.status,
         error_code: view.error_code,
         token_budget: view.token_budget,
@@ -302,9 +316,23 @@ pub async fn export_json(
         llm_calls: view.llm_calls,
         tool_calls: view.tool_calls,
     };
+    serde_json::to_vec_pretty(&export).unwrap_or_else(|_| b"{}".to_vec())
+}
 
-    let body = serde_json::to_vec_pretty(&export).unwrap_or_else(|_| b"{}".to_vec());
-    crate::services::export_guard::record_export(prepared.firm_id, user.id, "agent_audit_json", 1).await?;
+pub async fn export_json(
+    Authenticated(user): Authenticated<User>,
+    Params((session_id, run_id)): Params<(i64, i64)>,
+) -> laravel::Result<Download> {
+    let prepared = prepare_export(&user, session_id, run_id, "json").await?;
+    let firm_id = prepared.firm_id;
+    let body = build_json_export(
+        firm_id,
+        prepared.session_id,
+        prepared.run.id,
+        prepared.run.legal_case_id,
+        prepared.view,
+    );
+    crate::services::export_guard::record_export(firm_id, user.id, "agent_audit_json", 1).await?;
     Ok(export_download(
         format!("auditoria-execucao-{run_id}.json"),
         "application/json; charset=utf-8",
