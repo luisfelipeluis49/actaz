@@ -15,6 +15,7 @@ import { publicApiText } from '../../i18n/publicApi';
 import { filingText } from '../../i18n/filingPackages';
 import { credentialsText } from '../../i18n/filingCredentials';
 import { legalAuthoritiesText } from '../../i18n/legalAuthorities';
+import { legislationText } from '../../i18n/legislation';
 
 /** ERP navigation: the single source for the sidebar, the mobile drawer and the command menu. */
 export interface NavSection {
@@ -135,6 +136,11 @@ export const NAV_SECTIONS: NavSection[] = [
             {
                 label: legalAuthoritiesText.navLabel,
                 href: '/erp/juridico/autoridades',
+                permission: 'law.cases.view',
+            },
+            {
+                label: legislationText.navLabel,
+                href: '/erp/juridico/legislacao',
                 permission: 'law.cases.view',
             },
             {

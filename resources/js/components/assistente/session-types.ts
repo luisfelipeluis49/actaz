@@ -14,10 +14,17 @@ export interface CitationItem {
     id: number;
     label: string;
     href: string;
-    /** Official-source provenance, sent only for STF/STJ legal authorities (#215). */
+    /** Official-source provenance, sent for STF/STJ authorities (#215) and federal legislation (#216). */
     source_url?: string;
     retrieved_at?: string;
-    validity_status?: 'vigente' | 'cancelada' | 'superada' | 'nao_verificada' | (string & {});
+    validity_status?:
+        | 'vigente'
+        | 'cancelada'
+        | 'superada'
+        | 'revogada'
+        | 'parcialmente_revogada'
+        | 'nao_verificada'
+        | (string & {});
     validity_checked_at?: string | null;
     validity_warning?: string | null;
 }

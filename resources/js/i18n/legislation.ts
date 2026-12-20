@@ -1,0 +1,60 @@
+/** pt-BR copy for the versioned federal legislation corpus (Planalto / LexML, #216, ADR 0081). */
+
+export const legislationText = {
+    navLabel: 'Legislação',
+    pageTitle: 'Legislação Federal (Planalto / LexML)',
+    headTitle: 'Legislação Federal — ActaZ',
+    subtitle:
+        'Acervo federal versionado somente leitura para consulta e citações do Assistente. A verificação de vigência na fonte oficial permanece sob responsabilidade do advogado.',
+    syncDisabled:
+        'A atualização automática do acervo federal está desativada neste ambiente. As datas de consulta indicam a última coleta na fonte oficial.',
+    filters: {
+        title: 'Filtrar legislação',
+        search: 'Buscar',
+        searchPlaceholder: 'Número, sigla (CPC, LGPD) ou palavra da ementa',
+        normType: 'Espécie normativa',
+        validity: 'Vigência',
+        all: 'Todas',
+        submit: 'Filtrar',
+        clear: 'Limpar',
+    },
+    resultCount: (total: number) => (total === 1 ? '1 norma encontrada' : `${total} normas encontradas`),
+    listCaption: 'Normas do acervo federal',
+    emptyTitle: 'Nenhuma norma encontrada',
+    emptyBody: 'Ajuste a busca ou limpe os filtros para ver todo o acervo federal.',
+    urn: (urn: string) => `URN: ${urn}`,
+    unverifiedFallbackWarning:
+        'Vigência não confirmada automaticamente; confirme no portal oficial do Planalto antes de citar.',
+    oabReminder:
+        'Rascunho de pesquisa: confirme a redação e a vigência do dispositivo no portal oficial do Planalto antes de citar em peças (dever de diligência, EOAB).',
+    citationsTitle: 'Legislação citada',
+    show: {
+        back: '← Voltar à legislação',
+        ementaLabel: 'Ementa',
+        provenanceTitle: 'Proveniência oficial',
+        provenanceDescription: 'Origem e integridade do texto armazenado no acervo federal.',
+        urnLabel: 'URN LexML',
+        sourceUrl: 'Fonte oficial',
+        retrievedLabel: 'Consultado em',
+        checkedLabel: 'Vigência verificada em',
+        notChecked: 'Não verificada',
+        hashLabel: 'Hash SHA-256 do texto',
+        articlesTitle: 'Dispositivos / Artigos',
+        articlesDescription:
+            'Texto coletado da fonte oficial. Confira a redação vigente no portal do Planalto antes de citar em peça.',
+        articlesEmpty: 'Nenhum dispositivo armazenado para esta norma.',
+        revoked: 'Revogado',
+        revokedBy: (by: string) => `Revogado por ${by}.`,
+        redacaoDadaPor: (by: string) => `Redação dada por ${by}`,
+        incisosLabel: 'Incisos',
+        paragraphsLabel: 'Parágrafos',
+        soleParagraph: 'Parágrafo único',
+        revisionsTitle: 'Histórico de alterações e emendas',
+        revisionsDescription: 'Alterações de redação, inclusões e revogações detectadas nas coletas da fonte oficial.',
+        revisionsEmpty: 'Nenhuma alteração detectada desde a coleta inicial.',
+        detectedOn: (date: string) => `Detectada em ${date}`,
+        articleRef: (key: string) => `Art. ${key}`,
+        previousHash: 'SHA-256 anterior',
+        newHash: 'SHA-256 novo',
+    },
+} as const;
