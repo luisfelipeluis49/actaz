@@ -78,7 +78,13 @@ function MarkBody({ id, tone, full }: { id: string; tone: keyof typeof GRADIENTS
     );
 }
 
-function Svg({ tone, full, width, className, title }: { tone: keyof typeof GRADIENTS; full: boolean } & ActazMarkProps) {
+function Svg({
+    tone,
+    full,
+    width,
+    className,
+    title,
+}: { tone: keyof typeof GRADIENTS; full: boolean } & ActazMarkProps) {
     const id = useId().replace(/:/g, '');
     return (
         <svg

@@ -7,7 +7,7 @@ import type { NavSection } from './nav';
 
 type Props = { sections: NavSection[]; open: boolean; onOpenChange: (open: boolean) => void };
 
-/** ⌘K / Ctrl+K search over the same permission-filtered links as the sidebar, plus quick actions. */
+/** Command-shortcut search over the same permission-filtered links as the sidebar, plus quick actions. */
 export function ErpCommandMenu({ sections, open, onOpenChange }: Props) {
     const { resolvedTheme, setPreference } = useTheme();
     const groups = useMemo(

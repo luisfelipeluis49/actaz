@@ -4,6 +4,7 @@ import { Window } from 'happy-dom';
 const GLOBALS = [
     'HTMLElement',
     'HTMLDialogElement',
+    'HTMLFieldSetElement',
     'Node',
     'Event',
     'KeyboardEvent',

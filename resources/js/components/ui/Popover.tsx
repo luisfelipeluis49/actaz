@@ -99,8 +99,8 @@ function PopoverPanel({ id, panelRef, label, align, className, children }: Panel
 }
 
 /**
- * Non-modal floating panel anchored to a trigger, with glass chrome (solid fallback per
- * lib/liquid-glass). Escape closes and returns focus to the trigger; a click outside closes.
+ * Non-modal floating panel anchored to a trigger, with glass chrome (CSS glass with a solid
+ * fallback). Escape closes and returns focus to the trigger; a click outside closes.
  * Focus moves into the panel on open; Tab can leave it (non-modal).
  */
 export function Popover({ trigger, open, onOpenChange, ...panel }: PopoverProps) {

@@ -291,7 +291,7 @@ await test('nav: Certificados sits below Peticionamento behind law.cases.view', 
     const source = await readFile(readRepoFile('resources/js/layouts/erp/nav.ts'), 'utf8');
     assert.match(
         source,
-        /href: '\/erp\/juridico\/peticionamento',\s*permission: 'law\.cases\.view',\s*\},\s*\{\s*label: credentialsText\.navLabel,\s*href: '\/erp\/juridico\/certificados',\s*permission: 'law\.cases\.view'/,
+        /href: '\/erp\/juridico\/peticionamento',\s*permission: 'law\.cases\.view',?\s*\},\s*\{\s*label: credentialsText\.navLabel,\s*href: '\/erp\/juridico\/certificados',\s*permission: 'law\.cases\.view'/,
     );
     await renderCredentials();
     assert.equal(text('nav a[href="/erp/juridico/certificados"]'), 'Certificados (Peticionamento)');

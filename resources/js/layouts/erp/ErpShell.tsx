@@ -44,11 +44,12 @@ function Chrome({ firmName, children }: { firmName: string; children: ReactNode 
     const drawerId = useId();
     const [drawerOpen, setDrawerOpen] = useDrawer(url);
     const [searchOpen, setSearchOpen] = useState(false);
+    const counts = { '/erp/notificacoes': unreadCount };
     return (
         <>
             <SkipLink />
             <div data-shell="backdrop" className="flex min-h-dvh min-w-0">
-                <DesktopSidebar firmName={firmName} sections={sections} currentUrl={url} user={user} />
+                <DesktopSidebar {...{ firmName, sections, user, counts }} currentUrl={url} />
                 <div className="flex min-w-0 flex-1 flex-col">
                     <TopBar
                         drawerId={drawerId}
@@ -62,7 +63,7 @@ function Chrome({ firmName, children }: { firmName: string; children: ReactNode 
                 </div>
             </div>
             <MobileDrawer
-                {...{ id: drawerId, firmName, sections, user }}
+                {...{ id: drawerId, firmName, sections, user, counts }}
                 open={drawerOpen}
                 onClose={() => setDrawerOpen(false)}
                 currentUrl={url}

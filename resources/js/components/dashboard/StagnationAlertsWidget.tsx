@@ -46,7 +46,7 @@ export default function StagnationAlertsWidget({ summary }: { summary: Stagnatio
     }
 
     return (
-        <Card as="section" aria-labelledby="dashboard-stagnation-title" className="mt-6 max-w-3xl p-6">
+        <Card as="section" aria-labelledby="dashboard-stagnation-title" className="p-6">
             <div className="flex items-baseline justify-between gap-4">
                 <CardTitle as="h2" id="dashboard-stagnation-title">
                     {t.title}

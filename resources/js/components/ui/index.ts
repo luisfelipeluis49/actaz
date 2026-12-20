@@ -7,9 +7,15 @@ export { type CommandGroup, type CommandItem, filterCommandGroups, normalizeSear
 export { CommandMenu, type CommandMenuProps } from './CommandMenu';
 export { Dialog, type DialogProps, type DialogSize } from './Dialog';
 export { FormField, type FormFieldProps, useFormField } from './FormField';
-export { GlassSurface, type GlassSurfaceProps } from './GlassSurface';
+export { type GlassLevel, type GlassMode, GlassSurface, type GlassSurfaceProps } from './GlassSurface';
 export { Input, type InputProps, Textarea, type TextareaProps, useFieldAria } from './Input';
-export { nextRovingIndex } from './keyboard';
+export {
+    type CommandShortcutHint,
+    commandShortcut,
+    isApplePlatform,
+    nextRovingIndex,
+    useCommandShortcut,
+} from './keyboard';
 export { Popover, type PopoverProps } from './Popover';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export {

@@ -328,8 +328,10 @@ await test('index: empty state when no authority matches', async () => {
 });
 
 await test('index: the Jurídico nav links to the corpus', async () => {
-    const { NAV_SECTIONS } = await bundle('resources/js/layouts/erp/nav.ts', 'ui-la-nav');
-    const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.href === '/erp/juridico/autoridades');
+    const { NAV_SECTIONS, flattenNavItems } = await bundle('resources/js/layouts/erp/nav.ts', 'ui-la-nav');
+    const item = NAV_SECTIONS.flatMap((s) => flattenNavItems(s.items)).find(
+        (i) => i.href === '/erp/juridico/autoridades',
+    );
     assert.equal(item?.label ?? null, 'Jurisprudência');
     assert.equal(item?.permission ?? null, 'law.cases.view');
 });

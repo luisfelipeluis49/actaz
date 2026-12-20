@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
-import { act, installDom, mount } from './support/dom.mjs';
+import { act, installDom, key, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 
 installDom();
@@ -193,6 +193,22 @@ await test('case list: rows with a polo show a compact badge; rows without one s
     const clientCell = (tr) => tr.querySelectorAll('td')[1];
     assert.equal(clientCell(rows[0]).querySelector('[data-tone]')?.textContent, 'Polo ativo');
     assert.equal(clientCell(rows[1]).querySelector('[data-tone]')?.textContent ?? null, null);
+});
+
+await test('case list: the peek button opens a labelled panel, Escape closes it and restores focus', async () => {
+    await render(CaseIndex, indexProps({}, [row(1, 'ativo', { is_sealed: true, court: 'TJSP' }), row(2, null)]));
+    assert.equal(document.querySelector('aside[aria-labelledby="case-preview-title"]'), null);
+    const peek = document.querySelector('[data-peek="1"]');
+    await act(() => peek.click());
+    const panel = document.querySelector('aside[aria-labelledby="case-preview-title"]');
+    assert.ok(panel, 'preview panel');
+    assert.equal(panel.querySelector('h2').textContent, 'Caso 1');
+    assert.match(panel.textContent, /Segredo de justiça/);
+    assert.equal(panel.querySelector('a').getAttribute('href'), '/erp/juridico/cases/1');
+    assert.ok(panel.querySelector('button[aria-label="Fechar resumo"]'));
+    await act(() => key(document.activeElement, 'Escape'));
+    assert.equal(document.querySelector('aside[aria-labelledby="case-preview-title"]'), null);
+    assert.equal(document.activeElement, peek);
 });
 
 const summary = (n) => ({

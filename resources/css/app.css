@@ -113,12 +113,14 @@
     --ax-ease-emphasized: cubic-bezier(0.3, 0, 0, 1.2);
     --ax-ease-exit: cubic-bezier(0.3, 0, 1, 1);
     /* Glass levels. */
-    --ax-glass-blur-frosted: 18px;
+    --ax-glass-blur-frosted: 14px;
     --ax-glass-blur-clear: 8px;
-    --ax-glass-saturate: 1.6;
+    --ax-glass-saturate: 1.8;
     /* Brand (#379): lime highlight fill (ink text on it) and the wordmark's Z. */
     --ax-highlight: #c6f05c;
     --ax-highlight-foreground: #10231d;
+    --ax-rail: #0f3d33;
+    --ax-rail-foreground: #e6efe0;
     --ax-brand-z: #1f8a50;
     --ax-glow-1: rgba(198, 240, 92, 0.32);
     --ax-glow-2: rgba(69, 216, 130, 0.2);
@@ -167,6 +169,8 @@
     --ax-shadow-color: 4 20 16;
     --ax-highlight: #c6f05c;
     --ax-highlight-foreground: #10231d;
+    --ax-rail: #0b2823;
+    --ax-rail-foreground: #e6efe0;
     --ax-brand-z: #8ee6a8;
     --ax-glow-1: rgba(69, 216, 130, 0.2);
     --ax-glow-2: rgba(198, 240, 92, 0.12);
@@ -211,6 +215,8 @@
     --color-gold-emphasis: var(--ax-gold-emphasis);
     --color-highlight: var(--ax-highlight);
     --color-highlight-foreground: var(--ax-highlight-foreground);
+    --color-rail: var(--ax-rail);
+    --color-rail-foreground: var(--ax-rail-foreground);
     --color-brand-z: var(--ax-brand-z);
 
     --radius-control: 0.5rem;
@@ -281,24 +287,33 @@
 [data-ui-app] [data-shell='backdrop'] {
     background:
         radial-gradient(40% 35% at 30% 0%, var(--ax-glow-1), transparent 70%),
-        radial-gradient(35% 40% at 100% 20%, var(--ax-glow-2), transparent 70%),
-        var(--ax-background);
+        radial-gradient(35% 40% at 100% 20%, var(--ax-glow-2), transparent 70%), var(--ax-background);
 }
 
 @layer components {
-    /* Liquid-glass material (resources/js/lib/liquid-glass). Chrome only: never tables,
-       dense forms, legal text, calculators, document viewers or long scrolling lists. */
+    /* CSS glass material for chrome surfaces (components/ui/GlassSurface.tsx). Controls use the
+       vendored Liquid Glass kit (components/liquid-glass). Never tables, dense forms, legal
+       text, calculators, document viewers or long scrolling lists. */
     .ax-glass {
+        --ax-glass-sheen-top: 0.62;
+        --ax-glass-sheen-bottom: 0.2;
+        --ax-glass-rim: rgb(255 255 255 / 0.9);
         isolation: isolate;
         color: var(--ax-foreground);
         border: 1px solid var(--ax-glass-border);
         box-shadow:
-            inset 0 1px 0 rgb(255 255 255 / 0.18),
-            0 0 0 1px var(--ax-glass-edge),
+            inset 0 1px 0 var(--ax-glass-rim),
+            inset 0 0 0 1px var(--ax-glass-edge),
             var(--shadow-elev-2);
         transition:
             background-color var(--ax-duration-base) var(--ax-ease-standard),
             box-shadow var(--ax-duration-base) var(--ax-ease-standard);
+    }
+
+    :root[data-theme='dark'] .ax-glass {
+        --ax-glass-sheen-top: 0.08;
+        --ax-glass-sheen-bottom: 0.04;
+        --ax-glass-rim: rgb(255 255 255 / 0.22);
     }
 
     /* Not on <dialog>: the UA's `dialog:modal { position: fixed }` must keep modals in the viewport. */
@@ -316,38 +331,35 @@
         --ax-glass-blur: var(--ax-glass-blur-clear);
     }
 
-    .ax-glass:is([data-glass-mode='css'], [data-glass-mode='webgl']) {
+    .ax-glass[data-glass-mode='css'] {
         background-color: var(--ax-glass-fill, var(--ax-glass-solid));
+        background-image: linear-gradient(
+            180deg,
+            rgb(255 255 255 / var(--ax-glass-sheen-top)),
+            rgb(255 255 255 / var(--ax-glass-sheen-bottom))
+        );
         -webkit-backdrop-filter: blur(var(--ax-glass-blur, 0)) saturate(var(--ax-glass-saturate));
         backdrop-filter: blur(var(--ax-glass-blur, 0)) saturate(var(--ax-glass-saturate));
     }
 
     .ax-glass:is([data-glass='none'], [data-glass-mode='solid']) {
         background-color: var(--ax-glass-solid);
+        background-image: none;
         border-color: var(--ax-border);
         box-shadow: var(--shadow-elev-1);
     }
 
     .ax-glass[data-glass-mode='solid-contrast'] {
         background-color: var(--ax-surface);
+        background-image: none;
         border-color: var(--ax-border-strong);
         box-shadow: none;
     }
 
-    /* The WebGL2 optics layer: above the element's own background, below its content. */
-    .ax-glass-canvas {
-        position: absolute;
-        inset: 0;
-        z-index: -1;
-        width: 100%;
-        height: 100%;
-        border-radius: inherit;
-        pointer-events: none;
-    }
-
     @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-        .ax-glass:is([data-glass-mode='css'], [data-glass-mode='webgl']) {
+        .ax-glass[data-glass-mode='css'] {
             background-color: var(--ax-glass-solid);
+            background-image: none;
         }
     }
 
@@ -357,17 +369,13 @@
     }
 }
 
-/* Accessibility fallbacks. JS resolves the same queries (lib/liquid-glass/capabilities.ts);
-   these rules keep the result correct before hydration and if JS fails. */
+/* Accessibility fallbacks: pure CSS, so the result is right before hydration and without JS. */
 @media (prefers-reduced-transparency: reduce) {
     .ax-glass:is([data-glass], [data-glass-mode]) {
         background-color: var(--ax-glass-solid);
+        background-image: none;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-    }
-
-    .ax-glass-canvas {
-        display: none;
     }
 }
 
@@ -375,13 +383,10 @@
     .ax-glass:is([data-glass], [data-glass-mode]) {
         background-color: var(--ax-surface);
         border-color: var(--ax-border-strong);
+        background-image: none;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
         box-shadow: none;
-    }
-
-    .ax-glass-canvas {
-        display: none;
     }
 }
 
@@ -390,13 +395,10 @@
         background-color: Canvas;
         color: CanvasText;
         border: 1px solid CanvasText;
+        background-image: none;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
         box-shadow: none;
-    }
-
-    .ax-glass-canvas {
-        display: none;
     }
 
     .ax-focus-ring:focus-visible {
@@ -432,12 +434,9 @@
 
     .ax-glass:is([data-glass], [data-glass-mode]) {
         background-color: #ffffff;
+        background-image: none;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
         box-shadow: none;
-    }
-
-    .ax-glass-canvas {
-        display: none;
     }
 }

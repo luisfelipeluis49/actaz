@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
-import { type GlassMode, useGlassCapability } from '../../lib/liquid-glass';
 import { cn, focusFirst } from './cn';
+import { type GlassMode, glassModeFor } from './GlassSurface';
 import { CloseIcon } from './icons';
 
 export type DialogSize = 'sm' | 'md' | 'lg';
@@ -112,11 +112,6 @@ function DialogHeader({ titleId, descriptionId, title, description, closeLabel, 
     );
 }
 
-function glassMode(mode: GlassMode): GlassMode {
-    // The dialog chrome never takes a WebGL slot: dialogs come and go, the budget is for fixed chrome.
-    return mode === 'webgl' ? 'css' : mode;
-}
-
 type DialogContentProps = Pick<DialogProps, 'title' | 'description' | 'footer' | 'children' | 'onClose'> & {
     ids: { titleId: string; descriptionId?: string };
     closeLabel: string;
@@ -133,9 +128,9 @@ function DialogContent({ ids, title, description, footer, closeLabel, onClose, c
     );
 }
 
-/** The chrome is CSS glass at most: dialogs come and go, the WebGL budget is for fixed chrome. */
+/** Dialog chrome is CSS glass; the accessibility fallbacks are media queries in app.css. */
 export function useDialogGlassMode(): GlassMode {
-    return glassMode(useGlassCapability('frosted').mode);
+    return glassModeFor('frosted');
 }
 
 /**
