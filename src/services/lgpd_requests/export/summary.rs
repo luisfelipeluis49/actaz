@@ -26,6 +26,7 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     write_obligations(&mut out, pkg);
     write_signatures(&mut out, pkg);
     write_movements(&mut out, pkg);
+    write_watchlist_hits(&mut out, pkg);
     let _ = writeln!(out);
     let _ = writeln!(
         out,
@@ -131,6 +132,22 @@ fn write_movements(out: &mut String, pkg: &ExportPackage) {
     );
     for movement in &pkg.process_movements {
         let _ = writeln!(out, "- {} — {}", movement.occurred_at, movement.description);
+    }
+}
+
+fn write_watchlist_hits(out: &mut String, pkg: &ExportPackage) {
+    let _ = writeln!(
+        out,
+        "15. PUBLICAÇÕES MONITORADAS VINCULADAS: {}",
+        pkg.watchlist_hits.len()
+    );
+    for hit in &pkg.watchlist_hits {
+        let tribunal = hit.tribunal.as_deref().unwrap_or("tribunal não informado");
+        let _ = writeln!(
+            out,
+            "- {} ({tribunal}) — termo: {}",
+            hit.availability_date, hit.matched_term
+        );
     }
 }
 

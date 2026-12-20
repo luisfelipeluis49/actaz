@@ -65,6 +65,7 @@ date.
 | User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. |
 | GED document categories (`vault_retention_policies`, #65, ADR 0065) | Per-category firm policy (`petition`, `evidence`, `power_of_attorney`, `contract`, `receipt`: 5-year legal floor; `other`: 1-year floor / 5-year default; case-linked documents keep the 5-year case-closure rule from ADR 0019). *Floors & defaults to be validated by a lawyer before launch.* | Computed at archiving or case closure (`retention_ends_on`); blocked by manual or case legal hold and open #76 LGPD erasure requests. Past due documents enter the `/adm/eliminacao-documentos` queue for two-person disposal (`documentos.descartar`), writing an immutable `vault_disposal_terms` record (IDs & SHA-256 hashes only) and erasing Vault objects, wrapped keys, and all `vault_document_versions` while keeping `vault_document_lifecycle_logs` and the disposal term. |
 | ActaZ commercial marketing inquiries (`marketing_inquiries`, #210) | Platform-level controller (ActaZ, not tenant-owned); `TODO(legal)` retention window & Art. 18 VI erasure command follow-up before launch | Contact fields (`name_encrypted`, `email_encrypted`, `phone_encrypted`, `message_encrypted`) encrypted at rest with `APP_KEY` and rotated via `sealed:rotate-keys`; explicit consent text version (`marketing-demo-2026-12`) and timestamp recorded. |
+| Publication watchlist hits (`publication_watchlist_hits`, #217) | Unlinked/pending/dismissed/expired hits: 30 days (`expires_at`); linked hits: follow case/contact retention | Daily job `ApplyRetention` calls `watchlist::purge_expired_hits` to delete expired hits where `status IN ('pending_review', 'dismissed', 'expired')`. Contact erasure deletes the contact's watchlists and hits; contact merge re-points and deduplicates them; member removal clears `created_by_user_id` and `reviewed_by_user_id`. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 
@@ -93,7 +94,7 @@ Electronic signature records ([ADR 0068](../adr/0068-electronic-signatures.md), 
 It calls `services::retention::purge(today)`, which runs in **one transaction** with `set_config('actaz.erasure', 'on',
 true)` (transaction-local), and logs its counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
 `reveal_logs_deleted`, `views_deleted`, the Domicílio's `domicilio_communications_deleted`,
-`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`, and `vault_documents_erased`). Never content, sealed or
+`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`, `vault_documents_erased`, `signers_scrubbed`, and `watchlist_hits_purged`). Never content, sealed or
 not, and nothing in the activity log. It is
 idempotent: a second run on the same day purges nothing.
 

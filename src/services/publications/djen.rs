@@ -135,6 +135,12 @@ fn query_params(query: &SourceQuery, page: u32) -> Value {
         SourceQuery::ByCaseNumber { digits, .. } => {
             params["numeroProcesso"] = json!(digits);
         }
+        SourceQuery::ByPartyName { name, .. } => {
+            params["nomeParte"] = json!(name);
+        }
+        SourceQuery::ByCustomTerm { term, .. } => {
+            params["texto"] = json!(term);
+        }
     }
 
     params
@@ -172,9 +178,20 @@ pub fn parse_item(item: &Value) -> Option<RawPublication> {
         cancelled_on,
         cancellation_reason,
         lawyers: recipient_lawyers(item),
+        party_names: recipient_parties(item),
         content_sha256: content_sha256(item),
         payload: item.clone(),
     })
+}
+
+/// Party names (`destinatarios[].nome`), trimmed and non-empty.
+fn recipient_parties(item: &Value) -> Vec<String> {
+    item["destinatarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| text(p, "nome"))
+        .collect()
 }
 
 /// The recipient lawyers (`destinatarioadvogados`), normalised.
@@ -394,6 +411,28 @@ mod tests {
         value["data_disponibilizacao"] = Value::Null;
         value["datadisponibilizacao"] = Value::Null;
         assert!(parse_item(&value).is_none());
+    }
+
+    #[test]
+    fn maps_party_name_and_custom_term_query_params() {
+        let date = laravel::time::civil::date(2026, 12, 1);
+        let party = SourceQuery::ByPartyName {
+            name: "Maria Silva".into(),
+            from: date,
+            to: date,
+        };
+        let p_params = query_params(&party, 2);
+        assert_eq!(p_params["nomeParte"], json!("Maria Silva"));
+        assert_eq!(p_params["pagina"], json!(2));
+        assert_eq!(p_params["itensPorPagina"], json!(PAGE_SIZE));
+
+        let term = SourceQuery::ByCustomTerm {
+            term: "Recuperação Judicial".into(),
+            from: date,
+            to: date,
+        };
+        let t_params = query_params(&term, 1);
+        assert_eq!(t_params["texto"], json!("Recuperação Judicial"));
     }
 
     #[test]

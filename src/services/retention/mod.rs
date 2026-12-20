@@ -115,6 +115,7 @@ pub struct PurgeReport {
     pub domicilio_admin_logs_deleted: u64,
     pub vault_documents_erased: u64,
     pub signers_scrubbed: u64,
+    pub watchlist_hits_purged: u64,
 }
 
 /// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
@@ -133,7 +134,9 @@ pub async fn with_erasure<T>(callback: impl AsyncFnOnce() -> laravel::Result<T>)
 /// Applies every period of the table above on `today` (America/Sao_Paulo), for every firm. Idempotent: a second
 /// run on the same day finds nothing left to purge.
 pub async fn purge(today: civil::Date) -> laravel::Result<PurgeReport> {
-    let report = purge_scope(today, None).await?;
+    let mut report = purge_scope(today, None).await?;
+    report.watchlist_hits_purged =
+        crate::services::publications::watchlist::purge_expired_hits(laravel::now().timestamp()).await?;
     let _ = crate::services::lgpd_requests::purge_expired(today).await?;
     Ok(report)
 }

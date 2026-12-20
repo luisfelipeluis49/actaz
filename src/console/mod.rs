@@ -57,6 +57,14 @@ fn schedule_publications(schedule: &mut Schedule) {
         .daily_at("11:30")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+    // Party-name & custom-term watchlists (#217): 07:30 UTC = 04:30 in São Paulo, gated on DJEN_WATCHLIST_ENABLED.
+    schedule
+        .job(crate::jobs::ImportPublicationWatchlists::default())
+        .name("publications.watchlist.import")
+        .daily_at("07:30")
+        .when(publication_watchlist_enabled)
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(3));
 }
 
 fn schedule_retention_and_alerts(schedule: &mut Schedule) {
@@ -191,4 +199,8 @@ fn schedule_notifications(schedule: &mut Schedule) {
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {
     Ok(config.import_enabled && is_import_hour(laravel::now().timestamp())?)
+}
+
+async fn publication_watchlist_enabled(config: Section<Djen>) -> laravel::Result<bool> {
+    Ok(config.watchlist_enabled)
 }
