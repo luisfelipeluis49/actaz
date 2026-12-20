@@ -18,6 +18,11 @@
 @import '@fontsource/inter/500.css';
 @import '@fontsource/inter/600.css';
 @import '@fontsource/inter/700.css';
+@import '@fontsource/geist/400.css';
+@import '@fontsource/geist/500.css';
+@import '@fontsource/geist/600.css';
+@import '@fontsource/geist/700.css';
+@import '@fontsource/geist-mono/500.css';
 @import 'tailwindcss';
 
 @source '../js';
@@ -58,47 +63,47 @@
 
 /* Raw semantic tokens. Hex only: tests/ui-tokens-contrast.test.mjs parses these blocks. */
 :root {
-    --ax-background: #f6f4ee;
+    --ax-background: #f2f4ef;
     --ax-surface: #ffffff;
     --ax-surface-elevated: #ffffff;
-    --ax-surface-subtle: #eeebe3;
-    --ax-foreground: #18202e;
-    --ax-foreground-muted: #4d5566;
-    --ax-border: #dcd6c8;
-    --ax-border-strong: #7d7666;
-    --ax-ring: #2a62a8;
-    --ax-primary: #1e2e45;
-    --ax-primary-hover: #2b3e5a;
+    --ax-surface-subtle: #ebf0e8;
+    --ax-foreground: #10231d;
+    --ax-foreground-muted: #4f5f58;
+    --ax-border: #dfe6db;
+    --ax-border-strong: #74857c;
+    --ax-ring: #1f7a4f;
+    --ax-primary: #0f3d33;
+    --ax-primary-hover: #17503f;
     --ax-primary-foreground: #ffffff;
-    --ax-accent: #6f5f24;
+    --ax-accent: #1f7a4f;
     --ax-accent-foreground: #ffffff;
     --ax-success: #1d6a3a;
     --ax-success-foreground: #ffffff;
     --ax-warning: #8a5300;
     --ax-warning-foreground: #ffffff;
-    --ax-danger: #b02a20;
+    --ax-danger: #b42318;
     --ax-danger-foreground: #ffffff;
-    --ax-info: #1d5c96;
+    --ax-info: #155e75;
     --ax-info-foreground: #ffffff;
-    --ax-neutral-subtle: #ebe8e0;
-    --ax-neutral-emphasis: #3b4252;
-    --ax-info-subtle: #e3edf8;
-    --ax-info-emphasis: #174d80;
-    --ax-success-subtle: #e1f1e6;
-    --ax-success-emphasis: #185a31;
-    --ax-warning-subtle: #fbefd9;
-    --ax-warning-emphasis: #784800;
-    --ax-danger-subtle: #fbe4e2;
-    --ax-danger-emphasis: #992219;
-    --ax-gold-subtle: #f3ecd6;
-    --ax-gold-emphasis: #5e5020;
+    --ax-neutral-subtle: #ebf0e8;
+    --ax-neutral-emphasis: #3a4a43;
+    --ax-info-subtle: #dff1f5;
+    --ax-info-emphasis: #155e75;
+    --ax-success-subtle: #e4f7c0;
+    --ax-success-emphasis: #3f6212;
+    --ax-warning-subtle: #fef0c7;
+    --ax-warning-emphasis: #93370d;
+    --ax-danger-subtle: #fee4e2;
+    --ax-danger-emphasis: #912018;
+    --ax-gold-subtle: #eef8d0;
+    --ax-gold-emphasis: #3f5a0f;
     /* Glass tints (alpha over the live backdrop) and their solid fallback. */
     --ax-glass-frosted: rgba(255, 255, 255, 0.86);
     --ax-glass-clear: rgba(255, 255, 255, 0.72);
     --ax-glass-solid: #ffffff;
     --ax-glass-border: rgba(255, 255, 255, 0.7);
-    --ax-glass-edge: rgba(24, 32, 46, 0.12);
-    --ax-shadow-color: 24 32 46;
+    --ax-glass-edge: rgba(16, 35, 29, 0.12);
+    --ax-shadow-color: 16 35 29;
     /* Motion. */
     --ax-duration-instant: 0ms;
     --ax-duration-fast: 120ms;
@@ -111,49 +116,60 @@
     --ax-glass-blur-frosted: 18px;
     --ax-glass-blur-clear: 8px;
     --ax-glass-saturate: 1.6;
+    /* Brand (#379): lime highlight fill (ink text on it) and the wordmark's Z. */
+    --ax-highlight: #c6f05c;
+    --ax-highlight-foreground: #10231d;
+    --ax-brand-z: #1f8a50;
+    --ax-glow-1: rgba(198, 240, 92, 0.32);
+    --ax-glow-2: rgba(69, 216, 130, 0.2);
 }
 
 :root[data-theme='dark'] {
-    --ax-background: #0d131e;
-    --ax-surface: #141b29;
-    --ax-surface-elevated: #1a2334;
-    --ax-surface-subtle: #101724;
-    --ax-foreground: #ece7dc;
-    --ax-foreground-muted: #a6adbb;
-    --ax-border: #283246;
-    --ax-border-strong: #7a859a;
-    --ax-ring: #8fb8f2;
-    --ax-primary: #cdd8ea;
-    --ax-primary-hover: #e0e7f3;
-    --ax-primary-foreground: #0d131e;
-    --ax-accent: #d9c78f;
-    --ax-accent-foreground: #1a1608;
-    --ax-success: #6fcd8e;
-    --ax-success-foreground: #0d131e;
-    --ax-warning: #e9b75c;
-    --ax-warning-foreground: #0d131e;
-    --ax-danger: #f2877d;
-    --ax-danger-foreground: #0d131e;
-    --ax-info: #86b6ee;
-    --ax-info-foreground: #0d131e;
-    --ax-neutral-subtle: #232c3d;
-    --ax-neutral-emphasis: #d7dbe3;
-    --ax-info-subtle: #16304d;
-    --ax-info-emphasis: #a9cdf6;
-    --ax-success-subtle: #123824;
-    --ax-success-emphasis: #93dcab;
-    --ax-warning-subtle: #3d2c0c;
-    --ax-warning-emphasis: #f0c97c;
-    --ax-danger-subtle: #47191a;
-    --ax-danger-emphasis: #f6a8a1;
-    --ax-gold-subtle: #352d16;
-    --ax-gold-emphasis: #e6d6a3;
-    --ax-glass-frosted: rgba(20, 27, 41, 0.88);
-    --ax-glass-clear: rgba(20, 27, 41, 0.74);
-    --ax-glass-solid: #1a2334;
-    --ax-glass-border: rgba(236, 231, 220, 0.14);
-    --ax-glass-edge: rgba(0, 0, 0, 0.4);
-    --ax-shadow-color: 0 0 0;
+    --ax-background: #12322c;
+    --ax-surface: #183d36;
+    --ax-surface-elevated: #1d463e;
+    --ax-surface-subtle: #15372f;
+    --ax-foreground: #f1eee0;
+    --ax-foreground-muted: #b4c8bf;
+    --ax-border: #2f564d;
+    --ax-border-strong: #7c978d;
+    --ax-ring: #c6f05c;
+    --ax-primary: #c6f05c;
+    --ax-primary-hover: #d6f68a;
+    --ax-primary-foreground: #10231d;
+    --ax-accent: #8ee6a8;
+    --ax-accent-foreground: #10231d;
+    --ax-success: #8fd9a5;
+    --ax-success-foreground: #10231d;
+    --ax-warning: #f0c070;
+    --ax-warning-foreground: #10231d;
+    --ax-danger: #ff9e94;
+    --ax-danger-foreground: #10231d;
+    --ax-info: #8fd0e6;
+    --ax-info-foreground: #10231d;
+    --ax-neutral-subtle: #24463e;
+    --ax-neutral-emphasis: #dbe5df;
+    --ax-info-subtle: #173f4c;
+    --ax-info-emphasis: #bfe6f2;
+    --ax-success-subtle: #1f4a2c;
+    --ax-success-emphasis: #b6ecc6;
+    --ax-warning-subtle: #4a3510;
+    --ax-warning-emphasis: #f5d59a;
+    --ax-danger-subtle: #5a2621;
+    --ax-danger-emphasis: #ffc4bd;
+    --ax-gold-subtle: #33461a;
+    --ax-gold-emphasis: #dcf88f;
+    --ax-glass-frosted: rgba(24, 61, 54, 0.94);
+    --ax-glass-clear: rgba(24, 61, 54, 0.8);
+    --ax-glass-solid: #1d463e;
+    --ax-glass-border: rgba(241, 238, 224, 0.14);
+    --ax-glass-edge: rgba(0, 0, 0, 0.35);
+    --ax-shadow-color: 4 20 16;
+    --ax-highlight: #c6f05c;
+    --ax-highlight-foreground: #10231d;
+    --ax-brand-z: #8ee6a8;
+    --ax-glow-1: rgba(69, 216, 130, 0.2);
+    --ax-glow-2: rgba(198, 240, 92, 0.12);
 }
 
 /* Tailwind utilities (bg-surface, text-foreground-muted, rounded-control, shadow-elev-2, ...).
@@ -193,6 +209,9 @@
     --color-danger-emphasis: var(--ax-danger-emphasis);
     --color-gold-subtle: var(--ax-gold-subtle);
     --color-gold-emphasis: var(--ax-gold-emphasis);
+    --color-highlight: var(--ax-highlight);
+    --color-highlight-foreground: var(--ax-highlight-foreground);
+    --color-brand-z: var(--ax-brand-z);
 
     --radius-control: 0.5rem;
     --radius-card: 0.75rem;
@@ -225,10 +244,45 @@
 }
 
 [data-ui-app] {
+    /* #379: the app speaks Geist; headings that use font-serif become Geist semibold. */
+    --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+    --font-serif: 'Geist', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'Geist Mono', ui-monospace, monospace;
     background-color: var(--ax-background);
     color: var(--ax-foreground);
     font-family: var(--font-sans);
     accent-color: var(--ax-primary);
+}
+
+[data-ui-app] .font-serif {
+    font-weight: 600;
+    letter-spacing: -0.02em;
+}
+
+/* Page transition: the new screen rises 8px into place; instant under reduced motion. */
+@keyframes ax-page-enter {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+}
+
+.ax-page-enter {
+    animation: ax-page-enter var(--ax-duration-base) var(--ax-ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ax-page-enter {
+        animation: none;
+    }
+}
+
+/* The light field behind the app: something for the glass controls to refract. */
+[data-ui-app] [data-shell='backdrop'] {
+    background:
+        radial-gradient(40% 35% at 30% 0%, var(--ax-glow-1), transparent 70%),
+        radial-gradient(35% 40% at 100% 20%, var(--ax-glow-2), transparent 70%),
+        var(--ax-background);
 }
 
 @layer components {

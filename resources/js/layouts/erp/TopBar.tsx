@@ -4,7 +4,7 @@ import { ShellIcon } from './icons';
 import { NotificationBell } from './NotificationBell';
 
 type TopBarProps = {
-    firmName: string;
+    firmName?: string;
     drawerId: string;
     drawerOpen: boolean;
     onOpenDrawer: () => void;
