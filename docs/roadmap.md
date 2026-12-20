@@ -1,6 +1,6 @@
 # ActaZ Roadmap
 
-The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. M0–M10 are complete. Each open milestone's exit criteria are in its GitHub milestone description. Remaining milestone: M11.
+The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. All planned milestones **M0–M11 are complete** as of 2026-12-20.
 
 ## M0 — Foundation + Website
 - Repository, `AGENTS.md`, ADRs, CI/CD, and Laravel Cloud deploy guide
@@ -59,6 +59,5 @@ Issues: #101 notifications & encrypted `mail_outbox` (#350), #175 WhatsApp `pt_B
 ## M10 — Courts & Filing Automation *(complete 2026-12-20)*
 Issues: #211 filing spike & ADR 0079 (#358), #198 case polo & Jurimetria split (#364), #204 sealed-case monitoring admin opt-in (#365), #212 assisted filing packages & receipt capture (#366), #217 DJEN party-name & custom-term watchlists (#367), #102 expanded court calendars & municipal holidays (#368), #359 Certificate Custody Vault (Cloud A3 + opt-in A1) & PJe CourtFiler bot executors (#369). Verified end-to-end in real Chrome with Playwright + `axe-core` WCAG 2.1/2.2 AA (98/98 checks, 0 violations, 0 horizontal overflow at 1280px and 390px, light & dark).
 
-## M11 — Legal AI
-Issues: #224 research tracker, #215 authority corpus, #216 legislation tools, #218 legal workflows, #214 NER spike, #219 pt-BR lint, #220 plain-language explanations.
-Exit: agents cite verifiable sources from ActaZ-owned corpora, all outputs behind lawyer approval.
+## M11 — Legal AI *(complete 2026-12-20)*
+Issues: #214 NER redaction gate spike (`docs/spikes/0214-ner-redaction-gate.md`, no-go on `legal-bert-lgpd`, #371), #215 STF/STJ legal-authority corpus, provenance, refresh job & agent citations (#372, #377), #216 versioned federal legislation corpus, OCR quality gate & `buscar_norma`/`ler_artigo` tools (#373, #377), #219 deterministic pt-BR AI-writing checklist lint (#374), #218 3 Brazilian legal workflows adapted from `claude-for-legal` with Apache-2.0 attribution, rollout gate & mandatory plan approval (#375), #220 plain-language case-act explanations for clients with hardened numeric-fact guard & lawyer approval (#376), #224 research tracker (all 13 derived issues checked off and closed). Verified end-to-end in real Chrome with Playwright + `axe-core` WCAG 2.1/2.2 AA (54/54 checks, 0 violations, 0 horizontal overflow at 1280px and 390px, light & dark).
