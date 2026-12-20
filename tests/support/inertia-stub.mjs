@@ -25,7 +25,10 @@ export function useForm(initial) {
     const transformRef = useRef((value) => value);
     const errors = { ...globalThis.__INERTIA_FORM_ERRORS__, ...localErrors };
     const setData = (keyOrData, value) =>
-        setDataState((prev) => (typeof keyOrData === 'string' ? { ...prev, [keyOrData]: value } : keyOrData));
+        setDataState((prev) => {
+            if (typeof keyOrData === 'string') return { ...prev, [keyOrData]: value };
+            return typeof keyOrData === 'function' ? keyOrData(prev) : keyOrData;
+        });
     const send =
         (method) =>
         (url, options = {}) => {

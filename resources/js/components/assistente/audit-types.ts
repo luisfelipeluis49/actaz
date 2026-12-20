@@ -1,4 +1,5 @@
 import type { CitationItem } from './session-types';
+import type { WorkflowRunFields } from './WorkflowRunBadge';
 
 export type { CitationItem };
 
@@ -65,7 +66,7 @@ export interface ToolCallAudit {
     created_at: string;
 }
 
-export interface RunAuditView {
+export interface RunAuditView extends WorkflowRunFields {
     id: number;
     status: string;
     legal_case_id: number | null;

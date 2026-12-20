@@ -79,6 +79,7 @@ mod hearings;
 mod jurimetrics;
 mod legal_authorities;
 mod legal_cases;
+mod legal_workflows;
 mod lgpd_requests;
 mod llm_path_guard;
 mod llm_provider;

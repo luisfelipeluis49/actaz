@@ -130,6 +130,8 @@ async fn dispatch_allowed_tool(
         "buscar_autoridade_juridica" => Box::pin(execute_authority_search(call)).await,
         "buscar_norma" => Box::pin(execute_norm_search(call)).await,
         "ler_artigo" => Box::pin(execute_read_article(call)).await,
+        "listar_clausulas_playbook" => Box::pin(execute_list_playbook_clauses(user, firm_id, call)).await,
+        "listar_solicitacoes_lgpd" => Box::pin(execute_list_lgpd_requests(user, firm_id, call)).await,
         name if is_proposal_tool(name) => {
             let proposal =
                 execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call);

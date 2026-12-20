@@ -39,6 +39,7 @@ use super::tools::{
     ToolCitation, ToolExecutionOutput, execute_tool_with_mode_and_connector, read_only_tool_definitions_for,
     tool_definitions_for,
 };
+use super::workflows::{ensure_draft_disclaimer, workflow_spec_from_opt};
 
 mod attachments;
 mod citations;

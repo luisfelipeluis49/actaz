@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 
+import type { LegalWorkflowCatalogItem } from '../../../components/assistente/LegalWorkflowPicker';
 import { type CasePickerItem, NewSessionForm } from '../../../components/assistente/NewSessionForm';
 import { Card } from '../../../components/ui';
 import { assistenteText as text } from '../../../i18n/assistente';
@@ -27,6 +28,8 @@ interface Props {
     cases: CasePickerItem[];
     can_audit?: boolean;
     audit_sessions?: AuditSessionItem[];
+    legal_workflows_enabled?: boolean;
+    legal_workflows?: LegalWorkflowCatalogItem[];
 }
 
 const linkClass = 'ax-focus-ring rounded-control font-medium text-info-emphasis hover:underline';
@@ -115,6 +118,8 @@ export default function Assistente({
     cases,
     can_audit = false,
     audit_sessions = [],
+    legal_workflows_enabled = false,
+    legal_workflows = [],
 }: Props) {
     return (
         <ErpLayout firmName={firm_name} title={text.title}>
@@ -124,7 +129,15 @@ export default function Assistente({
                 <p className="rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs text-foreground">
                     {text.readOnlyNotice}
                 </p>
-                {ai_enabled ? <NewSessionForm cases={cases} /> : <NotConfigured />}
+                {ai_enabled ? (
+                    <NewSessionForm
+                        cases={cases}
+                        workflowsEnabled={legal_workflows_enabled}
+                        workflows={legal_workflows}
+                    />
+                ) : (
+                    <NotConfigured />
+                )}
                 <SessionList sessions={sessions} />
                 {can_audit && audit_sessions.length > 0 && <FirmAuditList items={audit_sessions} />}
             </div>

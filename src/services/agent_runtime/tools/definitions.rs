@@ -5,6 +5,7 @@ use super::*;
 pub(super) fn tool_definition(name: &str) -> Option<ToolDefinition> {
     let (description, parameters) = case_tool_spec(name)
         .or_else(|| search_tool_spec(name))
+        .or_else(|| workflow_tool_spec(name))
         .or_else(|| proposal_tool_spec(name))?;
     Some(ToolDefinition {
         name: name.to_string(),
@@ -178,6 +179,66 @@ fn read_article_schema() -> Value {
             }
         },
         "required": ["norm", "article"]
+    })
+}
+
+fn workflow_tool_spec(name: &str) -> Option<(&'static str, Value)> {
+    match name {
+        "listar_clausulas_playbook" => Some((
+            "Lista somente leitura das cláusulas ativas da biblioteca/playbook do escritório para revisão contratual.",
+            playbook_clauses_schema(),
+        )),
+        "listar_solicitacoes_lgpd" => Some((
+            "Lista somente leitura de metadados estruturados (não sigilosos) das solicitações LGPD de titulares do escritório.",
+            lgpd_requests_schema(),
+        )),
+        _ => None,
+    }
+}
+
+fn playbook_clauses_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Termo opcional de busca em título, tags ou texto da cláusula (até 200 caracteres)"
+            },
+            "category": {
+                "type": "string",
+                "enum": ["honorarios", "confidencialidade", "foro", "rescisao", "lgpd", "procuracao", "outros"],
+                "description": "Filtro opcional pela categoria da cláusula"
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 15,
+                "description": "Quantidade máxima de cláusulas retornadas (padrão 10, máximo 15)"
+            }
+        }
+    })
+}
+
+fn lgpd_requests_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "request_id": {
+                "type": "integer",
+                "description": "ID opcional de uma solicitação LGPD específica do escritório"
+            },
+            "status": {
+                "type": "string",
+                "enum": ["recebida", "identidade_pendente", "em_analise", "atendida", "negada_parcial", "negada", "cancelada"],
+                "description": "Filtro opcional pelo status da solicitação"
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "description": "Quantidade máxima de solicitações retornadas (padrão 5, máximo 10)"
+            }
+        }
     })
 }
 

@@ -297,3 +297,10 @@ pub struct FederalLegislation {
     #[env("FEDERAL_LEGISLATION_SYNC_ENABLED", default = false)]
     pub sync_enabled: bool,
 }
+
+/// Versioned Brazilian legal workflows in the ERP AI assistant (#218). Off by default until attorney review completes.
+#[derive(Clone, Debug, Section)]
+pub struct LegalWorkflows {
+    #[env("LEGAL_WORKFLOWS_ENABLED", default = false)]
+    pub enabled: bool,
+}

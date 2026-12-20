@@ -44,6 +44,7 @@ mod execute;
 mod legislation;
 mod proposal_tool;
 mod search;
+mod workflows;
 
 use authority::*;
 use case_tools::*;
@@ -52,6 +53,7 @@ pub use execute::*;
 use legislation::*;
 use proposal_tool::*;
 use search::*;
+use workflows::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCitation {
