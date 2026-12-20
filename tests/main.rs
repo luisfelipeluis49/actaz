@@ -58,6 +58,7 @@ mod document_obligations;
 mod document_templates;
 mod document_validation;
 mod domicilio;
+mod draft_lint;
 mod erasure;
 mod finance_books;
 mod finance_case_fees;
