@@ -330,3 +330,83 @@ async fn member_removal_nulls_sealed_monitoring_actor_columns(_: Application) ->
     assert_eq!(refreshed.sealed_monitoring_revoked_by, None);
     Ok(())
 }
+
+#[laravel::test]
+async fn revoking_non_sealed_judicial_case_returns_422_and_preserves_monitor(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let public_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
+    let monitor_id = process_monitoring::enable(w.firm.id, w.admin.id, &public_case, "fake").await?;
+
+    let rev_url = format!("/erp/juridico/cases/{}/monitoramento-sigiloso/revogar", public_case.id);
+    app.post(&rev_url)
+        .acting_as(&w.admin)
+        .json(json!({ "revision": public_case.revision }))
+        .await
+        .assert_status(422);
+
+    let active = db::query!("SELECT active FROM process_monitors WHERE id = {monitor_id}")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(
+        active,
+        Some(true),
+        "public monitor must stay active after rejected revoke"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn replaying_revoke_on_already_revoked_sealed_case_returns_409(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let lc = sealed_case(&w, CASE_NUMBER, &w.lawyer).await?;
+    let rev_url = format!("/erp/juridico/cases/{}/monitoramento-sigiloso/revogar", lc.id);
+
+    // Revoking before any opt-in was granted -> 409.
+    app.post(&rev_url)
+        .acting_as(&w.admin)
+        .json(json!({ "revision": lc.revision }))
+        .await
+        .assert_status(409);
+
+    // Grant then revoke once -> 302, replay with updated revision -> 409.
+    process_monitoring::grant_sealed_opt_in(w.firm.id, w.admin.id, lc.id, OPT_IN_REASON, lc.revision).await?;
+    let opted = LegalCase::find_or_fail(lc.id).await?;
+    app.post(&rev_url)
+        .acting_as(&w.admin)
+        .json(json!({ "revision": opted.revision }))
+        .await
+        .assert_status(302);
+
+    let revoked = LegalCase::find_or_fail(lc.id).await?;
+    app.post(&rev_url)
+        .acting_as(&w.admin)
+        .json(json!({ "revision": revoked.revision }))
+        .await
+        .assert_status(409);
+    Ok(())
+}
+
+#[laravel::test]
+async fn authorizing_non_judicial_sealed_case_returns_422(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let mut extra = create!(LegalCase::factory() {
+        firm_id: w.firm.id,
+        title: "Procedimento extrajudicial sigiloso",
+        case_type: "extrajudicial",
+        responsible_user_id: Some(w.lawyer.id),
+    })
+    .await?;
+    extra.seal(w.admin.id).await?;
+    let sealed_extra = LegalCase::find_or_fail(extra.id).await?;
+
+    let auth_url = format!(
+        "/erp/juridico/cases/{}/monitoramento-sigiloso/autorizar",
+        sealed_extra.id
+    );
+    app.post(&auth_url)
+        .acting_as(&w.admin)
+        .json(json!({ "reason": OPT_IN_REASON, "revision": sealed_extra.revision }))
+        .await
+        .assert_status(422);
+    Ok(())
+}

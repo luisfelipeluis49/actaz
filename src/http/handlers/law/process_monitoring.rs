@@ -277,10 +277,14 @@ async fn build_sealed_monitoring_section(
         opted_in: legal_case.sealed_monitoring_opted_in,
         opted_in_at: fmt(legal_case.sealed_monitoring_opted_in_at),
         opted_in_by_name,
-        reason: legal_case
-            .sealed_monitoring_reason_encrypted
-            .as_ref()
-            .map(|r| r.as_str().to_string()),
+        reason: if legal_case.is_sealed && legal_case.sealed_monitoring_opted_in {
+            legal_case
+                .sealed_monitoring_reason_encrypted
+                .as_ref()
+                .map(|r| r.as_str().to_string())
+        } else {
+            None
+        },
         revoked_at: fmt(legal_case.sealed_monitoring_revoked_at),
         can_manage_opt_in: LegalCasePolicy::manage_sealed_monitoring(user, legal_case).await,
         case_revision: legal_case.revision,

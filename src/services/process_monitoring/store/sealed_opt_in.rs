@@ -14,6 +14,7 @@ const STALE_CASE_MSG: &str = "Este processo foi alterado em outra aba. Recarregu
 struct LockedCaseOptIn {
     is_sealed: bool,
     case_type: String,
+    sealed_monitoring_opted_in: bool,
     revision: i64,
 }
 
@@ -92,6 +93,18 @@ pub async fn revoke_sealed_opt_in(
     }
     db::transaction(async |_| {
         let row = lock_case_for_opt_in(firm_id, legal_case_id).await?;
+        if !row.is_sealed || row.case_type != CASE_TYPE_JUDICIAL {
+            return Err(laravel::abort_with(
+                422,
+                "Apenas processos judiciais sigilosos possuem autorização específica de monitoramento.",
+            ));
+        }
+        if !row.sealed_monitoring_opted_in {
+            return Err(laravel::abort_with(
+                409,
+                "A autorização de monitoramento sigiloso já foi revogada ou não está ativa.",
+            ));
+        }
         if row.revision != revision {
             return Err(conflict(STALE_CASE_MSG));
         }
@@ -153,7 +166,7 @@ fn validate_opt_in_reason(reason: &str) -> laravel::Result<&str> {
 
 async fn lock_case_for_opt_in(firm_id: i64, legal_case_id: i64) -> laravel::Result<LockedCaseOptIn> {
     query!(
-        "SELECT is_sealed, case_type, revision FROM legal_cases
+        "SELECT is_sealed, case_type, sealed_monitoring_opted_in, revision FROM legal_cases
             WHERE firm_id = {firm_id} AND id = {legal_case_id} FOR UPDATE"
     )
     .select_as::<LockedCaseOptIn>()

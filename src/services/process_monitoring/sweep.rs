@@ -39,6 +39,7 @@ pub struct SweepReport {
 struct DueMonitor {
     firm_id: i64,
     id: i64,
+    legal_case_id: i64,
     cnj_number_encrypted: Encrypted<String>,
     tribunal: String,
 }
@@ -71,7 +72,7 @@ pub async fn sweep(source: &dyn ProcessDataSource, limiter: &ProviderLimiter) ->
 
 async fn due_monitors(key: &str) -> laravel::Result<Vec<DueMonitor>> {
     query!(
-        "SELECT firm_id, id, cnj_number_encrypted, tribunal
+        "SELECT firm_id, id, legal_case_id, cnj_number_encrypted, tribunal
             FROM process_monitors
             WHERE active AND provider = {key}
                 AND NOT EXISTS (
@@ -141,6 +142,12 @@ async fn record_failure(monitor: &DueMonitor, reason: &'static str) -> laravel::
 }
 
 #[derive(FromRow)]
+struct LockedCaseState {
+    is_sealed: bool,
+    sealed_monitoring_opted_in: bool,
+}
+
+#[derive(FromRow)]
 struct LockedForSync {
     legal_case_id: i64,
     created_by_user_id: Option<i64>,
@@ -168,31 +175,21 @@ async fn record_success(
     source_key: &'static str,
     movements: Vec<RawMovement>,
 ) -> laravel::Result<(u32, u32)> {
-    let (firm_id, id) = (monitor.firm_id, monitor.id);
+    let (firm_id, id, case_id) = (monitor.firm_id, monitor.id, monitor.legal_case_id);
     db::transaction(async |_| {
-        let locked = query!(
-            "SELECT legal_case_id, created_by_user_id, active, (last_checked_at IS NULL) AS first_sync
-                FROM process_monitors WHERE firm_id = {firm_id} AND id = {id} FOR UPDATE"
-        )
-        .select_as::<LockedForSync>()
-        .await?
-        .into_iter()
-        .next();
+        // Lock `legal_cases` before `process_monitors` (matching `revoke_sealed_opt_in` to avoid deadlocks).
+        // If the case was deleted, sealed without opt-in, or had its opt-in revoked mid-fetch, drop the answer.
+        if !case_allows_sync(firm_id, case_id).await? {
+            return Ok((0, 0));
+        }
+        let locked = lock_monitor_for_sync(firm_id, id).await?;
         // Switched off (or removed) while the provider was answering: the answer is dropped.
         let Some(locked) = locked.filter(|row| row.active) else {
             return Ok((0, 0));
         };
         let status = if locked.first_sync { "lida" } else { "nova" };
         let new_count = insert_movements(firm_id, id, source_key, status, &movements).await?;
-
-        query!(
-            "UPDATE process_monitors
-                SET last_checked_at = now(), last_error = NULL, consecutive_failures = 0, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {id}"
-        )
-        .update()
-        .await?;
-
+        mark_monitor_checked(firm_id, id).await?;
         let mut notified = 0_u32;
         if new_count > 0 && !locked.first_sync {
             notified = notify_team(firm_id, locked.legal_case_id, locked.created_by_user_id, new_count).await?;
@@ -200,6 +197,40 @@ async fn record_success(
         Ok((new_count, notified))
     })
     .await
+}
+
+async fn case_allows_sync(firm_id: i64, case_id: i64) -> laravel::Result<bool> {
+    let state = query!(
+        "SELECT is_sealed, sealed_monitoring_opted_in FROM legal_cases
+            WHERE firm_id = {firm_id} AND id = {case_id} FOR UPDATE"
+    )
+    .select_as::<LockedCaseState>()
+    .await?
+    .into_iter()
+    .next();
+    Ok(matches!(state, Some(s) if !s.is_sealed || s.sealed_monitoring_opted_in))
+}
+
+async fn lock_monitor_for_sync(firm_id: i64, id: i64) -> laravel::Result<Option<LockedForSync>> {
+    Ok(query!(
+        "SELECT legal_case_id, created_by_user_id, active, (last_checked_at IS NULL) AS first_sync
+            FROM process_monitors WHERE firm_id = {firm_id} AND id = {id} FOR UPDATE"
+    )
+    .select_as::<LockedForSync>()
+    .await?
+    .into_iter()
+    .next())
+}
+
+async fn mark_monitor_checked(firm_id: i64, id: i64) -> laravel::Result<()> {
+    query!(
+        "UPDATE process_monitors
+            SET last_checked_at = now(), last_error = NULL, consecutive_failures = 0, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 /// Inserts the answer's usable movements (the first `MAX_MOVEMENTS_PER_FETCH`). Returns how many were new.

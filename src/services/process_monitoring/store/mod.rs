@@ -8,15 +8,25 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{MOVEMENT_SUBJECT_TYPE, SUBJECT_TYPE, conflict, invalid, query_for};
+use crate::models::legal_case::CASE_TYPE_JUDICIAL;
 use crate::models::process_monitor::{MOVEMENT_LIDA, MOVEMENT_NOVA, MOVEMENT_TRIADA};
 use crate::models::{LegalCase, ProcessMonitor, record_activity};
 use crate::support::cnj::CnjNumber;
 
 pub const MAX_LIST: u64 = 500;
 const NOT_MONITORABLE: &str = "Este processo não pode ser monitorado.";
+const SEALED_OPT_IN_REQUIRED: &str =
+    "Processos sigilosos exigem autorização expressa de um administrador antes de ativar o monitoramento.";
 
-/// Enables (or re-enables) monitoring of a case the caller may see. Atomic upsert on `(firm_id, legal_case_id)`: a
-/// second call for an already active monitor is a 409, never a duplicate row.
+#[derive(FromRow)]
+struct LockedCaseForEnable {
+    case_type: String,
+    is_sealed: bool,
+    sealed_monitoring_opted_in: bool,
+}
+
+/// Enables (or re-enables) monitoring of a case the caller may see. Atomic upsert on `(firm_id, legal_case_id)` inside
+/// a `FOR UPDATE` transaction on `legal_cases` to prevent a TOCTOU race with a concurrent sealed-opt-in revocation.
 pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, provider: &str) -> laravel::Result<i64> {
     ensure_monitorable(legal_case)?;
     // A sealed case keeps its number in `sealed_text`; the caller already proved visibility.
@@ -26,7 +36,51 @@ pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, pr
     let tribunal = provider_query.tribunal;
     let case_id = legal_case.id;
 
-    let id = query!(
+    db::transaction(async |_| {
+        lock_and_verify_monitorable_case(firm_id, case_id).await?;
+        let id = upsert_monitor(firm_id, case_id, &sealed_digits, &tribunal, provider, actor_user_id).await?;
+        record_activity(
+            Some(firm_id),
+            Some(actor_user_id),
+            "process_monitor.enabled",
+            Some(SUBJECT_TYPE),
+            Some(id),
+            json!({ "provider": provider }),
+        )
+        .await?;
+        Ok(id)
+    })
+    .await
+}
+
+async fn lock_and_verify_monitorable_case(firm_id: i64, case_id: i64) -> laravel::Result<()> {
+    let row = query!(
+        "SELECT case_type, is_sealed, sealed_monitoring_opted_in FROM legal_cases
+            WHERE firm_id = {firm_id} AND id = {case_id} FOR UPDATE"
+    )
+    .select_as::<LockedCaseForEnable>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(404))?;
+    if row.case_type != CASE_TYPE_JUDICIAL {
+        return Err(invalid("legal_case_id", NOT_MONITORABLE));
+    }
+    if row.is_sealed && !row.sealed_monitoring_opted_in {
+        return Err(invalid("legal_case_id", SEALED_OPT_IN_REQUIRED));
+    }
+    Ok(())
+}
+
+async fn upsert_monitor(
+    firm_id: i64,
+    case_id: i64,
+    sealed_digits: &str,
+    tribunal: &str,
+    provider: &str,
+    actor_user_id: i64,
+) -> laravel::Result<i64> {
+    query!(
         "INSERT INTO process_monitors (firm_id, legal_case_id, cnj_number_encrypted, tribunal, provider, created_by_user_id)
             VALUES ({firm_id}, {case_id}, {sealed_digits}, {tribunal}, {provider}, {actor_user_id})
             ON CONFLICT (firm_id, legal_case_id) DO UPDATE
@@ -39,17 +93,7 @@ pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, pr
     )
     .scalar::<i64>()
     .await?
-    .ok_or_else(|| conflict("Este processo já está sendo monitorado."))?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_user_id),
-        "process_monitor.enabled",
-        Some(SUBJECT_TYPE),
-        Some(id),
-        json!({ "provider": provider }),
-    )
-    .await?;
-    Ok(id)
+    .ok_or_else(|| conflict("Este processo já está sendo monitorado."))
 }
 
 fn ensure_monitorable(legal_case: &LegalCase) -> laravel::Result<()> {
@@ -57,10 +101,7 @@ fn ensure_monitorable(legal_case: &LegalCase) -> laravel::Result<()> {
         return Err(invalid("legal_case_id", NOT_MONITORABLE));
     }
     if legal_case.is_sealed && !legal_case.sealed_monitoring_opted_in {
-        return Err(invalid(
-            "legal_case_id",
-            "Processos sigilosos exigem autorização expressa de um administrador antes de ativar o monitoramento.",
-        ));
+        return Err(invalid("legal_case_id", SEALED_OPT_IN_REQUIRED));
     }
     Ok(())
 }

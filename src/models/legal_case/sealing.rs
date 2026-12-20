@@ -103,15 +103,20 @@ impl LegalCase {
             })
             .await?;
         }
-        if self.sealed_monitoring_opted_in {
-            update!(self {
-                sealed_monitoring_opted_in: false,
-                sealed_monitoring_opted_in_at: None::<Timestamp>,
-                sealed_monitoring_opted_in_by: None::<i64>,
-                sealed_monitoring_reason_encrypted: None::<String>,
-            })
-            .await?;
-        }
+        db::query!(
+            "UPDATE legal_cases
+                SET sealed_monitoring_opted_in = FALSE,
+                    sealed_monitoring_opted_in_at = NULL,
+                    sealed_monitoring_opted_in_by = NULL,
+                    sealed_monitoring_reason_encrypted = NULL
+                WHERE firm_id = {self.firm_id} AND id = {self.id}"
+        )
+        .update()
+        .await?;
+        self.sealed_monitoring_opted_in = false;
+        self.sealed_monitoring_opted_in_at = None;
+        self.sealed_monitoring_opted_in_by = None;
+        self.sealed_monitoring_reason_encrypted = None;
         Ok(())
     }
 
