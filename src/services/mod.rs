@@ -20,6 +20,7 @@ pub mod retention;
 pub mod bank_reconciliation;
 pub mod calculators;
 pub mod calendar_refresh;
+pub mod case_act_explanations;
 pub mod case_expenses;
 pub mod case_fees;
 pub mod channel_capture;

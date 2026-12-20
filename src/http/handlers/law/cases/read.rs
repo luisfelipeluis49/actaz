@@ -102,17 +102,7 @@ pub async fn show(
     insert_permissions(&mut props, &user, &ctx.firm, &legal_case).await;
     insert_portal(&mut props, ctx.firm.id, &legal_case).await?;
     insert_sections(&mut props, &user, &legal_case).await?;
-    // Court movements (#70): boxed, because this handler's future is already large.
-    let process_monitoring = Box::pin(super::super::process_monitoring::dossier_section(
-        &user,
-        &legal_case,
-        &process_config,
-        &process_override,
-    ))
-    .await?;
-    props.insert("process_monitoring", process_monitoring);
-    let filing_packages = Box::pin(super::super::filing_packages::dossier_section(&user, &legal_case)).await?;
-    props.insert("filing_packages", filing_packages);
+    insert_dossier_extras(&mut props, &user, &legal_case, &process_config, &process_override).await?;
     props.insert("practice_areas", practice_area_options());
     props.insert("firm", ctx.firm);
     props.insert("legal_case", CaseView::from(legal_case));
@@ -120,6 +110,30 @@ pub async fn show(
         .without_ssr()
         .encrypt_history(true)
         .with_header("cache-control", "private, no-store"))
+}
+
+async fn insert_dossier_extras(
+    props: &mut Props,
+    user: &User,
+    legal_case: &LegalCase,
+    process_config: &crate::config::services::ProcessMonitoring,
+    process_override: &crate::services::process_monitoring::ProcessSourceOverride,
+) -> laravel::Result<()> {
+    // Court movements (#70): boxed, because this handler's future is already large.
+    let process_monitoring = Box::pin(super::super::process_monitoring::dossier_section(
+        user,
+        legal_case,
+        process_config,
+        process_override,
+    ))
+    .await?;
+    props.insert("process_monitoring", process_monitoring);
+    let filing_packages = Box::pin(super::super::filing_packages::dossier_section(user, legal_case)).await?;
+    props.insert("filing_packages", filing_packages);
+    let explanations = Box::pin(super::super::case_act_explanations::dossier_section(user, legal_case)).await?;
+    props.insert("act_explanations", explanations.act_explanations);
+    props.insert("explainable_acts", explanations.explainable_acts);
+    Ok(())
 }
 
 /// The client, responsible lawyer, deadlines, tasks and activity of the case.

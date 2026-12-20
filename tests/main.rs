@@ -22,6 +22,7 @@ mod api;
 mod assisted_filing;
 mod caderno_reconciliation;
 mod calculators;
+mod case_act_explanations;
 mod channel_capture;
 mod client_portal;
 mod column_encryption_binding;

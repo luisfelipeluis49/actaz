@@ -240,6 +240,7 @@ async fn move_crm_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved)
         "UPDATE document_generations SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
     )
     .await?;
+    crate::services::case_act_explanations::merge_contact_in(tx, ids.firm_id, ids.source_id, ids.target_id).await?;
     move_rows!(tx, ids, moved, "domicilio_clients", "domicilio_clients");
     move_rows!(tx, ids, moved, "whatsapp_threads", "whatsapp_threads");
     move_rows!(tx, ids, moved, "whatsapp_messages", "whatsapp_messages");

@@ -59,7 +59,8 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
     let document_generations = load_document_generations(firm_id, contact_id).await?;
     let legal_cases = load_legal_cases(firm_id, contact_id).await?;
     let obligations = load_obligations(firm_id, contact_id).await?;
-    let (signatures, process_movements, watchlist_hits) = load_external_law_exports(firm_id, contact_id).await?;
+    let (signatures, process_movements, watchlist_hits, case_act_explanations) =
+        load_external_law_exports(firm_id, contact_id).await?;
 
     Ok(ExportPackage {
         generated_at: laravel::now().timestamp().as_second(),
@@ -71,6 +72,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         signatures,
         process_movements,
         watchlist_hits,
+        case_act_explanations,
         opportunities,
         proposals,
         whatsapp,
@@ -90,12 +92,14 @@ async fn load_external_law_exports(
     Vec<crate::services::signing::ExportedSignature>,
     Vec<crate::services::process_monitoring::ExportedMovement>,
     Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
+    Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
 )> {
     let signatures = crate::services::signing::export_for_contact(firm_id, contact_id).await?;
     let process_movements = crate::services::process_monitoring::export_for_contact(firm_id, contact_id).await?;
     let watchlist_hits =
         crate::services::publications::watchlist::lifecycle::export_for_contact(firm_id, contact_id).await?;
-    Ok((signatures, process_movements, watchlist_hits))
+    let case_act_explanations = crate::services::case_act_explanations::export_for_contact(firm_id, contact_id).await?;
+    Ok((signatures, process_movements, watchlist_hits, case_act_explanations))
 }
 
 async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {

@@ -25,6 +25,7 @@ pub struct ExportPackage {
     pub signatures: Vec<crate::services::signing::ExportedSignature>,
     pub process_movements: Vec<crate::services::process_monitoring::ExportedMovement>,
     pub watchlist_hits: Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
+    pub case_act_explanations: Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
 }
 
 /// An expiration or obligation record linked to the contact (#68, ADR 0067). Decrypted for the data subject's export.

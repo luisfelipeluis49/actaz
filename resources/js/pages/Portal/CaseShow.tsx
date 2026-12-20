@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 
 import { CaseMeta } from '../../components/portal/CaseMeta';
 import { DocumentRequestCard, type DocumentRequestView } from '../../components/portal/DocumentRequestCard';
+import PortalActExplanations, {
+    type PortalCaseActExplanationView,
+} from '../../components/portal/PortalActExplanations';
 import { Card, CardTitle } from '../../components/ui';
 import { formatIsoDateBR } from '../../i18n/cases';
 import { portalStrings } from '../../i18n/portal';
@@ -37,6 +40,7 @@ interface Props {
     contact_name: string;
     legal_case: PortalCaseSummary;
     movements: MovementView[];
+    act_explanations?: PortalCaseActExplanationView[];
     deadlines: DeadlineView[];
     document_requests: DocumentRequestView[];
 }
@@ -120,6 +124,7 @@ export default function PortalCaseShow(props: Props) {
                         <p className="mt-2 text-sm text-foreground">{legal_case.portal_status_summary}</p>
                     </CaseSection>
                 )}
+                <PortalActExplanations explanations={props.act_explanations} />
                 <CaseSection
                     title={strings.requestsHeading}
                     empty={document_requests.length === 0 ? strings.requestsEmpty : null}
