@@ -5,6 +5,7 @@ import { CitationList } from './CitationList';
 import { PlanReviewPanel } from './PlanReviewPanel';
 import { ProposalList } from './ProposalList';
 import type { AgentTypeOption, AttachmentItem, RunItem, SubtaskItem } from './session-types';
+import { WorkflowRunBadge } from './WorkflowRunBadge';
 
 function RunAttachments({ attachments }: { attachments: AttachmentItem[] }) {
     return (
@@ -81,6 +82,7 @@ export function RunCard({
                 <p className="font-medium text-foreground">{run.prompt}</p>
                 <Badge className="shrink-0">{text.runStatus[run.status] ?? run.status}</Badge>
             </div>
+            <WorkflowRunBadge run={run} />
             {run.status === 'aguardando_aprovacao' && (
                 <PlanReviewPanel sessionId={sessionId} run={run} agentTypes={agentTypes} />
             )}
