@@ -4,6 +4,7 @@ import { linkClass } from '../../../../components/deadlines/surface';
 import AttachmentsPanel from '../../../../components/law/filing/AttachmentsPanel';
 import { AttemptsPanel, CancelPackage } from '../../../../components/law/filing/AttemptsPanel';
 import { CourtBadge, FilingStatusBadge } from '../../../../components/law/filing/badges';
+import BotFilingPanel from '../../../../components/law/filing/BotFilingPanel';
 import ConfirmationPanel from '../../../../components/law/filing/ConfirmationPanel';
 import CourtPreflightPanel from '../../../../components/law/filing/CourtPreflightPanel';
 import FilingNotices from '../../../../components/law/filing/FilingNotices';
@@ -12,6 +13,7 @@ import type {
     AttachmentView,
     AttemptView,
     AvailableDocument,
+    BotFilingView,
     CourtProfile,
     LinkedDeadline,
     OptionItem,
@@ -34,6 +36,8 @@ interface Props {
     attachment_roles: OptionItem[];
     can_manage: boolean;
     can_double_check: boolean;
+    /** Automated PJe filing (#359); absent on older payloads. */
+    bot_filing?: BotFilingView | null;
 }
 
 function useAccess(props: Props): FilingAccess {
@@ -101,6 +105,7 @@ export default function Show(props: Props) {
                 </div>
                 <div className="space-y-6">
                     <ConfirmationPanel pkg={pkg} access={access} />
+                    <BotFilingPanel pkg={pkg} access={access} bot={props.bot_filing} />
                     <ReceiptPanel pkg={pkg} access={access} />
                 </div>
             </div>

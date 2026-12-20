@@ -1,0 +1,307 @@
+//! Certificate Custody Vault HTTP handlers (Cloud A3 preferred + opt-in A1) (#359, ADR 0079).
+
+use std::collections::HashMap;
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::Serialize;
+
+use crate::http::handlers::law::secure_upload::{self, SecureMultipartRequest};
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
+use crate::models::filing_credential::{action_label, kind_label, provider_label, status_label};
+use crate::models::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy, User};
+use crate::services::court_filing::credentials::{self, EnrollA1Input, EnrollCloudA3Input, MAX_PFX_BYTES, SecretBytes};
+use crate::services::court_filing::{pje_mni_enabled, pje_rpa_enabled};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct A1OptInInput {
+    pub enabled: bool,
+    pub acknowledged: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct EnrollCloudA3Request {
+    pub provider: String,
+    pub label: String,
+    pub subject_cn: String,
+    pub oab_masked: Option<String>,
+    pub issuer_cn: Option<String>,
+    pub serial_number: Option<String>,
+    pub expires_at: Option<String>,
+    pub credential_ref: String,
+    pub consent_accepted: bool,
+    pub consent_version: String,
+}
+
+#[derive(Serialize)]
+struct CredentialView {
+    id: i64,
+    user_id: i64,
+    owner_name: Option<String>,
+    kind: String,
+    kind_label: &'static str,
+    provider: String,
+    provider_label: &'static str,
+    label: String,
+    subject_cn: String,
+    oab_masked: Option<String>,
+    issuer_cn: Option<String>,
+    serial_number: Option<String>,
+    expires_at: Option<Timestamp>,
+    status: String,
+    status_label: &'static str,
+    consented_at: Timestamp,
+    consent_version: String,
+    revoked_at: Option<Timestamp>,
+    can_revoke: bool,
+    created_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct UsageLogView {
+    id: i64,
+    credential_id: Option<i64>,
+    user_id: Option<i64>,
+    actor_label: Option<String>,
+    filing_package_id: Option<i64>,
+    action: String,
+    action_label: &'static str,
+    outcome: String,
+    court_code: Option<String>,
+    created_at: Timestamp,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FilingCredentialPolicy::view_any, &ctx.firm.id).await?;
+    let is_admin = FilingCredentialPolicy::manage_a1_opt_in(&user, &ctx.firm).await;
+    let can_enroll = FilingCredentialPolicy::enroll(&user, &ctx.firm.id).await;
+
+    let raw_creds = load_credentials(ctx.firm.id, user.id, is_admin).await?;
+    let raw_logs = load_usage_logs(ctx.firm.id, user.id, is_admin).await?;
+    let names = load_names(&raw_creds, &raw_logs).await?;
+    let credentials = map_credentials(raw_creds, &names, user.id, is_admin);
+    let usage_logs = map_usage_logs(raw_logs, &names);
+
+    Ok(inertia::render(
+        "Erp/Law/FilingCredentials/Index",
+        props! {
+            firm => ctx.firm.clone(),
+            firm_a1_custody_enabled => ctx.firm.court_filing_a1_custody_enabled,
+            firm_a1_opted_in_at => ctx.firm.court_filing_a1_opted_in_at,
+            is_admin => is_admin,
+            can_enroll => can_enroll,
+            credentials => credentials,
+            usage_logs => usage_logs,
+            pje_mni_enabled => pje_mni_enabled(),
+            pje_rpa_enabled => pje_rpa_enabled(),
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
+pub async fn update_a1_opt_in(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<A1OptInInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let updated = credentials::set_firm_a1_custody(&ctx.firm, &user, input.enabled, input.acknowledged).await?;
+    let msg = if updated.court_filing_a1_custody_enabled {
+        "Custódia opt-in de certificado A1 habilitada para o escritório."
+    } else {
+        "Custódia opt-in de certificado A1 desabilitada para o escritório."
+    };
+    Ok(Redirect::to("/erp/juridico/certificados").with("status", msg))
+}
+
+pub async fn enroll_cloud_a3(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<EnrollCloudA3Request>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
+    let expires_at = parse_optional_timestamp(input.expires_at.as_deref())?;
+
+    credentials::enroll_cloud_a3(
+        ctx.firm.id,
+        &user,
+        EnrollCloudA3Input {
+            provider: input.provider,
+            label: input.label,
+            subject_cn: input.subject_cn,
+            oab_masked: input.oab_masked,
+            issuer_cn: input.issuer_cn,
+            serial_number: input.serial_number,
+            expires_at,
+            credential_ref: SecretBytes::from_string(input.credential_ref),
+            consent_accepted: input.consent_accepted,
+            consent_version: input.consent_version,
+        },
+    )
+    .await?;
+
+    Ok(Redirect::to("/erp/juridico/certificados").with("status", "Certificado A3 em nuvem cadastrado com sucesso."))
+}
+
+pub async fn enroll_a1(
+    Authenticated(user): Authenticated<User>,
+    request: SecureMultipartRequest,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
+    let mut upload = secure_upload::parse(request, "pfx", MAX_PFX_BYTES).await?;
+    let pfx_bytes = SecretBytes::new(std::mem::take(&mut upload.bytes));
+    let pin = SecretBytes::from_string(upload.fields.remove("pin").unwrap_or_default());
+    let expires_at = parse_optional_timestamp(upload.fields.get("expires_at").map(String::as_str))?;
+    let consent_accepted = matches!(
+        upload.fields.get("consent_accepted").map(|v| v.trim()),
+        Some("true" | "1" | "on")
+    );
+
+    credentials::enroll_a1_certificate(
+        &ctx.firm,
+        &user,
+        EnrollA1Input {
+            label: upload.fields.remove("label").unwrap_or_default(),
+            subject_cn: upload.fields.remove("subject_cn").unwrap_or_default(),
+            oab_masked: upload.fields.remove("oab_masked"),
+            issuer_cn: upload.fields.remove("issuer_cn"),
+            serial_number: upload.fields.remove("serial_number"),
+            expires_at,
+            pfx_bytes,
+            pin,
+            consent_accepted,
+            consent_version: upload.fields.remove("consent_version").unwrap_or_default(),
+        },
+    )
+    .await?;
+
+    Ok(Redirect::to("/erp/juridico/certificados")
+        .with("status", "Certificado A1 cadastrado em custódia criptografada."))
+}
+
+pub async fn revoke(
+    Authenticated(user): Authenticated<User>,
+    Params(credential_id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    credentials::revoke_and_purge(ctx.firm.id, credential_id, &user).await?;
+    Ok(Redirect::to("/erp/juridico/certificados").with(
+        "status",
+        "Certificado revogado e material criptográfico eliminado imediatamente.",
+    ))
+}
+
+async fn load_credentials(firm_id: i64, user_id: i64, is_admin: bool) -> laravel::Result<Vec<FilingCredential>> {
+    let mut cond = FilingCredential::firm_id.eq(firm_id);
+    if !is_admin {
+        cond &= FilingCredential::user_id.eq(user_id);
+    }
+    FilingCredential::query()
+        .filter(cond)
+        .order_by(FilingCredential::created_at.desc())
+        .order_by(FilingCredential::id.desc())
+        .limit(100)
+        .get()
+        .await
+}
+
+async fn load_usage_logs(firm_id: i64, user_id: i64, is_admin: bool) -> laravel::Result<Vec<CertificateUsageLog>> {
+    let mut cond = CertificateUsageLog::firm_id.eq(firm_id);
+    if !is_admin {
+        cond &= CertificateUsageLog::user_id.eq(Some(user_id));
+    }
+    CertificateUsageLog::query()
+        .filter(cond)
+        .order_by(CertificateUsageLog::created_at.desc())
+        .order_by(CertificateUsageLog::id.desc())
+        .limit(50)
+        .get()
+        .await
+}
+
+async fn load_names(creds: &[FilingCredential], logs: &[CertificateUsageLog]) -> laravel::Result<HashMap<i64, String>> {
+    let mut ids: Vec<i64> = creds
+        .iter()
+        .map(|c| c.user_id)
+        .chain(logs.iter().filter_map(|l| l.user_id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let users = User::query().filter(User::id.is_in(ids)).get().await?;
+    Ok(users.into_iter().map(|u| (u.id, u.name)).collect())
+}
+
+fn map_credentials(
+    rows: Vec<FilingCredential>,
+    names: &HashMap<i64, String>,
+    actor_id: i64,
+    is_admin: bool,
+) -> Vec<CredentialView> {
+    rows.into_iter()
+        .map(|c| CredentialView {
+            id: c.id,
+            user_id: c.user_id,
+            owner_name: names.get(&c.user_id).cloned(),
+            kind_label: kind_label(&c.kind),
+            kind: c.kind,
+            provider_label: provider_label(&c.provider),
+            provider: c.provider,
+            label: c.label,
+            subject_cn: c.subject_cn,
+            oab_masked: c.oab_masked,
+            issuer_cn: c.issuer_cn,
+            serial_number: c.serial_number,
+            expires_at: c.expires_at,
+            status_label: status_label(&c.status),
+            status: c.status,
+            consented_at: c.consented_at,
+            consent_version: c.consent_version,
+            revoked_at: c.revoked_at,
+            can_revoke: c.user_id == actor_id || is_admin,
+            created_at: c.created_at,
+        })
+        .collect()
+}
+
+fn map_usage_logs(rows: Vec<CertificateUsageLog>, names: &HashMap<i64, String>) -> Vec<UsageLogView> {
+    rows.into_iter()
+        .map(|l| {
+            let actor_label = l.user_id.and_then(|id| names.get(&id).cloned()).or(l.actor_pseudonym);
+            UsageLogView {
+                id: l.id,
+                credential_id: l.credential_id,
+                user_id: l.user_id,
+                actor_label,
+                filing_package_id: l.filing_package_id,
+                action_label: action_label(&l.action),
+                action: l.action,
+                outcome: l.outcome,
+                court_code: l.court_code,
+                created_at: l.created_at,
+            }
+        })
+        .collect()
+}
+
+fn parse_optional_timestamp(raw: Option<&str>) -> laravel::Result<Option<Timestamp>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if let Ok(ts) = trimmed.parse::<Timestamp>() {
+        return Ok(Some(ts));
+    }
+    parse_local_timestamp(trimmed)
+        .map(Some)
+        .ok_or_else(|| invalid("expires_at", "Informe uma data de validade válida."))
+}

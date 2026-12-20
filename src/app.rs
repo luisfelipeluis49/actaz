@@ -26,7 +26,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Form fields never flashed back as old input: sealed-case text and court credentials never reach the session
 /// (#28, ADR 0014). Inertia forms keep their own state, so no page reads these back.
-const DONT_FLASH: [&str; 28] = [
+const DONT_FLASH: [&str; 31] = [
     "portal_login",
     "portal_password",
     "portal_notes",
@@ -61,6 +61,10 @@ const DONT_FLASH: [&str; 28] = [
     "recovery_code",
     "current_password",
     "new_password",
+    // Court filing certificate custody credentials (#359, ADR 0079).
+    "pin",
+    "credential_ref",
+    "pfx",
 ];
 
 /// Endpoints that receive uploads or third-party callbacks and cannot carry a CSRF token.

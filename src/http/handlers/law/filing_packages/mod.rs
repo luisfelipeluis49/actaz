@@ -10,12 +10,15 @@ use crate::models::filing_package::{
 };
 use crate::models::{FilingPackage, LegalCase, User};
 use crate::services::court_filing::checklist::profile_for_code;
+use crate::services::court_filing::{
+    PJE_BROWSER_CHANNEL, PJE_MNI_CHANNEL, credentials, pje_mni_enabled, pje_rpa_enabled,
+};
 
 mod read;
 mod write;
 
 pub use read::{index, show};
-pub use write::{attach, cancel, confirm, detach, double_check, preflight, store, submit};
+pub use write::{attach, cancel, confirm, detach, double_check, preflight, store, submit, submit_bot};
 
 #[derive(Serialize)]
 pub struct OptionItem {
@@ -182,4 +185,53 @@ pub(super) fn receipt_download_url(pkg: &FilingPackage) -> Option<String> {
     }
     pkg.receipt_vault_document_id
         .map(|doc_id| format!("/erp/juridico/documentos/arquivos/{doc_id}"))
+}
+
+#[derive(Serialize)]
+pub(super) struct ActorCredentialOption {
+    pub id: i64,
+    pub kind: String,
+    pub provider: String,
+    pub label: String,
+    pub subject_cn: String,
+    pub expires_at: Option<Timestamp>,
+}
+
+#[derive(Serialize)]
+pub(super) struct BotFilingView {
+    pub pje_mni_enabled: bool,
+    pub pje_rpa_enabled: bool,
+    pub actor_credentials: Vec<ActorCredentialOption>,
+    pub preferred_channel: Option<&'static str>,
+}
+
+pub(super) async fn load_bot_filing(firm_id: i64, user_id: i64, court_system: &str) -> laravel::Result<BotFilingView> {
+    let mni = pje_mni_enabled();
+    let rpa = pje_rpa_enabled();
+    let creds = credentials::list_active_for_actor(firm_id, user_id).await?;
+    let actor_credentials = creds
+        .into_iter()
+        .map(|c| ActorCredentialOption {
+            id: c.id,
+            kind: c.kind,
+            provider: c.provider,
+            label: c.label,
+            subject_cn: c.subject_cn,
+            expires_at: c.expires_at,
+        })
+        .collect();
+    let is_pje = matches!(court_system, "pje" | "pje_mni");
+    let preferred_channel = if is_pje && mni {
+        Some(PJE_MNI_CHANNEL)
+    } else if is_pje && rpa {
+        Some(PJE_BROWSER_CHANNEL)
+    } else {
+        None
+    };
+    Ok(BotFilingView {
+        pje_mni_enabled: mni,
+        pje_rpa_enabled: rpa,
+        actor_credentials,
+        preferred_channel,
+    })
 }

@@ -143,6 +143,12 @@ pub struct Firm {
     pub public_site_identity: Option<PublicSiteIdentity>,
     #[default]
     pub crm_auto_distribution_enabled: bool,
+    #[default]
+    pub court_filing_a1_custody_enabled: bool,
+    #[default]
+    pub court_filing_a1_opted_in_at: Option<Timestamp>,
+    #[default]
+    pub court_filing_a1_opted_in_by: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -1,0 +1,183 @@
+use app::models::{CaseMember, Firm, LegalCase, User};
+use app::services::court_filing::credentials::{self, EnrollA1Input, EnrollCloudA3Input, SecretBytes};
+use app::services::court_filing::{
+    AttachDocumentInput, CreatePackageInput, attach_document, confirm_package, create_package, run_preflight,
+};
+use app::services::vault::{self, NewDocument};
+use laravel::model::create;
+
+use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
+
+mod pje_filers;
+mod revocation_and_lifecycle;
+mod vault_and_opt_in;
+
+pub const VALID_PJE_CNJ: &str = "0001234-32.2023.5.02.0001";
+
+pub struct AutoFilingFixture {
+    pub firm: Firm,
+    pub admin: User,
+    pub lawyer: User,
+    pub legal_case: LegalCase,
+}
+
+pub async fn setup_fixture(sealed: bool) -> laravel::Result<AutoFilingFixture> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let lawyer = seeded_user(LAWYER_EMAIL).await?;
+    let mut legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        responsible_user_id: Some(lawyer.id),
+    })
+    .await?;
+    let mut text = legal_case.text();
+    text.title = if sealed {
+        "Reclamação trabalhista sigilosa".to_string()
+    } else {
+        "Reclamação trabalhista ordinária".to_string()
+    };
+    text.case_number = Some(VALID_PJE_CNJ.to_string());
+    legal_case.write_text(text, sealed).await?;
+    if sealed {
+        create!(CaseMember {
+            firm_id: firm.id,
+            legal_case_id: legal_case.id,
+            user_id: lawyer.id,
+            added_by_id: Some(admin.id),
+        })
+        .await?;
+    }
+    Ok(AutoFilingFixture {
+        firm,
+        admin,
+        lawyer,
+        legal_case,
+    })
+}
+
+pub fn minimal_pdf() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n".to_vec()
+}
+
+pub fn minimal_png() -> Vec<u8> {
+    vec![
+        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R', 0x00, 0x00,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+    ]
+}
+
+pub async fn prepare_confirmed_package(
+    fx: &AutoFilingFixture,
+    actor: &User,
+    title: &str,
+) -> laravel::Result<app::models::FilingPackage> {
+    let doc = store_petition_pdf(fx, actor).await?;
+    let pkg = create_package(
+        &fx.legal_case,
+        actor,
+        CreatePackageInput {
+            title: title.to_string(),
+            cnj_number: None,
+            petition_kind: "manifestacao".to_string(),
+            deadline_id: None,
+            classe_processual: None,
+            assunto_processual: None,
+            notes: None,
+            double_check_required: false,
+        },
+    )
+    .await?;
+    attach_document(
+        &pkg,
+        &fx.legal_case,
+        actor,
+        AttachDocumentInput {
+            vault_document_id: doc.id,
+            role: "petition".to_string(),
+            label: None,
+        },
+    )
+    .await?;
+    let ready = run_preflight(&pkg, actor).await?;
+    confirm_package(&ready, actor, ready.revision, true, None).await
+}
+
+async fn store_petition_pdf(fx: &AutoFilingFixture, actor: &User) -> laravel::Result<app::models::VaultDocument> {
+    Box::pin(vault::store_bytes(
+        fx.firm.id,
+        NewDocument {
+            title: "Petição inicial PJe",
+            kind: "petition",
+            legal_case_id: Some(fx.legal_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(actor.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: false,
+        },
+        minimal_pdf(),
+    ))
+    .await
+}
+
+pub async fn enroll_test_cloud_a3(firm_id: i64, user: &User) -> laravel::Result<app::models::FilingCredential> {
+    credentials::enroll_cloud_a3(
+        firm_id,
+        user,
+        EnrollCloudA3Input {
+            provider: "birdid".to_string(),
+            label: "BirdID Dra. Advogada".to_string(),
+            subject_cn: "DRA ADVOGADA:12345678900".to_string(),
+            oab_masked: Some("SP ***456".to_string()),
+            issuer_cn: Some("AC Soluti Multipla v5".to_string()),
+            serial_number: Some("ABC123456".to_string()),
+            expires_at: None,
+            credential_ref: SecretBytes::from_string("birdid-secret-ref-999".to_string()),
+            consent_accepted: true,
+            consent_version: "2026-12-v1".to_string(),
+        },
+    )
+    .await
+}
+
+pub async fn enroll_test_a1(firm: &Firm, user: &User) -> laravel::Result<app::models::FilingCredential> {
+    credentials::enroll_a1_certificate(
+        firm,
+        user,
+        EnrollA1Input {
+            label: "e-CPF A1 Pessoal".to_string(),
+            subject_cn: "DR ADVOGADO A1:99988877766".to_string(),
+            oab_masked: Some("SP ***789".to_string()),
+            issuer_cn: Some("AC Certisign RFB G5".to_string()),
+            serial_number: Some("XYZ987654".to_string()),
+            expires_at: None,
+            pfx_bytes: SecretBytes::new(b"FAKE-PFX-BINARY-PAYLOAD-SECRET".to_vec()),
+            pin: SecretBytes::from_string("PinSuperSecreto#2026".to_string()),
+            consent_accepted: true,
+            consent_version: "2026-12-v1".to_string(),
+        },
+    )
+    .await
+}
+
+pub fn multipart_a1_body(boundary: &str, consent_accepted: &str, pfx_bytes: &[u8], pin: &str) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (k, v) in [
+        ("label", "Meu e-CPF A1"),
+        ("subject_cn", "ADVOGADO TESTE:11122233344"),
+        ("oab_masked", "SP ***111"),
+        ("pin", pin),
+        ("consent_accepted", consent_accepted),
+        ("consent_version", "2026-12-v1"),
+    ] {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+    }
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        b"Content-Disposition: form-data; name=\"pfx\"; filename=\"cert.pfx\"\r\nContent-Type: application/x-pkcs12\r\n\r\n",
+    );
+    body.extend_from_slice(pfx_bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}

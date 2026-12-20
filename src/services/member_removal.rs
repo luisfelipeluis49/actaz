@@ -228,7 +228,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     .await?;
     crate::services::signing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
-    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id).await?;
+    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     crate::services::publications::watchlist::lifecycle::pseudonymize_member_in(firm_id, user_id).await?;
     db::query!(
         "UPDATE legal_cases
