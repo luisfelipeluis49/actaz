@@ -25,6 +25,24 @@ export const casePhaseLabels: Record<string, string> = {
     closed: 'Encerrado',
 };
 
+/** The client's side in the case (#198): codes match `CLIENT_POLOS` on the server. */
+export const clientPoloLabels: Record<string, string> = {
+    ativo: 'Polo ativo (autor / requerente)',
+    passivo: 'Polo passivo (réu / requerido)',
+    terceiro: 'Terceiro interessado',
+};
+
+/** Compact polo labels for badges and pickers. */
+export const clientPoloShortLabels: Record<string, string> = {
+    ativo: 'Polo ativo',
+    passivo: 'Polo passivo',
+    terceiro: 'Terceiro',
+};
+
+/** Select options for the polos the server allows, in its order. */
+export const clientPoloOptions = (polos: readonly string[], labels = clientPoloLabels) =>
+    polos.map((value) => ({ value, label: labels[value] ?? value }));
+
 export const deadlineKindLabels: Record<string, string> = {
     procedural: 'Processual',
     substantive: 'Material',
@@ -69,6 +87,7 @@ export const caseFieldLabels: Record<string, string> = {
     instance: 'Instância',
     phase: 'Fase',
     practice_area: 'Área de atuação',
+    client_polo: 'Polo do cliente',
     subject: 'Assunto',
     opposing_party: 'Parte contrária',
     cause_value_cents: 'Valor da causa',

@@ -54,11 +54,12 @@ pub fn overview(facts: &[Fact], names: &Names) -> Overview {
     }
 }
 
-/// Keeps facts whose outcome date is in `[from, until)` and, if given, whose responsible member matches.
-pub fn filter(facts: Vec<Fact>, from: Date, until: Date, responsible: Option<i64>) -> Vec<Fact> {
+/// Keeps facts whose outcome date is in `[from, until)` and, if given, whose responsible member and client polo match.
+pub fn filter(facts: Vec<Fact>, from: Date, until: Date, responsible: Option<i64>, polo: Option<&str>) -> Vec<Fact> {
     facts
         .into_iter()
         .filter(|fact| fact.outcome_at >= from && fact.outcome_at < until)
         .filter(|fact| responsible.is_none_or(|id| fact.responsible == Some(id)))
+        .filter(|fact| polo.is_none_or(|p| fact.client_polo.as_deref() == Some(p)))
         .collect()
 }

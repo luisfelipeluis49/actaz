@@ -84,6 +84,8 @@ pub struct LegalCase {
     pub portal_enabled: bool,
     #[serde(skip)]
     pub portal_status_summary_encrypted: Option<Encrypted<String>>,
+    /// Client's side (polo) on the case (#198, ADR 0071): one of [`CLIENT_POLOS`], or `None`.
+    pub client_polo: Option<String>,
     /// Outcome from the client's side (#71, ADR 0071): one of [`OUTCOMES`], or `None` while undecided.
     pub outcome: Option<String>,
     pub outcome_at: Option<civil::Date>,
@@ -120,6 +122,9 @@ pub const CASE_TYPES: &[&str] = &[CASE_TYPE_JUDICIAL, CASE_TYPE_EXTRAJUDICIAL];
 
 /// No hard delete: a case leaves the active list by moving to `closed` or `archived`.
 pub const CASE_STATUSES: &[&str] = &["active", "suspended", "closed", "archived"];
+
+/// Client's side (polo) on a case (#198, ADR 0071): ativo (autor/requerente/exequente), passivo (réu/requerido/executado), terceiro.
+pub const CLIENT_POLOS: [&str; 3] = ["ativo", "passivo", "terceiro"];
 
 /// Case outcomes, from the firm's client's side (#71, ADR 0071).
 pub const OUTCOMES: &[&str] = &[

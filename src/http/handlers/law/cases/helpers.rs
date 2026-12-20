@@ -32,6 +32,7 @@ pub(super) async fn render_form(
             clients => clients,
             members => members,
             practice_areas => practice_area_options(),
+            client_polos => CLIENT_POLOS,
             can_manage_sealed => LegalCasePolicy::manage_sealed(user, ctx.firm.id).await,
         },
     )
@@ -129,6 +130,7 @@ pub(super) fn changed_fields(before: &LegalCase, after: &LegalCase) -> Vec<&'sta
     check("instance", before.instance != after.instance);
     check("phase", before.phase != after.phase);
     check("practice_area", before.practice_area != after.practice_area);
+    check("client_polo", before.client_polo != after.client_polo);
     check("subject", old.subject != new.subject);
     check("opposing_party", old.opposing_party != new.opposing_party);
     check("cause_value_cents", before.cause_value_cents != after.cause_value_cents);

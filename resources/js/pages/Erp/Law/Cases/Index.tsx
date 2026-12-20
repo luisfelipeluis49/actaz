@@ -14,6 +14,7 @@ interface Props {
     filters: CaseFilters;
     members: { id: number; name: string }[];
     practice_areas: { value: string; label: string }[];
+    client_polos: string[];
     can_manage: boolean;
 }
 
@@ -32,7 +33,7 @@ function EmptyCases({ hasFilters }: { hasFilters: boolean }) {
     );
 }
 
-export default function Index({ firm, cases, filters, members, practice_areas, can_manage }: Props) {
+export default function Index({ firm, cases, filters, members, practice_areas, client_polos, can_manage }: Props) {
     const filterState = useCaseFilters(filters);
     const areaLabels = Object.fromEntries(practice_areas.map((area) => [area.value, area.label]));
 
@@ -50,7 +51,12 @@ export default function Index({ firm, cases, filters, members, practice_areas, c
                     </Link>
                 )}
             </div>
-            <CaseFiltersForm state={filterState} members={members} practiceAreas={practice_areas} />
+            <CaseFiltersForm
+                state={filterState}
+                members={members}
+                practiceAreas={practice_areas}
+                clientPolos={client_polos}
+            />
             {cases.data.length === 0 ? (
                 <EmptyCases hasFilters={filterState.hasFilters} />
             ) : (

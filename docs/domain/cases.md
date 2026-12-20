@@ -36,6 +36,7 @@ There is no delete route. A case leaves the active list by moving to `closed` or
 | `description` | text | Notes |
 | `status` (existing) | text | `active`, `suspended`, `closed`, `archived`. The migration maps the placeholder value `open` to `active` |
 | `practice_area` (existing) | text | A slug from `PRACTICE_AREAS` (`src/support/practice_areas.rs`, shared with the website) |
+| `client_polo` | text | Optional client side (`ativo`, `passivo`, `terceiro`, #198); unencrypted enum key even on sealed cases |
 | `contact_id`, `responsible_user_id` (existing) | bigint | Client contact and responsible member |
 
 Enumerated values stay `String` in the Rust model so other modules' factories and fixtures keep
@@ -46,6 +47,7 @@ compiling; the form validates them with `one_of`. pt-BR labels live in `resource
 | `instance`: `first`, `second`, `superior` | 1ª instância, 2ª instância, Tribunais superiores |
 | `phase`: `knowledge`, `appeal`, `enforcement`, `closed` | Conhecimento, Recursal, Execução / cumprimento de sentença, Encerrado |
 | `status`: `active`, `suspended`, `closed`, `archived` | Ativo, Suspenso, Encerrado, Arquivado |
+| `client_polo`: `ativo`, `passivo`, `terceiro` | Polo ativo, Polo passivo, Terceiro |
 
 `is_sealed` (segredo de justiça), its allow-list and the encryption of `title`, `case_number`, `subject`,
 `opposing_party` and `description` are described in `docs/domain/sealed-cases.md` (#28). Read those five
@@ -125,7 +127,7 @@ final phase and still active, so both stay.
 - Search (`q`) matches title, subject, CNJ number (substring), the exact normalized CNJ number when
   `q` parses as one (so bare digits find a masked number), and the client's name. All matches are
   case-insensitive.
-- Filters: `status`, `case_type`, `practice_area`, `responsible_user_id`. Invalid filter values are
+- Filters: `status`, `case_type`, `practice_area`, `client_polo`, `responsible_user_id`. Invalid filter values are
   ignored rather than failing the page.
 - 20 cases per page, ordered by last update, with filters kept in the page links.
 - Empty states differ for "no cases yet" and "no case matches the filters".

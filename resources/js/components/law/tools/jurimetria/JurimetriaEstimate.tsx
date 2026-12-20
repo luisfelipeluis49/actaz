@@ -1,3 +1,4 @@
+import { clientPoloShortLabels } from '../../../../i18n/cases';
 import { jurimetriaText as t } from '../../../../i18n/jurimetria';
 import { Button, Card, FormField, Select } from '../../../ui';
 import { Notice } from '../Notice';
@@ -23,9 +24,7 @@ function EstimateResult({ estimate }: { estimate: Estimate | null }) {
     }
     return (
         <div role="status" className="space-y-2">
-            <p className="text-sm text-foreground-muted">
-                {estimate.basis === 'area_court' ? t.estimate.basisAreaCourt : t.estimate.basisArea}
-            </p>
+            <p className="text-sm text-foreground-muted">{t.estimate.basis[estimate.basis]}</p>
             <dl className="grid gap-3 sm:grid-cols-4">
                 <EstimateStat label={t.estimate.sample} value={integer.format(estimate.sample)} />
                 <EstimateStat label={t.estimate.rate} value={pct(estimate.success_bp)} />
@@ -34,6 +33,12 @@ function EstimateResult({ estimate }: { estimate: Estimate | null }) {
             </dl>
         </div>
     );
+}
+
+/** Picker label: the case title plus its client polo, when recorded (#198). */
+function openCaseLabel(item: OpenCase): string {
+    const polo = item.client_polo ? clientPoloShortLabels[item.client_polo] : undefined;
+    return polo ? `${item.title} · ${polo}` : item.title;
 }
 
 type Props = {
@@ -56,7 +61,7 @@ export function JurimetriaEstimate({ state, openCases, estimate }: Props) {
                         value={form.data.processo}
                         onChange={(e) => form.setData('processo', e.target.value)}
                         placeholder={t.estimate.choose}
-                        options={openCases.map((item) => ({ value: String(item.id), label: item.title }))}
+                        options={openCases.map((item) => ({ value: String(item.id), label: openCaseLabel(item) }))}
                     />
                 </FormField>
                 <Button type="submit">{t.estimate.submit}</Button>
