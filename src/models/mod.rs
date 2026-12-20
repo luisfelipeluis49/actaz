@@ -22,6 +22,7 @@ pub mod deadline_workflow;
 pub mod djen_tribunal;
 pub mod document_requirement;
 pub mod expert_examination;
+pub mod federal_norm;
 pub mod filing_credential;
 pub mod filing_package;
 pub mod filing_proof;
@@ -111,6 +112,11 @@ pub use document_requirement::{
     REQUIREMENT_STATUSES, VALIDATE_DOCUMENTS_PERMISSION, expected_kind_label_pt,
 };
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
+pub use federal_norm::{
+    FederalNorm, FederalNormArticle, FederalNormPolicy, FederalNormRevision, NORM_CHANGE_KINDS, NORM_TYPES,
+    NORM_VALIDITY_STATUSES, norm_change_kind_label_pt, norm_type_label_pt, norm_validity_label_pt,
+    norm_validity_warning_pt,
+};
 pub use filing_credential::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy};
 pub use filing_package::{
     FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, ResolvedPackageMetadata,

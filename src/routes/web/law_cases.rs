@@ -178,4 +178,7 @@ fn legal_authority_routes(route: &mut Router) {
     // Official STF/STJ legal-authority corpus (#215, ADR 0080): read-only staff views.
     route.get("/erp/juridico/autoridades", law::legal_authorities::index);
     route.get("/erp/juridico/autoridades/{id}", law::legal_authorities::show);
+    // Versioned federal legislation corpus (#216, ADR 0081): read-only staff views.
+    route.get("/erp/juridico/legislacao", law::federal_legislation::index);
+    route.get("/erp/juridico/legislacao/{id}", law::federal_legislation::show);
 }

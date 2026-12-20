@@ -28,6 +28,8 @@ export const legalAuthoritiesText = {
         vigente: 'Vigente',
         cancelada: 'Cancelada',
         superada: 'Superada',
+        revogada: 'Revogada',
+        parcialmenteRevogada: 'Parcialmente revogada',
         unverified: 'Não verificado',
         label: 'Vigência',
     },

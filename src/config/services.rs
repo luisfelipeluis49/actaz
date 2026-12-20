@@ -289,3 +289,11 @@ pub struct LegalAuthorities {
     #[env("LEGAL_AUTHORITIES_SYNC_ENABLED", default = false)]
     pub sync_enabled: bool,
 }
+
+/// Official Brazilian federal legislation corpus refresh (#216, ADR 0081). Off by default; never performs live
+/// network requests in tests.
+#[derive(Clone, Debug, Section)]
+pub struct FederalLegislation {
+    #[env("FEDERAL_LEGISLATION_SYNC_ENABLED", default = false)]
+    pub sync_enabled: bool,
+}
