@@ -30,6 +30,19 @@ fn case_registry(route: &mut Router) {
         law::cases::update_confidentiality,
     );
     route.post("/erp/juridico/cases/{id}/acesso-emergencial", law::break_glass::store);
+    // Plain-language client explanations of case acts (#220, ADR 0082)
+    route.post(
+        "/erp/juridico/cases/{case_id}/explicacoes",
+        law::case_act_explanations::store,
+    );
+    route.post(
+        "/erp/juridico/cases/{case_id}/explicacoes/{id}/aprovar",
+        law::case_act_explanations::approve,
+    );
+    route.post(
+        "/erp/juridico/cases/{case_id}/explicacoes/{id}/rejeitar",
+        law::case_act_explanations::reject,
+    );
 }
 
 fn deadline_routes(route: &mut Router) {

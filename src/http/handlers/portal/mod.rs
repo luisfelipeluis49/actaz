@@ -99,6 +99,17 @@ struct PortalMovementView {
 }
 
 #[derive(Serialize)]
+struct PortalCaseActExplanationView {
+    id: i64,
+    source_kind: String,
+    act_kind: String,
+    act_kind_label: &'static str,
+    act_date: Option<laravel::time::civil::Date>,
+    explanation: String,
+    approved_at: Option<String>,
+}
+
+#[derive(Serialize)]
 struct PortalDeadlineView {
     id: i64,
     title: String,

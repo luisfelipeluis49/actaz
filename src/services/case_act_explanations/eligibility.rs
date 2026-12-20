@@ -1,0 +1,184 @@
+//! Fail-closed eligibility, privacy, and historical-backfill checks (#220, ADR 0082).
+
+use laravel::crypt::Encrypted;
+use laravel::db::{self, FromRow};
+use laravel::time::civil::Date;
+
+use crate::models::case_act_explanation::{ACT_KINDS, SOURCE_PROCESS_MOVEMENT, SOURCE_PUBLICATION};
+use crate::models::confidentiality::LEVEL_NORMAL;
+use crate::models::{Contact, LegalCase, Publication};
+
+use super::guard::{StructuredActFacts, infer_act_kind};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackfillDecision {
+    Proceed,
+    SkipInitialBackfill,
+}
+
+/// Automatic/batch hooks MUST call this before generating drafts or notifying clients on process monitoring syncs.
+pub fn skip_if_initial_backfill(is_initial_backfill: bool) -> BackfillDecision {
+    if is_initial_backfill {
+        BackfillDecision::SkipInitialBackfill
+    } else {
+        BackfillDecision::Proceed
+    }
+}
+
+pub struct EligibleCase {
+    pub legal_case: LegalCase,
+    pub contact: Contact,
+}
+
+/// Fail-closed check: case must exist in `firm_id`, be unsealed (`!is_sealed`, `!strict_seal`, `normal`),
+/// have `portal_enabled = true`, and have an active non-anonymized linked `Contact`.
+pub async fn verify_case_eligibility(firm_id: i64, case_id: i64) -> laravel::Result<EligibleCase> {
+    let legal_case = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    ensure_case_is_unsealed_and_portal_enabled(&legal_case)?;
+    let contact_id = legal_case.contact_id.ok_or_else(|| {
+        laravel::abort_with(
+            422,
+            "O processo precisa de um cliente ativo vinculado para gerar explicações.",
+        )
+    })?;
+    let contact = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id) & Contact::anonymized_at.is_null())
+        .first()
+        .await?
+        .ok_or_else(|| {
+            laravel::abort_with(
+                422,
+                "O cliente vinculado ao processo não está ativo ou foi anonimizado.",
+            )
+        })?;
+    Ok(EligibleCase { legal_case, contact })
+}
+
+pub fn ensure_case_is_unsealed_and_portal_enabled(legal_case: &LegalCase) -> laravel::Result<()> {
+    if legal_case.is_sealed || legal_case.strict_seal || legal_case.confidentiality_level != LEVEL_NORMAL {
+        return Err(laravel::abort_with(
+            422,
+            "Explicações em linguagem simples não são permitidas em processos sigilosos ou confidenciais.",
+        ));
+    }
+    if !legal_case.portal_enabled {
+        return Err(laravel::abort_with(
+            422,
+            "Ative o Portal do Cliente neste processo antes de gerar explicações para o cliente.",
+        ));
+    }
+    Ok(())
+}
+
+pub struct LoadedSourceAct {
+    pub act_date: Option<Date>,
+    pub facts: StructuredActFacts,
+}
+
+#[derive(FromRow)]
+struct MovementSourceRow {
+    occurred_date: Date,
+    code: Option<String>,
+    description_encrypted: Encrypted<String>,
+    tribunal: String,
+}
+
+/// Loads structured facts for a publication or process movement belonging to `(firm_id, legal_case.id)`.
+pub async fn load_source_facts(
+    firm_id: i64,
+    legal_case: &LegalCase,
+    source_kind: &str,
+    source_id: i64,
+    requested_act_kind: Option<&str>,
+) -> laravel::Result<LoadedSourceAct> {
+    match source_kind {
+        SOURCE_PUBLICATION => load_publication_facts(firm_id, legal_case, source_id, requested_act_kind).await,
+        SOURCE_PROCESS_MOVEMENT => load_movement_facts(firm_id, legal_case, source_id, requested_act_kind).await,
+        _ => Err(laravel::abort_with(422, "Origem do ato processual inválida.")),
+    }
+}
+
+fn resolve_act_kind(requested: Option<&str>, source_kind: &str, text: &str) -> laravel::Result<String> {
+    match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(kind) if ACT_KINDS.contains(&kind) => Ok(kind.to_string()),
+        Some(_) => Err(laravel::abort_with(422, "Tipo de ato processual inválido.")),
+        None => Ok(infer_act_kind(source_kind, text).to_string()),
+    }
+}
+
+async fn load_publication_facts(
+    firm_id: i64,
+    legal_case: &LegalCase,
+    publication_id: i64,
+    requested_act_kind: Option<&str>,
+) -> laravel::Result<LoadedSourceAct> {
+    let pub_row = Publication::query()
+        .filter(
+            Publication::firm_id.eq(firm_id)
+                & Publication::id.eq(publication_id)
+                & Publication::legal_case_id.eq(Some(legal_case.id)),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let excerpt: String = pub_row.raw_text.chars().take(1500).collect();
+    let act_kind = resolve_act_kind(requested_act_kind, SOURCE_PUBLICATION, &excerpt)?;
+    let act_date = pub_row.publication_date.unwrap_or(pub_row.availability_date);
+    let mut extra = vec![pub_row.availability_date.to_string()];
+    if let Some(pub_date) = pub_row.publication_date {
+        extra.push(pub_date.to_string());
+    }
+    let facts = StructuredActFacts {
+        act_kind,
+        act_date: Some(act_date.to_string()),
+        case_number: legal_case.case_number.clone().or(pub_row.case_number),
+        court: legal_case.court.clone().or(Some(pub_row.tribunal)),
+        summary_excerpt: excerpt,
+        extra_allowed_facts: extra,
+    };
+    Ok(LoadedSourceAct {
+        act_date: Some(act_date),
+        facts,
+    })
+}
+
+async fn load_movement_facts(
+    firm_id: i64,
+    legal_case: &LegalCase,
+    movement_id: i64,
+    requested_act_kind: Option<&str>,
+) -> laravel::Result<LoadedSourceAct> {
+    let case_id = legal_case.id;
+    let row = db::query!(
+        "SELECT (m.occurred_at AT TIME ZONE 'America/Sao_Paulo')::date AS occurred_date,
+                m.code, m.description_encrypted, mon.tribunal
+         FROM process_movements m
+         JOIN process_monitors mon ON mon.firm_id = m.firm_id AND mon.id = m.monitor_id
+         WHERE m.firm_id = {firm_id} AND m.id = {movement_id} AND mon.legal_case_id = {case_id}"
+    )
+    .select_one_as::<MovementSourceRow>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let excerpt: String = row.description_encrypted.as_str().chars().take(1500).collect();
+    let act_kind = resolve_act_kind(requested_act_kind, SOURCE_PROCESS_MOVEMENT, &excerpt)?;
+    let mut extra = Vec::new();
+    if let Some(code) = row.code.filter(|c| !c.trim().is_empty()) {
+        extra.push(code);
+    }
+    let facts = StructuredActFacts {
+        act_kind,
+        act_date: Some(row.occurred_date.to_string()),
+        case_number: legal_case.case_number.clone(),
+        court: legal_case.court.clone().or(Some(row.tribunal)),
+        summary_excerpt: excerpt,
+        extra_allowed_facts: extra,
+    };
+    Ok(LoadedSourceAct {
+        act_date: Some(row.occurred_date),
+        facts,
+    })
+}

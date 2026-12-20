@@ -3,6 +3,7 @@ pub mod agent_runtime;
 pub mod appointment;
 pub mod caderno_run;
 pub mod calendar_entry;
+pub mod case_act_explanation;
 pub mod case_expense;
 pub mod case_fee;
 pub mod case_member;
@@ -82,6 +83,7 @@ pub use agent_runtime::{
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use caderno_run::{CadernoRun, CadernoRunPolicy};
 pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
+pub use case_act_explanation::{CaseActExplanation, CaseActExplanationPolicy};
 pub use case_expense::{CaseExpense, CaseExpensePolicy, CaseExpenseReceipt, CaseExpenseReceiptPolicy};
 pub use case_fee::{
     CaseFeeAgreement, CaseFeeAgreementPolicy, CaseFeeEvent, CaseFeeEventPolicy, SucumbenciaSplitAgreement,

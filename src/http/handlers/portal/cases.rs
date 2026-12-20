@@ -1,3 +1,4 @@
+use crate::models::case_act_explanation::{CaseActExplanation, STATUS_APPROVED, STATUS_SENT, act_kind_label_pt};
 use crate::models::{Deadline, DocumentRequirement, LegalCase, Publication, expected_kind_label_pt};
 use crate::services::portal::{self, AuthenticatedPortalClient};
 use laravel::inertia::{self, Page, props};
@@ -5,8 +6,9 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use super::{
-    PortalCaseSummary, PortalClient, PortalDeadlineView, PortalDocumentRequestView, PortalFirmView, PortalMovementView,
-    case_status_label_pt, deadline_kind_label_pt, request_ip, request_ua, requirement_portal_status_pt,
+    PortalCaseActExplanationView, PortalCaseSummary, PortalClient, PortalDeadlineView, PortalDocumentRequestView,
+    PortalFirmView, PortalMovementView, case_status_label_pt, deadline_kind_label_pt, request_ip, request_ua,
+    requirement_portal_status_pt,
 };
 
 const OPEN_REQUEST_STATUSES: [&str; 3] = ["pendente", "requer_atencao", "recusado"];
@@ -209,6 +211,40 @@ async fn find_portal_case(client: &AuthenticatedPortalClient, case_id: i64) -> l
         .ok_or_else(|| laravel::abort(404))
 }
 
+async fn portal_explanations(
+    client: &AuthenticatedPortalClient,
+    case_id: i64,
+) -> laravel::Result<Vec<PortalCaseActExplanationView>> {
+    let rows = CaseActExplanation::query()
+        .filter(
+            CaseActExplanation::firm_id.eq(client.firm.id)
+                & CaseActExplanation::legal_case_id.eq(case_id)
+                & CaseActExplanation::portal_visible.eq(true)
+                & CaseActExplanation::status.is_in(vec![STATUS_APPROVED.to_string(), STATUS_SENT.to_string()])
+                & CaseActExplanation::approved_text_encrypted.is_not_null(),
+        )
+        .order_by(CaseActExplanation::act_date.desc())
+        .order_by(CaseActExplanation::id.desc())
+        .limit(50)
+        .get()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|e| {
+            let explanation = e.approved_text_encrypted.as_ref()?.as_str().to_string();
+            Some(PortalCaseActExplanationView {
+                id: e.id,
+                source_kind: e.source_kind,
+                act_kind_label: act_kind_label_pt(&e.act_kind),
+                act_kind: e.act_kind,
+                act_date: e.act_date,
+                explanation,
+                approved_at: e.approved_at.map(|ts| ts.to_string()),
+            })
+        })
+        .collect())
+}
+
 pub async fn show_case(
     PortalClient(client): PortalClient,
     Params(case_id): Params<i64>,
@@ -217,22 +253,10 @@ pub async fn show_case(
     let legal_case = find_portal_case(&client, case_id).await?;
 
     let movements = portal_movements(&client, legal_case.id).await?;
+    let act_explanations = portal_explanations(&client, legal_case.id).await?;
     let deadlines = portal_deadlines(&client, legal_case.id).await?;
     let requests = portal_requests(&client, legal_case.id).await?;
-
-    let ip = request_ip(&request);
-    let ua = request_ua(&request);
-    portal::record_audit(
-        client.firm.id,
-        Some(client.contact.id),
-        Some(legal_case.id),
-        None,
-        "portal.case.viewed",
-        ip.as_deref(),
-        ua.as_deref(),
-        json!({}),
-    )
-    .await?;
+    record_case_view_audit(&client, legal_case.id, &request).await?;
 
     let open_requests = requests.iter().filter(|r| r.can_upload).count() as i64;
     let case_view = case_summary(legal_case, open_requests);
@@ -244,8 +268,29 @@ pub async fn show_case(
             contact_name => client.contact.name.clone(),
             legal_case => case_view,
             movements => movements,
+            act_explanations => act_explanations,
             deadlines => deadlines,
             document_requests => requests,
         },
     ))
+}
+
+async fn record_case_view_audit(
+    client: &AuthenticatedPortalClient,
+    case_id: i64,
+    request: &Request,
+) -> laravel::Result<()> {
+    let ip = request_ip(request);
+    let ua = request_ua(request);
+    portal::record_audit(
+        client.firm.id,
+        Some(client.contact.id),
+        Some(case_id),
+        None,
+        "portal.case.viewed",
+        ip.as_deref(),
+        ua.as_deref(),
+        json!({}),
+    )
+    .await
 }

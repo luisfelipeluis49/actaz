@@ -147,6 +147,10 @@ impl LegalCase {
             ))
             .await?;
             Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, id)).await?;
+            Box::pin(crate::services::case_act_explanations::revoke_for_sealed_case(
+                firm_id, id,
+            ))
+            .await?;
         }
         Ok(())
     }

@@ -177,6 +177,7 @@ async fn scrub_related_modules(firm_id: i64, contact_id: i64, client: bool) -> l
     .await?;
     crate::services::channel_capture::scrub_for_contact(firm_id, contact_id).await?;
     crate::services::publications::watchlist::lifecycle::erase_for_contact(firm_id, contact_id).await?;
+    crate::services::case_act_explanations::scrub_for_contact(firm_id, contact_id).await?;
     Ok(())
 }
 
