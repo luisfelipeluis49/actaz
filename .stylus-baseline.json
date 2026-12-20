@@ -4,7 +4,8 @@
         "tests/sealed_cases.rs": "sealed legal cases: never edit",
         "src/services/agents/gemini.rs": "agents dir stays at exactly 2 files; #213 asserts no Gemini URL elsewhere",
         "database/seeders/*": "seed data, not logic",
-        "database/migrations/*": "applied migrations are history: never refactored (owner 2026-12-18)"
+        "database/migrations/*": "applied migrations are history: never refactored (owner 2026-12-18)",
+        "resources/js/components/liquid-glass/*": "vendored Liquid Glass UI kit v3.4.12, copied verbatim: never edit (#379)"
     },
     "files": {
         "resources/js/components/site/PrivacyNotice.tsx": { "long_fns": 1 },
