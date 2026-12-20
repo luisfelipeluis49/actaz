@@ -5,7 +5,7 @@ use app::models::{Contact, FirmUser, Profile, User};
 use app::services::agents::LlmProvider;
 use app::services::case_act_explanations::{
     ApproveExplanationInput, approve_explanation, export_for_contact, merge_contact_in, pseudonymize_member_in,
-    rotate_encrypted_fields, scrub_for_contact,
+    rotate_encrypted_fields, scrub_for_contact, scrub_for_contact_in,
 };
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -97,11 +97,73 @@ async fn contact_merge_and_erasure_cover_explanations(_app: Application) -> lara
     Ok(())
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn rotate_encrypted_fields_handles_case_act_explanations_cleanly(_app: Application) -> laravel::Result<()> {
+const PREVIOUS_KEY: &str = "test-only-old-key-for-explan-220";
+
+fn app_with_previous_key() -> Application {
+    app::testing::configure()
+        .with_env("GEMINI_API_KEY", "synthetic-test-key")
+        .with_env("GEMINI_PAID_SERVICES", "true")
+        .with_env("APP_CIPHER", "AES-256-CBC")
+        .with_env("APP_PREVIOUS_KEYS", PREVIOUS_KEY)
+        .create()
+}
+
+#[laravel::test(app = app_with_previous_key)]
+async fn rotate_encrypted_fields_rewraps_all_three_columns_from_previous_key(_app: Application) -> laravel::Result<()> {
     let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
-    let _approved = create_approved_explanation(&fix, "Texto aprovado para rotação.").await?;
+    let approved = create_approved_explanation(&fix, "Texto aprovado para rotação.").await?;
+    let old = laravel::crypt::Encrypter::new(PREVIOUS_KEY, laravel::crypt::Cipher::Aes256Cbc)?;
+    let old_facts = old.encrypt_string("{\"act_kind\":\"despacho\"}")?;
+    let old_draft = old.encrypt_string("Rascunho antigo")?;
+    let old_approved = old.encrypt_string("Aprovado antigo")?;
+    query!(
+        "UPDATE case_act_explanations
+         SET structured_facts_json_encrypted = {old_facts},
+             draft_text_encrypted = {old_draft},
+             approved_text_encrypted = {old_approved}
+         WHERE id = {approved.id}"
+    )
+    .update()
+    .await?;
+
     let rotated = rotate_encrypted_fields().await?;
-    assert_eq!(rotated, 0);
+    assert!(rotated >= 1, "expected at least 1 rotated row, got {rotated}");
+    let after = CaseActExplanation::find_or_fail(approved.id).await?;
+    assert!(!after.structured_facts_json_encrypted.uses_previous_key());
+    assert!(!after.draft_text_encrypted.uses_previous_key());
+    assert!(!after.approved_text_encrypted.as_ref().unwrap().uses_previous_key());
+    assert_eq!(
+        after.structured_facts_json_encrypted.as_str(),
+        "{\"act_kind\":\"despacho\"}"
+    );
+    assert_eq!(after.draft_text_encrypted.as_str(), "Rascunho antigo");
+    assert_eq!(
+        after.approved_text_encrypted.as_ref().unwrap().as_str(),
+        "Aprovado antigo"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn scrub_for_contact_in_resets_guard_tokens_and_clears_publication_summary(
+    _app: Application,
+) -> laravel::Result<()> {
+    let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
+    let approved = create_approved_explanation(&fix, "Explicação aprovada para anonimização.").await?;
+    let rejected_tokens = json!(["R$ 50.000,00"]);
+    query!("UPDATE case_act_explanations SET guard_rejected_tokens_json = {rejected_tokens} WHERE id = {approved.id}")
+        .update()
+        .await?;
+
+    db::transaction(async |tx| scrub_for_contact_in(tx, fix.firm.id, fix.contact.id).await).await?;
+
+    let after = CaseActExplanation::find_or_fail(approved.id).await?;
+    assert!(after.contact_id.is_none());
+    assert!(!after.portal_visible);
+    assert!(after.guard_rejected_tokens().is_empty());
+    assert_eq!(after.draft_text_encrypted.as_str(), "[removido]");
+    let pub_row = app::models::Publication::find_or_fail(fix.publication.id).await?;
+    assert!(!pub_row.portal_visible);
+    assert!(pub_row.portal_summary_encrypted.is_none());
     Ok(())
 }

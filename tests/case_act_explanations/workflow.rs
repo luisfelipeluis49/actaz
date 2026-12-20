@@ -15,14 +15,20 @@ use crate::common::pii_support::{Capture, completion};
 
 use super::{app_with_gemini, login_portal_client, run_generate_for_publication, seed_open_case_with_publication};
 
+fn inertia_props(body: &str) -> serde_json::Value {
+    let marker = "<script data-page=\"app\" type=\"application/json\">";
+    let start = body.find(marker).expect("data-page script") + marker.len();
+    let end = start + body[start..].find("</script>").expect("end of data-page script");
+    serde_json::from_str(&body[start..end]).expect("page json")
+}
+
 async fn portal_explanations(app: &Application, login_res: &TestResponse, case_id: i64) -> Vec<serde_json::Value> {
     let res = app
         .get(format!("/portal/processos/{case_id}"))
         .with_cookies_from(login_res)
-        .header("X-Inertia", "true")
         .await;
     res.assert_ok();
-    res.json()["props"]["act_explanations"]
+    inertia_props(&res.text())["props"]["act_explanations"]
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -146,7 +152,6 @@ async fn whatsapp_outside_24h_uses_neutral_atualizacao_portal_template_and_requi
         fix.legal_case.id, draft.id
     );
     let body = json!({ "approved_text": "Texto confidencial.", "publish_to_portal": true, "send_whatsapp": true, "revision": draft.revision });
-
     app.post(&url)
         .acting_as(&fix.admin)
         .json(&body)
@@ -157,13 +162,108 @@ async fn whatsapp_outside_24h_uses_neutral_atualizacao_portal_template_and_requi
     query!("UPDATE whatsapp_threads SET opted_in_at = {now} WHERE id = {thread.id}")
         .update()
         .await?;
+    let no_portal = json!({ "approved_text": "Texto confidencial.", "publish_to_portal": false, "send_whatsapp": true, "revision": draft.revision });
     app.post(&url)
         .acting_as(&fix.admin)
-        .json(&body)
+        .json(&no_portal)
         .await
-        .assert_redirect_to(format!("/erp/juridico/cases/{}", fix.legal_case.id));
+        .assert_status(422);
+    app.post(&url).acting_as(&fix.admin).json(&body).await.assert_redirect();
 
     assert_sent_utility_template(&fake_wa, draft.id).await
+}
+
+async fn post_approve(
+    app: &Application,
+    fix: &super::CaseFixture,
+    explanation_id: i64,
+    text: &str,
+    publish_to_portal: bool,
+    revision: i64,
+) {
+    let url = format!(
+        "/erp/juridico/cases/{}/explicacoes/{explanation_id}/aprovar",
+        fix.legal_case.id
+    );
+    app.post(&url)
+        .acting_as(&fix.admin)
+        .json(json!({ "approved_text": text, "publish_to_portal": publish_to_portal, "send_whatsapp": false, "revision": revision }))
+        .await
+        .assert_redirect();
+}
+
+async fn assert_publication_portal_cleared(publication_id: i64) -> laravel::Result<()> {
+    let pub_row = app::models::Publication::find_or_fail(publication_id).await?;
+    assert!(!pub_row.portal_visible);
+    assert!(pub_row.portal_summary_encrypted.is_none());
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn downgrading_case_to_confidencial_hides_explanations_from_portal(app: Application) -> laravel::Result<()> {
+    let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
+    let draft = seed_simple_draft(&fix).await?;
+    let portal_login = login_portal_client(&app, &fix).await?;
+
+    post_approve(&app, &fix, draft.id, "Visível antes.", true, draft.revision).await;
+    assert_eq!(
+        portal_explanations(&app, &portal_login, fix.legal_case.id).await.len(),
+        1
+    );
+
+    app.patch(format!("/erp/juridico/cases/{}/confidencialidade", fix.legal_case.id))
+        .acting_as(&fix.admin)
+        .json(json!({ "confidentiality_level": "confidencial" }))
+        .await
+        .assert_redirect();
+
+    app.get(format!("/portal/processos/{}", fix.legal_case.id))
+        .with_cookies_from(&portal_login)
+        .await
+        .assert_status(404);
+    let updated = CaseActExplanation::find_or_fail(draft.id).await?;
+    assert!(!updated.portal_visible);
+    assert_eq!(updated.status, "rejected");
+    assert_publication_portal_cleared(fix.publication.id).await
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn unpublishing_and_rejecting_publication_explanation_clear_portal_summary(
+    app: Application,
+) -> laravel::Result<()> {
+    let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
+    let draft = seed_simple_draft(&fix).await?;
+    let portal_login = login_portal_client(&app, &fix).await?;
+
+    post_approve(&app, &fix, draft.id, "Publicado.", true, draft.revision).await;
+    assert_eq!(
+        portal_explanations(&app, &portal_login, fix.legal_case.id).await.len(),
+        1
+    );
+
+    post_approve(&app, &fix, draft.id, "Despublicado.", false, draft.revision + 1).await;
+    assert!(
+        portal_explanations(&app, &portal_login, fix.legal_case.id)
+            .await
+            .is_empty()
+    );
+    assert_publication_portal_cleared(fix.publication.id).await?;
+
+    post_approve(&app, &fix, draft.id, "Republicado.", true, draft.revision + 2).await;
+    app.post(format!(
+        "/erp/juridico/cases/{}/explicacoes/{}/rejeitar",
+        fix.legal_case.id, draft.id
+    ))
+    .acting_as(&fix.admin)
+    .json(json!({ "revision": draft.revision + 3 }))
+    .await
+    .assert_redirect();
+    assert!(
+        portal_explanations(&app, &portal_login, fix.legal_case.id)
+            .await
+            .is_empty()
+    );
+    assert_publication_portal_cleared(fix.publication.id).await
 }
 
 async fn seed_simple_draft(fix: &super::CaseFixture) -> laravel::Result<CaseActExplanation> {

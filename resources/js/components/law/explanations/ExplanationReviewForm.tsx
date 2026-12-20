@@ -8,7 +8,7 @@ import type { CaseActExplanationView } from './types';
 const t = explanationText.review;
 
 type ApproveData = { approved_text: string; publish_to_portal: boolean; send_whatsapp: boolean };
-type ReviewErrors = Partial<Record<'approved_text' | 'publish_to_portal' | 'send_whatsapp' | 'revision', string>>;
+type ReviewErrors = Record<string, string | undefined>;
 
 function Checkbox({
     checked,
@@ -38,13 +38,19 @@ function Checkbox({
 }
 
 function Alert({ messages }: { messages: (string | undefined)[] }) {
-    const shown = messages.filter(Boolean);
+    const shown = [...new Set(messages.filter(Boolean))];
     if (shown.length === 0) return null;
     return (
         <p role="alert" className="text-sm font-medium text-danger">
             {shown.join(' ')}
         </p>
     );
+}
+
+function fallbackErrorMessages(errors: ReviewErrors, skipKeys: string[] = []): string[] {
+    return Object.entries(errors)
+        .filter(([key, msg]) => !skipKeys.includes(key) && Boolean(msg))
+        .map(([, msg]) => msg as string);
 }
 
 function RejectButton({ caseId, explanation }: { caseId: number; explanation: CaseActExplanationView }) {
@@ -61,7 +67,7 @@ function RejectButton({ caseId, explanation }: { caseId: number; explanation: Ca
             <Button type="button" variant="secondary" onClick={reject} disabled={form.processing}>
                 {form.processing ? t.rejecting : t.reject}
             </Button>
-            <Alert messages={[errors.revision]} />
+            <Alert messages={fallbackErrorMessages(errors)} />
         </>
     );
 }
@@ -136,7 +142,7 @@ export default function ExplanationReviewForm({ caseId, explanation }: Props) {
                 />
             </FormField>
             <ChannelFields data={form.data} setChannel={(field, value) => form.setData(field, value)} />
-            <Alert messages={[errors.publish_to_portal, errors.send_whatsapp, errors.revision]} />
+            <Alert messages={fallbackErrorMessages(errors, ['approved_text'])} />
             <div className="flex flex-wrap items-start gap-2">
                 <Button type="submit" disabled={form.processing}>
                     {form.processing ? t.approving : form.data.send_whatsapp ? t.approveAndSend : t.approve}

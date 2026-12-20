@@ -124,18 +124,25 @@ async fn rotate_single_row(tx: &mut Transaction<'_>, row: &EncryptedTripleRow) -
     Ok(1)
 }
 
-/// Removes or scrubs explanations linked to an erased contact (CRM retention / erasure).
+/// Removes explanations linked to an erased contact and clears copied publication summaries.
 pub async fn scrub_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result<u64> {
-    db::query!(
-        "DELETE FROM case_act_explanations
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
-    )
-    .delete()
+    db::transaction(async |tx| {
+        clear_contact_publication_summaries_in(tx, firm_id, contact_id).await?;
+        tx.query(
+            "DELETE FROM case_act_explanations
+             WHERE firm_id = $1 AND contact_id = $2",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .delete()
+        .await
+    })
     .await
 }
 
-/// Transaction-scoped scrub for LGPD partial anonymization: hides from portal and scrubs encrypted text.
+/// Transaction-scoped scrub for LGPD partial anonymization: hides from portal, clears copied summaries, and scrubs text.
 pub async fn scrub_for_contact_in(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<u64> {
+    clear_contact_publication_summaries_in(tx, firm_id, contact_id).await?;
     let scrubbed = crypt::encrypt_string("[removido]")?;
     tx.query(
         "UPDATE case_act_explanations
@@ -144,6 +151,7 @@ pub async fn scrub_for_contact_in(tx: &mut Transaction<'_>, firm_id: i64, contac
              structured_facts_json_encrypted = $3,
              draft_text_encrypted = $3,
              approved_text_encrypted = NULL,
+             guard_rejected_tokens_json = '[]'::jsonb,
              status = 'rejected',
              updated_at = NOW()
          WHERE firm_id = $1 AND contact_id = $2",
@@ -153,6 +161,33 @@ pub async fn scrub_for_contact_in(tx: &mut Transaction<'_>, firm_id: i64, contac
     .bind(scrubbed)
     .update()
     .await
+}
+
+async fn clear_contact_publication_summaries_in(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE publications p
+         SET portal_visible = FALSE,
+             portal_summary_encrypted = NULL,
+             portal_summary_approved_by_id = NULL,
+             portal_summary_approved_at = NULL,
+             updated_at = NOW()
+         FROM case_act_explanations e
+         WHERE e.firm_id = $1
+           AND e.contact_id = $2
+           AND e.source_kind = 'publication'
+           AND p.firm_id = e.firm_id
+           AND p.id = e.source_id
+           AND p.legal_case_id = e.legal_case_id",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+    Ok(())
 }
 
 /// Moves contact references during CRM contact merge.

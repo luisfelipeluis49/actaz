@@ -66,3 +66,90 @@ fn all_static_fallback_templates_pass_numeric_guard_and_carry_disclaimer() {
         );
     }
 }
+
+fn date_only_facts() -> StructuredActFacts {
+    StructuredActFacts {
+        act_kind: "despacho".to_string(),
+        act_date: Some("2026-12-20".to_string()),
+        case_number: None,
+        court: Some("TJSP".to_string()),
+        summary_excerpt: "Despacho de mero expediente.".to_string(),
+        extra_allowed_facts: Vec::new(),
+    }
+}
+
+#[test]
+fn guard_never_leaks_date_components_into_standalone_numbers() {
+    let facts = date_only_facts();
+    assert_eq!(
+        verify_numeric_facts("Em 20/12/2026 o juízo proferiu despacho.", &facts),
+        GuardVerdict::Passed
+    );
+    let hallucinated = [
+        "Você tem 20 dias para responder.",
+        "O pagamento ocorre em 12 meses.",
+        "Multa de 20 reais por atraso.",
+        "Desconto de 20 % sobre o valor.",
+        "Refere-se à 12ª parcela.",
+        "Prazo marcado para 20/12.",
+        "Audiência às 12 horas.",
+        "Conforme art. nº 12 do código.",
+        "Veja §§ 12 e 20 do regulamento.",
+    ];
+    for candidate in hallucinated {
+        assert!(
+            matches!(verify_numeric_facts(candidate, &facts), GuardVerdict::Rejected { .. }),
+            "expected rejection for leaked date component: {candidate:?}"
+        );
+    }
+}
+
+#[test]
+fn guard_rejects_non_ascii_digits_written_numbers_roman_numerals_and_hardened_patterns() {
+    let facts = date_only_facts();
+    let cases = [
+        "O prazo é de ١٥ dias.",
+        "O prazo é de １５ dias.",
+        "Referência ¹⁵ no processo.",
+        "Desconto de ½ do valor.",
+        "Você tem quinze dias para responder.",
+        "A condenação foi de dez mil reais.",
+        "Incidirá cinquenta por cento de multa.",
+        "Aplica-se o inciso IX ao caso.",
+        "Fração de 0.500 aplicada.",
+        "Audiência marcada para 14h30min.",
+        "Conforme Lei Complementar 95.",
+        "Baseado no art. 1.022 do CPC/15.",
+        "Data inválida 2026-02-31 registrada.",
+    ];
+    for candidate in cases {
+        assert!(
+            matches!(verify_numeric_facts(candidate, &facts), GuardVerdict::Rejected { .. }),
+            "expected rejection for {candidate:?}"
+        );
+    }
+}
+
+#[test]
+fn guard_distinguishes_leading_zero_decimals_and_allows_grounded_hardened_tokens() {
+    let mut facts = date_only_facts();
+    facts.summary_excerpt =
+        "Audiência às 14:30:00 conforme art. 1.022, Lei Complementar 95, inciso IX, fator 0,5 e 500 unidades."
+            .to_string();
+    assert_eq!(
+        verify_numeric_facts(
+            "Audiência às 14h30min com base no art. 1022, Lei Complementar 95, inciso IX e fator 0.500.",
+            &facts,
+        ),
+        GuardVerdict::Passed
+    );
+    let mut only_500 = date_only_facts();
+    only_500.summary_excerpt = "Valor de 500 unidades.".to_string();
+    assert!(
+        matches!(
+            verify_numeric_facts("Fator 0.500 aplicado.", &only_500),
+            GuardVerdict::Rejected { .. }
+        ),
+        "0.500 must be normalized as 0.5, not 500"
+    );
+}

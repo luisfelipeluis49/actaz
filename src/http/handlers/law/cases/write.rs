@@ -352,6 +352,14 @@ async fn save_confidentiality(
         if target == LEVEL_CONFIDENCIAL {
             legal_case.add_initial_members(user.id).await?;
         }
+        if target != LEVEL_NORMAL {
+            Box::pin(crate::services::case_act_explanations::revoke_for_sealed_case(
+                firm_id,
+                legal_case.id,
+            ))
+            .await?;
+            Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id)).await?;
+        }
         let activity = "legal_case.confidentiality_changed";
         record_activity(
             Some(firm_id),

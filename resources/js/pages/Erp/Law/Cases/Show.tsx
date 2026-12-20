@@ -142,7 +142,7 @@ function MainColumn(props: Props) {
             {judicial && <CaseMovements caseId={c.id} />}
             <CaseActExplanationsSection
                 caseId={c.id}
-                isSealed={props.confidentiality.is_sealed}
+                isSealed={props.confidentiality.is_sealed || props.confidentiality.strict_seal}
                 canManage={props.can_manage}
                 explanations={props.act_explanations}
                 explainableActs={props.explainable_acts}

@@ -90,6 +90,27 @@ await test('sealed case hides the section completely, even with data', async () 
     assert.doesNotMatch(document.body.textContent, /linguagem simples/);
 });
 
+await test('strict_seal hides the section (defence in depth) and fallback server errors surface inline', async () => {
+    const confidentiality = { is_sealed: false, strict_seal: true };
+    await renderSection({
+        isSealed: confidentiality.is_sealed || confidentiality.strict_seal,
+        explanations: [explanation(1)],
+    });
+    assert.equal(Boolean($('#case-act-explanations')), false);
+
+    await renderSection({ explanations: [explanation(8)] });
+    globalThis.__INERTIA_ERRORS__ = { error: 'Falha inesperada ao gerar rascunho.' };
+    const genForm = $('form[aria-label="Gerar novo rascunho"]');
+    await act(() => setValue($('select[name="act"]', genForm), 'publication:12'));
+    await submit(genForm);
+    assert.equal(text('[role="alert"]', genForm), 'Falha inesperada ao gerar rascunho.');
+
+    globalThis.__INERTIA_ERRORS__ = { general: 'Conflito genérico no servidor.' };
+    const reviewForm = $('[data-review-form="8"]');
+    await submit(reviewForm);
+    assert.equal(text('[role="alert"]', reviewForm), 'Conflito genérico no servidor.');
+});
+
 await test('hidden when there is nothing to show; read-only viewers get no generate form', async () => {
     await renderSection({ explainableActs: [] });
     assert.equal(Boolean($('#case-act-explanations')), false);

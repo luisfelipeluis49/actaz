@@ -82,7 +82,6 @@ pub struct LoadedSourceAct {
 #[derive(FromRow)]
 struct MovementSourceRow {
     occurred_date: Date,
-    code: Option<String>,
     description_encrypted: Encrypted<String>,
     tribunal: String,
 }
@@ -155,7 +154,7 @@ async fn load_movement_facts(
     let case_id = legal_case.id;
     let row = db::query!(
         "SELECT (m.occurred_at AT TIME ZONE 'America/Sao_Paulo')::date AS occurred_date,
-                m.code, m.description_encrypted, mon.tribunal
+                m.description_encrypted, mon.tribunal
          FROM process_movements m
          JOIN process_monitors mon ON mon.firm_id = m.firm_id AND mon.id = m.monitor_id
          WHERE m.firm_id = {firm_id} AND m.id = {movement_id} AND mon.legal_case_id = {case_id}"
@@ -165,17 +164,13 @@ async fn load_movement_facts(
     .ok_or_else(|| laravel::abort(404))?;
     let excerpt: String = row.description_encrypted.as_str().chars().take(1500).collect();
     let act_kind = resolve_act_kind(requested_act_kind, SOURCE_PROCESS_MOVEMENT, &excerpt)?;
-    let mut extra = Vec::new();
-    if let Some(code) = row.code.filter(|c| !c.trim().is_empty()) {
-        extra.push(code);
-    }
     let facts = StructuredActFacts {
         act_kind,
         act_date: Some(row.occurred_date.to_string()),
         case_number: legal_case.case_number.clone(),
         court: legal_case.court.clone().or(Some(row.tribunal)),
         summary_excerpt: excerpt,
-        extra_allowed_facts: extra,
+        extra_allowed_facts: Vec::new(),
     };
     Ok(LoadedSourceAct {
         act_date: Some(row.occurred_date),

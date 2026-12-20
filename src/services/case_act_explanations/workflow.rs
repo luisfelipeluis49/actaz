@@ -55,7 +55,7 @@ pub async fn approve_explanation(
     }
     let eligible = verify_case_eligibility(input.firm_id, input.case_id).await?;
     let approved_enc = crypt::encrypt_string(trimmed)?;
-    let whatsapp_target = resolve_optional_whatsapp(&input, eligible.contact.id).await?;
+    let whatsapp_dispatch = resolve_optional_whatsapp(&input, eligible.contact.id, whatsapp_client).await?;
 
     Box::pin(db::transaction(async |tx| {
         apply_approval_tx(tx, &input, &approved_enc).await
@@ -63,22 +63,30 @@ pub async fn approve_explanation(
     .await?;
     log_approval(&input).await?;
 
-    if let Some((thread_id, mode)) = whatsapp_target {
-        let client =
-            whatsapp_client.ok_or_else(|| laravel::abort_with(422, "Cliente de WhatsApp indisponível para envio."))?;
+    if let Some((thread_id, mode, client)) = whatsapp_dispatch {
         dispatch_whatsapp_explanation(&input, thread_id, mode, trimmed, client).await?;
     }
     reload_explanation(input.firm_id, input.explanation_id).await
 }
 
-async fn resolve_optional_whatsapp(
+async fn resolve_optional_whatsapp<'a>(
     input: &ApproveExplanationInput<'_>,
     contact_id: i64,
-) -> laravel::Result<Option<(i64, &'static str)>> {
+    whatsapp_client: Option<&'a Arc<dyn WhatsappClient>>,
+) -> laravel::Result<Option<(i64, &'static str, &'a Arc<dyn WhatsappClient>)>> {
     if !input.send_whatsapp {
         return Ok(None);
     }
-    Ok(Some(resolve_whatsapp_target(input.firm_id, contact_id).await?))
+    let client =
+        whatsapp_client.ok_or_else(|| laravel::abort_with(422, "Cliente de WhatsApp indisponível para envio."))?;
+    let (thread_id, mode) = resolve_whatsapp_target(input.firm_id, contact_id).await?;
+    if mode == CHANNEL_UTILITY_TEMPLATE && !input.publish_to_portal {
+        return Err(laravel::abort_with(
+            422,
+            "Fora da janela de 24 horas, o aviso por WhatsApp direciona ao Portal do Cliente e exige publicação no Portal.",
+        ));
+    }
+    Ok(Some((thread_id, mode, client)))
 }
 
 async fn apply_approval_tx(
@@ -89,8 +97,20 @@ async fn apply_approval_tx(
     let locked = lock_explanation(tx, input.firm_id, input.case_id, input.explanation_id).await?;
     ensure_mutable_revision(&locked, input.expected_revision)?;
     update_approved_row(tx, input, approved_enc).await?;
-    if input.publish_to_portal && locked.source_kind == SOURCE_PUBLICATION {
-        sync_publication_portal_summary(tx, input.firm_id, locked.source_id, input.actor_user_id, approved_enc).await?;
+    if locked.source_kind == SOURCE_PUBLICATION {
+        if input.publish_to_portal {
+            sync_publication_portal_summary(
+                tx,
+                input.firm_id,
+                input.case_id,
+                locked.source_id,
+                input.actor_user_id,
+                approved_enc,
+            )
+            .await?;
+        } else {
+            clear_publication_portal_summary(tx, input.firm_id, input.case_id, locked.source_id).await?;
+        }
     }
     Ok(())
 }
@@ -104,22 +124,7 @@ pub async fn reject_explanation(
     expected_revision: i64,
 ) -> laravel::Result<CaseActExplanation> {
     db::transaction(async |tx| {
-        let locked = lock_explanation(tx, firm_id, case_id, explanation_id).await?;
-        ensure_mutable_revision(&locked, expected_revision)?;
-        tx.query(
-            "UPDATE case_act_explanations
-             SET status = $4, portal_visible = FALSE, rejected_by_user_id = $5,
-                 rejected_at = NOW(), revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $1 AND id = $2 AND revision = $3",
-        )
-        .bind(firm_id)
-        .bind(explanation_id)
-        .bind(expected_revision)
-        .bind(STATUS_REJECTED)
-        .bind(actor_user_id)
-        .update()
-        .await?;
-        Ok(())
+        apply_reject_tx(tx, firm_id, case_id, explanation_id, actor_user_id, expected_revision).await
     })
     .await?;
 
@@ -134,6 +139,35 @@ pub async fn reject_explanation(
     .await?;
 
     reload_explanation(firm_id, explanation_id).await
+}
+
+async fn apply_reject_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    case_id: i64,
+    explanation_id: i64,
+    actor_user_id: i64,
+    expected_revision: i64,
+) -> laravel::Result<()> {
+    let locked = lock_explanation(tx, firm_id, case_id, explanation_id).await?;
+    ensure_mutable_revision(&locked, expected_revision)?;
+    tx.query(
+        "UPDATE case_act_explanations
+         SET status = $4, portal_visible = FALSE, rejected_by_user_id = $5,
+             rejected_at = NOW(), revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = $1 AND id = $2 AND revision = $3",
+    )
+    .bind(firm_id)
+    .bind(explanation_id)
+    .bind(expected_revision)
+    .bind(STATUS_REJECTED)
+    .bind(actor_user_id)
+    .update()
+    .await?;
+    if locked.source_kind == SOURCE_PUBLICATION {
+        clear_publication_portal_summary(tx, firm_id, case_id, locked.source_id).await?;
+    }
+    Ok(())
 }
 
 async fn lock_explanation(
@@ -207,6 +241,7 @@ async fn update_approved_row(
 async fn sync_publication_portal_summary(
     tx: &mut Transaction<'_>,
     firm_id: i64,
+    case_id: i64,
     publication_id: i64,
     actor_user_id: i64,
     approved_enc: &str,
@@ -214,16 +249,40 @@ async fn sync_publication_portal_summary(
     tx.query(
         "UPDATE publications
          SET portal_visible = TRUE,
-             portal_summary_encrypted = $3,
-             portal_summary_approved_by_id = $4,
+             portal_summary_encrypted = $4,
+             portal_summary_approved_by_id = $5,
              portal_summary_approved_at = NOW(),
              updated_at = NOW()
-         WHERE firm_id = $1 AND id = $2",
+         WHERE firm_id = $1 AND id = $2 AND legal_case_id = $3",
     )
     .bind(firm_id)
     .bind(publication_id)
+    .bind(case_id)
     .bind(approved_enc)
     .bind(actor_user_id)
+    .update()
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn clear_publication_portal_summary(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    case_id: i64,
+    publication_id: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE publications
+         SET portal_visible = FALSE,
+             portal_summary_encrypted = NULL,
+             portal_summary_approved_by_id = NULL,
+             portal_summary_approved_at = NULL,
+             updated_at = NOW()
+         WHERE firm_id = $1 AND id = $2 AND legal_case_id = $3",
+    )
+    .bind(firm_id)
+    .bind(publication_id)
+    .bind(case_id)
     .update()
     .await?;
     Ok(())
@@ -285,23 +344,25 @@ async fn dispatch_whatsapp_explanation(
 
 async fn mark_explanation_sent(input: &ApproveExplanationInput<'_>, mode: &'static str) -> laravel::Result<()> {
     let (firm_id, explanation_id) = (input.firm_id, input.explanation_id);
-    db::query!(
+    let updated = db::query!(
         "UPDATE case_act_explanations
          SET status = {STATUS_SENT}, whatsapp_sent_at = NOW(), whatsapp_channel_mode = {mode},
              revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {explanation_id}"
+         WHERE firm_id = {firm_id} AND id = {explanation_id} AND status = {STATUS_APPROVED}"
     )
     .update()
     .await?;
-    record_activity(
-        Some(firm_id),
-        Some(input.actor_user_id),
-        "case_act_explanation.sent",
-        Some("case_act_explanation"),
-        Some(explanation_id),
-        json!({ "explanation_id": explanation_id, "case_id": input.case_id, "channel_mode": mode }),
-    )
-    .await?;
+    if updated == 1 {
+        record_activity(
+            Some(firm_id),
+            Some(input.actor_user_id),
+            "case_act_explanation.sent",
+            Some("case_act_explanation"),
+            Some(explanation_id),
+            json!({ "explanation_id": explanation_id, "case_id": input.case_id, "channel_mode": mode }),
+        )
+        .await?;
+    }
     Ok(())
 }
 

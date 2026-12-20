@@ -1,4 +1,5 @@
 use crate::models::case_act_explanation::{CaseActExplanation, STATUS_APPROVED, STATUS_SENT, act_kind_label_pt};
+use crate::models::confidentiality::LEVEL_NORMAL;
 use crate::models::{Deadline, DocumentRequirement, LegalCase, Publication, expected_kind_label_pt};
 use crate::services::portal::{self, AuthenticatedPortalClient};
 use laravel::inertia::{self, Page, props};
@@ -67,7 +68,9 @@ pub async fn index(PortalClient(client): PortalClient) -> laravel::Result<Page> 
             LegalCase::firm_id.eq(client.firm.id)
                 & LegalCase::contact_id.eq(Some(client.contact.id))
                 & LegalCase::portal_enabled.eq(true)
-                & LegalCase::is_sealed.eq(false),
+                & LegalCase::is_sealed.eq(false)
+                & LegalCase::strict_seal.eq(false)
+                & LegalCase::confidentiality_level.eq(LEVEL_NORMAL),
         )
         .order_by(LegalCase::updated_at.desc())
         .order_by(LegalCase::id.desc())
@@ -204,7 +207,9 @@ async fn find_portal_case(client: &AuthenticatedPortalClient, case_id: i64) -> l
                 & LegalCase::id.eq(case_id)
                 & LegalCase::contact_id.eq(Some(client.contact.id))
                 & LegalCase::portal_enabled.eq(true)
-                & LegalCase::is_sealed.eq(false),
+                & LegalCase::is_sealed.eq(false)
+                & LegalCase::strict_seal.eq(false)
+                & LegalCase::confidentiality_level.eq(LEVEL_NORMAL),
         )
         .first()
         .await?

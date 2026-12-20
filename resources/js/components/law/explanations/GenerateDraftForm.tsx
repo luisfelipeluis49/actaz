@@ -9,7 +9,7 @@ import type { ExplainableActView } from './types';
 const t = explanationText.generate;
 
 type GenerateData = { act: string; act_kind: string };
-type GenerateErrors = Partial<Record<'act' | 'source_kind' | 'source_id' | 'act_kind', string>>;
+type GenerateErrors = Record<string, string | undefined>;
 
 function actKey(act: Pick<ExplainableActView, 'source_kind' | 'source_id'>): string {
     return `${act.source_kind}:${act.source_id}`;
@@ -27,7 +27,13 @@ function toPayload(data: GenerateData) {
 }
 
 function FormErrors({ errors }: { errors: GenerateErrors }) {
-    const messages = [errors.source_kind, errors.source_id].filter(Boolean);
+    const messages = [
+        ...new Set(
+            Object.entries(errors)
+                .filter(([key, msg]) => key !== 'act' && key !== 'act_kind' && Boolean(msg))
+                .map(([, msg]) => msg as string),
+        ),
+    ];
     if (messages.length === 0) return null;
     return (
         <p role="alert" className="text-sm text-danger sm:col-span-2">
