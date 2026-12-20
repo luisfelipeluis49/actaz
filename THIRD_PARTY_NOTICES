@@ -5,25 +5,20 @@ This file lists third-party source code copied or adapted into this repository (
 Cargo dependencies, whose licenses ship with the packages).
 
 
-Liquid Glass
-------------
+Liquid Glass UI
+---------------
 
-Project:  https://github.com/bilalgursen/liquid-glass
-Commit:   eb79ea775ff7f099145a2731c4468dc756337fbf (pinned; no later upstream change is included)
+Project:  https://github.com/bilalgursen/liquid-glass (https://liquidglass.onemorethink.dev)
+Version:  v3.4.12 (shadcn registry item https://liquidglass.onemorethink.dev/r/liquid-glass.json,
+          fetched 2026-12-20)
 License:  MIT
 
-Adapted, not copied verbatim:
-  - src/components/liquid-glass/engine.ts
-      the single shared WebGL2 context pattern (one context draws every glass surface and
-      copies the result into each surface's own 2D canvas), the rounded-box signed distance
-      function, and much simplified versions of the rim-line, top-reflection and fresnel
-      lighting terms of its fragment shader. The upstream backdrop sampling (refraction) was
-      not ported: ActaZ blurs the backdrop with CSS and does not refract it.
-    -> resources/js/lib/liquid-glass/manager.ts
-    -> resources/js/lib/liquid-glass/shaders.ts
+Copied verbatim (the kit's one rule: customise only through props and class names):
+  - src/components/liquid-glass/**  -> resources/js/components/liquid-glass/**
+The folder is excluded from formatting and linting so it stays byte-identical to upstream.
+It needs @ui-sdk/core and @ui-sdk/react at the exact version the registry pins.
 
-Not used: the DOM snapshot, the gooey droplet and spring physics, the controls, every React
-component, the @ui-sdk/* packages, and all images, icons and screenshots of the upstream project.
+The earlier partial adaptation (resources/js/lib/liquid-glass/, #207) was removed in #379.
 
 MIT License
 

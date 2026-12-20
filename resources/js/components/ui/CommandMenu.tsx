@@ -16,7 +16,7 @@ export type CommandMenuProps = {
     groups: CommandGroup[];
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
-    /** Listen for ⌘K / Ctrl+K on the document. Default true. */
+    /** Listen for the command shortcut (⌘K on Apple platforms, Ctrl+K elsewhere; both are accepted). Default true. */
     shortcut?: boolean;
     label?: string;
     placeholder?: string;
@@ -200,7 +200,7 @@ function CommandPalette({ groups, label, placeholder, onClose }: PaletteProps) {
 }
 
 /**
- * ⌘K / Ctrl+K command palette: a modal (native <dialog>) with glass chrome and a solid result
+ * Command palette (⌘K on Apple platforms, Ctrl+K elsewhere): a modal (native <dialog>) with glass chrome and a solid result
  * list. Combobox pattern: focus stays in the search field, ArrowUp/ArrowDown move the active
  * option (`aria-activedescendant`), Enter runs it, Escape closes. Accent-insensitive search.
  */

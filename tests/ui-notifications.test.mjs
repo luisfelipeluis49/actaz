@@ -43,7 +43,7 @@ const buttonByText = (root, text) => [...root.querySelectorAll('button')].find((
 await test('bell: no props means no badge, plain name, and no router calls on mount', async () => {
     await renderShell();
     assert.equal(bell().getAttribute('aria-label'), 'Notificações');
-    assert.equal(bell().querySelector('[data-bell="badge"]'), null);
+    assert.equal(bell().parentElement.querySelector('[data-bell="badge"]'), null);
     assert.equal(bell().getAttribute('aria-expanded'), 'false');
     assert.deepEqual(globalThis.__INERTIA_CALLS__, []);
 });
@@ -52,12 +52,12 @@ await test('bell: badge and accessible name reflect the unread count (99+ cap, p
     await renderShell({ notifications: [note(1)], unread_notifications_count: 1 });
     assert.equal(bell().getAttribute('aria-label'), 'Notificações (1 não lida)');
     await renderShell({ notifications: [note(1), note(2), note(3)], unread_notifications_count: 3 });
-    const badge = bell().querySelector('[data-bell="badge"]');
+    const badge = bell().parentElement.querySelector('[data-bell="badge"]');
     assert.equal(bell().getAttribute('aria-label'), 'Notificações (3 não lidas)');
     assert.equal(badge.textContent, '3');
     assert.equal(badge.getAttribute('aria-hidden'), 'true', 'count is not read twice');
     await renderShell({ notifications: [note(1)], unread_notifications_count: 250 });
-    assert.equal(bell().querySelector('[data-bell="badge"]').textContent, '99+');
+    assert.equal(bell().parentElement.querySelector('[data-bell="badge"]').textContent, '99+');
     assert.equal(bell().getAttribute('aria-label'), 'Notificações (250 não lidas)');
 });
 
@@ -122,11 +122,14 @@ await test('command menu offers "Notificações" as a quick action', async () =>
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [['visit', '/erp/notificacoes']]);
 });
 
-await test('top bar: bell is the rightmost control and the Menu text hides visually below sm', async () => {
+await test('top bar: bell is in the end group and the Menu text hides visually below sm', async () => {
     const view = await renderShell();
     const bar = view.container.querySelector('header[data-shell="topbar"]');
-    const last = bar.lastElementChild;
-    assert.ok(last.contains(bell()), 'end-aligned popover cannot spill off the left edge');
+    const end = [...bar.children].slice(-2);
+    assert.ok(
+        end.some((child) => child.contains(bell())),
+        'the bell sits in the end group, beside the primary action',
+    );
     const menu = bar.querySelector('[data-shell="menu-button"]');
     assert.match(menu.querySelector('span').className, /max-sm:sr-only/);
     assert.equal(menu.textContent.trim(), 'Menu', 'accessible name kept');

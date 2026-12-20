@@ -3,6 +3,9 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        {% if page.component is not startingwith("Site/") %}
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+        {% endif %}
         {% if page.component is not startingwith("Site/") and page.component is not startingwith("Marketing/") %}
         <script>
             (function () {

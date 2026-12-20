@@ -11,10 +11,10 @@ The public website (`Site/*`) **does not use this system**. It keeps its Figma t
 | `resources/css/app.css` | Raw tokens (`--ax-*` on `:root` and `:root[data-theme='dark']`), Tailwind mapping (`@theme inline`), glass material, a11y media fallbacks |
 | `resources/views/app.html` | No-FOUC inline script, for pages outside `Site/` and `Marketing/` only |
 | `resources/js/lib/theme.ts` | Theme preference logic (pure, SSR-safe) |
-| `resources/js/lib/liquid-glass/` | Capability resolver, WebGL2 budget, shared WebGL2 manager, shaders, React hooks |
+| `resources/js/components/liquid-glass/` | Vendored Liquid Glass UI kit (controls). The only WebGL engine; do not edit |
 | `resources/js/components/ui/` | Primitives, exported from `index.ts` |
 | `tests/ui-*.test.mjs` | Contrast, theme, glass and primitive a11y tests (`npm run test:js`) |
-| `THIRD_PARTY_NOTICES` | MIT notice for the adapted liquid-glass code |
+| `THIRD_PARTY_NOTICES` | MIT notice for the vendored liquid-glass kit |
 
 ## 2. Tokens
 
@@ -55,7 +55,7 @@ Every text pair is ≥ 4.5:1, and every UI pair is ≥ 3:1, in both themes on `b
 | Spacing | Tailwind's scale, plus `gap-stack` (1rem), `p-gutter` (1.5rem), `py-section` (2.5rem) |
 | Easing | `ease-standard`, `ease-emphasized`, `ease-exit` |
 | Durations | `--ax-duration-fast` 120ms, `--ax-duration-base` 200ms, `--ax-duration-slow` 320ms |
-| Glass | `--ax-glass-frosted` / `--ax-glass-clear` (tint), `--ax-glass-solid` (fallback), blur 18px / 8px, saturate 1.6 |
+| Glass | `--ax-glass-frosted` / `--ax-glass-clear` (tint), `--ax-glass-solid` (fallback), blur 14px / 8px, saturate 1.8 |
 
 Under `prefers-reduced-motion: reduce`, every transition and animation inside `[data-ui-app]` (plus `.ax-glass` and `.ax-motion`) is instant.
 
@@ -99,22 +99,25 @@ Levels:
 
 Dialogs use glass for the chrome (header, edge) and a solid `bg-surface` body. A table has no glass option at all.
 
-## 5. Liquid-glass engine and fallbacks
+## 5. Glass: CSS surfaces and the Liquid Glass kit
 
-`resolveGlassMode(level, environment)` is pure and tested. It returns one of these modes:
+Two layers, never mixed on one element:
+
+- **Chrome surfaces (CSS):** `GlassSurface` (popovers, dialogs, tabs, toasts, KPI hero cards) is a CSS-only material. A white sheen gradient (`.62` to `.2` alpha, `.14` to `.04` in dark) over the `--ax-glass-*` tint, `backdrop-filter: blur(14px) saturate(1.8)`, an inset top highlight, an inset hairline and a soft shadow. It has no WebGL.
+- **Controls (vendored kit):** buttons, menus, dropdowns, search and similar controls use the Liquid Glass UI kit in `resources/js/components/liquid-glass/` (copied verbatim, customised only with props and classes). It is the only WebGL engine on a page. The old home-grown `lib/liquid-glass` was removed in #379.
+
+`GlassSurface` renders `data-glass` (`frosted`, `clear` or `none`) and `data-glass-mode`:
 
 | Mode | When | Rendering |
 | --- | --- | --- |
-| `solid-contrast` | `forced-colors: active` or `prefers-contrast: more` | Opaque `surface`, strong border, no blur. Uses `Canvas`/`CanvasText` in forced colors |
+| `css` | Default for `frosted` and `clear` | Sheen, backdrop blur, rim and hairline |
 | `solid` | Level `none`, `prefers-reduced-transparency: reduce`, or no `backdrop-filter` support | Opaque `--ax-glass-solid` |
-| `css` | No WebGL2, WebGL turned off (`glassSettings.webglDisabled`), the WebGL budget spent, context lost, or dialogs | CSS `backdrop-filter` blur and tint |
-| `webgl` | Everything is available | CSS blur plus the WebGL2 lighting layer (rim, top reflection, specular, edge shade) |
+| `solid-contrast` | `forced-colors: active` or `prefers-contrast: more` | Opaque `surface`, strong border, no blur. Uses `Canvas`/`CanvasText` in forced colors |
 
-- **Reduced motion:** the lighting layer never animates. It paints once per resize or theme change. Without reduced motion, it follows the pointer (one frame per `pointermove`). There is no continuous loop.
-- **One WebGL2 context for the whole app:** `getGlassManager()` is a lazy singleton that owns one canvas and one context. It renders each surface and copies the result into that surface's own 2D canvas. At most `MAX_WEBGL_SURFACES` (6) surfaces hold a slot at once, and the rest get CSS glass. Fixed chrome mounts first and keeps its slots. Dialogs and the command menu never take a slot. If the context is lost, every surface drops to CSS.
-- The same fallbacks also exist as CSS media queries, so they apply before hydration and when JS fails. Server and first client renders assume `css` mode.
-- The engine is adapted (MIT) from `bilalgursen/liquid-glass` at `eb79ea775ff7f099145a2731c4468dc756337fbf`; see `THIRD_PARTY_NOTICES`. **No refraction yet.** Unlike upstream, it never snapshots or samples the page, so nothing behind the glass is bent. The backdrop blur is CSS, and WebGL only paints lighting over it (rim line, top reflection, specular, edge shade). No `@ui-sdk/*` package is used. If true edge refraction is wanted later, port upstream `controls/glass/refractionMap.ts` to bake a displacement map for an SVG `feDisplacementMap` inside `backdrop-filter`. Only Chromium supports that, so it must be feature-detected, keeping the current CSS blur everywhere else.
-- The highlight constants (`TOP_GAIN`, `SPEC_GAIN`, `DARK_DIM` in `shaders.ts`) are part of the contrast test: text on lit glass must stay AA.
+- The `solid` and `solid-contrast` fallbacks are CSS media queries and an `@supports` rule in `resources/css/app.css`, so they apply before hydration and without JavaScript. The attribute starts at `css` (or `solid` for level `none`) and the CSS overrides it.
+- Under reduced motion every `.ax-glass` transition is instant.
+- The contrast test (`tests/ui-tokens-contrast.test.mjs`) checks text on glass over the worst-case backdrops, including the dark sheen parsed from `app.css`.
+- Keyboard shortcuts show the OS key: `useCommandShortcut()` returns `⌘K` on macOS, iOS and iPadOS and `Ctrl K` elsewhere. `isCommandShortcut` accepts both modifiers.
 
 ## 6. Primitives API
 
@@ -134,7 +137,7 @@ Import everything from `@/components/ui` (or a relative path). All copy is pt-BR
 | `ToastProvider`, `useToast()` | `notify({ title, description?, tone?, duration? }) → id`, `dismiss(id)` | Always-mounted `role="status"` (polite) and `role="alert"` (danger) regions. Close button "Fechar notificação". Escape closes. Hover or focus pauses. `danger` toasts stay until dismissed. Default 6s |
 | `Popover` | `trigger` (a button element), `label`, `align` `start`·`end`, `open`/`onOpenChange` | Trigger gets `aria-expanded`, `aria-controls`, `aria-haspopup`. Focus moves into the panel. Escape closes and returns focus. Outside click closes |
 | `CommandMenu` | `groups: { id, label, items: { id, label, keywords?, hint?, onSelect }[] }[]`, `open`/`onOpenChange`, `shortcut` (⌘K/Ctrl+K, default on), `label`, `placeholder` | Modal combobox: `aria-activedescendant`, ↑/↓ wrap, Enter runs, Escape closes. Grouped `listbox`. Accent-insensitive search ("acao" → "Nova ação"). Result count in `role="status"` |
-| `GlassSurface` | `level`, `as` (`div`·`aside`·`header`·`nav`·`section`·`footer`), `radius` (px, for the optics) | Exposes `data-glass` and `data-glass-mode`. Fallbacks as in §5 |
+| `GlassSurface` | `level`, `as` (`div`·`aside`·`header`·`nav`·`section`·`footer`), `radius` (accepted, unused: the corner comes from `rounded-*`) | Exposes `data-glass` and `data-glass-mode`. CSS only; fallbacks as in §5 |
 | `ThemeProvider`, `useTheme`, `ThemeToggle` | `ThemeToggle showLabels` | `role="group" aria-label="Tema"`, three `aria-pressed` buttons: Claro, Escuro, Sistema |
 
 Helpers: `cn()`, `focusFirst()`, `focusableIn()`, `nextRovingIndex()`, `filterCommandGroups()`, `normalizeSearch()`.

@@ -5,21 +5,18 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const css = readFileSync(new URL('../resources/css/app.css', import.meta.url), 'utf8');
-const shader = readFileSync(new URL('../resources/js/lib/liquid-glass/shaders.ts', import.meta.url), 'utf8');
-
-function shaderNumber(pattern) {
-    const match = shader.match(pattern);
-    assert.ok(match, `shaders.ts lacks ${pattern}`);
+// The CSS glass lays a white sheen over the tint (resources/css/app.css, `.ax-glass`). White only
+// helps dark text on a light tint, but it lightens a dark tint under light text, so the dark theme
+// is checked at the sheen's peak alpha, parsed from the stylesheet itself.
+function sheenPeak(selector) {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, `missing ${selector} block`);
+    const match = css.slice(start, css.indexOf('}', start)).match(/--ax-glass-sheen-top:\s*([\d.]+)/);
+    assert.ok(match, `${selector} lacks --ax-glass-sheen-top`);
     return Number(match[1]);
 }
 
-// Peak white the WebGL2 optics add over text (top reflection + specular, away from the rim).
-const HIGHLIGHT = shaderNumber(/TOP_GAIN = ([\d.]+)/) + shaderNumber(/SPEC_GAIN = ([\d.]+)/);
-const DARK_DIM = shaderNumber(/DARK_DIM = ([\d.]+)/);
-const STRENGTH = {
-    'glass-frosted': shaderNumber(/FROSTED_STRENGTH = ([\d.]+)/),
-    'glass-clear': shaderNumber(/CLEAR_STRENGTH = ([\d.]+)/),
-};
+const DARK_SHEEN = sheenPeak(":root[data-theme='dark'] .ax-glass");
 
 function block(selector) {
     const start = css.indexOf(`${selector} {`);
@@ -80,7 +77,7 @@ for (const [mode, tokens] of Object.entries(themes)) {
         assert.deepEqual(failures, []);
     });
 
-    await test(`${mode}: text on glass stays AA over the worst-case backdrops, with the WebGL highlight, and on the solid fallback`, () => {
+    await test(`${mode}: text on glass stays AA over the worst-case backdrops, with the CSS sheen, and on the solid fallback`, () => {
         const backdrops = [
             [0, 0, 0, 1],
             [255, 255, 255, 1],
@@ -92,7 +89,7 @@ for (const [mode, tokens] of Object.entries(themes)) {
             { level: 'glass-clear', texts: ['foreground'] },
         ];
         for (const { level, texts } of checks) {
-            const glow = HIGHLIGHT * STRENGTH[level] * (mode === 'dark' ? DARK_DIM : 1);
+            const glow = mode === 'dark' ? DARK_SHEEN : 0;
             for (const backdrop of backdrops) {
                 const tinted = over(rgb(tokens[level]), backdrop);
                 for (const fill of [tinted, over([255, 255, 255, glow], tinted)]) {
