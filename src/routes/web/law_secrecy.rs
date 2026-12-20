@@ -142,6 +142,14 @@ fn public_data_extraction(route: &mut Router) {
         "/erp/juridico/cases/{case_id}/andamentos/{id}/triagem",
         law::process_monitoring::triage,
     );
+    route.post(
+        "/erp/juridico/cases/{id}/monitoramento-sigiloso/autorizar",
+        law::process_monitoring::authorize_sealed,
+    );
+    route.post(
+        "/erp/juridico/cases/{id}/monitoramento-sigiloso/revogar",
+        law::process_monitoring::revoke_sealed,
+    );
     // Jurimetrics (#71, ADR 0071): historical outcome statistics, no model
     route.get("/erp/juridico/jurimetria", law::jurimetrics::index);
 }

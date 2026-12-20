@@ -94,3 +94,14 @@ the owner and legal have not approved. Until they decide, monitoring of sealed c
 - The daily sweep skips every existing monitor whose case is sealed (for example, a case sealed after monitoring began).
   The monitor stays, inactive in effect, and resumes if the case is unsealed.
 - Reversing this needs owner and legal sign-off, recorded here.
+
+## Amendment (2026-12-19): Per-case admin opt-in for sealed cases (#204)
+
+Per owner decision (2026-12-10), the total ban above is replaced by an **explicit, revocable per-case Administrator opt-in**:
+
+- **Default off:** every sealed case (`is_sealed = TRUE`) starts with `sealed_monitoring_opted_in = FALSE` (and sealing or re-sealing a case resets any prior opt-in). Without opt-in, `enable()` refuses the case, `candidate_cases()` excludes it, and the daily sweep skips any pre-existing monitor.
+- **Administrator-only opt-in:** only an active firm **Administrator** who can see the case (`LegalCase::find_visible` → uniform `404` otherwise, then `LegalCasePolicy::manage_sealed_monitoring`) may authorize monitoring via `POST /erp/juridico/cases/{id}/monitoramento-sigiloso/autorizar`, providing a justification (5–500 chars) and the case's `revision`.
+- **Encrypted justification & audit log:** the justification is encrypted at rest (`legal_cases.sealed_monitoring_reason_encrypted`, rotated by `sealed:rotate-keys`), and an append-only `activity_log` entry (`process_monitor.sealed_opt_in_granted`) records who, when, and `legal_case_id` without logging the sealed title, CNJ, or unencrypted reason.
+- **CNJ-only disclosure:** once opted in and monitored, `MovementQuery` still sends **only** the 20-digit CNJ number and `J.TR` court code to the aggregator. Imported movements remain encrypted at rest and notifications remain restricted to authorized visible members with no case text.
+- **Instant revocation:** an Administrator may revoke via `POST /erp/juridico/cases/{id}/monitoramento-sigiloso/revogar`. In the same database transaction, `sealed_monitoring_opted_in` is cleared, `sealed_monitoring_revoked_at/by` are stamped, any active `process_monitors` row for the case is deactivated (`active = FALSE`), and `process_monitor.sealed_opt_in_revoked` is written to `activity_log`.
+- **Member removal:** `member_removal.rs` nulls out `sealed_monitoring_opted_in_by` and `sealed_monitoring_revoked_by` when an administrator leaves the firm; audit history remains in `activity_log`.

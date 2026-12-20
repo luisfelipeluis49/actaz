@@ -7,7 +7,8 @@
 //!   rows that were actually inserted count as new and notify, so a retry or a second worker sends nothing twice.
 //! - The first check of a monitor imports the history as `lida` (a baseline) and sends no notification; only
 //!   movements discovered later are `nova`.
-//! - Sealed cases are skipped (ADR 0073, amendment): their CNJ number is never sent to the provider.
+//! - Sealed cases are skipped unless an Administrator has explicitly opted the case in (#204, ADR 0073 amendment):
+//!   without opt-in, their CNJ number is never sent to the provider.
 //! - Logs counts only. Movement text, CNJ numbers and provider answers never reach logs or error reports.
 
 use laravel::crypt::Encrypted;
@@ -44,18 +45,7 @@ struct DueMonitor {
 
 pub async fn sweep(source: &dyn ProcessDataSource, limiter: &ProviderLimiter) -> laravel::Result<SweepReport> {
     let key = source.key();
-    let due = query!(
-        "SELECT firm_id, id, cnj_number_encrypted, tribunal
-            FROM process_monitors
-            WHERE active AND provider = {key}
-                AND NOT EXISTS (SELECT 1 FROM legal_cases AS c WHERE c.firm_id = process_monitors.firm_id
-                    AND c.id = process_monitors.legal_case_id AND c.is_sealed)
-                AND (last_checked_at IS NULL OR last_checked_at <= now() - interval '20 hours')
-            ORDER BY last_checked_at ASC NULLS FIRST, id ASC
-            LIMIT {MAX_PER_RUN}"
-    )
-    .select_as::<DueMonitor>()
-    .await?;
+    let due = due_monitors(key).await?;
 
     let mut report = SweepReport::default();
     for monitor in due {
@@ -77,6 +67,26 @@ pub async fn sweep(source: &dyn ProcessDataSource, limiter: &ProviderLimiter) ->
         }
     }
     Ok(report)
+}
+
+async fn due_monitors(key: &str) -> laravel::Result<Vec<DueMonitor>> {
+    query!(
+        "SELECT firm_id, id, cnj_number_encrypted, tribunal
+            FROM process_monitors
+            WHERE active AND provider = {key}
+                AND NOT EXISTS (
+                    SELECT 1 FROM legal_cases AS c
+                    WHERE c.firm_id = process_monitors.firm_id
+                        AND c.id = process_monitors.legal_case_id
+                        AND c.is_sealed
+                        AND NOT c.sealed_monitoring_opted_in
+                )
+                AND (last_checked_at IS NULL OR last_checked_at <= now() - interval '20 hours')
+            ORDER BY last_checked_at ASC NULLS FIRST, id ASC
+            LIMIT {MAX_PER_RUN}"
+    )
+    .select_as::<DueMonitor>()
+    .await
 }
 
 /// Fetches one monitor's movements and records the answer. Returns `true` when the provider rate-limited the run.

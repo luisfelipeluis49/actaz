@@ -18,11 +18,7 @@ const NOT_MONITORABLE: &str = "Este processo não pode ser monitorado.";
 /// Enables (or re-enables) monitoring of a case the caller may see. Atomic upsert on `(firm_id, legal_case_id)`: a
 /// second call for an already active monitor is a 409, never a duplicate row.
 pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, provider: &str) -> laravel::Result<i64> {
-    // Monitoring a sealed case would send its CNJ number to a third party (ADR 0073, amendment): disabled until the owner
-    // and legal decide. The error is the same as for a non-judicial case, so it reveals nothing about the case.
-    if !legal_case.is_judicial() || legal_case.is_sealed {
-        return Err(invalid("legal_case_id", NOT_MONITORABLE));
-    }
+    ensure_monitorable(legal_case)?;
     // A sealed case keeps its number in `sealed_text`; the caller already proved visibility.
     let number = monitorable_number(legal_case)?;
     let provider_query = query_for(&number);
@@ -54,6 +50,19 @@ pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, pr
     )
     .await?;
     Ok(id)
+}
+
+fn ensure_monitorable(legal_case: &LegalCase) -> laravel::Result<()> {
+    if !legal_case.is_judicial() {
+        return Err(invalid("legal_case_id", NOT_MONITORABLE));
+    }
+    if legal_case.is_sealed && !legal_case.sealed_monitoring_opted_in {
+        return Err(invalid(
+            "legal_case_id",
+            "Processos sigilosos exigem autorização expressa de um administrador antes de ativar o monitoramento.",
+        ));
+    }
+    Ok(())
 }
 
 /// The case's CNJ number, which the provider needs to be queried.
@@ -239,7 +248,9 @@ async fn set_handled(handling: &Handling, firm_id: i64, movement_id: i64, actor_
     Ok(())
 }
 
+mod sealed_opt_in;
 mod views;
+pub use sealed_opt_in::*;
 pub use views::*;
 
 // ---------------------------------------------------------------------------------------------------------------------

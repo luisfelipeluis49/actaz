@@ -14,7 +14,9 @@ use serde::Serialize;
 use crate::config::services::ProcessMonitoring as ProcessMonitoringConfig;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{LegalCase, LegalCasePolicy, ProcessMonitorPolicy, User};
-use crate::services::process_monitoring::{self, Handling, MonitorView, MovementView, ProcessSourceOverride};
+use crate::services::process_monitoring::{
+    self, CandidateCase, Handling, MonitorView, MovementView, ProcessSourceOverride,
+};
 
 const INDEX_PATH: &str = "/erp/juridico/monitoramento";
 const SECTION_LIMIT: i64 = 100;
@@ -31,17 +33,27 @@ pub struct RevisionInput {
     pub revision: String,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+pub struct SealedMonitoringOptInInput {
+    pub reason: String,
+    pub revision: i64,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+pub struct SealedMonitoringRevokeInput {
+    pub reason: Option<String>,
+    pub revision: i64,
+}
+
 #[derive(Serialize)]
 struct MonitorRow {
     #[serde(flatten)]
     monitor: MonitorView,
     case_label: String,
-}
-
-#[derive(Serialize)]
-struct CaseOption {
-    id: i64,
-    label: String,
 }
 
 pub async fn index(
@@ -63,11 +75,7 @@ pub async fn index(
             monitor,
         })
         .collect();
-    let candidates: Vec<CaseOption> = process_monitoring::candidate_cases(user.id, ctx.firm.id)
-        .await?
-        .into_iter()
-        .map(|(id, label)| CaseOption { id, label })
-        .collect();
+    let candidates: Vec<CandidateCase> = process_monitoring::candidate_cases(user.id, ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Law/Monitoramento/Index",
@@ -166,7 +174,59 @@ async fn handle(
     Ok(Redirect::to(format!("/erp/juridico/cases/{case_id}")).with("status", message))
 }
 
+pub async fn authorize_sealed(
+    Authenticated(user): Authenticated<User>,
+    Params(case_id): Params<i64>,
+    Valid(input): Valid<SealedMonitoringOptInInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    user.authorize(LegalCasePolicy::manage_sealed_monitoring, &legal_case)
+        .await?;
+    if !legal_case.is_sealed || !legal_case.is_judicial() {
+        return Err(laravel::abort_with(
+            422,
+            "Apenas processos judiciais sigilosos exigem autorização específica de monitoramento.",
+        ));
+    }
+    process_monitoring::grant_sealed_opt_in(ctx.firm.id, user.id, legal_case.id, &input.reason, input.revision).await?;
+    Ok(Redirect::to(format!("/erp/juridico/cases/{case_id}")).with("status", "Monitoramento sigiloso autorizado."))
+}
+
+pub async fn revoke_sealed(
+    Authenticated(user): Authenticated<User>,
+    Params(case_id): Params<i64>,
+    Valid(input): Valid<SealedMonitoringRevokeInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    user.authorize(LegalCasePolicy::manage_sealed_monitoring, &legal_case)
+        .await?;
+    process_monitoring::revoke_sealed_opt_in(
+        ctx.firm.id,
+        user.id,
+        legal_case.id,
+        input.reason.as_deref(),
+        input.revision,
+    )
+    .await?;
+    Ok(Redirect::to(format!("/erp/juridico/cases/{case_id}"))
+        .with("status", "Autorização de monitoramento sigiloso revogada."))
+}
+
 /// The `process_monitoring` prop of the case page. The caller has already proved the case is visible and viewable.
+#[derive(Serialize)]
+pub struct SealedMonitoringSection {
+    is_sealed: bool,
+    opted_in: bool,
+    opted_in_at: Option<String>,
+    opted_in_by_name: Option<String>,
+    reason: Option<String>,
+    revoked_at: Option<String>,
+    can_manage_opt_in: bool,
+    case_revision: i64,
+}
+
 #[derive(Serialize)]
 pub struct DossierSection {
     configured: bool,
@@ -174,6 +234,7 @@ pub struct DossierSection {
     movements: Vec<MovementView>,
     can_handle: bool,
     can_manage: bool,
+    sealed_monitoring: SealedMonitoringSection,
 }
 
 pub async fn dossier_section(
@@ -188,12 +249,41 @@ pub async fn dossier_section(
             Some((monitor, movements)) => (Some(monitor), movements),
             None => (None, Vec::new()),
         };
+    let sealed_monitoring = build_sealed_monitoring_section(user, legal_case).await?;
     Ok(DossierSection {
         configured,
         monitor,
         movements,
         can_handle: LegalCasePolicy::update(user, legal_case).await,
         can_manage: ProcessMonitorPolicy::manage(user, legal_case.firm_id).await,
+        sealed_monitoring,
+    })
+}
+
+async fn build_sealed_monitoring_section(
+    user: &User,
+    legal_case: &LegalCase,
+) -> laravel::Result<SealedMonitoringSection> {
+    let opted_in_by_name = match legal_case.sealed_monitoring_opted_in_by {
+        Some(uid) => User::find(uid).await?.map(|actor| actor.name),
+        None => None,
+    };
+    let fmt = |ts: Option<laravel::time::Timestamp>| {
+        ts.and_then(|t| t.in_tz("America/Sao_Paulo").ok())
+            .map(|dt| dt.strftime("%d/%m/%Y %H:%M").to_string())
+    };
+    Ok(SealedMonitoringSection {
+        is_sealed: legal_case.is_sealed,
+        opted_in: legal_case.sealed_monitoring_opted_in,
+        opted_in_at: fmt(legal_case.sealed_monitoring_opted_in_at),
+        opted_in_by_name,
+        reason: legal_case
+            .sealed_monitoring_reason_encrypted
+            .as_ref()
+            .map(|r| r.as_str().to_string()),
+        revoked_at: fmt(legal_case.sealed_monitoring_revoked_at),
+        can_manage_opt_in: LegalCasePolicy::manage_sealed_monitoring(user, legal_case).await,
+        case_revision: legal_case.revision,
     })
 }
 
