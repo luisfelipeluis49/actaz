@@ -29,7 +29,7 @@ pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<Str
 }
 
 fn canonicalize_citation_token(raw: &str) -> Option<String> {
-    const PREFIXES: [&str; 9] = [
+    const PREFIXES: [&str; 11] = [
         "processo",
         "prazo",
         "publicacao",
@@ -39,6 +39,8 @@ fn canonicalize_citation_token(raw: &str) -> Option<String> {
         "autoridade",
         "norma",
         "artigo",
+        "clausula",
+        "lgpd",
     ];
     let trimmed = raw.trim();
     let (prefix_raw, id_raw) = trimmed.split_once(':')?;

@@ -1,6 +1,66 @@
-//! Fixed registry of specialized ERP subagent types (#52, ADR 0048).
+//! Fixed registry of specialized ERP subagent types (#52, ADR 0048; #218 workflows).
 
 use serde::{Deserialize, Serialize};
+
+use super::workflows::LegalWorkflowKey;
+
+const PROCESSO_TOOLS: &[&str] = &[
+    "get_case_summary",
+    "list_case_publications",
+    "buscar_documentos",
+    "buscar_autoridade_juridica",
+    "buscar_norma",
+    "ler_artigo",
+    "propose_case_task",
+    "propose_vault_draft",
+    "propose_firm_memory",
+];
+const PRAZOS_TOOLS: &[&str] = &[
+    "list_case_deadlines",
+    "buscar_norma",
+    "ler_artigo",
+    "propose_case_task",
+    "propose_firm_memory",
+];
+const FINANCEIRO_TOOLS: &[&str] = &["get_case_financial_summary", "propose_firm_memory"];
+const DOCUMENTOS_TOOLS: &[&str] = &[
+    "list_case_documents",
+    "documentos_exigidos",
+    "buscar_documentos",
+    "buscar_arquivos_externos",
+    "buscar_autoridade_juridica",
+    "buscar_norma",
+    "ler_artigo",
+    "propose_vault_draft",
+    "propose_firm_memory",
+    "propose_import_external_file",
+];
+const REVISAO_CONTRATUAL_TOOLS: &[&str] = &[
+    "listar_clausulas_playbook",
+    "buscar_documentos",
+    "buscar_norma",
+    "ler_artigo",
+    "buscar_autoridade_juridica",
+    "propose_vault_draft",
+    "propose_case_task",
+];
+const RESPOSTA_LGPD_TOOLS: &[&str] = &[
+    "listar_solicitacoes_lgpd",
+    "buscar_norma",
+    "ler_artigo",
+    "buscar_autoridade_juridica",
+    "propose_vault_draft",
+    "propose_case_task",
+];
+const RESUMO_PUBLICACOES_TOOLS: &[&str] = &[
+    "get_case_summary",
+    "list_case_publications",
+    "buscar_norma",
+    "ler_artigo",
+    "buscar_autoridade_juridica",
+    "propose_case_task",
+    "propose_vault_draft",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -9,10 +69,21 @@ pub enum SubagentType {
     Prazos,
     Financeiro,
     Documentos,
+    RevisaoContratual,
+    RespostaLgpd,
+    ResumoPublicacoes,
 }
 
 impl SubagentType {
-    pub const ALL: [Self; 4] = [Self::Processo, Self::Prazos, Self::Financeiro, Self::Documentos];
+    pub const ALL: [Self; 7] = [
+        Self::Processo,
+        Self::Prazos,
+        Self::Financeiro,
+        Self::Documentos,
+        Self::RevisaoContratual,
+        Self::RespostaLgpd,
+        Self::ResumoPublicacoes,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -20,6 +91,9 @@ impl SubagentType {
             Self::Prazos => "prazos",
             Self::Financeiro => "financeiro",
             Self::Documentos => "documentos",
+            Self::RevisaoContratual => "revisao_contratual",
+            Self::RespostaLgpd => "resposta_lgpd",
+            Self::ResumoPublicacoes => "resumo_publicacoes",
         }
     }
 
@@ -29,6 +103,9 @@ impl SubagentType {
             "prazos" => Some(Self::Prazos),
             "financeiro" => Some(Self::Financeiro),
             "documentos" => Some(Self::Documentos),
+            "revisao_contratual" => Some(Self::RevisaoContratual),
+            "resposta_lgpd" => Some(Self::RespostaLgpd),
+            "resumo_publicacoes" => Some(Self::ResumoPublicacoes),
             _ => None,
         }
     }
@@ -39,42 +116,21 @@ impl SubagentType {
             Self::Prazos => "Prazos",
             Self::Financeiro => "Financeiro",
             Self::Documentos => "Documentos",
+            Self::RevisaoContratual => "Revisão Contratual",
+            Self::RespostaLgpd => "Resposta LGPD",
+            Self::ResumoPublicacoes => "Resumo de Publicações",
         }
     }
 
     pub const fn allowed_tools(self) -> &'static [&'static str] {
         match self {
-            Self::Processo => &[
-                "get_case_summary",
-                "list_case_publications",
-                "buscar_documentos",
-                "buscar_autoridade_juridica",
-                "buscar_norma",
-                "ler_artigo",
-                "propose_case_task",
-                "propose_vault_draft",
-                "propose_firm_memory",
-            ],
-            Self::Prazos => &[
-                "list_case_deadlines",
-                "buscar_norma",
-                "ler_artigo",
-                "propose_case_task",
-                "propose_firm_memory",
-            ],
-            Self::Financeiro => &["get_case_financial_summary", "propose_firm_memory"],
-            Self::Documentos => &[
-                "list_case_documents",
-                "documentos_exigidos",
-                "buscar_documentos",
-                "buscar_arquivos_externos",
-                "buscar_autoridade_juridica",
-                "buscar_norma",
-                "ler_artigo",
-                "propose_vault_draft",
-                "propose_firm_memory",
-                "propose_import_external_file",
-            ],
+            Self::Processo => PROCESSO_TOOLS,
+            Self::Prazos => PRAZOS_TOOLS,
+            Self::Financeiro => FINANCEIRO_TOOLS,
+            Self::Documentos => DOCUMENTOS_TOOLS,
+            Self::RevisaoContratual => REVISAO_CONTRATUAL_TOOLS,
+            Self::RespostaLgpd => RESPOSTA_LGPD_TOOLS,
+            Self::ResumoPublicacoes => RESUMO_PUBLICACOES_TOOLS,
         }
     }
 
@@ -111,6 +167,9 @@ impl SubagentType {
                  Resultados de jurisprudência e legislação são rascunhos para revisão do advogado responsável, que deve confirmar a vigência no portal oficial. \
                  Sempre cite `[documento:ID]`, `[memoria:ID]`, `[autoridade:ID]`, `[norma:ID]` ou `[artigo:ID]`."
             }
+            Self::RevisaoContratual => LegalWorkflowKey::RevisaoContratual.spec().system_instructions_pt,
+            Self::RespostaLgpd => LegalWorkflowKey::RespostaLgpd.spec().system_instructions_pt,
+            Self::ResumoPublicacoes => LegalWorkflowKey::ResumoPublicacoes.spec().system_instructions_pt,
         }
     }
 }

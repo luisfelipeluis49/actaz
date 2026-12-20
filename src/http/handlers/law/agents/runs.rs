@@ -128,16 +128,40 @@ async fn run_item(
     Ok(run_json(run, parts, is_redacted))
 }
 
-fn run_json(run: AgentRun, parts: RunParts, is_redacted: bool) -> Value {
-    let citations_data: StoredCitations = if is_redacted {
-        StoredCitations::default()
+fn stored_citations(run: &AgentRun, is_redacted: bool) -> StoredCitations {
+    if is_redacted {
+        return StoredCitations::default();
+    }
+    run.citations_json_encrypted
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default()
+}
+
+fn redacted_answer(run: &AgentRun, is_redacted: bool) -> Option<&str> {
+    if is_redacted {
+        run.answer_encrypted.as_ref().map(|_| REDACTED_CASE_PLACEHOLDER)
     } else {
-        run.citations_json_encrypted
-            .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
-            .unwrap_or_default()
-    };
-    json!({
+        run.answer_encrypted.as_deref().map(String::as_str)
+    }
+}
+
+fn attach_workflow_fields(value: &mut Value, run: &AgentRun) {
+    let workflow = workflow_spec_from_opt(run.workflow_key.as_deref());
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("workflow_key".to_string(), json!(run.workflow_key));
+        obj.insert("workflow_label".to_string(), json!(workflow.map(|s| s.label_pt)));
+        obj.insert("prompt_version".to_string(), json!(run.prompt_version));
+        obj.insert(
+            "draft_disclaimer".to_string(),
+            json!(workflow.map(|s| s.draft_disclaimer_pt)),
+        );
+    }
+}
+
+fn run_json(run: AgentRun, parts: RunParts, is_redacted: bool) -> Value {
+    let citations_data = stored_citations(&run, is_redacted);
+    let mut item = json!({
         "id": run.id,
         "status": run.status,
         "prompt": run.prompt_encrypted.as_str(),
@@ -145,11 +169,7 @@ fn run_json(run: AgentRun, parts: RunParts, is_redacted: bool) -> Value {
         "plan": plan_items(&run, is_redacted),
         "plan_revisions": parts.revisions.into_iter().map(revision_item).collect::<Vec<_>>(),
         "proposals": parts.proposals.into_iter().map(|p| proposal_item(p, is_redacted)).collect::<Vec<_>>(),
-        "answer": if is_redacted {
-            run.answer_encrypted.as_ref().map(|_| REDACTED_CASE_PLACEHOLDER)
-        } else {
-            run.answer_encrypted.as_deref().map(String::as_str)
-        },
+        "answer": redacted_answer(&run, is_redacted),
         "citations": citations_data.citations,
         "has_uncited_claims": citations_data.has_uncited_claims,
         "fabricated_citations": citations_data.fabricated_citations,
@@ -160,7 +180,9 @@ fn run_json(run: AgentRun, parts: RunParts, is_redacted: bool) -> Value {
         "finished_at": run.finished_at.map(|t| t.to_string()),
         "subtasks": parts.subtasks.into_iter().map(|st| subtask_item(st, is_redacted)).collect::<Vec<_>>(),
         "attachments": parts.attachments.into_iter().map(attachment_item).collect::<Vec<_>>(),
-    })
+    });
+    attach_workflow_fields(&mut item, &run);
+    item
 }
 
 fn agent_label(agent_type: &str) -> &'static str {
@@ -288,16 +310,35 @@ async fn prepare_and_create_followup_run(
         None => None,
     };
     let prepared_docs = prepare_attachments(firm_id, req.upload.files, linked_case.as_ref()).await?;
+    let tx_result = insert_followup_run(
+        firm_id,
+        user.id,
+        session,
+        (req.prompt, req.routing_mode),
+        &prepared_docs,
+    )
+    .await;
+    finish_run_transaction(firm_id, &prepared_docs, tx_result).await
+}
 
-    let tx_result = db::transaction(async |tx| {
+async fn insert_followup_run(
+    firm_id: i64,
+    user_id: i64,
+    session: &mut AgentSession,
+    (prompt, routing_mode): (String, UserRoutingMode),
+    prepared_docs: &[vault::PreparedDocument],
+) -> laravel::Result<(i64, Vec<i64>)> {
+    db::transaction(async |tx| {
         let new_run = NewRun {
             firm_id,
-            user_id: user.id,
+            user_id,
             session_id: session.id,
             legal_case_id: session.legal_case_id,
-            prompt: req.prompt,
-            routing_mode: req.routing_mode,
-            prepared_docs: &prepared_docs,
+            prompt,
+            routing_mode,
+            workflow_key: None,
+            prompt_version: None,
+            prepared_docs,
         };
         let (run_id, doc_ids) = insert_run(tx, new_run).await?;
         update!(session {
@@ -306,6 +347,5 @@ async fn prepare_and_create_followup_run(
         .await?;
         Ok((run_id, doc_ids))
     })
-    .await;
-    finish_run_transaction(firm_id, &prepared_docs, tx_result).await
+    .await
 }

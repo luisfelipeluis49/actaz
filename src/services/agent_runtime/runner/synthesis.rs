@@ -30,10 +30,11 @@ pub(super) fn run_synthesiser<'a>(
         let has_attachments = !attachments.parts.is_empty();
         let decision = select_stage_decision(&purpose, routing, tokens_used, summary_input.len(), has_attachments)?;
 
+        let system_prompt = synthesiser_system_prompt(run.workflow_key.as_deref());
         let request = CompletionRequest {
             tier: decision.tier,
             turns: vec![
-                AgentTurn::Message(AgentMessage::text(MessageRole::System, SYNTHESISER_PROMPT)),
+                AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
                 AgentTurn::Message(build_user_message(summary_input, &attachments.parts)),
             ],
             tools: Vec::new(),
@@ -50,6 +51,17 @@ pub(super) fn run_synthesiser<'a>(
         };
         complete_stage(provider, &ctx, &request, remaining, tokens_used).await
     })
+}
+
+fn synthesiser_system_prompt(workflow_key: Option<&str>) -> String {
+    let Some(spec) = workflow_spec_from_opt(workflow_key) else {
+        return SYNTHESISER_PROMPT.to_string();
+    };
+    format!(
+        "{SYNTHESISER_PROMPT}\n\
+         5. Fluxo jurídico versionado '{}' ({}): inicie a resposta com '{}' e preserve citações exatas como `[clausula:ID]`, `[lgpd:ID]`, `[publicacao:ID]`, `[processo:ID]`, `[artigo:ID]` e `[autoridade:ID]`.",
+        spec.label_pt, spec.prompt_version, spec.draft_disclaimer_pt,
+    )
 }
 
 fn summary_input(prompt: &str, outcomes: &[SubtaskOutcome]) -> String {
