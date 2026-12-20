@@ -85,6 +85,7 @@ pub async fn execute_tool_with_mode_and_connector(
         None if call.name == "buscar_arquivos_externos" => {
             Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await?
         }
+        None if call.name == "buscar_autoridade_juridica" => Box::pin(execute_authority_search(call)).await?,
         None if is_proposal_tool(&call.name) => {
             let proposal =
                 execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call);
@@ -287,13 +288,13 @@ fn sealed_case_output(id: i64) -> ToolExecutionOutput {
             "sealed": true,
             "message": SEALED_PLACEHOLDER,
         }),
-        citations: vec![ToolCitation {
-            ref_key: format!("processo:{id}"),
-            kind: "processo".to_string(),
+        citations: vec![ToolCitation::internal(
+            format!("processo:{id}"),
+            "processo",
             id,
-            label: format!("{SEALED_PLACEHOLDER} (#{id})"),
-            href: format!("/erp/juridico/cases/{id}"),
-        }],
+            format!("{SEALED_PLACEHOLDER} (#{id})"),
+            format!("/erp/juridico/cases/{id}"),
+        )],
         touched_case_ids: vec![id],
         touched_sources: Vec::new(),
     }
@@ -319,13 +320,13 @@ async fn run_case_tool(
 fn case_summary_output(open_case: &OpenCase) -> ToolExecutionOutput {
     ToolExecutionOutput {
         outcome: "ok",
-        citations: vec![ToolCitation {
-            ref_key: format!("processo:{}", open_case.id),
-            kind: "processo".to_string(),
-            id: open_case.id,
-            label: format!("Processo #{}: {}", open_case.id, open_case.title),
-            href: format!("/erp/juridico/cases/{}", open_case.id),
-        }],
+        citations: vec![ToolCitation::internal(
+            format!("processo:{}", open_case.id),
+            "processo",
+            open_case.id,
+            format!("Processo #{}: {}", open_case.id, open_case.title),
+            format!("/erp/juridico/cases/{}", open_case.id),
+        )],
         result: json!({
             "source_ref": format!("processo:{}", open_case.id),
             "case": open_case,

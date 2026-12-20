@@ -3,13 +3,14 @@ use super::*;
 /// Extracts bracketed `[kind:id]` citation tokens from `answer` and flags any token that
 /// was not returned by the run's tools (`valid_refs`).
 pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<String> {
-    const PREFIXES: [&str; 6] = [
+    const PREFIXES: [&str; 7] = [
         "processo:",
         "prazo:",
         "publicacao:",
         "financeiro:",
         "documento:",
         "memoria:",
+        "autoridade:",
     ];
 
     let mut fabricated = Vec::new();

@@ -51,6 +51,10 @@ fn search_tool_spec(name: &str) -> Option<(&'static str, Value)> {
             "Busca arquivos externos no Microsoft 365 (OneDrive/SharePoint) conectados pelo usuário, retornando apenas metadados.",
             external_search_schema(),
         )),
+        "buscar_autoridade_juridica" => Some((
+            "Consulta somente leitura no acervo oficial de súmulas, súmulas vinculantes, teses e temas repetitivos/repercussão geral do STF e STJ. Informe apenas o tema jurídico, súmula ou número do tema (nunca dados pessoais de clientes).",
+            authority_search_schema(),
+        )),
         _ => None,
     }
 }
@@ -74,6 +78,35 @@ fn external_search_schema() -> Value {
         "properties": {
             "query": { "type": "string", "description": "Termo de busca pelo nome do arquivo" },
             "drive_id": { "type": "string", "description": "ID opcional da biblioteca/drive" }
+        },
+        "required": ["query"]
+    })
+}
+
+fn authority_search_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Tema jurídico, súmula ou número do tema (apenas termos jurídicos, nunca dados pessoais de clientes)"
+            },
+            "court": {
+                "type": "string",
+                "enum": ["STF", "STJ"],
+                "description": "Filtro opcional pelo tribunal superior"
+            },
+            "kind": {
+                "type": "string",
+                "enum": ["sumula", "sumula_vinculante", "tese", "tema_repetitivo", "repercussao_geral"],
+                "description": "Filtro opcional pelo tipo de enunciado"
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "description": "Quantidade máxima de resultados (padrão 5, máximo 10)"
+            }
         },
         "required": ["query"]
     })

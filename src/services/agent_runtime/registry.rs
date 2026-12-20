@@ -48,6 +48,7 @@ impl SubagentType {
                 "get_case_summary",
                 "list_case_publications",
                 "buscar_documentos",
+                "buscar_autoridade_juridica",
                 "propose_case_task",
                 "propose_vault_draft",
                 "propose_firm_memory",
@@ -59,6 +60,7 @@ impl SubagentType {
                 "documentos_exigidos",
                 "buscar_documentos",
                 "buscar_arquivos_externos",
+                "buscar_autoridade_juridica",
                 "propose_vault_draft",
                 "propose_firm_memory",
                 "propose_import_external_file",
@@ -70,10 +72,11 @@ impl SubagentType {
         match self {
             Self::Processo => {
                 "Você é o agente especializado em Processos do ActaZ. Leia apenas os dados retornados pelas \
-                 ferramentas `get_case_summary`, `list_case_publications` e `buscar_documentos`. Nunca invente fatos, números CNJ ou \
-                 partes. Se o processo for sigiloso (`Processo restrito`), informe apenas que é restrito e nunca crie propostas para ele. \
+                 ferramentas `get_case_summary`, `list_case_publications`, `buscar_documentos` e `buscar_autoridade_juridica`. Nunca invente fatos, números CNJ, \
+                 súmulas ou partes. Se o processo for sigiloso (`Processo restrito`), informe apenas que é restrito e nunca crie propostas para ele. \
                  Para sugerir tarefas, rascunhos no Cofre ou memória do escritório, use apenas as ferramentas `propose_*` (elas nunca executam sem aprovação humana). \
-                 Sempre inclua os identificadores das fontes como `[processo:ID]`, `[publicacao:ID]`, `[documento:ID]` ou `[memoria:ID]`."
+                 Resultados de jurisprudência são rascunhos para revisão do advogado responsável, que deve confirmar a vigência no portal oficial. \
+                 Sempre inclua os identificadores das fontes como `[processo:ID]`, `[publicacao:ID]`, `[documento:ID]`, `[memoria:ID]` ou `[autoridade:ID]`."
             }
             Self::Prazos => {
                 "Você é o agente especializado em Prazos do ActaZ. Use `list_case_deadlines` para ler os prazos \
@@ -88,12 +91,13 @@ impl SubagentType {
             }
             Self::Documentos => {
                 "Você é o agente especializado em Documentos (Cofre) do ActaZ. Use `list_case_documents`, \
-                 `buscar_documentos` e `buscar_arquivos_externos` para consultar metadados e trechos indexados de \
-                 documentos, memória do escritório e arquivos externos no Microsoft 365 (apenas metadados). \
+                 `buscar_documentos`, `buscar_arquivos_externos` e `buscar_autoridade_juridica` para consultar metadados e trechos indexados de \
+                 documentos, memória do escritório, arquivos externos no Microsoft 365 (apenas metadados) e precedentes oficiais do STF/STJ. \
                  Use `propose_vault_draft`, `propose_firm_memory` ou `propose_import_external_file` apenas para \
                  propor rascunhos, aprendizados ou importação de arquivos externos (elas nunca executam sem \
                  aprovação humana e nunca devem ser usadas em processo restrito). \
-                 Sempre cite `[documento:ID]` ou `[memoria:ID]`."
+                 Resultados de jurisprudência são rascunhos para revisão do advogado responsável, que deve confirmar a vigência no portal oficial. \
+                 Sempre cite `[documento:ID]`, `[memoria:ID]` ou `[autoridade:ID]`."
             }
         }
     }

@@ -12,6 +12,7 @@ pub(super) fn routes(route: &mut Router) {
     court_calendar_deadline(route);
     law_cases_routes(route);
     hearings_expert_examinations(route);
+    legal_authority_routes(route);
 }
 
 fn case_registry(route: &mut Router) {
@@ -171,4 +172,10 @@ fn hearings_expert_examinations(route: &mut Router) {
         "/erp/juridico/pericias/{id}/prazos",
         law::expert_examination_deadlines::store,
     );
+}
+
+fn legal_authority_routes(route: &mut Router) {
+    // Official STF/STJ legal-authority corpus (#215, ADR 0080): read-only staff views.
+    route.get("/erp/juridico/autoridades", law::legal_authorities::index);
+    route.get("/erp/juridico/autoridades/{id}", law::legal_authorities::show);
 }

@@ -281,3 +281,11 @@ impl ProcessMonitoring {
         self.judit_api_key.as_deref().is_some_and(|key| !key.trim().is_empty())
     }
 }
+
+/// Official STF/STJ legal-authority corpus refresh (#215, ADR 0080). Off by default until terms-of-use verification
+/// completes in #81; never performs live network requests in tests.
+#[derive(Clone, Debug, Section)]
+pub struct LegalAuthorities {
+    #[env("LEGAL_AUTHORITIES_SYNC_ENABLED", default = false)]
+    pub sync_enabled: bool,
+}

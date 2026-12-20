@@ -74,6 +74,7 @@ mod follow_ups;
 mod ged_lifecycle;
 mod hearings;
 mod jurimetrics;
+mod legal_authorities;
 mod legal_cases;
 mod lgpd_requests;
 mod llm_path_guard;

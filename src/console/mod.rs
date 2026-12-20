@@ -8,7 +8,7 @@ mod whatsapp_phone_hashes;
 use laravel::config::Section;
 use laravel::schedule::{self, Schedule};
 
-use crate::config::services::Djen;
+use crate::config::services::{Djen, LegalAuthorities};
 use crate::jobs::{ImportPublications, is_import_hour};
 
 #[schedule::tasks]
@@ -126,6 +126,15 @@ fn schedule_sweeps(schedule: &mut Schedule) {
         .daily_at("12:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(2));
+    // Legal-authority corpus refresh (#215, ADR 0080): weekly Sunday 06:00 UTC = 03:00 in São Paulo,
+    // gated on LEGAL_AUTHORITIES_SYNC_ENABLED=true.
+    schedule
+        .job(crate::jobs::RefreshLegalAuthorities)
+        .name("legal_authorities.refresh")
+        .cron("0 6 * * SUN")
+        .when(legal_authorities_sync_enabled)
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(2));
 }
 
 fn schedule_finance_and_portal(schedule: &mut Schedule) {
@@ -213,4 +222,8 @@ async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> 
 
 async fn publication_watchlist_enabled(config: Section<Djen>) -> laravel::Result<bool> {
     Ok(config.watchlist_enabled)
+}
+
+async fn legal_authorities_sync_enabled(config: Section<LegalAuthorities>) -> laravel::Result<bool> {
+    Ok(config.sync_enabled)
 }

@@ -107,3 +107,8 @@ pub use sweep_hearing_reminders::SweepHearingReminders;
 mod send_scheduled_reports;
 
 pub use send_scheduled_reports::SendScheduledReports;
+
+// Legal-authority corpus refresh (#215)
+mod refresh_legal_authorities;
+
+pub use refresh_legal_authorities::RefreshLegalAuthorities;
