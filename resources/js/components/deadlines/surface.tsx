@@ -72,9 +72,9 @@ export function SectionCard({
 }
 
 /** One term/value pair in a definition list. */
-export function Detail({ term, children }: { term: string; children: ReactNode }) {
+export function Detail({ term, wide, children }: { term: string; wide?: boolean; children: ReactNode }) {
     return (
-        <div>
+        <div className={wide ? 'sm:col-span-2' : undefined}>
             <dt className="text-xs font-medium tracking-wider text-foreground-muted uppercase">{term}</dt>
             <dd className="mt-0.5 text-sm text-foreground">{children}</dd>
         </div>

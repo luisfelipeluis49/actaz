@@ -380,6 +380,9 @@ await test('show: header, provenance and article anchors', async () => {
     assert.match(text('[data-ementa]') ?? '', /Código de Processo Civil/);
     assert.equal(Boolean($('[data-validity-warning]')), false);
     const provenance = $('[data-provenance]');
+    for (const dt of $$('[data-provenance] dt')) {
+        assert.equal(dt.parentElement?.parentElement?.tagName ?? null, 'DL');
+    }
     assert.equal(text('[data-urn]', provenance), 'urn:lex:br:federal:lei:2015-03-16;13105');
     const link = $('[data-official-source]', provenance);
     assert.equal(link?.getAttribute('href') ?? null, PLANALTO);

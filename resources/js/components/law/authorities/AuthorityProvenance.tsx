@@ -24,11 +24,9 @@ export function AuthorityProvenance({ authority }: { authority: AuthorityDetail 
     return (
         <SectionCard id="authority-provenance" title={t.provenanceTitle} description={t.provenanceDescription}>
             <dl className="grid gap-4 sm:grid-cols-2" data-provenance>
-                <div className="sm:col-span-2">
-                    <Detail term={t.sourceUrl}>
-                        <SourceValue url={authority.source_url} />
-                    </Detail>
-                </div>
+                <Detail wide term={t.sourceUrl}>
+                    <SourceValue url={authority.source_url} />
+                </Detail>
                 <Detail term={t.editionLabel}>{authority.edition || '—'}</Detail>
                 <Detail term={t.publishedLabel}>
                     <span className="tabular-nums" data-published-on>
@@ -47,13 +45,11 @@ export function AuthorityProvenance({ authority }: { authority: AuthorityDetail 
                             : t.notChecked}
                     </span>
                 </Detail>
-                <div className="sm:col-span-2">
-                    <Detail term={t.hashLabel}>
-                        <code className="font-mono text-xs break-all text-foreground" data-sha256>
-                            {authority.text_sha256}
-                        </code>
-                    </Detail>
-                </div>
+                <Detail wide term={t.hashLabel}>
+                    <code className="font-mono text-xs break-all text-foreground" data-sha256>
+                        {authority.text_sha256}
+                    </code>
+                </Detail>
             </dl>
         </SectionCard>
     );

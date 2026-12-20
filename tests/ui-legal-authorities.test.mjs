@@ -360,6 +360,9 @@ await test('show: full enunciado, OAB notice and provenance metadata', async () 
     assert.equal(text('[data-enunciado]'), 'A pretensão de simples reexame de prova não enseja recurso especial.');
     assert.match(text('[data-oab-reminder]') ?? '', /o advogado deve conferir a redação e a vigência/);
     const provenance = $('[data-provenance]');
+    for (const dt of $$('[data-provenance] dt')) {
+        assert.equal(dt.parentElement?.parentElement?.tagName ?? null, 'DL');
+    }
     assert.equal($('[data-official-source]', provenance)?.getAttribute('href') ?? null, authority().source_url);
     assert.match(provenance?.textContent ?? '', /RSTJ 1990/);
     assert.equal(text('[data-published-on]'), '03/07/1990');
