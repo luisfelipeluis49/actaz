@@ -1,0 +1,317 @@
+// Certificate Custody Vault (#359): firm A1 opt-in, Cloud A3 / A1 enrollment, revoke, usage trail,
+// the automated PJe filing panel on the package page, nav entry and design tokens.
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+
+import { bundle, readRepoFile } from './support/bundle.mjs';
+import { act, installDom, mount } from './support/dom.mjs';
+import { setPage } from './support/inertia-stub.mjs';
+import { actorCredential, botFiling, credential, credentialsProps, usageLog } from './support/credential-fixtures.mjs';
+import { AUTH, CONFIRMED, DOCS, FIRM, ME, OTHER, PROFILE, ROLES, detail } from './support/filing-fixtures.mjs';
+
+installDom();
+const React = await import('react');
+const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
+const { default: CredentialsPage } = await bundle(
+    'resources/js/pages/Erp/Law/FilingCredentials/Index.tsx',
+    'ui-credentials-index',
+    alias,
+);
+const { default: ShowPage } = await bundle(
+    'resources/js/pages/Erp/Law/FilingPackages/Show.tsx',
+    'ui-credentials-show',
+    alias,
+);
+const h = React.createElement;
+
+async function renderCredentials(extra = {}) {
+    installDom();
+    const props = credentialsProps(extra);
+    setPage({ url: '/erp/juridico/certificados', props: { auth: AUTH, ...props } });
+    return mount(h(CredentialsPage, props));
+}
+
+async function renderShow(pkg = {}, extra = {}) {
+    installDom();
+    const props = {
+        firm: FIRM,
+        package: detail(pkg),
+        court_profile: PROFILE,
+        linked_deadline: null,
+        attachments: [],
+        available_documents: DOCS,
+        attempts: [],
+        attachment_roles: ROLES,
+        can_manage: true,
+        can_double_check: false,
+        ...extra,
+    };
+    setPage({ url: `/erp/juridico/peticionamento/${props.package.id}`, props: { auth: AUTH, ...props } });
+    return mount(h(ShowPage, props));
+}
+
+const calls = () => globalThis.__INERTIA_CALLS__;
+const $ = (selector) => document.querySelector(selector);
+const text = (selector) => $(selector)?.textContent ?? null;
+const buttonByText = (label, root = document) =>
+    [...root.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+const openDialog = () => [...document.querySelectorAll('dialog')].find((d) => d.open);
+const submitOpen = () => act(() => openDialog().querySelector('form').requestSubmit());
+
+function setValue(element, value) {
+    const proto = element.tagName === 'SELECT' ? window.HTMLSelectElement : window.HTMLInputElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(element, value);
+    element.dispatchEvent(new window.Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+}
+
+async function fill(root, values) {
+    for (const [name, value] of Object.entries(values)) {
+        await act(() => setValue(root.querySelector(`[name="${name}"]`), value));
+    }
+}
+
+await test('opt-in: an admin enables A1 custody only after acknowledging the terms', async () => {
+    await renderCredentials();
+    assert.match(text('[data-cred="opt-in-state"]') ?? '', /Desabilitada para o escritório/);
+    assert.equal(Boolean($('[data-cred="opt-in-readonly"]')), false);
+    await act(() => buttonByText('Habilitar custódia A1').click());
+    assert.ok(Boolean(openDialog()));
+    await submitOpen();
+    assert.deepEqual(calls(), []);
+    assert.match(openDialog().textContent, /Confirme a ciência dos termos de custódia/);
+    await act(() => openDialog().querySelector('[name="acknowledged"]').click());
+    await submitOpen();
+    assert.deepEqual(calls(), [
+        ['post', '/erp/juridico/certificados/a1-opt-in', { enabled: true, acknowledged: true }],
+    ]);
+});
+
+await test('opt-in: an admin disables custody without an acknowledgement', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: true, firm_a1_opted_in_at: '2026-12-19T13:00:00Z' });
+    assert.match(text('[data-cred="opt-in-state"]') ?? '', /Habilitada para o escritório.*19\/12\/2026/);
+    await act(() => buttonByText('Desabilitar custódia A1').click());
+    assert.equal(Boolean(openDialog().querySelector('[name="acknowledged"]')), false);
+    await submitOpen();
+    assert.deepEqual(calls(), [
+        ['post', '/erp/juridico/certificados/a1-opt-in', { enabled: false, acknowledged: false }],
+    ]);
+});
+
+await test('opt-in: non-admins only read the firm state', async () => {
+    await renderCredentials({ is_admin: false, firm_a1_custody_enabled: true });
+    assert.match(text('[data-cred="opt-in-readonly"]') ?? '', /Somente o administrador do escritório/);
+    assert.equal(Boolean(buttonByText('Habilitar custódia A1')), false);
+    assert.equal(Boolean(buttonByText('Desabilitar custódia A1')), false);
+});
+
+const CLOUD_FIELDS = {
+    provider: 'vidaas',
+    label: '  e-CPF Ana  ',
+    subject_cn: 'ANA SOUZA:12345678900',
+    oab_masked: 'SP ***456',
+    expires_at: '2027-06-30',
+    credential_ref: 'ref-abc',
+};
+
+await test('cloud A3: enrollment requires explicit consent and posts the signHash payload', async () => {
+    await renderCredentials();
+    assert.match(text('[data-enroll="cloud_a3"]') ?? '', /Recomendado/);
+    await act(() => buttonByText('Cadastrar A3 em nuvem').click());
+    const dialog = openDialog();
+    await submitOpen();
+    assert.match(dialog.textContent, /Selecione o provedor Cloud A3/);
+    await fill(dialog, CLOUD_FIELDS);
+    await submitOpen();
+    assert.deepEqual(calls(), []);
+    assert.match(dialog.textContent, /É obrigatório aceitar o termo de consentimento/);
+    await act(() => dialog.querySelector('[name="consent_accepted"]').click());
+    await submitOpen();
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/certificados/cloud-a3',
+            {
+                provider: 'vidaas',
+                label: 'e-CPF Ana',
+                subject_cn: 'ANA SOUZA:12345678900',
+                oab_masked: 'SP ***456',
+                issuer_cn: null,
+                serial_number: null,
+                expires_at: '2027-06-30T23:59',
+                credential_ref: 'ref-abc',
+                consent_accepted: true,
+                consent_version: '2026-12-19.v1',
+            },
+        ],
+    ]);
+});
+
+await test('A1: enrollment is blocked until the firm admin opts in', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: false });
+    assert.match(text('[data-cred="a1-disabled"]') ?? '', /administrador do escritório precisa habilitá-la/);
+    assert.equal(Boolean(buttonByText('Cadastrar certificado A1')), false);
+    await renderCredentials({ can_enroll: false, firm_a1_custody_enabled: true });
+    assert.equal(Boolean(buttonByText('Cadastrar A3 em nuvem')), false);
+    assert.equal(Boolean(buttonByText('Cadastrar certificado A1')), false);
+});
+
+function chooseFile(input, file) {
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+}
+
+await test('A1: posts a multipart payload with write-only PIN and the lawyer consent', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: true });
+    await act(() => buttonByText('Cadastrar certificado A1').click());
+    const dialog = openDialog();
+    const form = dialog.querySelector('form');
+    assert.equal(form.getAttribute('enctype'), 'multipart/form-data');
+    const pin = dialog.querySelector('[name="pin"]');
+    assert.equal(pin.getAttribute('type'), 'password');
+    assert.equal(pin.getAttribute('autocomplete'), 'off');
+    assert.equal(dialog.querySelector('[name="pfx"]').getAttribute('accept'), '.pfx,.p12');
+    assert.match(dialog.textContent, /Somente o próprio advogado pode cadastrar o seu e-CPF/);
+    await fill(dialog, { label: 'A1 Ana', subject_cn: 'ANA SOUZA', pin: 's3cr3t' });
+    const file = new File([new Uint8Array(16)], 'ana.pfx', { type: 'application/x-pkcs12' });
+    await act(() => chooseFile(dialog.querySelector('[name="pfx"]'), file));
+    await submitOpen();
+    assert.deepEqual(calls(), []);
+    assert.match(dialog.textContent, /É obrigatório aceitar o termo de consentimento/);
+    await act(() => dialog.querySelector('[name="consent_accepted"]').click());
+    await submitOpen();
+    assert.equal(calls().length, 1);
+    const [method, url, payload] = calls()[0];
+    assert.deepEqual([method, url], ['post', '/erp/juridico/certificados/a1']);
+    assert.equal(payload.pfx, file);
+    const { pfx: _pfx, ...fields } = payload;
+    assert.deepEqual(fields, {
+        label: 'A1 Ana',
+        subject_cn: 'ANA SOUZA',
+        pin: 's3cr3t',
+        consent_accepted: 'true',
+        consent_version: '2026-12-19.v1',
+    });
+    const source = await readFile(readRepoFile('resources/js/components/law/credentials/A1EnrollDialog.tsx'), 'utf8');
+    assert.match(source, /forceFormData: true/);
+});
+
+await test('table: metadata only, revoke dialog posts to the revoke route', async () => {
+    const credentials = [
+        credential(9),
+        credential(10, { status: 'revoked', status_label: 'Revogado', revoked_at: '2026-12-19T14:00:00Z' }),
+        credential(11, { can_revoke: false, kind: 'a1_pfx', kind_label: 'Certificado A1 (Custódia)' }),
+    ];
+    await renderCredentials({ credentials });
+    const row = (id) => $(`[data-credential-id="${id}"]`);
+    assert.match(row(9).textContent, /Certificado A3 em Nuvem/);
+    assert.match(row(9).textContent, /BirdID/);
+    assert.match(row(9).textContent, /SP \*\*\*456/);
+    assert.match(row(9).textContent, /30\/06\/2027/);
+    assert.equal(row(9).querySelector('[data-cred-status]')?.dataset.tone ?? null, 'success');
+    assert.equal(row(10).querySelector('[data-cred-status]')?.textContent ?? null, 'Revogado');
+    assert.equal(Boolean(buttonByText('Revogar e expurgar', row(10))), false);
+    assert.equal(Boolean(buttonByText('Revogar e expurgar', row(11))), false);
+    await act(() => buttonByText('Revogar e expurgar', row(9)).click());
+    assert.match(openDialog().textContent, /eliminado do cofre e não pode ser recuperado/);
+    await act(() => openDialog().querySelector('[data-cred="revoke-confirm"]').click());
+    assert.deepEqual(calls(), [['post', '/erp/juridico/certificados/9/revogar']]);
+});
+
+await test('usage trail: renders actions, outcomes and package links; empty states', async () => {
+    const usage_logs = [
+        usageLog(1),
+        usageLog(2, {
+            action: 'mni_auth',
+            action_label: 'Autenticação MNI',
+            outcome: 'denied',
+            court_code: '5.02',
+            filing_package_id: 5,
+            actor_label: null,
+        }),
+    ];
+    await renderCredentials({ usage_logs });
+    const row = (id) => $(`[data-usage-id="${id}"]`);
+    assert.match(row(1).textContent, /Credencial cadastrada/);
+    assert.equal(row(1).querySelector('[data-usage-outcome]')?.textContent ?? null, 'Sucesso');
+    assert.match(row(2).textContent, /Autenticação MNI/);
+    assert.match(row(2).textContent, /5\.02/);
+    assert.equal(row(2).querySelector('[data-usage-outcome]')?.dataset.tone ?? null, 'warning');
+    assert.equal(row(2).querySelector('a')?.getAttribute('href') ?? null, '/erp/juridico/peticionamento/5');
+    assert.equal(Boolean(row(1).querySelector('a')), false);
+    await renderCredentials();
+    assert.match(document.body.textContent, /Nenhum certificado cadastrado/);
+    assert.match(document.body.textContent, /Nenhum uso registrado/);
+    assert.match(text('[data-cred="security"]') ?? '', /signHash/);
+    assert.match(text('[data-cred="security"]') ?? '', /Nenhum CAPTCHA é resolvido/);
+});
+
+const READY = { ...CONFIRMED, confirmed_by_user_id: ME, confirmed_by_name: 'Ana Souza' };
+
+await test('bot panel: channel and credential picker submit the fresh revision', async () => {
+    await renderShow(READY, { bot_filing: botFiling() });
+    const panel = $('section[aria-labelledby="filing-bot"]');
+    assert.ok(Boolean(panel));
+    assert.match(text('[data-filing="bot-guardrail"]') ?? '', /Nenhum CAPTCHA é resolvido automaticamente/);
+    assert.match(text('[data-filing="bot-channels"]') ?? '', /PJe MNI 2\.2\.2\/3\.0.*PJe Navegador Controlado/);
+    const creds = $('[data-filing="bot-credentials"]');
+    assert.match(creds.querySelector('[data-credential-id="41"]')?.textContent ?? '', /Recomendado/);
+    assert.match(creds.querySelector('[data-credential-id="42"]')?.textContent ?? '', /Opt-in/);
+    const form = $('[data-filing="bot-form"]');
+    assert.equal(form.querySelector('[name="channel"]').value, 'pje_mni');
+    await fill(form, { channel: 'pje_browser', credential_id: '42' });
+    await act(() => buttonByText('Protocolar automaticamente').click());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/peticionamento/5/protocolar-bot',
+            { channel: 'pje_browser', credential_id: 42, revision: 4 },
+        ],
+    ]);
+    assert.ok(Boolean($('[data-filing="receipt-form"]')), 'assisted filing stays available below');
+});
+
+await test('bot panel: disabled channels and missing credentials point to assisted filing', async () => {
+    const bot = botFiling({ pje_mni_enabled: false, pje_rpa_enabled: false, actor_credentials: [] });
+    await renderShow(READY, { bot_filing: bot });
+    assert.match(text('[data-filing="bot-disabled"]') ?? '', /Peticionamento Assistido abaixo/);
+    const missing = $('[data-filing="bot-no-credentials"]');
+    assert.equal(missing?.querySelector('a')?.getAttribute('href') ?? null, '/erp/juridico/certificados');
+    assert.equal(Boolean($('[data-filing="bot-form"]')), false);
+    await renderShow({ ...CONFIRMED, confirmed_by_user_id: OTHER }, { bot_filing: botFiling() });
+    assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Súmula 115 STJ/);
+    assert.equal(Boolean($('[data-filing="bot-form"]')), false);
+    await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(41)] }) });
+    assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Disponível depois da confirmação/);
+    await renderShow(READY);
+    assert.equal(Boolean($('section[aria-labelledby="filing-bot"]')), false);
+});
+
+await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {
+    const source = await readFile(readRepoFile('resources/js/layouts/erp/nav.ts'), 'utf8');
+    assert.match(
+        source,
+        /href: '\/erp\/juridico\/peticionamento',\s*permission: 'law\.cases\.view',\s*\},\s*\{\s*label: credentialsText\.navLabel,\s*href: '\/erp\/juridico\/certificados',\s*permission: 'law\.cases\.view'/,
+    );
+    await renderCredentials();
+    assert.equal(text('nav a[href="/erp/juridico/certificados"]'), 'Certificados (Peticionamento)');
+});
+
+const PALETTE =
+    /\bslate-\d|\b(?:bg|text|border)-(?:white|black)\b|\b(?:gray|zinc|stone|red|amber|green|blue)-\d{2,3}\b/;
+
+await test('static scan: vault sources use semantic tokens and never render secrets', async () => {
+    const dir = 'resources/js/components/law/credentials';
+    const files = (await readdir(readRepoFile(dir))).map((name) => `${dir}/${name}`);
+    files.push(
+        'resources/js/pages/Erp/Law/FilingCredentials/Index.tsx',
+        'resources/js/components/law/filing/BotFilingPanel.tsx',
+        'resources/js/i18n/filingCredentials.ts',
+    );
+    assert.ok(files.length >= 10);
+    for (const file of files) {
+        const source = await readFile(readRepoFile(file), 'utf8');
+        assert.doesNotMatch(source, PALETTE, file);
+        assert.doesNotMatch(source, /pfx_ciphertext|pin_ciphertext|wrapped_dek/, file);
+    }
+});

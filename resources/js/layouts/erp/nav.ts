@@ -13,6 +13,7 @@ import { memoryPtBR } from '../../i18n/memory';
 import { connectorsPtBR } from '../../i18n/connectors';
 import { publicApiText } from '../../i18n/publicApi';
 import { filingText } from '../../i18n/filingPackages';
+import { credentialsText } from '../../i18n/filingCredentials';
 
 /** ERP navigation: the single source for the sidebar, the mobile drawer and the command menu. */
 export interface NavSection {
@@ -97,6 +98,11 @@ export const NAV_SECTIONS: NavSection[] = [
             {
                 label: filingText.navLabel,
                 href: '/erp/juridico/peticionamento',
+                permission: 'law.cases.view',
+            },
+            {
+                label: credentialsText.navLabel,
+                href: '/erp/juridico/certificados',
                 permission: 'law.cases.view',
             },
             {

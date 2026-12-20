@@ -1,0 +1,215 @@
+/** pt-BR strings of the Certificate Custody Vault and the automated PJe filing panel (#359, ADR 0079). */
+import type { BadgeTone } from '../components/ui';
+import { formatDateTime } from './filingPackages';
+
+export const CREDENTIALS_BASE = '/erp/juridico/certificados';
+
+/** Version of the consent term the lawyer accepts on enrollment (sent as `consent_version`). */
+export const CONSENT_VERSION = '2026-12-19.v1';
+
+/** Largest `.pfx`/`.p12` the server accepts (`MAX_PFX_BYTES`, 256 KB). */
+export const MAX_PFX_BYTES = 256 * 1024;
+
+export const CLOUD_A3_PROVIDERS = [
+    { value: 'birdid', label: 'BirdID' },
+    { value: 'vidaas', label: 'VIDaaS' },
+    { value: 'safeid', label: 'SafeID' },
+];
+
+export const credentialStatusTones: Record<string, BadgeTone> = {
+    active: 'success',
+    revoked: 'danger',
+    expired: 'warning',
+};
+
+export const usageOutcomeTones: Record<string, BadgeTone> = {
+    ok: 'success',
+    denied: 'warning',
+    error: 'danger',
+};
+
+export const usageOutcomeLabels: Record<string, string> = {
+    ok: 'Sucesso',
+    denied: 'Negado',
+    error: 'Erro',
+};
+
+const security = {
+    title: 'Como protegemos seus certificados',
+    items: [
+        'Certificado A3 em nuvem (BirdID, VIDaaS, SafeID) é o caminho recomendado: a chave privada nunca sai do provedor e o ActaZ só solicita a assinatura do hash (signHash).',
+        'A custódia de certificado A1 é opcional: exige habilitação pelo administrador do escritório e consentimento expresso do próprio advogado titular.',
+        'Cada escritório tem sua própria chave de criptografia (envelope encryption); arquivo e senha nunca são exibidos nem registrados em log.',
+        'Ao revogar, o material criptográfico é eliminado imediatamente e de forma definitiva.',
+        'Nenhum CAPTCHA é resolvido ou contornado. Em caso de bloqueio, o pacote volta automaticamente para o Peticionamento Assistido.',
+    ],
+};
+
+const optIn = {
+    title: 'Custódia opt-in de certificado A1',
+    enabled: 'Habilitada para o escritório',
+    disabled: 'Desabilitada para o escritório',
+    since: 'Habilitada em',
+    adminDescription:
+        'Ao habilitar, advogados do escritório poderão guardar o próprio certificado A1 (e-CPF) em custódia criptografada para o protocolo automatizado.',
+    readOnly:
+        'Somente o administrador do escritório pode habilitar ou desabilitar a custódia de certificado A1. Recomendamos o certificado A3 em nuvem.',
+    enable: 'Habilitar custódia A1',
+    disable: 'Desabilitar custódia A1',
+    enableTitle: 'Habilitar custódia de certificado A1',
+    disableTitle: 'Desabilitar custódia de certificado A1',
+    disableDescription:
+        'Novos certificados A1 deixarão de ser aceitos. Os certificados já cadastrados continuam ativos até serem revogados pelo titular ou por um administrador.',
+    acknowledge:
+        'Declaro, em nome do escritório, ciência de que a custódia de certificado A1 é opcional, que cada advogado deve consentir expressamente com a guarda do próprio certificado e que o escritório responde pelo uso dessas credenciais.',
+    acknowledgeRequired: 'Confirme a ciência dos termos de custódia de certificado A1 antes de habilitar.',
+    cancel: 'Voltar',
+    confirmEnable: 'Habilitar',
+    confirmDisable: 'Desabilitar',
+};
+
+const fields = {
+    provider: 'Provedor',
+    providerPlaceholder: 'Selecione o provedor',
+    label: 'Rótulo',
+    labelHint: 'Ex.: e-CPF Dra. Ana — BirdID',
+    subjectCn: 'Titular (CN do certificado)',
+    oabMasked: 'OAB (mascarada)',
+    oabHint: 'Ex.: SP ***456',
+    issuerCn: 'Autoridade certificadora (opcional)',
+    serialNumber: 'Número de série (opcional)',
+    expiresAt: 'Validade (opcional)',
+    credentialRef: 'Identificador da credencial no provedor',
+    credentialRefHint: 'Referência fornecida pelo provedor. É gravada criptografada e nunca é exibida novamente.',
+    pin: 'Senha/PIN do certificado',
+    pinHint: 'Gravada criptografada; nunca é exibida nem registrada.',
+    pfx: 'Arquivo do certificado (.pfx ou .p12)',
+    pfxHint: 'Até 256 KB.',
+};
+
+const enroll = {
+    title: 'Cadastrar certificado',
+    description: 'Cadastre o seu próprio certificado digital para o protocolo automatizado no PJe.',
+    recommended: 'Recomendado',
+    optional: 'Opcional',
+    cloudTitle: 'Certificado A3 em nuvem (signHash)',
+    cloudDescription:
+        'A chave privada permanece no provedor. O ActaZ apenas solicita a assinatura do hash de cada petição, com sua autorização.',
+    cloudOpen: 'Cadastrar A3 em nuvem',
+    cloudConsent:
+        'Autorizo o ActaZ a solicitar ao meu provedor de certificado em nuvem a assinatura (signHash) dos documentos que eu confirmar para protocolo, e declaro que este certificado é meu (e-CPF pessoal).',
+    a1Title: 'Certificado A1 (.pfx / .p12)',
+    a1Description:
+        'Somente o próprio advogado pode cadastrar o seu e-CPF. Arquivo e senha são gravados criptografados, nunca são exibidos e são eliminados na revogação.',
+    a1Open: 'Cadastrar certificado A1',
+    a1Disabled:
+        'A custódia de certificado A1 está desabilitada. O administrador do escritório precisa habilitá-la antes do cadastro.',
+    a1Consent:
+        'Declaro que sou o titular deste certificado A1 (e-CPF pessoal) e consinto com a sua guarda criptografada pelo ActaZ, exclusivamente para protocolos que eu mesmo confirmar. Sei que posso revogar a qualquer momento, com eliminação imediata do arquivo e da senha.',
+    consentRequired: 'É obrigatório aceitar o termo de consentimento para cadastrar a credencial.',
+    labelRequired: 'Informe um rótulo.',
+    subjectRequired: 'Informe o titular (CN) do certificado.',
+    providerRequired: 'Selecione o provedor Cloud A3.',
+    refRequired: 'Informe a referência da credencial Cloud A3.',
+    pinRequired: 'Informe a senha/PIN do certificado.',
+    pfxRequired: 'Selecione o arquivo .pfx ou .p12.',
+    pfxTooLarge: 'O arquivo excede 256 KB.',
+    noPermission: 'Seu perfil não permite cadastrar certificados.',
+    cancel: 'Cancelar',
+    submit: 'Cadastrar',
+};
+
+const table = {
+    title: 'Certificados cadastrados',
+    caption: 'Certificados digitais cadastrados (somente metadados)',
+    label: 'Rótulo',
+    kind: 'Tipo',
+    owner: 'Titular',
+    subject: 'Certificado',
+    expires: 'Validade',
+    status: 'Situação',
+    consented: 'Consentimento',
+    actions: 'Ações',
+    empty: 'Nenhum certificado cadastrado.',
+    revoke: 'Revogar e expurgar',
+    revokeTitle: 'Revogar e expurgar certificado',
+    revokeWarning:
+        'A revogação é imediata e definitiva: o material criptográfico (chave, arquivo e senha) é eliminado do cofre e não pode ser recuperado. Protocolos automatizados com este certificado deixam de ser possíveis.',
+    keep: 'Manter certificado',
+    confirmRevoke: 'Revogar e expurgar',
+};
+
+const usage = {
+    title: 'Trilha de uso dos certificados',
+    description: 'Registro somente de inclusão: cada cadastro, assinatura, autenticação e revogação.',
+    caption: 'Trilha de auditoria de uso dos certificados',
+    when: 'Data',
+    action: 'Ação',
+    outcome: 'Resultado',
+    actor: 'Responsável',
+    court: 'Tribunal',
+    package: 'Pacote',
+    openPackage: 'Abrir pacote',
+    empty: 'Nenhum uso registrado.',
+};
+
+const bot = {
+    title: 'Protocolo automatizado (PJe)',
+    description: 'Envie o pacote confirmado diretamente ao PJe com o seu próprio certificado.',
+    channels: 'Canais disponíveis',
+    channel: 'Canal',
+    mni: 'PJe MNI 2.2.2/3.0',
+    browser: 'PJe Navegador Controlado',
+    channelsDisabled:
+        'O protocolo automatizado está desabilitado neste ambiente. Use o Peticionamento Assistido abaixo para registrar o protocolo e o comprovante.',
+    credential: 'Certificado',
+    credentials: 'Seus certificados ativos',
+    recommended: 'Recomendado',
+    optIn: 'Opt-in',
+    noCredentials: 'Você não tem certificado ativo. Cadastre um certificado A3 em nuvem ou A1 opt-in em',
+    noCredentialsLink: 'Certificados (Peticionamento)',
+    guardrail:
+        'Nenhum CAPTCHA é resolvido automaticamente; em caso de bloqueio ou desafio, o pacote retorna automaticamente para o Peticionamento Assistido.',
+    notReady: 'Disponível depois da confirmação do pacote (e da dupla checagem, quando exigida).',
+    notConfirmer: 'Somente o advogado que confirmou o pacote pode executar o protocolo automatizado (Súmula 115 STJ).',
+    expires: 'validade',
+    submit: 'Protocolar automaticamente',
+};
+
+export const credentialsText = {
+    navLabel: 'Certificados (Peticionamento)',
+    pageTitle: 'Certificados para peticionamento',
+    intro: 'Cofre de certificados digitais para o protocolo automatizado no PJe. Apenas metadados são exibidos; chaves, arquivos e senhas nunca saem do cofre.',
+    unknown: '—',
+    security,
+    optIn,
+    fields,
+    enroll,
+    table,
+    usage,
+    bot,
+};
+
+export function credentialStatusTone(status: string): BadgeTone {
+    return credentialStatusTones[status] ?? 'neutral';
+}
+
+export function botChannelLabel(channel: string): string {
+    if (channel === 'pje_mni') return bot.mni;
+    if (channel === 'pje_browser') return bot.browser;
+    return channel;
+}
+
+/** Badge of a credential kind on the bot panel: Cloud A3 is recommended, A1 is opt-in. */
+export function kindBadge(kind: string): { label: string; tone: BadgeTone } {
+    return kind === 'cloud_a3' ? { label: bot.recommended, tone: 'success' } : { label: bot.optIn, tone: 'gold' };
+}
+
+/** Timestamp as `dd/MM/yyyy` in America/Sao_Paulo (certificate validity). */
+export function formatDay(value: string | null | undefined): string {
+    return value ? formatDateTime(value).slice(0, 10) : credentialsText.unknown;
+}
+
+export function kindName(kind: string): string {
+    return kind === 'cloud_a3' ? 'A3 em nuvem' : 'A1';
+}

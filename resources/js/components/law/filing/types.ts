@@ -180,3 +180,21 @@ export interface DossierPackageSummary {
     filed_at: string | null;
     updated_at: string;
 }
+
+/** An active credential of the current lawyer, offered on the automated filing panel (#359). */
+export interface ActorCredentialOption {
+    id: number;
+    kind: string;
+    provider: string;
+    label: string;
+    subject_cn: string;
+    expires_at: string | null;
+}
+
+/** `bot_filing` on the package page: PJe channels enabled in this environment and the actor's credentials. */
+export interface BotFilingView {
+    pje_mni_enabled: boolean;
+    pje_rpa_enabled: boolean;
+    actor_credentials: ActorCredentialOption[];
+    preferred_channel: string | null;
+}

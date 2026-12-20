@@ -19,13 +19,21 @@ const INLINE_KEYS = new Set([
     'protocol_number',
     'filed_at',
     'receipt',
+    'channel',
+    'credential_id',
 ]);
 
 /** Flash `status`/`warning` and the workflow errors that have no inline field (status, revision, confirmation…). */
-export default function FilingNotices({ className = 'mb-4' }: { className?: string }) {
+export default function FilingNotices({
+    className = 'mb-4',
+    inlineKeys = INLINE_KEYS,
+}: {
+    className?: string;
+    inlineKeys?: ReadonlySet<string>;
+}) {
     const { status, warning, errors } = usePage<FlashProps>().props;
     const general = Object.entries(errors ?? {})
-        .filter(([key]) => !INLINE_KEYS.has(key))
+        .filter(([key]) => !inlineKeys.has(key))
         .map(([, message]) => message);
     return (
         <div className={`space-y-3 empty:hidden ${className}`}>
