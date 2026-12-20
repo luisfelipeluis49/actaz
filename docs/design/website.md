@@ -44,17 +44,39 @@ ActaZ's own product site, which sells ActaZ to law firms. It is separate from th
 
 ### Structure
 
+The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2ZdzVpFUa9J) is the source of truth. It replaces the earlier M8 glass design. Styles live in `resources/css/marketing.css` (`--mk-*` tokens scoped to `[data-marketing='root']`); `resources/css/app.css` is untouched. Geist comes from `data-ui-app`. Photos are Unsplash WebP files, recorded in `THIRD_PARTY_NOTICES`.
+
 | Route | Inertia page | Notes |
 | --- | --- | --- |
-| `/` | `Marketing/Home` | Hero, architecture pillars, seven-module tabbed showcase, security band, FAQ (also `FAQPage` JSON-LD), demo CTA |
-| `/seguranca` | `Marketing/Seguranca` | Tenant isolation, sealed cases (Art. 189 CPC), deterministic deadlines (Art. 219 CPC), LGPD minimization before LLMs, append-only audit |
-| `/planos` | `Marketing/Planos` | Placeholder tiers, all "Sob consulta" (real pricing is out of scope), comparison `Table`, FAQ (also `FAQPage` JSON-LD) |
-| `/contato` | `Marketing/Contato` | Demo request form with explicit LGPD consent, posts to `/contato-comercial` |
+| `/` | `Marketing/Home` | Photo hero with dashboard mock, four-tab showcase, security band, FAQ (also `FAQPage` JSON-LD), demo CTA |
+| `/produtos` | `Marketing/Produtos` | Seven module sections with decorative mocks; anchors `#agentes`, `#cofre`, `#peticionamento`, `#juridico`, `#crm`, `#financeiro`, `#portal`, `#integracoes` |
+| `/solucoes` | `Marketing/Solucoes` | Size plans ("Preço sob consulta", no prices), practice-area tabs, team roles |
+| `/clientes` | `Marketing/Clientes` | Marketing host only; the tenant host keeps its own `Site/Clients` page |
+| `/seguranca` | `Marketing/Seguranca` | Isolation, sealed cases, deadlines, LGPD boundary, audit |
+| `/recursos` | `Marketing/Recursos` | "Em breve" teasers, contact band |
+| `/empresa` | `Marketing/Empresa` | About, careers and press cards, demo band |
+| `/contato` | `Marketing/Contato` | Demo form with LGPD consent, posts to `/contato-comercial` |
+| `/planos` | none | Permanent (301) redirect to `/solucoes`; removed from the sitemap; `og-planos.jpg` deleted |
 
-- **Design:** the M8 design system (light tokens only, no theme toggle), Instrument Serif for display and Instrument Sans for UI. Glass appears only on chrome, as design-system.md §4 allows: the sticky header, the mobile drawer, the hero product cards (hero cards) and the module tab bar (`Tabs variant="glass"`). Tables, pricing, legal text and forms stay on solid surfaces. `app.html` skips the theme script for `Marketing/*`, so the site never flashes the ERP dark theme. `data-ui-app` on the layout root applies the M8 reduced-motion rules. `.ax-glass` keeps its reduced-transparency, more-contrast and forced-colors fallbacks.
-- **Product previews:** the hero cards and the seven module tabs are built from the real `@/components/ui` primitives (`Card`, `Badge`, `Table`, `Button`, `GlassSurface`). All data in them is fictitious. The hero deadline example is real Art. 219/224 CPC arithmetic: DJEN availability on 01/03/2027, publication on 02/03/2027, counting from 03/03/2027, and 15 business days ending on 23/03/2027, with no national holiday in that span. Preview buttons are decorative (`aria-hidden`, `tabIndex={-1}`).
-- **Copy rules:** every claim describes shipped behaviour (roadmap M0–M8). The site shows no certifications or seals, no customer logos, no testimonials, no prices and no promised legal outcomes. Court filing (M10) and Legal AI (M11) are not mentioned. The footer states that ActaZ is a management tool and does not provide legal services.
-- **SEO:** `MarketingHead` renders the title, description, canonical, `hreflang` `pt-BR` and `x-default`, the full Open Graph and X `summary_large_image` tags, and one JSON-LD `@graph` (`Organization`, `SoftwareApplication`, `BreadcrumbList`, plus `FAQPage` on Home and Planos). The builders live in `components/marketing/seo.ts`, are pure and run unchanged under SSR. The structured data deliberately omits `offers`, `aggregateRating`, `review`, `logo` and `sameAs`, because none of those exist yet. Inertia's SSR head serializer writes `undefined` props literally, so `MarketingHead` passes only defined attributes, and the test stub enforces this. JSON-LD escapes `<` so its `<script>` cannot be closed early.
+- **Navigation:** disclosure mega-menu (not ARIA menu roles). Esc closes and returns focus; outside pointer and focus-out close it; it closes on navigation. Below `lg` a native `<dialog>` drawer with `<details>` groups. Every menu and footer link is a real route or an existing anchor.
+- **Motion and SSR:** no `window`/`document` during render; animation respects `prefers-reduced-motion`. Product mocks are decorative (`aria-hidden`, real tables, "Dados fictícios").
+- **Deviations from the canvas (conservative choices):**
+  - Removed the placeholders: Clientes "[Condições comerciais...]" and the dashed reserved box, Empresa "[Texto sobre a equipe...]" and "[E-MAIL DE IMPRENSA]".
+  - Recursos cards are non-link "Em breve" teasers; the search field and newsletter form were removed. Menu and footer entries without a destination were dropped (Glossário, Central de ajuda, Novidades, Kit de imprensa, Blog, Termos de uso), as were the "Siga" social links (no real profiles exist).
+  - Empresa "Ver vagas" and "Baixar o kit de imprensa" became "Fale com a equipe" (`/contato`). All demo CTAs go to `/contato`; "Entrar" uses `loginUrl`.
+  - Tabs render only the selected panel. Hero mocks are not scrollable regions; the sidebar and agent card are hidden on small widths. Below `lg` the hero scrim is uniform.
+  - Hero images use WebP via CSS `image-set`; `hero-themis-1440.jpg` was removed. Hero and band classes carry a solid dark `background-color` fallback so contrast is computed against the scrim.
+- **Copy rules:** claims describe shipped behaviour. No certifications, customer logos, testimonials, prices or promised legal outcomes. The footer states that ActaZ does not provide legal services.
+- **SEO:** `MarketingHead` renders the title, description, canonical, `hreflang` `pt-BR` and `x-default`, the full Open Graph and X `summary_large_image` tags, and one JSON-LD `@graph` (`Organization`, `SoftwareApplication`, `BreadcrumbList`, plus `FAQPage` on Home). The builders live in `components/marketing/seo.ts`, are pure and run unchanged under SSR. The structured data deliberately omits `offers`, `aggregateRating`, `review`, `logo` and `sameAs`, because none of those exist yet. Inertia's SSR head serializer writes `undefined` props literally, so `MarketingHead` passes only defined attributes, and the test stub enforces this. JSON-LD escapes `<` so its `<script>` cannot be closed early.
+
+### Search readiness (#380 follow-up)
+
+- **Icons:** `favicon.svg` (the ActaZ balance mark), a regenerated multi-size `favicon.ico` (16/32/48, the old one was the pre-#379 logo), `apple-touch-icon.png` (180, opaque `#12322C`), `icon-192.png`, `icon-512.png` and `site.webmanifest` (`ActaZ`, `pt-BR`, theme `#12322C`) live in `public/`. `MarketingHead` emits the icon, touch-icon and manifest links via `iconTags()` in `seo.ts`, only with defined attributes. Tenant `Site/*` pages keep `/site-assets/favicon`; the only visible change is the default `/favicon.ico` fallback.
+- **www:** global middleware `redirect_marketing_www` answers `www.<ACTAZ_MARKETING_HOST>` with a 301 to `ACTAZ_MARKETING_ORIGIN`, keeping path and query.
+- **llms.txt:** `GET /llms.txt` on the marketing host only (404 elsewhere), `text/plain; charset=utf-8`, one line per page with absolute URLs; it carries `x-robots-tag: noindex, nofollow` exactly when indexing is off.
+- **Share images:** `og-produtos`, `og-solucoes`, `og-clientes`, `og-recursos` and `og-empresa` (1200x630, progressive JPEG, under 300 KB) use each page hero photo, a Floresta scrim, the ActaZ mark and wordmark, and Geist. `og-home` (hero Têmis photo), `og-seguranca` (courthouse) and `og-contato` (meeting) were regenerated in the same style, so all eight cards match.
+- **Search Console:** optional `ACTAZ_GOOGLE_SITE_VERIFICATION` (Site config) adds `<meta name="google-site-verification">` through `seo.googleSiteVerification`. See `docs/deploy.md` for the production environment and the recommended DNS TXT Domain property.
+- **Not done:** `<lastmod>` in the sitemap (no truthful date to derive) and a meta keywords tag (ignored by Google).
 
 ### Props contract (Rust handlers)
 
@@ -68,7 +90,7 @@ Defined in `resources/js/components/marketing/types.ts` (`MarketingPageProps`). 
     canonicalUrl: string;     // absolute https
     ogImageUrl: string;       // absolute https, or a path resolved against origin
     ogImageAlt: string;
-    pageType: 'home' | 'seguranca' | 'planos' | 'contato';
+    pageType: 'home' | 'produtos' | 'solucoes' | 'clientes' | 'seguranca' | 'recursos' | 'empresa' | 'contato';
     breadcrumbs: { name: string; url: string }[]; // Início first, current page last
   };
   origin: string;             // e.g. "https://actaz.com.br", no trailing slash
@@ -90,18 +112,17 @@ Served unhashed from `public/`, so Open Graph URLs stay stable. Source: two edit
 | `hero-themis-1440.jpg` | Themis | 1440×810 | 105,481 | Hero fallback `src`, progressive JPEG |
 | `og-home.jpg` | Themis + pt-BR overlay | 1200×630 | 101,363 | Open Graph and X for `/` |
 | `og-seguranca.jpg` | Arcade + pt-BR overlay | 1200×630 | 95,505 | `/seguranca` |
-| `og-planos.jpg` | Arcade + pt-BR overlay | 1200×630 | 89,878 | `/planos` |
 | `og-contato.jpg` | Themis + pt-BR overlay | 1200×630 | 96,928 | `/contato` |
 
 The hero `<img>` has `fetchpriority="high"` and intrinsic `width`/`height` (1440×810) for LCP and CLS. `tests/marketing-site.test.mjs` fails if an OG image is not exactly 1200×630 or reaches 300 KB (307,200 bytes). WhatsApp drops larger previews.
 
 ### Social-sharing verification checklist
 
-Run these checks on the deployed marketing host for `/`, `/seguranca`, `/planos` and `/contato`. Previews are cached, so re-scrape after every image or copy change.
+Run these checks on the deployed marketing host for `/`, `/produtos`, `/solucoes`, `/clientes`, `/seguranca`, `/recursos`, `/empresa` and `/contato` (new pages reuse `og-home.jpg`). Previews are cached, so re-scrape after every image or copy change.
 
 1. **Facebook Sharing Debugger** (`https://developers.facebook.com/tools/debug/`): paste the URL and click **Debug**, then **Scrape Again**. Expect no warnings for `og:image`, the image at 1200×630, and the pt-BR title and description. Fix any "inferred property" warning.
 2. **LinkedIn Post Inspector** (`https://www.linkedin.com/post-inspector/`): inspect the URL. Expect the large image, the title and the description. LinkedIn caches for about 7 days, and inspecting refreshes the cache.
 3. **X card preview:** X no longer offers the standalone Card Validator. Paste the URL into a new post on x.com (do not publish it) and check the `summary_large_image` card, its image and its title. If the card is missing, check `twitter:card` and the image's absolute https URL.
 4. **WhatsApp:** send each URL in a real chat, for example to yourself, from WhatsApp mobile. Expect the thumbnail, the title and the description. WhatsApp needs an absolute https image under 300 KB and caches per URL, so append `?v=2` to retest after a change.
-5. Validate the structured data with the Schema.org validator (`https://validator.schema.org/`) and Google's Rich Results Test (`https://search.google.com/test/rich-results`). `FAQPage` should parse on `/` and `/planos`, and `BreadcrumbList` on every page. The Rich Results Test will report `SoftwareApplication` as not eligible, because Google requires `offers` or a rating for that result type. This is intentional: do not invent a price or rating to silence it. If the Rich Results Test no longer lists `FAQPage`, use the Schema.org validator for it.
+5. Validate the structured data with the Schema.org validator (`https://validator.schema.org/`) and Google's Rich Results Test (`https://search.google.com/test/rich-results`). `FAQPage` should parse on `/`, and `BreadcrumbList` on every page. The Rich Results Test will report `SoftwareApplication` as not eligible, because Google requires `offers` or a rating for that result type. This is intentional: do not invent a price or rating to silence it. If the Rich Results Test no longer lists `FAQPage`, use the Schema.org validator for it.
 6. Record the date, URL, checker and result for each page in the PR before marking #210's acceptance criteria done.

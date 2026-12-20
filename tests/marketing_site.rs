@@ -43,18 +43,29 @@ fn valid_payload() -> Value {
     })
 }
 
-#[laravel::test(app = marketing_app)]
-async fn marketing_host_renders_all_four_pages_with_exact_seo_props(app: Application) {
-    let cases = [
-        ("/", "Marketing/Home", "home", "og-home.jpg", 1),
-        ("/seguranca", "Marketing/Seguranca", "seguranca", "og-seguranca.jpg", 2),
-        ("/planos", "Marketing/Planos", "planos", "og-planos.jpg", 2),
-        ("/contato", "Marketing/Contato", "contato", "og-contato.jpg", 2),
-    ];
+/// (path, component, page type, OG file, breadcrumb length)
+const PAGE_CASES: [(&str, &str, &str, &str, usize); 8] = [
+    ("/", "Marketing/Home", "home", "og-home.jpg", 1),
+    ("/produtos", "Marketing/Produtos", "produtos", "og-produtos.jpg", 2),
+    ("/solucoes", "Marketing/Solucoes", "solucoes", "og-solucoes.jpg", 2),
+    ("/clientes", "Marketing/Clientes", "clientes", "og-clientes.jpg", 2),
+    ("/seguranca", "Marketing/Seguranca", "seguranca", "og-seguranca.jpg", 2),
+    ("/recursos", "Marketing/Recursos", "recursos", "og-recursos.jpg", 2),
+    ("/empresa", "Marketing/Empresa", "empresa", "og-empresa.jpg", 2),
+    ("/contato", "Marketing/Contato", "contato", "og-contato.jpg", 2),
+];
 
-    for (path, component, page_type, og_file, crumb_len) in cases {
+#[laravel::test(app = marketing_app)]
+async fn marketing_host_renders_all_pages_with_exact_seo_props(app: Application) {
+    for (path, component, page_type, og_file, crumb_len) in PAGE_CASES {
         let response = app.get(path).header("host", MARKETING_HOST).await;
         response.assert_ok().assert_header("x-robots-tag", "noindex, nofollow");
+
+        let og_path = std::path::Path::new("public/images/marketing").join(og_file);
+        let og_bytes = std::fs::metadata(&og_path)
+            .unwrap_or_else(|_| panic!("{og_path:?} exists"))
+            .len();
+        assert!(og_bytes < 300_000, "{og_file} is {og_bytes} bytes");
 
         let expected_canonical = format!("{MARKETING_ORIGIN}{path}");
         let expected_og = format!("{MARKETING_ORIGIN}/images/marketing/{og_file}");
@@ -79,15 +90,41 @@ async fn marketing_host_renders_all_four_pages_with_exact_seo_props(app: Applica
 }
 
 #[laravel::test(app = marketing_app)]
+async fn planos_redirects_permanently_to_solucoes_on_the_marketing_host(app: Application) {
+    let response = app.get("/planos").header("host", MARKETING_HOST).await;
+    response.assert_status(301);
+    response.assert_header("location", "/solucoes");
+}
+
+#[laravel::test(app = marketing_app)]
+async fn clientes_renders_marketing_page_on_marketing_host_and_site_page_on_tenant_host(app: Application) {
+    app.get("/clientes")
+        .header("host", MARKETING_HOST)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Marketing/Clientes");
+    app.get("/clientes")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Site/Clients");
+}
+
+#[laravel::test(app = marketing_app)]
 async fn marketing_host_serves_sitemap_and_noindex_robots_by_default(app: Application) {
     let sitemap = app.get("/sitemap.xml").header("host", MARKETING_HOST).await;
     sitemap
         .assert_ok()
         .assert_header_contains("content-type", "application/xml");
     let xml = sitemap.text();
-    for path in ["/", "/seguranca", "/planos", "/contato"] {
-        assert!(xml.contains(&format!("<loc>{MARKETING_ORIGIN}{path}</loc>")));
+    for (path, ..) in PAGE_CASES {
+        assert!(xml.contains(&format!("<loc>{MARKETING_ORIGIN}{path}</loc>")), "{path}");
     }
+    assert!(
+        !xml.contains("/planos"),
+        "the redirected /planos stays out of the sitemap"
+    );
 
     let robots = app.get("/robots.txt").header("host", MARKETING_HOST).await;
     robots.assert_ok().assert_header_contains("content-type", "text/plain");
@@ -130,7 +167,14 @@ async fn strict_host_isolation_between_marketing_and_tenant_hosts(app: Applicati
         .assert_ok()
         .assert_inertia()
         .component("Site/Contact");
-    for path in ["/seguranca", "/planos"] {
+    for path in [
+        "/seguranca",
+        "/planos",
+        "/produtos",
+        "/solucoes",
+        "/recursos",
+        "/empresa",
+    ] {
         app.get(path).await.assert_not_found();
     }
     app.post("/contato-comercial")
@@ -311,4 +355,67 @@ async fn sealed_rotate_keys_reencrypts_marketing_inquiries(app: Application) -> 
         "Interesse no plano para 10 advogados."
     );
     Ok(())
+}
+
+fn marketing_app_verified() -> Application {
+    app::testing::configure()
+        .with_env("ACTAZ_MARKETING_HOST", MARKETING_HOST)
+        .with_env("ACTAZ_GOOGLE_SITE_VERIFICATION", "token-abc_123")
+        .create()
+}
+
+#[laravel::test(app = marketing_app)]
+async fn www_host_redirects_permanently_to_the_canonical_origin_keeping_path_and_query(app: Application) {
+    let response = app
+        .get("/produtos?utm_source=x&a=b")
+        .header("host", "www.actaz.com.br")
+        .await;
+    response.assert_status(301);
+    response.assert_header("location", "https://actaz.com.br/produtos?utm_source=x&a=b");
+
+    let root = app.get("/").header("host", "WWW.actaz.com.br:443").await;
+    root.assert_status(301);
+    root.assert_header("location", "https://actaz.com.br/");
+
+    app.get("/produtos").header("host", MARKETING_HOST).await.assert_ok();
+}
+
+#[laravel::test(app = marketing_app)]
+async fn llms_txt_lists_every_page_on_the_marketing_host_only(app: Application) {
+    let response = app.get("/llms.txt").header("host", MARKETING_HOST).await;
+    response
+        .assert_ok()
+        .assert_header_contains("content-type", "text/plain")
+        .assert_header_contains("content-type", "utf-8")
+        .assert_header("x-robots-tag", "noindex, nofollow");
+    let text = response.text();
+    assert!(text.starts_with("# ActaZ\n\n> "), "{text}");
+    assert!(text.contains("\n## Páginas\n"));
+    for (path, ..) in PAGE_CASES {
+        assert!(text.contains(&format!("]({MARKETING_ORIGIN}{path}): ")), "{path}");
+    }
+    app.get("/llms.txt")
+        .header("host", "tenant.example.com")
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = marketing_app_indexed)]
+async fn llms_txt_is_indexable_when_indexing_is_enabled(app: Application) {
+    let response = app.get("/llms.txt").header("host", MARKETING_HOST).await;
+    response.assert_ok().assert_header_missing("x-robots-tag");
+}
+
+#[laravel::test(app = marketing_app_verified)]
+async fn search_console_token_is_exposed_only_when_configured(app: Application) {
+    let response = app.get("/").header("host", MARKETING_HOST).await;
+    response
+        .assert_inertia()
+        .equals("seo.googleSiteVerification", "token-abc_123");
+}
+
+#[laravel::test(app = marketing_app)]
+async fn search_console_token_is_absent_by_default(app: Application) {
+    let response = app.get("/").header("host", MARKETING_HOST).await;
+    assert!(response.assert_inertia().prop("seo.googleSiteVerification").is_none());
 }

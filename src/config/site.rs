@@ -13,6 +13,9 @@ pub struct Site {
     marketing_origin: Option<String>,
     #[env("ACTAZ_MARKETING_ALLOW_INDEXING")]
     marketing_allow_indexing: Option<bool>,
+    /// Search Console HTML-tag token; the marketing pages emit it only when set.
+    #[env("ACTAZ_GOOGLE_SITE_VERIFICATION")]
+    google_site_verification: Option<String>,
 }
 
 impl Site {
@@ -35,6 +38,22 @@ impl Site {
             return false;
         };
         normalize_host(raw_host).is_some_and(|incoming| incoming == expected)
+    }
+
+    /// True for `www.<marketing host>`, which must redirect to the canonical origin.
+    pub fn is_marketing_www_host(&self, raw_host: &str) -> bool {
+        let Some(expected) = self.marketing_host() else {
+            return false;
+        };
+        normalize_host(raw_host).is_some_and(|incoming| incoming.strip_prefix("www.") == Some(expected.as_str()))
+    }
+
+    /// Search Console verification token, if configured.
+    pub fn google_site_verification(&self) -> Option<&str> {
+        self.google_site_verification
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
     }
 
     /// Canonical origin for the marketing site (no trailing slash).
@@ -81,6 +100,7 @@ mod tests {
             marketing_host: host.map(str::to_owned),
             marketing_origin: origin.map(str::to_owned),
             marketing_allow_indexing: allow,
+            google_site_verification: None,
         }
     }
 
@@ -93,6 +113,16 @@ mod tests {
         assert!(site.is_marketing_host("actaz.com.br."));
         assert!(!site.is_marketing_host("www.actaz.com.br"));
         assert!(!site.is_marketing_host("localhost"));
+    }
+
+    #[test]
+    fn matches_only_the_www_alias_of_the_marketing_host() {
+        let site = site_with(Environment::Testing, Some("actaz.com.br"), None, None);
+        assert!(site.is_marketing_www_host("www.actaz.com.br"));
+        assert!(site.is_marketing_www_host("WWW.ActaZ.com.br:443"));
+        assert!(!site.is_marketing_www_host("actaz.com.br"));
+        assert!(!site.is_marketing_www_host("www.other.com.br"));
+        assert!(!site_with(Environment::Testing, None, None, None).is_marketing_www_host("www.actaz.com.br"));
     }
 
     #[test]

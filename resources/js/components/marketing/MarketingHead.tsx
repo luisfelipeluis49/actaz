@@ -9,8 +9,19 @@ import type { FaqItem, MarketingSeo } from './types';
  */
 function renderTag(tag: HeadTag) {
     if (tag.tag === 'link') {
-        const lang = tag.hrefLang ? { hrefLang: tag.hrefLang } : {};
-        return <link key={`link-${tag.rel}-${tag.hrefLang ?? ''}`} rel={tag.rel} href={tag.href} {...lang} />;
+        const optional = {
+            ...(tag.hrefLang ? { hrefLang: tag.hrefLang } : {}),
+            ...(tag.type ? { type: tag.type } : {}),
+            ...(tag.sizes ? { sizes: tag.sizes } : {}),
+        };
+        return (
+            <link
+                key={`link-${tag.rel}-${tag.hrefLang ?? ''}-${tag.href}`}
+                rel={tag.rel}
+                href={tag.href}
+                {...optional}
+            />
+        );
     }
     const id = tag.name ? { name: tag.name } : { property: tag.property };
     return <meta key={`meta-${tag.name ?? tag.property}`} {...id} content={tag.content} />;
@@ -23,7 +34,7 @@ export default function MarketingHead({ seo, origin, faqs = [] }: MarketingHeadP
     const jsonLd = serializeJsonLd(buildJsonLd(seo, origin, faqs));
     return (
         <Head title={fullTitle(seo.title)}>
-            <meta name="theme-color" content="#f6f4ee" />
+            <meta name="theme-color" content="#12322c" />
             {buildHeadTags(seo, origin).map(renderTag)}
             <script type="application/ld+json">{jsonLd}</script>
         </Head>

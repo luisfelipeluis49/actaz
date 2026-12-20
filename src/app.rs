@@ -7,6 +7,7 @@ use laravel::http::middleware::PreventRequestForgery;
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
+use crate::http::middleware::resolve_firm::redirect_marketing_www;
 use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, ensure_active_membership};
 use crate::models::User;
 use crate::routes;
@@ -137,6 +138,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             middleware
+                .append(redirect_marketing_www)
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
             middleware.replace(PreventRequestForgery::new().except(CSRF_EXEMPT));

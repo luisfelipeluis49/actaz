@@ -1,121 +1,160 @@
 import { Link } from '@inertiajs/react';
-import { type MouseEvent, useEffect, useRef } from 'react';
+import { type FocusEvent, type KeyboardEvent, type RefObject, useCallback, useEffect, useState } from 'react';
 
-import { buttonClasses, cn } from '../ui';
-import { useCloseEvents, useDialogGlassMode, useModal } from '../ui/Dialog';
-import { CloseIcon } from '../ui/icons';
-import { DEMO_HREF, DEMO_LABEL, NAV_LINKS } from './content';
+import { cn } from '../ui';
+import { DEMO_HREF, DEMO_LABEL } from './content';
+import { isActiveItem, NAV_ITEMS, type NavColumn, type NavItem } from './nav-data';
 
-/** True when `href` is the current page (`/` only matches the home page itself). */
-export function isCurrent(href: string, url: string): boolean {
-    const path = url.split(/[?#]/)[0] || '/';
-    return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`);
+export const panelId = (id: string) => `mk-panel-${id}`;
+
+/**
+ * Disclosure state of the desktop mega-menu: one panel open at a time. Closes on Escape (focus
+ * returns to the button), on a click outside, when focus leaves the header and on navigation.
+ * Every listener lives in an effect or a handler, so server rendering never touches the DOM.
+ */
+export function useMenuDisclosure(url: string, rootRef: RefObject<HTMLElement | null>) {
+    const [openId, setOpenId] = useState<string | null>(null);
+    useEffect(() => setOpenId(null), [url]);
+    useEffect(() => {
+        if (!openId) return undefined;
+        const onPointer = (event: PointerEvent) => {
+            if (!rootRef.current?.contains(event.target as Node)) setOpenId(null);
+        };
+        document.addEventListener('pointerdown', onPointer);
+        return () => document.removeEventListener('pointerdown', onPointer);
+    }, [openId, rootRef]);
+    const toggle = useCallback((id: string) => setOpenId((current) => (current === id ? null : id)), []);
+    const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key !== 'Escape' || !openId) return;
+        event.stopPropagation();
+        rootRef.current?.querySelector<HTMLElement>(`[data-menu-button="${openId}"]`)?.focus();
+        setOpenId(null);
+    };
+    const onBlur = (event: FocusEvent<HTMLElement>) => {
+        if (openId && !event.currentTarget.contains(event.relatedTarget as Node | null)) setOpenId(null);
+    };
+    return { openId, toggle, onKeyDown, onBlur };
 }
 
-type NavProps = { url: string; onNavigate?: () => void; className?: string; linkClassName?: string };
-
-export function NavLinks({ url, onNavigate, className, linkClassName }: NavProps) {
+function Chevron() {
     return (
-        <ul className={className}>
-            {NAV_LINKS.map((link) => (
-                <li key={link.href}>
-                    <Link
-                        href={link.href}
-                        onClick={onNavigate}
-                        aria-current={isCurrent(link.href, url) ? 'page' : undefined}
-                        className={cn(
-                            'ax-focus-ring rounded-control text-foreground-muted transition-colors hover:text-foreground aria-[current=page]:text-foreground',
-                            linkClassName,
-                        )}
-                    >
+        <svg
+            aria-hidden="true"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+        >
+            <path d="M3 4.5l3 3 3-3" />
+        </svg>
+    );
+}
+
+type ItemProps = { item: NavItem; url: string; open: boolean; onToggle: (id: string) => void };
+
+function NavEntry({ item, url, open, onToggle }: ItemProps) {
+    const active = isActiveItem(item.id, url);
+    if (!item.columns) {
+        return (
+            <Link
+                href={item.href ?? '/'}
+                aria-current={active ? 'page' : undefined}
+                data-active={active}
+                className="mk-nav-item"
+            >
+                {item.label}
+            </Link>
+        );
+    }
+    return (
+        <button
+            type="button"
+            data-menu-button={item.id}
+            data-active={active || open}
+            aria-expanded={open}
+            aria-controls={panelId(item.id)}
+            onClick={() => onToggle(item.id)}
+            className="mk-nav-item"
+        >
+            {item.label}
+            <Chevron />
+        </button>
+    );
+}
+
+type NavProps = { url: string; openId: string | null; onToggle: (id: string) => void };
+
+/** The top-level menu: links for Clientes and Segurança, disclosure buttons for the panels. */
+export function DesktopNav({ url, openId, onToggle }: NavProps) {
+    return (
+        <nav aria-label="Navegação principal" className="hidden flex-1 lg:block">
+            <ul className="m-0 flex list-none flex-wrap gap-0.5 p-0">
+                {NAV_ITEMS.map((item) => (
+                    <li key={item.id}>
+                        <NavEntry item={item} url={url} open={openId === item.id} onToggle={onToggle} />
+                    </li>
+                ))}
+            </ul>
+        </nav>
+    );
+}
+
+function PanelColumn({ column }: { column: NavColumn }) {
+    return (
+        <div className="flex flex-col gap-1">
+            <span className="mb-1.5 border-b border-(--mk-border) px-3 pb-2 text-sm text-(--mk-muted)">
+                {column.heading}
+            </span>
+            {column.links.map((link) => (
+                <Link key={`${link.href}-${link.label}`} href={link.href} className="mk-panel-link">
+                    <span className="flex items-center gap-2 font-semibold">
                         {link.label}
-                    </Link>
-                </li>
+                        {link.isNew && (
+                            <span className="rounded-full bg-(--mk-surface) px-2 py-0.5 text-[11px] font-semibold text-(--mk-floresta)">
+                                Novo
+                            </span>
+                        )}
+                    </span>
+                    <span className="text-sm text-(--mk-muted)">{link.description}</span>
+                </Link>
             ))}
-        </ul>
+        </div>
+    );
+}
+
+/** Mega-menu panels: always in the DOM (crawlable links), `hidden` until their button opens them. */
+export function MenuPanels({ openId, className }: { openId: string | null; className?: string }) {
+    return (
+        <>
+            {NAV_ITEMS.filter((item) => item.columns).map((item) => (
+                <div
+                    key={item.id}
+                    id={panelId(item.id)}
+                    hidden={openId !== item.id}
+                    className={cn('mk-panel', className)}
+                >
+                    <div className="mk-wrap grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-8 pt-9 pb-10">
+                        {item.columns?.map((column) => (
+                            <PanelColumn key={column.heading} column={column} />
+                        ))}
+                    </div>
+                </div>
+            ))}
+        </>
     );
 }
 
 export function HeaderActions({ loginUrl, className }: { loginUrl: string; className?: string }) {
     return (
-        <div className={cn('flex items-center gap-2', className)}>
-            <a href={loginUrl} className={buttonClasses('ghost', 'md')}>
+        <div className={cn('items-center gap-2', className)}>
+            <a href={loginUrl} className="mk-nav-item">
                 Entrar
             </a>
-            <Link href={DEMO_HREF} className={buttonClasses('primary', 'md')}>
+            <Link href={DEMO_HREF} className="mk-btn mk-btn-lime min-h-11 px-5">
                 {DEMO_LABEL}
             </Link>
-        </div>
-    );
-}
-
-type DrawerProps = { id: string; open: boolean; onClose: () => void; url: string; loginUrl: string };
-
-/** The drawer is hidden from `lg` up; close it there so the page never stays inert behind it. */
-function useCloseAtDesktop(open: boolean, onClose: () => void) {
-    useEffect(() => {
-        if (!open || typeof window.matchMedia !== 'function') return undefined;
-        const query = window.matchMedia('(min-width: 1024px)');
-        const onChange = () => {
-            if (query.matches) onClose();
-        };
-        onChange();
-        query.addEventListener('change', onChange);
-        return () => query.removeEventListener('change', onChange);
-    }, [open, onClose]);
-}
-
-/**
- * Mobile menu: a native modal <dialog> (inert page, Escape closes, focus returns to the Menu
- * button), the same pattern as the ERP drawer. Glass chrome without a WebGL slot.
- */
-export function MarketingDrawer({ id, open, onClose, url, loginUrl }: DrawerProps) {
-    const ref = useRef<HTMLDialogElement>(null);
-    useModal(ref, open);
-    useCloseEvents(ref, onClose, open);
-    useCloseAtDesktop(open, onClose);
-    const onBackdrop = (event: MouseEvent<HTMLDialogElement>) => {
-        if (event.target === event.currentTarget) onClose();
-    };
-    return (
-        <dialog
-            ref={ref}
-            id={id}
-            aria-label="Menu do site"
-            data-glass="frosted"
-            data-glass-mode={useDialogGlassMode()}
-            data-marketing="drawer"
-            onClick={onBackdrop}
-            className="ax-glass m-0 ml-auto h-dvh max-h-dvh w-[min(20rem,calc(100%-3rem))] max-w-none rounded-none rounded-l-panel p-0 backdrop:bg-black/40 lg:hidden"
-        >
-            {open && <DrawerBody url={url} loginUrl={loginUrl} onClose={onClose} />}
-        </dialog>
-    );
-}
-
-function DrawerBody({ url, loginUrl, onClose }: { url: string; loginUrl: string; onClose: () => void }) {
-    return (
-        <div className="flex h-full flex-col gap-6 p-5">
-            <div className="flex items-center justify-between">
-                <span className="font-serif text-2xl text-foreground">ActaZ</span>
-                <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Fechar menu"
-                    className="ax-focus-ring rounded-control p-1.5 text-foreground-muted hover:bg-surface-subtle hover:text-foreground"
-                >
-                    <CloseIcon className="size-5" />
-                </button>
-            </div>
-            <nav aria-label="Navegação do site">
-                <NavLinks
-                    url={url}
-                    onNavigate={onClose}
-                    className="flex flex-col gap-1"
-                    linkClassName="block px-3 py-2.5 text-lg"
-                />
-            </nav>
-            <HeaderActions loginUrl={loginUrl} className="mt-auto flex-col items-stretch" />
         </div>
     );
 }

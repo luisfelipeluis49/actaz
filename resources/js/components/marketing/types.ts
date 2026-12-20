@@ -4,7 +4,15 @@
  */
 
 /** Which Schema.org extras a page carries in its JSON-LD graph. */
-export type MarketingPageType = 'home' | 'seguranca' | 'planos' | 'contato';
+export type MarketingPageType =
+    | 'home'
+    | 'produtos'
+    | 'solucoes'
+    | 'clientes'
+    | 'seguranca'
+    | 'recursos'
+    | 'empresa'
+    | 'contato';
 
 /** One breadcrumb step. `url` is an absolute https URL or a path resolved against `origin`. */
 export type MarketingBreadcrumb = { name: string; url: string };
@@ -22,6 +30,8 @@ export type MarketingSeo = {
     pageType: MarketingPageType;
     /** Home first, current page last. */
     breadcrumbs: MarketingBreadcrumb[];
+    /** Search Console HTML-tag token; present only when the server has one configured. */
+    googleSiteVerification?: string;
 };
 
 /** Flash after a POST to `/contato-comercial`. */

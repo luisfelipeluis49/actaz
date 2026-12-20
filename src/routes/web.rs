@@ -26,7 +26,22 @@ fn marketing_routes(route: &mut Router) {
         .get("/seguranca", marketing::seguranca)
         .middleware(require_marketing_host);
     route
+        .get("/llms.txt", marketing::llms)
+        .middleware(require_marketing_host);
+    route
         .get("/planos", marketing::planos)
+        .middleware(require_marketing_host);
+    route
+        .get("/produtos", marketing::produtos)
+        .middleware(require_marketing_host);
+    route
+        .get("/solucoes", marketing::solucoes)
+        .middleware(require_marketing_host);
+    route
+        .get("/recursos", marketing::recursos)
+        .middleware(require_marketing_host);
+    route
+        .get("/empresa", marketing::empresa)
         .middleware(require_marketing_host);
     route
         .post("/contato-comercial", marketing::store_contact)

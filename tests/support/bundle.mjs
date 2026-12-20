@@ -16,6 +16,8 @@ export async function bundle(entry, name, alias = {}) {
         external: [/^react(\/|$)/, /^react-dom(\/|$)/],
         platform: 'browser',
         resolve: { alias: Object.fromEntries(Object.entries(alias).map(([from, to]) => [from, `${root}${to}`])) },
+        // Stylesheets are irrelevant to DOM tests (Vite handles them in the real build).
+        moduleTypes: { '.css': 'empty' },
         logLevel: 'silent',
         transform: { jsx: { runtime: 'automatic' } },
     });
