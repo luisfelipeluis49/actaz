@@ -78,26 +78,65 @@ pub async fn execute_tool_with_mode_and_connector(
 
     let output = match denied_by_policy(agent_type, call, allow_proposals) {
         Some(denied) => denied,
-        None if call.name == "buscar_documentos" => {
-            let search = execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call);
-            Box::pin(search).await?
+        None => {
+            dispatch_allowed_tool(
+                user,
+                firm_id,
+                run_id,
+                subtask_id,
+                agent_type,
+                requested_case_id,
+                provider,
+                embedding_model,
+                connector_transport,
+                call,
+            )
+            .await?
         }
-        None if call.name == "buscar_arquivos_externos" => {
-            Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await?
-        }
-        None if call.name == "buscar_autoridade_juridica" => Box::pin(execute_authority_search(call)).await?,
-        None if is_proposal_tool(&call.name) => {
-            let proposal =
-                execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call);
-            Box::pin(proposal).await?
-        }
-        None => Box::pin(execute_case_call(user, firm_id, call, requested_case_id)).await?,
     };
 
     let tool_call_id = record_tool_call(firm_id, run_id, subtask_id, call, argument_ids_json, &output).await?;
     record_touched_cases(firm_id, tool_call_id, run_id, &output).await?;
     record_touched_sources(firm_id, tool_call_id, run_id, &output).await?;
     Ok(output)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_allowed_tool(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    requested_case_id: Option<i64>,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    connector_transport: Option<std::sync::Arc<dyn ConnectorTransport>>,
+    call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    match call.name.as_str() {
+        "buscar_documentos" => {
+            Box::pin(execute_rag_search(
+                user,
+                firm_id,
+                provider,
+                embedding_model,
+                requested_case_id,
+                call,
+            ))
+            .await
+        }
+        "buscar_arquivos_externos" => Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await,
+        "buscar_autoridade_juridica" => Box::pin(execute_authority_search(call)).await,
+        "buscar_norma" => Box::pin(execute_norm_search(call)).await,
+        "ler_artigo" => Box::pin(execute_read_article(call)).await,
+        name if is_proposal_tool(name) => {
+            let proposal =
+                execute_proposal_tool(user, firm_id, run_id, subtask_id, agent_type, requested_case_id, call);
+            Box::pin(proposal).await
+        }
+        _ => Box::pin(execute_case_call(user, firm_id, call, requested_case_id)).await,
+    }
 }
 
 fn requested_case_id(call: &ToolCall, default_case_id: Option<i64>) -> Option<i64> {

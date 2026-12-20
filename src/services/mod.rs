@@ -41,6 +41,7 @@ pub mod document_validation;
 pub mod domicilio;
 pub mod draft_lint;
 pub mod export_guard;
+pub mod federal_legislation;
 pub mod finance;
 pub mod finance_books;
 pub mod finance_collection;

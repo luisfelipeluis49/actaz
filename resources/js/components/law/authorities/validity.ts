@@ -1,7 +1,7 @@
 import { legalAuthoritiesText as text } from '../../../i18n/legalAuthorities';
 import type { BadgeTone } from '../../ui';
 
-export type ValidityKey = 'vigente' | 'cancelada' | 'superada' | 'unverified';
+export type ValidityKey = 'vigente' | 'cancelada' | 'superada' | 'revogada' | 'parcialmente_revogada' | 'unverified';
 
 export interface ResolvedValidity {
     key: ValidityKey;
@@ -9,9 +9,20 @@ export interface ResolvedValidity {
     tone: BadgeTone;
 }
 
+/** Statuses that mean the authority or norm no longer applies (or only partly applies). */
+const STATUS_BADGES = new Map<string, ResolvedValidity>([
+    ['cancelada', { key: 'cancelada', label: text.validity.cancelada, tone: 'danger' }],
+    ['superada', { key: 'superada', label: text.validity.superada, tone: 'danger' }],
+    ['revogada', { key: 'revogada', label: text.validity.revogada, tone: 'danger' }],
+    [
+        'parcialmente_revogada',
+        { key: 'parcialmente_revogada', label: text.validity.parcialmenteRevogada, tone: 'warning' },
+    ],
+]);
+
 /**
  * The validity shown to the user. "Vigente" requires both the `vigente` status AND a recorded
- * verification time; anything else that is not cancelled/superseded reads "Não verificado".
+ * verification time; anything else that is not cancelled/superseded/revoked reads "Não verificado".
  */
 export function resolveValidity(
     status: string | null | undefined,
@@ -20,12 +31,8 @@ export function resolveValidity(
     if (status === 'vigente' && Boolean(checkedAt)) {
         return { key: 'vigente', label: text.validity.vigente, tone: 'success' };
     }
-    if (status === 'cancelada') {
-        return { key: 'cancelada', label: text.validity.cancelada, tone: 'danger' };
-    }
-    if (status === 'superada') {
-        return { key: 'superada', label: text.validity.superada, tone: 'danger' };
-    }
+    const known = status ? STATUS_BADGES.get(status) : undefined;
+    if (known) return known;
     return {
         key: 'unverified',
         label: text.validity.unverified,
@@ -33,10 +40,13 @@ export function resolveValidity(
     };
 }
 
+/** Badge for STF/STJ authorities and federal norms (#216); same rules as `resolveValidity`. */
+export const validityBadgeFor = resolveValidity;
+
 /** Tone for a historical status recorded by a refresh (revision history), labelled by the server. */
 export function statusTone(status: string): BadgeTone {
     if (status === 'vigente') return 'success';
-    if (status === 'cancelada' || status === 'superada') return 'danger';
+    if (status === 'cancelada' || status === 'superada' || status === 'revogada') return 'danger';
     return 'warning';
 }
 
@@ -45,9 +55,10 @@ export function validityWarningFor(
     status: string | null | undefined,
     checkedAt: string | null | undefined,
     warning: string | null | undefined,
+    fallback: string = text.unverifiedFallbackWarning,
 ): string | null {
     if (warning) return warning;
-    return resolveValidity(status, checkedAt).key === 'vigente' ? null : text.unverifiedFallbackWarning;
+    return resolveValidity(status, checkedAt).key === 'vigente' ? null : fallback;
 }
 
 /** Only absolute `https://` URLs with a host are linked; everything else (javascript:, http:, relative) is dropped. */

@@ -6,7 +6,7 @@ use super::recognizers::{self, Span};
 
 /// What a placeholder stands for. `Literal` escapes placeholder-shaped text that was already in the input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Kind {
+pub enum Kind {
     Cpf,
     Cnpj,
     Oab,

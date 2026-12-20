@@ -28,5 +28,5 @@ fn agent_runtime_only_accesses_cases_through_case_context() {
             }
         }
     }
-    assert_eq!(file_count, 24);
+    assert_eq!(file_count, 25);
 }

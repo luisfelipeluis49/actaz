@@ -41,6 +41,7 @@ mod authority;
 mod case_tools;
 mod definitions;
 mod execute;
+mod legislation;
 mod proposal_tool;
 mod search;
 
@@ -48,6 +49,7 @@ use authority::*;
 use case_tools::*;
 use definitions::tool_definition;
 pub use execute::*;
+use legislation::*;
 use proposal_tool::*;
 use search::*;
 

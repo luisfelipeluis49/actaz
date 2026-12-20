@@ -8,7 +8,7 @@ mod whatsapp_phone_hashes;
 use laravel::config::Section;
 use laravel::schedule::{self, Schedule};
 
-use crate::config::services::{Djen, LegalAuthorities};
+use crate::config::services::{Djen, FederalLegislation, LegalAuthorities};
 use crate::jobs::{ImportPublications, is_import_hour};
 
 #[schedule::tasks]
@@ -126,6 +126,10 @@ fn schedule_sweeps(schedule: &mut Schedule) {
         .daily_at("12:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(2));
+    schedule_reference_corpora(schedule);
+}
+
+fn schedule_reference_corpora(schedule: &mut Schedule) {
     // Legal-authority corpus refresh (#215, ADR 0080): weekly Sunday 06:00 UTC = 03:00 in São Paulo,
     // gated on LEGAL_AUTHORITIES_SYNC_ENABLED=true.
     schedule
@@ -133,6 +137,15 @@ fn schedule_sweeps(schedule: &mut Schedule) {
         .name("legal_authorities.refresh")
         .cron("0 6 * * SUN")
         .when(legal_authorities_sync_enabled)
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(2));
+    // Federal legislation corpus refresh (#216, ADR 0081): weekly Sunday 06:30 UTC = 03:30 in São Paulo,
+    // gated on FEDERAL_LEGISLATION_SYNC_ENABLED=true.
+    schedule
+        .job(crate::jobs::RefreshFederalLegislation)
+        .name("federal_legislation.refresh")
+        .cron("30 6 * * SUN")
+        .when(federal_legislation_sync_enabled)
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(2));
 }
@@ -225,5 +238,9 @@ async fn publication_watchlist_enabled(config: Section<Djen>) -> laravel::Result
 }
 
 async fn legal_authorities_sync_enabled(config: Section<LegalAuthorities>) -> laravel::Result<bool> {
+    Ok(config.sync_enabled)
+}
+
+async fn federal_legislation_sync_enabled(config: Section<FederalLegislation>) -> laravel::Result<bool> {
     Ok(config.sync_enabled)
 }
