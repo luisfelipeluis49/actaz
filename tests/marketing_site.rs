@@ -43,16 +43,21 @@ fn valid_payload() -> Value {
     })
 }
 
-#[laravel::test(app = marketing_app)]
-async fn marketing_host_renders_all_four_pages_with_exact_seo_props(app: Application) {
-    let cases = [
-        ("/", "Marketing/Home", "home", "og-home.jpg", 1),
-        ("/seguranca", "Marketing/Seguranca", "seguranca", "og-seguranca.jpg", 2),
-        ("/planos", "Marketing/Planos", "planos", "og-planos.jpg", 2),
-        ("/contato", "Marketing/Contato", "contato", "og-contato.jpg", 2),
-    ];
+/// (path, component, page type, OG file, breadcrumb length)
+const PAGE_CASES: [(&str, &str, &str, &str, usize); 8] = [
+    ("/", "Marketing/Home", "home", "og-home.jpg", 1),
+    ("/produtos", "Marketing/Produtos", "produtos", "og-home.jpg", 2),
+    ("/solucoes", "Marketing/Solucoes", "solucoes", "og-home.jpg", 2),
+    ("/clientes", "Marketing/Clientes", "clientes", "og-home.jpg", 2),
+    ("/seguranca", "Marketing/Seguranca", "seguranca", "og-seguranca.jpg", 2),
+    ("/recursos", "Marketing/Recursos", "recursos", "og-home.jpg", 2),
+    ("/empresa", "Marketing/Empresa", "empresa", "og-home.jpg", 2),
+    ("/contato", "Marketing/Contato", "contato", "og-contato.jpg", 2),
+];
 
-    for (path, component, page_type, og_file, crumb_len) in cases {
+#[laravel::test(app = marketing_app)]
+async fn marketing_host_renders_all_pages_with_exact_seo_props(app: Application) {
+    for (path, component, page_type, og_file, crumb_len) in PAGE_CASES {
         let response = app.get(path).header("host", MARKETING_HOST).await;
         response.assert_ok().assert_header("x-robots-tag", "noindex, nofollow");
 
@@ -79,15 +84,41 @@ async fn marketing_host_renders_all_four_pages_with_exact_seo_props(app: Applica
 }
 
 #[laravel::test(app = marketing_app)]
+async fn planos_redirects_permanently_to_solucoes_on_the_marketing_host(app: Application) {
+    let response = app.get("/planos").header("host", MARKETING_HOST).await;
+    response.assert_status(301);
+    response.assert_header("location", "/solucoes");
+}
+
+#[laravel::test(app = marketing_app)]
+async fn clientes_renders_marketing_page_on_marketing_host_and_site_page_on_tenant_host(app: Application) {
+    app.get("/clientes")
+        .header("host", MARKETING_HOST)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Marketing/Clientes");
+    app.get("/clientes")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Site/Clients");
+}
+
+#[laravel::test(app = marketing_app)]
 async fn marketing_host_serves_sitemap_and_noindex_robots_by_default(app: Application) {
     let sitemap = app.get("/sitemap.xml").header("host", MARKETING_HOST).await;
     sitemap
         .assert_ok()
         .assert_header_contains("content-type", "application/xml");
     let xml = sitemap.text();
-    for path in ["/", "/seguranca", "/planos", "/contato"] {
-        assert!(xml.contains(&format!("<loc>{MARKETING_ORIGIN}{path}</loc>")));
+    for (path, ..) in PAGE_CASES {
+        assert!(xml.contains(&format!("<loc>{MARKETING_ORIGIN}{path}</loc>")), "{path}");
     }
+    assert!(
+        !xml.contains("/planos"),
+        "the redirected /planos stays out of the sitemap"
+    );
 
     let robots = app.get("/robots.txt").header("host", MARKETING_HOST).await;
     robots.assert_ok().assert_header_contains("content-type", "text/plain");
@@ -130,7 +161,14 @@ async fn strict_host_isolation_between_marketing_and_tenant_hosts(app: Applicati
         .assert_ok()
         .assert_inertia()
         .component("Site/Contact");
-    for path in ["/seguranca", "/planos"] {
+    for path in [
+        "/seguranca",
+        "/planos",
+        "/produtos",
+        "/solucoes",
+        "/recursos",
+        "/empresa",
+    ] {
         app.get(path).await.assert_not_found();
     }
     app.post("/contato-comercial")

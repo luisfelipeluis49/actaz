@@ -1,0 +1,543 @@
+/* ==========================================================================
+   ActaZ marketing site, "Floresta & Lima" (#380). Imported by MarketingLayout only, so none of
+   this reaches the ERP or the per-firm Site/* pages. Plain CSS (not a Tailwind @theme): the
+   tokens are custom properties scoped to the marketing root and the classes below use them.
+   Geist and Geist Mono come from app.css (@fontsource) through [data-ui-app].
+   Contrast (WCAG AA): Tinta on Lima 12.5:1, #52625B on Salvia 5.6:1, #1F7A4F on Salvia 4.8:1,
+   #C3D3CB and #A9BEB5 on Noite 9:1 and 7:1.
+   ========================================================================== */
+
+[data-marketing='root'] {
+    --mk-floresta: #0f3d33;
+    --mk-floresta-hover: #17503f;
+    --mk-noite: #12322c;
+    --mk-tinta: #10231d;
+    --mk-salvia: #f2f4ef;
+    --mk-surface: #ebf0e8;
+    --mk-surface-row: #eef2eb;
+    --mk-border: #dfe6db;
+    --mk-border-strong: #cfd9cb;
+    --mk-muted: #52625b;
+    --mk-muted-dark: #c3d3cb;
+    --mk-muted-dark-2: #a9beb5;
+    --mk-rule-dark: #24483f;
+    --mk-rule-dark-2: #2f5a4e;
+    --mk-lime: #c6f05c;
+    --mk-link: #1f7a4f;
+    --mk-z-light: #1f8a50;
+    --mk-z-dark: #8ee6a8;
+    --mk-scrim: 10, 46, 38;
+
+    background: var(--mk-salvia);
+    color: var(--mk-noite);
+    font-size: 17px;
+    line-height: 1.55;
+}
+
+/* Layout ------------------------------------------------------------------ */
+
+.mk-wrap {
+    max-width: 1240px;
+    margin-inline: auto;
+    padding-inline: clamp(20px, 4vw, 48px);
+}
+
+.mk-h {
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1.06;
+    text-wrap: balance;
+}
+
+.mk-h1 {
+    font-weight: 600;
+    letter-spacing: -0.045em;
+    line-height: 1.02;
+    font-size: clamp(46px, 5.8vw, 84px);
+    text-wrap: balance;
+}
+
+.mk-h2 {
+    font-size: clamp(36px, 4.2vw, 56px);
+}
+
+.mk-h2-sm {
+    font-size: clamp(34px, 3.8vw, 50px);
+}
+
+.mk-h3 {
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+}
+
+.mk-lead {
+    font-size: 19px;
+    color: var(--mk-muted);
+}
+
+.mk-mono {
+    font-family: 'Geist Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+.mk-dark {
+    background: var(--mk-noite);
+    color: var(--mk-salvia);
+}
+
+.mk-dark .mk-lead,
+.mk-lead-dark {
+    color: var(--mk-muted-dark);
+}
+
+.mk-dark a:not(.mk-btn):not(.mk-btn-ghost) {
+    color: var(--mk-lime);
+}
+
+/* Buttons ------------------------------------------------------------------ */
+
+.mk-btn,
+.mk-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 52px;
+    padding-inline: 28px;
+    border-radius: 999px;
+    font-weight: 600;
+    text-decoration: none;
+    transition:
+        background-color 150ms,
+        color 150ms;
+}
+
+.mk-btn-lime {
+    background: var(--mk-lime);
+    color: var(--mk-tinta);
+}
+
+.mk-btn-lime:hover {
+    background: #d6f785;
+}
+
+.mk-btn-floresta {
+    background: var(--mk-floresta);
+    color: #fff;
+}
+
+.mk-btn-floresta:hover {
+    background: var(--mk-floresta-hover);
+}
+
+.mk-btn-ghost {
+    border: 1px solid rgb(242 244 239 / 0.4);
+    color: var(--mk-salvia);
+    font-weight: 400;
+    backdrop-filter: blur(8px);
+}
+
+.mk-btn-ghost:hover {
+    background: rgb(242 244 239 / 0.12);
+}
+
+.mk-btn-outline-lime {
+    min-height: 48px;
+    padding-inline: 24px;
+    border: 1px solid var(--mk-lime);
+    border-radius: 999px;
+    color: var(--mk-lime);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    font-weight: 400;
+}
+
+.mk-btn-outline-lime:hover {
+    background: rgb(198 240 92 / 0.12);
+}
+
+.mk-btn-outline {
+    min-height: 48px;
+    padding-inline: 24px;
+    border: 1px solid var(--mk-noite);
+    border-radius: 999px;
+    color: var(--mk-noite);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+}
+
+.mk-btn-outline:hover {
+    background: var(--mk-surface);
+}
+
+/* Focus: green ring on light, lime ring on dark. */
+[data-marketing='root'] a:focus-visible,
+[data-marketing='root'] button:focus-visible,
+[data-marketing='root'] summary:focus-visible,
+[data-marketing='root'] [role='tabpanel']:focus-visible {
+    outline: 2px solid var(--mk-link);
+    outline-offset: 3px;
+    border-radius: 6px;
+}
+
+.mk-dark a:focus-visible,
+.mk-dark button:focus-visible,
+.mk-dark summary:focus-visible,
+.mk-header a:focus-visible,
+.mk-header button:focus-visible,
+.mk-footer a:focus-visible {
+    outline-color: var(--mk-lime);
+}
+
+/* Status pills (same palette as the ERP badges). ------------------------------ */
+
+.mk-pill {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+.mk-pill-fatal {
+    background: #fee4e2;
+    color: #912018;
+}
+
+.mk-pill-warn {
+    background: #fef0c7;
+    color: #93370d;
+}
+
+.mk-pill-ok {
+    background: #e4f7c0;
+    color: #3f6212;
+}
+
+.mk-pill-info {
+    background: #dff1f5;
+    color: #155e75;
+}
+
+.mk-pill-gold {
+    background: #ebf0e8;
+    color: #0f3d33;
+}
+
+.mk-pill-ink {
+    background: #ebf0e8;
+    color: #12322c;
+}
+
+/* Photo backgrounds: a dark scrim keeps text above 4.5:1 over every photo. ---------- */
+
+.mk-photo {
+    background-size: cover;
+    background-repeat: no-repeat;
+}
+
+.mk-hero-themis {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.94) 0%,
+            rgb(var(--mk-scrim) / 0.78) 38%,
+            rgb(var(--mk-scrim) / 0.15) 70%,
+            rgb(var(--mk-scrim) / 0.35) 100%
+        ),
+        image-set(url('/images/marketing/hero-themis-800.webp') 1x, url('/images/marketing/hero-themis-1440.webp') 2x);
+    background-size: cover;
+    background-position: right 30%;
+}
+
+.mk-hero-themis-sec {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.95) 0%,
+            rgb(var(--mk-scrim) / 0.82) 42%,
+            rgb(var(--mk-scrim) / 0.2) 75%,
+            rgb(var(--mk-scrim) / 0.4) 100%
+        ),
+        image-set(url('/images/marketing/hero-themis-800.webp') 1x, url('/images/marketing/hero-themis-1440.webp') 2x);
+    background-size: cover;
+    background-position: right 25%;
+}
+
+.mk-hero-library {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.96) 0%,
+            rgb(var(--mk-scrim) / 0.86) 50%,
+            rgb(var(--mk-scrim) / 0.6) 100%
+        ),
+        url('/images/marketing/library.webp');
+    background-size: cover;
+    background-position: center 35%;
+}
+
+.mk-hero-sp {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.95) 0%,
+            rgb(var(--mk-scrim) / 0.8) 50%,
+            rgb(var(--mk-scrim) / 0.45) 100%
+        ),
+        url('/images/marketing/sp-panorama.webp');
+    background-size: cover;
+    background-position: center 50%;
+}
+
+.mk-band-courthouse {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.96) 0%,
+            rgb(var(--mk-scrim) / 0.82) 45%,
+            rgb(var(--mk-scrim) / 0.3) 100%
+        ),
+        url('/images/marketing/courthouse.webp');
+    background-size: cover;
+    background-position: center 40%;
+}
+
+.mk-band-signing {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.92) 0%,
+            rgb(var(--mk-scrim) / 0.7) 50%,
+            rgb(var(--mk-scrim) / 0.25) 100%
+        ),
+        url('/images/marketing/signing.webp');
+    background-size: cover;
+    background-position: center 45%;
+}
+
+.mk-band-paulista {
+    background-color: var(--mk-noite);
+    background-image:
+        linear-gradient(
+            90deg,
+            rgb(var(--mk-scrim) / 0.96) 0%,
+            rgb(var(--mk-scrim) / 0.85) 45%,
+            rgb(var(--mk-scrim) / 0.25) 100%
+        ),
+        url('/images/marketing/paulista.webp');
+    background-size: cover;
+    background-position: center 40%;
+}
+
+.mk-photo-highfive {
+    background-image:
+        linear-gradient(180deg, rgb(var(--mk-scrim) / 0.1), rgb(var(--mk-scrim) / 0.55)),
+        url('/images/marketing/highfive.webp');
+    background-size: cover;
+    background-position: center 40%;
+}
+
+.mk-photo-themis-bronze {
+    background-image: url('/images/marketing/themis-bronze.webp');
+    background-size: cover;
+    background-position: center 30%;
+}
+
+.mk-shade {
+    background: linear-gradient(180deg, rgb(var(--mk-scrim) / 0) 30%, rgb(var(--mk-scrim) / 0.88) 100%);
+}
+
+/* On narrow screens the copy spans the whole photo, so the scrim must be uniform. */
+@media (max-width: 1023px) {
+    .mk-hero-themis,
+    .mk-hero-themis-sec,
+    .mk-hero-library,
+    .mk-hero-sp,
+    .mk-band-courthouse,
+    .mk-band-signing,
+    .mk-band-paulista {
+        background-blend-mode: normal;
+        box-shadow: inset 0 0 0 100vmax rgb(var(--mk-scrim) / 0.55);
+    }
+}
+
+/* Header and mega-menu ------------------------------------------------------ */
+
+.mk-header {
+    position: relative;
+    z-index: 50;
+    background: var(--mk-noite);
+    color: var(--mk-salvia);
+    border-bottom: 1px solid var(--mk-rule-dark);
+}
+
+.mk-header[data-tone='clear'] {
+    background: linear-gradient(
+        180deg,
+        rgb(var(--mk-scrim) / 0.85) 0%,
+        rgb(var(--mk-scrim) / 0.45) 70%,
+        rgb(var(--mk-scrim) / 0) 100%
+    );
+    border-bottom-color: rgb(242 244 239 / 0.14);
+}
+
+.mk-header[data-tone='clear'][data-open='true'] {
+    background: rgb(var(--mk-scrim) / 0.94);
+}
+
+.mk-nav-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding-inline: 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--mk-salvia);
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.mk-nav-item:hover,
+.mk-nav-item[aria-expanded='true'] {
+    background: rgb(255 255 255 / 0.14);
+}
+
+.mk-nav-item[aria-current='page'],
+.mk-nav-item[data-active='true'] {
+    color: var(--mk-lime);
+}
+
+.mk-panel {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: var(--mk-salvia);
+    color: var(--mk-noite);
+    border-bottom: 1px solid var(--mk-border);
+    border-radius: 0 0 20px 20px;
+    box-shadow: 0 40px 80px rgb(4 20 16 / 0.35);
+}
+
+.mk-panel[hidden] {
+    display: none;
+}
+
+.mk-panel-link {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    color: var(--mk-noite);
+    text-decoration: none;
+}
+
+.mk-panel-link:hover {
+    background: var(--mk-surface);
+}
+
+.mk-panel a:focus-visible {
+    outline-color: var(--mk-link);
+}
+
+.mk-footer {
+    background: var(--mk-noite);
+    color: var(--mk-muted-dark);
+    font-size: 15px;
+}
+
+.mk-footer a {
+    color: var(--mk-muted-dark);
+    text-decoration: none;
+    min-height: 28px;
+}
+
+.mk-footer a:hover {
+    color: var(--mk-lime);
+    text-decoration: underline;
+}
+
+/* Links in running text. */
+[data-marketing='root'] main a:not([class]) {
+    color: var(--mk-link);
+}
+
+[data-marketing='root'] main a:not([class]):hover {
+    color: var(--mk-floresta);
+}
+
+/* Decorative motion: the dashboard rises once; reduced motion disables it. ------------ */
+
+@keyframes mk-rise {
+    from {
+        transform: translateY(56px);
+        opacity: 0;
+    }
+}
+
+@keyframes mk-toast {
+    from {
+        transform: translateY(-14px) scale(0.96);
+        opacity: 0;
+    }
+}
+
+.mk-rise {
+    animation: mk-rise 1.1s cubic-bezier(0.2, 0.7, 0.1, 1) 0.15s both;
+}
+
+.mk-toast {
+    animation: mk-toast 0.6s cubic-bezier(0.2, 0.7, 0.1, 1) 1.4s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mk-rise,
+    .mk-toast {
+        animation: none;
+    }
+}
+
+/* Calendar strip of the featured /recursos teaser (dark panel). */
+.mk-strip-day {
+    background: rgb(242 244 239 / 0.1);
+    color: var(--mk-muted-dark);
+}
+
+.mk-strip-weekend {
+    background: transparent;
+    color: var(--mk-muted-dark-2);
+}
+
+.mk-strip-holiday {
+    background: rgb(251 227 224 / 0.18);
+    color: #fbd0cb;
+    text-decoration: line-through;
+}
+
+.mk-strip-due {
+    background: var(--mk-lime);
+    color: var(--mk-noite);
+}
+
+/* Disclosure marker of the FAQ. */
+.mk-faq summary::-webkit-details-marker {
+    display: none;
+}
+
+.mk-faq[open] .mk-faq-plus {
+    transform: rotate(45deg);
+}

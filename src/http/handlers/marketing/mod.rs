@@ -6,4 +6,4 @@ mod contact;
 mod pages;
 
 pub use contact::{MARKETING_CONTACT_FLASH_KEY, MarketingContactForm, store_contact};
-pub use pages::{contato, home, planos, robots, seguranca, sitemap};
+pub use pages::{clientes, contato, empresa, home, planos, produtos, recursos, robots, seguranca, sitemap, solucoes};

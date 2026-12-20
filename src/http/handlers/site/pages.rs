@@ -50,6 +50,9 @@ pub async fn booking(request: Request) -> laravel::Result<Page> {
 }
 
 pub async fn clients(request: Request) -> laravel::Result<Page> {
+    if is_marketing_request(&request) {
+        return marketing::clientes(request).await;
+    }
     render_site_page(&request, "Site/Clients", "/clientes", "Clientes").await
 }
 

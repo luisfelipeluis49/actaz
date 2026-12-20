@@ -1,6 +1,6 @@
-// ActaZ marketing site (#210): social images, SEO/JSON-LD builders and the four Marketing/* pages.
+// ActaZ marketing site (#210, redesign #380): social images, SEO/JSON-LD builders and the eight Marketing/* pages.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { bundle, readRepoFile } from './support/bundle.mjs';
@@ -13,15 +13,33 @@ const h = React.createElement;
 const alias = { '@inertiajs/react': 'tests/support/inertia-head-stub.mjs' };
 const seo = await bundle('resources/js/components/marketing/seo.ts', 'marketing-seo');
 const { HOME_FAQ } = await bundle('resources/js/components/marketing/content.ts', 'marketing-content');
-const { PLANS_FAQ } = await bundle('resources/js/components/marketing/plans.ts', 'marketing-plans');
+const { FOOTER_GROUPS, NAV_ITEMS } = await bundle('resources/js/components/marketing/nav-data.ts', 'marketing-nav');
+const PAGE_NAMES = ['Home', 'Produtos', 'Solucoes', 'Clientes', 'Seguranca', 'Recursos', 'Empresa', 'Contato'];
 const pages = {};
-for (const name of ['Home', 'Seguranca', 'Planos', 'Contato']) {
+for (const name of PAGE_NAMES) {
     pages[name] = (await bundle(`resources/js/pages/Marketing/${name}.tsx`, `marketing-${name}`, alias)).default;
 }
 
 const ORIGIN = 'https://actaz.com.br';
 const IMAGES = 'public/images/marketing';
 const MAX_OG_BYTES = 300 * 1024;
+const PHOTOS = [
+    'books',
+    'contract',
+    'courthouse',
+    'desk-women',
+    'finance',
+    'gavel',
+    'highfive',
+    'library',
+    'meeting',
+    'paulista',
+    'phone',
+    'portrait',
+    'signing',
+    'sp-panorama',
+    'themis-bronze',
+];
 
 /** Width and height from a baseline (SOF0) or progressive (SOF2) JPEG. */
 function jpegSize(buffer) {
@@ -53,10 +71,14 @@ function seoFor(pageType, path, title) {
 }
 
 const PAGES = {
-    Home: { url: '/', seo: seoFor('home', '/', 'ERP jurídico para escritórios brasileiros') },
-    Seguranca: { url: '/seguranca', seo: seoFor('seguranca', '/seguranca', 'Segurança e LGPD') },
-    Planos: { url: '/planos', seo: seoFor('planos', '/planos', 'Planos') },
-    Contato: { url: '/contato', seo: seoFor('contato', '/contato', 'Contato') },
+    Home: { url: '/', seo: seoFor('home', '/', 'ERP jurídico para escritórios brasileiros'), active: null },
+    Produtos: { url: '/produtos', seo: seoFor('produtos', '/produtos', 'Produtos'), active: 'Produtos' },
+    Solucoes: { url: '/solucoes', seo: seoFor('solucoes', '/solucoes', 'Soluções'), active: 'Soluções' },
+    Clientes: { url: '/clientes', seo: seoFor('clientes', '/clientes', 'Clientes'), active: 'Clientes' },
+    Seguranca: { url: '/seguranca', seo: seoFor('seguranca', '/seguranca', 'Segurança e LGPD'), active: 'Segurança' },
+    Recursos: { url: '/recursos', seo: seoFor('recursos', '/recursos', 'Recursos'), active: 'Recursos' },
+    Empresa: { url: '/empresa', seo: seoFor('empresa', '/empresa', 'Empresa'), active: 'Empresa' },
+    Contato: { url: '/contato', seo: seoFor('contato', '/contato', 'Contato'), active: null },
 };
 
 async function render(name, extra = {}) {
@@ -82,33 +104,28 @@ function strings(value) {
     return [];
 }
 
-await test('social images: four 1200×630 OG JPEGs under 300 KB, plus responsive hero assets', () => {
+await test('social images: three 1200×630 OG JPEGs under 300 KB, hero and photo WebPs', () => {
     const ogFiles = readdirSync(readRepoFile(IMAGES)).filter((file) => /^og-.*\.jpg$/.test(file));
-    assert.deepEqual(ogFiles.sort(), ['og-contato.jpg', 'og-home.jpg', 'og-planos.jpg', 'og-seguranca.jpg']);
+    assert.deepEqual(ogFiles.sort(), ['og-contato.jpg', 'og-home.jpg', 'og-seguranca.jpg']);
     for (const file of ogFiles) {
         const path = readRepoFile(`${IMAGES}/${file}`);
         assert.deepEqual(jpegSize(readFileSync(path)), { width: 1200, height: 630 }, file);
         assert.ok(statSync(path).size < MAX_OG_BYTES, `${file} is ${statSync(path).size} bytes`);
     }
-    assert.deepEqual(jpegSize(readFileSync(readRepoFile(`${IMAGES}/hero-themis-1440.jpg`))), {
-        width: 1440,
-        height: 810,
-    });
-    for (const file of ['hero-themis-800.webp', 'hero-themis-1440.webp']) {
-        assert.equal(
-            readFileSync(readRepoFile(`${IMAGES}/${file}`))
-                .subarray(8, 12)
-                .toString(),
-            'WEBP',
-            file,
-        );
+    const webps = ['hero-themis-800', 'hero-themis-1440', ...PHOTOS].map((name) => `${name}.webp`);
+    for (const file of webps) {
+        const bytes = readFileSync(readRepoFile(`${IMAGES}/${file}`));
+        assert.equal(bytes.subarray(8, 12).toString(), 'WEBP', file);
+        assert.ok(bytes.length < 400 * 1024, `${file} is ${bytes.length} bytes`);
     }
+    const notices = readFileSync(readRepoFile('THIRD_PARTY_NOTICES'), 'utf8');
+    for (const name of PHOTOS)
+        assert.ok(notices.includes(`${name}.webp`), `${name} is credited in THIRD_PARTY_NOTICES`);
 });
 
 await test('JSON-LD builders: valid schema.org graph, pt-BR, absolute https URLs only', () => {
     for (const [faqs, pageSeo] of [
         [HOME_FAQ, PAGES.Home.seo],
-        [PLANS_FAQ, PAGES.Planos.seo],
         [[], PAGES.Seguranca.seo],
     ]) {
         const data = JSON.parse(seo.serializeJsonLd(seo.buildJsonLd(pageSeo, ORIGIN, faqs)));
@@ -140,11 +157,11 @@ await test('JSON-LD serializer cannot break out of its <script>', () => {
     const json = seo.serializeJsonLd({ text: '</script><script>alert(1)</script>' });
     assert.ok(!json.includes('<'), json);
     assert.equal(JSON.parse(json).text, '</script><script>alert(1)</script>');
-    assert.equal(seo.absoluteUrl('https://actaz.com.br/', '/planos'), 'https://actaz.com.br/planos');
+    assert.equal(seo.absoluteUrl('https://actaz.com.br/', '/solucoes'), 'https://actaz.com.br/solucoes');
     assert.equal(seo.absoluteUrl(ORIGIN, 'https://cdn.example/x.jpg'), 'https://cdn.example/x.jpg');
 });
 
-for (const name of Object.keys(PAGES)) {
+for (const name of PAGE_NAMES) {
     await test(`Marketing/${name}: landmarks, one h1, SEO head, Open Graph and X card`, async () => {
         const view = await render(name);
         const root = view.container.querySelector('[data-ui-app][data-marketing="root"]');
@@ -156,9 +173,10 @@ for (const name of Object.keys(PAGES)) {
         );
         assert.ok(root.querySelector('main#conteudo'));
         assert.ok(root.querySelector('header[data-marketing="header"] nav[aria-label="Navegação principal"]'));
-        assert.ok(root.querySelector('footer nav[aria-label="Rodapé"]'));
+        assert.ok(root.querySelector('footer nav[aria-label="Produtos"]'));
         assert.ok(root.querySelector('a[href="#conteudo"]'), 'skip link');
-        assert.equal(root.querySelector('main').querySelector('[data-glass]:not([data-glass="frosted"])'), null);
+        assert.ok(root.querySelector('footer').textContent.includes('Não presta serviços jurídicos'));
+        assert.equal(root.querySelector('main').querySelector('[data-glass]'), null, 'no glass in content');
         const pageSeo = PAGES[name].seo;
         assert.equal(document.querySelector('title').textContent, `${pageSeo.title} | ActaZ`);
         assert.equal(metaContent('meta[name="description"]'), pageSeo.description);
@@ -176,54 +194,208 @@ for (const name of Object.keys(PAGES)) {
         assert.equal(metaContent('meta[name="twitter:card"]'), 'summary_large_image');
         assert.equal(metaContent('meta[name="twitter:image"]'), image);
         assert.ok(metaContent('meta[name="twitter:title"]') && metaContent('meta[name="twitter:image:alt"]'));
-        const current = root.querySelector('header nav a[aria-current="page"]');
-        assert.equal(current.getAttribute('href'), PAGES[name].url);
     });
 }
 
-await test('Home and Planos: visible FAQ matches the FAQPage JSON-LD word for word', async () => {
-    for (const [name, faqs] of [
-        ['Home', HOME_FAQ],
-        ['Planos', PLANS_FAQ],
-    ]) {
+for (const name of PAGE_NAMES) {
+    await test(`Marketing/${name}: active menu entry, no placeholders, no dead links, images described`, async () => {
         const view = await render(name);
-        const visible = [...view.container.querySelectorAll('details')].map((item) => ({
-            question: item.querySelector('summary span').textContent,
-            answer: item.querySelector('p').textContent,
-        }));
-        assert.deepEqual(visible, faqs);
-        const faqNode = jsonLdGraph().find((node) => node['@type'] === 'FAQPage');
+        const header = view.container.querySelector('header[data-marketing="header"]');
+        const active = [...header.querySelectorAll('nav[aria-label="Navegação principal"] [data-active="true"]')];
         assert.deepEqual(
-            faqNode.mainEntity.map((q) => ({ question: q.name, answer: q.acceptedAnswer.text })),
-            visible,
+            active.map((item) => item.textContent.trim()),
+            PAGES[name].active ? [PAGES[name].active] : [],
         );
+        const logo = header.querySelector('a[aria-label="ActaZ, página inicial"]');
+        assert.equal(logo.getAttribute('aria-current'), name === 'Home' ? 'page' : null);
+        const text = ['header', 'main', 'footer'].map((tag) => view.container.querySelector(tag).textContent).join(' ');
+        assert.doesNotMatch(text, /\[[^\]]{3,}\]/, 'no bracketed placeholder text');
+        assert.doesNotMatch(text, /lorem ipsum|a definir pela diretoria|Espaço reservado/i);
+        for (const anchor of view.container.querySelectorAll('a')) {
+            const href = anchor.getAttribute('href');
+            assert.ok(href && href !== '#' && !href.startsWith('javascript:'), `dead link on ${name}: ${href}`);
+            assert.doesNotMatch(href, /linkedin|instagram|youtube/);
+        }
+        for (const image of view.container.querySelectorAll('img')) {
+            assert.ok(image.getAttribute('alt')?.length > 5, `${image.getAttribute('src')} needs pt-BR alt text`);
+            assert.ok(image.getAttribute('width') && image.getAttribute('height'), 'intrinsic size');
+            assert.equal(image.getAttribute('decoding'), 'async');
+            assert.match(image.getAttribute('src'), /^\/images\/marketing\/[\w-]+\.webp$/);
+            assert.ok(existsSync(readRepoFile(`public${image.getAttribute('src')}`)), image.getAttribute('src'));
+        }
+    });
+}
+
+await test('every internal link points to a real route and every #anchor exists on its page', async () => {
+    const routes = Object.fromEntries(Object.entries(PAGES).map(([name, page]) => [page.url, name]));
+    const ids = {};
+    for (const name of PAGE_NAMES) {
+        const view = await render(name);
+        ids[PAGES[name].url] = new Set([...view.container.querySelectorAll('[id]')].map((node) => node.id));
     }
-    await render('Seguranca');
-    assert.ok(!jsonLdGraph().some((node) => node['@type'] === 'FAQPage'), 'no FAQPage without a FAQ');
+    const hrefs = [
+        ...NAV_ITEMS.flatMap((item) => [item.href, ...(item.columns ?? []).flatMap((c) => c.links.map((l) => l.href))]),
+        ...FOOTER_GROUPS.flatMap((group) => group.links.map((link) => link.href)),
+    ].filter(Boolean);
+    for (const name of PAGE_NAMES) {
+        const view = await render(name);
+        for (const anchor of view.container.querySelectorAll('a[href]')) hrefs.push(anchor.getAttribute('href'));
+    }
+    assert.ok(hrefs.length > 150);
+    for (const href of hrefs) {
+        if (href === '/login') continue;
+        const [path, hash] = href.split('#');
+        if (!path) {
+            assert.ok(
+                Object.values(ids).some((set) => set.has(hash)),
+                `#${hash}`,
+            );
+            continue;
+        }
+        assert.ok(routes[path], `unknown route ${href}`);
+        if (hash) assert.ok(ids[path].has(hash), `${href}: no element with id "${hash}"`);
+    }
 });
 
-await test('Home: hero LCP image and the seven-tab showcase switch by keyboard', async () => {
+await test('Home: four-tab module switcher moves focus and selection by keyboard', async () => {
     const view = await render('Home');
-    const img = view.container.querySelector('picture img');
-    assert.equal(img.getAttribute('fetchpriority'), 'high');
-    assert.equal(img.getAttribute('width'), '1440');
-    assert.equal(img.getAttribute('height'), '810');
-    assert.match(view.container.querySelector('picture source').getAttribute('srcset'), /800w.*1440w/);
     const tabs = [...view.container.querySelectorAll('[role="tablist"][aria-label="Módulos do ActaZ"] [role="tab"]')];
     assert.deepEqual(
-        tabs.map((tab) => tab.textContent),
-        ['Jurídico', 'CRM Jurídico', 'Financeiro', 'Agentes de IA', 'GED e Cofre', 'Portal do Cliente', 'WhatsApp'],
+        tabs.map((tab) => tab.querySelector('span').textContent),
+        ['Prazos', 'CRM jurídico', 'Financeiro', 'Agentes de IA'],
+    );
+    assert.deepEqual(
+        tabs.map((tab) => tab.tabIndex),
+        [0, -1, -1, -1],
+        'roving tabindex',
     );
     tabs[0].focus();
-    await act(() => key(tabs[0], 'ArrowRight'));
+    await act(() => key(tabs[0], 'ArrowDown'));
     assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
     assert.equal(document.activeElement, tabs[1]);
     const panel = document.getElementById(tabs[1].getAttribute('aria-controls'));
     assert.equal(panel.hidden, false);
-    assert.ok(panel.querySelector('table caption').textContent.includes('dados fictícios'));
+    assert.ok(panel.textContent.includes('Funil de atendimento'));
+    assert.ok(panel.textContent.includes('Dados fictícios'));
     await act(() => key(tabs[1], 'End'));
-    assert.equal(tabs[6].getAttribute('aria-selected'), 'true');
+    assert.equal(tabs[3].getAttribute('aria-selected'), 'true');
     assert.equal(view.container.querySelectorAll('[role="tabpanel"]:not([hidden])').length, 1);
+    await act(() => key(tabs[3], 'ArrowRight'));
+    assert.equal(tabs[0].getAttribute('aria-selected'), 'true', 'wraps around');
+});
+
+await test('Home: hero keeps the h1 and the "Solicitar demonstração" CTA goes to /contato', async () => {
+    const view = await render('Home');
+    assert.equal(view.container.querySelector('h1').textContent, 'Rigor de cartório, fluidez de software moderno.');
+    const demo = [...view.container.querySelectorAll('main a')].filter(
+        (a) => a.textContent === 'Solicitar demonstração',
+    );
+    assert.ok(demo.length >= 1);
+    for (const link of demo) assert.equal(link.getAttribute('href'), '/contato');
+    assert.ok(view.container.querySelector('header[data-tone="clear"]'), 'transparent header over the photo hero');
+    assert.ok(view.container.querySelector('.mk-hero-themis'));
+});
+
+await test('Solucoes: area tabs switch and plans show "Preço sob consulta" without any price', async () => {
+    const view = await render('Solucoes');
+    assert.equal(view.container.querySelectorAll('main li').length > 0, true);
+    assert.equal((view.container.textContent.match(/Preço sob consulta/g) ?? []).length, 3);
+    assert.doesNotMatch(view.container.querySelector('#porte').textContent, /R\$\s*\d/);
+    const tabs = [...view.container.querySelectorAll('[role="tablist"][aria-label="Áreas de atuação"] [role="tab"]')];
+    assert.equal(tabs.length, 4);
+    tabs[0].focus();
+    await act(() => key(tabs[0], 'ArrowDown'));
+    const panel = document.getElementById(tabs[1].getAttribute('aria-controls'));
+    assert.ok(panel.textContent.includes('Verbas rescisórias'));
+    assert.ok(panel.textContent.includes('R$ 14.431,20'));
+});
+
+await test('Produtos: seven modules, sides alternate, screens are decorative and anchors exist', async () => {
+    const view = await render('Produtos');
+    const sections = [...view.container.querySelectorAll('main section[id]')].filter((node) =>
+        node.querySelector('h2'),
+    );
+    const modules = sections.filter((node) => node.id !== 'integracoes');
+    assert.deepEqual(
+        modules.map((node) => node.id),
+        ['juridico', 'crm', 'financeiro', 'agentes', 'cofre', 'peticionamento', 'portal'],
+    );
+    const directions = modules.map((node) => node.firstElementChild.className.includes('lg:flex-row-reverse'));
+    assert.deepEqual(directions, [false, true, false, true, false, true, false]);
+    for (const node of modules) {
+        const screen = node.querySelector('div[aria-hidden="true"]');
+        assert.ok(screen.querySelector('table'), `${node.id} has an illustration`);
+        assert.ok(screen.textContent.includes('Dados fictícios'));
+        assert.equal(screen.querySelector('a, button, input'), null);
+    }
+    const jump = [...view.container.querySelectorAll('nav[aria-label="Produtos nesta página"] a')];
+    assert.equal(jump.length, 7);
+    assert.equal(view.container.querySelectorAll('#integracoes li').length, 6);
+});
+
+await test('Clientes, Recursos and Empresa: no invented logos, articles, newsletter or forms', async () => {
+    const clientes = await render('Clientes');
+    assert.ok(clientes.container.textContent.includes('Escritórios fundadores'));
+    assert.ok(!clientes.container.textContent.includes('Condições de lançamento'));
+    assert.equal(clientes.container.querySelector('main a[href="/contato"]').textContent, 'Quero participar');
+
+    const recursos = await render('Recursos');
+    const main = recursos.container.querySelector('main');
+    assert.equal(main.querySelector('input, form'), null, 'no search field or newsletter form');
+    const soon = [...main.querySelectorAll('article, #artigos li')];
+    assert.equal(soon.length, 7);
+    for (const card of soon) {
+        assert.equal(card.querySelector('a'), null, 'teasers are not links');
+        assert.ok(card.textContent.includes('Em breve'));
+    }
+    assert.ok(main.textContent.includes('Ainda não há artigos publicados'));
+
+    const empresa = await render('Empresa');
+    assert.equal(empresa.container.querySelector('main form'), null);
+    assert.equal(empresa.container.querySelectorAll('main ol li').length, 12);
+    assert.doesNotMatch(empresa.container.textContent, /Ver vagas|kit de imprensa|E-MAIL DE IMPRENSA/i);
+    assert.ok(empresa.container.querySelector('#carreiras a[href="/contato"]'));
+});
+
+await test('Home FAQ: visible questions match the FAQPage JSON-LD word for word', async () => {
+    const view = await render('Home');
+    const visible = [...view.container.querySelectorAll('details')].map((item) => ({
+        question: item.querySelector('summary span').textContent,
+        answer: item.querySelector('p').textContent,
+    }));
+    assert.deepEqual(visible, HOME_FAQ);
+    const faqNode = jsonLdGraph().find((node) => node['@type'] === 'FAQPage');
+    assert.deepEqual(
+        faqNode.mainEntity.map((q) => ({ question: q.name, answer: q.acceptedAnswer.text })),
+        visible,
+    );
+    await render('Seguranca');
+    assert.ok(!jsonLdGraph().some((node) => node['@type'] === 'FAQPage'), 'no FAQPage without a FAQ');
+});
+
+await test('mega menu: disclosure buttons, Escape closes and returns focus, outside click closes', async () => {
+    const view = await render('Seguranca');
+    const header = view.container.querySelector('header');
+    const button = header.querySelector('button[data-menu-button="produtos"]');
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(panel.hidden, true);
+    assert.ok(panel.querySelector('a[href="/produtos#cofre"]'), 'links stay in the DOM while hidden');
+    await act(() => button.click());
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(panel.hidden, false);
+    assert.equal(header.querySelectorAll('[role="menu"], [role="menuitem"]').length, 0, 'disclosure, not ARIA menu');
+    const other = header.querySelector('button[data-menu-button="solucoes"]');
+    await act(() => other.click());
+    assert.equal(button.getAttribute('aria-expanded'), 'false', 'one panel at a time');
+    assert.equal(other.getAttribute('aria-expanded'), 'true');
+    panel.ownerDocument.getElementById(other.getAttribute('aria-controls')).querySelector('a').focus();
+    await act(() => key(document.activeElement, 'Escape'));
+    assert.equal(other.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement, other, 'focus returns to the button');
+    await act(() => other.click());
+    await act(() => document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true })));
+    assert.equal(other.getAttribute('aria-expanded'), 'false', 'outside pointer closes');
 });
 
 await test('mobile menu: modal drawer opens, Escape closes it and focus returns', async () => {
@@ -237,6 +409,7 @@ await test('mobile menu: modal drawer opens, Escape closes it and focus returns'
     assert.equal(button.getAttribute('aria-expanded'), 'true');
     assert.ok(drawer.contains(document.activeElement), 'focus moves into the drawer');
     assert.ok(drawer.querySelector('a[href="/contato"]') && drawer.querySelector('a[href="/login"]'));
+    assert.ok(drawer.querySelector('a[href="/clientes"]') && drawer.querySelector('a[href="/produtos#cofre"]'));
     await act(() => drawer.dispatchEvent(new window.Event('cancel', { cancelable: true })));
     assert.equal(drawer.open, false);
     assert.equal(document.activeElement, button);
@@ -273,6 +446,19 @@ await test('Contato: labelled fields, required LGPD consent, POST to /contato-co
     const flash = { status: 'sent', message: 'Recebemos seu pedido. Responderemos por e-mail.' };
     const sent = await render('Contato', { contactFlash: flash });
     assert.equal(sent.container.querySelector('[role="status"]').textContent, flash.message);
+    assert.equal(document.querySelectorAll('form').length, 1, 'one form on the page');
+});
+
+await test('brand: marketing styles live in marketing.css, never in app.css', () => {
+    const marketing = readFileSync(readRepoFile('resources/css/marketing.css'), 'utf8');
+    const app = readFileSync(readRepoFile('resources/css/app.css'), 'utf8');
+    for (const token of ['#0f3d33', '#12322c', '#10231d', '#f2f4ef', '#c6f05c', '#1f7a4f']) {
+        assert.ok(marketing.includes(token), `${token} defined in marketing.css`);
+    }
+    assert.doesNotMatch(app, /--mk-|\.mk-/);
+    const layout = readFileSync(readRepoFile('resources/js/layouts/MarketingLayout.tsx'), 'utf8');
+    assert.match(layout, /import '\.\.\/\.\.\/css\/marketing\.css'/);
+    assert.match(layout, /data-ui-app/);
 });
 
 await test('marketing sources use design tokens, not raw Tailwind palette classes', async () => {
@@ -287,5 +473,9 @@ await test('marketing sources use design tokens, not raw Tailwind palette classe
         readdirSync(readRepoFile(dir)).map((file) => readFileSync(readRepoFile(`${dir}/${file}`), 'utf8')),
     );
     files.push(readFileSync(readRepoFile('resources/js/layouts/MarketingLayout.tsx'), 'utf8'));
-    for (const source of files) assert.doesNotMatch(source, palette);
+    for (const source of files) {
+        assert.doesNotMatch(source, palette);
+        assert.doesNotMatch(source, /@\/components\/site|components\/site\/|pages\/Site\//, 'never imports Site/*');
+        assert.doesNotMatch(source, /without_ssr|localStorage/, 'SSR is never disabled');
+    }
 });

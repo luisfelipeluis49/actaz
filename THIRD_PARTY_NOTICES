@@ -252,3 +252,34 @@ the Apache License, Version 2.0.
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+
+Unsplash photos (Unsplash License)
+----------------------------------
+
+Source:   https://unsplash.com (images.unsplash.com/photo-<id>)
+License:  Unsplash License (https://unsplash.com/license): free to use, including commercially,
+          without attribution; the photos may not be sold unaltered or used to build a competing
+          photo service.
+
+Used on the ActaZ marketing site (#380), resized and converted to WebP in
+public/images/marketing/. The Unsplash photo ID is the one in the image URL:
+
+  books.webp          photo-1479142506502-19b3a3b7ff33
+  contract.webp       photo-1521791055366-0d553872125f
+  courthouse.webp     photo-1436450412740-6b988f486c6b
+  desk-women.webp     photo-1551836022-d5d88e9218df
+  finance.webp        photo-1554224155-6726b3ff858f
+  gavel.webp          photo-1575505586569-646b2ca898fc
+  highfive.webp       photo-1600880292203-757bb62b4baf
+  library.webp        photo-1505664194779-8beaceb93744
+  meeting.webp        photo-1542744173-8e7e53415bb0
+  paulista.webp       photo-1543059080-f9b1272213d5
+  phone.webp          photo-1563986768609-322da13575f3
+  portrait.webp       photo-1573497019940-1c28c88b4f3e
+  signing.webp        photo-1450101499163-c8848c66ca85
+  sp-panorama.webp    photo-1554168848-228452c09d60
+  themis-bronze.webp  photo-1589829545856-d10d557cf95f
+
+(The legacy photo-<id> form is not valid as https://unsplash.com/photos/<id>; cite it as
+images.unsplash.com/photo-<id>.)

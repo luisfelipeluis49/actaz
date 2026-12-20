@@ -29,6 +29,18 @@ fn marketing_routes(route: &mut Router) {
         .get("/planos", marketing::planos)
         .middleware(require_marketing_host);
     route
+        .get("/produtos", marketing::produtos)
+        .middleware(require_marketing_host);
+    route
+        .get("/solucoes", marketing::solucoes)
+        .middleware(require_marketing_host);
+    route
+        .get("/recursos", marketing::recursos)
+        .middleware(require_marketing_host);
+    route
+        .get("/empresa", marketing::empresa)
+        .middleware(require_marketing_host);
+    route
         .post("/contato-comercial", marketing::store_contact)
         .middleware(require_marketing_host)
         .middleware(Throttle::per_minute(5).bucket("marketing-contact"));

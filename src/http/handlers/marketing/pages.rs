@@ -7,7 +7,16 @@ use super::contact::MARKETING_CONTACT_FLASH_KEY;
 use crate::config::site::Site;
 
 const LOGIN_URL: &str = "/login";
-const SITEMAP_PATHS: [&str; 4] = ["/", "/seguranca", "/planos", "/contato"];
+const SITEMAP_PATHS: [&str; 8] = [
+    "/",
+    "/produtos",
+    "/solucoes",
+    "/clientes",
+    "/seguranca",
+    "/recursos",
+    "/empresa",
+    "/contato",
+];
 
 struct MarketingMeta {
     component: &'static str,
@@ -42,15 +51,62 @@ const SEGURANCA_META: MarketingMeta = MarketingMeta {
     breadcrumb_label: Some("Segurança"),
 };
 
-const PLANOS_META: MarketingMeta = MarketingMeta {
-    component: "Marketing/Planos",
-    path: "/planos",
-    page_type: "planos",
-    title: "Planos sob consulta",
-    description: "Conheça os planos do ActaZ sob consulta para advogados autônomos e escritórios de advocacia, com implantação assistida e suporte em português.",
-    og_image: "/images/marketing/og-planos.jpg",
-    og_image_alt: "Planos sob consulta do ActaZ para escritórios de advocacia",
-    breadcrumb_label: Some("Planos"),
+const OG_DEFAULT: &str = "/images/marketing/og-home.jpg";
+const OG_DEFAULT_ALT: &str = "ActaZ — ERP jurídico em nuvem para escritórios de advocacia brasileiros";
+
+const PRODUTOS_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Produtos",
+    path: "/produtos",
+    page_type: "produtos",
+    title: "Produtos: Jurídico, CRM e Administrativo",
+    description: "Prazos, publicações, CRM, financeiro, agentes de IA revisáveis, cofre, peticionamento assistido e portal do cliente em um só sistema para escritórios de advocacia.",
+    og_image: OG_DEFAULT,
+    og_image_alt: OG_DEFAULT_ALT,
+    breadcrumb_label: Some("Produtos"),
+};
+
+const SOLUCOES_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Solucoes",
+    path: "/solucoes",
+    page_type: "solucoes",
+    title: "Soluções por porte, área e equipe",
+    description: "Do advogado autônomo ao escritório com várias áreas: planos sob consulta, ferramentas por área de atuação e rotinas de cada equipe no ActaZ.",
+    og_image: OG_DEFAULT,
+    og_image_alt: OG_DEFAULT_ALT,
+    breadcrumb_label: Some("Soluções"),
+};
+
+const CLIENTES_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Clientes",
+    path: "/clientes",
+    page_type: "clientes",
+    title: "Escritórios fundadores",
+    description: "O ActaZ está entrando em produção com um grupo pequeno de escritórios fundadores, com implantação acompanhada e canal direto com o produto.",
+    og_image: OG_DEFAULT,
+    og_image_alt: OG_DEFAULT_ALT,
+    breadcrumb_label: Some("Clientes"),
+};
+
+const RECURSOS_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Recursos",
+    path: "/recursos",
+    page_type: "recursos",
+    title: "Recursos: guias e ideias para escritórios",
+    description: "Guias e ideias sobre prazos, publicações, LGPD, sigilo e gestão financeira para escritórios de advocacia. Os primeiros conteúdos estão em preparação.",
+    og_image: OG_DEFAULT,
+    og_image_alt: OG_DEFAULT_ALT,
+    breadcrumb_label: Some("Recursos"),
+};
+
+const EMPRESA_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Empresa",
+    path: "/empresa",
+    page_type: "empresa",
+    title: "Empresa: software jurídico com rigor",
+    description: "Conheça os princípios do ActaZ e as doze etapas já entregues do sistema: regras antes de IA, decisão do advogado e promessas honestas.",
+    og_image: OG_DEFAULT,
+    og_image_alt: OG_DEFAULT_ALT,
+    breadcrumb_label: Some("Empresa"),
 };
 
 const CONTATO_META: MarketingMeta = MarketingMeta {
@@ -72,8 +128,29 @@ pub async fn seguranca(_request: Request) -> laravel::Result<Page> {
     render_marketing_page(&SEGURANCA_META, None)
 }
 
-pub async fn planos(_request: Request) -> laravel::Result<Page> {
-    render_marketing_page(&PLANOS_META, None)
+pub async fn produtos(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&PRODUTOS_META, None)
+}
+
+pub async fn solucoes(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&SOLUCOES_META, None)
+}
+
+pub async fn clientes(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&CLIENTES_META, None)
+}
+
+pub async fn recursos(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&RECURSOS_META, None)
+}
+
+pub async fn empresa(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&EMPRESA_META, None)
+}
+
+/// Plans now live on `/solucoes`; the old URL keeps working for links and search engines.
+pub async fn planos(_request: Request) -> laravel::Result<Response> {
+    Ok(Redirect::to("/solucoes").permanent().into_response())
 }
 
 pub async fn contato(request: Request) -> laravel::Result<Page> {

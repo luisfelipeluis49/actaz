@@ -23,7 +23,7 @@ export default function MarketingHead({ seo, origin, faqs = [] }: MarketingHeadP
     const jsonLd = serializeJsonLd(buildJsonLd(seo, origin, faqs));
     return (
         <Head title={fullTitle(seo.title)}>
-            <meta name="theme-color" content="#f6f4ee" />
+            <meta name="theme-color" content="#12322c" />
             {buildHeadTags(seo, origin).map(renderTag)}
             <script type="application/ld+json">{jsonLd}</script>
         </Head>

@@ -1,39 +1,43 @@
+import '../../css/marketing.css';
+
 import { usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import MarketingFooter from '../components/marketing/MarketingFooter';
 import MarketingHead from '../components/marketing/MarketingHead';
-import MarketingHeader from '../components/marketing/MarketingHeader';
+import MarketingHeader, { type HeaderTone } from '../components/marketing/MarketingHeader';
 import type { FaqItem, MarketingPageProps } from '../components/marketing/types';
 
 type MarketingLayoutProps = {
     /** FAQ shown on the page; also emitted as JSON-LD FAQPage (same text, per Google policy). */
     faqs?: FaqItem[];
+    /** `clear` floats the header over a photo hero; `solid` (default) is a Noite bar. */
+    headerTone?: HeaderTone;
     children: ReactNode;
 };
 
 /**
- * ActaZ's own marketing site shell (#210), separate from the per-firm `SiteLayout`.
- * Light M8 tokens (no ThemeProvider, so no dark mode), glass header chrome, solid content.
- * `data-ui-app` opts into the design system's reduced-motion rules.
+ * ActaZ's own marketing site shell (#210, redesign #380), separate from the per-firm `SiteLayout`.
+ * "Floresta & Lima" tokens come from resources/css/marketing.css; Geist comes from
+ * `data-ui-app` (app.css), which also opts into the design system's reduced-motion rules.
  */
-export default function MarketingLayout({ faqs, children }: MarketingLayoutProps) {
+export default function MarketingLayout({ faqs, headerTone = 'solid', children }: MarketingLayoutProps) {
     const { props, url } = usePage<MarketingPageProps>();
     return (
         <div
             data-ui-app
             data-marketing="root"
-            className="flex min-h-dvh flex-col overflow-x-clip bg-background font-sans text-foreground"
+            className="relative flex min-h-dvh flex-col overflow-x-clip bg-(--mk-salvia) font-sans text-(--mk-noite)"
         >
             <MarketingHead seo={props.seo} origin={props.origin} faqs={faqs} />
             <a
                 href="#conteudo"
-                className="ax-focus-ring sr-only rounded-control bg-surface px-4 py-2 text-foreground shadow-elev-2 focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50"
+                className="sr-only rounded-lg bg-white px-4 py-2 text-(--mk-noite) shadow-lg focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[60]"
             >
                 Pular para o conteúdo
             </a>
-            <MarketingHeader url={url} loginUrl={props.loginUrl} />
-            <main id="conteudo" tabIndex={-1} className="flex-1 bg-background focus:outline-none">
+            <MarketingHeader url={url} loginUrl={props.loginUrl} tone={headerTone} />
+            <main id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
                 {children}
             </main>
             <MarketingFooter loginUrl={props.loginUrl} />
