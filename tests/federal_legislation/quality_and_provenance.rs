@@ -1,7 +1,8 @@
 use app::config::services::FederalLegislation;
 use app::services::federal_legislation::{
-    FederalLegislationSource, LegislationError, OfficialHttpLegislationSource, TextQualityIssue, fetch_norms_from_url,
-    sync_from_records, validate_article_text_quality, validate_norm_import, validate_official_legislation_url,
+    FederalLegislationSource, LegislationError, OfficialHttpLegislationSource, TextQualityIssue,
+    fetch_norms_from_loopback_for_test, fetch_norms_from_url, sync_from_records, validate_article_text_quality,
+    validate_norm_import, validate_official_legislation_url,
 };
 use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -38,6 +39,36 @@ fn quality_gate_rejects_replacement_char_mojibake_control_hyphenation_and_trunca
 }
 
 #[test]
+fn quality_gate_rejects_c1_control_expanded_mojibake_and_crlf_hyphenation() {
+    let err_c1 = validate_article_text_quality("Texto com C1 \u{0085} inválido.", "Texto com C1 \u{0085} inválido.");
+    assert!(matches!(
+        err_c1,
+        Err(TextQualityIssue::ControlChar { codepoint: 0x85, .. })
+    ));
+
+    let err_del = validate_article_text_quality("Texto com DEL \x7f inválido.", "Texto com DEL \x7f inválido.");
+    assert!(matches!(
+        err_del,
+        Err(TextQualityIssue::ControlChar { codepoint: 0x7F, .. })
+    ));
+
+    let err_mojibake_e = validate_article_text_quality("CompetÃªncia privativa.", "CompetÃªncia privativa.");
+    assert!(matches!(err_mojibake_e, Err(TextQualityIssue::Mojibake { .. })));
+
+    let err_mojibake_cap = validate_article_text_quality("SEÃ‡ÃƒO primeira da lei.", "SEÃ‡ÃƒO primeira da lei.");
+    assert!(matches!(err_mojibake_cap, Err(TextQualityIssue::Mojibake { .. })));
+
+    let err_crlf_hyphen = validate_article_text_quality(
+        "Na contagem de pro-\r\ncesso judicial.",
+        "Na contagem de pro-\r\ncesso judicial.",
+    );
+    assert!(matches!(
+        err_crlf_hyphen,
+        Err(TextQualityIssue::BrokenHyphenation { .. })
+    ));
+}
+
+#[test]
 fn provenance_accepts_official_hosts_and_rejects_untrusted_urls() {
     for good in [
         "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
@@ -58,6 +89,7 @@ fn provenance_accepts_official_hosts_and_rejects_untrusted_urls() {
         "https://127.0.0.1/l13709.htm",
         "https://user:pass@www.planalto.gov.br/l13709.htm",
         "https://www.planalto.gov.br:8443/l13709.htm",
+        "https://www.planalto.gov.br\\@evil.example/l13709.htm",
     ] {
         assert!(
             matches!(
@@ -118,6 +150,10 @@ async fn sync_counts_quality_and_provenance_rejections_and_http_source_stays_off
         vec!["https://www.planalto.gov.br/api/normas.json".to_string()],
     );
     assert!(matches!(http_source.fetch().await, Err(LegislationError::SyncDisabled)));
+    assert!(matches!(
+        fetch_norms_from_url("https://www.planalto.gov.br/api/normas.json").await,
+        Err(LegislationError::SyncDisabled)
+    ));
     Ok(())
 }
 
@@ -137,7 +173,7 @@ async fn official_http_legislation_source_blocks_302_redirects_offline() {
     });
 
     let url = format!("http://{addr}/normas.json");
-    let result = fetch_norms_from_url(&url).await;
+    let result = fetch_norms_from_loopback_for_test(&url).await;
     server.await.expect("local server task");
     assert!(
         matches!(result, Err(LegislationError::RedirectBlocked(_))),

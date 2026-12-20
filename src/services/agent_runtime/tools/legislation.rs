@@ -57,11 +57,6 @@ pub(super) async fn execute_read_article(call: &ToolCall) -> laravel::Result<Too
             "Informe article (número do artigo, ex.: 219 ou Art. 18).",
         ));
     };
-    if contains_client_pii(&norm) || contains_client_pii(&article) {
-        return Ok(proposal_error(
-            "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes ou números de processo.",
-        ));
-    }
     let req = ReadArticleRequest {
         norm,
         article,
@@ -69,14 +64,43 @@ pub(super) async fn execute_read_article(call: &ToolCall) -> laravel::Result<Too
         inciso: str_arg(call, "inciso"),
         alinea: str_arg(call, "alinea"),
     };
+    if let Some(err) = validate_read_article_args(&req) {
+        return Ok(err);
+    }
     match read_article(&req).await {
         Ok(ReadArticleOutcome::Found(hit)) => Ok(build_article_found_output(*hit)),
         Ok(ReadArticleOutcome::NotFound { reason_pt_br }) => Ok(build_article_not_found_output(reason_pt_br)),
         Err(LegislationError::PiiInQuery) => Ok(proposal_error(
-            "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes.",
+            "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes ou números de processo.",
+        )),
+        Err(LegislationError::QueryTooLong(_)) => Ok(proposal_error(
+            "Os parâmetros de leitura de artigo excedem o limite de 200 caracteres. Informe apenas referências normativas.",
         )),
         Err(err) => Err(laravel::Error::msg(err.to_string())),
     }
+}
+
+fn validate_read_article_args(req: &ReadArticleRequest) -> Option<ToolExecutionOutput> {
+    let params = [
+        Some(req.norm.as_str()),
+        Some(req.article.as_str()),
+        req.paragraph.as_deref(),
+        req.inciso.as_deref(),
+        req.alinea.as_deref(),
+    ];
+    for val in params.into_iter().flatten() {
+        if val.chars().count() > MAX_QUERY_CHARS {
+            return Some(proposal_error(
+                "Os parâmetros de leitura de artigo excedem o limite de 200 caracteres. Informe apenas referências normativas.",
+            ));
+        }
+        if contains_client_pii(val) {
+            return Some(proposal_error(
+                "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes ou números de processo.",
+            ));
+        }
+    }
+    None
 }
 
 fn parse_norm_type(call: &ToolCall) -> Result<Option<String>, &'static str> {

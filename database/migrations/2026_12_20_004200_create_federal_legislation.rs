@@ -132,10 +132,10 @@ async fn create_federal_norm_revisions_table(tx: &mut Transaction<'_>) -> larave
                 'article_revoked'
             )),
             previous_sha256 VARCHAR(64),
-            new_sha256 VARCHAR(64) NOT NULL,
+            new_sha256 VARCHAR(64) NOT NULL CHECK (length(new_sha256) = 64),
             redacao_dada_por VARCHAR(200),
             revoked_by VARCHAR(200),
-            source_url TEXT NOT NULL,
+            source_url TEXT NOT NULL CHECK (source_url LIKE 'https://%'),
             detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
     )

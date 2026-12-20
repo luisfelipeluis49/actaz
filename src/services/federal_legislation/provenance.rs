@@ -1,5 +1,7 @@
 //! Strict official-host provenance validation and canonicalization (#216, ADR 0081).
 
+use std::collections::HashSet;
+
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
@@ -81,7 +83,7 @@ pub fn normalize_article_key(raw: &str) -> String {
 /// Validates that `raw` is a clean HTTPS URL pointing strictly to an official Brazilian federal host.
 pub fn validate_official_legislation_url(raw: &str) -> Result<String, LegislationError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if trimmed.is_empty() || trimmed.contains('\\') || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(LegislationError::UntrustedSourceUrl(trimmed.to_string()));
     }
     let Some(rest) = trimmed.strip_prefix("https://") else {
@@ -223,10 +225,37 @@ fn build_norm_digest_input(title: &str, ementa: &str, articles: &[ValidatedArtic
 
 fn validate_articles(records: &[ArticleImportRecord]) -> Result<Vec<ValidatedArticle>, LegislationError> {
     let mut out = Vec::with_capacity(records.len());
+    let mut seen_keys = HashSet::with_capacity(records.len());
     for rec in records {
-        out.push(validate_single_article(rec)?);
+        let validated = validate_single_article(rec)?;
+        if !seen_keys.insert(validated.article_key.clone()) {
+            return Err(LegislationError::InvalidField(
+                "article_key",
+                "chave de artigo duplicada na mesma norma",
+            ));
+        }
+        out.push(validated);
     }
     Ok(out)
+}
+
+fn build_article_digest_input(
+    full_text: &str,
+    paragraphs: &[ArticleParagraph],
+    incisos: &[ArticleInciso],
+    revoked: bool,
+    revoked_by: Option<&str>,
+    redacao_dada_por: Option<&str>,
+) -> Result<String, LegislationError> {
+    let p_json = serde_json::to_string(paragraphs)
+        .map_err(|_| LegislationError::InvalidField("paragraphs", "erro ao serializar parágrafos"))?;
+    let i_json = serde_json::to_string(incisos)
+        .map_err(|_| LegislationError::InvalidField("incisos", "erro ao serializar incisos"))?;
+    Ok(format!(
+        "{full_text}\nparagraphs:{p_json}\nincisos:{i_json}\nrevoked:{revoked}\nrevoked_by:{}\nredacao_dada_por:{}",
+        revoked_by.unwrap_or(""),
+        redacao_dada_por.unwrap_or("")
+    ))
 }
 
 fn validate_single_article(rec: &ArticleImportRecord) -> Result<ValidatedArticle, LegislationError> {
@@ -245,9 +274,41 @@ fn validate_single_article(rec: &ArticleImportRecord) -> Result<ValidatedArticle
     let source_url = validate_official_legislation_url(&rec.source_url)?;
     let revoked_by = optional_trimmed(rec.revoked_by.as_deref(), "revoked_by", 200)?;
     let redacao_dada_por = optional_trimmed(rec.redacao_dada_por.as_deref(), "redacao_dada_por", 200)?;
-    let content_sha256 = verify_or_compute_sha256(&full_text, rec.content_sha256.as_deref())?;
+    let digest = build_article_digest_input(
+        &full_text,
+        &rec.paragraphs,
+        &rec.incisos,
+        rec.revoked,
+        revoked_by.as_deref(),
+        redacao_dada_por.as_deref(),
+    )?;
+    let content_sha256 = verify_or_compute_sha256(&digest, rec.content_sha256.as_deref())?;
+    Ok(assemble_validated_article(
+        rec,
+        article_key,
+        article_label,
+        caput,
+        full_text,
+        revoked_by,
+        redacao_dada_por,
+        source_url,
+        content_sha256,
+    ))
+}
 
-    Ok(ValidatedArticle {
+#[allow(clippy::too_many_arguments)]
+fn assemble_validated_article(
+    rec: &ArticleImportRecord,
+    article_key: String,
+    article_label: String,
+    caput: String,
+    full_text: String,
+    revoked_by: Option<String>,
+    redacao_dada_por: Option<String>,
+    source_url: String,
+    content_sha256: String,
+) -> ValidatedArticle {
+    ValidatedArticle {
         article_key,
         article_label,
         caput,
@@ -260,7 +321,7 @@ fn validate_single_article(rec: &ArticleImportRecord) -> Result<ValidatedArticle
         source_url,
         content_sha256,
         fetched_at: rec.fetched_at,
-    })
+    }
 }
 
 fn validate_nested_items(paragraphs: &[ArticleParagraph], incisos: &[ArticleInciso]) -> Result<(), LegislationError> {

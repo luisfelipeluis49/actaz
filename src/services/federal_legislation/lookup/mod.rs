@@ -129,7 +129,7 @@ async fn query_search_ranked(
     filters: &NormSearchFilters,
     limit: i64,
 ) -> Result<Vec<NormRow>, LegislationError> {
-    let like = format!("%{}%", q.to_lowercase());
+    let like = format!("%{}%", escape_like_pattern(&q.to_lowercase()));
     let norm_type = filters.norm_type.as_deref();
     let validity_status = filters.validity_status.as_deref();
     db::query!(
@@ -140,10 +140,10 @@ async fn query_search_ranked(
            AND ({validity_status}::text IS NULL OR validity_status = {validity_status})
            AND (
                search_vector @@ websearch_to_tsquery('portuguese', {q})
-               OR lower(code) LIKE {like}
-               OR lower(number) LIKE {like}
-               OR lower(title) LIKE {like}
-               OR lower(urn) LIKE {like}
+               OR lower(code) LIKE {like} ESCAPE '!'
+               OR lower(number) LIKE {like} ESCAPE '!'
+               OR lower(title) LIKE {like} ESCAPE '!'
+               OR lower(urn) LIKE {like} ESCAPE '!'
            )
          ORDER BY
            CASE WHEN lower(code) = lower({q}) OR lower(urn) = lower({q}) THEN 0 ELSE 1 END ASC,
@@ -155,6 +155,17 @@ async fn query_search_ranked(
     .select_as::<NormRow>()
     .await
     .map_err(LegislationError::from)
+}
+
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '!' | '%' | '_') {
+            out.push('!');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 pub(super) async fn resolve_norm(norm_ref: &str) -> Result<Option<NormRow>, LegislationError> {

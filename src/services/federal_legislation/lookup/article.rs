@@ -9,7 +9,7 @@ use crate::models::norm_validity_warning_pt;
 
 use super::super::provenance::normalize_article_key;
 use super::super::{ArticleAlinea, ArticleInciso, ArticleParagraph, LegislationError};
-use super::{NormRow, contains_client_pii, format_timestamp_br, resolve_norm};
+use super::{MAX_QUERY_CHARS, NormRow, contains_client_pii, format_timestamp_br, resolve_norm};
 
 #[derive(Clone, Debug)]
 pub struct ReadArticleRequest {
@@ -72,15 +72,33 @@ struct SubItemMatch {
     excerpt: String,
     suffix: String,
     revoked: bool,
+    revoked_by: Option<String>,
     redacao_dada_por: Option<String>,
+}
+
+fn validate_article_request_params(req: &ReadArticleRequest) -> Result<(), LegislationError> {
+    let params = [
+        Some(req.norm.as_str()),
+        Some(req.article.as_str()),
+        req.paragraph.as_deref(),
+        req.inciso.as_deref(),
+        req.alinea.as_deref(),
+    ];
+    for val in params.into_iter().flatten() {
+        if val.chars().count() > MAX_QUERY_CHARS {
+            return Err(LegislationError::QueryTooLong(MAX_QUERY_CHARS));
+        }
+        if contains_client_pii(val) {
+            return Err(LegislationError::PiiInQuery);
+        }
+    }
+    Ok(())
 }
 
 /// Resolves a federal norm and exact article (plus optional paragraph, inciso, and alínea).
 /// Never guesses on missing norms or sub-items.
 pub async fn read_article(req: &ReadArticleRequest) -> Result<ReadArticleOutcome, LegislationError> {
-    if contains_client_pii(&req.norm) || contains_client_pii(&req.article) {
-        return Err(LegislationError::PiiInQuery);
-    }
+    validate_article_request_params(req)?;
     let Some(norm) = resolve_norm(&req.norm).await? else {
         return Ok(ReadArticleOutcome::NotFound {
             reason_pt_br: format!(
@@ -159,7 +177,11 @@ fn extract_from_paragraph(
 ) -> Result<SubItemMatch, String> {
     let p_label = format_paragraph_label(&p.number);
     if let Some(inc_raw) = inciso {
-        return extract_from_incisos(&p.incisos, inc_raw, alinea, &format!(", {p_label}"));
+        let mut sub = extract_from_incisos(&p.incisos, inc_raw, alinea, &format!(", {p_label}"))?;
+        sub.revoked = p.revoked || sub.revoked;
+        sub.revoked_by = sub.revoked_by.or_else(|| p.revoked_by.clone());
+        sub.redacao_dada_por = sub.redacao_dada_por.or_else(|| p.redacao_dada_por.clone());
+        return Ok(sub);
     }
     if alinea.is_some() {
         return Err("Informe o inciso para consultar uma alínea específica.".to_string());
@@ -168,6 +190,7 @@ fn extract_from_paragraph(
         excerpt: format!("{p_label} {}", p.text),
         suffix: format!(", {p_label}"),
         revoked: p.revoked,
+        revoked_by: p.revoked_by.clone(),
         redacao_dada_por: p.redacao_dada_por.clone(),
     })
 }
@@ -189,6 +212,7 @@ fn extract_from_incisos(
             excerpt: format!("{}) {}", al.letter, al.text),
             suffix: format!("{prefix}, inciso {}, alínea '{}'", inc.number, al.letter),
             revoked: inc.revoked || al.revoked,
+            revoked_by: al.revoked_by.clone().or_else(|| inc.revoked_by.clone()),
             redacao_dada_por: al.redacao_dada_por.clone().or_else(|| inc.redacao_dada_por.clone()),
         });
     }
@@ -196,6 +220,7 @@ fn extract_from_incisos(
         excerpt: format!("{} - {}", inc.number, inc.text),
         suffix: format!("{prefix}, inciso {}", inc.number),
         revoked: inc.revoked,
+        revoked_by: inc.revoked_by.clone(),
         redacao_dada_por: inc.redacao_dada_por.clone(),
     })
 }
@@ -210,10 +235,11 @@ fn find_alinea<'a>(alineas: &'a [ArticleAlinea], raw: &str) -> Result<&'a Articl
 
 fn build_read_hit(norm: &NormRow, article: &ArticleRow, sub: Option<SubItemMatch>) -> ReadArticleHit {
     let fetched_on_br = format_timestamp_br(article.fetched_at);
-    let (excerpt, suffix, sub_revoked, sub_redacao) = unwrap_sub_item(article, sub);
+    let (excerpt, suffix, sub_revoked, sub_revoked_by, sub_redacao) = unwrap_sub_item(article, sub);
     let revoked = article.revoked || sub_revoked;
+    let revoked_by = sub_revoked_by.or_else(|| article.revoked_by.clone());
     let redacao = sub_redacao.or_else(|| article.redacao_dada_por.clone());
-    let warnings = collect_article_warnings(norm, article, revoked, redacao.as_deref());
+    let warnings = collect_article_warnings(norm, revoked, revoked_by.as_deref(), redacao.as_deref());
     let citation = format!(
         "{}, {}{suffix} — consultado em {fetched_on_br}",
         format_norm_citation_prefix(norm),
@@ -240,16 +266,19 @@ fn build_read_hit(norm: &NormRow, article: &ArticleRow, sub: Option<SubItemMatch
         validity_status,
         validity_checked_at: norm.validity_checked_at.map(|t| t.to_string()),
         revoked,
-        revoked_by: article.revoked_by.clone(),
+        revoked_by,
         redacao_dada_por: redacao,
         warnings,
     }
 }
 
-fn unwrap_sub_item(article: &ArticleRow, sub: Option<SubItemMatch>) -> (String, String, bool, Option<String>) {
+fn unwrap_sub_item(
+    article: &ArticleRow,
+    sub: Option<SubItemMatch>,
+) -> (String, String, bool, Option<String>, Option<String>) {
     match sub {
-        Some(m) => (m.excerpt, m.suffix, m.revoked, m.redacao_dada_por),
-        None => (article.full_text.clone(), String::new(), false, None),
+        Some(m) => (m.excerpt, m.suffix, m.revoked, m.revoked_by, m.redacao_dada_por),
+        None => (article.full_text.clone(), String::new(), false, None, None),
     }
 }
 
@@ -261,10 +290,15 @@ fn effective_validity_status(norm: &NormRow, revoked: bool) -> String {
     }
 }
 
-fn collect_article_warnings(norm: &NormRow, article: &ArticleRow, revoked: bool, redacao: Option<&str>) -> Vec<String> {
+fn collect_article_warnings(
+    norm: &NormRow,
+    revoked: bool,
+    revoked_by: Option<&str>,
+    redacao: Option<&str>,
+) -> Vec<String> {
     let mut warnings = Vec::new();
     if revoked {
-        let msg = match article.revoked_by.as_deref() {
+        let msg = match revoked_by {
             Some(by) => format!("Atenção: dispositivo revogado ({by}). Não utilize como regra vigente."),
             None => "Atenção: dispositivo revogado. Não utilize como regra vigente.".to_string(),
         };
@@ -280,7 +314,16 @@ fn collect_article_warnings(norm: &NormRow, article: &ArticleRow, revoked: bool,
 }
 
 fn format_norm_citation_prefix(norm: &NormRow) -> String {
-    let base = format!("Lei {}/{}", norm.number, norm.year);
+    let base = match norm.norm_type.as_str() {
+        "constituicao" => format!("Constituição Federal de {}", norm.year),
+        "lei_complementar" => format!("Lei Complementar {}/{}", norm.number, norm.year),
+        "lei_ordinaria" => format!("Lei {}/{}", norm.number, norm.year),
+        "decreto_lei" => format!("Decreto-Lei {}/{}", norm.number, norm.year),
+        "decreto" => format!("Decreto {}/{}", norm.number, norm.year),
+        "medida_provisoria" => format!("Medida Provisória {}/{}", norm.number, norm.year),
+        "emenda_constitucional" => format!("Emenda Constitucional {}/{}", norm.number, norm.year),
+        _ => format!("Lei {}/{}", norm.number, norm.year),
+    };
     if norm.code.eq_ignore_ascii_case(&base) {
         base
     } else {
@@ -288,11 +331,21 @@ fn format_norm_citation_prefix(norm: &NormRow) -> String {
     }
 }
 
+/// Formats a paragraph label per LC nº 95/1998 Art. 10 § 2º:
+/// ordinal `§ 1º`..`§ 9º` for 1–9, cardinal `§ 10`, `§ 11` for >= 10, and `Parágrafo único`.
 fn format_paragraph_label(number: &str) -> String {
     if normalize_paragraph_key(number) == "unico" {
-        "Parágrafo único".to_string()
-    } else {
-        format!("§ {}º", number.trim().trim_end_matches(['º', '°']))
+        return "Parágrafo único".to_string();
+    }
+    let cleaned = number
+        .trim()
+        .trim_start_matches('§')
+        .trim()
+        .trim_end_matches(['º', '°']);
+    match cleaned.parse::<u32>() {
+        Ok(n) if (1..=9).contains(&n) => format!("§ {n}º"),
+        Ok(n) => format!("§ {n}"),
+        Err(_) => format!("§ {cleaned}"),
     }
 }
 

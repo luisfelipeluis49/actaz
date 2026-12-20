@@ -28,7 +28,9 @@ pub use provenance::{
     validate_norm_import, validate_official_legislation_url,
 };
 pub use quality::{TextQualityIssue, validate_article_text_quality, validate_text_quality};
-pub use source::{MAX_RESPONSE_BYTES, OfficialHttpLegislationSource, fetch_norms_from_url};
+pub use source::{
+    MAX_RESPONSE_BYTES, OfficialHttpLegislationSource, fetch_norms_from_loopback_for_test, fetch_norms_from_url,
+};
 pub use sync::{SyncReport, sync_from_records, sync_from_source};
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -41,6 +43,8 @@ pub struct ArticleAlinea {
     pub redacao_dada_por: Option<String>,
     #[serde(default)]
     pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,6 +55,8 @@ pub struct ArticleInciso {
     pub redacao_dada_por: Option<String>,
     #[serde(default)]
     pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_by: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alineas: Vec<ArticleAlinea>,
 }
@@ -63,6 +69,8 @@ pub struct ArticleParagraph {
     pub redacao_dada_por: Option<String>,
     #[serde(default)]
     pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_by: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incisos: Vec<ArticleInciso>,
 }

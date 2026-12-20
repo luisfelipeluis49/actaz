@@ -139,6 +139,13 @@ fn fabricated_citation_detector_checks_norma_and_artigo_prefixes() {
         fabricated,
         vec!["artigo:999999".to_string(), "norma:888888".to_string()]
     );
+
+    let tricky = "Veja [ Artigo : 999 ] e [[NORMA:888]] com espaços e colchetes aninhados.";
+    let tricky_fabricated = find_fabricated_citations(tricky, &valid);
+    assert_eq!(
+        tricky_fabricated,
+        vec!["artigo:999".to_string(), "norma:888".to_string()]
+    );
 }
 
 #[laravel::test]

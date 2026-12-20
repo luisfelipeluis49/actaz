@@ -7,6 +7,7 @@ mod agent_tools;
 mod http;
 mod quality_and_provenance;
 mod refresh;
+mod regressions;
 
 pub fn ts(seconds: i64) -> Timestamp {
     Timestamp::from_second(seconds).expect("valid test timestamp")

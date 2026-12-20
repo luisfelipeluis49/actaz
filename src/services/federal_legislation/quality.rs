@@ -10,7 +10,29 @@ use std::fmt;
 pub const MIN_CAPUT_CHARS: usize = 8;
 
 /// Common UTF-8 decoded as Latin-1/Windows-1252 mojibake sequences in Portuguese legal text.
-const MOJIBAKE_SEQUENCES: [&str; 10] = ["Ã§", "Ã£", "Ã©", "Ã³", "Ã¡", "Ã\u{00AD}", "Ãº", "Â§", "Âº", "Âª"];
+const MOJIBAKE_SEQUENCES: [&str; 21] = [
+    "Ã§",
+    "Ã£",
+    "Ã©",
+    "Ã³",
+    "Ã¡",
+    "Ã\u{00AD}",
+    "Ãº",
+    "Â§",
+    "Âº",
+    "Âª",
+    "Ãª",
+    "Ã´",
+    "Ãµ",
+    "Ã¢",
+    "Ã ",
+    "Ã‡",
+    "Ãƒ",
+    "Ã‰",
+    "Ã“",
+    "Ã\u{0081}",
+    "Ãš",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextQualityIssue {
@@ -120,25 +142,29 @@ fn find_mojibake(text: &str) -> Option<&'static str> {
 
 fn find_disallowed_control_char(text: &str) -> Option<u32> {
     for ch in text.chars() {
-        let code = ch as u32;
-        let allowed = matches!(ch, '\n' | '\r' | '\t');
-        if code < 0x20 && !allowed {
-            return Some(code);
+        if ch.is_control() && !matches!(ch, '\n' | '\r' | '\t') {
+            return Some(ch as u32);
         }
     }
     None
 }
 
-/// Detects mid-word OCR line breaks such as `"pro-\ncesso"`.
+/// Detects mid-word OCR line breaks such as `"pro-\ncesso"` or `"pro-\r\ncesso"`.
 fn has_broken_hyphenation(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     for idx in 1..chars.len().saturating_sub(1) {
-        if chars[idx] == '-' && chars[idx + 1] == '\n' {
-            let prev_alpha = chars[idx - 1].is_alphabetic();
-            let next_alpha = chars.get(idx + 2).is_some_and(|c| c.is_alphabetic());
-            if prev_alpha && next_alpha {
-                return true;
-            }
+        if chars[idx] != '-' || !chars[idx - 1].is_alphabetic() {
+            continue;
+        }
+        let next_idx = if chars[idx + 1] == '\n' {
+            idx + 2
+        } else if chars[idx + 1] == '\r' && chars.get(idx + 2) == Some(&'\n') {
+            idx + 3
+        } else {
+            continue;
+        };
+        if chars.get(next_idx).is_some_and(|c| c.is_alphabetic()) {
+            return true;
         }
     }
     false

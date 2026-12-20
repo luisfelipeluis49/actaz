@@ -185,6 +185,7 @@ fn lgpd_art_33(url: &str, ts: Timestamp) -> ArticleImportRecord {
         text: "quando o controlador oferecer e comprovar garantias de cumprimento dos princípios, dos direitos do titular e do regime de proteção de dados previstos nesta Lei, na forma de:".to_string(),
         redacao_dada_por: None,
         revoked: false,
+        revoked_by: None,
         alineas: vec![
             alinea("a", "cláusulas contratuais específicas para determinada transferência;"),
             alinea("b", "cláusulas-padrão contratuais;"),
@@ -244,6 +245,7 @@ fn eoab_art_22(url: &str, ts: Timestamp) -> ArticleImportRecord {
         text: "Na falta de estipulação ou de acordo, os honorários são fixados por arbitramento judicial, em remuneração compatível com o trabalho e o valor econômico da questão, observado o disposto na tabela organizada pelo Conselho Seccional da OAB.".to_string(),
         redacao_dada_por: Some("Lei nº 14.365/2022".to_string()),
         revoked: false,
+        revoked_by: None,
         incisos: Vec::new(),
     }];
     let full_text = format!("Art. 22. {caput}\n§ 2º {}", paragraphs[0].text);
@@ -276,7 +278,7 @@ fn codigo_civil_2002() -> NormImportRecord {
         ementa: "Institui o Código Civil.".to_string(),
         source_url: url.to_string(),
         content_sha256: None,
-        validity_status: "vigente".to_string(),
+        validity_status: "parcialmente_revogada".to_string(),
         validity_checked_at: Some(ts),
         fetched_at: ts,
         articles: vec![cc_art_1179(url, ts), cc_art_1195(url, ts)],
@@ -328,6 +330,7 @@ fn inciso(number: &str, text: &str) -> ArticleInciso {
         text: text.to_string(),
         redacao_dada_por: None,
         revoked: false,
+        revoked_by: None,
         alineas: Vec::new(),
     }
 }
@@ -338,6 +341,7 @@ fn paragraph(number: &str, text: &str) -> ArticleParagraph {
         text: text.to_string(),
         redacao_dada_por: None,
         revoked: false,
+        revoked_by: None,
         incisos: Vec::new(),
     }
 }
@@ -348,5 +352,6 @@ fn alinea(letter: &str, text: &str) -> ArticleAlinea {
         text: text.to_string(),
         redacao_dada_por: None,
         revoked: false,
+        revoked_by: None,
     }
 }

@@ -53,9 +53,27 @@ fn build_http_client() -> Result<reqwest::Client, LegislationError> {
         .map_err(|err| LegislationError::Network(err.to_string()))
 }
 
-/// Fetches and parses a JSON legislation feed from `url` without following redirects
-/// and with a hard response body limit of [`MAX_RESPONSE_BYTES`].
+/// Fetches and parses a JSON legislation feed from an official federal HTTPS `url` without
+/// following redirects and with a hard response body limit of [`MAX_RESPONSE_BYTES`].
+/// Always refuses to run in `Environment::Testing` and validates `url` against official hosts.
 pub async fn fetch_norms_from_url(url: &str) -> Result<Vec<NormImportRecord>, LegislationError> {
+    if laravel::config().app.env == Environment::Testing {
+        return Err(LegislationError::SyncDisabled);
+    }
+    let safe_url = validate_official_legislation_url(url)?;
+    fetch_norms_raw(&safe_url).await
+}
+
+/// Internal loopback-only helper for offline redirect/body-limit tests (never reaches the network).
+#[doc(hidden)]
+pub async fn fetch_norms_from_loopback_for_test(url: &str) -> Result<Vec<NormImportRecord>, LegislationError> {
+    if !url.starts_with("http://127.0.0.1:") {
+        return Err(LegislationError::UntrustedSourceUrl(url.to_string()));
+    }
+    fetch_norms_raw(url).await
+}
+
+async fn fetch_norms_raw(url: &str) -> Result<Vec<NormImportRecord>, LegislationError> {
     let client = build_http_client()?;
     let response = client
         .get(url)

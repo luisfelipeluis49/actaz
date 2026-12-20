@@ -1,6 +1,9 @@
 use app::jobs::RefreshFederalLegislation;
 use app::models::{FederalNorm, FederalNormArticle, FederalNormRevision};
-use app::services::federal_legislation::{FixtureLegislationSource, NormImportRecord, sync_from_records};
+use app::services::federal_legislation::{
+    ArticleParagraph, FixtureLegislationSource, LegislationError, NormImportRecord, sync_from_records,
+    validate_norm_import,
+};
 use laravel::db;
 use laravel::testing::prelude::*;
 
@@ -103,5 +106,55 @@ async fn assert_revisions_and_immutability() -> laravel::Result<()> {
         update_err.is_err(),
         "expected immutable revision trigger to reject UPDATE"
     );
+    Ok(())
+}
+
+#[test]
+fn validate_norm_rejects_duplicate_article_keys() {
+    let url = "https://www.planalto.gov.br/ccivil_03/leis/l9999.htm";
+    let mut norm = sample_norm(
+        "urn:lex:br:federal:lei:2024-01-01;9999",
+        "Lei 9.999/2024",
+        "9.999",
+        2024,
+        url,
+    );
+    norm.articles.push(sample_article(
+        "Art. 1º",
+        "Art. 1º",
+        "Duplicata com normalização idêntica da chave do artigo.",
+        &format!("{url}#art1dup"),
+    ));
+    let err = validate_norm_import(&norm).expect_err("duplicate article_key must fail");
+    assert!(matches!(err, LegislationError::InvalidField("article_key", _)));
+}
+
+#[laravel::test]
+async fn subitem_revocation_or_amendment_changes_sha256_and_records_revision(_: Application) -> laravel::Result<()> {
+    let url = "https://www.planalto.gov.br/ccivil_03/leis/l9100.htm";
+    let mut norm = build_initial_norm(url);
+    norm.urn = "urn:lex:br:federal:lei:1995-09-26;9100".to_string();
+    norm.articles[0].paragraphs = vec![ArticleParagraph {
+        number: "1".to_string(),
+        text: "Parágrafo inicial sujeito a revogação futura.".to_string(),
+        redacao_dada_por: None,
+        revoked: false,
+        revoked_by: None,
+        incisos: Vec::new(),
+    }];
+
+    let first = sync_from_records(std::slice::from_ref(&norm)).await.expect("initial");
+    assert_eq!(first.norms_inserted, 1);
+
+    let mut mutated = norm.clone();
+    mutated.fetched_at = ts(1_766_275_200);
+    mutated.articles[0].paragraphs[0].revoked = true;
+    mutated.articles[0].paragraphs[0].revoked_by = Some("Lei nº 15.000/2026".to_string());
+    mutated.articles[0].paragraphs[0].redacao_dada_por = Some("Lei nº 15.000/2026".to_string());
+
+    let second = sync_from_records(&[mutated]).await.expect("subitem mutation sync");
+    assert_eq!(second.norms_updated, 1);
+    assert_eq!(second.articles_amended, 1);
+    assert_eq!(second.articles_unchanged, 1);
     Ok(())
 }
