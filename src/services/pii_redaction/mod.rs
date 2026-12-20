@@ -8,8 +8,8 @@
 pub mod factory;
 mod map;
 mod provider;
-mod recognizers;
+pub mod recognizers;
 mod request;
 
-pub use map::{PlaceholderMap, redact, restore};
+pub use map::{Kind, PlaceholderMap, redact, restore};
 pub use provider::RedactingProvider;

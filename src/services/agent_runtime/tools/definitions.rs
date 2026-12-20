@@ -55,6 +55,14 @@ fn search_tool_spec(name: &str) -> Option<(&'static str, Value)> {
             "Consulta somente leitura no acervo oficial de súmulas, súmulas vinculantes, teses e temas repetitivos/repercussão geral do STF e STJ. Informe apenas o tema jurídico, súmula ou número do tema (nunca dados pessoais de clientes).",
             authority_search_schema(),
         )),
+        "buscar_norma" => Some((
+            "Consulta somente leitura de leis e normas federais brasileiras no acervo oficial versionado. Informe apenas nome, sigla ou número da norma (nunca dados pessoais de clientes ou números de processo).",
+            norm_search_schema(),
+        )),
+        "ler_artigo" => Some((
+            "Lê o texto exato de um artigo (e opcionalmente parágrafo, inciso e alínea) de uma norma federal oficial, retornando data de consulta e avisos de revogação ou redação alterada. Nunca presuma texto quando não encontrado.",
+            read_article_schema(),
+        )),
         _ => None,
     }
 }
@@ -109,6 +117,67 @@ fn authority_search_schema() -> Value {
             }
         },
         "required": ["query"]
+    })
+}
+
+fn norm_search_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Nome, sigla ou número da norma federal (ex.: CPC/2015, LGPD, 13.709). Máximo 200 caracteres; nunca inclua dados pessoais."
+            },
+            "norm_type": {
+                "type": "string",
+                "enum": [
+                    "constituicao",
+                    "lei_complementar",
+                    "lei_ordinaria",
+                    "decreto_lei",
+                    "decreto",
+                    "medida_provisoria",
+                    "emenda_constitucional"
+                ],
+                "description": "Filtro opcional pelo tipo de norma"
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "description": "Quantidade máxima de resultados (padrão 5, máximo 10)"
+            }
+        },
+        "required": ["query"]
+    })
+}
+
+fn read_article_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "norm": {
+                "type": "string",
+                "description": "Sigla, número ou URN da norma federal (ex.: CPC/2015, LGPD, Lei 13.709/2018)"
+            },
+            "article": {
+                "type": "string",
+                "description": "Número do artigo (ex.: 219, Art. 18, 1.179)"
+            },
+            "paragraph": {
+                "type": "string",
+                "description": "Parágrafo opcional (ex.: § 1º, 2, único)"
+            },
+            "inciso": {
+                "type": "string",
+                "description": "Inciso opcional em algarismos romanos (ex.: I, II, IV)"
+            },
+            "alinea": {
+                "type": "string",
+                "description": "Alínea opcional (ex.: a, b)"
+            }
+        },
+        "required": ["norm", "article"]
     })
 }
 

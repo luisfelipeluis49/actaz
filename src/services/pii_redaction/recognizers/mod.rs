@@ -13,7 +13,7 @@ use super::map::Kind;
 pub(super) use literal::placeholder_spans;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Span {
+pub struct Span {
     pub start: usize,
     pub end: usize,
     pub kind: Kind,
@@ -42,7 +42,7 @@ fn priority(kind: Kind) -> u8 {
 }
 
 /// Non-overlapping spans to redact, in text order.
-pub(super) fn find_spans(text: &str) -> Vec<Span> {
+pub fn find_spans(text: &str) -> Vec<Span> {
     let mut candidates = digits::find(text);
     candidates.extend(phone::find(text));
     candidates.extend(email::find(text));

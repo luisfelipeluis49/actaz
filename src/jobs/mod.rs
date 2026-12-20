@@ -112,3 +112,8 @@ pub use send_scheduled_reports::SendScheduledReports;
 mod refresh_legal_authorities;
 
 pub use refresh_legal_authorities::RefreshLegalAuthorities;
+
+// Federal legislation corpus refresh (#216)
+mod refresh_federal_legislation;
+
+pub use refresh_federal_legislation::RefreshFederalLegislation;
