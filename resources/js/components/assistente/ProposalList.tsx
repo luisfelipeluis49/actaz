@@ -1,8 +1,10 @@
 import { router } from '@inertiajs/react';
 
 import { assistenteText as text } from '../../i18n/assistente';
+import { draftLintText } from '../../i18n/draftLint';
 import { vaultPtBR } from '../../i18n/vault';
 import { Badge, Button } from '../ui';
+import { DraftLintHints } from './DraftLintHints';
 import { payloadText, type ProposalItem } from './session-types';
 
 const details = text.proposals.externalImportDetails;
@@ -56,6 +58,29 @@ function ExternalImportDetails({ payload }: { payload: Record<string, unknown> }
     );
 }
 
+/** A save_vault_draft proposal: the draft text, verbatim, plus the advisory checklist (#219). */
+function VaultDraftDetails({ proposal }: { proposal: ProposalItem }) {
+    const content = typeof proposal.payload.content === 'string' ? proposal.payload.content : null;
+    return (
+        <div className="mt-2 space-y-2">
+            {content && (
+                <details className="rounded-control border border-border bg-surface text-xs">
+                    <summary className="cursor-pointer rounded-control px-2.5 py-2 font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                        {draftLintText.draftContentToggle}
+                    </summary>
+                    <div
+                        data-vault-draft-content
+                        className="px-2.5 pb-2 break-words whitespace-pre-wrap text-foreground"
+                    >
+                        {content}
+                    </div>
+                </details>
+            )}
+            <DraftLintHints hints={proposal.draft_lint_hints} />
+        </div>
+    );
+}
+
 function decide(sessionId: number, proposalId: number, action: 'aprovar' | 'rejeitar') {
     router.post(`/erp/juridico/agentes/${sessionId}/propostas/${proposalId}/${action}`, {}, { preserveScroll: true });
 }
@@ -73,6 +98,7 @@ function ProposalCard({ sessionId, proposal }: { sessionId: number; proposal: Pr
                 <Badge tone="neutral">{text.proposals.status[proposal.status] ?? proposal.status}</Badge>
             </div>
             {proposal.kind === 'importar_arquivo_externo' && <ExternalImportDetails payload={proposal.payload} />}
+            {proposal.kind === 'save_vault_draft' && <VaultDraftDetails proposal={proposal} />}
             {proposal.executed_record_type && proposal.executed_record_id && (
                 <p className="mt-1 text-xs text-success-emphasis">
                     {text.proposals.executedRecord} {proposal.executed_record_type} #{proposal.executed_record_id}

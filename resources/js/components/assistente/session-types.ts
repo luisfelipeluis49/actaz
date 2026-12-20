@@ -40,6 +40,24 @@ export interface PlanStepItem {
     objective: string;
 }
 
+/** Deterministic pt-BR editorial checklist rules (#219); advisory hints only. */
+export type DraftLintRuleId =
+    | 'chatbot_residue'
+    | 'filler_disclaimer'
+    | 'decorative_markdown'
+    | 'forced_triad'
+    | 'repeated_reexplaining';
+
+export interface DraftLintHint {
+    rule_id: DraftLintRuleId | (string & {});
+    rule_label: string;
+    explanation: string;
+    start: number;
+    end: number;
+    line: number;
+    excerpt: string;
+}
+
 export interface ProposalItem {
     id: number;
     agent_type: string;
@@ -49,6 +67,7 @@ export interface ProposalItem {
     title: string;
     legal_case_id: number | null;
     payload: Record<string, unknown>;
+    draft_lint_hints?: DraftLintHint[];
     executed_record_type: string | null;
     executed_record_id: number | null;
     created_at: string;
@@ -70,6 +89,7 @@ export interface RunItem {
     plan: PlanStepItem[];
     proposals: ProposalItem[];
     answer: string | null;
+    draft_lint_hints?: DraftLintHint[];
     citations: CitationItem[];
     has_uncited_claims: boolean;
     fabricated_citations?: string[];
