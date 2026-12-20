@@ -6,7 +6,7 @@ use laravel::db::Transaction;
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
     PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_HANDOFF_REQUIRED,
-    STATUS_READY_FOR_CONFIRMATION, SealedFilingPackageMetadata,
+    STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
 };
 use crate::models::{
     Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
@@ -47,6 +47,23 @@ pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) fn reject_submitting(package: &FilingPackage) -> laravel::Result<()> {
+    if package.status == STATUS_SUBMITTING {
+        return Err(laravel::abort_with(
+            409,
+            "O pacote está em protocolo no momento. Aguarde a conclusão antes de alterar.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn parse_package_cnj_digits(package: &FilingPackage) -> laravel::Result<String> {
+    let meta = package.resolved_metadata()?;
+    CnjNumber::parse(&meta.cnj_number)
+        .map(|c| c.raw_digits())
+        .map_err(|_| invalid("cnj_number", "Número CNJ inválido para protocolo."))
 }
 
 pub(super) fn check_revision(package: &FilingPackage, expected: i64) -> laravel::Result<()> {

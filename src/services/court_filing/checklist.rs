@@ -359,8 +359,9 @@ fn check_procuracao_recommended(attachments: &[PreflightAttachmentInput]) -> Pre
     }
 }
 
-/// Deterministic SHA-256 over the ordered package manifest (court code, petition kind, and attachments).
+/// Deterministic SHA-256 over the ordered package manifest (CNJ digits, court code, petition kind, and attachments).
 pub fn compute_manifest_sha256(
+    cnj_digits: &str,
     court_code: &str,
     petition_kind: &str,
     attachments: &[PreflightAttachmentInput],
@@ -369,6 +370,8 @@ pub fn compute_manifest_sha256(
     sorted.sort_by_key(|a| (a.position, a.role.as_str(), a.document_sha256.as_str()));
     let mut hasher = Sha256::new();
     hasher.update(b"actaz:filing-package:v1\n");
+    hasher.update(cnj_digits.as_bytes());
+    hasher.update(b"\n");
     hasher.update(court_code.as_bytes());
     hasher.update(b"\n");
     hasher.update(petition_kind.as_bytes());
@@ -444,10 +447,12 @@ mod tests {
             size_bytes: 4096,
             document_sha256: "222".to_string(),
         };
-        let h1 = compute_manifest_sha256("8.26", "manifestacao", &[a.clone(), b.clone()]);
-        let h2 = compute_manifest_sha256("8.26", "manifestacao", &[b, a.clone()]);
-        let h3 = compute_manifest_sha256("8.26", "manifestacao", &[a]);
+        let h1 = compute_manifest_sha256("10001233520248260100", "8.26", "manifestacao", &[a.clone(), b.clone()]);
+        let h2 = compute_manifest_sha256("10001233520248260100", "8.26", "manifestacao", &[b.clone(), a.clone()]);
+        let h3 = compute_manifest_sha256("10001233520248260100", "8.26", "manifestacao", std::slice::from_ref(&a));
+        let h4 = compute_manifest_sha256("10001242020248260100", "8.26", "manifestacao", &[a, b]);
         assert_eq!(h1, h2);
         assert_ne!(h1, h3);
+        assert_ne!(h1, h4);
     }
 }

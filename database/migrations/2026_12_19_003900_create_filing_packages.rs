@@ -24,7 +24,7 @@ async fn create_filing_packages_table(tx: &mut Transaction<'_>) -> laravel::Resu
             notes TEXT NULL,
             sealed_metadata_encrypted TEXT NULL,
             status VARCHAR(32) NOT NULL DEFAULT 'draft'
-                CHECK (status IN ('draft', 'ready_for_confirmation', 'confirmed', 'filed', 'handoff_required', 'cancelled')),
+                CHECK (status IN ('draft', 'ready_for_confirmation', 'confirmed', 'submitting', 'filed', 'handoff_required', 'cancelled')),
             preflight_passed BOOLEAN NOT NULL DEFAULT FALSE,
             preflight_report JSONB NOT NULL DEFAULT '{}'::jsonb,
             created_by_user_id BIGINT NULL REFERENCES users(id) ON DELETE SET NULL,

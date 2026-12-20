@@ -7,14 +7,14 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
     ATTACHMENT_ROLES, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_DRAFT, STATUS_READY_FOR_CONFIRMATION,
 };
-use crate::models::{FilingPackage, FilingPackageAttachment, LegalCase, User};
+use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, LegalCase, User};
 use crate::services::court_filing::checklist::{compute_manifest_sha256, evaluate_preflight};
 
 use super::workflow_helpers::{
     check_revision, classify_cnj_fields, ensure_confirmable, insert_attachment_row, insert_package_row,
     invalidate_confirmation, load_attachable_document, load_preflight_attachments, lock_package, log_package_event,
-    next_attachment_position, prepare_attachment_label, prepare_stored_metadata, reject_terminal,
-    resolve_attachment_label, resolve_cnj_input, validate_create_input,
+    next_attachment_position, parse_package_cnj_digits, prepare_attachment_label, prepare_stored_metadata,
+    reject_submitting, reject_terminal, resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
 pub use super::workflow_submit::{SubmitOutcome, submit_filing};
@@ -74,7 +74,8 @@ pub async fn attach_document(
     }
     let doc = load_attachable_document(legal_case, actor, input.vault_document_id).await?;
     let label_text = resolve_attachment_label(&doc, input.label.as_deref())?;
-    let (plain_label, sealed_label) = prepare_attachment_label(legal_case.is_sealed, &label_text)?;
+    let encrypt_label = legal_case.is_sealed || doc.confidentiality_level == LEVEL_SIGILOSO;
+    let (plain_label, sealed_label) = prepare_attachment_label(encrypt_label, &label_text)?;
 
     let labels = (plain_label, sealed_label);
     let attachment_id = db::transaction(async |tx| {
@@ -107,6 +108,7 @@ async fn attach_document_tx(
 ) -> laravel::Result<i64> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     reject_terminal(&locked)?;
+    reject_submitting(&locked)?;
     let pos = next_attachment_position(tx, locked.firm_id, locked.id).await?;
     let att_id = insert_attachment_row(tx, &locked, doc, role, pos, plain_label, sealed_label.as_deref()).await?;
     invalidate_confirmation(tx, locked.firm_id, locked.id).await?;
@@ -121,6 +123,7 @@ pub async fn remove_attachment(
     db::transaction(async |tx| {
         let locked = lock_package(tx, package.firm_id, package.id).await?;
         reject_terminal(&locked)?;
+        reject_submitting(&locked)?;
         let deleted = tx
             .query("DELETE FROM filing_package_attachments WHERE firm_id = $1 AND filing_package_id = $2 AND id = $3")
             .bind(locked.firm_id)
@@ -163,6 +166,7 @@ pub async fn run_preflight(package: &FilingPackage, actor: &User) -> laravel::Re
 async fn run_preflight_tx(tx: &mut Transaction<'_>, firm_id: i64, package_id: i64) -> laravel::Result<bool> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     reject_terminal(&locked)?;
+    reject_submitting(&locked)?;
     let meta = locked.resolved_metadata()?;
     let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
     let report = evaluate_preflight(
@@ -211,7 +215,7 @@ pub async fn confirm_package(
             "É obrigatório confirmar expressamente o conteúdo da petição e dos anexos antes de protocolar.",
         ));
     }
-    let manifest = db::transaction(async |tx| {
+    let (manifest, require_double) = db::transaction(async |tx| {
         confirm_package_tx(
             tx,
             package.firm_id,
@@ -229,7 +233,7 @@ pub async fn confirm_package(
         actor.id,
         "filing_package.confirmed",
         package.id,
-        json!({ "confirmation_sha256": manifest }),
+        json!({ "confirmation_sha256": manifest, "double_check_required": require_double }),
     )
     .await?;
     FilingPackage::find_or_fail(package.id).await
@@ -242,14 +246,16 @@ async fn confirm_package_tx(
     actor_id: i64,
     expected_revision: i64,
     double_check_override: Option<bool>,
-) -> laravel::Result<String> {
+) -> laravel::Result<(String, bool)> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     reject_terminal(&locked)?;
+    reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
     ensure_confirmable(&locked)?;
+    let cnj_digits = parse_package_cnj_digits(&locked)?;
     let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
-    let manifest = compute_manifest_sha256(&locked.court_code, &locked.petition_kind, &attachments);
-    let require_double = double_check_override.unwrap_or(locked.double_check_required);
+    let manifest = compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &attachments);
+    let require_double = locked.double_check_required || double_check_override.unwrap_or(false);
     tx.query(
         "UPDATE filing_packages
          SET status = $1, confirmed_by_user_id = $2, confirmed_at = NOW(),
@@ -266,7 +272,7 @@ async fn confirm_package_tx(
     .bind(locked.id)
     .update()
     .await?;
-    Ok(manifest)
+    Ok((manifest, require_double))
 }
 
 pub async fn double_check_package(
@@ -296,22 +302,9 @@ async fn double_check_tx(
 ) -> laravel::Result<()> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     reject_terminal(&locked)?;
+    reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
-    if locked.status != STATUS_CONFIRMED {
-        return Err(invalid(
-            "status",
-            "O pacote precisa estar confirmado antes da dupla checagem.",
-        ));
-    }
-    if !locked.double_check_required {
-        return Err(invalid("status", "Este pacote não exige dupla checagem prévia."));
-    }
-    if locked.confirmed_by_user_id == Some(actor_id) {
-        return Err(laravel::abort_with(
-            403,
-            "Segregação de funções: quem confirmou o pacote não pode realizar a própria dupla checagem.",
-        ));
-    }
+    ensure_double_checkable(&locked, actor_id)?;
     tx.query(
         "UPDATE filing_packages
          SET double_checked_by_user_id = $1, double_checked_at = NOW(),
@@ -326,6 +319,31 @@ async fn double_check_tx(
     Ok(())
 }
 
+fn ensure_double_checkable(locked: &FilingPackage, actor_id: i64) -> laravel::Result<()> {
+    if locked.status != STATUS_CONFIRMED {
+        return Err(invalid(
+            "status",
+            "O pacote precisa estar confirmado antes da dupla checagem.",
+        ));
+    }
+    if !locked.double_check_required {
+        return Err(invalid("status", "Este pacote não exige dupla checagem prévia."));
+    }
+    let Some(confirmed_by) = locked.confirmed_by_user_id else {
+        return Err(invalid(
+            "status",
+            "O pacote precisa estar confirmado antes da dupla checagem.",
+        ));
+    };
+    if confirmed_by == actor_id {
+        return Err(laravel::abort_with(
+            403,
+            "Segregação de funções: quem confirmou o pacote não pode realizar a própria dupla checagem.",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn cancel_package(
     package: &FilingPackage,
     actor: &User,
@@ -334,6 +352,7 @@ pub async fn cancel_package(
     db::transaction(async |tx| {
         let locked = lock_package(tx, package.firm_id, package.id).await?;
         reject_terminal(&locked)?;
+        reject_submitting(&locked)?;
         check_revision(&locked, expected_revision)?;
         tx.query("UPDATE filing_packages SET status = $1, revision = revision + 1, updated_at = NOW() WHERE firm_id = $2 AND id = $3")
             .bind(STATUS_CANCELLED)

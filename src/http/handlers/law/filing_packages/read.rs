@@ -9,7 +9,9 @@ use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::filing_package::{attachment_role_label, petition_kind_label, status_label};
+use crate::models::filing_package::{
+    SEALED_ATTACHMENT_PLACEHOLDER, attachment_role_label, petition_kind_label, status_label,
+};
 use crate::models::{
     Deadline, FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, LegalCase, User,
     VaultDocument,
@@ -188,7 +190,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(package_id): 
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::view, &package).await?;
 
-    let attachments = load_attachments(ctx.firm.id, package.id).await?;
+    let attachments = load_attachments(&user, ctx.firm.id, package.id).await?;
     let attempts = load_attempts(ctx.firm.id, package.id).await?;
     let linked_deadline = load_linked_deadline(ctx.firm.id, legal_case.id, package.deadline_id).await?;
     let available_documents = load_available_documents(&user, &legal_case).await?;
@@ -318,7 +320,7 @@ fn build_audit_fields(pkg: &FilingPackage, names: &HashMap<i64, String>) -> Pack
     }
 }
 
-async fn load_attachments(firm_id: i64, package_id: i64) -> laravel::Result<Vec<AttachmentView>> {
+async fn load_attachments(user: &User, firm_id: i64, package_id: i64) -> laravel::Result<Vec<AttachmentView>> {
     let rows = FilingPackageAttachment::query()
         .filter(
             FilingPackageAttachment::firm_id.eq(firm_id) & FilingPackageAttachment::filing_package_id.eq(package_id),
@@ -327,24 +329,47 @@ async fn load_attachments(firm_id: i64, package_id: i64) -> laravel::Result<Vec<
         .order_by(FilingPackageAttachment::id.asc())
         .get()
         .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let label = row.resolved_label();
-            AttachmentView {
-                id: row.id,
-                vault_document_id: row.vault_document_id,
-                role_label: attachment_role_label(&row.role),
-                role: row.role,
-                position: row.position,
-                label,
-                document_sha256: row.document_sha256,
-                size_bytes: row.size_bytes,
-                mime_type: row.mime_type,
-                created_at: row.created_at,
-            }
-        })
-        .collect())
+    let docs = load_attachment_docs(firm_id, &rows).await?;
+    let mut views = Vec::with_capacity(rows.len());
+    for row in rows {
+        let visible = match docs.get(&row.vault_document_id) {
+            Some(doc) => doc.is_visible_to(user).await?,
+            None => false,
+        };
+        let label = if visible {
+            row.resolved_label()
+        } else {
+            SEALED_ATTACHMENT_PLACEHOLDER.to_string()
+        };
+        views.push(AttachmentView {
+            id: row.id,
+            vault_document_id: row.vault_document_id,
+            role_label: attachment_role_label(&row.role),
+            role: row.role,
+            position: row.position,
+            label,
+            document_sha256: row.document_sha256,
+            size_bytes: row.size_bytes,
+            mime_type: row.mime_type,
+            created_at: row.created_at,
+        });
+    }
+    Ok(views)
+}
+
+async fn load_attachment_docs(
+    firm_id: i64,
+    rows: &[FilingPackageAttachment],
+) -> laravel::Result<HashMap<i64, VaultDocument>> {
+    let doc_ids: Vec<i64> = rows.iter().map(|r| r.vault_document_id).collect();
+    if doc_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let docs = VaultDocument::query()
+        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.is_in(doc_ids))
+        .get()
+        .await?;
+    Ok(docs.into_iter().map(|d| (d.id, d)).collect())
 }
 
 async fn load_attempts(firm_id: i64, package_id: i64) -> laravel::Result<Vec<AttemptView>> {

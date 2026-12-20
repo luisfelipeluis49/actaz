@@ -11,14 +11,16 @@ use crate::models::{FirmUser, LegalCase, User};
 pub const STATUS_DRAFT: &str = "draft";
 pub const STATUS_READY_FOR_CONFIRMATION: &str = "ready_for_confirmation";
 pub const STATUS_CONFIRMED: &str = "confirmed";
+pub const STATUS_SUBMITTING: &str = "submitting";
 pub const STATUS_FILED: &str = "filed";
 pub const STATUS_HANDOFF_REQUIRED: &str = "handoff_required";
 pub const STATUS_CANCELLED: &str = "cancelled";
 
-pub const PACKAGE_STATUSES: [&str; 6] = [
+pub const PACKAGE_STATUSES: [&str; 7] = [
     STATUS_DRAFT,
     STATUS_READY_FOR_CONFIRMATION,
     STATUS_CONFIRMED,
+    STATUS_SUBMITTING,
     STATUS_FILED,
     STATUS_HANDOFF_REQUIRED,
     STATUS_CANCELLED,
@@ -264,6 +266,7 @@ pub fn status_label(status: &str) -> &'static str {
         STATUS_DRAFT => "Rascunho",
         STATUS_READY_FOR_CONFIRMATION => "Pronto para confirmação",
         STATUS_CONFIRMED => "Confirmado",
+        STATUS_SUBMITTING => "Protocolando",
         STATUS_FILED => "Protocolado",
         STATUS_HANDOFF_REQUIRED => "Ação manual necessária",
         STATUS_CANCELLED => "Cancelado",

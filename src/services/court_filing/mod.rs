@@ -13,13 +13,16 @@ use laravel::time::Timestamp;
 pub mod checklist;
 pub mod fake;
 pub mod manual;
+pub mod reseal;
 pub mod rotation;
 pub mod workflow;
 mod workflow_helpers;
+mod workflow_receipt;
 mod workflow_submit;
 
 pub use fake::FakeCourtFiler;
 pub use manual::ManualCourtFiler;
+pub use reseal::reseal_for_case;
 pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
     AttachDocumentInput, CreatePackageInput, SubmitOutcome, attach_document, cancel_package, confirm_package,
