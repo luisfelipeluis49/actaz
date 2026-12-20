@@ -53,11 +53,16 @@ export function validityWarningFor(
 /** Only absolute `https://` URLs with a host are linked; everything else (javascript:, http:, relative) is dropped. */
 export function safeHttpsUrl(url: string | null | undefined): string | null {
     if (!url) return null;
-    const trimmed = url.trim();
-    if (!trimmed.toLowerCase().startsWith('https://')) return null;
+    // Whitespace and control characters are rejected outright (never trimmed): browsers strip them silently.
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u0020\u007f-\u009f]/.test(url)) return null;
+    if (!url.toLowerCase().startsWith('https://')) return null;
     try {
-        const parsed = new URL(trimmed);
-        return parsed.protocol === 'https:' && parsed.hostname !== '' ? parsed.href : null;
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:' || parsed.hostname === '') return null;
+        // Userinfo would let `https://trusted.example@evil.test` pass for a trusted host.
+        if (parsed.username !== '' || parsed.password !== '') return null;
+        return parsed.href;
     } catch {
         return null;
     }

@@ -56,10 +56,19 @@ export function OfficialSourceLink({
 }
 
 /** Solid warning callout for cancelled, superseded or unverified authorities. */
-export function ValidityWarning({ message, className }: { message: string; className?: string }) {
+export function ValidityWarning({
+    message,
+    className,
+    role = 'alert',
+}: {
+    message: string;
+    className?: string;
+    /** Use `note` inside long lists so they do not fire many simultaneous live-region alerts. */
+    role?: 'alert' | 'note';
+}) {
     return (
         <p
-            role="alert"
+            role={role}
             data-validity-warning
             className={cn(
                 'rounded-control border border-warning/40 bg-warning-subtle px-3 py-2 text-xs font-medium text-warning-emphasis',
