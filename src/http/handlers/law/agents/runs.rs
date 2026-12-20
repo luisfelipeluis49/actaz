@@ -1,4 +1,6 @@
 use super::*;
+use crate::models::agent_runtime::PROPOSAL_KIND_SAVE_VAULT_DRAFT;
+use crate::services::draft_lint::{self, DraftLintConfig, DraftLintHint};
 
 const REDACTED_CASE_PLACEHOLDER: &str = "Conteúdo oculto por restrição de acesso ao processo.";
 
@@ -170,6 +172,7 @@ fn run_json(run: AgentRun, parts: RunParts, is_redacted: bool) -> Value {
         "plan_revisions": parts.revisions.into_iter().map(revision_item).collect::<Vec<_>>(),
         "proposals": parts.proposals.into_iter().map(|p| proposal_item(p, is_redacted)).collect::<Vec<_>>(),
         "answer": redacted_answer(&run, is_redacted),
+        "draft_lint_hints": answer_lint_hints(&run, is_redacted),
         "citations": citations_data.citations,
         "has_uncited_claims": citations_data.has_uncited_claims,
         "fabricated_citations": citations_data.fabricated_citations,
@@ -234,12 +237,34 @@ fn revision_item(rev: AgentPlanRevision) -> Value {
     })
 }
 
+fn answer_lint_hints(run: &AgentRun, is_redacted: bool) -> Vec<DraftLintHint> {
+    if is_redacted {
+        return Vec::new();
+    }
+    run.answer_encrypted
+        .as_deref()
+        .map(|answer| draft_lint::lint_pt_br(answer, &DraftLintConfig::default()))
+        .unwrap_or_default()
+}
+
+fn proposal_lint_hints(kind: &str, payload: &Value, is_redacted: bool) -> Vec<DraftLintHint> {
+    if is_redacted || kind != PROPOSAL_KIND_SAVE_VAULT_DRAFT {
+        return Vec::new();
+    }
+    payload
+        .get("content")
+        .and_then(Value::as_str)
+        .map(|content| draft_lint::lint_pt_br(content, &DraftLintConfig::default()))
+        .unwrap_or_default()
+}
+
 fn proposal_item(p: AgentProposal, is_redacted: bool) -> Value {
     let payload: Value = if is_redacted {
         json!({ "redacted": REDACTED_CASE_PLACEHOLDER })
     } else {
         serde_json::from_str(p.payload_encrypted.as_str()).unwrap_or_else(|_| json!({}))
     };
+    let draft_lint_hints = proposal_lint_hints(&p.kind, &payload, is_redacted);
     json!({
         "id": p.id,
         "agent_type": p.agent_type,
@@ -249,6 +274,7 @@ fn proposal_item(p: AgentProposal, is_redacted: bool) -> Value {
         "title": if is_redacted { REDACTED_CASE_PLACEHOLDER } else { p.title_encrypted.as_str() },
         "legal_case_id": p.legal_case_id,
         "payload": payload,
+        "draft_lint_hints": draft_lint_hints,
         "executed_record_type": p.executed_record_type,
         "executed_record_id": p.executed_record_id,
         "created_at": p.created_at.to_string(),

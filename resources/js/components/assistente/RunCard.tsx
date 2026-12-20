@@ -2,6 +2,7 @@ import { assistenteText as text } from '../../i18n/assistente';
 import { SectionLabel } from '../law/tools/Notice';
 import { Badge, Card } from '../ui';
 import { CitationList } from './CitationList';
+import { DraftLintHints } from './DraftLintHints';
 import { PlanReviewPanel } from './PlanReviewPanel';
 import { ProposalList } from './ProposalList';
 import type { AgentTypeOption, AttachmentItem, RunItem, SubtaskItem } from './session-types';
@@ -52,6 +53,7 @@ function RunAnswer({ run }: { run: RunItem }) {
         <div className="space-y-2 border-t border-border pt-3">
             <h3 className="text-sm font-semibold text-foreground">{text.answerTitle}</h3>
             <div className="text-sm whitespace-pre-wrap text-foreground">{run.answer}</div>
+            <DraftLintHints hints={run.draft_lint_hints} />
             {run.has_uncited_claims && (
                 <p role="note" className="rounded-control bg-warning-subtle px-3 py-2 text-xs text-warning-emphasis">
                     {text.uncitedNotice}
