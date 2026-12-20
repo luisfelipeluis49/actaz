@@ -14,7 +14,7 @@ use laravel::testing::prelude::*;
 use laravel::time::civil::date;
 use serde_json::{Value, json};
 
-use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
+use crate::common::members::{ADMIN_EMAIL, member_with_permissions, seeded_firm, seeded_user};
 
 pub(super) struct World {
     pub firm_a: Firm,
@@ -238,5 +238,42 @@ async fn creates_toggles_and_deletes_watchlist_entry(app: Application) -> larave
         .await
         .assert_redirect();
     assert!(PublicationWatchlist::find(wl.id).await?.is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn rejects_contact_term_override_and_unauthorized_id_probing(app: Application) -> laravel::Result<()> {
+    let w = setup_world().await?;
+    let url = "/erp/juridico/publicacoes/monitoramento-nomes";
+
+    // Blocker 2: kind=contact must not accept arbitrary free-form term override.
+    app.post(url)
+        .acting_as(&w.admin_a)
+        .json(json!({ "kind": "contact", "contact_id": w.contact_a.id, "term": "Terceiro Sem Relação" }))
+        .await
+        .assert_unprocessable();
+
+    // Matching contact name (or omitted term) succeeds and stores contact.name.trim().
+    app.post(url)
+        .acting_as(&w.admin_a)
+        .json(json!({ "kind": "contact", "contact_id": w.contact_a.id, "term": w.contact_a.name }))
+        .await
+        .assert_redirect();
+    let wl = PublicationWatchlist::query()
+        .filter(PublicationWatchlist::firm_id.eq(w.firm_a.id) & PublicationWatchlist::contact_id.eq(w.contact_a.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(wl.term, w.contact_a.name.trim());
+
+    // Should-fix 5: viewer without law.publications.manage gets 403 even for non-existent IDs.
+    let viewer = member_with_permissions(&w.firm_a, &["law.publications.view"]).await?;
+    app.post(format!("{url}/999999/alternar"))
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    app.delete(format!("{url}/999999"))
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
     Ok(())
 }

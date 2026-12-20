@@ -1,6 +1,6 @@
 //! View models and queries for the publication watchlist Inertia page (#217).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db;
 use laravel::time::{Timestamp, civil};
@@ -78,17 +78,23 @@ pub(super) struct StatusCount {
     count: u64,
 }
 
-pub(super) async fn load_page_data(user_id: i64, firm_id: i64, status: &str) -> laravel::Result<WatchlistPageData> {
+pub(super) async fn load_page_data(
+    user_id: i64,
+    firm_id: i64,
+    status: &str,
+    can_manage: bool,
+) -> laravel::Result<WatchlistPageData> {
     let watchlists_raw = load_watchlists(firm_id).await?;
     let contacts_raw = load_firm_contacts(firm_id).await?;
-    let cases = load_visible_cases(user_id, firm_id).await?;
-    let hits_raw = load_hits(firm_id, status).await?;
-    let counts = hit_counts(firm_id).await?;
-    let pending_by_wl = pending_counts_by_watchlist(firm_id).await?;
+    let cases_raw = load_visible_cases(user_id, firm_id).await?;
+    let visible_case_ids: HashSet<i64> = cases_raw.iter().map(|c| c.id).collect();
+    let hits_raw = load_hits(firm_id, user_id, status).await?;
+    let counts = hit_counts(firm_id, user_id).await?;
+    let pending_by_wl = pending_counts_by_watchlist(firm_id, &visible_case_ids).await?;
 
     let contact_names: HashMap<i64, String> = contacts_raw.iter().map(|c| (c.id, c.name.clone())).collect();
     let wl_kinds: HashMap<i64, String> = watchlists_raw.iter().map(|w| (w.id, w.kind.clone())).collect();
-    let case_titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, c.title.clone())).collect();
+    let case_titles: HashMap<i64, String> = cases_raw.iter().map(|c| (c.id, c.title.clone())).collect();
     let reviewer_names = load_user_names(hits_raw.iter().filter_map(|h| h.reviewed_by_user_id)).await?;
 
     let watchlists = watchlists_raw
@@ -99,7 +105,8 @@ pub(super) async fn load_page_data(user_id: i64, firm_id: i64, status: &str) -> 
         .into_iter()
         .map(|h| build_hit_row(h, &wl_kinds, &contact_names, &case_titles, &reviewer_names))
         .collect();
-    let contacts = build_contact_options(contacts_raw);
+    let contacts = build_contact_options(contacts_raw, can_manage);
+    let cases = if can_manage { cases_raw } else { Vec::new() };
 
     Ok(WatchlistPageData {
         watchlists,
@@ -110,7 +117,10 @@ pub(super) async fn load_page_data(user_id: i64, firm_id: i64, status: &str) -> 
     })
 }
 
-fn build_contact_options(contacts: Vec<Contact>) -> Vec<ContactOption> {
+fn build_contact_options(contacts: Vec<Contact>, can_manage: bool) -> Vec<ContactOption> {
+    if !can_manage {
+        return Vec::new();
+    }
     contacts
         .into_iter()
         .map(|c| ContactOption {
@@ -156,11 +166,18 @@ async fn load_visible_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<C
         .collect())
 }
 
-async fn load_hits(firm_id: i64, status: &str) -> laravel::Result<Vec<PublicationWatchlistHit>> {
+fn visible_hits_condition(firm_id: i64, user_id: i64) -> db::Condition {
+    PublicationWatchlistHit::firm_id.eq(firm_id)
+        & (PublicationWatchlistHit::legal_case_id.is_null()
+            | PublicationWatchlistHit::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)))
+}
+
+async fn load_hits(firm_id: i64, user_id: i64, status: &str) -> laravel::Result<Vec<PublicationWatchlistHit>> {
+    let base = visible_hits_condition(firm_id, user_id);
     let filter = if status == "all" {
-        PublicationWatchlistHit::firm_id.eq(firm_id)
+        base
     } else {
-        PublicationWatchlistHit::firm_id.eq(firm_id) & PublicationWatchlistHit::status.eq(status)
+        base & PublicationWatchlistHit::status.eq(status)
     };
     PublicationWatchlistHit::query()
         .filter(filter)
@@ -170,13 +187,14 @@ async fn load_hits(firm_id: i64, status: &str) -> laravel::Result<Vec<Publicatio
         .await
 }
 
-async fn hit_counts(firm_id: i64) -> laravel::Result<Vec<StatusCount>> {
+async fn hit_counts(firm_id: i64, user_id: i64) -> laravel::Result<Vec<StatusCount>> {
     let mut counts = Vec::with_capacity(HIT_FILTERS.len());
     for &key in HIT_FILTERS {
+        let base = visible_hits_condition(firm_id, user_id);
         let filter = if key == "all" {
-            PublicationWatchlistHit::firm_id.eq(firm_id)
+            base
         } else {
-            PublicationWatchlistHit::firm_id.eq(firm_id) & PublicationWatchlistHit::status.eq(key)
+            base & PublicationWatchlistHit::status.eq(key)
         };
         let count = PublicationWatchlistHit::query().filter(filter).count().await?;
         counts.push(StatusCount { key, count });
@@ -184,16 +202,24 @@ async fn hit_counts(firm_id: i64) -> laravel::Result<Vec<StatusCount>> {
     Ok(counts)
 }
 
-async fn pending_counts_by_watchlist(firm_id: i64) -> laravel::Result<HashMap<i64, i64>> {
+async fn pending_counts_by_watchlist(
+    firm_id: i64,
+    visible_case_ids: &HashSet<i64>,
+) -> laravel::Result<HashMap<i64, i64>> {
     let rows = db::query!(
-        "SELECT watchlist_id, count(*)::bigint
+        "SELECT watchlist_id, legal_case_id
          FROM publication_watchlist_hits
-         WHERE firm_id = {firm_id} AND status = 'pending_review'
-         GROUP BY watchlist_id"
+         WHERE firm_id = {firm_id} AND status = 'pending_review'"
     )
-    .select_as::<(i64, i64)>()
+    .select_as::<(i64, Option<i64>)>()
     .await?;
-    Ok(rows.into_iter().collect())
+    let mut counts = HashMap::new();
+    for (wl_id, case_id) in rows {
+        if case_id.is_none_or(|id| visible_case_ids.contains(&id)) {
+            *counts.entry(wl_id).or_insert(0) += 1;
+        }
+    }
+    Ok(counts)
 }
 
 async fn load_user_names(ids: impl Iterator<Item = i64>) -> laravel::Result<HashMap<i64, String>> {

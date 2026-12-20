@@ -178,6 +178,15 @@ async fn stage_fetched_items(
     Ok((seen, inserted))
 }
 
+fn sanitize_source_url(url: Option<&str>) -> Option<&str> {
+    let trimmed = url?.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
 async fn stage_hit(
     firm_id: i64,
     source_key: &str,
@@ -187,6 +196,7 @@ async fn stage_hit(
     let now = laravel::now().timestamp();
     let expires_at = Timestamp::from_second(now.as_second() + HIT_RETENTION_DAYS * SECONDS_PER_DAY).unwrap_or(now);
     let excerpt = build_excerpt(&item.text);
+    let source_url = sanitize_source_url(item.source_url.as_deref());
     let tribunal = if item.tribunal.trim().is_empty() {
         None
     } else {
@@ -200,7 +210,7 @@ async fn stage_hit(
          VALUES
             ({firm_id}, {entry.id}, {entry.contact_id}, NULL, {source_key}, {item.source_id},
              {tribunal}, {item.case_number}, {item.availability_date}, {entry.term}, {excerpt},
-             {item.source_url}, 'pending_review', TRUE, FALSE, {expires_at}, 1, {now}, {now})
+             {source_url}, 'pending_review', TRUE, FALSE, {expires_at}, 1, {now}, {now})
          ON CONFLICT (firm_id, watchlist_id, source, source_id) DO NOTHING
          RETURNING id"
     )
@@ -239,4 +249,25 @@ async fn record_import_run(
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_source_url;
+
+    #[test]
+    fn sanitize_source_url_allows_only_http_and_https() {
+        assert_eq!(
+            sanitize_source_url(Some(" https://example.invalid/pub ")),
+            Some("https://example.invalid/pub")
+        );
+        assert_eq!(
+            sanitize_source_url(Some("http://example.invalid/pub")),
+            Some("http://example.invalid/pub")
+        );
+        assert_eq!(sanitize_source_url(Some("javascript:alert(1)")), None);
+        assert_eq!(sanitize_source_url(Some("data:text/html,<h1>x</h1>")), None);
+        assert_eq!(sanitize_source_url(Some("   ")), None);
+        assert_eq!(sanitize_source_url(None), None);
+    }
 }

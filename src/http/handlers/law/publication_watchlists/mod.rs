@@ -14,14 +14,21 @@ use serde_json::json;
 
 use crate::config::services::Djen;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::publication_watchlist::{KIND_CONTACT, KIND_CUSTOM_TERM, MIN_TERM_CHARS};
-use crate::models::{Contact, PublicationWatchlist, PublicationWatchlistPolicy, User, record_activity};
+use crate::models::publication_watchlist::{KIND_CONTACT, KIND_CUSTOM_TERM, MIN_TERM_CHARS, STATUS_LINKED};
+use crate::models::{
+    Contact, PublicationWatchlist, PublicationWatchlistHit, PublicationWatchlistPolicy, User, record_activity,
+};
 use crate::services::publications::watchlist::review;
 
 pub const BASE_PATH: &str = "/erp/juridico/publicacoes/monitoramento-nomes";
 const MIN_TERM_MSG: &str = "O termo monitorado deve ter pelo menos 5 caracteres (mínimo exigido pelo DJEN).";
 const PURPOSE_REQUIRED_MSG: &str =
     "Informe a finalidade jurídica (mínimo 5 caracteres) para monitorar um termo personalizado (LGPD).";
+const CONTACT_TERM_OVERRIDE_MSG: &str = "Para monitorar um termo diferente do nome do contato, use o tipo termo personalizado com finalidade jurídica (LGPD).";
+const DUPLICATE_CONTACT_MSG: &str = "Este contato já está sendo monitorado.";
+const DUPLICATE_TERM_MSG: &str = "Este termo personalizado já está cadastrado.";
+const LINKED_HITS_DELETE_MSG: &str =
+    "Este monitoramento possui resultados vinculados. Pause o monitoramento em vez de excluí-lo.";
 
 #[laravel::query]
 #[derive(Serialize)]
@@ -69,7 +76,7 @@ pub async fn index(
     user.authorize(PublicationWatchlistPolicy::view_any, ctx.firm.id)
         .await?;
     let can_manage = PublicationWatchlistPolicy::manage_any(&user, ctx.firm.id).await;
-    let data = view::load_page_data(user.id, ctx.firm.id, &filters.status).await?;
+    let data = view::load_page_data(user.id, ctx.firm.id, &filters.status, can_manage).await?;
 
     Ok(inertia::render(
         "Erp/Law/Publications/Watchlist",
@@ -114,7 +121,8 @@ pub async fn store(
         active: true,
         created_by_user_id: Some(user.id),
     })
-    .await?;
+    .await
+    .map_err(|err| map_store_error(err, &input.kind))?;
 
     record_activity(
         Some(ctx.firm.id),
@@ -131,6 +139,8 @@ pub async fn store(
 
 pub async fn toggle(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(PublicationWatchlistPolicy::manage_any, ctx.firm.id)
+        .await?;
     let mut watchlist = find_firm_watchlist(ctx.firm.id, id).await?;
     user.authorize(PublicationWatchlistPolicy::manage, &watchlist).await?;
 
@@ -157,8 +167,22 @@ pub async fn toggle(Authenticated(user): Authenticated<User>, Params(id): Params
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(PublicationWatchlistPolicy::manage_any, ctx.firm.id)
+        .await?;
     let watchlist = find_firm_watchlist(ctx.firm.id, id).await?;
     user.authorize(PublicationWatchlistPolicy::manage, &watchlist).await?;
+
+    let has_linked_hits = PublicationWatchlistHit::query()
+        .filter(
+            PublicationWatchlistHit::firm_id.eq(ctx.firm.id)
+                & PublicationWatchlistHit::watchlist_id.eq(watchlist.id)
+                & PublicationWatchlistHit::status.eq(STATUS_LINKED),
+        )
+        .exists()
+        .await?;
+    if has_linked_hits {
+        return Err(laravel::abort_with(422, LINKED_HITS_DELETE_MSG));
+    }
 
     let watchlist_id = watchlist.id;
     watchlist.delete().await?;
@@ -226,13 +250,13 @@ async fn prepare_contact_watchlist(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
-    let term = input
-        .term
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| contact.name.trim())
-        .to_string();
+    let contact_term = contact.name.trim();
+    if let Some(provided) = input.term.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && provided != contact_term
+    {
+        return Err(field_error("term", CONTACT_TERM_OVERRIDE_MSG));
+    }
+    let term = contact_term.to_string();
     if term.chars().count() < MIN_TERM_CHARS {
         return Err(field_error("term", MIN_TERM_MSG));
     }
@@ -242,7 +266,7 @@ async fn prepare_contact_watchlist(
         .exists()
         .await?;
     if duplicate {
-        return Err(field_error("contact_id", "Este contato já está sendo monitorado."));
+        return Err(field_error("contact_id", DUPLICATE_CONTACT_MSG));
     }
 
     Ok((Some(cid), term, clean_optional(input.purpose_note.as_deref())))
@@ -277,10 +301,29 @@ async fn prepare_custom_term_watchlist(
     .await?
     .unwrap_or(false);
     if duplicate {
-        return Err(field_error("term", "Este termo personalizado já está cadastrado."));
+        return Err(field_error("term", DUPLICATE_TERM_MSG));
     }
 
     Ok((None, term, Some(note)))
+}
+
+fn map_store_error(error: laravel::Error, kind: &str) -> laravel::Error {
+    if !is_unique_violation(&error) {
+        return error;
+    }
+    if kind == KIND_CONTACT {
+        field_error("contact_id", DUPLICATE_CONTACT_MSG)
+    } else {
+        field_error("term", DUPLICATE_TERM_MSG)
+    }
+}
+
+fn is_unique_violation(error: &laravel::Error) -> bool {
+    error
+        .downcast_ref::<db::DatabaseError>()
+        .and_then(db::DatabaseError::as_server_error)
+        .and_then(|server| server.code.as_deref())
+        .is_some_and(|code| code == "23505")
 }
 
 fn clean_optional(value: Option<&str>) -> Option<String> {

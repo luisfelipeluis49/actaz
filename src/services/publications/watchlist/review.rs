@@ -43,7 +43,6 @@ pub async fn link_hit(
     if contact_id.is_none() && legal_case_id.is_none() {
         return Err(laravel::abort_with(422, TARGET_REQUIRED_MSG));
     }
-    verify_targets(firm_id, actor.id, contact_id, legal_case_id).await?;
 
     let req = LinkUpdate {
         firm_id,
@@ -93,6 +92,7 @@ pub async fn dismiss_hit(
 async fn apply_link_tx(tx: &mut Transaction<'_>, req: &LinkUpdate) -> laravel::Result<Option<i64>> {
     let locked = lock_hit(tx, req.firm_id, req.hit_id).await?;
     validate_transition(&locked, req.expected_revision)?;
+    verify_targets(req.firm_id, req.actor_id, req.contact_id, req.legal_case_id).await?;
 
     let final_contact_id = req.contact_id.or(locked.contact_id);
     let now = laravel::now().timestamp();

@@ -1,4 +1,4 @@
-use app::models::publication_watchlist::{KIND_CONTACT, KIND_CUSTOM_TERM};
+use app::models::publication_watchlist::{KIND_CONTACT, KIND_CUSTOM_TERM, STATUS_LINKED};
 use app::models::{Contact, FirmUser, LegalCase, PublicationWatchlist, PublicationWatchlistHit};
 use app::services::publications::FakePublicationSource;
 use app::services::publications::watchlist::{
@@ -210,4 +210,60 @@ async fn remove_member_and_verify(w: &World, staff_id: i64, wl_id: i64, hit_id: 
             .is_none()
     );
     Ok(())
+}
+
+#[laravel::test]
+async fn contact_merge_preserves_linked_source_hit_over_unlinked_target_hit(_: Application) -> laravel::Result<()> {
+    let w = setup_world().await?;
+    let (lead_src, lead_dst, wl_src, wl_dst) = seed_duplicate_lead_watchlists(&w).await?;
+
+    let source = FakePublicationSource::new(vec![djen_item(
+        911,
+        "ANA BEATRIZ NOGUEIRA",
+        "<p>Intimação duplicada</p>",
+        "10001233520248260100",
+    )]);
+    import_watchlist_for_firm(w.firm_a.id, &source, date(2026, 11, 28), date(2026, 12, 2)).await?;
+
+    let src_hit = ordered_hits(wl_src.id).await?.into_iter().next().unwrap();
+    let dst_hit = ordered_hits(wl_dst.id).await?.into_iter().next().unwrap();
+    review::link_hit(
+        w.firm_a.id,
+        src_hit.id,
+        &w.admin_a,
+        Some(lead_src.id),
+        None,
+        true,
+        src_hit.revision,
+    )
+    .await?;
+
+    contact_merge::merge(&w.admin_a, w.firm_a.id, lead_src.id, lead_dst.id).await?;
+
+    assert!(PublicationWatchlistHit::find(dst_hit.id).await?.is_none());
+    let survivor = PublicationWatchlistHit::find_or_fail(src_hit.id).await?;
+    assert_eq!(survivor.status, STATUS_LINKED);
+    assert_eq!(survivor.watchlist_id, wl_dst.id);
+    assert_eq!(survivor.contact_id, Some(lead_dst.id));
+    Ok(())
+}
+
+async fn seed_duplicate_lead_watchlists(
+    w: &World,
+) -> laravel::Result<(Contact, Contact, PublicationWatchlist, PublicationWatchlist)> {
+    let lead_src = create!(Contact::factory() {
+        firm_id: w.firm_a.id,
+        name: "Ana Beatriz Nogueira",
+        contact_type: "lead",
+    })
+    .await?;
+    let lead_dst = create!(Contact::factory() {
+        firm_id: w.firm_a.id,
+        name: "Ana Beatriz Nogueira",
+        contact_type: "lead",
+    })
+    .await?;
+    let wl_src = seed_contact_wl(w.firm_a.id, &lead_src, w.admin_a.id).await?;
+    let wl_dst = seed_contact_wl(w.firm_a.id, &lead_dst, w.admin_a.id).await?;
+    Ok((lead_src, lead_dst, wl_src, wl_dst))
 }

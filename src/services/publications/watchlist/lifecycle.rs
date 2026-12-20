@@ -170,12 +170,37 @@ async fn watchlist_id_for_contact(
     .await
 }
 
+async fn delete_superseded_target_hits(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    source_wl: i64,
+    target_wl: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "DELETE FROM publication_watchlist_hits t
+         WHERE t.firm_id = $1 AND t.watchlist_id = $3 AND t.status <> 'linked'
+           AND EXISTS (
+               SELECT 1 FROM publication_watchlist_hits s
+               WHERE s.firm_id = t.firm_id AND s.watchlist_id = $2
+                 AND s.source = t.source AND s.source_id = t.source_id
+                 AND s.status = 'linked'
+           )",
+    )
+    .bind(firm_id)
+    .bind(source_wl)
+    .bind(target_wl)
+    .delete()
+    .await?;
+    Ok(())
+}
+
 async fn repoint_duplicate_watchlist_hits(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     source_wl: i64,
     target_wl: i64,
 ) -> laravel::Result<()> {
+    delete_superseded_target_hits(tx, firm_id, source_wl, target_wl).await?;
     tx.query(
         "DELETE FROM publication_watchlist_hits s
          WHERE s.firm_id = $1 AND s.watchlist_id = $2
