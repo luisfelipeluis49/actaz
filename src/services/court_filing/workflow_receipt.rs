@@ -20,6 +20,9 @@ pub(super) struct FiledRecord<'a> {
     pub receipt_vault_document_id: Option<i64>,
 }
 
+const MAX_SCREENSHOT_BYTES: usize = 5 * 1024 * 1024;
+const SCREENSHOT_MIMES: [&str; 2] = ["image/png", "image/jpeg"];
+
 pub(super) async fn store_receipt(
     firm_id: i64,
     deadline_id: Option<i64>,
@@ -27,16 +30,34 @@ pub(super) async fn store_receipt(
     actor: &User,
     result: &FilingSubmissionResult,
 ) -> laravel::Result<(Option<i64>, Option<i64>)> {
-    if let Some(dl_id) = deadline_id {
+    let ids = if let Some(dl_id) = deadline_id {
         let deadline = Deadline::query()
             .filter(Deadline::id.eq(dl_id) & Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(legal_case.id))
             .first()
             .await?;
         if let Some(deadline) = deadline {
-            return Box::pin(store_deadline_receipt(deadline, legal_case, actor, result)).await;
+            Box::pin(store_deadline_receipt(deadline, legal_case, actor, result)).await?
+        } else {
+            store_standalone_receipt(legal_case, actor, result).await?
         }
-    }
+    } else {
+        store_standalone_receipt(legal_case, actor, result).await?
+    };
 
+    Box::pin(store_evidence_screenshots(
+        legal_case,
+        actor,
+        &result.evidence_screenshots,
+    ))
+    .await?;
+    Ok(ids)
+}
+
+async fn store_standalone_receipt(
+    legal_case: &LegalCase,
+    actor: &User,
+    result: &FilingSubmissionResult,
+) -> laravel::Result<(Option<i64>, Option<i64>)> {
     let doc = Box::pin(vault::store_bytes(
         legal_case.firm_id,
         NewDocument {
@@ -53,6 +74,41 @@ pub(super) async fn store_receipt(
     ))
     .await?;
     Ok((None, Some(doc.id)))
+}
+
+async fn store_evidence_screenshots(
+    legal_case: &LegalCase,
+    actor: &User,
+    screenshots: &[Vec<u8>],
+) -> laravel::Result<()> {
+    for (idx, bytes) in screenshots.iter().enumerate() {
+        if bytes.is_empty() || bytes.len() > MAX_SCREENSHOT_BYTES {
+            continue;
+        }
+        let Some(mime) = vault::sniff_mime(bytes) else {
+            continue;
+        };
+        if !SCREENSHOT_MIMES.contains(&mime) {
+            continue;
+        }
+        let title = format!("Evidência de protocolo #{}", idx + 1);
+        Box::pin(vault::store_bytes(
+            legal_case.firm_id,
+            NewDocument {
+                title: &title,
+                kind: "evidence",
+                legal_case_id: Some(legal_case.id),
+                contact_id: legal_case.contact_id,
+                uploaded_by_id: Some(actor.id),
+                retention_obligation: true,
+                source_filing_proof_id: None,
+                record_upload: true,
+            },
+            bytes.clone(),
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn store_deadline_receipt(

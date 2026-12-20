@@ -34,6 +34,7 @@ mod court_calendar;
 mod court_calendar_2027;
 mod court_calendar_engine;
 mod court_credentials;
+mod court_filing_automation;
 mod crm_conflicts;
 mod crm_dedupe;
 mod crm_fee_engine;

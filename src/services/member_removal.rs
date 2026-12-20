@@ -228,7 +228,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     .await?;
     crate::services::signing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
-    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id).await?;
+    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     db::query!(
         "UPDATE legal_cases
          SET sealed_monitoring_opted_in_by = CASE WHEN sealed_monitoring_opted_in_by = {user_id} THEN NULL ELSE sealed_monitoring_opted_in_by END,

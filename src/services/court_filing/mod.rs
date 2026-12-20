@@ -11,8 +11,13 @@ use laravel::db;
 use laravel::time::Timestamp;
 
 pub mod checklist;
+pub mod cloud_a3;
+pub mod credentials;
 pub mod fake;
 pub mod manual;
+pub mod pje_browser;
+pub mod pje_mni;
+pub mod rate_limiter;
 pub mod reseal;
 pub mod rotation;
 pub mod workflow;
@@ -20,8 +25,18 @@ mod workflow_helpers;
 mod workflow_receipt;
 mod workflow_submit;
 
+pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
 pub use manual::ManualCourtFiler;
+pub use pje_browser::{
+    BrowserAuthMaterial, BrowserFilingError, BrowserFilingInput, BrowserFilingOutcome, BrowserFilingRunner,
+    FakeBrowserFilingRunner, LiveBrowserFilingRunner, PJE_BROWSER_CHANNEL, PjeBrowserCourtFiler, pje_rpa_enabled,
+};
+pub use pje_mni::{
+    FakeMniTransport, LiveMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
+    PjeMniCourtFiler, build_mni_manifestacao_soap, pje_mni_enabled,
+};
+pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, shared_rate_limiter};
 pub use reseal::reseal_for_case;
 pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
@@ -114,8 +129,9 @@ pub trait CourtFiler: Send + Sync {
     ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>>;
 }
 
-/// Clears user foreign keys on filing packages and attempts when a firm member is removed.
-pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+/// Clears user foreign keys on filing packages/attempts, purges personal credentials,
+/// and pseudonymizes `certificate_usage_logs` when a firm member is removed.
+pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
     db::query!(
         "UPDATE filing_packages
          SET created_by_user_id = CASE WHEN created_by_user_id = {user_id} THEN NULL ELSE created_by_user_id END,
@@ -136,5 +152,7 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64) -> laravel::Resu
     )
     .update()
     .await?;
+
+    credentials::purge_and_pseudonymize_member(firm_id, user_id, pseudonym).await?;
     Ok(())
 }

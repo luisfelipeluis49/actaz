@@ -11,6 +11,9 @@ mod contact_interactions;
 
 /// The test harness starts on the latest schema; these statements restore the legacy shape.
 const LEGACY_SHAPE_SQL: &[&str] = &[
+    "DROP TABLE IF EXISTS certificate_usage_logs",
+    "DROP FUNCTION IF EXISTS reject_certificate_usage_log_mutation()",
+    "DROP TABLE IF EXISTS filing_credentials",
     "DROP TABLE IF EXISTS filing_attempts",
     "DROP TABLE IF EXISTS filing_package_attachments",
     "DROP TABLE IF EXISTS filing_packages",

@@ -19,12 +19,14 @@ struct AttachmentEncryptedRow {
 }
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    db::transaction(async |tx| {
+    let packages_and_attachments = db::transaction(async |tx| {
         let packages = rotate_packages(tx).await?;
         let attachments = rotate_attachments(tx).await?;
         Ok(packages + attachments)
     })
-    .await
+    .await?;
+    let credentials = crate::services::court_filing::credentials::rotate_encrypted_fields().await?;
+    Ok(packages_and_attachments + credentials)
 }
 
 async fn rotate_packages(tx: &mut Transaction<'_>) -> laravel::Result<u64> {

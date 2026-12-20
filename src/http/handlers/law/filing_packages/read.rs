@@ -20,7 +20,8 @@ use crate::services::court_filing::checklist::profile_for_code;
 use crate::services::vault;
 
 use super::{
-    attachment_role_options, load_user_names, petition_kind_options, receipt_download_url, status_options, summary_row,
+    attachment_role_options, load_bot_filing, load_user_names, petition_kind_options, receipt_download_url,
+    status_options, summary_row,
 };
 
 #[laravel::query]
@@ -199,6 +200,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(package_id): 
     let can_double_check =
         FilingPackagePolicy::double_check(&user, &package).await && package.confirmed_by_user_id != Some(user.id);
     let detail = build_detail_view(&package, &legal_case, &attempts).await?;
+    let bot_filing = load_bot_filing(ctx.firm.id, user.id, &package.court_system).await?;
 
     Ok(inertia::render(
         "Erp/Law/FilingPackages/Show",
@@ -213,6 +215,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(package_id): 
             attachment_roles => attachment_role_options(),
             can_manage => can_manage,
             can_double_check => can_double_check,
+            bot_filing => bot_filing,
         },
     )
     .without_ssr()

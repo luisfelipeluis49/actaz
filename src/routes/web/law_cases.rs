@@ -8,6 +8,7 @@ pub(super) fn routes(route: &mut Router) {
     deadline_routes(route);
     deadline_work_workflow(route);
     assisted_filing_routes(route);
+    automated_filing_routes(route);
     court_calendar_deadline(route);
     law_cases_routes(route);
     hearings_expert_examinations(route);
@@ -90,6 +91,31 @@ fn assisted_filing_routes(route: &mut Router) {
     route.post(
         "/erp/juridico/peticionamento/{id}/cancelar",
         law::filing_packages::cancel,
+    );
+}
+
+fn automated_filing_routes(route: &mut Router) {
+    // Certificate Custody Vault & PJe automated filing (#359, ADR 0079)
+    route.post(
+        "/erp/juridico/peticionamento/{id}/protocolar-bot",
+        law::filing_packages::submit_bot,
+    );
+    route.get("/erp/juridico/certificados", law::filing_credentials::index);
+    route.post(
+        "/erp/juridico/certificados/a1-opt-in",
+        law::filing_credentials::update_a1_opt_in,
+    );
+    route.post(
+        "/erp/juridico/certificados/cloud-a3",
+        law::filing_credentials::enroll_cloud_a3,
+    );
+    route
+        .post("/erp/juridico/certificados/a1", law::filing_credentials::enroll_a1)
+        .middleware(LimitUploads::megabytes(1))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route.post(
+        "/erp/juridico/certificados/{id}/revogar",
+        law::filing_credentials::revoke,
     );
 }
 
