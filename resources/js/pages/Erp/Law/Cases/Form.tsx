@@ -18,6 +18,7 @@ interface Props {
     clients: { id: number; name: string }[];
     members: { id: number; name: string }[];
     practice_areas: { value: string; label: string }[];
+    client_polos: string[];
     can_manage_sealed: boolean;
 }
 
@@ -67,7 +68,7 @@ function CaseFormBody({ legal_case, errors, processing, caseType, onCaseType, ..
                 members={props.members}
             />
             {judicial && <CourtSection {...section} />}
-            <PartiesSection {...section} judicial={judicial} clients={props.clients} />
+            <PartiesSection {...section} judicial={judicial} clients={props.clients} clientPolos={props.client_polos} />
             {props.can_manage_sealed && <SealedSection sealed={legal_case?.is_sealed ?? false} />}
             <FormActions processing={processing} cancelHref={props.cancelHref} />
         </>

@@ -1,4 +1,4 @@
-import { caseInstanceLabels, casePhaseLabels, formatIsoDateBR, labelFor } from '../../../i18n/cases';
+import { caseInstanceLabels, casePhaseLabels, clientPoloLabels, formatIsoDateBR, labelFor } from '../../../i18n/cases';
 import { formatCurrencyBRL } from '../../../i18n/pt-BR';
 import { Detail, Section } from './DossierParts';
 
@@ -16,6 +16,7 @@ export interface CaseView {
     instance: string | null;
     phase: string | null;
     practice_area: string | null;
+    client_polo: string | null;
     subject: string | null;
     opposing_party: string | null;
     cause_value_cents: number | null;
@@ -65,6 +66,9 @@ export default function CaseSummary({ legalCase: c, areaLabels, responsibleName 
             <dl className="grid gap-4 sm:grid-cols-2">
                 {judicial ? <CourtDetails legalCase={c} /> : <Detail label="Assunto">{c.subject ?? '—'}</Detail>}
                 <Detail label="Área de atuação">{labelFor(areaLabels, c.practice_area)}</Detail>
+                <Detail label="Polo do cliente">
+                    {c.client_polo ? labelFor(clientPoloLabels, c.client_polo) : 'Não informado'}
+                </Detail>
                 <Detail label={judicial ? 'Valor da causa' : 'Valor envolvido'}>
                     <span className="tabular-nums">
                         {c.cause_value_cents === null ? '—' : formatCurrencyBRL(c.cause_value_cents)}

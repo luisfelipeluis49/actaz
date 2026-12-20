@@ -54,6 +54,12 @@ impl LegalCasePolicy {
     pub async fn handle_erasure_request(user: &User, legal_case: &LegalCase) -> bool {
         Self::has(user, legal_case.firm_id, ERASURE_REQUESTS_PERMISSION).await && Self::view(user, legal_case).await
     }
+
+    /// Authorizing or revoking aggregator monitoring for a sealed case (#204, ADR 0073 amendment):
+    /// requires an active Administrator membership in the case's firm and visibility of the case.
+    pub async fn manage_sealed_monitoring(user: &User, legal_case: &LegalCase) -> bool {
+        Self::is_administrator(user, legal_case.firm_id).await && Self::view(user, legal_case).await
+    }
 }
 
 impl LegalCasePolicy {
@@ -61,5 +67,15 @@ impl LegalCasePolicy {
         FirmUser::user_has_permission(user.id, firm_id, permission)
             .await
             .unwrap_or(false)
+    }
+
+    async fn is_administrator(user: &User, firm_id: i64) -> bool {
+        let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm_id).await else {
+            return false;
+        };
+        matches!(
+            crate::models::Profile::find(member.profile_id).await,
+            Ok(Some(profile)) if profile.name == "Administrator"
+        )
     }
 }

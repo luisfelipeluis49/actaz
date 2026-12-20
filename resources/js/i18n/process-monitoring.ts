@@ -12,6 +12,9 @@ export const processMonitoringPtBR = {
         none: 'Não há processos judiciais com número CNJ válido disponíveis para monitorar.',
         submit: 'Ligar monitoramento',
     },
+    sealedNote:
+        'Processos em segredo de justiça só aparecem aqui depois que um Administrador autoriza o monitoramento externo no próprio processo.',
+    sealedBadge: 'Sigiloso · autorizado',
     list: {
         title: 'Processos monitorados',
         empty: 'Nenhum processo monitorado ainda.',
@@ -42,6 +45,33 @@ export const processMonitoringPtBR = {
         triage: 'Triar',
         triageHint: 'Triar registra a decisão humana. Nenhum prazo é criado automaticamente.',
         registerDeadline: 'Registrar prazo',
+    },
+    sealed: {
+        title: 'Segredo de justiça — Monitoramento externo',
+        explanation:
+            'Este processo tramita em segredo de justiça (Art. 189 do CPC). Com a autorização, o provedor de monitoramento recebe apenas o número CNJ do processo, nunca partes, títulos ou documentos (ADR 0073).',
+        notAuthorized: 'Monitoramento externo não autorizado',
+        authorized: 'Monitoramento externo autorizado',
+        revokedAt: 'Autorização anterior revogada em',
+        adminOnly:
+            'Somente um Administrador do escritório pode autorizar o monitoramento externo de um processo em segredo de justiça.',
+        authorizedBy: 'Autorizado por',
+        authorizedAt: 'Autorizado em',
+        reason: 'Justificativa',
+        authorize: 'Autorizar monitoramento externo',
+        revoke: 'Revogar autorização',
+        cancel: 'Cancelar',
+        authorizeTitle: 'Autorizar monitoramento externo',
+        authorizeIntro:
+            'Somente o número CNJ de 20 dígitos será enviado ao provedor de monitoramento. A autorização fica registrada no histórico de auditoria e pode ser revogada a qualquer momento.',
+        reasonHint: 'Entre 5 e 500 caracteres. Fica registrada de forma criptografada.',
+        confirmAuthorize: 'Autorizar',
+        revokeTitle: 'Revogar autorização',
+        revokeIntro:
+            'Revogar a autorização desliga imediatamente qualquer monitoramento ativo deste processo. Os andamentos já recebidos continuam no processo.',
+        revokeReason: 'Motivo (opcional)',
+        revokeReasonHint: 'Até 500 caracteres.',
+        confirmRevoke: 'Revogar autorização',
     },
     status: {
         nova: 'Nova',

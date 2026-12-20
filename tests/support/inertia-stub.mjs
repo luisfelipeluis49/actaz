@@ -12,6 +12,7 @@ export function usePage() {
 }
 
 export const router = {
+    get: (url, data) => globalThis.__INERTIA_CALLS__.push(['get', url, data]),
     post: (url) => globalThis.__INERTIA_CALLS__.push(['post', url]),
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
     delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),
@@ -38,6 +39,7 @@ export function useForm(initial) {
         errors,
         processing: false,
         setData,
+        get: send('get'),
         post: send('post'),
         put: send('put'),
         patch: send('patch'),
@@ -60,6 +62,9 @@ export function Link({ href, children, ...rest }) {
     return createElement('a', { href, ...rest }, children);
 }
 
+/** <Form>: function children get `{ errors, processing }`, with errors from __INERTIA_FORM_ERRORS__. */
 export function Form({ action, method, children, ...rest }) {
-    return createElement('form', { action, method, ...rest }, children);
+    const errors = globalThis.__INERTIA_FORM_ERRORS__ ?? {};
+    const body = typeof children === 'function' ? children({ errors, processing: false }) : children;
+    return createElement('form', { action, method, ...rest }, body);
 }

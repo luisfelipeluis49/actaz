@@ -3,19 +3,30 @@ import { type ChangeEvent, type FormEvent, useState } from 'react';
 
 import { Button, Card, FormField, Input, Select, type SelectOption } from '@/components/ui';
 
-import { caseStatusLabels, caseTypeLabels } from '../../../i18n/cases';
+import { caseStatusLabels, caseTypeLabels, clientPoloOptions } from '../../../i18n/cases';
 
 export interface CaseFilters {
     q: string;
     status: string | null;
     case_type: string | null;
     practice_area: string | null;
+    client_polo: string | null;
     responsible_user_id: number | null;
 }
 
-export type FilterForm = Record<'q' | 'status' | 'case_type' | 'practice_area' | 'responsible_user_id', string>;
+export type FilterForm = Record<
+    'q' | 'status' | 'case_type' | 'practice_area' | 'client_polo' | 'responsible_user_id',
+    string
+>;
 
-const EMPTY_FILTERS: FilterForm = { q: '', status: '', case_type: '', practice_area: '', responsible_user_id: '' };
+const EMPTY_FILTERS: FilterForm = {
+    q: '',
+    status: '',
+    case_type: '',
+    practice_area: '',
+    client_polo: '',
+    responsible_user_id: '',
+};
 
 const toOptions = (labels: Record<string, string>): SelectOption[] =>
     Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -27,6 +38,7 @@ export function useCaseFilters(filters: CaseFilters) {
         status: filters.status ?? '',
         case_type: filters.case_type ?? '',
         practice_area: filters.practice_area ?? '',
+        client_polo: filters.client_polo ?? '',
         responsible_user_id: filters.responsible_user_id ? String(filters.responsible_user_id) : '',
     });
     const apply = (values: FilterForm) => {
@@ -47,6 +59,7 @@ interface Props {
     state: ReturnType<typeof useCaseFilters>;
     members: { id: number; name: string }[];
     practiceAreas: SelectOption[];
+    clientPolos: string[];
 }
 
 function FilterSelect({
@@ -69,18 +82,22 @@ function FilterSelect({
     );
 }
 
-function FilterFields({ state, members, practiceAreas }: Props) {
-    const memberOptions = members.map((member) => ({ value: String(member.id), label: member.name }));
+function SearchField({ state }: { state: Props['state'] }) {
+    return (
+        <FormField id="q" label="Buscar" className="md:col-span-3 lg:col-span-2">
+            <Input
+                type="search"
+                value={state.form.q}
+                onChange={state.change('q')}
+                placeholder="Número CNJ, título ou cliente"
+            />
+        </FormField>
+    );
+}
+
+function ClassificationFilters({ state, practiceAreas, clientPolos }: Omit<Props, 'members'>) {
     return (
         <>
-            <FormField id="q" label="Buscar" className="md:col-span-2">
-                <Input
-                    type="search"
-                    value={state.form.q}
-                    onChange={state.change('q')}
-                    placeholder="Número CNJ, título ou cliente"
-                />
-            </FormField>
             <FilterSelect
                 id="status"
                 label="Situação"
@@ -96,6 +113,23 @@ function FilterFields({ state, members, practiceAreas }: Props) {
                 options={practiceAreas}
                 state={state}
             />
+            <FilterSelect
+                id="client_polo"
+                label="Polo do cliente"
+                empty="Todos"
+                options={clientPoloOptions(clientPolos)}
+                state={state}
+            />
+        </>
+    );
+}
+
+function FilterFields({ state, members, practiceAreas, clientPolos }: Props) {
+    const memberOptions = members.map((member) => ({ value: String(member.id), label: member.name }));
+    return (
+        <>
+            <SearchField state={state} />
+            <ClassificationFilters state={state} practiceAreas={practiceAreas} clientPolos={clientPolos} />
             <FilterSelect
                 id="responsible_user_id"
                 label="Responsável"
@@ -117,9 +151,14 @@ export default function CaseFiltersForm(props: Props) {
 
     return (
         <Card as="div" className="mb-6 p-4">
-            <form role="search" aria-label="Buscar casos" onSubmit={submit} className="grid gap-3 md:grid-cols-6">
+            <form
+                role="search"
+                aria-label="Buscar casos"
+                onSubmit={submit}
+                className="grid gap-3 md:grid-cols-3 lg:grid-cols-7"
+            >
                 <FilterFields {...props} />
-                <div className="flex gap-2 md:col-span-6">
+                <div className="flex gap-2 md:col-span-3 lg:col-span-7">
                     <Button type="submit">Filtrar</Button>
                     {state.hasFilters && (
                         <Button variant="secondary" onClick={state.clear}>

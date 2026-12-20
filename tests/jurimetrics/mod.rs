@@ -8,6 +8,7 @@ use laravel::model::create;
 use laravel::time::civil;
 
 mod outcome;
+mod polo;
 mod report;
 
 const AREA: &str = "direito-do-trabalho";

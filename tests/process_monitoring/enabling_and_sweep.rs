@@ -328,7 +328,7 @@ async fn assert_other_case_sealed_refused(w: &World) -> laravel::Result<()> {
             .is_err()
     );
     let candidates = process_monitoring::candidate_cases(w.admin.id, w.firm.id).await?;
-    assert!(candidates.iter().all(|(case_id, _)| *case_id != other_sealed.id));
+    assert!(candidates.iter().all(|c| c.id != other_sealed.id));
     Ok(())
 }
 

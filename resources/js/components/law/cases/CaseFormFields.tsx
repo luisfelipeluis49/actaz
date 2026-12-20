@@ -16,6 +16,7 @@ export interface CaseView {
     instance: string | null;
     phase: string | null;
     practice_area: string | null;
+    client_polo: string | null;
     subject: string | null;
     opposing_party: string | null;
     cause_value: string | null;

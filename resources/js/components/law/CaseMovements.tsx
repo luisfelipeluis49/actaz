@@ -3,6 +3,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import { Badge, Button, Card, buttonClasses } from '@/components/ui';
 
 import { movementStatusLabel, processMonitoringPtBR as t } from '../../i18n/process-monitoring';
+import SealedMonitoringPanel, { type SealedMonitoringView } from './SealedMonitoringPanel';
 
 export interface MovementView {
     id: number;
@@ -33,6 +34,7 @@ export interface ProcessMonitoringSection {
     movements: MovementView[];
     can_handle: boolean;
     can_manage: boolean;
+    sealed_monitoring?: SealedMonitoringView;
 }
 
 type Act = (movement: MovementView, action: 'leitura' | 'triagem') => void;
@@ -146,6 +148,9 @@ export default function CaseMovements({ caseId }: { caseId: number }) {
     return (
         <Card as="section" id={t.section.anchor} aria-labelledby="case-movements-title" className="p-6">
             <MovementsHeader monitor={monitor} canManage={can_manage} />
+            {section.sealed_monitoring?.is_sealed && (
+                <SealedMonitoringPanel caseId={caseId} sealed={section.sealed_monitoring} />
+            )}
             {!configured && <p className="text-sm text-warning-emphasis">{t.section.notConfigured}</p>}
             {configured && !monitor && <p className="text-sm text-foreground-muted">{t.section.notEnabled}</p>}
             {monitor && <MonitorStatus monitor={monitor} />}

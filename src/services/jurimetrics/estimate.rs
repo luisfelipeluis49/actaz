@@ -10,6 +10,10 @@ use crate::models::LegalCase;
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Basis {
+    /// Same practice area, same court and same client polo.
+    AreaCourtPolo,
+    /// Same practice area and same client polo.
+    AreaPolo,
     /// Same practice area and same court.
     AreaCourt,
     /// Same practice area only (the fallback).
@@ -31,26 +35,47 @@ pub struct Estimate {
     pub similar: i64,
 }
 
-/// Estimate for an open case in `area` at `court`: the rate among similar closed cases (same area and court, falling
-/// back to the area alone). `None` means "amostra insuficiente": the page shows no number, no sample size and no
+/// Estimate for an open case in `area` at `court` and `polo`: narrows by `(area, court, polo)` -> `(area, polo)` ->
+/// `(area, court)` -> `(area)`. `None` means "amostra insuficiente": the page shows no number, no sample size and no
 /// interval, so a thin sample is never read as a prediction. `exclude_case_id` keeps the case itself out.
-pub fn estimate(facts: &[Fact], exclude_case_id: i64, area: Option<&str>, court: Option<&str>) -> Option<Estimate> {
+pub fn estimate(
+    facts: &[Fact],
+    exclude_case_id: i64,
+    area: Option<&str>,
+    court: Option<&str>,
+    polo: Option<&str>,
+) -> Option<Estimate> {
     let area = area?;
     let same_area: Vec<&Fact> = facts
         .iter()
         .filter(|fact| fact.case_id != exclude_case_id && fact.area.as_deref() == Some(area))
         .collect();
-    if let Some(court) = court {
-        let narrow: Vec<&Fact> = same_area
-            .iter()
-            .copied()
-            .filter(|fact| fact.court.as_deref() == Some(court))
-            .collect();
-        if let Some(found) = build_estimate(&narrow, Basis::AreaCourt) {
-            return Some(found);
-        }
+    if let (Some(court), Some(polo)) = (court, polo)
+        && let Some(found) = try_narrow(&same_area, Some(court), Some(polo), Basis::AreaCourtPolo)
+    {
+        return Some(found);
+    }
+    if let Some(polo) = polo
+        && let Some(found) = try_narrow(&same_area, None, Some(polo), Basis::AreaPolo)
+    {
+        return Some(found);
+    }
+    if let Some(court) = court
+        && let Some(found) = try_narrow(&same_area, Some(court), None, Basis::AreaCourt)
+    {
+        return Some(found);
     }
     build_estimate(&same_area, Basis::Area)
+}
+
+fn try_narrow(same_area: &[&Fact], court: Option<&str>, polo: Option<&str>, basis: Basis) -> Option<Estimate> {
+    let narrow: Vec<&Fact> = same_area
+        .iter()
+        .copied()
+        .filter(|fact| court.is_none_or(|c| fact.court.as_deref() == Some(c)))
+        .filter(|fact| polo.is_none_or(|p| fact.client_polo.as_deref() == Some(p)))
+        .collect();
+    build_estimate(&narrow, basis)
 }
 
 fn build_estimate(similar: &[&Fact], basis: Basis) -> Option<Estimate> {
@@ -102,6 +127,7 @@ pub async fn load_facts(user_id: i64, firm_id: i64) -> laravel::Result<Vec<Fact>
                 court: case.court,
                 district: case.district,
                 phase: case.phase,
+                client_polo: case.client_polo,
                 responsible: case.responsible_user_id,
                 client_kind: case
                     .contact_id
