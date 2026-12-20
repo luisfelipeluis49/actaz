@@ -26,6 +26,10 @@ import CaseDocumentRequirements, {
 import CaseMovements from '../../../../components/law/CaseMovements';
 import CaseOutcomePanel from '../../../../components/law/CaseOutcomePanel';
 import CasePortalPanel, { type PortalPublicationRow } from '../../../../components/law/CasePortalPanel';
+import CaseActExplanationsSection, {
+    type CaseActExplanationView,
+    type ExplainableActView,
+} from '../../../../components/law/explanations/CaseActExplanationsSection';
 import CaseFilingPackagesSection from '../../../../components/law/filing/CaseFilingPackagesSection';
 import type { DossierPackageSummary } from '../../../../components/law/filing/types';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
@@ -62,6 +66,8 @@ interface Props {
     portal_status_summary: string | null;
     portal_publications: PortalPublicationRow[];
     filing_packages?: DossierPackageSummary[];
+    act_explanations?: CaseActExplanationView[];
+    explainable_acts?: ExplainableActView[];
 }
 
 function CaseHeader({ legalCase: c, canManage }: { legalCase: CaseView; canManage: boolean }) {
@@ -134,6 +140,13 @@ function MainColumn(props: Props) {
             )}
             <CaseCourtEvents caseId={c.id} />
             {judicial && <CaseMovements caseId={c.id} />}
+            <CaseActExplanationsSection
+                caseId={c.id}
+                isSealed={props.confidentiality.is_sealed}
+                canManage={props.can_manage}
+                explanations={props.act_explanations}
+                explainableActs={props.explainable_acts}
+            />
             {judicial && <CaseStallPeriods caseId={c.id} />}
             <CaseOutcomePanel caseId={c.id} legalCase={c} canManage={props.can_manage} />
         </div>
