@@ -12,7 +12,8 @@ export const STRIP_DAYS: StripDay[] = [
         if (n === 30) return { n, kind: 'due' };
         return { n, kind: (n - 1) % 7 >= 5 ? 'weekend' : 'day' };
     }),
-    ...[1, 2, 3, 4].map((n): StripDay => ({ n, kind: 'day' })),
+    // 3 and 4 April 2027 fall on Saturday and Sunday.
+    ...[1, 2, 3, 4].map((n): StripDay => ({ n, kind: n >= 3 ? 'weekend' : 'day' })),
 ];
 
 export const FEATURED = {
