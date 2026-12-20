@@ -1,11 +1,10 @@
-import { Link } from '@inertiajs/react';
-
 import { assistenteText as text } from '../../i18n/assistente';
 import { SectionLabel } from '../law/tools/Notice';
 import { Badge, Card } from '../ui';
+import { CitationList } from './CitationList';
 import { PlanReviewPanel } from './PlanReviewPanel';
 import { ProposalList } from './ProposalList';
-import type { AgentTypeOption, AttachmentItem, CitationItem, RunItem, SubtaskItem } from './session-types';
+import type { AgentTypeOption, AttachmentItem, RunItem, SubtaskItem } from './session-types';
 
 function RunAttachments({ attachments }: { attachments: AttachmentItem[] }) {
     return (
@@ -47,26 +46,6 @@ function RunSubtasks({ subtasks }: { subtasks: SubtaskItem[] }) {
     );
 }
 
-function Citations({ citations }: { citations: CitationItem[] }) {
-    return (
-        <div className="pt-2">
-            <h4 className="text-xs font-semibold text-foreground-muted uppercase">{text.citationsTitle}</h4>
-            <ul className="mt-1 flex flex-wrap gap-2">
-                {citations.map((citation) => (
-                    <li key={citation.ref_key}>
-                        <Link
-                            href={citation.href}
-                            className="ax-focus-ring inline-block rounded-control border border-info/40 bg-info-subtle px-2.5 py-1 text-xs font-medium text-info-emphasis hover:underline"
-                        >
-                            {citation.label}
-                        </Link>
-                    </li>
-                ))}
-            </ul>
-        </div>
-    );
-}
-
 function RunAnswer({ run }: { run: RunItem }) {
     return (
         <div className="space-y-2 border-t border-border pt-3">
@@ -82,7 +61,7 @@ function RunAnswer({ run }: { run: RunItem }) {
                     {text.fabricatedNotice} {run.fabricated_citations.join(', ')}
                 </p>
             )}
-            {run.citations.length > 0 && <Citations citations={run.citations} />}
+            <CitationList citations={run.citations} title={text.citationsTitle} />
         </div>
     );
 }

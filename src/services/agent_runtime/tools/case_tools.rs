@@ -31,13 +31,13 @@ pub(super) async fn tool_list_case_publications(
 
 fn publication_entry(pub_row: &Publication) -> (ToolCitation, Value) {
     let ref_key = format!("publicacao:{}", pub_row.id);
-    let citation = ToolCitation {
-        ref_key: ref_key.clone(),
-        kind: "publicacao".to_string(),
-        id: pub_row.id,
-        label: format!("Publicação #{} ({})", pub_row.id, pub_row.tribunal),
-        href: format!("/erp/juridico/publicacoes/{}", pub_row.id),
-    };
+    let citation = ToolCitation::internal(
+        ref_key.clone(),
+        "publicacao",
+        pub_row.id,
+        format!("Publicação #{} ({})", pub_row.id, pub_row.tribunal),
+        format!("/erp/juridico/publicacoes/{}", pub_row.id),
+    );
     let excerpt: String = pub_row.raw_text.chars().take(400).collect();
     let item = json!({
         "source_ref": ref_key,
@@ -84,13 +84,13 @@ pub(super) async fn tool_list_case_deadlines(
 
 fn deadline_entry(d: &Deadline) -> (ToolCitation, Value) {
     let ref_key = format!("prazo:{}", d.id);
-    let citation = ToolCitation {
-        ref_key: ref_key.clone(),
-        kind: "prazo".to_string(),
-        id: d.id,
-        label: format!("Prazo #{}: {}", d.id, d.title),
-        href: format!("/erp/juridico/prazos/{}", d.id),
-    };
+    let citation = ToolCitation::internal(
+        ref_key.clone(),
+        "prazo",
+        d.id,
+        format!("Prazo #{}: {}", d.id, d.title),
+        format!("/erp/juridico/prazos/{}", d.id),
+    );
     let rule_version = d
         .calculation
         .as_ref()
@@ -121,13 +121,13 @@ pub(super) async fn tool_get_case_financial_summary(
 ) -> laravel::Result<ToolExecutionOutput> {
     let (agreements_json, events_json, expenses_json) = load_financial_json(firm_id, open_case.id).await?;
     let ref_key = format!("financeiro:{}", open_case.id);
-    let citation = ToolCitation {
-        ref_key: ref_key.clone(),
-        kind: "financeiro".to_string(),
-        id: open_case.id,
-        label: format!("Financeiro do processo #{}", open_case.id),
-        href: format!("/erp/juridico/cases/{}", open_case.id),
-    };
+    let citation = ToolCitation::internal(
+        ref_key.clone(),
+        "financeiro",
+        open_case.id,
+        format!("Financeiro do processo #{}", open_case.id),
+        format!("/erp/juridico/cases/{}", open_case.id),
+    );
     let result = json!({
         "source_ref": ref_key,
         "legal_case_id": open_case.id,
@@ -236,13 +236,13 @@ pub(super) async fn tool_list_case_documents(
 fn document_entry(doc: &VaultDocument) -> (ToolCitation, Value) {
     let ref_key = format!("documento:{}", doc.id);
     let title = crate::services::vault::title(doc).unwrap_or_else(|_| format!("Documento #{}", doc.id));
-    let citation = ToolCitation {
-        ref_key: ref_key.clone(),
-        kind: "documento".to_string(),
-        id: doc.id,
-        label: format!("Documento #{}: {title}", doc.id),
-        href: "/erp/juridico/documentos".to_string(),
-    };
+    let citation = ToolCitation::internal(
+        ref_key.clone(),
+        "documento",
+        doc.id,
+        format!("Documento #{}: {title}", doc.id),
+        "/erp/juridico/documentos".to_string(),
+    );
     let item = json!({
         "source_ref": ref_key,
         "id": doc.id,

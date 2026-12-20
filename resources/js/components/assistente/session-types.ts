@@ -14,6 +14,12 @@ export interface CitationItem {
     id: number;
     label: string;
     href: string;
+    /** Official-source provenance, sent only for STF/STJ legal authorities (#215). */
+    source_url?: string;
+    retrieved_at?: string;
+    validity_status?: 'vigente' | 'cancelada' | 'superada' | 'nao_verificada' | (string & {});
+    validity_checked_at?: string | null;
+    validity_warning?: string | null;
 }
 
 export interface SubtaskItem {

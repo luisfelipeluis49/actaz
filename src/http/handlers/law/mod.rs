@@ -7,6 +7,7 @@ pub mod case_members;
 pub mod case_outcomes;
 pub mod cases;
 pub mod jurimetrics;
+pub mod legal_authorities;
 pub mod process_monitoring;
 pub mod signatures;
 // Court calendar (#25)

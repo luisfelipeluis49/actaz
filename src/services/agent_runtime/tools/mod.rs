@@ -37,12 +37,14 @@ use super::proposals::{
 };
 use super::registry::SubagentType;
 
+mod authority;
 mod case_tools;
 mod definitions;
 mod execute;
 mod proposal_tool;
 mod search;
 
+use authority::*;
 use case_tools::*;
 use definitions::tool_definition;
 pub use execute::*;
@@ -56,6 +58,34 @@ pub struct ToolCitation {
     pub id: i64,
     pub label: String,
     pub href: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieved_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validity_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validity_checked_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validity_warning: Option<String>,
+}
+
+impl ToolCitation {
+    /// Builds a citation pointing to an internal ERP record without external provenance metadata.
+    pub fn internal(ref_key: String, kind: impl Into<String>, id: i64, label: String, href: String) -> Self {
+        Self {
+            ref_key,
+            kind: kind.into(),
+            id,
+            label,
+            href,
+            source_url: None,
+            retrieved_at: None,
+            validity_status: None,
+            validity_checked_at: None,
+            validity_warning: None,
+        }
+    }
 }
 
 pub struct ToolExecutionOutput {

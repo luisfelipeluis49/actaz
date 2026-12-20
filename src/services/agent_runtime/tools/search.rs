@@ -96,13 +96,7 @@ fn rag_hit_entry(hit: rag::SearchHit) -> Option<(ToolCitation, Value)> {
         _ => return None,
     };
     let ref_key = format!("{kind}:{}", hit.source_id);
-    let citation = ToolCitation {
-        ref_key: ref_key.clone(),
-        kind: kind.to_string(),
-        id: hit.source_id,
-        label: hit.title.clone(),
-        href,
-    };
+    let citation = ToolCitation::internal(ref_key.clone(), kind, hit.source_id, hit.title.clone(), href);
     let item = json!({
         "source_ref": ref_key,
         "source_type": hit.source_type,
