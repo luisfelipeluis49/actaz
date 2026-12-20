@@ -34,16 +34,12 @@ export function NormProvenance({ norm }: { norm: NormDetail }) {
     return (
         <SectionCard id="norm-provenance" title={t.provenanceTitle} description={t.provenanceDescription}>
             <dl className="grid gap-4 sm:grid-cols-2" data-provenance>
-                <div className="sm:col-span-2">
-                    <Detail term={t.urnLabel}>
-                        <Mono value={norm.urn} data="data-urn" />
-                    </Detail>
-                </div>
-                <div className="sm:col-span-2">
-                    <Detail term={t.sourceUrl}>
-                        <SourceValue url={norm.source_url} />
-                    </Detail>
-                </div>
+                <Detail wide term={t.urnLabel}>
+                    <Mono value={norm.urn} data="data-urn" />
+                </Detail>
+                <Detail wide term={t.sourceUrl}>
+                    <SourceValue url={norm.source_url} />
+                </Detail>
                 <Detail term={t.retrievedLabel}>
                     <span className="tabular-nums" data-retrieved-at>
                         {norm.fetched_on_br}
@@ -54,11 +50,9 @@ export function NormProvenance({ norm }: { norm: NormDetail }) {
                         {norm.validity_checked_at ? formatAuthorityDate(norm.validity_checked_at) : t.notChecked}
                     </span>
                 </Detail>
-                <div className="sm:col-span-2">
-                    <Detail term={t.hashLabel}>
-                        <Mono value={norm.content_sha256} data="data-sha256" />
-                    </Detail>
-                </div>
+                <Detail wide term={t.hashLabel}>
+                    <Mono value={norm.content_sha256} data="data-sha256" />
+                </Detail>
             </dl>
         </SectionCard>
     );
