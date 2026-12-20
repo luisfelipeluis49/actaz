@@ -47,6 +47,28 @@ await test('ErpLayout: sidebar shows only links the user may open', async () => 
     assert.equal(current.getAttribute('href'), '/erp/crm/contacts');
 });
 
+await test('ErpLayout: module rail selects the panel; other modules stay in the DOM', async () => {
+    const auth = { ...LIMITED_AUTH, permissions: ['law.cases.view'], is_administrator: true };
+    const view = await renderErp({}, { url: '/erp/juridico/peticionamento', props: { auth } });
+    const sidebar = view.container.querySelector('[data-shell="sidebar"]');
+    const tab = (label) => sidebar.querySelector(`[role="tab"][aria-label="${label}"]`);
+    const panel = (button) => document.getElementById(button.getAttribute('aria-controls'));
+    const law = tab('Jurídico');
+    assert.equal(law.getAttribute('aria-selected'), 'true', 'the module holding the current page is selected');
+    assert.equal(panel(law).hidden, false);
+    assert.ok(panel(law).querySelector('a[aria-current="page"][href="/erp/juridico/peticionamento"]'));
+    const admin = tab('Administração');
+    assert.equal(admin.getAttribute('aria-selected'), 'false');
+    assert.equal(panel(admin).hidden, true);
+    assert.ok(panel(admin).querySelector('a[href="/adm/seguranca"]'), 'hidden modules keep their links in the DOM');
+    await act(() => admin.click());
+    assert.equal(admin.getAttribute('aria-selected'), 'true');
+    assert.equal(panel(admin).hidden, false);
+    assert.equal(panel(law).hidden, true);
+    assert.equal(sidebar.querySelector('h2').textContent, 'Administração');
+    assert.equal(sidebarHrefs(view.container).includes('/seguranca/2fa'), false, 'personal 2FA is not a nav link');
+});
+
 await test('ErpLayout: command menu offers the same filtered links plus quick actions', async () => {
     await renderErp();
     const options = await openCommandMenu();
@@ -106,7 +128,7 @@ await test('ErpLayout: the drawer closes on route change', async () => {
     assert.equal(document.getElementById(button.getAttribute('aria-controls')).open, false);
 });
 
-await test('ErpLayout: glass chrome, solid main, landmarks, skip link and theme toggle', async () => {
+await test('ErpLayout: plain top bar, OS-aware search trigger, landmarks and skip link', async () => {
     const view = await renderErp({ compact: true });
     const root = view.container.querySelector('[data-ui-app]');
     assert.ok(root, 'shell is opted in to the design system');
@@ -114,15 +136,29 @@ await test('ErpLayout: glass chrome, solid main, landmarks, skip link and theme 
     assert.equal(main.id, 'conteudo-principal');
     assert.equal(main.hasAttribute('data-glass'), false);
     assert.equal(main.querySelector('[data-glass]'), null, 'no glass inside the content');
-    assert.match(main.className, /bg-background/);
     assert.equal(main.querySelector('h1').textContent, 'Contatos');
-    assert.equal(root.querySelector('header[data-shell="topbar"]').dataset.glass, 'frosted');
-    assert.equal(root.querySelector('aside[data-shell="sidebar"]').dataset.glass, 'frosted');
+    const topbar = root.querySelector('header[data-shell="topbar"]');
+    assert.equal(topbar.hasAttribute('data-glass'), false, 'the top bar is a plain header');
+    assert.match(topbar.className, /\bh-16\b/);
+    assert.match(topbar.className, /\bborder-b\b/);
+    assert.equal(topbar.querySelector('.ax-glass'), null);
+    assert.equal(
+        root.querySelector('aside[data-shell="sidebar"]').hasAttribute('data-glass'),
+        false,
+        'sidebar is a plain panel',
+    );
     assert.equal(document.querySelector('dialog[data-shell="drawer"]').dataset.glass, 'frosted');
     const skip = root.querySelector('a[href="#conteudo-principal"]');
     assert.equal(skip.textContent, 'Ir para o conteúdo principal');
-    assert.ok(root.querySelector('header [role="group"][aria-label="Tema"]'), 'theme toggle in the top bar');
-    assert.equal(root.querySelector('[data-shell="search-button"]').textContent.includes('Buscar…'), true);
+    assert.equal(topbar.querySelector('[role="group"][aria-label="Tema"]'), null, 'the theme toggle left the top bar');
+    const search = root.querySelector('[data-shell="search-button"]');
+    assert.match(search.textContent, /Buscar ou executar um comando…/);
+    assert.equal(search.getAttribute('aria-haspopup'), 'dialog');
+    assert.equal(search.getAttribute('aria-keyshortcuts'), 'Control+K', 'jsdom is not an Apple platform');
+    assert.deepEqual(
+        [...search.querySelectorAll('kbd')].map((kbd) => kbd.textContent),
+        ['Ctrl', 'K'],
+    );
     assert.ok(root.querySelector('[data-shell="sidebar"] nav[aria-label="Navegação principal"]'));
 });
 
@@ -134,9 +170,13 @@ await test('ErpLayout: site-identity alert, supervision notice and logout', asyn
     assert.equal(alert.querySelectorAll('li').length, 1);
     assert.ok(alert.querySelector('a[href="/adm/site-identity"]'));
     assert.match(view.container.querySelector('[data-shell="supervision"]').textContent, /Carlos Lima/);
-    const logout = [...view.container.querySelectorAll('[data-shell="sidebar"] button')].find(
-        (button) => button.textContent === 'Sair',
-    );
+    const trigger = view.container.querySelector('[data-shell="sidebar"] button[aria-label^="Menu da conta"]');
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    await act(() => trigger.click());
+    const menu = document.getElementById(trigger.getAttribute('aria-controls'));
+    assert.ok(menu.querySelector('a[href="/seguranca/2fa"]'), 'account and 2FA live in the account menu');
+    assert.ok(menu.querySelector('[role="group"][aria-label="Tema"]'), 'theme control in the account menu');
+    const logout = [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Sair');
     await act(() => logout.click());
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [['post', '/logout']]);
 });

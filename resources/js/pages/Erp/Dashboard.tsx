@@ -1,8 +1,14 @@
-import { Head } from '@inertiajs/react';
-import PublicationOpsWidget, { type PublicationOpsProp } from '../../components/dashboard/PublicationOpsWidget';
-import { Card, CardTitle } from '../../components/ui';
-import ErpLayout from '../../layouts/ErpLayout';
+import { Head, usePage } from '@inertiajs/react';
+
+import AgendaCard from '../../components/dashboard/AgendaCard';
+import AssistantCard from '../../components/dashboard/AssistantCard';
+import DashboardHeader from '../../components/dashboard/DashboardHeader';
+import KpiTiles, { buildKpis } from '../../components/dashboard/KpiTiles';
+import { PendingReviewsCard, type PublicationOpsProp } from '../../components/dashboard/PublicationOpsWidget';
 import StagnationAlertsWidget, { type StagnationSummary } from '../../components/dashboard/StagnationAlertsWidget';
+import StaleTribunals from '../../components/publications/StaleTribunals';
+import ErpLayout from '../../layouts/ErpLayout';
+import type { ErpPageProps } from '../../layouts/erp/useShell';
 
 interface FirmProp {
     id: number;
@@ -19,17 +25,25 @@ interface DashboardProps {
 }
 
 export default function Dashboard({ firm, stagnation_alerts, publication_ops }: DashboardProps) {
+    const { auth } = usePage<ErpPageProps>().props;
+    const canUseAssistant = Boolean(auth?.is_administrator) || Boolean(auth?.permissions?.includes('agentes.usar'));
+
     return (
-        <ErpLayout firmName={firm.name} title="Painel do Escritório">
-            <Head title="Painel — ActaZ" />
-            <Card surface="glass" className="max-w-3xl p-8">
-                <CardTitle as="h2">{firm.name}</CardTitle>
-                <p className="mt-2 text-sm text-foreground-muted">
-                    Selecione um módulo na barra lateral para acessar as áreas de CRM, Jurídico ou Administrativo.
-                </p>
-            </Card>
-            <StagnationAlertsWidget summary={stagnation_alerts} />
-            <PublicationOpsWidget data={publication_ops} />
+        <ErpLayout firmName={firm.name} title="Início">
+            <Head title="Início — ActaZ" />
+            <DashboardHeader userName={auth?.user?.name} firmName={firm.name} />
+            <KpiTiles kpis={buildKpis(stagnation_alerts, publication_ops)} />
+            <div className="grid gap-6 lg:grid-cols-3">
+                <div className="space-y-6 lg:col-span-2">
+                    {publication_ops && <PendingReviewsCard data={publication_ops} />}
+                    <StagnationAlertsWidget summary={stagnation_alerts} />
+                    {publication_ops && <StaleTribunals tribunals={publication_ops.stale_tribunals} />}
+                </div>
+                <div className="space-y-6">
+                    {canUseAssistant && <AssistantCard />}
+                    <AgendaCard />
+                </div>
+            </div>
         </ErpLayout>
     );
 }

@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
-import { type ButtonHTMLAttributes, useState } from 'react';
+import { useState } from 'react';
 
+import { GlassButton, type GlassButtonProps } from '../../components/liquid-glass';
 import { Badge, Button, buttonClasses, Popover } from '../../components/ui';
 import {
     badgeCount,
@@ -123,29 +124,29 @@ function BellList({ notifications, onNavigate }: { notifications: InAppNotificat
     );
 }
 
-type TriggerProps = ButtonHTMLAttributes<HTMLButtonElement> & { unreadCount: number };
+type TriggerProps = GlassButtonProps & { unreadCount: number };
 
-/** Forwards the Popover's aria-expanded / aria-controls / onClick to the real button. */
+/** Forwards the Popover's aria-expanded / aria-controls / onClick to the real glass button. */
 function BellTrigger({ unreadCount, ...popoverProps }: TriggerProps) {
     return (
-        <button
-            {...popoverProps}
-            type="button"
-            aria-label={unreadLabel(unreadCount)}
-            data-shell="notifications-button"
-            className="ax-focus-ring relative inline-flex size-9 shrink-0 items-center justify-center rounded-control text-foreground hover:bg-surface-subtle"
-        >
-            <ShellIcon name="bell" />
+        <span className="relative inline-flex shrink-0">
+            <GlassButton
+                {...popoverProps}
+                aria-label={unreadLabel(unreadCount)}
+                data-shell="notifications-button"
+                icon={<ShellIcon name="bell" className="size-4" />}
+                className="w-10 !px-0"
+            />
             {unreadCount > 0 && (
                 <span
                     aria-hidden="true"
                     data-bell="badge"
-                    className="absolute -top-0.5 -right-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-danger px-1 text-[0.6875rem] leading-none font-semibold text-danger-foreground tabular-nums"
+                    className="pointer-events-none absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-danger px-1 text-[0.6875rem] leading-none font-semibold text-danger-foreground tabular-nums"
                 >
                     {badgeCount(unreadCount)}
                 </span>
             )}
-        </button>
+        </span>
     );
 }
 

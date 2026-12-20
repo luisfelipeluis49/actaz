@@ -365,8 +365,10 @@ await test('index: empty state and sync-disabled notice', async () => {
 });
 
 await test('index: the Jurídico nav links to the federal corpus', async () => {
-    const { NAV_SECTIONS } = await bundle('resources/js/layouts/erp/nav.ts', 'ui-fl-nav');
-    const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.href === '/erp/juridico/legislacao');
+    const { NAV_SECTIONS, flattenNavItems } = await bundle('resources/js/layouts/erp/nav.ts', 'ui-fl-nav');
+    const item = NAV_SECTIONS.flatMap((s) => flattenNavItems(s.items)).find(
+        (i) => i.href === '/erp/juridico/legislacao',
+    );
     assert.equal(item?.label ?? null, 'Legislação');
     assert.equal(item?.permission ?? null, 'law.cases.view');
 });

@@ -324,5 +324,6 @@ await test('watchlist sources use semantic tokens only and no raw HTML', async (
         assert.doesNotMatch(source, /dangerouslySetInnerHTML/, file);
     }
     const view = await render();
-    assert.doesNotMatch(view.container.innerHTML, /\bslate-|\bbg-white\b|\btext-white\b/);
+    // The page's own markup; the shell chrome hosts vendored Liquid Glass controls (#379).
+    assert.doesNotMatch(view.container.querySelector('main').innerHTML, /\bslate-|\bbg-white\b|\btext-white\b/);
 });

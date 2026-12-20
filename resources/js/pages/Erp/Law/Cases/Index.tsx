@@ -1,6 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 
-import { buttonClasses } from '@/components/ui';
+import { GlassButton } from '@/components/liquid-glass';
 
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import CaseFiltersForm, { type CaseFilters, useCaseFilters } from '../../../../components/law/cases/CaseFilters';
@@ -41,14 +41,14 @@ export default function Index({ firm, cases, filters, members, practice_areas, c
         <ErpLayout firmName={firm.name} title="Processos & Casos">
             <Head title="Processos & Casos — ActaZ" />
             <FlashStatus />
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm text-foreground-muted" aria-live="polite">
                     {cases.total === 1 ? '1 caso encontrado' : `${cases.total} casos encontrados`}
                 </p>
                 {can_manage && (
-                    <Link href="/erp/juridico/processos/novo" className={buttonClasses('primary')}>
-                        Novo caso
-                    </Link>
+                    <GlassButton asChild material="tinted" className="bg-primary text-primary-foreground">
+                        <Link href="/erp/juridico/processos/novo">Novo caso</Link>
+                    </GlassButton>
                 )}
             </div>
             <CaseFiltersForm

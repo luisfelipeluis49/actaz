@@ -334,3 +334,44 @@ await test('Card glass is opt-in; Badge tones are labelled by text', async () =>
     assert.equal(badge.textContent, 'Atrasado');
     assert.equal(badge.querySelector('[aria-hidden="true"]') !== null, true);
 });
+
+await test('isApplePlatform / commandShortcut: ⌘K on macOS, iOS and iPadOS, Ctrl+K elsewhere', () => {
+    const apple = [
+        { userAgentData: { platform: 'macOS' } },
+        { platform: 'MacIntel' },
+        { platform: 'iPhone' },
+        { platform: '', userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' },
+    ];
+    const other = [
+        { userAgentData: { platform: 'Windows' } },
+        { platform: 'Win32' },
+        { platform: 'Linux x86_64' },
+        { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' },
+        {},
+    ];
+    for (const nav of apple) assert.equal(ui.isApplePlatform(nav), true, JSON.stringify(nav));
+    for (const nav of other) assert.equal(ui.isApplePlatform(nav), false, JSON.stringify(nav));
+    assert.equal(ui.isApplePlatform(undefined), false, 'no navigator (SSR) is non-Apple');
+    // userAgentData wins over a legacy platform string.
+    assert.equal(ui.isApplePlatform({ userAgentData: { platform: 'Windows' }, platform: 'MacIntel' }), false);
+    assert.deepEqual(ui.commandShortcut(true), { label: ['⌘', 'K'], aria: 'Meta+K' });
+    assert.deepEqual(ui.commandShortcut(false), { label: ['Ctrl', 'K'], aria: 'Control+K' });
+});
+
+await test('useCommandShortcut reads the live navigator after mount (stubbed platform)', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const Probe = () => h('p', { 'data-probe': '' }, ui.useCommandShortcut().label.join('+'));
+    try {
+        for (const [platform, expected] of [
+            ['MacIntel', '⌘+K'],
+            ['Win32', 'Ctrl+K'],
+        ]) {
+            reset();
+            Object.defineProperty(globalThis, 'navigator', { value: { platform }, configurable: true });
+            const view = await mount(h(Probe));
+            assert.equal(view.container.querySelector('[data-probe]').textContent, expected, platform);
+        }
+    } finally {
+        if (original) Object.defineProperty(globalThis, 'navigator', original);
+    }
+});

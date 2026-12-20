@@ -17,163 +17,319 @@ import { credentialsText } from '../../i18n/filingCredentials';
 import { legalAuthoritiesText } from '../../i18n/legalAuthorities';
 import { legislationText } from '../../i18n/legislation';
 
+/** Names of the stroke icons drawn in NavIcons.tsx. */
+export type NavIconName =
+    | 'home'
+    | 'calendar'
+    | 'inbox'
+    | 'briefcase'
+    | 'clock'
+    | 'gavel'
+    | 'newspaper'
+    | 'mail'
+    | 'pause'
+    | 'timer'
+    | 'building'
+    | 'folder'
+    | 'sparkles'
+    | 'book'
+    | 'scroll'
+    | 'layers'
+    | 'calculator'
+    | 'chart'
+    | 'funnel'
+    | 'users'
+    | 'repeat'
+    | 'download'
+    | 'message'
+    | 'checklist'
+    | 'settings'
+    | 'wallet'
+    | 'receipt'
+    | 'landmark'
+    | 'shield'
+    | 'lock'
+    | 'plug'
+    | 'globe'
+    | 'user'
+    | 'more'
+    | 'chevron'
+    | 'logout'
+    | 'key'
+    | 'send'
+    | 'pen'
+    | 'file'
+    | 'cloud'
+    | 'eye'
+    | 'alert'
+    | 'bot'
+    | 'scale'
+    | 'panel';
+
 /** ERP navigation: the single source for the sidebar, the mobile drawer and the command menu. */
 export interface NavSection {
+    id: string;
+    /** Group name in the command menu; empty for the headerless top block. */
     title: string;
-    /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
+    /** Module name on the sidebar rail and as the panel heading. */
+    label: string;
+    /** Rail icon. */
+    icon: NavIconName;
     items: NavItem[];
 }
 
+/** A link (`href`) or a group (`children`, rendered as a labelled list in the module panel). */
 export interface NavItem {
     label: string;
-    href: string;
+    href?: string;
+    icon?: NavIconName;
+    children?: NavItem[];
+    /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
     permission?: string;
     requiresFollowUpEligibility?: boolean;
     administratorOnly?: boolean;
 }
 
-export const NAV_SECTIONS: NavSection[] = [
-    {
-        title: financeText.title,
-        items: [
-            { label: financeText.title, href: '/erp/financeiro', permission: 'finance.view' },
-            { label: 'Valores de terceiros', href: '/erp/financeiro/valores-de-terceiros', permission: 'finance.view' },
-            { label: invoicingText.title, href: '/erp/financeiro/faturamento', permission: 'finance.view' },
-            {
-                label: 'Honorários de sucumbência',
-                href: '/erp/financeiro/honorarios-sucumbencia',
-                permission: 'finance.view',
-            },
-            { label: collectionText.cashFlow, href: '/erp/financeiro/fluxo-de-caixa', permission: 'finance.view' },
-            { label: collectionText.aging, href: '/erp/financeiro/inadimplencia', permission: 'finance.view' },
-            { label: collectionText.indices, href: '/erp/financeiro/indices', permission: 'finance.view' },
-            { label: 'Livros e relatórios', href: '/erp/financeiro/livros-e-relatorios', permission: 'finance.view' },
-            { label: 'Orçamento e realizado', href: '/erp/financeiro/orcamento', permission: 'finance.view' },
-            { label: 'Retenção documental', href: '/erp/financeiro/retencao', permission: 'finance.view' },
-            { label: 'Exportação contábil', href: '/erp/financeiro/exportacao', administratorOnly: true },
-        ],
-    },
-    {
-        title: ptBR.areas.crm,
-        items: [
-            { label: 'Agenda & Tarefas', href: '/erp/crm/agenda' },
-            {
-                label: funnelText.title,
-                href: '/erp/crm/funil',
-                permission: 'crm.contacts.view',
-            },
-            {
-                label: crm.contacts,
-                href: '/erp/crm/contacts',
-                permission: 'crm.contacts.view',
-            },
-            {
-                label: followUpText.title,
-                href: '/erp/crm/follow-ups',
-                permission: 'crm.contacts.view',
-                requiresFollowUpEligibility: true,
-            },
-            { label: 'Entradas', href: '/erp/crm/captura', permission: 'crm.contacts.view' },
-            { label: whatsappText.inboxTitle, href: '/erp/crm/whatsapp', permission: 'whatsapp.gerir' },
-            {
-                label: crm.triage,
-                href: '/erp/crm/triagem',
-                permission: 'crm.contacts.manage',
-            },
-            { label: checklistText.templates, href: '/erp/crm/checklist-templates', administratorOnly: true },
-            { label: retentionText.records, href: '/erp/crm/registros-de-conflito', administratorOnly: true },
-            { label: reportText.title, href: '/erp/crm/relatorios', administratorOnly: true },
-        ],
-    },
-    {
-        title: ptBR.areas.law,
-        items: [
-            { label: 'Agenda & Tarefas', href: '/erp/juridico/agenda' },
-            { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
-            { label: 'Horas', href: '/erp/horas', permission: 'timesheet.log' },
-            { label: 'Prazos', href: '/erp/juridico/prazos' },
-            {
-                label: 'Processos parados',
-                href: '/erp/juridico/processos-parados',
-                permission: 'law.cases.view',
-            },
-            {
-                label: filingText.navLabel,
-                href: '/erp/juridico/peticionamento',
-                permission: 'law.cases.view',
-            },
-            {
-                label: credentialsText.navLabel,
-                href: '/erp/juridico/certificados',
-                permission: 'law.cases.view',
-            },
-            {
-                label: 'Calendário forense',
-                href: '/erp/juridico/calendario',
-                permission: 'law.calendar.view',
-            },
-            {
-                label: 'Audiências & Perícias',
-                href: '/erp/juridico/audiencias-pericias',
-            },
-            {
-                label: 'Publicações',
-                href: '/erp/juridico/publicacoes',
-                permission: 'law.publications.view',
-            },
-            {
-                label: 'Domicílio Eletrônico',
-                href: '/erp/juridico/domicilio',
-                permission: 'law.domicilio.view',
-            },
-            { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
-            { label: documentTemplatesPtBR.pageTitle, href: '/erp/juridico/modelos', permission: 'modelos.usar' },
-            { label: signaturesPtBR.pageTitle, href: '/erp/juridico/assinaturas', permission: 'assinaturas.gerir' },
-            { label: connectorsPtBR.pageTitle, href: '/erp/juridico/arquivos-externos', permission: 'conectores.usar' },
-            { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
-            { label: 'Assistente', href: '/erp/juridico/agentes', permission: 'agentes.usar' },
-            { label: memoryPtBR.pageTitle, href: '/erp/juridico/memoria', permission: 'law.memory.view' },
-            {
-                label: legalAuthoritiesText.navLabel,
-                href: '/erp/juridico/autoridades',
-                permission: 'law.cases.view',
-            },
-            {
-                label: legislationText.navLabel,
-                href: '/erp/juridico/legislacao',
-                permission: 'law.cases.view',
-            },
-            {
-                label: 'Credenciais de tribunais',
-                href: '/erp/juridico/cofre',
-                permission: 'law.credentials.view',
-            },
-            { label: 'Calculadoras Jurídicas', href: '/erp/juridico/calculadoras', permission: 'calculadoras.usar' },
-            { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento', permission: 'monitoramento.gerir' },
-            { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria', permission: 'jurimetria.ver' },
-        ],
-    },
-    {
-        title: ptBR.areas.adm,
-        items: [
-            { label: 'Agenda & Tarefas', href: '/erp/adm/agenda' },
-            { label: 'Finanças', href: '/erp/adm/financas' },
-            { label: impostosPtBR.pageTitle, href: '/erp/adm/impostos', permission: 'impostos.ver' },
-            { label: 'Usuários & Perfis', href: '/adm/users' },
-            { label: 'Solicitações LGPD', href: '/adm/lgpd', permission: 'lgpd.gerir' },
-            { label: 'Governança LGPD', href: '/adm/lgpd/governanca', permission: 'lgpd.gerir' },
-            { label: 'Incidentes de segurança', href: '/adm/incidentes', permission: 'lgpd.gerir' },
-            { label: 'Política de segurança', href: '/adm/seguranca', administratorOnly: true },
-            { label: 'Postura de segurança', href: '/adm/seguranca/postura', administratorOnly: true },
-            { label: 'Acesso emergencial', href: '/adm/acesso-emergencial' },
-            { label: 'Minha conta (2FA)', href: '/seguranca/2fa' },
-            // Any active member manages their own tokens; the page shows webhooks only to administrators (#221).
-            { label: publicApiText.navLabel, href: '/adm/api' },
-            { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
-            { label: 'Relatórios', href: '/erp/relatorios', permission: 'relatorios.ver' },
-        ],
-    },
-];
+const MAIN: NavSection = {
+    id: 'principal',
+    label: 'Início',
+    icon: 'home',
+    title: '',
+    items: [
+        { label: 'Início', href: '/erp', icon: 'home' },
+        {
+            label: 'Agenda',
+            icon: 'calendar',
+            children: [
+                { label: ptBR.areas.law, href: '/erp/juridico/agenda' },
+                { label: 'CRM', href: '/erp/crm/agenda' },
+                { label: 'Administrativo', href: '/erp/adm/agenda' },
+            ],
+        },
+        { label: 'Caixa de entrada', href: '/erp/notificacoes', icon: 'inbox' },
+    ],
+};
+
+const LAW: NavSection = {
+    id: 'juridico',
+    label: ptBR.areas.law,
+    icon: 'scale',
+    title: ptBR.areas.law,
+    items: [
+        { label: 'Processos', href: '/erp/juridico/processos', icon: 'briefcase' },
+        { label: 'Prazos', href: '/erp/juridico/prazos', icon: 'clock' },
+        { label: 'Audiências & Perícias', href: '/erp/juridico/audiencias-pericias', icon: 'gavel' },
+        {
+            label: 'Publicações',
+            href: '/erp/juridico/publicacoes',
+            icon: 'newspaper',
+            permission: 'law.publications.view',
+        },
+        {
+            label: 'Domicílio Eletrônico',
+            href: '/erp/juridico/domicilio',
+            icon: 'mail',
+            permission: 'law.domicilio.view',
+        },
+        {
+            label: 'Processos parados',
+            href: '/erp/juridico/processos-parados',
+            icon: 'pause',
+            permission: 'law.cases.view',
+        },
+        { label: 'Horas', href: '/erp/horas', icon: 'timer', permission: 'timesheet.log' },
+        {
+            label: 'Tribunais',
+            icon: 'building',
+            children: [
+                { label: filingText.navLabel, href: '/erp/juridico/peticionamento', permission: 'law.cases.view' },
+                { label: credentialsText.navLabel, href: '/erp/juridico/certificados', permission: 'law.cases.view' },
+                { label: 'Credenciais de tribunais', href: '/erp/juridico/cofre', permission: 'law.credentials.view' },
+                { label: 'Calendário forense', href: '/erp/juridico/calendario', permission: 'law.calendar.view' },
+                {
+                    label: 'Monitoramento Público',
+                    href: '/erp/juridico/monitoramento',
+                    permission: 'monitoramento.gerir',
+                },
+            ],
+        },
+        {
+            label: 'Documentos',
+            icon: 'folder',
+            children: [
+                { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
+                { label: documentTemplatesPtBR.pageTitle, href: '/erp/juridico/modelos', permission: 'modelos.usar' },
+                { label: signaturesPtBR.pageTitle, href: '/erp/juridico/assinaturas', permission: 'assinaturas.gerir' },
+                {
+                    label: connectorsPtBR.pageTitle,
+                    href: '/erp/juridico/arquivos-externos',
+                    permission: 'conectores.usar',
+                },
+            ],
+        },
+    ],
+};
+
+const AI: NavSection = {
+    id: 'ia',
+    label: 'IA jurídica',
+    icon: 'sparkles',
+    title: 'IA jurídica',
+    items: [
+        { label: 'Assistente', href: '/erp/juridico/agentes', icon: 'sparkles', permission: 'agentes.usar' },
+        {
+            label: legalAuthoritiesText.navLabel,
+            href: '/erp/juridico/autoridades',
+            icon: 'book',
+            permission: 'law.cases.view',
+        },
+        {
+            label: legislationText.navLabel,
+            href: '/erp/juridico/legislacao',
+            icon: 'scroll',
+            permission: 'law.cases.view',
+        },
+        { label: memoryPtBR.pageTitle, href: '/erp/juridico/memoria', icon: 'layers', permission: 'law.memory.view' },
+        {
+            label: 'Calculadoras Jurídicas',
+            href: '/erp/juridico/calculadoras',
+            icon: 'calculator',
+            permission: 'calculadoras.usar',
+        },
+        {
+            label: 'Analytics & Jurimetria',
+            href: '/erp/juridico/jurimetria',
+            icon: 'chart',
+            permission: 'jurimetria.ver',
+        },
+    ],
+};
+
+const CLIENTS: NavSection = {
+    id: 'clientes',
+    label: 'Clientes',
+    icon: 'users',
+    title: 'Clientes',
+    items: [
+        { label: funnelText.title, href: '/erp/crm/funil', icon: 'funnel', permission: 'crm.contacts.view' },
+        { label: crm.contacts, href: '/erp/crm/contacts', icon: 'users', permission: 'crm.contacts.view' },
+        {
+            label: followUpText.title,
+            href: '/erp/crm/follow-ups',
+            icon: 'repeat',
+            permission: 'crm.contacts.view',
+            requiresFollowUpEligibility: true,
+        },
+        { label: 'Entradas', href: '/erp/crm/captura', icon: 'download', permission: 'crm.contacts.view' },
+        { label: whatsappText.inboxTitle, href: '/erp/crm/whatsapp', icon: 'message', permission: 'whatsapp.gerir' },
+        { label: crm.triage, href: '/erp/crm/triagem', icon: 'checklist', permission: 'crm.contacts.manage' },
+        {
+            label: 'Gestão do CRM',
+            icon: 'settings',
+            children: [
+                { label: checklistText.templates, href: '/erp/crm/checklist-templates', administratorOnly: true },
+                { label: retentionText.records, href: '/erp/crm/registros-de-conflito', administratorOnly: true },
+                { label: reportText.title, href: '/erp/crm/relatorios', administratorOnly: true },
+            ],
+        },
+    ],
+};
+
+const FINANCE: NavSection = {
+    id: 'financeiro',
+    label: financeText.title,
+    icon: 'wallet',
+    title: financeText.title,
+    items: [
+        { label: 'Visão geral', href: '/erp/financeiro', icon: 'wallet', permission: 'finance.view' },
+        {
+            label: 'Faturamento',
+            icon: 'receipt',
+            children: [
+                { label: invoicingText.title, href: '/erp/financeiro/faturamento', permission: 'finance.view' },
+                { label: 'Faturamento por processo', href: '/erp/juridico/faturamento' },
+                {
+                    label: 'Honorários de sucumbência',
+                    href: '/erp/financeiro/honorarios-sucumbencia',
+                    permission: 'finance.view',
+                },
+                { label: collectionText.aging, href: '/erp/financeiro/inadimplencia', permission: 'finance.view' },
+            ],
+        },
+        {
+            label: 'Caixa',
+            icon: 'landmark',
+            children: [
+                { label: collectionText.cashFlow, href: '/erp/financeiro/fluxo-de-caixa', permission: 'finance.view' },
+                { label: 'Orçamento e realizado', href: '/erp/financeiro/orcamento', permission: 'finance.view' },
+                {
+                    label: 'Valores de terceiros',
+                    href: '/erp/financeiro/valores-de-terceiros',
+                    permission: 'finance.view',
+                },
+                { label: 'Finanças', href: '/erp/adm/financas' },
+            ],
+        },
+        {
+            label: 'Contabilidade',
+            icon: 'book',
+            children: [
+                {
+                    label: 'Livros e relatórios',
+                    href: '/erp/financeiro/livros-e-relatorios',
+                    permission: 'finance.view',
+                },
+                { label: 'Exportação contábil', href: '/erp/financeiro/exportacao', administratorOnly: true },
+                { label: impostosPtBR.pageTitle, href: '/erp/adm/impostos', permission: 'impostos.ver' },
+                { label: collectionText.indices, href: '/erp/financeiro/indices', permission: 'finance.view' },
+                { label: 'Retenção documental', href: '/erp/financeiro/retencao', permission: 'finance.view' },
+            ],
+        },
+        { label: 'Relatórios', href: '/erp/relatorios', icon: 'chart', permission: 'relatorios.ver' },
+    ],
+};
+
+const ADMIN: NavSection = {
+    id: 'administracao',
+    label: 'Administração',
+    icon: 'settings',
+    title: 'Administração',
+    items: [
+        { label: 'Usuários & Perfis', href: '/adm/users', icon: 'users' },
+        {
+            label: 'LGPD',
+            icon: 'shield',
+            children: [
+                { label: 'Solicitações LGPD', href: '/adm/lgpd', permission: 'lgpd.gerir' },
+                { label: 'Governança LGPD', href: '/adm/lgpd/governanca', permission: 'lgpd.gerir' },
+                { label: 'Incidentes de segurança', href: '/adm/incidentes', permission: 'lgpd.gerir' },
+            ],
+        },
+        {
+            label: 'Segurança',
+            icon: 'lock',
+            children: [
+                { label: 'Política de segurança', href: '/adm/seguranca', administratorOnly: true },
+                { label: 'Postura de segurança', href: '/adm/seguranca/postura', administratorOnly: true },
+                { label: 'Acesso emergencial', href: '/adm/acesso-emergencial' },
+            ],
+        },
+        {
+            label: 'Integrações',
+            icon: 'plug',
+            children: [
+                // Any active member manages their own tokens; the page shows webhooks only to administrators (#221).
+                { label: publicApiText.navLabel, href: '/adm/api' },
+                { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
+            ],
+        },
+    ],
+};
+
+export const NAV_SECTIONS: NavSection[] = [MAIN, LAW, AI, CLIENTS, FINANCE, ADMIN];
+
+/** The personal account page, reached from the sidebar account menu (not a section link). */
+export const ACCOUNT_PATH = '/seguranca/2fa';
 
 export type SiteIdentityChecklist = { missing: Array<keyof typeof siteIdentityText.missing> };
 export const SITE_IDENTITY_PATH = '/adm/site-identity';
@@ -194,19 +350,55 @@ export function canSeeNavItem(item: NavItem, auth: NavAuth | undefined): boolean
     );
 }
 
+/** Keeps the links the user may open; a group survives only with at least one visible child. */
+function filterItems(items: NavItem[], auth: NavAuth | undefined): NavItem[] {
+    return items.flatMap((item) => {
+        if (!item.children) return canSeeNavItem(item, auth) ? [item] : [];
+        const children = filterItems(item.children, auth);
+        return children.length > 0 ? [{ ...item, children }] : [];
+    });
+}
+
 /**
  * Sections with only the links this user may open. The site-identity settings link is added to
- * ADM when the server shares the checklist; sections left empty are dropped.
+ * Administração when the server shares the checklist; sections left empty are dropped.
  */
 export function visibleNavSections(
     auth: NavAuth | undefined,
     siteIdentity: SiteIdentityChecklist | null | undefined,
 ): NavSection[] {
     return NAV_SECTIONS.map((section) => {
-        const items = section.items.filter((item) => canSeeNavItem(item, auth));
-        if (section.title === ptBR.areas.adm && siteIdentity) {
-            items.push({ label: siteIdentityText.settings, href: SITE_IDENTITY_PATH });
+        const items = filterItems(section.items, auth);
+        if (section.id === 'administracao' && siteIdentity) {
+            items.push({ label: siteIdentityText.settings, href: SITE_IDENTITY_PATH, icon: 'globe' });
         }
         return { ...section, items };
     }).filter((section) => section.items.length > 0);
+}
+
+export type NavLink = NavItem & { href: string; group: string | undefined };
+
+/** Every link of the items (groups flattened), with the group it sits in. */
+export function flattenNavItems(items: NavItem[], group?: string): NavLink[] {
+    return items.flatMap((item) => {
+        if (item.children) return flattenNavItems(item.children, item.label);
+        return item.href ? [{ ...item, href: item.href, group }] : [];
+    });
+}
+
+/** Whether the group (or any of its descendants) holds the current page. */
+export function containsHref(item: NavItem, currentPath: string): boolean {
+    return flattenNavItems([item]).some((link) => link.href === currentPath);
+}
+
+/** The module holding the current page (longest matching link wins); Início when none does. */
+export function moduleOf(sections: NavSection[], currentPath: string): string {
+    let best = { id: sections[0]?.id ?? '', length: -1 };
+    for (const section of sections) {
+        for (const link of flattenNavItems(section.items)) {
+            const hit = currentPath === link.href || currentPath.startsWith(`${link.href}/`);
+            if (hit && link.href.length > best.length) best = { id: section.id, length: link.href.length };
+        }
+    }
+    return best.id;
 }

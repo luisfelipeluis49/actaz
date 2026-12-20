@@ -1,7 +1,8 @@
 import { router } from '@inertiajs/react';
-import { type ChangeEvent, type FormEvent, useState } from 'react';
+import { type ChangeEvent, type FormEvent, type ReactNode, useState } from 'react';
 
-import { Button, Card, FormField, Input, Select, type SelectOption } from '@/components/ui';
+import { GlassButton } from '@/components/liquid-glass';
+import { Input, Select, type SelectOption } from '@/components/ui';
 
 import { caseStatusLabels, caseTypeLabels, clientPoloOptions } from '../../../i18n/cases';
 
@@ -62,6 +63,28 @@ interface Props {
     clientPolos: string[];
 }
 
+/** A toolbar control: visually unlabelled (the placeholder names it), but labelled for assistive tech. */
+function ToolbarField({
+    id,
+    label,
+    className,
+    children,
+}: {
+    id: string;
+    label: string;
+    className: string;
+    children: ReactNode;
+}) {
+    return (
+        <div className={className}>
+            <label htmlFor={id} className="sr-only">
+                {label}
+            </label>
+            {children}
+        </div>
+    );
+}
+
 function FilterSelect({
     id,
     label,
@@ -76,22 +99,29 @@ function FilterSelect({
     state: Props['state'];
 }) {
     return (
-        <FormField id={id} label={label}>
-            <Select value={state.form[id]} onChange={state.change(id)} placeholder={empty} options={options} />
-        </FormField>
+        <ToolbarField id={id} label={label} className="w-40">
+            <Select
+                id={id}
+                value={state.form[id]}
+                onChange={state.change(id)}
+                placeholder={`${label}: ${empty.toLowerCase()}`}
+                options={options}
+            />
+        </ToolbarField>
     );
 }
 
 function SearchField({ state }: { state: Props['state'] }) {
     return (
-        <FormField id="q" label="Buscar" className="md:col-span-3 lg:col-span-2">
+        <ToolbarField id="q" label="Buscar" className="w-full sm:w-72">
             <Input
+                id="q"
                 type="search"
                 value={state.form.q}
                 onChange={state.change('q')}
                 placeholder="Número CNJ, título ou cliente"
             />
-        </FormField>
+        </ToolbarField>
     );
 }
 
@@ -141,7 +171,7 @@ function FilterFields({ state, members, practiceAreas, clientPolos }: Props) {
     );
 }
 
-/** Search and filters above the case table (#26). */
+/** Search and filters toolbar above the case table (#26): one 40px row of controls that wraps. */
 export default function CaseFiltersForm(props: Props) {
     const { state } = props;
     const submit = (event: FormEvent) => {
@@ -150,23 +180,19 @@ export default function CaseFiltersForm(props: Props) {
     };
 
     return (
-        <Card as="div" className="mb-6 p-4">
-            <form
-                role="search"
-                aria-label="Buscar casos"
-                onSubmit={submit}
-                className="grid gap-3 md:grid-cols-3 lg:grid-cols-7"
-            >
-                <FilterFields {...props} />
-                <div className="flex gap-2 md:col-span-3 lg:col-span-7">
-                    <Button type="submit">Filtrar</Button>
-                    {state.hasFilters && (
-                        <Button variant="secondary" onClick={state.clear}>
-                            Limpar filtros
-                        </Button>
-                    )}
-                </div>
-            </form>
-        </Card>
+        <form
+            role="search"
+            aria-label="Buscar casos"
+            onSubmit={submit}
+            className="mb-4 flex flex-wrap items-center gap-2"
+        >
+            <FilterFields {...props} />
+            <GlassButton type="submit">Filtrar</GlassButton>
+            {state.hasFilters && (
+                <GlassButton type="button" onClick={state.clear}>
+                    Limpar filtros
+                </GlassButton>
+            )}
+        </form>
     );
 }
