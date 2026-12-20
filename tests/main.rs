@@ -19,6 +19,7 @@ mod agenda;
 mod agent_routing;
 mod agent_runtime;
 mod api;
+mod assisted_filing;
 mod caderno_reconciliation;
 mod calculators;
 mod channel_capture;

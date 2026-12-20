@@ -1,0 +1,361 @@
+//! Shared transactional and metadata helpers for `court_filing::workflow`.
+
+use laravel::crypt;
+use laravel::db::Transaction;
+
+use crate::models::deadline_workflow::invalid;
+use crate::models::filing_package::{
+    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_HANDOFF_REQUIRED,
+    STATUS_READY_FOR_CONFIRMATION, SealedFilingPackageMetadata,
+};
+use crate::models::{
+    Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
+};
+use crate::services::court_filing::checklist::{PreflightAttachmentInput, profile_for_cnj};
+use crate::services::court_filing::workflow::CreatePackageInput;
+use crate::support::cnj::CnjNumber;
+
+pub(super) struct StoredMetadata {
+    pub title: String,
+    pub cnj_number: String,
+    pub classe_processual: Option<String>,
+    pub assunto_processual: Option<String>,
+    pub notes: Option<String>,
+    pub sealed_metadata_encrypted: Option<String>,
+}
+
+pub(super) async fn lock_package(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+) -> laravel::Result<FilingPackage> {
+    tx.query("SELECT * FROM filing_packages WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(package_id)
+        .select_as::<FilingPackage>()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| laravel::abort(404))
+}
+
+pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {
+    if package.is_terminal() {
+        return Err(invalid(
+            "status",
+            "Este pacote de peticionamento já foi encerrado e não aceita alterações.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_revision(package: &FilingPackage, expected: i64) -> laravel::Result<()> {
+    if package.revision != expected {
+        return Err(laravel::abort_with(
+            409,
+            "O pacote foi atualizado em outra aba. Recarregue a página antes de continuar.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_confirmable(package: &FilingPackage) -> laravel::Result<()> {
+    let valid_state = matches!(
+        package.status.as_str(),
+        STATUS_READY_FOR_CONFIRMATION | STATUS_HANDOFF_REQUIRED
+    );
+    if !package.preflight_passed || !valid_state {
+        return Err(invalid(
+            "status",
+            "Execute e aprove a conferência prévia (pre-check) antes de confirmar o pacote.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn load_preflight_attachments(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+) -> laravel::Result<Vec<PreflightAttachmentInput>> {
+    let rows = tx
+        .query(
+            "SELECT * FROM filing_package_attachments
+             WHERE firm_id = $1 AND filing_package_id = $2
+             ORDER BY position ASC, id ASC",
+        )
+        .bind(firm_id)
+        .bind(package_id)
+        .select_as::<FilingPackageAttachment>()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| PreflightAttachmentInput {
+            position: row.position,
+            role: row.role,
+            mime_type: row.mime_type,
+            size_bytes: row.size_bytes,
+            document_sha256: row.document_sha256,
+        })
+        .collect())
+}
+
+pub(super) async fn log_package_event(
+    firm_id: i64,
+    actor_id: i64,
+    action: &str,
+    package_id: i64,
+    metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_id),
+        action,
+        Some("filing_package"),
+        Some(package_id),
+        metadata,
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn validate_create_input(legal_case: &LegalCase, input: &CreatePackageInput) -> laravel::Result<()> {
+    let title = input.title.trim();
+    if title.is_empty() || title.chars().count() > 255 {
+        return Err(invalid("title", "Informe um título válido com até 255 caracteres."));
+    }
+    if !PETITION_KINDS.contains(&input.petition_kind.as_str()) {
+        return Err(invalid("petition_kind", "Selecione um tipo de petição válido."));
+    }
+    if let Some(deadline_id) = input.deadline_id {
+        let exists = Deadline::query()
+            .filter(
+                Deadline::id.eq(deadline_id)
+                    & Deadline::firm_id.eq(legal_case.firm_id)
+                    & Deadline::legal_case_id.eq(legal_case.id),
+            )
+            .exists()
+            .await?;
+        if !exists {
+            return Err(invalid(
+                "deadline_id",
+                "O prazo selecionado não pertence a este processo.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn resolve_cnj_input(legal_case: &LegalCase, override_cnj: Option<&str>) -> String {
+    if let Some(raw) = override_cnj.map(str::trim).filter(|s| !s.is_empty()) {
+        return raw.to_string();
+    }
+    legal_case.text().case_number.unwrap_or_default()
+}
+
+pub(super) fn classify_cnj_fields(cnj_raw: &str) -> (String, String, String) {
+    match CnjNumber::parse(cnj_raw) {
+        Ok(cnj) => {
+            let profile = profile_for_cnj(&cnj);
+            (cnj.to_string(), profile.court_code, profile.court_system.to_string())
+        }
+        Err(_) => (cnj_raw.trim().to_string(), "0.00".to_string(), "other".to_string()),
+    }
+}
+
+pub(super) fn prepare_stored_metadata(
+    sealed: bool,
+    input: &CreatePackageInput,
+    normalized_cnj: &str,
+) -> laravel::Result<StoredMetadata> {
+    let title = input.title.trim().to_string();
+    let classe = trim_opt(input.classe_processual.as_deref());
+    let assunto = trim_opt(input.assunto_processual.as_deref());
+    let notes = trim_opt(input.notes.as_deref());
+    if sealed {
+        let payload = SealedFilingPackageMetadata {
+            title,
+            cnj_number: normalized_cnj.to_string(),
+            classe_processual: classe,
+            assunto_processual: assunto,
+            notes,
+        };
+        let encoded = serde_json::to_string(&payload).map_err(|_| laravel::abort(500))?;
+        return Ok(StoredMetadata {
+            title: SEALED_PACKAGE_PLACEHOLDER.to_string(),
+            cnj_number: String::new(),
+            classe_processual: None,
+            assunto_processual: None,
+            notes: None,
+            sealed_metadata_encrypted: Some(crypt::encrypt_string(&encoded)?),
+        });
+    }
+    Ok(StoredMetadata {
+        title,
+        cnj_number: normalized_cnj.to_string(),
+        classe_processual: classe,
+        assunto_processual: assunto,
+        notes,
+        sealed_metadata_encrypted: None,
+    })
+}
+
+pub(super) async fn insert_package_row(
+    tx: &mut Transaction<'_>,
+    legal_case: &LegalCase,
+    actor: &User,
+    input: &CreatePackageInput,
+    stored: &StoredMetadata,
+    court_code: &str,
+    court_system: &str,
+) -> laravel::Result<i64> {
+    tx.query(
+        "INSERT INTO filing_packages (
+            firm_id, legal_case_id, deadline_id, title, cnj_number, court_code, court_system,
+            petition_kind, classe_processual, assunto_processual, notes, sealed_metadata_encrypted,
+            status, double_check_required, created_by_user_id, created_at, updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW(),NOW())
+        RETURNING id",
+    )
+    .bind(legal_case.firm_id)
+    .bind(legal_case.id)
+    .bind(input.deadline_id)
+    .bind(&stored.title)
+    .bind(&stored.cnj_number)
+    .bind(court_code)
+    .bind(court_system)
+    .bind(&input.petition_kind)
+    .bind(&stored.classe_processual)
+    .bind(&stored.assunto_processual)
+    .bind(&stored.notes)
+    .bind(&stored.sealed_metadata_encrypted)
+    .bind(STATUS_DRAFT)
+    .bind(input.double_check_required)
+    .bind(actor.id)
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
+}
+
+pub(super) async fn load_attachable_document(
+    legal_case: &LegalCase,
+    actor: &User,
+    vault_document_id: i64,
+) -> laravel::Result<VaultDocument> {
+    let doc = VaultDocument::query()
+        .filter(
+            VaultDocument::id.eq(vault_document_id)
+                & VaultDocument::firm_id.eq(legal_case.firm_id)
+                & VaultDocument::deleted_at.is_null()
+                & VaultDocument::erased_at.is_null(),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if !doc.is_visible_to(actor).await? {
+        return Err(laravel::abort(404));
+    }
+    if let Some(doc_case_id) = doc.legal_case_id
+        && doc_case_id != legal_case.id
+    {
+        return Err(invalid(
+            "vault_document_id",
+            "O documento selecionado pertence a outro processo.",
+        ));
+    }
+    Ok(doc)
+}
+
+pub(super) fn resolve_attachment_label(doc: &VaultDocument, explicit: Option<&str>) -> laravel::Result<String> {
+    if let Some(text) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        if text.chars().count() > 255 {
+            return Err(invalid("label", "O rótulo do anexo deve ter até 255 caracteres."));
+        }
+        return Ok(text.to_string());
+    }
+    crate::services::vault::title(doc)
+}
+
+pub(super) fn prepare_attachment_label(sealed: bool, label: &str) -> laravel::Result<(String, Option<String>)> {
+    if sealed {
+        return Ok((
+            SEALED_ATTACHMENT_PLACEHOLDER.to_string(),
+            Some(crypt::encrypt_string(label)?),
+        ));
+    }
+    Ok((label.to_string(), None))
+}
+
+pub(super) async fn next_attachment_position(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+) -> laravel::Result<i32> {
+    let max_pos = tx
+        .query(
+            "SELECT COALESCE(MAX(position), 0) FROM filing_package_attachments
+             WHERE firm_id = $1 AND filing_package_id = $2",
+        )
+        .bind(firm_id)
+        .bind(package_id)
+        .scalar::<i32>()
+        .await?
+        .unwrap_or(0);
+    Ok(max_pos + 1)
+}
+
+pub(super) async fn insert_attachment_row(
+    tx: &mut Transaction<'_>,
+    package: &FilingPackage,
+    doc: &VaultDocument,
+    role: &str,
+    position: i32,
+    plain_label: &str,
+    sealed_label: Option<&str>,
+) -> laravel::Result<i64> {
+    tx.query(
+        "INSERT INTO filing_package_attachments (
+            firm_id, filing_package_id, vault_document_id, role, position, label,
+            sealed_label_encrypted, document_sha256, size_bytes, mime_type, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
+        RETURNING id",
+    )
+    .bind(package.firm_id)
+    .bind(package.id)
+    .bind(doc.id)
+    .bind(role)
+    .bind(position)
+    .bind(plain_label)
+    .bind(sealed_label)
+    .bind(&doc.sha256)
+    .bind(doc.size_bytes)
+    .bind(&doc.mime_type)
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
+}
+
+pub(super) async fn invalidate_confirmation(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE filing_packages
+         SET status = $1, preflight_passed = FALSE,
+             confirmed_by_user_id = NULL, confirmed_at = NULL, confirmation_sha256 = NULL,
+             double_checked_by_user_id = NULL, double_checked_at = NULL,
+             revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = $2 AND id = $3",
+    )
+    .bind(STATUS_DRAFT)
+    .bind(firm_id)
+    .bind(package_id)
+    .update()
+    .await?;
+    Ok(())
+}
+
+fn trim_opt(value: Option<&str>) -> Option<String> {
+    value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}

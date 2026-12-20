@@ -1,0 +1,272 @@
+//! Assisted court-filing packages, attachments, and attempts (#212, ADR 0079).
+
+use laravel::auth::policy;
+use laravel::crypt::Encrypted;
+use laravel::model::model;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::models::{FirmUser, LegalCase, User};
+
+pub const STATUS_DRAFT: &str = "draft";
+pub const STATUS_READY_FOR_CONFIRMATION: &str = "ready_for_confirmation";
+pub const STATUS_CONFIRMED: &str = "confirmed";
+pub const STATUS_FILED: &str = "filed";
+pub const STATUS_HANDOFF_REQUIRED: &str = "handoff_required";
+pub const STATUS_CANCELLED: &str = "cancelled";
+
+pub const PACKAGE_STATUSES: [&str; 6] = [
+    STATUS_DRAFT,
+    STATUS_READY_FOR_CONFIRMATION,
+    STATUS_CONFIRMED,
+    STATUS_FILED,
+    STATUS_HANDOFF_REQUIRED,
+    STATUS_CANCELLED,
+];
+
+pub const PETITION_KINDS: [&str; 6] = [
+    "peticao_inicial",
+    "contestacao",
+    "recurso",
+    "manifestacao",
+    "cumprimento",
+    "outro",
+];
+
+pub const ATTACHMENT_ROLES: [&str; 5] = ["petition", "procuracao", "evidence", "guia", "other"];
+
+pub const ATTEMPT_STATUS_SUBMITTED: &str = "submitted";
+pub const ATTEMPT_STATUS_FAILED: &str = "failed";
+pub const ATTEMPT_STATUS_HANDOFF_REQUIRED: &str = "handoff_required";
+
+pub const SEALED_PACKAGE_PLACEHOLDER: &str = "Pacote sigiloso";
+pub const SEALED_ATTACHMENT_PLACEHOLDER: &str = "Anexo sigiloso";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SealedFilingPackageMetadata {
+    pub title: String,
+    pub cnj_number: String,
+    pub classe_processual: Option<String>,
+    pub assunto_processual: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolvedPackageMetadata {
+    pub title: String,
+    pub cnj_number: String,
+    pub classe_processual: Option<String>,
+    pub assunto_processual: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[model]
+pub struct FilingPackage {
+    pub id: i64,
+    pub firm_id: i64,
+    pub legal_case_id: i64,
+    pub deadline_id: Option<i64>,
+    pub title: String,
+    pub cnj_number: String,
+    pub court_code: String,
+    pub court_system: String,
+    pub petition_kind: String,
+    pub classe_processual: Option<String>,
+    pub assunto_processual: Option<String>,
+    pub notes: Option<String>,
+    #[default]
+    #[serde(skip)]
+    pub sealed_metadata_encrypted: Option<Encrypted<String>>,
+    #[default]
+    pub status: String,
+    #[default]
+    pub preflight_passed: bool,
+    #[default]
+    pub preflight_report: serde_json::Value,
+    pub created_by_user_id: Option<i64>,
+    pub confirmed_by_user_id: Option<i64>,
+    pub confirmed_at: Option<Timestamp>,
+    pub confirmation_sha256: Option<String>,
+    #[default]
+    pub double_check_required: bool,
+    pub double_checked_by_user_id: Option<i64>,
+    pub double_checked_at: Option<Timestamp>,
+    pub filed_by_user_id: Option<i64>,
+    pub filed_at: Option<Timestamp>,
+    #[default]
+    #[serde(skip)]
+    pub protocol_number_encrypted: Option<Encrypted<String>>,
+    pub filing_proof_id: Option<i64>,
+    pub receipt_vault_document_id: Option<i64>,
+    #[default]
+    pub revision: i64,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[model]
+pub struct FilingPackageAttachment {
+    pub id: i64,
+    pub firm_id: i64,
+    pub filing_package_id: i64,
+    pub vault_document_id: i64,
+    pub role: String,
+    pub position: i32,
+    pub label: String,
+    #[default]
+    #[serde(skip)]
+    pub sealed_label_encrypted: Option<Encrypted<String>>,
+    pub document_sha256: String,
+    pub size_bytes: i64,
+    pub mime_type: String,
+    pub created_at: Timestamp,
+}
+
+#[model]
+pub struct FilingAttempt {
+    pub id: i64,
+    pub firm_id: i64,
+    pub filing_package_id: i64,
+    pub filer_channel: String,
+    pub actor_user_id: Option<i64>,
+    pub status: String,
+    pub error_code: Option<String>,
+    pub receipt_sha256: Option<String>,
+    pub created_at: Timestamp,
+}
+
+pub struct FilingPackagePolicy;
+
+#[policy]
+impl FilingPackagePolicy {
+    pub async fn view_any(user: &User, firm_id: &i64) -> bool {
+        FirmUser::user_has_permission(user.id, *firm_id, "law.cases.view")
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn create(user: &User, firm_id: &i64) -> bool {
+        FirmUser::user_has_permission(user.id, *firm_id, "law.cases.manage")
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn view(user: &User, package: &FilingPackage) -> bool {
+        FirmUser::user_has_permission(user.id, package.firm_id, "law.cases.view")
+            .await
+            .unwrap_or(false)
+            && LegalCase::can_view_id(user.id, package.firm_id, Some(package.legal_case_id))
+                .await
+                .unwrap_or(false)
+    }
+
+    pub async fn manage(user: &User, package: &FilingPackage) -> bool {
+        FirmUser::user_has_permission(user.id, package.firm_id, "law.cases.manage")
+            .await
+            .unwrap_or(false)
+            && LegalCase::can_view_id(user.id, package.firm_id, Some(package.legal_case_id))
+                .await
+                .unwrap_or(false)
+    }
+
+    pub async fn double_check(user: &User, package: &FilingPackage) -> bool {
+        FirmUser::user_has_permission(user.id, package.firm_id, "law.deadlines.double_check")
+            .await
+            .unwrap_or(false)
+            && LegalCase::can_view_id(user.id, package.firm_id, Some(package.legal_case_id))
+                .await
+                .unwrap_or(false)
+    }
+}
+
+impl FilingPackage {
+    /// Returns the package and its case if the user may see it; uniform 404 otherwise.
+    pub async fn find_visible(
+        user: &User,
+        firm_id: i64,
+        package_id: i64,
+    ) -> laravel::Result<(FilingPackage, LegalCase)> {
+        let package = FilingPackage::query()
+            .filter(
+                FilingPackage::id.eq(package_id)
+                    & FilingPackage::firm_id.eq(firm_id)
+                    & FilingPackage::legal_case_id.is_in(LegalCase::visible_ids(user.id, firm_id)),
+            )
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let legal_case = LegalCase::find_visible(user.id, firm_id, package.legal_case_id).await?;
+        Ok((package, legal_case))
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(self.status.as_str(), STATUS_FILED | STATUS_CANCELLED)
+    }
+
+    pub fn resolved_metadata(&self) -> laravel::Result<ResolvedPackageMetadata> {
+        if let Some(encrypted) = &self.sealed_metadata_encrypted {
+            let meta: SealedFilingPackageMetadata =
+                serde_json::from_str(encrypted.as_str()).map_err(|_| laravel::abort(500))?;
+            return Ok(ResolvedPackageMetadata {
+                title: meta.title,
+                cnj_number: meta.cnj_number,
+                classe_processual: meta.classe_processual,
+                assunto_processual: meta.assunto_processual,
+                notes: meta.notes,
+            });
+        }
+        Ok(ResolvedPackageMetadata {
+            title: self.title.clone(),
+            cnj_number: self.cnj_number.clone(),
+            classe_processual: self.classe_processual.clone(),
+            assunto_processual: self.assunto_processual.clone(),
+            notes: self.notes.clone(),
+        })
+    }
+
+    pub fn protocol_number_text(&self) -> Option<String> {
+        self.protocol_number_encrypted.as_ref().map(|v| v.as_str().to_string())
+    }
+}
+
+impl FilingPackageAttachment {
+    pub fn resolved_label(&self) -> String {
+        self.sealed_label_encrypted
+            .as_ref()
+            .map(|v| v.as_str().to_string())
+            .unwrap_or_else(|| self.label.clone())
+    }
+}
+
+pub fn petition_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "peticao_inicial" => "Petição inicial",
+        "contestacao" => "Contestação",
+        "recurso" => "Recurso",
+        "manifestacao" => "Manifestação",
+        "cumprimento" => "Cumprimento de sentença",
+        _ => "Outro",
+    }
+}
+
+pub fn attachment_role_label(role: &str) -> &'static str {
+    match role {
+        "petition" => "Petição principal",
+        "procuracao" => "Procuração",
+        "evidence" => "Documento / Prova",
+        "guia" => "Guia / Custas",
+        _ => "Outro anexo",
+    }
+}
+
+pub fn status_label(status: &str) -> &'static str {
+    match status {
+        STATUS_DRAFT => "Rascunho",
+        STATUS_READY_FOR_CONFIRMATION => "Pronto para confirmação",
+        STATUS_CONFIRMED => "Confirmado",
+        STATUS_FILED => "Protocolado",
+        STATUS_HANDOFF_REQUIRED => "Ação manual necessária",
+        STATUS_CANCELLED => "Cancelado",
+        _ => "Desconhecido",
+    }
+}
