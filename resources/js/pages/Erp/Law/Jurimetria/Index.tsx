@@ -18,6 +18,7 @@ interface Props {
     firm: { name: string };
     filters: JurimetriaFilters;
     members: { id: number; name: string }[];
+    client_polos: string[];
     overview: {
         total: Summary | null;
         distribution: { outcome: string; n: number }[];
@@ -60,7 +61,8 @@ function SummarySection({ total, filters }: { total: Summary | null; filters: Ju
     );
 }
 
-export default function JurimetriaIndex({ firm, filters, members, overview, open_cases, estimate }: Props) {
+export default function JurimetriaIndex(props: Props) {
+    const { firm, filters, members, client_polos, overview, open_cases, estimate } = props;
     const state = useJurimetriaForm(filters);
     const total = overview.total;
     return (
@@ -72,7 +74,7 @@ export default function JurimetriaIndex({ firm, filters, members, overview, open
                     <p className="text-sm text-foreground-muted">{t.intro}</p>
                     <p className="text-sm text-foreground-muted">{t.privacy}</p>
                 </header>
-                <JurimetriaFilterForm state={state} members={members} />
+                <JurimetriaFilterForm state={state} members={members} clientPolos={client_polos} />
                 <SummarySection total={total} filters={filters} />
                 {overview.distribution.length > 0 && <Distribution rows={overview.distribution} />}
                 {total !== null &&

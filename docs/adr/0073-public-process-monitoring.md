@@ -99,6 +99,17 @@ the owner and legal have not approved. Until they decide, monitoring of sealed c
 
 Per the owner decision of 2026-12-10 ([`docs/owner-decisions.md`](../owner-decisions.md)) and [ADR 0079](0079-court-filing-automation.md) ([#211](https://github.com/luisfelipeluis49/actaz/issues/211)):
 
-- **Public process monitoring rules in this ADR stay intact:** DataJud and court-site scraping remain banned for public process monitoring (`src/services/process_monitoring/`), and the 2026-12-10 sealed-case monitoring amendment above is unchanged.
+- **Public process monitoring rules in this ADR stay intact:** DataJud and court-site scraping remain banned for public process monitoring (`src/services/process_monitoring/`), while sealed-case monitoring is governed by the `#204` per-case admin opt-in amendment below.
 - **Court-filing automation (`src/services/court_filing/`) is governed by ADR 0079:** Official APIs/MNI are used wherever available; where no official private-lawyer filing API exists, controlled browser automation (RPA) using the **lawyer's own credentials** is permitted strictly under ADR 0079's guardrails (per-act human confirmation per `AGENTS.md §5.6`, per-court rate limits and schedules, zero CAPTCHA solving, zero circumvention of explicit court blocks, full screenshot + receipt `FilingProof`/Vault audit, and automatic fallback to Assisted Filing [#212](https://github.com/luisfelipeluis49/actaz/issues/212)).
 - A future read-only PJe MNI `consultarProcesso` adapter behind `ProcessDataSource` is permitted only after homologation validation proving strict ADR 0020 *ciência* avoidance (`incluirDocumentos = false`, no intimation-opening calls).
+
+## Amendment (2026-12-19): Per-case admin opt-in for sealed cases (#204)
+
+Per owner decision (2026-12-10), the total ban above is replaced by an **explicit, revocable per-case Administrator opt-in**:
+
+- **Default off:** every sealed case (`is_sealed = TRUE`) starts with `sealed_monitoring_opted_in = FALSE` (and sealing or re-sealing a case resets any prior opt-in). Without opt-in, `enable()` refuses the case, `candidate_cases()` excludes it, and the daily sweep skips any pre-existing monitor.
+- **Administrator-only opt-in:** only an active firm **Administrator** who can see the case (`LegalCase::find_visible` → uniform `404` otherwise, then `LegalCasePolicy::manage_sealed_monitoring`) may authorize monitoring via `POST /erp/juridico/cases/{id}/monitoramento-sigiloso/autorizar`, providing a justification (5–500 chars) and the case's `revision`.
+- **Encrypted justification & audit log:** the justification is encrypted at rest (`legal_cases.sealed_monitoring_reason_encrypted`, rotated by `sealed:rotate-keys`), and an append-only `activity_log` entry (`process_monitor.sealed_opt_in_granted`) records who, when, and `legal_case_id` without logging the sealed title, CNJ, or unencrypted reason.
+- **CNJ-only disclosure:** once opted in and monitored, `MovementQuery` still sends **only** the 20-digit CNJ number and `J.TR` court code to the aggregator. Imported movements remain encrypted at rest and notifications remain restricted to authorized visible members with no case text.
+- **Instant revocation:** an Administrator may revoke via `POST /erp/juridico/cases/{id}/monitoramento-sigiloso/revogar`. In the same database transaction, `sealed_monitoring_opted_in` is cleared, `sealed_monitoring_revoked_at/by` are stamped, any active `process_monitors` row for the case is deactivated (`active = FALSE`), and `process_monitor.sealed_opt_in_revoked` is written to `activity_log`.
+- **Member removal:** `member_removal.rs` nulls out `sealed_monitoring_opted_in_by` and `sealed_monitoring_revoked_by` when an administrator leaves the firm; audit history remains in `activity_log`.

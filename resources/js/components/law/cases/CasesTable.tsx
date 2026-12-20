@@ -1,8 +1,8 @@
 import { Link } from '@inertiajs/react';
 
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
+import { Badge, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
 
-import { caseTypeLabels, formatTimestampBR, labelFor } from '../../../i18n/cases';
+import { caseTypeLabels, clientPoloShortLabels, formatTimestampBR, labelFor } from '../../../i18n/cases';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import SealedBadge from '../SealedBadge';
 
@@ -15,6 +15,7 @@ export interface CaseRow {
     is_sealed: boolean;
     status: string;
     practice_area: string | null;
+    client_polo: string | null;
     court: string | null;
     client_name: string | null;
     responsible_name: string | null;
@@ -42,7 +43,14 @@ function CaseRowView({ row, areaLabels }: { row: CaseRow; areaLabels: Record<str
                     {row.case_type === 'judicial' ? (row.case_number ?? 'Sem número CNJ') : (row.subject ?? '—')}
                 </p>
             </TableCell>
-            <TableCell className="text-foreground-muted">{row.client_name ?? '—'}</TableCell>
+            <TableCell className="text-foreground-muted">
+                {row.client_name ?? '—'}
+                {row.client_polo && (
+                    <span className="mt-1 block">
+                        <Badge tone="neutral">{labelFor(clientPoloShortLabels, row.client_polo)}</Badge>
+                    </span>
+                )}
+            </TableCell>
             <TableCell className="text-foreground-muted">{labelFor(areaLabels, row.practice_area)}</TableCell>
             <TableCell className="text-foreground-muted">{row.responsible_name ?? '—'}</TableCell>
             <TableCell>

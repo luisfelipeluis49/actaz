@@ -26,6 +26,8 @@ import CaseDocumentRequirements, {
 import CaseMovements from '../../../../components/law/CaseMovements';
 import CaseOutcomePanel from '../../../../components/law/CaseOutcomePanel';
 import CasePortalPanel, { type PortalPublicationRow } from '../../../../components/law/CasePortalPanel';
+import CaseFilingPackagesSection from '../../../../components/law/filing/CaseFilingPackagesSection';
+import type { DossierPackageSummary } from '../../../../components/law/filing/types';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
 import { caseTypeLabels, labelFor } from '../../../../i18n/cases';
@@ -59,6 +61,7 @@ interface Props {
     portal_enabled: boolean;
     portal_status_summary: string | null;
     portal_publications: PortalPublicationRow[];
+    filing_packages?: DossierPackageSummary[];
 }
 
 function CaseHeader({ legalCase: c, canManage }: { legalCase: CaseView; canManage: boolean }) {
@@ -126,6 +129,9 @@ function MainColumn(props: Props) {
                 contacts={props.case_contacts}
                 vaultDocuments={props.case_vault_documents}
             />
+            {(judicial || (props.filing_packages?.length ?? 0) > 0) && (
+                <CaseFilingPackagesSection caseId={c.id} packages={props.filing_packages ?? []} />
+            )}
             <CaseCourtEvents caseId={c.id} />
             {judicial && <CaseMovements caseId={c.id} />}
             {judicial && <CaseStallPeriods caseId={c.id} />}

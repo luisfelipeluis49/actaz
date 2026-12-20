@@ -42,6 +42,7 @@ pub struct Fact {
     pub court: Option<String>,
     pub district: Option<String>,
     pub phase: Option<String>,
+    pub client_polo: Option<String>,
     pub responsible: Option<i64>,
     /// `pf` or `pj`, from the linked contact.
     pub client_kind: Option<&'static str>,
@@ -68,7 +69,7 @@ impl Fact {
 }
 
 /// The dimensions of the history, in display order.
-pub const DIMENSIONS: [&str; 6] = ["area", "tribunal", "fase", "responsavel", "cliente", "periodo"];
+pub const DIMENSIONS: [&str; 7] = ["area", "tribunal", "fase", "polo", "responsavel", "cliente", "periodo"];
 
 /// Aggregates over a set of facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -186,6 +187,15 @@ fn phase_label(phase: &str) -> &'static str {
     }
 }
 
+fn polo_label(polo: &str) -> &'static str {
+    match polo {
+        "ativo" => "Polo ativo",
+        "passivo" => "Polo passivo",
+        "terceiro" => "Terceiro",
+        _ => "Outro",
+    }
+}
+
 const NO_VALUE: &str = "Não informado";
 
 fn ungrouped() -> (String, String) {
@@ -204,6 +214,10 @@ fn group_of(fact: &Fact, dimension: &str, names: &Names) -> (String, String) {
             .phase
             .as_deref()
             .map_or_else(ungrouped, |phase| (phase.to_owned(), phase_label(phase).to_owned())),
+        "polo" => fact
+            .client_polo
+            .as_deref()
+            .map_or_else(ungrouped, |polo| (polo.to_owned(), polo_label(polo).to_owned())),
         "responsavel" => responsible_group(fact, names),
         "cliente" => match fact.client_kind {
             Some("pf") => ("pf".to_owned(), "Pessoa física".to_owned()),
@@ -282,149 +296,4 @@ pub fn distribution(facts: &[Fact]) -> Vec<(String, i64)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use laravel::time::civil;
-
-    use super::*;
-
-    fn fact(id: i64, outcome: &str, area: &str, court: &str) -> Fact {
-        Fact {
-            case_id: id,
-            area: Some(area.to_owned()),
-            court: Some(court.to_owned()),
-            district: None,
-            phase: Some("knowledge".to_owned()),
-            responsible: Some(1),
-            client_kind: Some("pf"),
-            outcome: outcome.to_owned(),
-            outcome_at: civil::date(2026, 6, 10),
-            opened_on: Some(civil::date(2026, 6, 1)),
-        }
-    }
-
-    fn many(count: i64, outcome: &str, area: &str, court: &str, from_id: i64) -> Vec<Fact> {
-        (0..count).map(|i| fact(from_id + i, outcome, area, court)).collect()
-    }
-
-    #[test]
-    fn wilson_matches_the_published_values() {
-        // z = 1.96. 0/10 -> [0, 27.75%], 5/10 -> [23.66%, 76.34%], 10/10 -> [72.25%, 100%].
-        assert_eq!(wilson_bp(0, 10), (0, 2775));
-        assert_eq!(wilson_bp(5, 10), (2366, 7634));
-        assert_eq!(wilson_bp(10, 10), (7225, 10000));
-        assert_eq!(wilson_bp(8, 10), (4902, 9433));
-    }
-
-    #[test]
-    fn wilson_stays_inside_the_unit_interval_and_handles_empty() {
-        assert_eq!(wilson_bp(0, 0), (0, 0));
-        assert_eq!(wilson_bp(-3, 10).0, 0);
-        assert_eq!(wilson_bp(30, 10).1, 10000);
-    }
-
-    #[test]
-    fn rates_round_half_up_in_basis_points() {
-        assert_eq!(rate_bp(1, 3), 3333);
-        assert_eq!(rate_bp(2, 3), 6667);
-        assert_eq!(rate_bp(1, 8), 1250);
-        assert_eq!(rate_bp(0, 0), 0);
-    }
-
-    #[test]
-    fn summary_defines_success_over_merits_and_settlement_over_all() {
-        let mut facts = many(3, "procedente", "a", "tj", 1);
-        facts.extend(many(1, "parcialmente_procedente", "a", "tj", 10));
-        facts.extend(many(2, "improcedente", "a", "tj", 20));
-        facts.extend(many(4, "acordo", "a", "tj", 30));
-        let refs: Vec<&Fact> = facts.iter().collect();
-        let summary = summarize(&refs);
-        assert_eq!(
-            (summary.n, summary.merits, summary.successes, summary.settlements),
-            (10, 6, 4, 4)
-        );
-        assert_eq!(summary.success_bp, Some(6667));
-        assert_eq!(summary.settlement_bp, Some(4000));
-        assert_eq!(summary.average_days, Some(9));
-    }
-
-    #[test]
-    fn rates_are_withheld_below_the_small_cell_floor() {
-        let facts = many(4, "procedente", "a", "tj", 1);
-        let refs: Vec<&Fact> = facts.iter().collect();
-        let summary = summarize(&refs);
-        assert_eq!(summary.n, 4);
-        assert_eq!(
-            (summary.success_bp, summary.settlement_bp, summary.average_days),
-            (None, None, None)
-        );
-        assert_eq!((summary.success_low_bp, summary.success_high_bp), (None, None));
-    }
-
-    #[test]
-    fn groups_below_five_cases_are_dropped_without_a_placeholder() {
-        let mut facts = many(5, "procedente", "direito-do-trabalho", "TRT", 1);
-        facts.extend(many(4, "improcedente", "direito-tributario", "TRF", 100));
-        let groups = aggregate(&facts, "area", &Names::new());
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].label, "Direito do Trabalho");
-        assert_eq!(groups[0].summary.n, 5);
-    }
-
-    #[test]
-    fn overview_reports_nothing_when_the_whole_history_is_tiny() {
-        let facts = many(4, "procedente", "a", "tj", 1);
-        let overview = overview(&facts, &Names::new());
-        assert!(overview.total.is_none());
-        assert!(overview.distribution.is_empty());
-        assert!(overview.dimensions.iter().all(|table| table.groups.is_empty()));
-    }
-
-    #[test]
-    fn distribution_drops_small_cells_and_keeps_outcome_order() {
-        let mut facts = many(6, "acordo", "a", "tj", 1);
-        facts.extend(many(5, "procedente", "a", "tj", 10));
-        facts.extend(many(2, "outro", "a", "tj", 20));
-        let rows = distribution(&facts);
-        assert_eq!(rows, vec![("procedente".to_owned(), 5), ("acordo".to_owned(), 6)]);
-    }
-
-    #[test]
-    fn estimate_needs_ten_merits_cases_and_prefers_area_and_court() {
-        let mut facts = many(6, "procedente", "a", "tj", 1);
-        facts.extend(many(4, "improcedente", "a", "tj", 10));
-        facts.extend(many(10, "improcedente", "a", "outro-tribunal", 30));
-        let found = estimate(&facts, 999, Some("a"), Some("tj")).expect("ten similar cases");
-        assert_eq!(found.basis, Basis::AreaCourt);
-        assert_eq!((found.sample, found.success_bp), (10, 6000));
-        assert_eq!((found.low_bp, found.high_bp), (3127, 8318));
-    }
-
-    #[test]
-    fn estimate_falls_back_to_the_area_and_never_reports_a_thin_sample() {
-        let mut facts = many(9, "procedente", "a", "tj", 1);
-        facts.extend(many(5, "improcedente", "a", "outro-tribunal", 30));
-        let found = estimate(&facts, 999, Some("a"), Some("tj")).expect("fourteen in the area");
-        assert_eq!(found.basis, Basis::Area);
-        assert_eq!(found.sample, 14);
-        assert!(estimate(&facts[..9], 999, Some("a"), Some("tj")).is_none());
-        assert!(estimate(&facts, 999, Some("outra-area"), Some("tj")).is_none());
-        assert!(estimate(&facts, 999, None, Some("tj")).is_none());
-    }
-
-    #[test]
-    fn estimate_excludes_the_selected_case_itself() {
-        let facts = many(10, "procedente", "a", "tj", 1);
-        assert!(estimate(&facts, 3, Some("a"), Some("tj")).is_none());
-        assert!(estimate(&facts, 99, Some("a"), Some("tj")).is_some());
-    }
-
-    #[test]
-    fn filter_applies_period_and_responsible() {
-        let mut facts = many(3, "procedente", "a", "tj", 1);
-        facts[0].responsible = Some(2);
-        facts[1].outcome_at = civil::date(2025, 1, 1);
-        let kept = filter(facts, civil::date(2026, 6, 1), civil::date(2026, 7, 1), Some(1));
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].case_id, 3);
-    }
-}
+mod tests;

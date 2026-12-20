@@ -1,0 +1,140 @@
+//! Assisted and automated court-filing foundation (#212, ADR 0079).
+//!
+//! All filing channels (manual assisted filing today, MNI/RPA adapters in #359) share the
+//! `CourtFiler` trait, deterministic pre-flight checklist, mandatory human confirmation,
+//! and Vault / `FilingProof` receipt persistence.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use laravel::db;
+use laravel::time::Timestamp;
+
+pub mod checklist;
+pub mod fake;
+pub mod manual;
+pub mod reseal;
+pub mod rotation;
+pub mod workflow;
+mod workflow_helpers;
+mod workflow_receipt;
+mod workflow_submit;
+
+pub use fake::FakeCourtFiler;
+pub use manual::ManualCourtFiler;
+pub use reseal::reseal_for_case;
+pub use rotation::rotate_encrypted_fields;
+pub use workflow::{
+    AttachDocumentInput, CreatePackageInput, SubmitOutcome, attach_document, cancel_package, confirm_package,
+    create_package, double_check_package, remove_attachment, run_preflight, submit_filing,
+};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+#[derive(Clone, Debug)]
+pub struct FilingAttachmentSpec {
+    pub position: i32,
+    pub role: String,
+    pub document_sha256: String,
+    pub size_bytes: i64,
+    pub mime_type: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManualReceiptInput {
+    pub protocol_number: String,
+    pub filed_at: Timestamp,
+    pub receipt_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FilingRequest {
+    pub firm_id: i64,
+    pub package_id: i64,
+    pub cnj_digits: String,
+    pub court_code: String,
+    pub court_system: String,
+    pub petition_kind: String,
+    pub confirmation_sha256: String,
+    pub confirmed_by_user_id: i64,
+    pub attachments: Vec<FilingAttachmentSpec>,
+    pub manual_receipt: Option<ManualReceiptInput>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FilingSubmissionResult {
+    pub protocol_number: String,
+    pub filed_at: Timestamp,
+    pub receipt_bytes: Vec<u8>,
+    pub receipt_mime: String,
+    pub external_reference: Option<String>,
+    pub evidence_screenshots: Vec<Vec<u8>>,
+}
+
+/// Sanitized error returned by a `CourtFiler`. Never contains URLs, secrets, credentials, or sealed text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CourtFilerError {
+    pub code: &'static str,
+    pub handoff_required: bool,
+    pub retryable: bool,
+}
+
+impl CourtFilerError {
+    pub const fn validation(code: &'static str) -> Self {
+        Self {
+            code,
+            handoff_required: false,
+            retryable: false,
+        }
+    }
+
+    pub const fn handoff(code: &'static str) -> Self {
+        Self {
+            code,
+            handoff_required: true,
+            retryable: false,
+        }
+    }
+
+    pub const fn failure(code: &'static str, retryable: bool) -> Self {
+        Self {
+            code,
+            handoff_required: false,
+            retryable,
+        }
+    }
+}
+
+pub trait CourtFiler: Send + Sync {
+    fn channel(&self) -> &'static str;
+
+    fn submit<'a>(
+        &'a self,
+        request: &'a FilingRequest,
+    ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>>;
+}
+
+/// Clears user foreign keys on filing packages and attempts when a firm member is removed.
+pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE filing_packages
+         SET created_by_user_id = CASE WHEN created_by_user_id = {user_id} THEN NULL ELSE created_by_user_id END,
+             confirmed_by_user_id = CASE WHEN confirmed_by_user_id = {user_id} THEN NULL ELSE confirmed_by_user_id END,
+             double_checked_by_user_id = CASE WHEN double_checked_by_user_id = {user_id} THEN NULL ELSE double_checked_by_user_id END,
+             filed_by_user_id = CASE WHEN filed_by_user_id = {user_id} THEN NULL ELSE filed_by_user_id END,
+             updated_at = NOW()
+         WHERE firm_id = {firm_id}
+           AND (created_by_user_id = {user_id} OR confirmed_by_user_id = {user_id}
+                OR double_checked_by_user_id = {user_id} OR filed_by_user_id = {user_id})"
+    )
+    .update()
+    .await?;
+
+    db::query!(
+        "UPDATE filing_attempts SET actor_user_id = NULL
+         WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}

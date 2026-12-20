@@ -276,7 +276,7 @@ async fn load_document_generations(firm_id: i64, contact_id: i64) -> laravel::Re
 async fn load_legal_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedLegalCase>> {
     db::query!(
         "SELECT id, title, case_number, status, court, opened_on, closed_on,
-                outcome, outcome_at, outcome_amount_cents
+                client_polo, outcome, outcome_at, outcome_amount_cents
          FROM legal_cases
          WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND is_sealed = FALSE
            AND confidentiality_level = 'normal'

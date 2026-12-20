@@ -69,6 +69,26 @@ impl CnjNumber {
         self.digits[13]
     }
 
+    /// The `TR` field (Art. 1º §5º): two-digit tribunal identifier within segment `J`.
+    pub fn tribunal_code(&self) -> u8 {
+        self.digits[14] * 10 + self.digits[15]
+    }
+
+    /// Canonical `J.TR` court identifier (e.g., `"8.26"`, `"5.02"`, `"1.00"`).
+    pub fn court_code(&self) -> String {
+        format!("{}.{:02}", self.segment(), self.tribunal_code())
+    }
+
+    /// The `OOOO` field (Art. 1º §6º): four-digit origin unit code.
+    pub fn origin_unit(&self) -> String {
+        self.digits[16..20].iter().map(|d| char::from(b'0' + d)).collect()
+    }
+
+    /// Unmasked 20-digit CNJ representation (`NNNNNNNDDAAAAJTROOOO`).
+    pub fn raw_digits(&self) -> String {
+        self.digits.iter().map(|d| char::from(b'0' + d)).collect()
+    }
+
     fn check_digits(&self) -> u8 {
         self.digits[7] * 10 + self.digits[8]
     }
@@ -201,5 +221,20 @@ mod tests {
             Some(47)
         );
         assert_eq!(CnjNumber::check_digits_for("123", "2024", "8", "26", "0100"), None);
+    }
+
+    #[test]
+    fn exposes_tribunal_court_code_and_origin_unit() {
+        let tjsp = CnjNumber::parse("1000123-35.2024.8.26.0100").expect("valid TJSP");
+        assert_eq!(tjsp.segment(), 8);
+        assert_eq!(tjsp.tribunal_code(), 26);
+        assert_eq!(tjsp.court_code(), "8.26");
+        assert_eq!(tjsp.origin_unit(), "0100");
+        assert_eq!(tjsp.raw_digits(), "10001233520248260100");
+
+        let trt2 = CnjNumber::parse("0001234-32.2023.5.02.0001").expect("valid TRT2");
+        assert_eq!(trt2.tribunal_code(), 2);
+        assert_eq!(trt2.court_code(), "5.02");
+        assert_eq!(trt2.origin_unit(), "0001");
     }
 }

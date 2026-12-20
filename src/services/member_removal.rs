@@ -228,7 +228,16 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     .await?;
     crate::services::signing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
+    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id).await?;
     crate::services::publications::watchlist::lifecycle::pseudonymize_member_in(firm_id, user_id).await?;
+    db::query!(
+        "UPDATE legal_cases
+         SET sealed_monitoring_opted_in_by = CASE WHEN sealed_monitoring_opted_in_by = {user_id} THEN NULL ELSE sealed_monitoring_opted_in_by END,
+             sealed_monitoring_revoked_by = CASE WHEN sealed_monitoring_revoked_by = {user_id} THEN NULL ELSE sealed_monitoring_revoked_by END
+         WHERE firm_id = {firm_id} AND (sealed_monitoring_opted_in_by = {user_id} OR sealed_monitoring_revoked_by = {user_id})"
+    )
+    .update()
+    .await?;
     crate::services::taxes::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
     crate::services::reports::schedules::remove_member_from_schedules(firm_id, user_id).await?;
     db::query!(

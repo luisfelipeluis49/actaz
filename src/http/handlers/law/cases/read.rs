@@ -31,6 +31,7 @@ pub async fn index(
             filters => filters,
             members => members,
             practice_areas => practice_area_options(),
+            client_polos => CLIENT_POLOS,
             can_manage => can_manage,
         },
     )
@@ -51,6 +52,9 @@ fn filter_condition(user: &User, firm_id: i64, filters: &CaseFilters) -> laravel
     }
     if let Some(area) = &filters.practice_area {
         condition &= LegalCase::practice_area.eq(area.clone());
+    }
+    if let Some(polo) = &filters.client_polo {
+        condition &= LegalCase::client_polo.eq(polo.clone());
     }
     if let Some(responsible) = filters.responsible_user_id {
         condition &= LegalCase::responsible_user_id.eq(responsible);
@@ -73,6 +77,7 @@ fn case_row(c: LegalCase, client_names: &HashMap<i64, String>, user_names: &Hash
         confidentiality_level,
         status: c.status,
         practice_area: c.practice_area,
+        client_polo: c.client_polo,
         court: c.court,
         updated_at: c.updated_at,
     }
@@ -106,6 +111,8 @@ pub async fn show(
     ))
     .await?;
     props.insert("process_monitoring", process_monitoring);
+    let filing_packages = Box::pin(super::super::filing_packages::dossier_section(&user, &legal_case)).await?;
+    props.insert("filing_packages", filing_packages);
     props.insert("practice_areas", practice_area_options());
     props.insert("firm", ctx.firm);
     props.insert("legal_case", CaseView::from(legal_case));

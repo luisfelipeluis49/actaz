@@ -162,6 +162,8 @@ pub struct ExportedLegalCase {
     pub court: Option<String>,
     pub opened_on: Option<Date>,
     pub closed_on: Option<Date>,
+    /// Client's side (polo) on the case (#198): enum key, no free text.
+    pub client_polo: Option<String>,
     /// Outcome from the client's side (#71): enum key, date and amount in cents. No free text.
     pub outcome: Option<String>,
     pub outcome_at: Option<Date>,

@@ -33,10 +33,27 @@ async fn rotate_case_text() -> laravel::Result<String> {
         legal_case.write_text(text, sealed).await?;
         case_count += 1;
     }
+    let reason_count = rotate_sealed_monitoring_reasons().await?;
     let credential_count = rotate_court_credentials().await?;
     Ok(format!(
-        "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, "
+        "{case_count} processos reindexados/recriptografados, {reason_count} justificativas de monitoramento sigiloso e {credential_count} credenciais recriptografadas, "
     ))
+}
+
+async fn rotate_sealed_monitoring_reasons() -> laravel::Result<u64> {
+    db::transaction(async |tx| {
+        rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, sealed_monitoring_reason_encrypted AS first, NULL::text AS second
+             FROM legal_cases
+             WHERE id > $1 AND sealed_monitoring_reason_encrypted IS NOT NULL
+             ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE legal_cases SET sealed_monitoring_reason_encrypted = $1
+             WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await
+    })
+    .await
 }
 
 async fn rotate_court_credentials() -> laravel::Result<u64> {
@@ -122,9 +139,10 @@ async fn rotate_remaining_records() -> laravel::Result<String> {
     let marketing_inquiry_count = crate::models::marketing_inquiry::rotate_encrypted_fields().await?;
     let webhook_count = crate::services::webhooks_outbound::rotate_encrypted_fields().await?;
     let mail_outbox_count = crate::services::mail_outbox::rotate_encrypted_fields().await?;
+    let filing_package_count = crate::services::court_filing::rotate_encrypted_fields().await?;
     Ok(format!(
         "{portal_count} registros do Portal do Cliente, {whatsapp_count} registros do WhatsApp, \
-         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais, {webhook_count} webhooks de saída e {mail_outbox_count} e-mails da fila de saída recriptografados."
+         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais, {webhook_count} webhooks de saída, {mail_outbox_count} e-mails da fila de saída e {filing_package_count} pacotes de peticionamento recriptografados."
     ))
 }
 
