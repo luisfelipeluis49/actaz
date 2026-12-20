@@ -25,12 +25,13 @@ const DRAFT_CONTENT: &str = concat!(
 async fn seed_session_with_draft_proposal(
     firm_id: i64,
     user: &User,
-    legal_case_id: Option<i64>,
+    session_case_id: Option<i64>,
+    proposal_case_id: Option<i64>,
 ) -> laravel::Result<(AgentSession, AgentRun, AgentProposal)> {
     let session = create!(AgentSession {
         firm_id: firm_id,
         user_id: user.id,
-        legal_case_id: legal_case_id,
+        legal_case_id: session_case_id,
         title_encrypted: "Sessão com rascunho".to_string(),
     })
     .await?;
@@ -38,7 +39,7 @@ async fn seed_session_with_draft_proposal(
         firm_id: firm_id,
         session_id: session.id,
         user_id: user.id,
-        legal_case_id: legal_case_id,
+        legal_case_id: session_case_id,
         status: "completed".to_string(),
         prompt_encrypted: "Elabore minuta inicial".to_string(),
         answer_encrypted: Some(ANSWER_TEXT.to_string()),
@@ -46,7 +47,7 @@ async fn seed_session_with_draft_proposal(
         tokens_used: 120,
     })
     .await?;
-    let proposal = seed_vault_draft_proposal(firm_id, legal_case_id, &session, &run).await?;
+    let proposal = seed_vault_draft_proposal(firm_id, proposal_case_id, &session, &run).await?;
     Ok((session, run, proposal))
 }
 
@@ -114,7 +115,7 @@ async fn assert_draft_unchanged(rendered_run: &Value, run_id: i64, proposal_id: 
 #[laravel::test(app = app_with_gemini)]
 async fn session_show_returns_draft_lint_hints_without_mutating_text(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup_firm_and_admin().await?;
-    let (session, run, proposal) = seed_session_with_draft_proposal(firm.id, &admin, None).await?;
+    let (session, run, proposal) = seed_session_with_draft_proposal(firm.id, &admin, None, None).await?;
 
     let res = Box::pin(
         app.get(format!("/erp/juridico/agentes/{}", session.id))
@@ -195,7 +196,40 @@ async fn redacted_sealed_run_returns_empty_draft_lint_hints(app: Application) ->
         status: "active".to_string(),
     })
     .await?;
-    let (session, _, _) = seed_session_with_draft_proposal(firm.id, &lawyer, Some(case.id)).await?;
+    let (session, _, _) = seed_session_with_draft_proposal(firm.id, &lawyer, Some(case.id), Some(case.id)).await?;
+    seal_case(&mut case).await?;
+
+    let res = Box::pin(
+        app.get(format!("/erp/juridico/agentes/{}", session.id))
+            .acting_as(&lawyer)
+            .into_future(),
+    )
+    .await;
+    res.assert_ok();
+    let page = res.assert_inertia();
+    let rendered_run = &page.page().props["runs"][0];
+    assert_eq!(rendered_run["draft_lint_hints"], json!([]));
+    assert_eq!(rendered_run["proposals"][0]["draft_lint_hints"], json!([]));
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn redacted_proposal_only_sealed_case_returns_empty_draft_lint_hints(app: Application) -> laravel::Result<()> {
+    let (firm, _, _) = setup_firm_and_admin().await?;
+    let lawyer = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded autonomous lawyer");
+    grant_agent_use(firm.id, &lawyer).await?;
+
+    let mut case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso selado apenas na proposta".to_string(),
+        status: "active".to_string(),
+    })
+    .await?;
+    let (session, _, _) = seed_session_with_draft_proposal(firm.id, &lawyer, None, Some(case.id)).await?;
     seal_case(&mut case).await?;
 
     let res = Box::pin(

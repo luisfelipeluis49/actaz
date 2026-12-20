@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::span::hint_from_bytes;
+use super::span::SpanCursor;
 use super::{DraftLintHint, RULE_DECORATIVE_MARKDOWN};
 
 const RULE_LABEL: &str = "Formatação decorativa excessiva";
@@ -25,63 +25,68 @@ fn bold_regex() -> &'static Regex {
 
 fn emoji_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"[✅🔹📌⚖💡🚀✨🔥🎯📋📝👉⚠️❌✔️➡️]\u{fe0f}?").expect("valid emoji regex"))
+    RE.get_or_init(|| Regex::new(r"[✅🔹📌⚖💡🚀✨🔥🎯📋📝👉⚠❌✔➡]\u{fe0f}?").expect("valid emoji regex"))
 }
 
-pub(super) fn collect(text: &str, max_bold_spans_before_flag: usize, out: &mut Vec<DraftLintHint>) {
-    collect_headings(text, out);
-    collect_bold_runs(text, max_bold_spans_before_flag, out);
-    collect_emojis(text, out);
+pub(super) fn collect(text: &str, max_bold_spans_before_flag: usize, max_hints: usize, out: &mut Vec<DraftLintHint>) {
+    collect_headings(text, max_hints, out);
+    collect_bold_runs(text, max_bold_spans_before_flag, max_hints, out);
+    collect_emojis(text, max_hints, out);
 }
 
-fn collect_headings(text: &str, out: &mut Vec<DraftLintHint>) {
-    let matches: Vec<_> = heading_regex().find_iter(text).collect();
+fn collect_headings(text: &str, max_hints: usize, out: &mut Vec<DraftLintHint>) {
+    let take_limit = max_hints.max(MIN_DECORATIVE_HEADINGS);
+    let matches: Vec<_> = heading_regex().find_iter(text).take(take_limit).collect();
     if matches.len() < MIN_DECORATIVE_HEADINGS {
         return;
     }
-    for m in matches {
+    let mut cursor = SpanCursor::new();
+    for m in matches.into_iter().take(max_hints) {
         let trimmed = m.as_str().trim_start_matches([' ', '\t']);
         let offset = m.as_str().len() - trimmed.len();
-        out.push(hint_from_bytes(
+        out.push(cursor.hint_from_bytes(
             text,
+            m.start() + offset,
+            m.end(),
             RULE_DECORATIVE_MARKDOWN,
             RULE_LABEL,
             HEADING_EXPLANATION,
-            m.start() + offset,
-            m.end(),
         ));
     }
 }
 
-fn collect_bold_runs(text: &str, threshold: usize, out: &mut Vec<DraftLintHint>) {
+fn collect_bold_runs(text: &str, threshold: usize, max_hints: usize, out: &mut Vec<DraftLintHint>) {
     if threshold == 0 {
         return;
     }
-    let matches: Vec<_> = bold_regex().find_iter(text).collect();
+    let take_limit = max_hints.max(threshold);
+    let matches: Vec<_> = bold_regex().find_iter(text).take(take_limit).collect();
     if matches.len() < threshold {
         return;
     }
-    for m in matches {
-        out.push(hint_from_bytes(
+    let mut cursor = SpanCursor::new();
+    for m in matches.into_iter().take(max_hints) {
+        out.push(cursor.hint_from_bytes(
             text,
+            m.start(),
+            m.end(),
             RULE_DECORATIVE_MARKDOWN,
             RULE_LABEL,
             BOLD_EXPLANATION,
-            m.start(),
-            m.end(),
         ));
     }
 }
 
-fn collect_emojis(text: &str, out: &mut Vec<DraftLintHint>) {
-    for m in emoji_regex().find_iter(text) {
-        out.push(hint_from_bytes(
+fn collect_emojis(text: &str, max_hints: usize, out: &mut Vec<DraftLintHint>) {
+    let mut cursor = SpanCursor::new();
+    for m in emoji_regex().find_iter(text).take(max_hints) {
+        out.push(cursor.hint_from_bytes(
             text,
+            m.start(),
+            m.end(),
             RULE_DECORATIVE_MARKDOWN,
             RULE_LABEL,
             EMOJI_EXPLANATION,
-            m.start(),
-            m.end(),
         ));
     }
 }

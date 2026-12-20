@@ -16,6 +16,8 @@ mod span;
 
 use serde::{Deserialize, Serialize};
 
+pub const MAX_LINT_BYTES: usize = 100_000;
+
 pub const RULE_CHATBOT_RESIDUE: &str = "chatbot_residue";
 pub const RULE_FILLER_DISCLAIMER: &str = "filler_disclaimer";
 pub const RULE_DECORATIVE_MARKDOWN: &str = "decorative_markdown";
@@ -39,6 +41,7 @@ pub struct DraftLintHint {
 }
 
 /// Configuration controlling which checklist rules run and their thresholds.
+/// Threshold semantics: `max_bold_spans_before_flag` emits all spans once met; `max_reexplain_markers_before_flag` emits from the threshold-th occurrence onward.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftLintConfig {
     pub chatbot_residue: bool,
@@ -84,6 +87,14 @@ impl DraftLintConfig {
     }
 }
 
+fn floor_char_boundary(text: &str, max_bytes: usize) -> usize {
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
 /// Inspects a pt-BR draft for common AI-writing tells and returns deterministic,
 /// sorted review hints capped at `config.max_hints`.
 pub fn lint_pt_br(text: &str, config: &DraftLintConfig) -> Vec<DraftLintHint> {
@@ -91,21 +102,27 @@ pub fn lint_pt_br(text: &str, config: &DraftLintConfig) -> Vec<DraftLintHint> {
         return Vec::new();
     }
 
+    let bounded = &text[..floor_char_boundary(text, MAX_LINT_BYTES)];
     let mut hints = Vec::new();
     if config.chatbot_residue {
-        chatbot_residue::collect(text, &mut hints);
+        chatbot_residue::collect(bounded, config.max_hints, &mut hints);
     }
     if config.filler_disclaimer {
-        filler_disclaimer::collect(text, &mut hints);
+        filler_disclaimer::collect(bounded, config.max_hints, &mut hints);
     }
     if config.decorative_markdown {
-        decorative_markdown::collect(text, config.max_bold_spans_before_flag, &mut hints);
+        decorative_markdown::collect(bounded, config.max_bold_spans_before_flag, config.max_hints, &mut hints);
     }
     if config.forced_triad {
-        forced_triad::collect(text, &mut hints);
+        forced_triad::collect(bounded, config.max_hints, &mut hints);
     }
     if config.repeated_reexplaining {
-        repeated_reexplaining::collect(text, config.max_reexplain_markers_before_flag, &mut hints);
+        repeated_reexplaining::collect(
+            bounded,
+            config.max_reexplain_markers_before_flag,
+            config.max_hints,
+            &mut hints,
+        );
     }
 
     hints.sort_by(|a, b| (a.start, a.end, a.rule_id).cmp(&(b.start, b.end, b.rule_id)));

@@ -1,6 +1,6 @@
 use app::services::draft_lint::{
-    DraftLintConfig, RULE_CHATBOT_RESIDUE, RULE_DECORATIVE_MARKDOWN, RULE_FILLER_DISCLAIMER, RULE_FORCED_TRIAD,
-    RULE_REPEATED_REEXPLAINING, lint_pt_br,
+    DraftLintConfig, MAX_LINT_BYTES, RULE_CHATBOT_RESIDUE, RULE_DECORATIVE_MARKDOWN, RULE_FILLER_DISCLAIMER,
+    RULE_FORCED_TRIAD, RULE_REPEATED_REEXPLAINING, lint_pt_br,
 };
 
 #[test]
@@ -173,4 +173,64 @@ fn multibyte_ptbr_char_offsets_and_line_numbers_are_exact() {
 
     let sliced: String = draft.chars().skip(hint.start).take(hint.end - hint.start).collect();
     assert_eq!(sliced, "vale ressaltar que");
+}
+
+#[test]
+fn decorative_markdown_ignores_non_listed_symbols_with_variation_selector() {
+    let draft = "©\u{fe0f} 2026 — Marca ®\u{fe0f} e ™\u{fe0f} (ℹ️ nota)";
+    let hints = lint_pt_br(draft, &DraftLintConfig::default());
+    assert!(
+        hints.iter().all(|h| h.rule_id != RULE_DECORATIVE_MARKDOWN),
+        "variation selector must not trigger decorative_markdown: {hints:?}"
+    );
+}
+
+#[test]
+fn forced_triad_does_not_clip_currency_or_legal_abbreviations() {
+    let legal = concat!(
+        "Requer não apenas a rescisão, mas também o pagamento de R$ 1.000,00 nos termos do art. 5º.\n",
+        "Pleiteia não apenas a revisão, mas também o disposto no art. único."
+    );
+    let hints = lint_pt_br(legal, &DraftLintConfig::default());
+    assert!(
+        hints.iter().all(|h| h.rule_id != RULE_FORCED_TRIAD),
+        "legal currency/abbreviation clause must not trigger forced_triad: {hints:?}"
+    );
+
+    let ai = "Mais do que uma formalidade, trata-se de garantia essencial.";
+    let ai_hints = lint_pt_br(ai, &DraftLintConfig::default());
+    assert!(ai_hints.iter().any(|h| h.rule_id == RULE_FORCED_TRIAD));
+}
+
+#[test]
+fn additional_chatbot_and_reexplain_phrases_are_detected() {
+    let draft = concat!(
+        "Aqui está uma minuta inicial.\n",
+        "Como modelo de linguagem, revise os fatos.\n",
+        "Ou seja, há mora. Em suma, cabe cobrança."
+    );
+    let hints = lint_pt_br(draft, &DraftLintConfig::default());
+    let excerpts: Vec<&str> = hints.iter().map(|h| h.excerpt.as_str()).collect();
+    assert!(excerpts.contains(&"Aqui está uma minuta"));
+    assert!(excerpts.contains(&"Como modelo de linguagem"));
+    assert!(excerpts.contains(&"Em suma,"));
+}
+
+#[test]
+fn large_draft_over_byte_cap_is_bounded_and_utf8_safe() {
+    let unit = "Ação **destaque** jurídica com acentuação.\n";
+    let repetitions = (MAX_LINT_BYTES / unit.len()) + 600;
+    let huge = unit.repeat(repetitions);
+    assert!(huge.len() > 120_000);
+
+    let config = DraftLintConfig::default();
+    let hints = lint_pt_br(&huge, &config);
+    assert_eq!(hints.len(), config.max_hints);
+    assert!(hints.windows(2).all(|w| w[0].start <= w[1].start));
+
+    let mut boundary_draft = "a".repeat(MAX_LINT_BYTES - 1);
+    boundary_draft.push('ç');
+    boundary_draft.push_str(" **negrito** ");
+    let boundary_hints = lint_pt_br(&boundary_draft, &config);
+    assert!(boundary_hints.len() <= config.max_hints);
 }

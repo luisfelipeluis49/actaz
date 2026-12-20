@@ -162,3 +162,14 @@ await test('other proposal kinds never show the checklist', async () => {
     assert.equal(panels().length, 0);
     assert.equal(Boolean(document.querySelector('[data-vault-draft-content]')), false);
 });
+
+await test('redacted save_vault_draft proposal renders neither draft preview nor checklist', async () => {
+    const redacted = proposal({
+        payload: { redacted: 'Processo restrito' },
+        draft_lint_hints: [],
+    });
+    await renderRun({ answer: null, draft_lint_hints: [], proposals: [redacted] });
+    assert.equal(panels().length, 0);
+    assert.equal(Boolean(document.querySelector('[data-vault-draft-content]')), false);
+    assert.doesNotMatch(document.body.textContent, /Ver texto da minuta|Checklist de revisão editorial/);
+});

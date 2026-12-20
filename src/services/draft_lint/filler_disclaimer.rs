@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::span::hint_from_bytes;
+use super::span::SpanCursor;
 use super::{DraftLintHint, RULE_FILLER_DISCLAIMER};
 
 const RULE_LABEL: &str = "Frase de preenchimento ou ressalva genérica";
@@ -23,15 +23,16 @@ fn regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(PATTERN).expect("valid filler_disclaimer regex"))
 }
 
-pub(super) fn collect(text: &str, out: &mut Vec<DraftLintHint>) {
-    for m in regex().find_iter(text) {
-        out.push(hint_from_bytes(
+pub(super) fn collect(text: &str, max_hints: usize, out: &mut Vec<DraftLintHint>) {
+    let mut cursor = SpanCursor::new();
+    for m in regex().find_iter(text).take(max_hints) {
+        out.push(cursor.hint_from_bytes(
             text,
+            m.start(),
+            m.end(),
             RULE_FILLER_DISCLAIMER,
             RULE_LABEL,
             EXPLANATION,
-            m.start(),
-            m.end(),
         ));
     }
 }
