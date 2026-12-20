@@ -10,7 +10,7 @@ This is an engineering reading of licences and rules, not legal advice. Legal qu
 
 | # | Item | Licence | Verdict | Derived issue |
 |---|---|---|---|---|
-| 1 | `celiudos/legal-bert-lgpd` (NER model) | MIT metadata; base model and corpus unverified | Adapt, after the deterministic gate | Spike: NER for names/addresses |
+| 1 | `celiudos/legal-bert-lgpd` (NER model) | MIT metadata; base model unlicensed & corpus has `CC BY-NC-SA` | **No-go / Drop** ([Spike 0214](../spikes/0214-ner-redaction-gate.md)) | #214 (spike — closed no-go) |
 | 2 | `celsowm/modelos_peticoes` (391 templates) | None stated | Skip as data | none |
 | 3 | STJ "Jurisprudência em Teses" dataset (Dvellame) | None; redistribution unverified | Inspiration; use the official STJ source | Legal-authority corpus |
 | 4 | `anthropics/claude-for-legal` | Apache-2.0 | Adapt selected workflows, with attribution | Brazilian legal workflows |
@@ -36,14 +36,14 @@ Skipped, no issue: importing `modelos_peticoes`, importing the Dvellame dataset,
 
 ## 3. Resource-by-resource findings
 
-### 3.1 `celiudos/legal-bert-lgpd` (adapt, spike)
+### 3.1 `celiudos/legal-bert-lgpd` (spike completed: no-go / drop)
 
-- BERT (about 0.3B parameters, safetensors F32, about 1.2 GB) for NER of personal data in Brazilian legal text. Base model `pierreguillou/ner-bert-large-cased-pt-lenerbr`; training corpus listed as `carolina-c4ai/corpus-carolina`. Labels: NAME, DATE, ADDRESS, CPF, PHONE, EMAIL, MONEY, ZIPCODE (the usage example uses different tag names, which is inconsistent).
-- Licence: Hugging Face metadata `mit`, no licence text on the card. The base model and corpus licences are not verified and could restrict SaaS use.
-- Maturity: about 112k downloads last month, last modified 2026-03-31, no hosted inference. Self-reported F1: CPF 0.99, NAME 0.95, ADDRESS 0.82 on an unknown test set. Example output shows boundary errors.
-- Integration: ONNX export with `ort` plus `tokenizers` (WordPiece), quantisation test needed. A Python sidecar is simpler to evaluate but adds a runtime and LGPD data-flow scope. Never run the repository's code; load weights only in a controlled spike.
+- BERT (about 0.3B parameters, safetensors F32, about 1.34 GB) for NER of personal data in Brazilian legal text. Base model `pierreguillou/ner-bert-large-cased-pt-lenerbr`; training corpus listed as `carolina-c4ai/corpus-carolina`. Labels: NAME, DATE, ADDRESS, CPF, PHONE, EMAIL, MONEY, ZIPCODE (the usage example uses different tag names, which is inconsistent).
+- Licence: Hugging Face metadata `mit`, no licence text on the card. **Audited in [Spike 0214](../spikes/0214-ner-redaction-gate.md): NOT CLEARED.** The direct base checkpoint has no declared licence (default all rights reserved) and `carolina-c4ai/corpus-carolina` carries mixed per-document `CC BY-NC-SA 4.0` non-commercial restrictions without documented exclusion.
+- Maturity: about 112k downloads last month, last modified 2026-03-31, no hosted inference. Self-reported F1: CPF 0.99, NAME 0.95, ADDRESS 0.82 (recall 0.84, below ActaZ's 0.92 gate) on an unknown test set. Example output shows boundary errors.
+- Integration: ONNX export with `ort` plus `tokenizers` (WordPiece) was halted at the licence stop gate in Spike 0214; a 334M BERT-Large checkpoint also carries a ~600–950 MB per-worker RSS budget and breaks `RedactingProvider`'s stateless per-call ergonomics.
 - Risks: pseudonymised data is still personal data (LGPD art. 12), so art. 33 transfer rules still apply. Recall on names and addresses is the metric that matters, because a miss leaks to the provider. Not validated on court filings.
-- Verdict: optional second-stage filter behind deterministic rules, with a recall gate on our own synthetic pt-BR set. Not marketed as an "anonymizer".
+- Verdict: **NO-GO / DROP `celiudos/legal-bert-lgpd` pre-trained weights** (see [Spike 0214](../spikes/0214-ner-redaction-gate.md)). Keep `#213` deterministic minimisation as baseline; evaluate a deterministic Stage 1.5 firm-context matcher or clean-room MIT BERTimbau-Base fine-tune only if needed. Not marketed as an "anonymizer".
 
 ### 3.2 `celsowm/modelos_peticoes` (skip as data)
 
