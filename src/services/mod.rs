@@ -27,6 +27,7 @@ pub mod connectors;
 pub mod contact_intake;
 pub mod contact_match_keys;
 pub mod contact_merge;
+pub mod court_filing;
 pub mod crm_conflicts;
 pub mod crm_funnel;
 pub mod crm_proposals;

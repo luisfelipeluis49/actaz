@@ -1,0 +1,112 @@
+import { Head, Link, usePage } from '@inertiajs/react';
+
+import { linkClass } from '../../../../components/deadlines/surface';
+import AttachmentsPanel from '../../../../components/law/filing/AttachmentsPanel';
+import { AttemptsPanel, CancelPackage } from '../../../../components/law/filing/AttemptsPanel';
+import { CourtBadge, FilingStatusBadge } from '../../../../components/law/filing/badges';
+import ConfirmationPanel from '../../../../components/law/filing/ConfirmationPanel';
+import CourtPreflightPanel from '../../../../components/law/filing/CourtPreflightPanel';
+import FilingNotices from '../../../../components/law/filing/FilingNotices';
+import ReceiptPanel from '../../../../components/law/filing/ReceiptPanel';
+import type {
+    AttachmentView,
+    AttemptView,
+    AvailableDocument,
+    CourtProfile,
+    LinkedDeadline,
+    OptionItem,
+    PackageDetail,
+} from '../../../../components/law/filing/types';
+import WorkflowSteps from '../../../../components/law/filing/WorkflowSteps';
+import { type FilingAccess, isEditable } from '../../../../components/law/filing/workflow';
+import { Badge } from '../../../../components/ui';
+import { FILING_BASE, filingText as t } from '../../../../i18n/filingPackages';
+import ErpLayout from '../../../../layouts/ErpLayout';
+
+interface Props {
+    firm: { id: number; name: string };
+    package: PackageDetail;
+    court_profile: CourtProfile;
+    linked_deadline: LinkedDeadline | null;
+    attachments: AttachmentView[];
+    available_documents: AvailableDocument[];
+    attempts: AttemptView[];
+    attachment_roles: OptionItem[];
+    can_manage: boolean;
+    can_double_check: boolean;
+}
+
+function useAccess(props: Props): FilingAccess {
+    const { auth } = usePage<{ auth?: { user?: { id?: number } | null } }>().props;
+    return {
+        canManage: props.can_manage,
+        canDoubleCheck: props.can_double_check,
+        currentUserId: auth?.user?.id ?? null,
+    };
+}
+
+function PackageHeader({ pkg, editable }: { pkg: PackageDetail; editable: boolean }) {
+    return (
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <FilingStatusBadge status={pkg.status} label={pkg.status_label} />
+                    <CourtBadge label={pkg.court_label} code={pkg.court_code} system={pkg.court_system} />
+                    {pkg.case_is_sealed && <Badge tone="warning">{t.sealed}</Badge>}
+                </div>
+                <p className="text-sm text-foreground-muted">
+                    <Link href={`/erp/juridico/cases/${pkg.legal_case_id}`} className={linkClass}>
+                        {pkg.case_title}
+                    </Link>{' '}
+                    · <span className="font-mono tabular-nums">{pkg.cnj_number}</span> · {pkg.petition_kind_label}
+                </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+                <Link href={FILING_BASE} className={linkClass}>
+                    {t.backToList}
+                </Link>
+                {editable && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
+            </div>
+        </div>
+    );
+}
+
+/** One assisted-filing package (#212): workflow, court pre-check, attachments, confirmation, receipt and audit. */
+export default function Show(props: Props) {
+    const { firm, package: pkg } = props;
+    const access = useAccess(props);
+    const editable = isEditable(pkg, access);
+    return (
+        <ErpLayout firmName={firm.name} title={pkg.title}>
+            <Head title={`${pkg.title} — ActaZ`} />
+            <FilingNotices />
+            <PackageHeader pkg={pkg} editable={editable} />
+            <WorkflowSteps pkg={pkg} />
+            <div className="grid gap-6 lg:grid-cols-2">
+                <div className="space-y-6">
+                    <CourtPreflightPanel
+                        pkg={pkg}
+                        profile={props.court_profile}
+                        deadline={props.linked_deadline}
+                        editable={editable}
+                    />
+                    <AttachmentsPanel
+                        packageId={pkg.id}
+                        attachments={props.attachments}
+                        documents={props.available_documents}
+                        roles={props.attachment_roles}
+                        editable={editable}
+                        confirmed={Boolean(pkg.confirmed_at)}
+                    />
+                </div>
+                <div className="space-y-6">
+                    <ConfirmationPanel pkg={pkg} access={access} />
+                    <ReceiptPanel pkg={pkg} access={access} />
+                </div>
+            </div>
+            <div className="mt-6">
+                <AttemptsPanel attempts={props.attempts} />
+            </div>
+        </ErpLayout>
+    );
+}

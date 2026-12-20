@@ -12,6 +12,7 @@ import { impostosPtBR } from '../../i18n/impostos';
 import { memoryPtBR } from '../../i18n/memory';
 import { connectorsPtBR } from '../../i18n/connectors';
 import { publicApiText } from '../../i18n/publicApi';
+import { filingText } from '../../i18n/filingPackages';
 
 /** ERP navigation: the single source for the sidebar, the mobile drawer and the command menu. */
 export interface NavSection {
@@ -91,6 +92,11 @@ export const NAV_SECTIONS: NavSection[] = [
             {
                 label: 'Processos parados',
                 href: '/erp/juridico/processos-parados',
+                permission: 'law.cases.view',
+            },
+            {
+                label: filingText.navLabel,
+                href: '/erp/juridico/peticionamento',
                 permission: 'law.cases.view',
             },
             {

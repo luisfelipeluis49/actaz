@@ -7,6 +7,7 @@ pub(super) fn routes(route: &mut Router) {
     case_registry(route);
     deadline_routes(route);
     deadline_work_workflow(route);
+    assisted_filing_routes(route);
     court_calendar_deadline(route);
     law_cases_routes(route);
     hearings_expert_examinations(route);
@@ -51,6 +52,44 @@ fn deadline_work_workflow(route: &mut Router) {
     route.get(
         "/erp/juridico/prazos/{id}/comprovantes/{proof_id}",
         law::filing_proofs::show,
+    );
+}
+
+fn assisted_filing_routes(route: &mut Router) {
+    // Assisted court filing (#212, ADR 0079)
+    route.get("/erp/juridico/peticionamento", law::filing_packages::index);
+    route.get("/erp/juridico/peticionamento/{id}", law::filing_packages::show);
+    route.post(
+        "/erp/juridico/cases/{case_id}/peticionamento",
+        law::filing_packages::store,
+    );
+    route.post("/erp/juridico/peticionamento/{id}/anexos", law::filing_packages::attach);
+    route.delete(
+        "/erp/juridico/peticionamento/{id}/anexos/{attachment_id}",
+        law::filing_packages::detach,
+    );
+    route.post(
+        "/erp/juridico/peticionamento/{id}/pre-check",
+        law::filing_packages::preflight,
+    );
+    route.post(
+        "/erp/juridico/peticionamento/{id}/confirmar",
+        law::filing_packages::confirm,
+    );
+    route.post(
+        "/erp/juridico/peticionamento/{id}/conferencia",
+        law::filing_packages::double_check,
+    );
+    route
+        .post(
+            "/erp/juridico/peticionamento/{id}/protocolar",
+            law::filing_packages::submit,
+        )
+        .middleware(LimitUploads::megabytes(6))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route.post(
+        "/erp/juridico/peticionamento/{id}/cancelar",
+        law::filing_packages::cancel,
     );
 }
 

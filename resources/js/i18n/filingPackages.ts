@@ -1,0 +1,280 @@
+/** pt-BR strings and formatters of the assisted court-filing screens (#212, ADR 0079). */
+import type { BadgeTone } from '../components/ui';
+
+export const FILING_BASE = '/erp/juridico/peticionamento';
+
+export const filingStatusTones: Record<string, BadgeTone> = {
+    draft: 'neutral',
+    ready_for_confirmation: 'info',
+    confirmed: 'gold',
+    submitting: 'info',
+    filed: 'success',
+    handoff_required: 'warning',
+    cancelled: 'danger',
+};
+
+export const filingStatusLabels: Record<string, string> = {
+    draft: 'Rascunho',
+    ready_for_confirmation: 'Pronto para confirmação',
+    confirmed: 'Confirmado',
+    submitting: 'Protocolando',
+    filed: 'Protocolado',
+    handoff_required: 'Ação manual necessária',
+    cancelled: 'Cancelado',
+};
+
+export const attemptStatusLabels: Record<string, string> = {
+    submitted: 'Protocolado',
+    failed: 'Falhou',
+    handoff_required: 'Ação manual necessária',
+};
+
+export const filingText = {
+    navLabel: 'Peticionamento',
+    pageTitle: 'Peticionamento assistido',
+    intro: 'Monte o pacote da petição, faça a pré-checagem do tribunal, confirme e registre o protocolo com o comprovante. Nada é protocolado sem confirmação humana.',
+    backToList: 'Voltar ao peticionamento',
+    openCase: 'Abrir processo',
+    sealed: 'Segredo de justiça',
+    unknown: '—',
+    ackRequired: 'Marque a declaração de revisão antes de confirmar o pacote.',
+    filters: {
+        legend: 'Filtrar pacotes',
+        status: 'Situação',
+        case: 'Processo',
+        allStatuses: 'Todas as situações',
+        allCases: 'Todos os processos',
+        apply: 'Filtrar',
+        clear: 'Limpar filtros',
+    },
+    table: {
+        caption: 'Pacotes de peticionamento',
+        title: 'Pacote',
+        court: 'Tribunal',
+        kind: 'Tipo de petição',
+        status: 'Situação',
+        preflight: 'Pré-checagem',
+        doubleCheck: 'Conferência 2ª pessoa',
+        protocol: 'Protocolo',
+        actions: 'Ações',
+        open: 'Abrir',
+        empty: 'Nenhum pacote de peticionamento encontrado.',
+        preflightOk: 'Aprovada',
+        preflightPending: 'Pendente',
+        doubleNotRequired: 'Não exigida',
+        doubleDone: 'Concluída',
+        doublePending: 'Aguardando',
+    },
+    create: {
+        open: 'Novo pacote de petição',
+        title: 'Novo pacote de petição',
+        description: 'O pacote nasce em rascunho. Depois você anexa os documentos do Cofre e executa a pré-checagem.',
+        case: 'Processo',
+        chooseCase: 'Selecione o processo…',
+        packageTitle: 'Título do pacote',
+        kind: 'Tipo de petição',
+        chooseKind: 'Selecione o tipo…',
+        cnj: 'Número CNJ',
+        cnjHint: 'Deixe em branco para usar o número do processo.',
+        classe: 'Classe processual',
+        assunto: 'Assunto processual',
+        notes: 'Observações internas',
+        doubleCheck: 'Exigir conferência em 2ª pessoa antes do protocolo',
+        submit: 'Criar pacote',
+        cancel: 'Cancelar',
+    },
+    steps: {
+        label: 'Etapas do peticionamento',
+        draft: 'Rascunho',
+        preflight: 'Pré-checagem',
+        confirmation: 'Confirmação humana',
+        doubleCheck: 'Conferência em 2ª pessoa',
+        filing: 'Protocolo & Comprovante',
+        done: 'concluída',
+        current: 'etapa atual',
+        pending: 'pendente',
+    },
+    court: {
+        title: 'Tribunal e pré-checagem',
+        identified: 'Tribunal identificado',
+        system: 'Sistema',
+        code: 'Código',
+        cnj: 'Número CNJ',
+        kind: 'Tipo de petição',
+        maxFile: 'Limite por arquivo',
+        maxTotal: 'Limite do pacote',
+        petitionMimes: 'Formatos da petição',
+        attachmentMimes: 'Formatos dos anexos',
+        guidance: 'Orientações do tribunal',
+        deadline: 'Prazo vinculado',
+        deadlineNote:
+            'Datas calculadas pelo motor determinístico de prazos (Art. 219 CPC); exibidas apenas para consulta.',
+        fatal: 'Prazo fatal',
+        soft: 'Prazo interno',
+        noDeadline: 'Nenhum prazo vinculado a este pacote.',
+        checklist: 'Checklist de pré-checagem',
+        notRun: 'A pré-checagem ainda não foi executada.',
+        passed: 'Pré-checagem aprovada',
+        failed: 'Pré-checagem com pendências',
+        itemOk: 'OK',
+        itemFail: 'Pendente',
+        optional: 'recomendado',
+        totals: (count: number, size: string) => `${count} anexo(s), ${size} no total.`,
+        run: 'Executar pré-checagem',
+        rerunHint: 'Executar de novo desfaz a confirmação e a conferência já registradas.',
+    },
+    attachments: {
+        title: 'Índice de anexos',
+        description: 'Documentos do Cofre na ordem em que serão protocolados.',
+        caption: 'Anexos do pacote',
+        position: 'Ordem',
+        role: 'Papel',
+        label: 'Documento',
+        sha: 'SHA-256',
+        size: 'Tamanho',
+        mime: 'Formato',
+        actions: 'Ações',
+        remove: 'Remover',
+        removeConfirm: 'Remover este anexo do pacote? A confirmação já registrada será desfeita.',
+        empty: 'Nenhum documento anexado.',
+        addTitle: 'Anexar documento do Cofre',
+        document: 'Documento do Cofre',
+        chooseDocument: 'Selecione o documento…',
+        chooseRole: 'Selecione o papel…',
+        customLabel: 'Rótulo no índice (opcional)',
+        noDocuments: 'Nenhum documento disponível no Cofre para este processo.',
+        submit: 'Anexar',
+        invalidates: 'Alterar os anexos desfaz a confirmação e exige nova pré-checagem.',
+    },
+    confirmation: {
+        title: 'Confirmação humana',
+        description:
+            'Agentes e o sistema apenas preparam o pacote: o protocolo só segue com a sua confirmação expressa (AGENTS.md §5.6).',
+        acknowledge:
+            'Declaro que revisei a petição, os anexos, o número CNJ e o tribunal de destino e autorizo este protocolo',
+        requireDouble: 'Exigir conferência em 2ª pessoa',
+        requireDoubleLocked: 'A conferência em 2ª pessoa já é exigida para este pacote e não pode ser dispensada.',
+        submit: 'Confirmar pacote',
+        needsPreflight: 'Execute e aprove a pré-checagem antes de confirmar o pacote.',
+        handoff:
+            'O protocolo exigiu ação manual no portal do tribunal. Confirme o pacote novamente para registrar o comprovante.',
+        confirmedBy: 'Confirmado por',
+        confirmedAt: 'Confirmado em',
+        manifest: 'Manifesto (SHA-256)',
+    },
+    doubleCheck: {
+        title: 'Conferência em 2ª pessoa',
+        description: 'Segregação de funções: quem confirmou o pacote não pode aprovar a própria conferência.',
+        approve: 'Aprovar conferência (2ª pessoa)',
+        selfBlocked:
+            'Você confirmou este pacote. A conferência precisa ser aprovada por outro advogado com permissão de dupla checagem.',
+        waiting: 'Aguardando a conferência por outro advogado com permissão de dupla checagem.',
+        doneBy: 'Conferido por',
+        doneAt: 'Conferido em',
+    },
+    receipt: {
+        fileRequired: 'Anexe o comprovante de protocolo.',
+        fileTooLarge: 'O comprovante deve ter no máximo 5 MB.',
+        title: 'Protocolo e comprovante',
+        description:
+            'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',
+        protocolNumber: 'Número do protocolo',
+        filedAt: 'Data e hora do protocolo',
+        filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
+        file: 'Comprovante de protocolo',
+        fileHint: 'PDF, JPG ou PNG, até 5 MB.',
+        submit: 'Registrar protocolo',
+        waitingDouble: 'O protocolo fica disponível depois da conferência em 2ª pessoa.',
+        reviewerBlocked: 'Quem aprovou a conferência não pode registrar o protocolo deste pacote.',
+        filedTitle: 'Protocolo registrado',
+        filedBy: 'Registrado por',
+        download: 'Baixar comprovante',
+    },
+    attempts: {
+        title: 'Trilha de auditoria',
+        caption: 'Tentativas de protocolo',
+        when: 'Data',
+        channel: 'Canal',
+        actor: 'Responsável',
+        status: 'Resultado',
+        error: 'Código de erro',
+        receipt: 'Comprovante (SHA-256)',
+        empty: 'Nenhuma tentativa de protocolo registrada.',
+        manual: 'Manual (portal do tribunal)',
+    },
+    cancel: {
+        open: 'Cancelar pacote',
+        title: 'Cancelar pacote de peticionamento',
+        description: 'O pacote fica encerrado e não aceita novas alterações. Os anexos continuam no Cofre.',
+        confirm: 'Cancelar pacote',
+        keep: 'Manter pacote',
+    },
+    dossier: {
+        title: 'Peticionamento assistido',
+        empty: 'Nenhum pacote de petição para este processo.',
+        viewAll: 'Ver todos os pacotes',
+        caption: 'Pacotes de peticionamento do processo',
+    },
+};
+
+export function statusLabel(status: string, fallback?: string): string {
+    return fallback || filingStatusLabels[status] || status;
+}
+
+export function statusTone(status: string): BadgeTone {
+    return filingStatusTones[status] ?? 'neutral';
+}
+
+/** Timestamp in pt-BR, America/Sao_Paulo: `dd/MM/yyyy HH:mm`. */
+export function formatDateTime(value: string | null | undefined): string {
+    if (!value) return filingText.unknown;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+    }).formatToParts(date);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+    return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`;
+}
+
+/** Civil date `YYYY-MM-DD` as `dd/MM/yyyy`, never shifted by a timezone. */
+export function formatCivilDate(value: string | null | undefined): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? '');
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : (value ?? filingText.unknown);
+}
+
+export function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ['KB', 'MB', 'GB'];
+    let value = bytes / 1024;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+    }
+    return `${value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${units[unit]}`;
+}
+
+export function shortSha(sha: string | null | undefined): string {
+    return sha ? sha.slice(0, 12) : filingText.unknown;
+}
+
+const MIME_LABELS: Record<string, string> = {
+    'application/pdf': 'PDF',
+    'image/jpeg': 'JPEG',
+    'image/png': 'PNG',
+};
+
+export function mimeLabel(mime: string): string {
+    return MIME_LABELS[mime] ?? mime;
+}
+
+export function channelLabel(channel: string): string {
+    return channel === 'manual' ? filingText.attempts.manual : channel;
+}

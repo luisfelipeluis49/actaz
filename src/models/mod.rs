@@ -22,6 +22,7 @@ pub mod deadline_workflow;
 pub mod djen_tribunal;
 pub mod document_requirement;
 pub mod expert_examination;
+pub mod filing_package;
 pub mod filing_proof;
 pub mod finance;
 pub mod finance_budget;
@@ -107,6 +108,10 @@ pub use document_requirement::{
     REQUIREMENT_STATUSES, VALIDATE_DOCUMENTS_PERMISSION, expected_kind_label_pt,
 };
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
+pub use filing_package::{
+    FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, ResolvedPackageMetadata,
+    SealedFilingPackageMetadata,
+};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
 pub use finance::{
     BankStatementImport, BankStatementLine, ClientFundReceipt, ClientFundStatement, FeeRetentionAuthorization,

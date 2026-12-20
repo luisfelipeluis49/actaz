@@ -100,6 +100,15 @@ async fn purge_alert_records(s: &Scope) -> laravel::Result<u64> {
              AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
     )
     .delete()
+    .await?;
+    // Assisted court-filing packages (#212, ADR 0079): packages, attachments and attempts (cascade) go with the case.
+    db::query!(
+        "DELETE FROM filing_packages fp USING legal_cases c \
+             WHERE fp.legal_case_id = c.id AND fp.firm_id = c.firm_id \
+             AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+    )
+    .delete()
     .await
 }
 
