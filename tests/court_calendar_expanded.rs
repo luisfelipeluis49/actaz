@@ -2,6 +2,7 @@
 //! holidays outside São Paulo capital, fórum-level closure isolation (#81 I9), DFORSP `jfsp-01` suggestion
 //! behavior, and the yearly next-year calendar coverage refresh job.
 
+use app::models::calendar_entry::CalendarEntryStatus;
 use app::models::{CalendarEntry, CourtUnit, Firm, LegalCase, User};
 use app::services::calendar_refresh::{
     CALENDAR_SUGGESTIONS_URL, NEXT_YEAR_MISSING_KIND, check_next_year_calendar_coverage,
@@ -121,11 +122,11 @@ async fn tst_2026_and_2027_calendars_are_complete_and_apply_acts_and_art_62(app:
         "2026-11-03"
     );
 
-    // 2026 Art. 62 IV (11/08, applied by code, NOT duplicated in seed):
-    // Availability Fri 07/08 → publication Mon 10/08: Tue 11/08 skipped, Wed 12 (1), Thu 13/08 (2).
+    // 2026 Art. 62 IV (11/08, applied by code) + Mon 10/08 bridge (Ato Conjunto 61/2025):
+    // Availability Fri 07/08 → Mon 10/08 & Tue 11/08 skipped → publication Wed 12/08: Thu 13 (1), Fri 14/08 (2).
     assert_eq!(
         fatal(&preview_procedural(&app, &w, "5.00", "2026-08-07", 2).await),
-        "2026-08-13"
+        "2026-08-14"
     );
 
     // 2027 Ato Conjunto TST.CSJT.GP 82/2026 suspension 21–22/01/2027 → counting resumes Mon 25/01/2027:
@@ -136,6 +137,29 @@ async fn tst_2026_and_2027_calendars_are_complete_and_apply_acts_and_art_62(app:
         !warning_codes(&jan_2027)
             .iter()
             .any(|c| c == "court_calendar_year_missing")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn tst_2026_and_2027_bridge_mondays_extend_procedural_deadlines(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+
+    // 2026-04-20 (Mon before Tiradentes 21/04, Ato Conjunto TST.CSJT.GP nº 61/2025):
+    // Availability Thu 16/04 → pub Fri 17/04: Sat 18, Sun 19, Mon 20 (ponto facultativo), Tue 21 (Tiradentes) skipped
+    // → Wed 22 (1), Thu 23/04 (2).
+    assert_eq!(
+        fatal(&preview_procedural(&app, &w, "5.00", "2026-04-16", 2).await),
+        "2026-04-23"
+    );
+
+    // 2027-09-06 (Mon before Independência 07/09, Ato Conjunto TST.CSJT.GP nº 63/2026):
+    // Availability Thu 02/09 → pub Fri 03/09: Sat 04, Sun 05, Mon 06 (ponto facultativo), Tue 07 (Independência) skipped
+    // → Wed 08 (1), Thu 09/09 (2).
+    assert_eq!(
+        fatal(&preview_procedural(&app, &w, "5.00", "2027-09-02", 2).await),
+        "2027-09-09"
     );
 
     Ok(())
@@ -249,18 +273,58 @@ async fn trt2_santo_andre_and_guarulhos_holidays_stay_isolated(app: Application)
 #[laravel::test]
 async fn tjsp_comarca_civil_holidays_stay_scoped_to_their_comarca(app: Application) -> laravel::Result<()> {
     let w = world().await?;
+    let guarulhos = unit("tjsp-guarulhos").await?;
     let campinas = unit("tjsp-campinas").await?;
 
-    // Tue 08/12/2026 is Imaculada Conceição (civil holiday, Lei Municipal 11.128/2001) in Campinas,
-    // while statewide TJSP 08/12 is Dia da Justiça (court-only NoCourtBusiness, NOT civil).
+    // Tue 08/12/2026 is a verified civil holiday in Guarulhos (extends extrajudicial), whereas statewide TJSP 08/12
+    // is Dia da Justiça (court-only) and Campinas 08/12 stays civil_holiday = false until its municipal law is verified.
+    assert_eq!(
+        fatal(&preview_extrajudicial(&app, &w, &format!("8.26/{}", guarulhos.id), "2026-12-07", 1).await),
+        "2026-12-09"
+    );
     assert_eq!(
         fatal(&preview_extrajudicial(&app, &w, &format!("8.26/{}", campinas.id), "2026-12-07", 1).await),
-        "2026-12-09"
+        "2026-12-08"
     );
     assert_eq!(
         fatal(&preview_extrajudicial(&app, &w, "8.26", "2026-12-07", 1).await),
         "2026-12-08"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn municipal_corrections_and_conservative_flags_are_seeded(_: Application) -> laravel::Result<()> {
+    let find = |key: &'static str| async move {
+        CalendarEntry::query()
+            .filter(CalendarEntry::import_external_id.eq(key) & CalendarEntry::is_current.eq(true))
+            .first()
+            .await
+            .expect("query")
+            .unwrap_or_else(|| panic!("seeded entry {key}"))
+    };
+
+    // Cotia N. Sra. do Monte Serrat is 09-08 under Lei Municipal nº 1.484/2009 (civil_holiday = true).
+    let cotia = find("trt2-2026-cotia-monte-serrat").await;
+    assert_eq!(cotia.starts_on.to_string(), "2026-09-08");
+    assert!(cotia.is_civil_holiday());
+    assert!(cotia.legal_basis.contains("1.484/2009"));
+
+    // Guarujá 06-30, Poá 06-24 and TRF1 2026 Corpus Christi stay Suggested (civil_holiday = false).
+    for key in [
+        "trt2-2026-guaruja-emancipacao",
+        "trt2-2026-poa-sao-joao",
+        "trf1-2026-corpus-christi",
+    ] {
+        let row = find(key).await;
+        assert_eq!(row.status, CalendarEntryStatus::Suggested, "{key}");
+        assert!(!row.is_civil_holiday(), "{key}");
+    }
+
+    // Corpus Christi civil_holiday is true only on verified municipalities, false on unverified ones.
+    assert!(find("trt2-2026-guarulhos-corpus-christi").await.is_civil_holiday());
+    assert!(!find("trt2-2026-sao-caetano-corpus-christi").await.is_civil_holiday());
 
     Ok(())
 }

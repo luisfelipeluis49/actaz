@@ -29,14 +29,16 @@ const STJ_941_URL: &str =
 const RISTJ_VACATION: &str = "RISTJ, arts. 81 (férias de 2 a 31 de janeiro e de 2 a 31 de julho) e 106 (prazos não correm \
                               nas férias); LC 35/1979, Art. 66, §1º";
 
-const TST_ACT_2026: &str = "Ato Conjunto TST.CSJT.GP nº 61/2025; Lei 5.010/1966, Art. 62";
+const TST_ACT_2026: &str = "Ato Conjunto TST.CSJT.GP nº 61, de 17/10/2025; Lei 5.010/1966, Art. 62";
 const TST_ACT_2027: &str =
-    "Ato Conjunto TST.CSJT.GP nº 63/2026; Ato Conjunto TST.CSJT.GP nº 82/2026; Lei 5.010/1966, Art. 62";
+    "Ato Conjunto TST.CSJT.GP nº 63, de 06/11/2026; Ato Conjunto TST.CSJT.GP nº 82/2026; Lei 5.010/1966, Art. 62";
 const TST_ACT_82_2026: &str =
     "Ato Conjunto TST.CSJT.GP nº 82/2026 (suspensão complementar de prazos na Justiça do Trabalho)";
 const TST_CALENDAR_URL: &str = "https://www.tst.jus.br/calendario";
 
 const TSE_PORTARIA_732: &str = "Portaria TSE nº 732/2026; Lei 5.010/1966, Art. 62, I";
+const TSE_SUSPENSION_732: &str =
+    "Portaria TSE nº 732/2026; CPC Art. 220; Res. TSE nº 23.478/2016 (ressalvadas exceções do período eleitoral)";
 const TSE_URL: &str = "https://www.tse.jus.br/servicos-judiciais/calendario";
 const STM_URL: &str = "https://www.stm.jus.br/servicos-stm/calendario";
 
@@ -280,10 +282,18 @@ fn tst_entries(tst: &Court) -> Vec<Seed> {
     let t = |key, kind, from, to, title: &str, basis: &str| {
         tribunal(tst, key, Active, kind, from, to, title, basis, TST_CALENDAR_URL)
     };
-    let a26 = "Ato Conjunto TST.CSJT.GP nº 61/2025";
-    let a27 = "Ato Conjunto TST.CSJT.GP nº 63/2026";
+    let a26 = "Ato Conjunto TST.CSJT.GP nº 61, de 17/10/2025";
+    let a27 = "Ato Conjunto TST.CSJT.GP nº 63, de 06/11/2026";
 
     let mut seeds = vec![
+        t(
+            "tst-2026-04-20",
+            NoCourtBusiness,
+            "2026-04-20",
+            "2026-04-20",
+            "Ponto facultativo / suspensão do expediente",
+            a26,
+        ),
         t(
             "tst-2026-corpus-christi",
             NoCourtBusiness,
@@ -301,11 +311,27 @@ fn tst_entries(tst: &Court) -> Vec<Seed> {
             a26,
         ),
         t(
+            "tst-2026-08-10",
+            NoCourtBusiness,
+            "2026-08-10",
+            "2026-08-10",
+            "Ponto facultativo / suspensão do expediente",
+            a26,
+        ),
+        t(
             "tst-2026-dia-do-servidor",
             NoCourtBusiness,
             "2026-10-30",
             "2026-10-30",
             "Dia do Servidor Público (transferido de 28/10)",
+            a26,
+        ),
+        t(
+            "tst-2026-12-07",
+            NoCourtBusiness,
+            "2026-12-07",
+            "2026-12-07",
+            "Ponto facultativo / suspensão do expediente",
             a26,
         ),
         t(
@@ -329,6 +355,22 @@ fn tst_entries(tst: &Court) -> Vec<Seed> {
             NoCourtBusiness,
             "2027-05-28",
             "2027-05-28",
+            "Ponto facultativo / suspensão do expediente",
+            a27,
+        ),
+        t(
+            "tst-2027-09-06",
+            NoCourtBusiness,
+            "2027-09-06",
+            "2027-09-06",
+            "Ponto facultativo / suspensão do expediente",
+            a27,
+        ),
+        t(
+            "tst-2027-10-11",
+            NoCourtBusiness,
+            "2027-10-11",
+            "2027-10-11",
             "Ponto facultativo / suspensão do expediente",
             a27,
         ),
@@ -361,11 +403,12 @@ fn tst_entries(tst: &Court) -> Vec<Seed> {
     seeds
 }
 
-/// TSE (6.00): Lei 5.010/1966 Art. 62 is applied by code. Portaria TSE 732/2026 recess is recorded as Active;
-/// Corpus Christi and Dia do Servidor stay Suggested until the full annual act is transcribed (TODO(legal)).
+/// TSE (6.00): Lei 5.010/1966 Art. 62 is applied by code. Portaria TSE 732/2026 recess and January 2027 deadline
+/// suspension (subject to electoral-period exceptions) are recorded as Active; Corpus Christi and Dia do Servidor stay
+/// Suggested until the full annual act is transcribed (TODO(legal)).
 fn tse_entries(tse: &Court) -> Vec<Seed> {
     use CalendarEntryStatus::{Active, Suggested};
-    use CalendarEntryType::{NoCourtBusiness, Recess};
+    use CalendarEntryType::{DeadlineSuspension, NoCourtBusiness, Recess};
 
     vec![
         tribunal(
@@ -377,6 +420,17 @@ fn tse_entries(tse: &Court) -> Vec<Seed> {
             "2027-01-06",
             "Recesso forense",
             TSE_PORTARIA_732,
+            TSE_URL,
+        ),
+        tribunal(
+            tse,
+            "tse-2027-suspensao-portaria-732",
+            Active,
+            DeadlineSuspension,
+            "2027-01-07",
+            "2027-01-31",
+            "Suspensão dos prazos processuais (ressalvadas exceções do período eleitoral)",
+            TSE_SUSPENSION_732,
             TSE_URL,
         ),
         tribunal(

@@ -192,19 +192,19 @@ fn tjrs_entries(tjrs: &Court) -> Vec<Seed> {
 }
 
 fn trf1_entries(trf1: &Court) -> Vec<Seed> {
-    use CalendarEntryStatus::{Active, Suggested};
+    use CalendarEntryStatus::Suggested;
     use CalendarEntryType::NoCourtBusiness;
 
     vec![
         tribunal(
             trf1,
             "trf1-2026-corpus-christi",
-            Active,
+            Suggested,
             NoCourtBusiness,
             "2026-06-04",
             "2026-06-04",
-            "Corpus Christi",
-            "Portaria Presi TRF1 nº 592/2026",
+            "Corpus Christi (aguardando confirmação do ato anual do TRF1)",
+            "Ponto facultativo usual no TRF1 — TODO(legal): confirmar ato anual TRF1 2026 para Corpus Christi",
             TRF1_URL,
         ),
         tribunal(
@@ -252,21 +252,10 @@ fn trf2_entries(trf2: &Court) -> Vec<Seed> {
 }
 
 fn trf4_entries(trf4: &Court) -> Vec<Seed> {
-    use CalendarEntryStatus::{Active, Suggested};
-    use CalendarEntryType::{NoCourtBusiness, Recess};
+    use CalendarEntryStatus::Suggested;
+    use CalendarEntryType::NoCourtBusiness;
 
     vec![
-        tribunal(
-            trf4,
-            "trf4-2026-recesso-ritrf4",
-            Active,
-            Recess,
-            "2026-12-20",
-            "2027-01-06",
-            "Recesso forense",
-            "RITRF4, Art. 126; Lei 5.010/1966, Art. 62, I",
-            TRF4_URL,
-        ),
         tribunal(
             trf4,
             "trf4-2026-corpus-christi",

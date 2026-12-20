@@ -11,7 +11,7 @@ use laravel::db;
 use laravel::time::civil::Date;
 
 use crate::models::Firm;
-use crate::models::calendar_entry::{CALENDAR_MANAGE_PERMISSION, pending_suggestions};
+use crate::models::calendar_entry::CALENDAR_MANAGE_PERMISSION;
 use crate::models::court::{Court, CourtCalendarYear};
 use crate::services::notifications::{NotificationCategory, NotifyPayload, notify_users};
 use crate::support::deadlines::CourtRef;
@@ -126,11 +126,35 @@ fn insert_court_code(codes: &mut BTreeSet<(i32, i32)>, raw: &str) {
 }
 
 async fn pending_suggestions_for_year(firm_id: i64, year: i16) -> laravel::Result<usize> {
-    let suggestions = pending_suggestions(firm_id).await?;
-    Ok(suggestions
-        .into_iter()
-        .filter(|s| s.starts_on.year() == year || s.ends_on.year() == year)
-        .count())
+    let year_start = Date::new(year, 1, 1)?;
+    let year_end = Date::new(year, 12, 31)?;
+    let (count,) = db::query!(
+        "SELECT COUNT(*)
+         FROM calendar_entries s
+         WHERE s.is_current = true
+           AND s.status = 'suggested'
+           AND s.starts_on <= {year_end}
+           AND s.ends_on >= {year_start}
+           AND (
+             s.firm_id = {firm_id}
+             OR (
+               s.firm_id IS NULL
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM calendar_entries d
+                 WHERE d.firm_id = {firm_id}
+                   AND d.import_source = COALESCE(s.import_source, 'suggestion')
+                   AND d.import_external_id = COALESCE(s.import_external_id, s.entry_key)
+               )
+             )
+           )"
+    )
+    .select_as::<(i64,)>()
+    .await?
+    .into_iter()
+    .next()
+    .unwrap_or((0,));
+    Ok(usize::try_from(count).unwrap_or(0))
 }
 
 async fn calendar_managers(firm_id: i64) -> laravel::Result<Vec<i64>> {

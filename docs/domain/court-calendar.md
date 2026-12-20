@@ -290,12 +290,20 @@ the national holidays:
   (`trt2-guarulhos`, `trt2-santos`, `trt2-osasco`, `trt2-barueri`, `trt2-santo-andre`, `trt2-sao-bernardo`,
   `trt2-sao-caetano`, `trt2-diadema`, `trt2-maua`, `trt2-mogi-das-cruzes`, `trt2-suzano`, `trt2-carapicuiba`,
   `trt2-cotia`, `trt2-taboao-da-serra`, `trt2-praia-grande`, `trt2-sao-vicente`, `trt2-cubatao`, `trt2-guaruja`,
-  `trt2-santana-de-parnaiba`, `trt2-poa`) with 2026 & 2027 municipal holidays (`civil_holiday: true`) citing Portarias
-  GP 50/2025, GP 19/2026 and each municipality's holiday law.
+  `trt2-santana-de-parnaiba`, `trt2-poa`) citing Portarias GP 50/2025 & GP 19/2026. Only holidays backed by a verified
+  municipal law carry `civil_holiday: true` — including Corpus Christi only on São Paulo capital, Guarulhos (Lei
+  7.470/2016), Santos, Osasco (Lei 984/1970), Barueri, Santo André (Lei 2.634/1967) and São Bernardo do Campo (Lei
+  1.493/1967), plus verified fixed holidays (Santos 26/01 Lei Orgânica & 08/09, Guarulhos 08/12, Osasco 19/02 Lei
+  3.830/2004, Barueri 24/06 Lei 21/1967, Santo André 08/04, São Bernardo 20/08, Diadema 08/12 Lei 280/1967, Mauá 08/12
+  Lei 1.235/1972, and Cotia 08/09 Lei 1.484/2009). All other TRT2 municipal holidays and Corpus Christi entries keep
+  `civil_holiday: false` with `TODO(legal)` so procedural deadlines honor TRT2 closures without wrongly extending
+  extrajudicial substantive deadlines; Guarujá 30/06 and Poá 24/06 stay `suggested` (`civil_holiday: false`) pending
+  legal confirmation.
 - **TJSP interior/metro comarcas (#102):** 12 major comarcas (`tjsp-guarulhos`, `tjsp-santos`, `tjsp-osasco`,
   `tjsp-barueri`, `tjsp-santo-andre`, `tjsp-sao-bernardo`, `tjsp-campinas`, `tjsp-ribeirao-preto`, `tjsp-sorocaba`,
-  `tjsp-sao-jose-dos-campos`, `tjsp-jundiai`, `tjsp-bauru`) with municipal civil holidays (`civil_holiday: true`) for
-  2026 & 2027 without duplicating statewide Provimento CSM days.
+  `tjsp-sao-jose-dos-campos`, `tjsp-jundiai`, `tjsp-bauru`) for 2026 & 2027 without duplicating statewide Provimento CSM
+  days, following the same conservative `civil_holiday` rule (`civil_holiday: true` only for verified municipal laws;
+  Campinas 08/12 and other unverified interior comarcas stay `active` with `civil_holiday: false` and `TODO(legal)`).
 - **Not seeded:**
   - fórum-level suspensions of in-person service (Portarias GP/CR, e.g. 3/2026 Edifício Sede, 7/2026 Zona Sul,
     20/2026 12ª VT) are never applied court-wide; firms record them on the matching fórum unit when relevant.
@@ -355,19 +363,23 @@ the STJ's own RISTJ PDF returned 404 (TODO(legal)).
 Lei 5.010/1966 Art. 62 (Carnaval, Semana Santa, 11/08, 01/11, 08/12, 20/12–06/01) is applied by code to the TST, so only
 court-specific days from the official joint acts are seeded:
 
-- **2026 (`Ato Conjunto TST.CSJT.GP nº 61/2025`):** Quarta-feira de Cinzas 18/02 (`partial_hours` from 14h), Corpus
-  Christi 04/06 (`no_court_business`), 05/06 (`no_court_business`), Dia do Servidor moved to 30/10 (`no_court_business`).
-- **2027 (`Ato Conjunto TST.CSJT.GP nº 63/2026` + `Ato Conjunto TST.CSJT.GP nº 82/2026`):** deadline suspension
-  21–22/01 (`deadline_suspension`, Ato Conjunto 82/2026), Quarta-feira de Cinzas 10/02 (`partial_hours` from 14h),
-  Corpus Christi 27/05 (`no_court_business`), 28/05 (`no_court_business`), Dia do Servidor 29/10 (`no_court_business`).
+- **2026 (`Ato Conjunto TST.CSJT.GP nº 61, de 17/10/2025`):** Quarta-feira de Cinzas 18/02 (`partial_hours` from 14h),
+  20/04 (`no_court_business`), Corpus Christi 04/06 (`no_court_business`), 05/06 (`no_court_business`), 10/08
+  (`no_court_business`), Dia do Servidor moved to 30/10 (`no_court_business`), 07/12 (`no_court_business`).
+- **2027 (`Ato Conjunto TST.CSJT.GP nº 63, de 06/11/2026` + `Ato Conjunto TST.CSJT.GP nº 82/2026`):** deadline
+  suspension 21–22/01 (`deadline_suspension`, Ato Conjunto 82/2026), Quarta-feira de Cinzas 10/02 (`partial_hours` from
+  14h), Corpus Christi 27/05 (`no_court_business`), 28/05 (`no_court_business`), 06/09 (`no_court_business`), 11/10
+  (`no_court_business`), Dia do Servidor 29/10 (`no_court_business`).
 
 ### TSE (6.00) and STM (7.00), #102 — no year marked complete
 
 Lei 5.010/1966 Art. 62 is applied by code to both courts. Because only partial acts were verified, neither court has a
 `court_calendar_years` row yet (`court_calendar_year_missing` remains active):
 
-- **TSE:** Portaria TSE nº 732/2026 recess (20/12/2026–06/01/2027, `active`); Corpus Christi and Dia do Servidor for
-  2026 and 2027 seeded as `suggested` (`TODO(legal)` — verify full annual act).
+- **TSE:** Portaria TSE nº 732/2026 recess (20/12/2026–06/01/2027, `recess`, `active`) and deadline suspension
+  (07/01/2027–31/01/2027, `deadline_suspension`, `active`, citing Portaria TSE nº 732/2026, CPC Art. 220 and Res. TSE
+  nº 23.478/2016 — note that peremptory electoral-period deadlines are excluded from suspension); Corpus Christi and Dia
+  do Servidor for 2026 and 2027 seeded as `suggested` (`TODO(legal)` — verify full annual act).
 - **STM:** Corpus Christi and Dia do Servidor for 2026 and 2027 seeded as `suggested` (`TODO(legal)` — verify full
   annual act).
 
@@ -381,11 +393,11 @@ without `court_calendar_years` rows until each court's full annual holiday act i
 - **TJMG (`8.13`):** recess 20/12–06/01 (`Portaria Conjunta TJMG nº 1.891/PR/2026`; `Resolução TJMG nº 969/2021`).
 - **TJRS (`8.21`):** recess 20/12–06/01 (`Ato TJRS nº 013/2024-OE`); Revolução Farroupilha 20/09 (`civil_holiday: true`,
   `Constituição RS Art. 6º` & `Lei Estadual RS nº 9.093/1995`).
-- **TRF1 (`4.01`):** Corpus Christi 04/06/2026 (`Portaria Presi TRF1 nº 592/2026`, `active`); 27/05/2027 (`suggested`,
-  `TODO(legal)`). Art. 62 applied by code.
+- **TRF1 (`4.01`):** Corpus Christi 04/06/2026 and 27/05/2027 (`suggested`, `TODO(legal)`). Art. 62 (including recess
+  20/12–06/01) applied by code.
 - **TRF2 (`4.02`):** Corpus Christi 2026/2027 (`suggested`, `TODO(legal)`). Art. 62 applied by code.
-- **TRF4 (`4.04`):** recess 20/12/2026–06/01/2027 (`RITRF4, Art. 126`, `active`); Corpus Christi 2026/2027 (`suggested`,
-  `TODO(legal)`). Art. 62 applied by code.
+- **TRF4 (`4.04`):** Corpus Christi 2026/2027 (`suggested`, `TODO(legal)`). Art. 62 (including recess 20/12–06/01)
+  applied by code.
 - **TRT1 (`5.01`), TRT3 (`5.03`), TRT4 (`5.04`), TRT15 (`5.15`):** recess 20/12–06/01 (`Lei 5.010/1966 Art. 62 I`;
   `Resolução CSJT`), labor deadline suspension 21–22/01/2027 (`Ato Conjunto TST.CSJT.GP nº 82/2026`), plus state civil
   holidays for RJ (23/04 on TRT1), RS (20/09 on TRT4) and SP (09/07 on TRT15).
