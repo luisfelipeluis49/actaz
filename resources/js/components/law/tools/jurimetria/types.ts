@@ -20,7 +20,7 @@ export interface Group extends Summary {
 }
 
 export interface Estimate {
-    basis: 'area_court' | 'area';
+    basis: 'area_court_polo' | 'area_polo' | 'area_court' | 'area';
     sample: number;
     success_bp: number;
     low_bp: number;
@@ -33,6 +33,7 @@ export interface JurimetriaFilters {
     de: string;
     ate: string;
     responsavel: number | null;
+    polo: string | null;
     processo: number | null;
 }
 
@@ -41,6 +42,7 @@ export interface OpenCase {
     title: string;
     practice_area: string | null;
     court: string | null;
+    client_polo: string | null;
 }
 
 export const integer = new Intl.NumberFormat('pt-BR');

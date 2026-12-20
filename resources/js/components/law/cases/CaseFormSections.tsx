@@ -6,6 +6,7 @@ import {
     casePhaseLabels,
     caseStatusLabels,
     caseTypeLabels,
+    clientPoloOptions,
 } from '../../../i18n/cases';
 import {
     CaseField,
@@ -214,6 +215,38 @@ export function CourtSection({ legalCase: c, errors }: SectionProps) {
 interface PartiesProps extends SectionProps {
     judicial: boolean;
     clients: { id: number; name: string }[];
+    clientPolos: string[];
+}
+
+/** Client, their side (polo, #198) and the opposing party. */
+function ClientAndSides({ legalCase: c, errors, clients, clientPolos }: SectionProps & Omit<PartiesProps, 'judicial'>) {
+    return (
+        <>
+            <SelectField
+                name="contact_id"
+                label="Cliente"
+                errors={errors}
+                placeholder="Não vinculado"
+                options={people(clients)}
+                defaultValue={c?.contact_id ?? ''}
+            />
+            <SelectField
+                name="client_polo"
+                label="Polo do cliente"
+                errors={errors}
+                hint="Lado do cliente no processo. Usado para separar as estatísticas de êxito da jurimetria."
+                placeholder="Não informado"
+                options={clientPoloOptions(clientPolos)}
+                defaultValue={c?.client_polo ?? ''}
+            />
+            <TextField
+                name="opposing_party"
+                label="Parte contrária"
+                errors={errors}
+                defaultValue={c?.opposing_party ?? ''}
+            />
+        </>
+    );
 }
 
 function DatesAndNotes({ legalCase: c, errors }: SectionProps) {
@@ -245,24 +278,11 @@ function DatesAndNotes({ legalCase: c, errors }: SectionProps) {
     );
 }
 
-export function PartiesSection({ legalCase: c, errors, judicial, clients }: PartiesProps) {
+export function PartiesSection({ legalCase: c, errors, judicial, clients, clientPolos }: PartiesProps) {
     return (
         <Fieldset legend="Partes e valores">
             <div className="grid gap-4 md:grid-cols-2">
-                <SelectField
-                    name="contact_id"
-                    label="Cliente"
-                    errors={errors}
-                    placeholder="Não vinculado"
-                    options={people(clients)}
-                    defaultValue={c?.contact_id ?? ''}
-                />
-                <TextField
-                    name="opposing_party"
-                    label="Parte contrária"
-                    errors={errors}
-                    defaultValue={c?.opposing_party ?? ''}
-                />
+                <ClientAndSides legalCase={c} errors={errors} clients={clients} clientPolos={clientPolos} />
                 <TextField
                     name="cause_value"
                     label={judicial ? 'Valor da causa (R$)' : 'Valor envolvido (R$)'}

@@ -10,6 +10,7 @@ export function useJurimetriaForm(filters: JurimetriaFilters) {
         de: filters.de,
         ate: filters.ate,
         responsavel: filters.responsavel === null ? '' : String(filters.responsavel),
+        polo: filters.polo ?? '',
         processo: filters.processo === null ? '' : String(filters.processo),
     });
     const fieldErrors = { ...errors, ...form.errors } as Record<string, string | undefined>;
