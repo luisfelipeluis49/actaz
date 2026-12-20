@@ -20,7 +20,11 @@ const { default: IndexPage } = await bundle(
 const { default: ShowPage } = await bundle('resources/js/pages/Erp/Law/LegalAuthorities/Show.tsx', 'ui-la-show', alias);
 const h = React.createElement;
 
-const AUTH = { user: { name: 'Ana' }, permissions: ['law.cases.view'], is_administrator: false };
+const AUTH = {
+    user: { name: 'Ana' },
+    permissions: ['law.cases.view'],
+    is_administrator: false,
+};
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const text = (selector, root = document) => $(selector, root)?.textContent ?? null;
@@ -103,7 +107,10 @@ async function renderIndex(extra = {}) {
     // The filter form reads its fields with `new FormData(form)`: use the DOM's FormData, not Node's.
     globalThis.FormData = window.FormData;
     const props = indexProps(extra);
-    setPage({ url: '/erp/juridico/autoridades', props: { auth: AUTH, ...props } });
+    setPage({
+        url: '/erp/juridico/autoridades',
+        props: { auth: AUTH, ...props },
+    });
     return mount(h(IndexPage, props));
 }
 
@@ -112,10 +119,18 @@ async function renderShow(detail = {}, revisions = []) {
     const { href: _href, ...base } = authority();
     const props = {
         firm_name: 'Gammaro Gonçalves',
-        authority: { ...base, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-20T02:30:00Z', ...detail },
+        authority: {
+            ...base,
+            created_at: '2026-12-01T10:00:00Z',
+            updated_at: '2026-12-20T02:30:00Z',
+            ...detail,
+        },
         revisions,
     };
-    setPage({ url: '/erp/juridico/autoridades/1', props: { auth: AUTH, ...props } });
+    setPage({
+        url: '/erp/juridico/autoridades/1',
+        props: { auth: AUTH, ...props },
+    });
     return mount(h(ShowPage, props));
 }
 
@@ -174,8 +189,15 @@ await test('citations: nao_verificada shows "Não verificado" and the server war
 
 await test('citations: cancelled and superseded authorities get a danger badge', async () => {
     await renderCitations([
-        authorityCitation({ validity_status: 'cancelada', validity_warning: 'Atenção: enunciado cancelado.' }),
-        authorityCitation({ ref_key: 'autoridade:2', id: 2, validity_status: 'superada' }),
+        authorityCitation({
+            validity_status: 'cancelada',
+            validity_warning: 'Atenção: enunciado cancelado.',
+        }),
+        authorityCitation({
+            ref_key: 'autoridade:2',
+            id: 2,
+            validity_status: 'superada',
+        }),
     ]);
     const [cancelled, superseded] = $$('[data-authority-citation] [data-validity]');
     assert.equal(cancelled?.getAttribute('data-tone') ?? null, 'danger');
@@ -200,6 +222,20 @@ await test('citations: non-https official sources are never linked', async () =>
             url,
         );
     }
+});
+
+await test('safeHttpsUrl: rejects whitespace, control chars and userinfo; link text equals href', async () => {
+    const { safeHttpsUrl } = await bundle('resources/js/components/law/authorities/validity.ts', 'ui-la-validity');
+    for (const url of [
+        'https://a\tb',
+        'https://a\nb',
+        ' https://ok',
+        'https://u:p@host',
+        'https://trusted@evil.test',
+    ]) {
+        assert.equal(safeHttpsUrl(url), null, JSON.stringify(url));
+    }
+    assert.equal(safeHttpsUrl('https://scon.stj.jus.br/x'), 'https://scon.stj.jus.br/x');
 });
 
 await test('audit view: AuditAnswer shows authority provenance through the shared list', async () => {
@@ -244,7 +280,9 @@ await test('index: renders header, subtitle, filters and an authority card', asy
 });
 
 await test('index: a vigente row without validity_checked_at reads "Não verificado"', async () => {
-    await renderIndex({ authorities: [authority({ validity_checked_at: null })] });
+    await renderIndex({
+        authorities: [authority({ validity_checked_at: null })],
+    });
     const card = $('[data-authority="1"]');
     assert.equal($('[data-validity]', card)?.getAttribute('data-validity') ?? null, 'unverified');
     assert.doesNotMatch(card?.textContent ?? '', /Vigente/);
@@ -255,18 +293,25 @@ await test('index: cancelled row shows the warning and an unsafe source is not l
     const warning = 'Atenção: enunciado cancelado pelo tribunal. Não utilize como precedente ativo.';
     await renderIndex({
         authorities: [
-            authority({ validity_status: 'cancelada', validity_warning: warning, source_url: 'http://x.test' }),
+            authority({
+                validity_status: 'cancelada',
+                validity_warning: warning,
+                source_url: 'http://x.test',
+            }),
         ],
     });
     const card = $('[data-authority="1"]');
     assert.match(text('[data-validity]', card) ?? '', /Cancelada/);
     assert.equal(text('[data-validity-warning]', card), warning);
+    assert.equal($('[data-validity-warning]', card)?.getAttribute('role') ?? null, 'note');
     assert.equal(Boolean($('[data-official-source]', card)), false);
     assert.match(card?.textContent ?? '', /Link oficial indisponível/);
 });
 
 await test('index: filter submits a GET with only non-empty values; clear resets', async () => {
-    await renderIndex({ filters: { q: 'reexame', court: 'STJ', kind: null, validity_status: null } });
+    await renderIndex({
+        filters: { q: 'reexame', court: 'STJ', kind: null, validity_status: null },
+    });
     assert.equal($('input[name="q"]')?.value ?? null, 'reexame');
     assert.equal($('select[name="court"]')?.value ?? null, 'STJ');
     await act(() => $('form[role="search"]').requestSubmit());
@@ -331,7 +376,11 @@ await test('show: full enunciado, OAB notice and provenance metadata', async () 
 
 await test('show: cancelled authority gets a prominent alert banner', async () => {
     const warning = 'Atenção: enunciado cancelado pelo tribunal. Não utilize como precedente ativo.';
-    await renderShow({ validity_status: 'cancelada', validity_status_label: 'Cancelada', validity_warning: warning });
+    await renderShow({
+        validity_status: 'cancelada',
+        validity_status_label: 'Cancelada',
+        validity_warning: warning,
+    });
     const banner = $('[data-validity-warning]');
     assert.equal(banner?.getAttribute('role') ?? null, 'alert');
     assert.equal(banner?.textContent ?? null, warning);
@@ -372,7 +421,13 @@ await test('show: revision history lists status and text changes with hash prefi
 });
 
 await test('show: a status-only revision hides the text comparison', async () => {
-    await renderShow({}, [{ ...REVISION, change_kind: 'status_changed', change_kind_label: 'Alteração de vigência' }]);
+    await renderShow({}, [
+        {
+            ...REVISION,
+            change_kind: 'status_changed',
+            change_kind_label: 'Alteração de vigência',
+        },
+    ]);
     const entry = $('[data-revision="31"]');
     assert.doesNotMatch(entry?.textContent ?? '', /Enunciado anterior/);
     assert.match(entry?.textContent ?? '', /Nova vigência/);

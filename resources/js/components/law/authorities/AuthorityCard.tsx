@@ -47,7 +47,7 @@ export function AuthorityCard({ authority }: { authority: AuthorityListItem }) {
             <p className="text-sm leading-relaxed text-foreground" data-enunciado-preview>
                 {previewText(authority.enunciado)}
             </p>
-            {warning && <ValidityWarning message={warning} />}
+            {warning && <ValidityWarning message={warning} role="note" />}
             <AuthorityMeta authority={authority} />
         </Card>
     );

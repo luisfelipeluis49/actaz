@@ -1,18 +1,20 @@
 import { SectionCard, Detail } from '../../deadlines/surface';
 import { formatAuthorityDate, legalAuthoritiesText as text } from '../../../i18n/legalAuthorities';
 import { OfficialSourceLink } from './AuthorityBits';
+import { safeHttpsUrl } from './validity';
 import type { AuthorityDetail } from './types';
 
 const t = text.show;
 
 function SourceValue({ url }: { url: string }) {
+    const safe = safeHttpsUrl(url);
     return (
         <OfficialSourceLink
             url={url}
             className="break-all"
             fallback={<span className="text-foreground-muted">{text.noSafeSource}</span>}
         >
-            {url}
+            {safe}
         </OfficialSourceLink>
     );
 }
