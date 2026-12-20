@@ -40,6 +40,7 @@ async fn create_legal_authorities_table(tx: &mut Transaction<'_>) -> laravel::Re
                 btrim(title) <> '' AND
                 btrim(enunciado) <> '' AND
                 btrim(source_url) <> '' AND
+                source_url LIKE 'https://%' AND
                 btrim(edition) <> '' AND
                 length(text_sha256) = 64
             )
@@ -87,6 +88,26 @@ async fn create_legal_authority_revisions_table(tx: &mut Transaction<'_>) -> lar
     tx.query(
         "CREATE INDEX legal_authority_revisions_authority_detected_idx
          ON legal_authority_revisions (legal_authority_id, detected_at DESC)",
+    )
+    .statement()
+    .await?;
+
+    tx.query(
+        "CREATE OR REPLACE FUNCTION prevent_legal_authority_revision_update()
+         RETURNS TRIGGER AS $$
+         BEGIN
+             RAISE EXCEPTION 'legal_authority_revisions is immutable; updates are not allowed';
+         END;
+         $$ LANGUAGE plpgsql",
+    )
+    .statement()
+    .await?;
+
+    tx.query(
+        "CREATE TRIGGER legal_authority_revisions_immutable_update
+         BEFORE UPDATE ON legal_authority_revisions
+         FOR EACH ROW
+         EXECUTE FUNCTION prevent_legal_authority_revision_update()",
     )
     .statement()
     .await?;

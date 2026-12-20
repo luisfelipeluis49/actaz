@@ -4,7 +4,9 @@
 //! or logging client personal data.
 
 use crate::models::{COURTS, KINDS};
-use crate::services::legal_authorities::{AuthoritySearchFilters, AuthoritySearchHit, search_authorities};
+use crate::services::legal_authorities::{
+    AuthoritySearchFilters, AuthoritySearchHit, MAX_QUERY_CHARS, search_authorities,
+};
 
 use super::*;
 
@@ -17,6 +19,11 @@ pub(super) async fn execute_authority_search(call: &ToolCall) -> laravel::Result
             "Informe query (tema jurídico, súmula ou número de tema) para consultar o acervo oficial.",
         ));
     };
+    if query.chars().count() > MAX_QUERY_CHARS {
+        return Ok(proposal_error(
+            "A consulta excede o limite de 500 caracteres. Resuma o tema jurídico ou informe o número da súmula.",
+        ));
+    }
 
     let court = match parse_court(call) {
         Ok(value) => value,

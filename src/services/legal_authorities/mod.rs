@@ -17,11 +17,11 @@ pub mod source;
 pub mod sync;
 
 pub use provenance::{
-    OFFICIAL_HOSTS, ValidatedAuthority, compute_text_sha256, normalize_enunciado, validate_authority_input,
-    validate_official_source_url,
+    OFFICIAL_HOSTS, STF_HOSTS, STJ_HOSTS, ValidatedAuthority, compute_text_sha256, normalize_enunciado,
+    validate_authority_input, validate_official_source_url, validate_official_source_url_for_court,
 };
-pub use search::{AuthoritySearchFilters, AuthoritySearchHit, browse_authorities, search_authorities};
-pub use source::OfficialHttpAuthoritySource;
+pub use search::{AuthoritySearchFilters, AuthoritySearchHit, MAX_QUERY_CHARS, browse_authorities, search_authorities};
+pub use source::{MAX_RESPONSE_BYTES, OfficialHttpAuthoritySource, fetch_records_from_url};
 pub use sync::{SyncReport, sync_from_records, sync_from_source};
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -50,6 +50,8 @@ pub enum AuthorityError {
     InvalidField(&'static str, &'static str),
     #[error("URL de origem não pertence a domínio oficial STF/STJ HTTPS: {0}")]
     UntrustedSourceUrl(String),
+    #[error("redirecionamento bloqueado ao consultar fonte oficial: {0}")]
+    RedirectBlocked(String),
     #[error("hash SHA-256 divergente (esperado {expected}, calculado {computed})")]
     HashMismatch { expected: String, computed: String },
     #[error("status 'vigente' exige validity_checked_at preenchido")]

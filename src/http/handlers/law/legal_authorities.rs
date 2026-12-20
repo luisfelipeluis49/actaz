@@ -10,10 +10,12 @@ use serde_json::{Value, json};
 use crate::config::services::LegalAuthorities;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
-    COURTS, KINDS, LegalAuthority, LegalAuthorityRevision, LegalCasePolicy, User, VALIDITY_STATUSES,
+    COURTS, KINDS, LegalAuthority, LegalAuthorityPolicy, LegalAuthorityRevision, User, VALIDITY_STATUSES,
     change_kind_label_pt, kind_label_pt, validity_status_label_pt, validity_warning_pt,
 };
-use crate::services::legal_authorities::{AuthoritySearchFilters, AuthoritySearchHit, browse_authorities};
+use crate::services::legal_authorities::{
+    AuthoritySearchFilters, AuthoritySearchHit, MAX_QUERY_CHARS, browse_authorities,
+};
 
 #[laravel::query]
 pub struct AuthoritiesQuery {
@@ -89,7 +91,7 @@ pub async fn index(
     config: Section<LegalAuthorities>,
 ) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(LegalCasePolicy::view_any, ctx.firm.id).await?;
+    user.authorize(LegalAuthorityPolicy::view_any, ctx.firm.id).await?;
 
     let (q, filters) = parse_index_filters(&raw);
     let hits = browse_authorities(Some(&q), &filters).await?;
@@ -120,7 +122,14 @@ pub async fn index(
 }
 
 fn parse_index_filters(raw: &AuthoritiesQuery) -> (String, AuthoritySearchFilters) {
-    let q = raw.q.as_deref().map(str::trim).unwrap_or("").to_string();
+    let q: String = raw
+        .q
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .chars()
+        .take(MAX_QUERY_CHARS)
+        .collect();
     let filters = AuthoritySearchFilters {
         court: normalize_filter(raw.court.as_deref(), &COURTS, true),
         kind: normalize_filter(raw.kind.as_deref(), &KINDS, false),
@@ -132,7 +141,7 @@ fn parse_index_filters(raw: &AuthoritiesQuery) -> (String, AuthoritySearchFilter
 
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(LegalCasePolicy::view_any, ctx.firm.id).await?;
+    user.authorize(LegalAuthorityPolicy::view_any, ctx.firm.id).await?;
 
     let authority = LegalAuthority::find(id).await?.ok_or_else(|| laravel::abort(404))?;
     let revisions = LegalAuthorityRevision::query()

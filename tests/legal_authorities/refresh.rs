@@ -1,6 +1,7 @@
 use app::jobs::RefreshLegalAuthorities;
 use app::models::{LegalAuthority, LegalAuthorityRevision};
 use app::services::legal_authorities::{FixtureAuthoritySource, compute_text_sha256};
+use laravel::db;
 use laravel::testing::prelude::*;
 
 use super::{sample_record, ts};
@@ -122,5 +123,54 @@ async fn disabled_refresh_job_is_safe_noop(_: Application) -> laravel::Result<()
     RefreshLegalAuthorities.handle().await?;
     let count = LegalAuthority::query().count().await?;
     assert_eq!(count, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn refresh_detects_both_text_and_superada_status_and_revisions_are_immutable(
+    _: Application,
+) -> laravel::Result<()> {
+    let mut rec = sample_record(
+        "STF",
+        "sumula",
+        "Súmula 473",
+        "Autotutela administrativa",
+        "Texto inicial da Súmula 473.",
+        "https://portal.stf.jus.br/jurisprudencia/sumariosumulas.asp?base=30&sumula=1970",
+    );
+    rec.validity_status = "vigente".to_string();
+    rec.validity_checked_at = Some(ts(1_766_188_800));
+    let first = RefreshLegalAuthorities::run_with_source(&FixtureAuthoritySource::new(vec![rec.clone()]))
+        .await
+        .expect("initial sync");
+    assert_eq!(first.inserted, 1);
+
+    rec.enunciado = "Texto alterado com superação registrada pelo tribunal.".to_string();
+    rec.validity_status = "superada".to_string();
+    rec.validity_checked_at = Some(ts(1_766_275_200));
+    rec.retrieved_at = ts(1_766_275_200);
+    let second = RefreshLegalAuthorities::run_with_source(&FixtureAuthoritySource::new(vec![rec]))
+        .await
+        .expect("second sync");
+    assert_eq!(second.both_updated, 1);
+
+    assert_both_revision_and_immutability().await
+}
+
+async fn assert_both_revision_and_immutability() -> laravel::Result<()> {
+    let rev = LegalAuthorityRevision::query().first_or_fail().await?;
+    assert_eq!(rev.change_kind, "both");
+    assert_eq!(rev.previous_status, "vigente");
+    assert_eq!(rev.new_status, "superada");
+
+    let rev_id = rev.id;
+    let update_attempt =
+        db::query!("UPDATE legal_authority_revisions SET change_kind = 'text_changed' WHERE id = {rev_id}")
+            .statement()
+            .await;
+    assert!(
+        update_attempt.is_err(),
+        "BEFORE UPDATE trigger must reject updates to legal_authority_revisions"
+    );
     Ok(())
 }

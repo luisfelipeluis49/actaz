@@ -1,10 +1,12 @@
 use app::config::services::LegalAuthorities;
 use app::services::legal_authorities::{
-    AuthorityError, LegalAuthoritySource, OfficialHttpAuthoritySource, compute_text_sha256, sync_from_records,
-    validate_authority_input, validate_official_source_url,
+    AuthorityError, LegalAuthoritySource, OfficialHttpAuthoritySource, compute_text_sha256, fetch_records_from_url,
+    sync_from_records, validate_authority_input, validate_official_source_url, validate_official_source_url_for_court,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 use super::{sample_record, ts};
 
@@ -159,4 +161,61 @@ async fn sync_rejects_invalid_records_and_http_source_stays_offline_in_tests(_: 
     );
     assert!(matches!(http_source.fetch().await, Err(AuthorityError::SyncDisabled)));
     Ok(())
+}
+
+#[test]
+fn provenance_rejects_cross_court_source_url_mismatch() {
+    let stf_with_stj_host = sample_record(
+        "STF",
+        "sumula",
+        "Súmula 473",
+        "Autotutela",
+        "A administração pode anular seus próprios atos.",
+        "https://scon.stj.jus.br/SCON/sumstj/toc.jsp",
+    );
+    assert!(matches!(
+        validate_authority_input(&stf_with_stj_host),
+        Err(AuthorityError::UntrustedSourceUrl(_))
+    ));
+    assert!(matches!(
+        validate_official_source_url_for_court("https://scon.stj.jus.br/SCON/sumstj/toc.jsp", "STF"),
+        Err(AuthorityError::UntrustedSourceUrl(_))
+    ));
+
+    let stj_with_stf_host = sample_record(
+        "STJ",
+        "sumula",
+        "Súmula 297",
+        "CDC e bancos",
+        "O CDC é aplicável às instituições financeiras.",
+        "https://portal.stf.jus.br/jurisprudencia/sumariosumulas.asp",
+    );
+    assert!(matches!(
+        validate_authority_input(&stj_with_stf_host),
+        Err(AuthorityError::UntrustedSourceUrl(_))
+    ));
+}
+
+#[tokio::test]
+async fn official_http_source_blocks_3xx_redirects_offline() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind local listener");
+    let addr = listener.local_addr().expect("local addr");
+
+    let server = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf).await;
+            let response = b"HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\n\r\n";
+            let _ = stream.write_all(response).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let url = format!("http://{addr}/sumulas.json");
+    let result = fetch_records_from_url(&url).await;
+    server.await.expect("local server task");
+    assert!(
+        matches!(result, Err(AuthorityError::RedirectBlocked(_))),
+        "expected RedirectBlocked, got {result:?}"
+    );
 }

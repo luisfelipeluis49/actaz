@@ -9,6 +9,7 @@ use crate::models::{kind_label_pt, validity_status_label_pt, validity_warning_pt
 pub const DEFAULT_SEARCH_LIMIT: i64 = 10;
 pub const MAX_SEARCH_LIMIT: i64 = 20;
 pub const MAX_BROWSE_LIMIT: i64 = 100;
+pub const MAX_QUERY_CHARS: usize = 500;
 
 #[derive(Clone, Debug, Default)]
 pub struct AuthoritySearchFilters {
@@ -91,7 +92,7 @@ async fn run_search(
     filters: &AuthoritySearchFilters,
     limit: i64,
 ) -> laravel::Result<Vec<AuthoritySearchHit>> {
-    let trimmed = query.trim();
+    let trimmed = cap_query(query.trim());
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
@@ -102,6 +103,13 @@ async fn run_search(
     let validity_status = filters.validity_status.as_deref();
     let rows = execute_search_query(trimmed, court, kind, validity_status, &ilike, &or_query, limit).await?;
     Ok(rows.into_iter().map(row_to_hit).collect())
+}
+
+fn cap_query(raw: &str) -> &str {
+    match raw.char_indices().nth(MAX_QUERY_CHARS) {
+        Some((byte_idx, _)) => &raw[..byte_idx],
+        None => raw,
+    }
 }
 
 async fn execute_search_query(
@@ -150,7 +158,7 @@ fn escape_ilike(raw: &str) -> String {
 /// natural-language pt-BR questions still retrieve relevant authorities even when one word differs.
 fn build_or_tsquery(raw: &str) -> String {
     let mut tokens: Vec<String> = Vec::new();
-    for part in raw.split(|c: char| !c.is_alphanumeric()) {
+    for part in raw.split(|c: char| !(c.is_alphabetic() || c.is_ascii_digit())) {
         let lower = part.to_lowercase();
         let is_number = lower.bytes().all(|b| b.is_ascii_digit());
         if lower.is_empty() || (!is_number && lower.chars().count() < 3) {

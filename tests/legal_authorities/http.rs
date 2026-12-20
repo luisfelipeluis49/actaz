@@ -3,6 +3,7 @@ use app::services::legal_authorities::{FixtureAuthoritySource, sync_from_records
 use laravel::testing::prelude::*;
 
 use crate::common::agents::setup_firm_and_admin;
+use crate::common::members::member_with_permissions;
 
 use super::{sample_record, ts};
 
@@ -69,5 +70,22 @@ async fn unauthenticated_requests_to_authorities_redirect_to_login(app: Applicat
 
     let show_res = app.get("/erp/juridico/autoridades/1").await;
     show_res.assert_status(302);
+    Ok(())
+}
+
+#[laravel::test]
+async fn member_without_law_cases_view_gets_403_on_authorities(app: Application) -> laravel::Result<()> {
+    let (firm, _, _) = setup_firm_and_admin().await?;
+    let sumula = seed_edited_sumula_479().await?;
+    let outsider = member_with_permissions(&firm, &["agenda.view"]).await?;
+
+    let index_res = app.get("/erp/juridico/autoridades").acting_as(&outsider).await;
+    index_res.assert_status(403);
+
+    let show_res = app
+        .get(format!("/erp/juridico/autoridades/{}", sumula.id))
+        .acting_as(&outsider)
+        .await;
+    show_res.assert_status(403);
     Ok(())
 }

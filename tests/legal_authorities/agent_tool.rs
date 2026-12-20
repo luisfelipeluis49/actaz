@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use app::models::{AgentRun, AgentSession, AgentSubtask, LegalAuthority};
+use app::models::{AgentRun, AgentSession, AgentSubtask, LegalAuthority, LegalCase};
 use app::services::agent_runtime::tools::execute_tool;
 use app::services::agent_runtime::{
-    RuntimeBudgets, StoredCitations, SubagentType, execute_run_with_budgets, find_fabricated_citations,
+    RuntimeBudgets, StoredCitations, SubagentType, ToolCitation, execute_run_with_budgets, find_fabricated_citations,
 };
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, TokenUsage,
@@ -72,6 +72,38 @@ fn fabricated_citation_detector_checks_autoridade_prefix() {
     let answer = "Conforme [autoridade:42] e a suposta [autoridade:999999].";
     let fabricated = find_fabricated_citations(answer, &valid);
     assert_eq!(fabricated, vec!["autoridade:999999".to_string()]);
+}
+
+#[test]
+fn fabricated_citation_detector_catches_nested_spaced_and_mixed_case_bypasses() {
+    let valid = vec!["autoridade:42".to_string()];
+    let answer = "Veja [[autoridade:999991]], [nota [autoridade:999992]], [autoridade: 999993], \
+                  [ autoridade:999994 ], [Autoridade:999995], [Autoridade: 999996] e [Autoridade: 42].";
+    let fabricated = find_fabricated_citations(answer, &valid);
+    assert_eq!(
+        fabricated,
+        vec![
+            "autoridade:999991".to_string(),
+            "autoridade:999992".to_string(),
+            "autoridade:999993".to_string(),
+            "autoridade:999994".to_string(),
+            "autoridade:999995".to_string(),
+            "autoridade:999996".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn legacy_tool_citation_json_without_provenance_fields_deserializes_cleanly() {
+    let legacy = r#"{"ref_key":"processo:10","kind":"legal_case","id":10,"label":"Processo 10","href":"/erp/juridico/processos/10"}"#;
+    let parsed: ToolCitation = serde_json::from_str(legacy).expect("legacy ToolCitation json");
+    assert_eq!(parsed.ref_key, "processo:10");
+    assert_eq!(parsed.id, 10);
+    assert!(parsed.source_url.is_none());
+    assert!(parsed.retrieved_at.is_none());
+    assert!(parsed.validity_status.is_none());
+    assert!(parsed.validity_checked_at.is_none());
+    assert!(parsed.validity_warning.is_none());
 }
 
 async fn seed_running_subtask(firm_id: i64, user_id: i64) -> laravel::Result<(AgentRun, AgentSubtask)> {
@@ -289,4 +321,67 @@ fn build_authority_script(sumula_id: i64) -> ScriptedProvider {
             "synth-1",
         ),
     ])
+}
+
+#[laravel::test]
+async fn agent_tool_caps_limit_validates_inputs_and_ignores_sealed_cases(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    sync_from_source(&FixtureAuthoritySource::curated())
+        .await
+        .expect("seed curated");
+    let sealed_secret = "segredo_absoluto_sigiloso_xyz777";
+    let _sealed = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: format!("Processo Sigiloso {sealed_secret}"),
+        is_sealed: true,
+    })
+    .await?;
+    let (run, subtask) = seed_running_subtask(firm.id, admin.id).await?;
+    let provider = ScriptedProvider::new([]);
+    let ids = (firm.id, run.id, subtask.id);
+
+    let capped = run_authority_tool(&admin, ids, &provider, json!({ "query": "súmula", "limit": 999 })).await?;
+    assert_eq!(capped.outcome, "ok");
+    assert!(capped.citations.len() <= 10);
+
+    let bad_court = run_authority_tool(&admin, ids, &provider, json!({ "query": "súmula", "court": "TJSP" })).await?;
+    assert_eq!(bad_court.outcome, "error");
+
+    let bad_kind = run_authority_tool(&admin, ids, &provider, json!({ "query": "súmula", "kind": "acordao" })).await?;
+    assert_eq!(bad_kind.outcome, "error");
+
+    let long_q = "a".repeat(501);
+    let too_long = run_authority_tool(&admin, ids, &provider, json!({ "query": long_q })).await?;
+    assert_eq!(too_long.outcome, "error");
+
+    let sealed_hit = run_authority_tool(&admin, ids, &provider, json!({ "query": sealed_secret })).await?;
+    assert_eq!(sealed_hit.outcome, "ok");
+    assert_eq!(sealed_hit.result["found"], false);
+    assert!(sealed_hit.citations.is_empty());
+    Ok(())
+}
+
+async fn run_authority_tool(
+    admin: &app::models::User,
+    ids: (i64, i64, i64),
+    provider: &ScriptedProvider,
+    arguments: serde_json::Value,
+) -> laravel::Result<app::services::agent_runtime::tools::ToolExecutionOutput> {
+    let call = ToolCall {
+        id: "call-guard".to_string(),
+        name: "buscar_autoridade_juridica".to_string(),
+        arguments,
+    };
+    execute_tool(
+        admin,
+        ids.0,
+        ids.1,
+        ids.2,
+        SubagentType::Processo,
+        None,
+        provider,
+        "text-embedding-004",
+        &call,
+    )
+    .await
 }

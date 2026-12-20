@@ -17,6 +17,12 @@ pub struct SyncReport {
 }
 
 #[derive(Debug, FromRow)]
+struct InsertedId {
+    #[allow(dead_code)]
+    id: i64,
+}
+
+#[derive(Debug, FromRow)]
 struct ExistingRow {
     id: i64,
     enunciado: String,
@@ -65,14 +71,13 @@ fn record_outcome(report: &mut SyncReport, outcome: UpsertOutcome) {
 
 async fn upsert_single(valid: &ValidatedAuthority) -> Result<UpsertOutcome, AuthorityError> {
     db::transaction(async |tx| {
-        let existing = lock_existing(tx, &valid.court, &valid.kind, &valid.identifier).await?;
-        match existing {
-            None => {
-                insert_authority(tx, valid).await?;
-                Ok(UpsertOutcome::Inserted)
-            }
-            Some(row) => update_existing(tx, &row, valid).await,
+        if try_insert_authority(tx, valid).await? {
+            return Ok(UpsertOutcome::Inserted);
         }
+        let existing = lock_existing(tx, &valid.court, &valid.kind, &valid.identifier)
+            .await?
+            .ok_or_else(|| laravel::Error::msg("registro de autoridade ausente após conflito de inserção"))?;
+        update_existing(tx, &existing, valid).await
     })
     .await
     .map_err(AuthorityError::from)
@@ -97,28 +102,31 @@ async fn lock_existing(
     .await
 }
 
-async fn insert_authority(tx: &mut db::Transaction<'_>, v: &ValidatedAuthority) -> laravel::Result<()> {
-    tx.query(
-        "INSERT INTO legal_authorities (
-            court, kind, identifier, title, enunciado, source_url, edition,
-            published_on, validity_status, validity_checked_at, retrieved_at, text_sha256
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-    )
-    .bind(&v.court)
-    .bind(&v.kind)
-    .bind(&v.identifier)
-    .bind(&v.title)
-    .bind(&v.enunciado)
-    .bind(&v.source_url)
-    .bind(&v.edition)
-    .bind(v.published_on)
-    .bind(&v.validity_status)
-    .bind(v.validity_checked_at)
-    .bind(v.retrieved_at)
-    .bind(&v.text_sha256)
-    .statement()
-    .await?;
-    Ok(())
+async fn try_insert_authority(tx: &mut db::Transaction<'_>, v: &ValidatedAuthority) -> laravel::Result<bool> {
+    let inserted = tx
+        .query(
+            "INSERT INTO legal_authorities (
+                court, kind, identifier, title, enunciado, source_url, edition,
+                published_on, validity_status, validity_checked_at, retrieved_at, text_sha256
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             ON CONFLICT (court, kind, identifier) DO NOTHING
+             RETURNING id",
+        )
+        .bind(&v.court)
+        .bind(&v.kind)
+        .bind(&v.identifier)
+        .bind(&v.title)
+        .bind(&v.enunciado)
+        .bind(&v.source_url)
+        .bind(&v.edition)
+        .bind(v.published_on)
+        .bind(&v.validity_status)
+        .bind(v.validity_checked_at)
+        .bind(v.retrieved_at)
+        .bind(&v.text_sha256)
+        .select_one_as::<InsertedId>()
+        .await?;
+    Ok(inserted.is_some())
 }
 
 async fn update_existing(

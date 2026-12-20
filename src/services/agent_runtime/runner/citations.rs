@@ -3,16 +3,6 @@ use super::*;
 /// Extracts bracketed `[kind:id]` citation tokens from `answer` and flags any token that
 /// was not returned by the run's tools (`valid_refs`).
 pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<String> {
-    const PREFIXES: [&str; 7] = [
-        "processo:",
-        "prazo:",
-        "publicacao:",
-        "financeiro:",
-        "documento:",
-        "memoria:",
-        "autoridade:",
-    ];
-
     let mut fabricated = Vec::new();
     let mut rest = answer;
     while let Some(open) = rest.find('[') {
@@ -20,20 +10,45 @@ pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<Str
         let Some(close) = rest.find(']') else {
             break;
         };
-        let candidate = &rest[..close];
+        let raw = &rest[..close];
         rest = &rest[close + 1..];
 
-        if let Some(id_part) = PREFIXES.iter().find_map(|prefix| candidate.strip_prefix(prefix))
-            && !id_part.is_empty()
-            && id_part.bytes().all(|b| b.is_ascii_digit())
-            && !valid_refs.iter().any(|r| r == candidate)
-            && !fabricated.iter().any(|r| r == candidate)
-        {
-            fabricated.push(candidate.to_string());
+        let candidate = match raw.rfind('[') {
+            Some(inner) => &raw[inner + 1..],
+            None => raw,
+        };
+        let Some(canonical) = canonicalize_citation_token(candidate) else {
+            continue;
+        };
+        if !valid_refs.iter().any(|r| r == &canonical) && !fabricated.iter().any(|r| r == &canonical) {
+            fabricated.push(canonical);
         }
     }
     fabricated.sort();
     fabricated
+}
+
+fn canonicalize_citation_token(raw: &str) -> Option<String> {
+    const PREFIXES: [&str; 7] = [
+        "processo",
+        "prazo",
+        "publicacao",
+        "financeiro",
+        "documento",
+        "memoria",
+        "autoridade",
+    ];
+    let trimmed = raw.trim();
+    let (prefix_raw, id_raw) = trimmed.split_once(':')?;
+    let prefix = prefix_raw.trim().to_ascii_lowercase();
+    if !PREFIXES.contains(&prefix.as_str()) {
+        return None;
+    }
+    let digits = id_raw.trim();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("{prefix}:{digits}"))
 }
 
 pub(super) fn extract_citations(answer: &str, available: &[ToolCitation]) -> StoredCitations {

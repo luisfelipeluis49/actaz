@@ -7,6 +7,10 @@ use crate::models::{COURTS, KINDS, VALIDITY_STATUSES};
 
 use super::{AuthorityError, AuthorityImportRecord};
 
+pub const STF_HOSTS: [&str; 3] = ["portal.stf.jus.br", "jurisprudencia.stf.jus.br", "www.stf.jus.br"];
+
+pub const STJ_HOSTS: [&str; 3] = ["scon.stj.jus.br", "processo.stj.jus.br", "www.stj.jus.br"];
+
 pub const OFFICIAL_HOSTS: [&str; 6] = [
     "portal.stf.jus.br",
     "jurisprudencia.stf.jus.br",
@@ -46,6 +50,20 @@ pub fn compute_text_sha256(enunciado: &str) -> String {
 
 /// Validates that `raw` is a clean HTTPS URL pointing strictly to an allowlisted STF/STJ host.
 pub fn validate_official_source_url(raw: &str) -> Result<String, AuthorityError> {
+    validate_url_against_hosts(raw, &OFFICIAL_HOSTS)
+}
+
+/// Validates that `raw` is a clean HTTPS URL pointing strictly to an official host of `court`.
+pub fn validate_official_source_url_for_court(raw: &str, court: &str) -> Result<String, AuthorityError> {
+    let allowed: &[&str] = match court {
+        "STF" => &STF_HOSTS,
+        "STJ" => &STJ_HOSTS,
+        _ => &[],
+    };
+    validate_url_against_hosts(raw, allowed)
+}
+
+fn validate_url_against_hosts(raw: &str, allowed_hosts: &[&str]) -> Result<String, AuthorityError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(AuthorityError::UntrustedSourceUrl(trimmed.to_string()));
@@ -58,7 +76,7 @@ pub fn validate_official_source_url(raw: &str) -> Result<String, AuthorityError>
         return Err(AuthorityError::UntrustedSourceUrl(trimmed.to_string()));
     }
     let host = extract_official_host(authority, trimmed)?;
-    if !OFFICIAL_HOSTS.contains(&host.as_str()) {
+    if !allowed_hosts.contains(&host.as_str()) {
         return Err(AuthorityError::UntrustedSourceUrl(trimmed.to_string()));
     }
     Ok(trimmed.to_string())
@@ -119,7 +137,7 @@ fn build_validated_authority(
     if enunciado.is_empty() {
         return Err(AuthorityError::InvalidField("enunciado", "não pode ser vazio"));
     }
-    let source_url = validate_official_source_url(&rec.source_url)?;
+    let source_url = validate_official_source_url_for_court(&rec.source_url, &court)?;
     let text_sha256 = verify_or_compute_sha256(&enunciado, rec.text_sha256.as_deref())?;
 
     Ok(ValidatedAuthority {
