@@ -200,7 +200,7 @@ N3 is a candidate partner only if filing goes through official channels, it pass
 - docs.pdpj.jus.br, the PJe wiki and CNJ Res. 185/2013 and 335/2020 texts (HTTP 403, 404 or timeouts). The MP 2.200-2 exclusive-key-control citation is not verified.
 - Current MNI version, its operations, and whether third parties can obtain credentials.
 - Projudi, STF and STJ filing; the OAB ethics clause and petitioning provimento; Astrea, Digesto and similar vendors.
-- Licences of the `legal-bert-lgpd` base model and corpus, and of the `ctresb/leis` corpus.
+- Licences of the `legal-bert-lgpd` base model and corpus (**resolved in [Spike 0214](../spikes/0214-ner-redaction-gate.md): not cleared, no-go**), and of the `ctresb/leis` corpus.
 - Whether ActaZ already binds secret ciphertexts to tenant and column, and what backup/restore coverage exists.
 - Several court rules above come from search snippets or a 2022 article, not current text.
 

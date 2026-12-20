@@ -63,6 +63,7 @@ proves too coarse.
 
 **Out of scope.** Names and addresses (NER spike, #214), numbers inside JSON number values, and any UI claim of
 "anonimização": the feature is *minimização* of identifiers (LGPD art. 12 and 33 wording: `TODO(legal)` in ROPA, for the #81 round).
+[Spike 0214](../spikes/0214-ner-redaction-gate.md) audited `celiudos/legal-bert-lgpd` and recorded a **no-go** verdict on licence, recall, and operational footprint grounds.
 
 ## LLM-bound paths (all go through the wrapped provider)
 
