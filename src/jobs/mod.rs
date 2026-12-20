@@ -1,5 +1,7 @@
+mod check_court_calendar_coverage;
 mod import_tjsp_calendar;
 
+pub use check_court_calendar_coverage::CheckCourtCalendarCoverage;
 pub use import_tjsp_calendar::ImportTjspCalendar;
 
 mod import_publications;

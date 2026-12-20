@@ -32,6 +32,7 @@ mod contact_match_keys;
 mod court_calendar;
 mod court_calendar_2027;
 mod court_calendar_engine;
+mod court_calendar_expanded;
 mod court_credentials;
 mod crm_conflicts;
 mod crm_dedupe;

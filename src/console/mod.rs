@@ -18,8 +18,18 @@ fn schedule(schedule: &mut Schedule) {
         .command("vault:sweep-orphans")
         .daily_at("03:00")
         .on_one_runner();
-    // Court calendar (#25): suggestions only; the job returns early unless TJSP_CALENDAR_IMPORT_ENABLED=true.
-    schedule.job(crate::jobs::ImportTjspCalendar).daily_at("05:00");
+    // Court calendar (#25, #102): TJSP suggestions importer + yearly next-year coverage check (Mondays in Q4/Jan).
+    schedule
+        .job(crate::jobs::ImportTjspCalendar)
+        .name("court_calendar.tjsp_import")
+        .daily_at("05:00")
+        .on_one_runner();
+    schedule
+        .job(crate::jobs::CheckCourtCalendarCoverage)
+        .name("court_calendar.coverage_check")
+        .cron("0 11 * 1,10,11,12 MON")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
     schedule_publications(schedule);
     schedule_retention_and_alerts(schedule);
     schedule_finance_and_portal(schedule);

@@ -3,10 +3,11 @@
 > Issue #25 (`needs-legal-review`). Design: [ADR 0012](../adr/0012-per-court-calendar.md). Research and sources:
 > [spike 0008](../spikes/0008-court-calendar-sources.md). Engine: [deadlines.md](deadlines.md).
 >
-> Code: `src/support/deadlines/court_calendar.rs` (pure, in-memory), `src/models/calendar_entry.rs` (loader and
+> Code: `src/support/deadlines/court_calendar.rs` (pure, in-memory), `src/models/calendar_entry/mod.rs` (loader and
 > writes), `src/models/deadline_review.rs` (recalculation), `src/services/tjsp_calendar.rs` (importer),
-> `database/seeders/court_calendar.rs` (reference data). Tests: `tests/court_calendar_engine.rs` (rules),
-> `tests/court_calendar.rs` (HTTP, tenancy, reviews), `tests/court_calendar_2027.rs` (2026–2027 seeds, #97) and
+> `src/services/calendar_refresh.rs` (yearly coverage check, #102), `database/seeders/court_calendar/` (reference
+> data). Tests: `tests/court_calendar_engine.rs` (rules), `tests/court_calendar/` (HTTP, tenancy, reviews),
+> `tests/court_calendar_2027.rs` (2026–2027 seeds, #97), `tests/court_calendar_expanded.rs` (#102) and
 > `tests/tjsp_calendar_import.rs` (importer).
 
 ## 1. Legal basis
@@ -37,9 +38,9 @@ Statutory text is quoted from planalto.gov.br as verified on 2026-12-02 (see [de
 
 | Table | Tenancy | Purpose |
 | --- | --- | --- |
-| `courts` | global | `segment` (J), `tribunal_code` (TR), acronym, name, UF, `time_zone` (IANA, nullable, #103). Seeded: TJSP 8.26, TRF3 4.03, TRT2 5.02, STF 1.00, STJ 3.00. |
+| `courts` | global | `segment` (J), `tribunal_code` (TR), acronym, name, UF, `time_zone` (IANA, nullable, #103). Seeded (18 courts): TJSP 8.26, TRF3 4.03, TRT2 5.02, STF 1.00, STJ 3.00, TST 5.00, TSE 6.00, STM 7.00, TJRJ 8.19, TJMG 8.13, TJRS 8.21, TRF1 4.01, TRF2 4.02, TRF4 4.04, TRT1 5.01, TRT3 5.03, TRT4 5.04, TRT15 5.15 (#102). |
 | `court_units` | global | Optional hierarchy (`parent_id`): comarca, foro regional, subseção, fórum, vara… `external_code` holds the court's own code (TJSP municipality `7066`). `time_zone` (nullable) when the unit's differs from the court's (#103). |
-| `court_calendar_years` | global | A year whose calendar is complete for the court (its annual act transcribed). Seeded: TJSP, TRF3 and TRT2, 2026 and 2027; STJ 2026 and 2027. |
+| `court_calendar_years` | global | A year whose calendar is complete for the court (its annual act transcribed). Seeded: TJSP, TRF3, TRT2, STJ and TST for 2026 and 2027 (#97, #102, #104). |
 | `calendar_entries` | global (`firm_id NULL`) or firm | One row per **revision** (see below). |
 | `deadline_reviews` | firm | Proposed recalculations awaiting a decision. |
 
@@ -229,16 +230,18 @@ The 2027 file name says `made`, not `atualiz`. The TRF3 hosts answer only to req
   - **Sede do Tribunal em São Paulo (`trf3-sede-sp`):**
     - 09/07/2026, under CATRF3R 58, which limited it to the seat and excluded MS;
     - 25/01/2027 and 09/07/2027 (CATRF3R 59);
-    - 02/03/2026, Portaria CATRF3R nº 53/2026: a deadline suspension in the Edifício Sede, Torre Sul only. It stays a
-      **suggestion**, because no modelled unit is that narrow.
+  - **Edifício Sede — Torre Sul (`trf3-sede-torre-sul`, `kind = "forum"`, child of `trf3-sede-sp`, #102 / #81 I9):**
+    - 02/03/2026, Portaria CATRF3R nº 53/2026: **active** deadline suspension scoped strictly to this building unit so
+      it never extends deadlines on parent `trf3-sede-sp` or `jfsp`.
   - **Turma Regional de Mato Grosso do Sul (`trf3-turma-ms`):** 26/08/2026 (CATRF3R 58) and 26/08/2027 (CATRF3R 59),
     the anniversary of Campo Grande.
   - **Seção Judiciária do Estado de São Paulo (`jfsp`):** 09/07/2026 and 09/07/2027 (CJF3R 764 and 867, "somente no
     Estado de São Paulo").
-  - **1ª Subseção — São Paulo (`jfsp-01`, child of `jfsp`):** 25/01/2027 is a **suggestion**. First-instance municipal
-    holidays come from a Portaria DFORSP published each January. The 2026 one is
-    [DFORSP 338/2026](https://www.jfsp.jus.br/servicos-judiciais/calendarios-dos-feriados/), and the 2027 one does not
-    exist yet.
+  - **1ª Subseção — São Paulo (`jfsp-01`, child of `jfsp`):** 25/01/2026 is **active** (`civil_holiday: true`,
+    [Portaria DFORSP 338/2026](https://www.jfsp.jus.br/servicos-judiciais/calendarios-dos-feriados/)); 25/01/2027 stays
+    a **suggestion** until the 2027 Portaria DFORSP is published in January (tracked by the yearly refresh checklist).
+  - **2ª Subseção — Santos (`jfsp-02`)** and **5ª Subseção — Campinas (`jfsp-05`)**: seeded as children of `jfsp` to
+    support multi-subseção scoping (#102).
 - **Not seeded:**
   - Portarias CATRF3R 56 and 57/2026 (World Cup days, 24/06 and 29/06/2026). They allow remote work and shorten
     in-person service, but they do not close the court or suspend deadlines (see L5).
@@ -280,10 +283,22 @@ the national holidays:
 - **Município de São Paulo (sede) (`trt2-sao-paulo`):** 25/01 and Corpus Christi (04/06/2026, 27/05/2027).
   GP/CR 30/2026 Art. 1º parágrafo único confirms that counting resumes in the city on 26/01/2027 because of the
   25/01 holiday.
+- **Fórum-level child units under `trt2-sao-paulo` (#102 / #81 I9):** `trt2-forum-rui-barbosa` (Fórum Trabalhista Ruy
+  Barbosa), `trt2-forum-zona-sul` (Fórum Trabalhista da Zona Sul) and `trt2-forum-zona-leste` (Fórum Trabalhista da Zona
+  Leste), `kind = "forum"`, so single-building suspensions can be recorded without affecting the whole region.
+- **Other TRT2 municipalities (#102):** 20 major Grande SP & Baixada Santista municipalities seeded under TRT2
+  (`trt2-guarulhos`, `trt2-santos`, `trt2-osasco`, `trt2-barueri`, `trt2-santo-andre`, `trt2-sao-bernardo`,
+  `trt2-sao-caetano`, `trt2-diadema`, `trt2-maua`, `trt2-mogi-das-cruzes`, `trt2-suzano`, `trt2-carapicuiba`,
+  `trt2-cotia`, `trt2-taboao-da-serra`, `trt2-praia-grande`, `trt2-sao-vicente`, `trt2-cubatao`, `trt2-guaruja`,
+  `trt2-santana-de-parnaiba`, `trt2-poa`) with 2026 & 2027 municipal holidays (`civil_holiday: true`) citing Portarias
+  GP 50/2025, GP 19/2026 and each municipality's holiday law.
+- **TJSP interior/metro comarcas (#102):** 12 major comarcas (`tjsp-guarulhos`, `tjsp-santos`, `tjsp-osasco`,
+  `tjsp-barueri`, `tjsp-santo-andre`, `tjsp-sao-bernardo`, `tjsp-campinas`, `tjsp-ribeirao-preto`, `tjsp-sorocaba`,
+  `tjsp-sao-jose-dos-campos`, `tjsp-jundiai`, `tjsp-bauru`) with municipal civil holidays (`civil_holiday: true`) for
+  2026 & 2027 without duplicating statewide Provimento CSM days.
 - **Not seeded:**
-  - the other municipalities' holidays (about 30 municipalities), which is the TJSP precedent;
   - fórum-level suspensions of in-person service (Portarias GP/CR, e.g. 3/2026 Edifício Sede, 7/2026 Zona Sul,
-    20/2026 12ª VT). Applied court-wide, they would make dates later.
+    20/2026 12ª VT) are never applied court-wide; firms record them on the matching fórum unit when relevant.
 - The two #25 rows `trt2-2026-todos-os-santos` and `trt2-2026-recesso` got revision 2. Their dates did not change;
   the basis now cites the portarias instead of "não confirmada".
 
@@ -334,6 +349,56 @@ The recess and the Art. 62 days are applied by code (#98). Source for the rest: 
 RISTJ art. 81 (férias 2–31/01 and 2–31/07; recess 20/12–06/01) and art. 106 ("Não correm os prazos no período aludido
 no art. 81, § 2º, inciso I, e nas férias, salvo nas hipóteses previstas em lei.") were read from secondary sources:
 the STJ's own RISTJ PDF returned 404 (TODO(legal)).
+
+### TST (5.00), #102 — 2026 and 2027 complete
+
+Lei 5.010/1966 Art. 62 (Carnaval, Semana Santa, 11/08, 01/11, 08/12, 20/12–06/01) is applied by code to the TST, so only
+court-specific days from the official joint acts are seeded:
+
+- **2026 (`Ato Conjunto TST.CSJT.GP nº 61/2025`):** Quarta-feira de Cinzas 18/02 (`partial_hours` from 14h), Corpus
+  Christi 04/06 (`no_court_business`), 05/06 (`no_court_business`), Dia do Servidor moved to 30/10 (`no_court_business`).
+- **2027 (`Ato Conjunto TST.CSJT.GP nº 63/2026` + `Ato Conjunto TST.CSJT.GP nº 82/2026`):** deadline suspension
+  21–22/01 (`deadline_suspension`, Ato Conjunto 82/2026), Quarta-feira de Cinzas 10/02 (`partial_hours` from 14h),
+  Corpus Christi 27/05 (`no_court_business`), 28/05 (`no_court_business`), Dia do Servidor 29/10 (`no_court_business`).
+
+### TSE (6.00) and STM (7.00), #102 — no year marked complete
+
+Lei 5.010/1966 Art. 62 is applied by code to both courts. Because only partial acts were verified, neither court has a
+`court_calendar_years` row yet (`court_calendar_year_missing` remains active):
+
+- **TSE:** Portaria TSE nº 732/2026 recess (20/12/2026–06/01/2027, `active`); Corpus Christi and Dia do Servidor for
+  2026 and 2027 seeded as `suggested` (`TODO(legal)` — verify full annual act).
+- **STM:** Corpus Christi and Dia do Servidor for 2026 and 2027 seeded as `suggested` (`TODO(legal)` — verify full
+  annual act).
+
+### Additional regional and state courts (#102) — no year marked complete
+
+Seeded in `courts` with confirmed recesses, state civil holidays (`civil_holiday: true`) and labor segment suspensions,
+without `court_calendar_years` rows until each court's full annual holiday act is transcribed:
+
+- **TJRJ (`8.19`):** recess 20/12–06/01 (`Ato Normativo Conjunto TJ/CGJ/2VP nº 17/2026`; `Ato Executivo 173/2026`);
+  Dia de São Jorge 23/04 (`civil_holiday: true`, `Lei Estadual RJ nº 5.198/2008`).
+- **TJMG (`8.13`):** recess 20/12–06/01 (`Portaria Conjunta TJMG nº 1.891/PR/2026`; `Resolução TJMG nº 969/2021`).
+- **TJRS (`8.21`):** recess 20/12–06/01 (`Ato TJRS nº 013/2024-OE`); Revolução Farroupilha 20/09 (`civil_holiday: true`,
+  `Constituição RS Art. 6º` & `Lei Estadual RS nº 9.093/1995`).
+- **TRF1 (`4.01`):** Corpus Christi 04/06/2026 (`Portaria Presi TRF1 nº 592/2026`, `active`); 27/05/2027 (`suggested`,
+  `TODO(legal)`). Art. 62 applied by code.
+- **TRF2 (`4.02`):** Corpus Christi 2026/2027 (`suggested`, `TODO(legal)`). Art. 62 applied by code.
+- **TRF4 (`4.04`):** recess 20/12/2026–06/01/2027 (`RITRF4, Art. 126`, `active`); Corpus Christi 2026/2027 (`suggested`,
+  `TODO(legal)`). Art. 62 applied by code.
+- **TRT1 (`5.01`), TRT3 (`5.03`), TRT4 (`5.04`), TRT15 (`5.15`):** recess 20/12–06/01 (`Lei 5.010/1966 Art. 62 I`;
+  `Resolução CSJT`), labor deadline suspension 21–22/01/2027 (`Ato Conjunto TST.CSJT.GP nº 82/2026`), plus state civil
+  holidays for RJ (23/04 on TRT1), RS (20/09 on TRT4) and SP (09/07 on TRT15).
+
+### Yearly calendar refresh job (#102)
+
+`services::calendar_refresh::check_next_year_calendar_coverage(today)` (dispatched by
+`jobs::CheckCourtCalendarCoverage`, scheduled on Mondays at 11:00 UTC in Q4/January via `.on_one_runner()` and
+`.without_overlapping_for(1h)`) inspects active courts used by each firm's open cases and deadlines (plus default courts
+TJSP, TRF3 and TRT2) for `today.year() + 1`. When any active court lacks a `court_calendar_years` row or has pending
+`suggested` entries for next year (such as `jfsp-01` 25/01 awaiting the yearly Portaria DFORSP), it sends one idempotent
+in-app notification (`kind = "calendar.next_year_missing"`, deduped per `(firm_id, user_id, next_year)`) to active firm
+members with `law.calendar.manage`, linking to `/erp/juridico/calendario/sugestoes`.
 
 ### National
 
