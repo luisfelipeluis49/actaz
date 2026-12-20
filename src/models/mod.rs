@@ -51,6 +51,7 @@ pub mod profile;
 pub mod proposal;
 pub mod proposal_template;
 pub mod publication;
+pub mod publication_watchlist;
 pub mod rag_chunk;
 pub mod scheduled_report;
 pub mod seccional_fee_minimum;
@@ -159,6 +160,7 @@ pub use document_template::{
 };
 pub use process_monitor::{ProcessMonitor, ProcessMonitorPolicy, ProcessMovement};
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
+pub use publication_watchlist::{PublicationWatchlist, PublicationWatchlistHit, PublicationWatchlistPolicy};
 pub use rag_chunk::RagChunk;
 pub use scheduled_report::{ScheduledReport, ScheduledReportPolicy, ScheduledReportRecipient, ScheduledReportRun};
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};
