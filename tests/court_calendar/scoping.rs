@@ -1,22 +1,22 @@
 use super::*;
 
-async fn assert_suggestions_listed_for_admin_a(app: &Application, w: &World) {
+async fn assert_suggestions_listed_for_admin_a(app: &Application, w: &World, expected: usize) {
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_a)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Erp/Law/Calendar/Suggestions")
-        .has_count("suggestions", 3);
+        .has_count("suggestions", expected);
 }
 
 /// Supervisors cannot approve a suggestion; an administrator's approval stores a firm-owned entry.
 async fn approve_trf3_suggestion(app: &Application, w: &World, trf3: &CalendarEntry) {
     let mut payload = holiday_payload(w);
     payload["court_id"] = json!(trf3.court_id);
-    payload["starts_on"] = json!("2026-03-02");
-    payload["ends_on"] = json!("2026-03-02");
-    payload["title"] = json!("Suspensão na Torre Sul (conferido)");
+    payload["starts_on"] = json!("2027-01-25");
+    payload["ends_on"] = json!("2027-01-25");
+    payload["title"] = json!("Aniversário de São Paulo — JFSP 2027 (conferido)");
     app.post(format!("/erp/juridico/calendario/sugestoes/{}/aprovacao", trf3.id))
         .acting_as(&w.supervised_a)
         .json(payload.clone())
@@ -35,8 +35,11 @@ async fn assert_trf3_approved(app: &Application, w: &World, trf3: &CalendarEntry
         .first()
         .await?
         .expect("approved entry");
-    assert_eq!(approved.import_external_id.as_deref(), Some("trf3-2026-03-02"));
-    assert_eq!(approved.title, "Suspensão na Torre Sul (conferido)");
+    assert_eq!(
+        approved.import_external_id.as_deref(),
+        Some("trf3-2027-jfsp-sp-aniversario")
+    );
+    assert_eq!(approved.title, "Aniversário de São Paulo — JFSP 2027 (conferido)");
     // The global suggestion is untouched for every other firm.
     assert_eq!(
         CalendarEntry::find_or_fail(trf3.id).await?.status,
@@ -53,11 +56,15 @@ async fn assert_trf3_approved(app: &Application, w: &World, trf3: &CalendarEntry
 #[laravel::test]
 async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> laravel::Result<()> {
     let w = world().await?;
-    // Portaria CATRF3R nº 53/2026 (Torre Sul only) stays a suggestion (#97).
-    let trf3 = seeded("trf3-2026-03-02").await?;
+    // JFSP 1ª Subseção 25/01/2027 stays a suggestion until Portaria DFORSP 2027 is published (#97, #102).
+    let trf3 = seeded("trf3-2027-jfsp-sp-aniversario").await?;
     let cnj = seeded("cnj-portaria-551-2026").await?;
+    let initial = app::models::calendar_entry::pending_suggestions(w.firm_a.id)
+        .await?
+        .len();
+    assert!(initial >= 2, "seeded global suggestions should exist");
 
-    assert_suggestions_listed_for_admin_a(&app, &w).await;
+    assert_suggestions_listed_for_admin_a(&app, &w, initial).await;
     approve_trf3_suggestion(&app, &w, &trf3).await;
     app.post(format!("/erp/juridico/calendario/sugestoes/{}/rejeicao", cnj.id))
         .acting_as(&w.admin_a)
@@ -70,12 +77,12 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .acting_as(&w.admin_a)
         .await
         .assert_inertia()
-        .has_count("suggestions", 1);
+        .has_count("suggestions", initial - 2);
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_b)
         .await
         .assert_inertia()
-        .has_count("suggestions", 3);
+        .has_count("suggestions", initial);
 
     Ok(())
 }

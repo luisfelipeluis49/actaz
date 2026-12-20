@@ -268,7 +268,11 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(_: Application) -> la
     seeders::court_calendar::seed().await?;
 
     assert_trf3_revisions_after_reseed(&old).await?;
-    assert_eq!(Court::query().count().await?, 5, "TJSP, TRF3, TRT2, STF and STJ (#104)");
+    assert_eq!(
+        Court::query().count().await?,
+        18,
+        "TJSP, TRF3, TRT2, STF, STJ (#104), TST, TSE, STM and 10 regional/state courts (#102)"
+    );
 
     Ok(())
 }
