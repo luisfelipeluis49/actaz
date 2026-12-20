@@ -1,10 +1,6 @@
-export interface CitationItem {
-    ref_key: string;
-    kind: string;
-    id: number;
-    label: string;
-    href: string;
-}
+import type { CitationItem } from './session-types';
+
+export type { CitationItem };
 
 export interface PlanStepAudit {
     agent_type: string;

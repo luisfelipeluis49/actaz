@@ -14,6 +14,7 @@ import { connectorsPtBR } from '../../i18n/connectors';
 import { publicApiText } from '../../i18n/publicApi';
 import { filingText } from '../../i18n/filingPackages';
 import { credentialsText } from '../../i18n/filingCredentials';
+import { legalAuthoritiesText } from '../../i18n/legalAuthorities';
 
 /** ERP navigation: the single source for the sidebar, the mobile drawer and the command menu. */
 export interface NavSection {
@@ -131,6 +132,11 @@ export const NAV_SECTIONS: NavSection[] = [
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Assistente', href: '/erp/juridico/agentes', permission: 'agentes.usar' },
             { label: memoryPtBR.pageTitle, href: '/erp/juridico/memoria', permission: 'law.memory.view' },
+            {
+                label: legalAuthoritiesText.navLabel,
+                href: '/erp/juridico/autoridades',
+                permission: 'law.cases.view',
+            },
             {
                 label: 'Credenciais de tribunais',
                 href: '/erp/juridico/cofre',

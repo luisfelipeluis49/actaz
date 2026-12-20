@@ -1,9 +1,9 @@
-import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { assistenteText as text } from '../../i18n/assistente';
 import { Badge } from '../ui';
 import type { RunAuditView, ToolCallAudit } from './audit-types';
+import { CitationList } from './CitationList';
 
 const itemClass = 'rounded-control border border-border bg-surface-subtle px-3 py-1.5 text-xs text-foreground';
 
@@ -145,20 +145,7 @@ export function AuditAnswer({ run }: { run: RunAuditView }) {
                 {run.answer}
             </div>
             <AnswerNotices run={run} />
-            {run.citations.length > 0 && (
-                <ul className="flex flex-wrap gap-2 pt-1">
-                    {run.citations.map((citation) => (
-                        <li key={citation.ref_key}>
-                            <Link
-                                href={citation.href}
-                                className="ax-focus-ring inline-block rounded-control border border-info/40 bg-info-subtle px-2.5 py-1 text-xs font-medium text-info-emphasis hover:underline"
-                            >
-                                {citation.label}
-                            </Link>
-                        </li>
-                    ))}
-                </ul>
-            )}
+            <CitationList citations={run.citations} />
         </section>
     );
 }
