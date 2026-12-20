@@ -11,6 +11,7 @@ import StaleTribunals, { type StaleTribunal } from '../../../../components/publi
 import { FlashStatus, linkClass } from '../../../../components/deadlines/surface';
 import {
     Badge,
+    buttonClasses,
     cn,
     Table,
     TableBody,
@@ -175,13 +176,20 @@ export default function PublicationsIndex({ firm, publications, filters, counts,
             <FlashStatus />
 
             <StaleTribunals tribunals={stale_tribunals} />
-            {can_audit && (
-                <p className="mb-4 text-sm">
-                    <Link href="/erp/juridico/reconciliacao-cadernos" className={linkClass}>
+            <nav aria-label="Ferramentas de publicações" className="mb-4 flex flex-wrap gap-2">
+                {can_audit && (
+                    <Link href="/erp/juridico/reconciliacao-cadernos" className={buttonClasses('secondary', 'sm')}>
                         Auditoria da reconciliação dos cadernos do DJEN
                     </Link>
-                </p>
-            )}
+                )}
+                <Link
+                    href="/erp/juridico/publicacoes/monitoramento-nomes"
+                    className={buttonClasses('secondary', 'sm')}
+                    data-watchlist-link
+                >
+                    Monitoramento por nome e termos
+                </Link>
+            </nav>
 
             <p className="mb-4 max-w-3xl text-sm text-foreground-muted">
                 Intimações capturadas do DJEN para os processos do escritório e para as inscrições na OAB dos seus

@@ -323,7 +323,7 @@ fn percent_decode(input: &str) -> laravel::Result<String> {
 
 fn missing_file_message(file_name: &str) -> &'static str {
     match file_name {
-        "proof" => "Anexe o comprovante.",
+        "proof" | "receipt" => "Anexe o comprovante.",
         "logo" | "favicon" => "Selecione uma imagem válida.",
         _ => "Anexe o arquivo do documento.",
     }
@@ -331,7 +331,7 @@ fn missing_file_message(file_name: &str) -> &'static str {
 
 fn oversized_file_message(file_name: &str) -> &'static str {
     match file_name {
-        "proof" => "O comprovante deve ter no máximo 5 MB.",
+        "proof" | "receipt" => "O comprovante deve ter no máximo 5 MB.",
         "logo" => "O logotipo deve ter no máximo 2 MB.",
         "favicon" => "O favicon deve ter no máximo 512 KB.",
         _ => "O documento deve ter até 10 MB.",

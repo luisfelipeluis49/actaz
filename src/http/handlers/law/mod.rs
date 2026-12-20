@@ -31,6 +31,7 @@ pub mod deadline_review_dismissals;
 pub mod deadline_starts;
 pub mod expert_examination_deadlines;
 pub mod expert_examinations;
+pub mod filing_packages;
 pub mod filing_proofs;
 // Deadlines counted back from a hearing (#103, F4)
 pub mod hearing_deadlines;
@@ -43,9 +44,10 @@ pub mod stagnation_alert_dismissals;
 pub mod stagnation_alerts;
 pub mod stagnation_rules;
 pub mod strict_seals;
-// Publication operations (#89, #90, #91)
+// Publication operations (#89, #90, #91, #217)
 pub mod caderno_runs;
 pub mod publication_reviews;
+pub mod publication_watchlists;
 // Retention, erasure and lifting the secrecy (#105)
 pub mod case_releases;
 // Domicílio Judicial Eletrônico for client companies (#82)

@@ -177,6 +177,11 @@ pub struct Djen {
     /// while F1 stands, and turning the import on never turns it on.
     #[env("DJEN_CADERNO_ENABLED", default = false)]
     pub caderno_enabled: bool,
+
+    /// Scheduled party-name & custom-term watchlist import (#217). Off by default while DJEN commercial terms remain
+    /// tracked under #81.
+    #[env("DJEN_WATCHLIST_ENABLED", default = false)]
+    pub watchlist_enabled: bool,
 }
 
 /// Domicílio Judicial Eletrônico for client companies (#82, ADR 0020). The listing job is **off by default** and, once

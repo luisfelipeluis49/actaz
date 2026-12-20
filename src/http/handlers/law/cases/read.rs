@@ -111,6 +111,8 @@ pub async fn show(
     ))
     .await?;
     props.insert("process_monitoring", process_monitoring);
+    let filing_packages = Box::pin(super::super::filing_packages::dossier_section(&user, &legal_case)).await?;
+    props.insert("filing_packages", filing_packages);
     props.insert("practice_areas", practice_area_options());
     props.insert("firm", ctx.firm);
     props.insert("legal_case", CaseView::from(legal_case));

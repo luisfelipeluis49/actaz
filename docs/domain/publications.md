@@ -25,8 +25,10 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 | `member_oab_registrations` | `(firm_id, user_id, number, state, kind principal\|supplementary, active)`. Unique on `(firm_id, number, state)`. |
 | `publications` | One row per firm and source item. Holds the verbatim `raw_text` (tribunal HTML) and `raw_payload` (full JSON), the parsed fields, `content_sha256`, the cancellation fields, the match (`legal_case_id`, `match_reason`, `suggested_user_id`), `status` and `seen_at`. Unique on `(firm_id, source, source_id)`. |
 | `publication_revisions` | Append-only. The previous payload and hash, saved whenever the content changes. |
-| `publication_import_runs` | One audit row per source query, with a redacted query key, the date range, HTTP status, requests, items seen, kept, new, changed and cancelled, and any error. |
+| `publication_import_runs` | One audit row per source query, with a redacted query key (`SP/…01`, `8.26/…0100`, `party:<hash8>`, `term:<hash8>`), the date range, HTTP status, requests, items seen, kept, new, changed and cancelled, and any error. |
 | `publication_deadlines` | The deadlines created from a publication. #91 uses it to flag deadlines of cancelled or changed publications. |
+| `publication_watchlists` | Firm-scoped party-name (`contact`) and custom-term (`custom_term`) DJEN monitoring entries with LGPD purpose limitation (`purpose_note` required for custom terms) (#217). |
+| `publication_watchlist_hits` | Staged hits from watchlist queries (`status`: `pending_review`, `linked`, `dismissed`, `expired`), with `homonym_warning = true`, explicit `homonym_confirmed`, and 30-day expiry for unlinked hits (#217). |
 
 `publication_date` is **computed**, never read from the source. The import runs the deadline engine (`TriggerKind::Availability`, with the court taken from the CNJ number) and stores the engine's `publication_date` along with `publication_rule_version`. It stays null if the engine cannot compute it.
 
@@ -147,6 +149,15 @@ is discarded as it is read. Those the targeted queries had already stored are on
 through the normal pipeline and counted as **missed**. Administrators (`law.publications.audit`) see each run at
 **Publicações → Auditoria da reconciliação dos cadernos**. See [ADR 0016](../adr/0016-publication-operations.md),
 decision 3.
+
+### Party-name and custom-term monitoring (#217)
+
+Route `/erp/juridico/publicacoes/monitoramento-nomes`; viewing requires `law.publications.view`, creating/toggling/deleting entries and linking/dismissing hits requires `law.publications.manage`.
+
+- **LGPD purpose limitation:** a `contact` entry must reference an active (non-anonymized) lead or client of the firm (`nomeParte`, min 5 chars); a `custom_term` entry (`texto`, min 5 chars) must carry a `purpose_note` (min 5 chars) explaining the firm's legal purpose.
+- **Feature gate & rate limiter:** the scheduled job `ImportPublicationWatchlists` (`publications.watchlist.import`) is off by default (`DJEN_WATCHLIST_ENABLED=false`) while DJEN commercial terms remain tracked under #81. All calls share `DJEN_LIMITER`, and `PublicationImportRun.query_key` stores only a hashed digest (`party:<hash8>` / `term:<hash8>`), never raw names or terms.
+- **Homonym-review staging:** hits are staged in `publication_watchlist_hits` with `status = 'pending_review'` and `homonym_warning = true`. Linking to a visible case or contact requires explicit `homonym_confirmed = true` (422 otherwise) and optimistic-locking `revision` checks (409 on conflict). Cases and deadlines are **never** created automatically.
+- **Retention & LGPD lifecycle:** unlinked/dismissed/expired hits expire after 30 days (`purge_expired_hits` in `ApplyRetention`); linked hits follow case/contact retention. Contact erasure removes watchlists and hits, contact merge re-points and deduplicates them, member removal clears actor user IDs, and LGPD Art. 18 exports include only verified `linked` non-sealed hits (never unverified homonyms).
 
 ## 5. OAB registrations (ADM > Usuários)
 

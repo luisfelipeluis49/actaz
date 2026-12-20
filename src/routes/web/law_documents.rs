@@ -7,6 +7,7 @@ use crate::models::User;
 
 pub(super) fn routes(route: &mut Router) {
     publications(route);
+    publication_watchlists(route);
     law_documents_routes(route);
     expiration_obligation_alerts(route);
     stagnation_alerts(route);
@@ -33,6 +34,34 @@ fn publications(route: &mut Router) {
     route.delete(
         "/erp/juridico/publicacoes/{id}/descarte",
         law::publications::dismissals::destroy,
+    );
+}
+
+fn publication_watchlists(route: &mut Router) {
+    // Party-name & custom-term watchlists (#217)
+    route.get(
+        "/erp/juridico/publicacoes/monitoramento-nomes",
+        law::publication_watchlists::index,
+    );
+    route.post(
+        "/erp/juridico/publicacoes/monitoramento-nomes",
+        law::publication_watchlists::store,
+    );
+    route.post(
+        "/erp/juridico/publicacoes/monitoramento-nomes/{id}/alternar",
+        law::publication_watchlists::toggle,
+    );
+    route.delete(
+        "/erp/juridico/publicacoes/monitoramento-nomes/{id}",
+        law::publication_watchlists::destroy,
+    );
+    route.post(
+        "/erp/juridico/publicacoes/monitoramento-nomes/resultados/{hit_id}/vincular",
+        law::publication_watchlists::link_hit,
+    );
+    route.post(
+        "/erp/juridico/publicacoes/monitoramento-nomes/resultados/{hit_id}/descartar",
+        law::publication_watchlists::dismiss_hit,
     );
 }
 

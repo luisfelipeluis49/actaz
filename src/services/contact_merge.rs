@@ -30,6 +30,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
 
         let mut moved = Map::new();
         move_crm_records(tx, ids, &mut moved).await?;
+        move_watchlist_records(tx, ids, &mut moved).await?;
         move_portal_and_capture(tx, ids, &mut moved).await?;
         move_finance_records(tx, ids, &mut moved).await?;
         move_funds_and_billing(tx, ids, &mut moved).await?;
@@ -243,6 +244,18 @@ async fn move_crm_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved)
     move_rows!(tx, ids, moved, "whatsapp_threads", "whatsapp_threads");
     move_rows!(tx, ids, moved, "whatsapp_messages", "whatsapp_messages");
     move_rows!(tx, ids, moved, "data_subject_requests", "data_subject_requests");
+    Ok(())
+}
+
+async fn move_watchlist_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    let count = crate::services::publications::watchlist::lifecycle::merge_contact_in(
+        tx,
+        ids.firm_id,
+        ids.source_id,
+        ids.target_id,
+    )
+    .await?;
+    moved.insert("publication_watchlists".into(), json!(count));
     Ok(())
 }
 

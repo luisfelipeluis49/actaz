@@ -22,6 +22,7 @@ pub mod deadline_workflow;
 pub mod djen_tribunal;
 pub mod document_requirement;
 pub mod expert_examination;
+pub mod filing_package;
 pub mod filing_proof;
 pub mod finance;
 pub mod finance_budget;
@@ -49,6 +50,7 @@ pub mod profile;
 pub mod proposal;
 pub mod proposal_template;
 pub mod publication;
+pub mod publication_watchlist;
 pub mod rag_chunk;
 pub mod scheduled_report;
 pub mod seccional_fee_minimum;
@@ -107,6 +109,10 @@ pub use document_requirement::{
     REQUIREMENT_STATUSES, VALIDATE_DOCUMENTS_PERMISSION, expected_kind_label_pt,
 };
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
+pub use filing_package::{
+    FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, ResolvedPackageMetadata,
+    SealedFilingPackageMetadata,
+};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
 pub use finance::{
     BankStatementImport, BankStatementLine, ClientFundReceipt, ClientFundStatement, FeeRetentionAuthorization,
@@ -152,6 +158,7 @@ pub use document_template::{
 };
 pub use process_monitor::{ProcessMonitor, ProcessMonitorPolicy, ProcessMovement};
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
+pub use publication_watchlist::{PublicationWatchlist, PublicationWatchlistHit, PublicationWatchlistPolicy};
 pub use rag_chunk::RagChunk;
 pub use scheduled_report::{ScheduledReport, ScheduledReportPolicy, ScheduledReportRecipient, ScheduledReportRun};
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};

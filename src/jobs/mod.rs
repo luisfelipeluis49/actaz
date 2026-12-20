@@ -8,6 +8,10 @@ mod import_publications;
 
 pub use import_publications::{ImportPublications, is_import_hour};
 
+mod import_publication_watchlists;
+
+pub use import_publication_watchlists::ImportPublicationWatchlists;
+
 // Stagnation alerts (#31)
 mod detect_stagnation;
 

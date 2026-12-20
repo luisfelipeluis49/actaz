@@ -130,6 +130,8 @@ impl LegalCase {
         Box::pin(crate::models::Publication::reseal_for_case(firm_id, id, sealed)).await?;
         // Filing proofs of its deadlines follow it too (#29, ADR 0015).
         Box::pin(crate::models::FilingProof::reseal_for_case(firm_id, id, sealed)).await?;
+        // Assisted court-filing packages and attachments follow case sealing (#212, ADR 0079).
+        Box::pin(crate::services::court_filing::reseal_for_case(firm_id, id, sealed)).await?;
         if sealed {
             Box::pin(crate::services::rag::purge_case(firm_id, id)).await?;
             Box::pin(crate::services::agent_runtime::scrub_runs_for_case(
