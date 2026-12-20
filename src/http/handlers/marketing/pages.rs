@@ -51,17 +51,14 @@ const SEGURANCA_META: MarketingMeta = MarketingMeta {
     breadcrumb_label: Some("Segurança"),
 };
 
-const OG_DEFAULT: &str = "/images/marketing/og-home.jpg";
-const OG_DEFAULT_ALT: &str = "ActaZ — ERP jurídico em nuvem para escritórios de advocacia brasileiros";
-
 const PRODUTOS_META: MarketingMeta = MarketingMeta {
     component: "Marketing/Produtos",
     path: "/produtos",
     page_type: "produtos",
     title: "Produtos: Jurídico, CRM e Administrativo",
     description: "Prazos, publicações, CRM, financeiro, agentes de IA revisáveis, cofre, peticionamento assistido e portal do cliente em um só sistema para escritórios de advocacia.",
-    og_image: OG_DEFAULT,
-    og_image_alt: OG_DEFAULT_ALT,
+    og_image: "/images/marketing/og-produtos.jpg",
+    og_image_alt: "Módulos do ActaZ: prazos, publicações, CRM, financeiro, cofre e agentes de IA para escritórios de advocacia",
     breadcrumb_label: Some("Produtos"),
 };
 
@@ -71,8 +68,8 @@ const SOLUCOES_META: MarketingMeta = MarketingMeta {
     page_type: "solucoes",
     title: "Soluções por porte, área e equipe",
     description: "Do advogado autônomo ao escritório com várias áreas: planos sob consulta, ferramentas por área de atuação e rotinas de cada equipe no ActaZ.",
-    og_image: OG_DEFAULT,
-    og_image_alt: OG_DEFAULT_ALT,
+    og_image: "/images/marketing/og-solucoes.jpg",
+    og_image_alt: "ActaZ para cada porte de escritório, área de atuação e equipe, com planos sob consulta",
     breadcrumb_label: Some("Soluções"),
 };
 
@@ -82,8 +79,8 @@ const CLIENTES_META: MarketingMeta = MarketingMeta {
     page_type: "clientes",
     title: "Escritórios fundadores",
     description: "O ActaZ está entrando em produção com um grupo pequeno de escritórios fundadores, com implantação acompanhada e canal direto com o produto.",
-    og_image: OG_DEFAULT,
-    og_image_alt: OG_DEFAULT_ALT,
+    og_image: "/images/marketing/og-clientes.jpg",
+    og_image_alt: "Escritórios fundadores do ActaZ, com implantação acompanhada e canal direto com o produto",
     breadcrumb_label: Some("Clientes"),
 };
 
@@ -93,8 +90,8 @@ const RECURSOS_META: MarketingMeta = MarketingMeta {
     page_type: "recursos",
     title: "Recursos: guias e ideias para escritórios",
     description: "Guias e ideias sobre prazos, publicações, LGPD, sigilo e gestão financeira para escritórios de advocacia. Os primeiros conteúdos estão em preparação.",
-    og_image: OG_DEFAULT,
-    og_image_alt: OG_DEFAULT_ALT,
+    og_image: "/images/marketing/og-recursos.jpg",
+    og_image_alt: "Recursos do ActaZ: guias sobre prazos, publicações, LGPD e gestão para escritórios de advocacia",
     breadcrumb_label: Some("Recursos"),
 };
 
@@ -104,8 +101,8 @@ const EMPRESA_META: MarketingMeta = MarketingMeta {
     page_type: "empresa",
     title: "Empresa: software jurídico com rigor",
     description: "Conheça os princípios do ActaZ e as doze etapas já entregues do sistema: regras antes de IA, decisão do advogado e promessas honestas.",
-    og_image: OG_DEFAULT,
-    og_image_alt: OG_DEFAULT_ALT,
+    og_image: "/images/marketing/og-empresa.jpg",
+    og_image_alt: "Princípios e etapas entregues do ActaZ, software jurídico feito com rigor",
     breadcrumb_label: Some("Empresa"),
 };
 
@@ -119,6 +116,17 @@ const CONTATO_META: MarketingMeta = MarketingMeta {
     og_image_alt: "Solicite uma demonstração do ActaZ para o seu escritório",
     breadcrumb_label: Some("Contato"),
 };
+
+const ALL_METAS: [&MarketingMeta; 8] = [
+    &HOME_META,
+    &PRODUTOS_META,
+    &SOLUCOES_META,
+    &CLIENTES_META,
+    &SEGURANCA_META,
+    &RECURSOS_META,
+    &EMPRESA_META,
+    &CONTATO_META,
+];
 
 pub async fn home(_request: Request) -> laravel::Result<Page> {
     render_marketing_page(&HOME_META, None)
@@ -177,6 +185,28 @@ pub async fn sitemap(_request: Request) -> laravel::Result<Response> {
     }
 }
 
+const LLMS_INTRO: &str = "# ActaZ\n\n> ERP jurídico em nuvem para escritórios de advocacia brasileiros.\n\nO ActaZ reúne prazos determinísticos (Art. 219 CPC), publicações do DJEN, CRM, financeiro e GED em um só sistema, com isolamento por escritório e sigilo por padrão. Agentes de IA sugerem e o advogado decide. O ActaZ é uma ferramenta de gestão e não presta serviços jurídicos. Os planos são sob consulta.\n\n## Páginas\n\n";
+
+/// `llms.txt` (llmstxt.org): a plain-text map of the public marketing pages for language-model crawlers.
+pub async fn llms(_request: Request) -> laravel::Result<Response> {
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let origin = canonical_origin()?;
+    let mut body = LLMS_INTRO.to_owned();
+    for meta in ALL_METAS {
+        body.push_str(&format!(
+            "- [{}]({origin}{}): {}\n",
+            meta.title, meta.path, meta.description
+        ));
+    }
+    let response = body.with_header("content-type", "text/plain; charset=utf-8");
+    if site.marketing_allow_indexing() {
+        Ok(response)
+    } else {
+        Ok(response.with_header("x-robots-tag", "noindex, nofollow"))
+    }
+}
+
 fn xml_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -202,7 +232,10 @@ fn render_marketing_page(meta: &MarketingMeta, contact_flash: Option<Option<Valu
     let config = laravel::config();
     let site = config.section::<Site>();
     let origin = canonical_origin()?;
-    let seo = build_seo(meta, &origin);
+    let mut seo = build_seo(meta, &origin);
+    if let Some(token) = site.google_site_verification() {
+        seo["googleSiteVerification"] = json!(token);
+    }
     head::merge(Head::new().exact_title(format!("{} | ActaZ", meta.title)));
 
     let page: Page = match contact_flash {

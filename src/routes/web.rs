@@ -26,6 +26,9 @@ fn marketing_routes(route: &mut Router) {
         .get("/seguranca", marketing::seguranca)
         .middleware(require_marketing_host);
     route
+        .get("/llms.txt", marketing::llms)
+        .middleware(require_marketing_host);
+    route
         .get("/planos", marketing::planos)
         .middleware(require_marketing_host);
     route

@@ -9,8 +9,19 @@ import type { FaqItem, MarketingSeo } from './types';
  */
 function renderTag(tag: HeadTag) {
     if (tag.tag === 'link') {
-        const lang = tag.hrefLang ? { hrefLang: tag.hrefLang } : {};
-        return <link key={`link-${tag.rel}-${tag.hrefLang ?? ''}`} rel={tag.rel} href={tag.href} {...lang} />;
+        const optional = {
+            ...(tag.hrefLang ? { hrefLang: tag.hrefLang } : {}),
+            ...(tag.type ? { type: tag.type } : {}),
+            ...(tag.sizes ? { sizes: tag.sizes } : {}),
+        };
+        return (
+            <link
+                key={`link-${tag.rel}-${tag.hrefLang ?? ''}-${tag.href}`}
+                rel={tag.rel}
+                href={tag.href}
+                {...optional}
+            />
+        );
     }
     const id = tag.name ? { name: tag.name } : { property: tag.property };
     return <meta key={`meta-${tag.name ?? tag.property}`} {...id} content={tag.content} />;

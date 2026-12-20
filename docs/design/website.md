@@ -69,6 +69,15 @@ The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2Zd
 - **Copy rules:** claims describe shipped behaviour. No certifications, customer logos, testimonials, prices or promised legal outcomes. The footer states that ActaZ does not provide legal services.
 - **SEO:** `MarketingHead` renders the title, description, canonical, `hreflang` `pt-BR` and `x-default`, the full Open Graph and X `summary_large_image` tags, and one JSON-LD `@graph` (`Organization`, `SoftwareApplication`, `BreadcrumbList`, plus `FAQPage` on Home). The builders live in `components/marketing/seo.ts`, are pure and run unchanged under SSR. The structured data deliberately omits `offers`, `aggregateRating`, `review`, `logo` and `sameAs`, because none of those exist yet. Inertia's SSR head serializer writes `undefined` props literally, so `MarketingHead` passes only defined attributes, and the test stub enforces this. JSON-LD escapes `<` so its `<script>` cannot be closed early.
 
+### Search readiness (#380 follow-up)
+
+- **Icons:** `favicon.svg` (the ActaZ balance mark), a regenerated multi-size `favicon.ico` (16/32/48, the old one was the pre-#379 logo), `apple-touch-icon.png` (180, opaque `#12322C`), `icon-192.png`, `icon-512.png` and `site.webmanifest` (`ActaZ`, `pt-BR`, theme `#12322C`) live in `public/`. `MarketingHead` emits the icon, touch-icon and manifest links via `iconTags()` in `seo.ts`, only with defined attributes. Tenant `Site/*` pages keep `/site-assets/favicon`; the only visible change is the default `/favicon.ico` fallback.
+- **www:** global middleware `redirect_marketing_www` answers `www.<ACTAZ_MARKETING_HOST>` with a 301 to `ACTAZ_MARKETING_ORIGIN`, keeping path and query.
+- **llms.txt:** `GET /llms.txt` on the marketing host only (404 elsewhere), `text/plain; charset=utf-8`, one line per page with absolute URLs; it carries `x-robots-tag: noindex, nofollow` exactly when indexing is off.
+- **Share images:** `og-produtos`, `og-solucoes`, `og-clientes`, `og-recursos` and `og-empresa` (1200x630, progressive JPEG, under 300 KB) use each page hero photo, a Floresta scrim, the ActaZ mark and wordmark, and Geist. `og-home`, `og-seguranca` and `og-contato` still use the earlier navy and gold style and are candidates for the same redesign.
+- **Search Console:** optional `ACTAZ_GOOGLE_SITE_VERIFICATION` (Site config) adds `<meta name="google-site-verification">` through `seo.googleSiteVerification`. See `docs/deploy.md` for the production environment and the recommended DNS TXT Domain property.
+- **Not done:** `<lastmod>` in the sitemap (no truthful date to derive) and a meta keywords tag (ignored by Google).
+
 ### Props contract (Rust handlers)
 
 Defined in `resources/js/components/marketing/types.ts` (`MarketingPageProps`). Marketing pages must stay server-rendered: do **not** call `.without_ssr()` on them.

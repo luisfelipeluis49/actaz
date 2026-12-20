@@ -15,7 +15,7 @@ const ORGANIZATION_DESCRIPTION =
 
 export type HeadTag =
     | { tag: 'meta'; name?: string; property?: string; content: string }
-    | { tag: 'link'; rel: string; href: string; hrefLang?: string };
+    | { tag: 'link'; rel: string; href: string; hrefLang?: string; type?: string; sizes?: string };
 
 /** Resolves a path against the site origin; absolute http(s) URLs pass through unchanged. */
 export function absoluteUrl(origin: string, value: string): string {
@@ -56,6 +56,22 @@ function twitterTags(seo: MarketingSeo, image: string): HeadTag[] {
     ];
 }
 
+/** Favicons, the touch icon and the web manifest, all served from `public/`. */
+export function iconTags(origin: string): HeadTag[] {
+    const link = (rel: string, path: string, extra: { type?: string; sizes?: string } = {}): HeadTag => ({
+        tag: 'link',
+        rel,
+        href: absoluteUrl(origin, path),
+        ...extra,
+    });
+    return [
+        link('icon', '/favicon.svg', { type: 'image/svg+xml', sizes: 'any' }),
+        link('icon', '/favicon.ico', { sizes: '32x32' }),
+        link('apple-touch-icon', '/apple-touch-icon.png', { sizes: '180x180' }),
+        link('manifest', '/site.webmanifest'),
+    ];
+}
+
 /** Every `<meta>`/`<link>` for a page except `<title>` and the JSON-LD script. */
 export function buildHeadTags(seo: MarketingSeo, origin: string): HeadTag[] {
     const canonical = absoluteUrl(origin, seo.canonicalUrl);
@@ -64,6 +80,8 @@ export function buildHeadTags(seo: MarketingSeo, origin: string): HeadTag[] {
     return [
         meta('name', 'description', seo.description),
         meta('name', 'robots', 'index, follow, max-image-preview:large'),
+        ...(seo.googleSiteVerification ? [meta('name', 'google-site-verification', seo.googleSiteVerification)] : []),
+        ...iconTags(origin),
         { tag: 'link', rel: 'canonical', href: canonical },
         { tag: 'link', rel: 'alternate', href: canonical, hrefLang: SITE_LANGUAGE },
         { tag: 'link', rel: 'alternate', href: canonical, hrefLang: 'x-default' },

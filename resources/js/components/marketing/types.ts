@@ -30,6 +30,8 @@ export type MarketingSeo = {
     pageType: MarketingPageType;
     /** Home first, current page last. */
     breadcrumbs: MarketingBreadcrumb[];
+    /** Search Console HTML-tag token; present only when the server has one configured. */
+    googleSiteVerification?: string;
 };
 
 /** Flash after a POST to `/contato-comercial`. */

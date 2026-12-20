@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+use laravel::http::IntoResponse;
 use laravel::http::{Next, Request, Response, middleware};
+use laravel::prelude::Redirect;
 
 use crate::config::site::Site;
 use crate::models::{Firm, FirmUser, User};
@@ -26,6 +28,26 @@ impl FirmContext {
 pub fn is_marketing_request(request: &Request) -> bool {
     let config = laravel::config();
     config.section::<Site>().is_marketing_host(&request.host())
+}
+
+/// `www.<marketing host>` permanently redirects to the canonical origin, keeping path and query,
+/// so it never falls through to a tenant or the default site.
+#[middleware]
+pub async fn redirect_marketing_www(request: Request, next: Next) -> Response {
+    let target = {
+        let config = laravel::config();
+        let site = config.section::<Site>();
+        site.is_marketing_www_host(&request.host())
+            .then(|| site.marketing_origin())
+            .flatten()
+    };
+    let Some(origin) = target else {
+        return next.run(request).await;
+    };
+    let path_and_query = request.uri().path_and_query().map_or("/", |value| value.as_str());
+    Redirect::to(format!("{origin}{path_and_query}"))
+        .permanent()
+        .into_response()
 }
 
 #[middleware]

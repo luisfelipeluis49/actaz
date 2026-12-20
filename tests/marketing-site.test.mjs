@@ -104,9 +104,18 @@ function strings(value) {
     return [];
 }
 
-await test('social images: three 1200×630 OG JPEGs under 300 KB, hero and photo WebPs', () => {
+await test('social images: eight 1200×630 OG JPEGs under 300 KB, hero and photo WebPs', () => {
     const ogFiles = readdirSync(readRepoFile(IMAGES)).filter((file) => /^og-.*\.jpg$/.test(file));
-    assert.deepEqual(ogFiles.sort(), ['og-contato.jpg', 'og-home.jpg', 'og-seguranca.jpg']);
+    assert.deepEqual(ogFiles.sort(), [
+        'og-clientes.jpg',
+        'og-contato.jpg',
+        'og-empresa.jpg',
+        'og-home.jpg',
+        'og-produtos.jpg',
+        'og-recursos.jpg',
+        'og-seguranca.jpg',
+        'og-solucoes.jpg',
+    ]);
     for (const file of ogFiles) {
         const path = readRepoFile(`${IMAGES}/${file}`);
         assert.deepEqual(jpegSize(readFileSync(path)), { width: 1200, height: 630 }, file);
@@ -477,5 +486,48 @@ await test('marketing sources use design tokens, not raw Tailwind palette classe
         assert.doesNotMatch(source, palette);
         assert.doesNotMatch(source, /@\/components\/site|components\/site\/|pages\/Site\//, 'never imports Site/*');
         assert.doesNotMatch(source, /without_ssr|localStorage/, 'SSR is never disabled');
+    }
+});
+
+await test('Marketing head: icon, touch icon and manifest links resolve to real files', async () => {
+    await render('Home');
+    const hrefs = {
+        svg: document.querySelector('link[rel="icon"][type="image/svg+xml"]')?.getAttribute('href'),
+        ico: document.querySelector('link[rel="icon"][sizes="32x32"]')?.getAttribute('href'),
+        touch: document.querySelector('link[rel="apple-touch-icon"][sizes="180x180"]')?.getAttribute('href'),
+        manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href'),
+    };
+    assert.deepEqual(hrefs, {
+        svg: `${ORIGIN}/favicon.svg`,
+        ico: `${ORIGIN}/favicon.ico`,
+        touch: `${ORIGIN}/apple-touch-icon.png`,
+        manifest: `${ORIGIN}/site.webmanifest`,
+    });
+    for (const href of Object.values(hrefs)) {
+        assert.ok(existsSync(`public${href.replace(ORIGIN, '')}`), `${href} exists in public/`);
+    }
+    assert.doesNotMatch(document.head.innerHTML, /undefined/, 'no undefined attributes');
+    assert.equal(document.querySelector('meta[name="keywords"]'), null, 'no meta keywords');
+    const manifest = JSON.parse(readFileSync('public/site.webmanifest', 'utf8'));
+    assert.equal(manifest.name, 'ActaZ');
+    assert.equal(manifest.lang, 'pt-BR');
+    assert.equal(manifest.theme_color.toLowerCase(), '#12322c');
+    for (const icon of manifest.icons) assert.ok(existsSync(`public${icon.src}`), icon.src);
+});
+
+await test('Marketing head: google-site-verification is emitted only when the server sends a token', async () => {
+    await render('Home');
+    assert.equal(document.querySelector('meta[name="google-site-verification"]'), null);
+    const base = PAGES.Home.seo;
+    await render('Home', { seo: { ...base, googleSiteVerification: 'token-abc_123' } });
+    assert.equal(metaContent('meta[name="google-site-verification"]'), 'token-abc_123');
+});
+
+await test('Per-page share images exist as progressive 1200x630 JPEGs under 300 KB', () => {
+    for (const name of ['home', 'produtos', 'solucoes', 'clientes', 'seguranca', 'recursos', 'empresa', 'contato']) {
+        const path = `public/images/marketing/og-${name}.jpg`;
+        const bytes = readFileSync(path);
+        assert.ok(bytes.length < 300_000, `${path} is ${bytes.length} bytes`);
+        assert.ok(bytes.includes(Buffer.from([0xff, 0xc2])), `${path} is progressive`);
     }
 });
