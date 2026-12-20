@@ -22,13 +22,14 @@ function useReceiptForm(pkg: PackageDetail) {
     const submit = (event: FormEvent) => {
         event.preventDefault();
         if (!form.data.receipt) {
-            form.setError('receipt', 'Anexe o comprovante de protocolo.');
+            form.setError('receipt', t.receipt.fileRequired);
             return;
         }
         if (form.data.receipt.size > MAX_RECEIPT_BYTES) {
-            form.setError('receipt', 'O comprovante deve ter no máximo 5 MB.');
+            form.setError('receipt', t.receipt.fileTooLarge);
             return;
         }
+        form.transform((data) => ({ ...data, revision: String(pkg.revision) }));
         form.post(`/erp/juridico/peticionamento/${pkg.id}/protocolar`, { forceFormData: true, preserveScroll: true });
     };
     return { form, submit };

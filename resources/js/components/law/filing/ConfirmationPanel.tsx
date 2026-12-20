@@ -1,5 +1,5 @@
 import { router, useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import { formatDateTime, shortSha, filingText as t } from '../../../i18n/filingPackages';
 import { Button } from '../../ui';
@@ -13,8 +13,6 @@ import {
     isConfirmer,
     isTerminal,
 } from './workflow';
-
-const ACK_ERROR = 'Marque a declaração de revisão antes de confirmar o pacote.';
 
 function Checkbox({
     id,
@@ -67,7 +65,7 @@ function useConfirmForm(pkg: PackageDetail) {
     const submit = (event: FormEvent) => {
         event.preventDefault();
         if (!form.data.acknowledge_content) {
-            form.setError('acknowledge_content', ACK_ERROR);
+            form.setError('acknowledge_content', t.ackRequired);
             return;
         }
         form.post(`/erp/juridico/peticionamento/${pkg.id}/confirmar`, { preserveScroll: true });
@@ -117,12 +115,16 @@ function ConfirmationRecord({ pkg }: { pkg: PackageDetail }) {
 }
 
 function DoubleCheckBlock({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    const approve = () =>
+    const [processing, setProcessing] = useState(false);
+    const approve = () => {
+        if (processing) return;
+        setProcessing(true);
         router.post(
             `/erp/juridico/peticionamento/${pkg.id}/conferencia`,
             { revision: pkg.revision },
-            { preserveScroll: true },
+            { preserveScroll: true, onFinish: () => setProcessing(false) },
         );
+    };
     if (pkg.double_checked_at) {
         return (
             <dl className="grid gap-4 sm:grid-cols-2" data-filing="double-check-record">
@@ -133,7 +135,7 @@ function DoubleCheckBlock({ pkg, access }: { pkg: PackageDetail; access: FilingA
     }
     if (canApproveDoubleCheck(pkg, access)) {
         return (
-            <Button type="button" onClick={approve}>
+            <Button type="button" onClick={approve} disabled={processing}>
                 {t.doubleCheck.approve}
             </Button>
         );
