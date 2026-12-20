@@ -226,6 +226,7 @@ pub async fn submit_bot(
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
+    enforce_pje_court_system(&package)?;
     let channel = validate_bot_channel(input.channel.trim())?;
     enforce_signer_ownership(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
@@ -242,6 +243,16 @@ pub async fn submit_bot(
     .await?;
 
     Ok(submit_redirect(package_id, &outcome))
+}
+
+fn enforce_pje_court_system(package: &FilingPackage) -> laravel::Result<()> {
+    if !matches!(package.court_system.as_str(), "pje" | "pje_mni") {
+        return Err(invalid(
+            "court_system",
+            "Protocolo automático disponível apenas para processos em tribunais PJe.",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_bot_channel(channel: &str) -> laravel::Result<&'static str> {

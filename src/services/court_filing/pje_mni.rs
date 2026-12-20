@@ -185,15 +185,15 @@ impl PjeMniCourtFiler {
 
     async fn execute_submit(&self, request: &FilingRequest) -> Result<FilingSubmissionResult, CourtFilerError> {
         self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
+        let endpoint = mni_endpoint_for_court(&request.court_code)?;
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
         let (auth, sig_b64) = self.build_auth(request, &credential).await?;
         let soap_xml = build_mni_manifestacao_soap(request, sig_b64.as_deref());
-        let endpoint = mni_endpoint_for_court(&request.court_code);
         let resp = self
             .transport
-            .send_manifestacao(&endpoint, &soap_xml, auth)
+            .send_manifestacao(endpoint, &soap_xml, auth)
             .await
             .map_err(map_transport_error)?;
         Ok(FilingSubmissionResult {
@@ -233,7 +233,7 @@ impl PjeMniCourtFiler {
         {
             Ok(sig) => {
                 self.log_usage(request, credential.id, ACTION_SIGNED_HASH, OUTCOME_OK)
-                    .await;
+                    .await?;
                 let sig_b64 = sig.signature_b64.clone();
                 let auth = MniClientAuth::CloudA3Signature {
                     provider: credential.provider.clone(),
@@ -248,7 +248,7 @@ impl PjeMniCourtFiler {
                     OUTCOME_ERROR
                 };
                 self.log_usage(request, credential.id, ACTION_SIGNED_HASH, outcome)
-                    .await;
+                    .await?;
                 Err(CourtFilerError::failure(err.code, err.retryable))
             }
         }
@@ -261,16 +261,22 @@ impl PjeMniCourtFiler {
     ) -> Result<(MniClientAuth, Option<String>), CourtFilerError> {
         let Ok((pfx, pin)) = credentials::decrypt_a1_material(credential) else {
             self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_ERROR)
-                .await;
+                .await?;
             return Err(CourtFilerError::failure("credential_decrypt_failed", false));
         };
         self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_OK)
-            .await;
+            .await?;
         Ok((MniClientAuth::A1Pfx { pfx, pin }, None))
     }
 
-    async fn log_usage(&self, request: &FilingRequest, credential_id: i64, action: &str, outcome: &str) {
-        let _ = credentials::append_usage_log(
+    async fn log_usage(
+        &self,
+        request: &FilingRequest,
+        credential_id: i64,
+        action: &str,
+        outcome: &str,
+    ) -> Result<(), CourtFilerError> {
+        credentials::append_usage_log(
             request.firm_id,
             Some(credential_id),
             Some(self.actor_user_id),
@@ -279,7 +285,8 @@ impl PjeMniCourtFiler {
             outcome,
             Some(&request.court_code),
         )
-        .await;
+        .await
+        .map_err(|_| CourtFilerError::failure("audit_log_failed", false))
     }
 }
 
@@ -332,9 +339,29 @@ pub fn build_mni_manifestacao_soap(request: &FilingRequest, signature_b64: Optio
     )
 }
 
-fn mni_endpoint_for_court(court_code: &str) -> String {
-    let slug = court_code.trim().to_lowercase();
-    format!("https://pje.{slug}.jus.br/pje/intercomunicacao")
+/// Static allowlist of known CNJ PJe court codes (`J.TR`) to explicit HTTPS MNI endpoints.
+/// Never interpolates user/DB input into hostnames or URLs.
+const PJE_MNI_ENDPOINTS: &[(&str, &str)] = &[
+    ("4.01", "https://pje1g.trf1.jus.br/pje/intercomunicacao"),
+    ("4.03", "https://pje1g.trf3.jus.br/pje/intercomunicacao"),
+    ("4.05", "https://pje.trf5.jus.br/pje/intercomunicacao"),
+    ("5.00", "https://pje.tst.jus.br/pje/intercomunicacao"),
+    ("5.01", "https://pje.trt1.jus.br/primeirograu/intercomunicacao"),
+    ("5.02", "https://pje.trt2.jus.br/primeirograu/intercomunicacao"),
+    ("5.03", "https://pje.trt3.jus.br/primeirograu/intercomunicacao"),
+    ("5.04", "https://pje.trt4.jus.br/primeirograu/intercomunicacao"),
+    ("5.15", "https://pje.trt15.jus.br/primeirograu/intercomunicacao"),
+    ("8.07", "https://pje.tjdft.jus.br/pje/intercomunicacao"),
+    ("8.13", "https://pje.tjmg.jus.br/pje/intercomunicacao"),
+    ("8.19", "https://tjrj.pje.jus.br/1g/intercomunicacao"),
+];
+
+pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFilerError> {
+    let trimmed = court_code.trim();
+    PJE_MNI_ENDPOINTS
+        .iter()
+        .find_map(|(code, url)| (*code == trimmed).then_some(*url))
+        .ok_or_else(|| CourtFilerError::handoff("unsupported_court_endpoint"))
 }
 
 fn map_transport_error(err: MniTransportError) -> CourtFilerError {

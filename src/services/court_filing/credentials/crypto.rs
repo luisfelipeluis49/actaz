@@ -9,7 +9,7 @@ use std::fmt;
 use std::ptr::write_volatile;
 use std::sync::atomic::{Ordering, compiler_fence};
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{Aead, Generate, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -106,21 +106,16 @@ pub fn aad(firm_id: i64, credential_id: i64, user_id: i64, purpose: &str) -> Vec
     format!("actaz:filing-cred:v1:{firm_id}:{credential_id}:{user_id}:{purpose}").into_bytes()
 }
 
-/// Generates a fresh 256-bit random DEK.
+/// Generates a fresh 256-bit random DEK directly from the OS CSPRNG without intermediate strings.
 pub fn generate_dek() -> laravel::Result<SecretKey32> {
-    let raw = laravel::crypt::Encrypter::generate_key(laravel::crypt::Cipher::Aes256Gcm);
-    let enc = laravel::crypt::Encrypter::new(raw.as_bytes(), laravel::crypt::Cipher::Aes256Gcm)?;
-    let key: [u8; 32] = enc.key().try_into().map_err(|_| laravel::abort(500))?;
+    let key = <[u8; 32]>::try_generate().map_err(|_| laravel::abort(500))?;
     Ok(SecretKey32::new(key))
 }
 
-/// Encrypts `plaintext` with `dek` and `aad` into a compact binary envelope.
+/// Encrypts `plaintext` with `dek` and `aad` into a compact binary envelope using a 96-bit OS CSPRNG nonce.
 pub fn encrypt_field(dek: &SecretKey32, aad: &[u8], plaintext: &[u8]) -> laravel::Result<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(dek.as_bytes()).map_err(|_| laravel::abort(500))?;
-    let nonce_uuid = uuid::Uuid::new_v4();
-    let nonce_bytes: [u8; NONCE_BYTES] = nonce_uuid.as_bytes()[..NONCE_BYTES]
-        .try_into()
-        .map_err(|_| laravel::abort(500))?;
+    let nonce_bytes = <[u8; NONCE_BYTES]>::try_generate().map_err(|_| laravel::abort(500))?;
     let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
         .encrypt(&nonce, Payload { msg: plaintext, aad })
@@ -263,5 +258,20 @@ mod tests {
         let k = SecretKey32::new([0xAB; 32]);
         assert_eq!(format!("{s:?}"), "[REDACTED]");
         assert_eq!(format!("{k:?}"), "[REDACTED]");
+    }
+
+    #[test]
+    fn generate_dek_and_nonces_use_fresh_csprng_entropy() {
+        let dek1 = generate_dek().expect("dek1");
+        let dek2 = generate_dek().expect("dek2");
+        assert_ne!(dek1.as_bytes(), &[0u8; 32]);
+        assert_ne!(dek1.as_bytes(), dek2.as_bytes());
+
+        let bind = aad(1, 2, 3, PURPOSE_A1_PIN);
+        let ct1 = encrypt_field(&dek1, &bind, b"pin-1234").expect("ct1");
+        let ct2 = encrypt_field(&dek1, &bind, b"pin-1234").expect("ct2");
+        let nonce_start = ENVELOPE_PREFIX.len() + 1;
+        let nonce_end = nonce_start + NONCE_BYTES;
+        assert_ne!(&ct1[nonce_start..nonce_end], &ct2[nonce_start..nonce_end]);
     }
 }

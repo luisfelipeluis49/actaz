@@ -147,6 +147,7 @@ pub async fn enroll_a1_certificate(
     validate_a1_input(&input)?;
 
     let cred_id = db::transaction(async |tx| {
+        ensure_a1_custody_enabled_tx(tx, firm.id).await?;
         let id = insert_a1_tx(tx, firm.id, actor.id, &input).await?;
         log_enrolled_tx(tx, firm.id, id, actor.id).await?;
         Ok(id)
@@ -178,6 +179,9 @@ pub async fn revoke_and_purge(firm_id: i64, credential_id: i64, actor: &User) ->
             "Você não tem permissão para revogar esta credencial.",
         ));
     }
+    if credential.status == STATUS_REVOKED {
+        return Err(laravel::abort_with(409, "Esta credencial já foi revogada."));
+    }
     purge_credential_secrets(firm_id, credential_id, actor.id).await?;
     record_activity(
         Some(firm_id),
@@ -193,15 +197,18 @@ pub async fn revoke_and_purge(firm_id: i64, credential_id: i64, actor: &User) ->
 
 async fn purge_credential_secrets(firm_id: i64, credential_id: i64, actor_id: i64) -> laravel::Result<()> {
     with_erasure(async || {
-        db::query!(
+        let updated = db::query!(
             "UPDATE filing_credentials
              SET wrapped_dek = NULL, pfx_ciphertext = NULL, pin_ciphertext = NULL,
                  cloud_credential_ref_encrypted = NULL, status = {STATUS_REVOKED},
                  revoked_at = COALESCE(revoked_at, NOW()), revoked_by_user_id = {actor_id}, updated_at = NOW()
-             WHERE firm_id = {firm_id} AND id = {credential_id}"
+             WHERE firm_id = {firm_id} AND id = {credential_id} AND status <> {STATUS_REVOKED}"
         )
         .update()
         .await?;
+        if updated == 0 {
+            return Err(laravel::abort_with(409, "Esta credencial já foi revogada."));
+        }
         append_usage_log(
             firm_id,
             Some(credential_id),
@@ -214,6 +221,22 @@ async fn purge_credential_secrets(firm_id: i64, credential_id: i64, actor_id: i6
         .await
     })
     .await
+}
+
+async fn ensure_a1_custody_enabled_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    let enabled = tx
+        .query("SELECT court_filing_a1_custody_enabled FROM firms WHERE id = $1 FOR SHARE")
+        .bind(firm_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if !enabled {
+        return Err(invalid(
+            "a1_custody",
+            "Custódia de certificado A1 não habilitada pelo administrador do escritório.",
+        ));
+    }
+    Ok(())
 }
 
 async fn insert_cloud_a3_tx(

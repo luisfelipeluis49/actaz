@@ -34,7 +34,7 @@ pub use pje_browser::{
 };
 pub use pje_mni::{
     FakeMniTransport, LiveMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
-    PjeMniCourtFiler, build_mni_manifestacao_soap, pje_mni_enabled,
+    PjeMniCourtFiler, build_mni_manifestacao_soap, mni_endpoint_for_court, pje_mni_enabled,
 };
 pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, shared_rate_limiter};
 pub use reseal::reseal_for_case;

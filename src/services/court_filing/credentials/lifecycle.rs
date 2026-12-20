@@ -3,7 +3,7 @@
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 
-use crate::models::filing_credential::{STATUS_ACTIVE, STATUS_REVOKED};
+use crate::models::filing_credential::STATUS_REVOKED;
 use crate::services::court_filing::credentials::crypto::{unwrap_dek, wrap_dek};
 
 #[derive(db::FromRow)]
@@ -15,7 +15,7 @@ struct CredentialRotationRow {
     cloud_credential_ref_encrypted: Option<Encrypted<String>>,
 }
 
-/// Re-wraps active `filing_credentials.wrapped_dek` and `cloud_credential_ref_encrypted` under the current `APP_KEY`.
+/// Re-wraps unpurged `filing_credentials.wrapped_dek` and `cloud_credential_ref_encrypted` under the current `APP_KEY`.
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     db::transaction(async |tx| rotate_credentials_tx(tx).await).await
 }
@@ -28,12 +28,11 @@ async fn rotate_credentials_tx(tx: &mut Transaction<'_>) -> laravel::Result<u64>
             .query(
                 "SELECT id, firm_id, user_id, wrapped_dek, cloud_credential_ref_encrypted
                  FROM filing_credentials
-                 WHERE id > $1 AND status = $2
+                 WHERE id > $1
                    AND (wrapped_dek IS NOT NULL OR cloud_credential_ref_encrypted IS NOT NULL)
                  ORDER BY id LIMIT 100 FOR UPDATE",
             )
             .bind(after_id)
-            .bind(STATUS_ACTIVE)
             .select_as::<CredentialRotationRow>()
             .await?;
         if rows.is_empty() {

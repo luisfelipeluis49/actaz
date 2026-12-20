@@ -204,3 +204,26 @@ async fn assert_rotated_credentials(
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn cloud_a3_validation_failure_does_not_flash_credential_ref(app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let secret_ref = "vidaas-top-secret-ref-never-flash";
+    let resp = app
+        .post("/erp/juridico/certificados/cloud-a3")
+        .acting_as(&fx.lawyer)
+        .from("/erp/juridico/certificados")
+        .form([
+            ("provider", "vidaas"),
+            ("label", "VIDaaS Sem Consentimento"),
+            ("subject_cn", "ADVOGADO TESTE:123"),
+            ("credential_ref", secret_ref),
+            ("consent_accepted", "false"),
+            ("consent_version", "2026-12-v1"),
+        ])
+        .await;
+    resp.assert_redirect_back_with_errors(&["consent_accepted"])
+        .assert_session_missing_input("credential_ref");
+    assert!(!resp.text().contains(secret_ref));
+    Ok(())
+}

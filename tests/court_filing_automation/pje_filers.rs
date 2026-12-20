@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use app::models::VaultDocument;
 use app::services::court_filing::{
-    BrowserFilingOutcome, CourtFilingRateLimiter, FakeBrowserFilingRunner, FakeClock, FakeCloudA3Signer,
-    FakeMniTransport, MniResponse, MniTransportError, PjeBrowserCourtFiler, PjeMniCourtFiler, SubmitOutcome,
-    credentials, submit_filing,
+    BrowserFilingOutcome, CourtFilerError, CourtFilingRateLimiter, FakeBrowserFilingRunner, FakeClock,
+    FakeCloudA3Signer, FakeMniTransport, MniResponse, MniTransportError, PjeBrowserCourtFiler, PjeMniCourtFiler,
+    SubmitOutcome, credentials, mni_endpoint_for_court, submit_filing,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -107,6 +107,38 @@ async fn bot_endpoint_rejects_disabled_channel(app: Application) -> laravel::Res
         .json(json!({ "channel": "pje_mni", "revision": pkg.revision }))
         .await
         .assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn bot_endpoint_rejects_non_pje_court_system_and_mni_allowlist_blocks_unknown_codes(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut fx = setup_fixture(false).await?;
+    let mut text = fx.legal_case.text();
+    text.case_number = Some("1000123-35.2024.8.26.0100".to_string());
+    fx.legal_case.write_text(text, false).await?;
+    let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote e-SAJ TJSP").await?;
+    assert_eq!(pkg.court_system, "esaj");
+
+    let resp = app
+        .post(format!("/erp/juridico/peticionamento/{}/protocolar-bot", pkg.id))
+        .acting_as(&fx.lawyer)
+        .json(json!({ "channel": "pje_mni", "revision": pkg.revision }))
+        .await;
+    resp.assert_status(422);
+    assert!(resp.text().contains("court_system"));
+
+    assert_eq!(
+        mni_endpoint_for_court("5.02"),
+        Ok("https://pje.trt2.jus.br/primeirograu/intercomunicacao")
+    );
+    for bad in ["8.26", "evil.example#", "5.02.attacker.test", ""] {
+        assert_eq!(
+            mni_endpoint_for_court(bad),
+            Err(CourtFilerError::handoff("unsupported_court_endpoint"))
+        );
+    }
     Ok(())
 }
 

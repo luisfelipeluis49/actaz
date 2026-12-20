@@ -220,18 +220,23 @@ impl PjeBrowserCourtFiler {
             KIND_A1_PFX => match credentials::decrypt_a1_material(credential) {
                 Ok((pfx, pin)) => BrowserAuthMaterial::A1Pfx { pfx, pin },
                 Err(_) => {
-                    self.log_rpa_usage(request, credential.id, OUTCOME_ERROR).await;
+                    self.log_rpa_usage(request, credential.id, OUTCOME_ERROR).await?;
                     return Err(CourtFilerError::failure("credential_decrypt_failed", false));
                 }
             },
             _ => return Err(CourtFilerError::validation("unsupported_credential_kind")),
         };
-        self.log_rpa_usage(request, credential.id, OUTCOME_OK).await;
+        self.log_rpa_usage(request, credential.id, OUTCOME_OK).await?;
         Ok(material)
     }
 
-    async fn log_rpa_usage(&self, request: &FilingRequest, credential_id: i64, outcome: &str) {
-        let _ = credentials::append_usage_log(
+    async fn log_rpa_usage(
+        &self,
+        request: &FilingRequest,
+        credential_id: i64,
+        outcome: &str,
+    ) -> Result<(), CourtFilerError> {
+        credentials::append_usage_log(
             request.firm_id,
             Some(credential_id),
             Some(self.actor_user_id),
@@ -240,7 +245,8 @@ impl PjeBrowserCourtFiler {
             outcome,
             Some(&request.court_code),
         )
-        .await;
+        .await
+        .map_err(|_| CourtFilerError::failure("audit_log_failed", false))
     }
 }
 

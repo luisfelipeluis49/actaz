@@ -50,6 +50,37 @@ async fn revoke_purges_ciphertext_enforces_cross_firm_404_and_appends_log(app: A
 }
 
 #[laravel::test]
+async fn revoke_replay_is_rejected_with_409_and_preserves_audit_log(app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let cred = enroll_test_cloud_a3(fx.firm.id, &fx.lawyer).await?;
+
+    app.post(format!("/erp/juridico/certificados/{}/revogar", cred.id))
+        .acting_as(&fx.lawyer)
+        .await
+        .assert_status(302);
+
+    app.post(format!("/erp/juridico/certificados/{}/revogar", cred.id))
+        .acting_as(&fx.admin)
+        .await
+        .assert_status(409);
+
+    let revoked_by = db::query!("SELECT revoked_by_user_id FROM filing_credentials WHERE id = {cred.id}")
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+    assert_eq!(revoked_by, Some(fx.lawyer.id));
+
+    let log_count = db::query!(
+        "SELECT COUNT(*) FROM certificate_usage_logs
+         WHERE firm_id = {fx.firm.id} AND credential_id = {cred.id} AND action = 'revoked_purged'"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(log_count, Some(1));
+    Ok(())
+}
+
+#[laravel::test]
 async fn certificate_usage_logs_append_only_trigger_blocks_mutations(_app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
     let cred = enroll_test_cloud_a3(fx.firm.id, &fx.lawyer).await?;
