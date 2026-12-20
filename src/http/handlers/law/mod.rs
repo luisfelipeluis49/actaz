@@ -44,9 +44,10 @@ pub mod stagnation_alert_dismissals;
 pub mod stagnation_alerts;
 pub mod stagnation_rules;
 pub mod strict_seals;
-// Publication operations (#89, #90, #91)
+// Publication operations (#89, #90, #91, #217)
 pub mod caderno_runs;
 pub mod publication_reviews;
+pub mod publication_watchlists;
 // Retention, erasure and lifting the secrecy (#105)
 pub mod case_releases;
 // Domicílio Judicial Eletrônico for client companies (#82)

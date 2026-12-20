@@ -122,7 +122,7 @@ async fn assert_merge_is_logged(app: &Application, firm_id: i64, source: i64, ta
                 "whatsapp_messages": 0,
                 "data_subject_requests": 0,
                 "portal_accesses": 0,
-                "legal_cases": 0, "domicilio_clients": 0 } } }),
+                "legal_cases": 0, "domicilio_clients": 0, "publication_watchlists": 0 } } }),
     )
     .await;
 }

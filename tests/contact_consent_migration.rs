@@ -14,6 +14,8 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE IF EXISTS filing_attempts",
     "DROP TABLE IF EXISTS filing_package_attachments",
     "DROP TABLE IF EXISTS filing_packages",
+    "DROP TABLE IF EXISTS publication_watchlist_hits",
+    "DROP TABLE IF EXISTS publication_watchlists",
     "DROP TABLE IF EXISTS scheduled_report_runs",
     "DROP TABLE IF EXISTS scheduled_report_recipients",
     "DROP TABLE IF EXISTS scheduled_reports",

@@ -24,6 +24,7 @@ impl ApplyRetention {
             domicilio_admin_logs_deleted = report.domicilio_admin_logs_deleted,
             vault_documents_erased = report.vault_documents_erased,
             signers_scrubbed = report.signers_scrubbed,
+            watchlist_hits_purged = report.watchlist_hits_purged,
             oauth_states_swept,
             "retention run finished"
         );

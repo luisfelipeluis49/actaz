@@ -89,6 +89,7 @@ mod pii_redaction_whatsapp;
 mod process_monitoring;
 mod public_api;
 mod publication_reviews;
+mod publication_watchlists;
 mod publications;
 mod publications_import;
 mod rag_memory;
