@@ -231,6 +231,17 @@ export function SidebarContent(props: SidebarProps & { onNavigate?: () => void; 
     );
 }
 
+function CollapseToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+    return (
+        <IconButton
+            label={collapsed ? 'Mostrar painel' : 'Recolher painel'}
+            icon="panel"
+            onClick={onToggle}
+            className="text-rail-foreground/70 hover:bg-rail-foreground/10 hover:text-rail-foreground"
+        />
+    );
+}
+
 /**
  * Persistent floating sidebar from `lg` up (#379): a dark module rail plus a plain panel with
  * the active module's links; the panel folds away to leave the rail. Below `lg` the drawer
@@ -244,14 +255,7 @@ export function DesktopSidebar(props: SidebarProps) {
         setActive(id);
         setCollapsed(false);
     };
-    const toggle = (
-        <IconButton
-            label={collapsed ? 'Mostrar painel' : 'Recolher painel'}
-            icon="panel"
-            onClick={() => setCollapsed(!collapsed)}
-            className="text-rail-foreground/70 hover:bg-rail-foreground/10 hover:text-rail-foreground"
-        />
-    );
+    const toggle = <CollapseToggle collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />;
     return (
         <aside
             aria-label="Barra lateral"

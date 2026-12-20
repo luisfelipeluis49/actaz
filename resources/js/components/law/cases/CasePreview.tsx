@@ -32,6 +32,22 @@ function CloseIcon() {
     );
 }
 
+/** The row's own data only, so a sealed case reveals nothing the list did not show. */
+function CaseFacts({ row, areaLabels }: Pick<Props, 'row' | 'areaLabels'>) {
+    return (
+        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+            <Fact label="Tipo" value={labelFor(caseTypeLabels, row.case_type)} />
+            <Fact label="Área" value={row.practice_area ? labelFor(areaLabels, row.practice_area) : null} />
+            <Fact label="Juízo" value={row.court} />
+            <Fact label="Cliente" value={row.client_name} />
+            <Fact label="Polo" value={row.client_polo ? labelFor(clientPoloLabels, row.client_polo) : null} />
+            <Fact label="Responsável" value={row.responsible_name} />
+            <Fact label="Atualizado em" value={formatTimestampBR(row.updated_at)} />
+            {row.subject && <Fact label="Assunto" value={row.subject} />}
+        </dl>
+    );
+}
+
 interface Props {
     row: CaseRow;
     areaLabels: Record<string, string>;
@@ -69,16 +85,7 @@ export default function CasePreview({ row, areaLabels, onClose, headingRef }: Pr
                 <CaseStatusBadge status={row.status} />
                 {row.is_sealed && <SealedBadge />}
             </div>
-            <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
-                <Fact label="Tipo" value={labelFor(caseTypeLabels, row.case_type)} />
-                <Fact label="Área" value={row.practice_area ? labelFor(areaLabels, row.practice_area) : null} />
-                <Fact label="Juízo" value={row.court} />
-                <Fact label="Cliente" value={row.client_name} />
-                <Fact label="Polo" value={row.client_polo ? labelFor(clientPoloLabels, row.client_polo) : null} />
-                <Fact label="Responsável" value={row.responsible_name} />
-                <Fact label="Atualizado em" value={formatTimestampBR(row.updated_at)} />
-                {row.subject && <Fact label="Assunto" value={row.subject} />}
-            </dl>
+            <CaseFacts row={row} areaLabels={areaLabels} />
             <GlassButton asChild material="tinted" size="lg" className="mt-5 w-full bg-primary text-primary-foreground">
                 <Link href={`/erp/juridico/cases/${row.id}`}>Abrir processo</Link>
             </GlassButton>
