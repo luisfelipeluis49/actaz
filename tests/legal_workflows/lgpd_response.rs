@@ -170,5 +170,44 @@ async fn resposta_lgpd_enforces_permission_firm_isolation_and_citations(app: App
     let (session, paused) = latest_session_and_run(firm.id, admin.id).await?;
     let finished = approve_plan(&app, &admin, session.id, paused.id, paused.plan_revision).await?;
     assert_lgpd_run_outputs(&finished, own_dsar.id, foreign_dsar.id, &serialized_requests(&provider));
+    assert_malformed_request_id_and_legal_basis(&admin, firm.id, own_dsar.id).await?;
+    Ok(())
+}
+
+async fn call_lgpd_tool(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    sub_id: i64,
+    args: serde_json::Value,
+) -> laravel::Result<app::services::agent_runtime::tools::ToolExecutionOutput> {
+    let call = ToolCall {
+        id: "lgpd-check".to_string(),
+        name: "listar_solicitacoes_lgpd".to_string(),
+        arguments: args,
+    };
+    execute_tool(
+        user,
+        firm_id,
+        run_id,
+        sub_id,
+        SubagentType::RespostaLgpd,
+        None,
+        &FakeLlmProvider,
+        "fake-embed",
+        &call,
+    )
+    .await
+}
+
+async fn assert_malformed_request_id_and_legal_basis(admin: &User, firm_id: i64, dsar_id: i64) -> laravel::Result<()> {
+    let (run, sub) = seed_collaborator_subtask(firm_id, admin.id).await?;
+    let bad_out = call_lgpd_tool(admin, firm_id, run.id, sub.id, json!({ "request_id": "abc" })).await?;
+    assert_eq!(bad_out.outcome, "error");
+
+    let ok_out = call_lgpd_tool(admin, firm_id, run.id, sub.id, json!({ "request_id": dsar_id })).await?;
+    assert_eq!(ok_out.outcome, "ok");
+    let basis = ok_out.result["items"][0]["legal_basis_note"].as_str().unwrap_or("");
+    assert!(basis.contains("Art. 18, I e II"));
     Ok(())
 }

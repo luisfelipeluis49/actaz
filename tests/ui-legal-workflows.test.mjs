@@ -71,7 +71,8 @@ await test('disabled rollout: cards visible with pending-review badges, selectio
     assert.equal(radio(root, '')?.disabled, false, 'free-form stays usable');
     assert.equal(radio(root, '')?.checked, true);
     const notice = root.querySelector('[role="note"][data-workflow-rollout-notice]');
-    assert.match(notice?.textContent ?? '', /LEGAL_WORKFLOWS_ENABLED=false/);
+    assert.match(notice?.textContent ?? '', /aguardam revisão jurídica antes da ativação/);
+    assert.equal(notice?.textContent?.includes('LEGAL_WORKFLOWS_ENABLED'), false);
     assert.match(notice?.textContent ?? '', /consulta livre continua disponível/);
     await act(() => radio(root, 'resposta_lgpd')?.click());
     assert.equal(view.selections.length, 0, 'disabled cards never select');

@@ -159,7 +159,7 @@ pub fn ensure_draft_disclaimer(answer: String, workflow_key: Option<&str>) -> St
     let Some(spec) = workflow_spec_from_opt(workflow_key) else {
         return answer;
     };
-    if answer.contains(DRAFT_DISCLAIMER_PREFIX) {
+    if answer.trim_start().starts_with(DRAFT_DISCLAIMER_PREFIX) {
         return answer;
     }
     format!("{}\n\n{}", spec.draft_disclaimer_pt, answer)

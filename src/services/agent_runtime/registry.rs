@@ -110,6 +110,13 @@ impl SubagentType {
         }
     }
 
+    pub const fn is_legal_workflow(self) -> bool {
+        matches!(
+            self,
+            Self::RevisaoContratual | Self::RespostaLgpd | Self::ResumoPublicacoes
+        )
+    }
+
     pub const fn label_pt(self) -> &'static str {
         match self {
             Self::Processo => "Processo",

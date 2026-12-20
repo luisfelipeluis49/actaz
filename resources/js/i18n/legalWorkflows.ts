@@ -11,7 +11,7 @@ export const legalWorkflowsText = {
     requiresCaseHint: 'Requer processo vinculado',
     rolloutNoticeTitle: 'Fluxos em revisão jurídica',
     rolloutNoticeBody:
-        'Os fluxos especializados aguardam a revisão de um advogado antes da liberação (LEGAL_WORKFLOWS_ENABLED=false). A consulta livre continua disponível normalmente.',
+        'Os fluxos jurídicos especializados aguardam revisão jurídica antes da ativação. A consulta livre continua disponível normalmente.',
     draftNoticeLabel: 'Minuta para revisão do advogado',
     workflowBadgeLabel: 'Fluxo',
 } as const;

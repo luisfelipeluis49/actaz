@@ -331,6 +331,17 @@ async fn prepare_and_create_followup_run(
         "Descreva a próxima solicitação para o Assistente.",
     ))
     .await?;
+    if req
+        .upload
+        .fields
+        .get("workflow_key")
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return Err(invalid_field(
+            "workflow_key",
+            "Fluxos jurídicos especializados devem ser iniciados em uma nova sessão.",
+        ));
+    }
     let linked_case = match session.legal_case_id {
         Some(case_id) => Some(LegalCase::find_visible(user.id, firm_id, case_id).await?),
         None => None,

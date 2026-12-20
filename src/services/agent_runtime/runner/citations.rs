@@ -44,8 +44,13 @@ fn canonicalize_citation_token(raw: &str) -> Option<String> {
     ];
     let trimmed = raw.trim();
     let (prefix_raw, id_raw) = trimmed.split_once(':')?;
-    let prefix = prefix_raw.trim().to_ascii_lowercase();
-    if !PREFIXES.contains(&prefix.as_str()) {
+    let lower = prefix_raw.trim().to_lowercase();
+    let prefix = if lower == "cláusula" {
+        "clausula"
+    } else {
+        lower.as_str()
+    };
+    if !PREFIXES.contains(&prefix) {
         return None;
     }
     let digits = id_raw.trim();

@@ -121,7 +121,7 @@ fn resolve_workflow_spec(
     if !legal_workflows_enabled {
         return Err(invalid_field(
             "workflow_key",
-            "Os fluxos jurídicos especializados aguardam revisão jurídica antes da ativação (LEGAL_WORKFLOWS_ENABLED=false).",
+            "Os fluxos jurídicos especializados aguardam revisão jurídica antes da ativação.",
         ));
     }
     let workflow = LegalWorkflowKey::from_str_name(trimmed)

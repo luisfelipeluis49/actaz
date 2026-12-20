@@ -89,7 +89,7 @@ fn orchestrator_system_prompt(workflow_key: Option<&str>) -> String {
 
 /// The parsed plan, or a single fallback subtask carrying the whole prompt when the model gave none.
 fn plan_or_default(content: &str, max_subtasks: usize, prompt: &str, workflow_key: Option<&str>) -> Vec<SubtaskPlan> {
-    let mut parsed = parse_plan(content, max_subtasks);
+    let mut parsed = parse_plan(content, max_subtasks, workflow_key);
     if parsed.is_empty() {
         let fallback_agent = workflow_spec_from_opt(workflow_key)
             .map(|spec| spec.subagent_type)
@@ -187,7 +187,14 @@ fn subtask_item_schema() -> serde_json::Value {
     })
 }
 
-fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
+fn subagent_allowed_for_workflow(agent_type: SubagentType, workflow_key: Option<&str>) -> bool {
+    match workflow_key {
+        None => !agent_type.is_legal_workflow(),
+        Some(key) => workflow_spec_from_opt(Some(key)).is_some_and(|spec| agent_type == spec.subagent_type),
+    }
+}
+
+fn parse_plan(raw: &str, max_subtasks: usize, workflow_key: Option<&str>) -> Vec<SubtaskPlan> {
     let Ok(plan) = serde_json::from_str::<RawPlan>(raw.trim()) else {
         return Vec::new();
     };
@@ -195,6 +202,9 @@ fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
         .into_iter()
         .filter_map(|item| {
             let agent_type = SubagentType::from_str_name(&item.agent_type)?;
+            if !subagent_allowed_for_workflow(agent_type, workflow_key) {
+                return None;
+            }
             let objective = item.objective.trim().to_string();
             if objective.is_empty() {
                 return None;
