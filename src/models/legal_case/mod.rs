@@ -93,6 +93,15 @@ pub struct LegalCase {
     /// Stale-tab guard for the outcome form; bumped on every outcome write.
     #[default]
     pub revision: i64,
+    /// Per-case Administrator opt-in to monitor this sealed case via aggregator (#204, ADR 0073 amendment).
+    #[default]
+    pub sealed_monitoring_opted_in: bool,
+    pub sealed_monitoring_opted_in_at: Option<Timestamp>,
+    pub sealed_monitoring_opted_in_by: Option<i64>,
+    #[serde(skip)]
+    pub sealed_monitoring_reason_encrypted: Option<Encrypted<String>>,
+    pub sealed_monitoring_revoked_at: Option<Timestamp>,
+    pub sealed_monitoring_revoked_by: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -112,6 +121,7 @@ pub const ALL_CASES_PERMISSION: &str = "law.cases.all.view";
 pub const ERASURE_REQUESTS_PERMISSION: &str = "law.erasure_requests.manage";
 
 mod policy;
+mod sealing;
 mod text;
 pub use policy::*;
 pub use text::*;
@@ -152,6 +162,10 @@ pub const BRAZILIAN_STATES: &[&str] = &[
 impl LegalCase {
     pub fn is_judicial(&self) -> bool {
         self.case_type == CASE_TYPE_JUDICIAL
+    }
+
+    pub fn allows_process_monitoring(&self) -> bool {
+        self.is_judicial() && (!self.is_sealed || self.sealed_monitoring_opted_in)
     }
 
     pub fn effective_confidentiality_level(&self) -> &str {
@@ -321,158 +335,6 @@ fn firms_with_permission(user_id: i64, firm_id: i64, permission: &'static str) -
                 & FirmUser::profile_id.is_in(profile_ids),
         )
         .select_column(FirmUser::firm_id)
-}
-
-/// The columns of a case that change with its sealing, computed before the transaction starts.
-struct SealingFields {
-    strict_seal: bool,
-    portal_enabled: bool,
-    portal_status_summary_encrypted: Option<Encrypted<String>>,
-    confidentiality_level: String,
-}
-
-/// Writing sealed state. Callers log `legal_case.sealed` / `legal_case.unsealed` themselves.
-impl LegalCase {
-    /// Stores `text` (and `is_sealed`) through [`CaseText::stored`]: plain columns, or placeholder plus ciphertext.
-    pub async fn write_text(&mut self, text: CaseText, sealed: bool) -> laravel::Result<()> {
-        let was_sealed = self.is_sealed;
-        let stored = text.stored(self.firm_id, sealed)?;
-        // Sealing a case makes it strict by default (owner decision, ADR 0017); a partner or the responsible
-        // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
-        // `legal_case.strict_seal_disabled`.
-        let fields = self.sealing_fields(sealed);
-        Box::pin(db::transaction(async |_| {
-            self.persist_text(stored, fields, sealed).await?;
-            self.follow_sealing(sealed, was_sealed).await
-        }))
-        .await?;
-        if !sealed {
-            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
-                firm_id: self.firm_id,
-                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
-                source_id: self.id,
-            })
-            .await;
-        }
-        Ok(())
-    }
-
-    /// Columns that follow the sealing: strictness, the client portal and the confidentiality level.
-    fn sealing_fields(&self, sealed: bool) -> SealingFields {
-        let was_sealed = self.is_sealed;
-        // Sealing a case makes it strict by default (owner decision, ADR 0017); a partner or the responsible
-        // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
-        // `legal_case.strict_seal_disabled`.
-        let strict_seal = sealed && (self.strict_seal || !was_sealed);
-        let portal_enabled = !sealed && self.portal_enabled;
-        let portal_status_summary_encrypted = if sealed {
-            None
-        } else {
-            self.portal_status_summary_encrypted.clone()
-        };
-        let confidentiality_level = if sealed {
-            LEVEL_SIGILOSO.to_string()
-        } else if was_sealed {
-            LEVEL_NORMAL.to_string()
-        } else {
-            self.confidentiality_level.clone()
-        };
-        SealingFields {
-            strict_seal,
-            portal_enabled,
-            portal_status_summary_encrypted,
-            confidentiality_level,
-        }
-    }
-
-    async fn persist_text(&mut self, stored: StoredText, fields: SealingFields, sealed: bool) -> laravel::Result<()> {
-        let was_sealed = self.is_sealed;
-        if sealed {
-            db::query!(
-                "UPDATE legal_cases SET portal_enabled = false, portal_status_summary_encrypted = NULL
-                 WHERE firm_id = {self.firm_id} AND id = {self.id} AND portal_enabled = true"
-            )
-            .update()
-            .await?;
-        }
-        update!(self {
-            is_sealed: sealed,
-            confidentiality_level: fields.confidentiality_level,
-            strict_seal: fields.strict_seal,
-            portal_enabled: fields.portal_enabled,
-            portal_status_summary_encrypted: fields.portal_status_summary_encrypted,
-            title: stored.title,
-            case_number: stored.case_number,
-            subject: stored.subject,
-            opposing_party: stored.opposing_party,
-            description: stored.description,
-            sealed_text: stored.sealed_text,
-            case_number_index: stored.case_number_index,
-        })
-        .await?;
-        // Sealing again starts a new secrecy: a previous lifting no longer applies (#105).
-        if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
-            update!(self {
-                secrecy_lifted_on: None::<civil::Date>,
-                secrecy_lifted_by_user_id: None::<i64>,
-                secrecy_lift_decision: None::<String>,
-            })
-            .await?;
-        }
-        Ok(())
-    }
-
-    /// The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
-    /// unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
-    async fn follow_sealing(&self, sealed: bool, was_sealed: bool) -> laravel::Result<()> {
-        if !sealed && !was_sealed {
-            return Ok(());
-        }
-        let (firm_id, id) = (self.firm_id, self.id);
-        Box::pin(crate::models::Publication::reseal_for_case(firm_id, id, sealed)).await?;
-        // Filing proofs of its deadlines follow it too (#29, ADR 0015).
-        Box::pin(crate::models::FilingProof::reseal_for_case(firm_id, id, sealed)).await?;
-        if sealed {
-            Box::pin(crate::services::rag::purge_case(firm_id, id)).await?;
-            Box::pin(crate::services::agent_runtime::scrub_runs_for_case(
-                firm_id,
-                id,
-                "[sigiloso]",
-            ))
-            .await?;
-            Box::pin(crate::services::document_validation::scrub_for_case(
-                firm_id,
-                id,
-                "[sigiloso]",
-            ))
-            .await?;
-            Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, id)).await?;
-        }
-        Ok(())
-    }
-
-    /// Seals the case: encrypts its text and puts the actor and the responsible lawyer on the allow-list.
-    pub async fn seal(&mut self, actor_id: i64) -> laravel::Result<()> {
-        let text = self.text();
-        self.write_text(text, true).await?;
-        self.add_initial_members(actor_id).await
-    }
-
-    /// Puts whoever sealed the case and its responsible lawyer on the allow-list (#28).
-    pub async fn add_initial_members(&self, actor_id: i64) -> laravel::Result<()> {
-        CaseMember::add(self.firm_id, self.id, actor_id, Some(actor_id)).await?;
-        if let Some(responsible) = self.responsible_user_id {
-            CaseMember::add(self.firm_id, self.id, responsible, Some(actor_id)).await?;
-        }
-        Ok(())
-    }
-
-    /// Unseals the case: the text goes back to the plain columns. The allow-list rows are kept (unused while
-    /// unsealed) so sealing again restores the same members; see `docs/domain/sealed-cases.md`.
-    pub async fn unseal(&mut self) -> laravel::Result<()> {
-        let text = self.text();
-        self.write_text(text, false).await
-    }
 }
 
 #[factory(LegalCase)]

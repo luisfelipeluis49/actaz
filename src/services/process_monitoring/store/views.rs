@@ -16,6 +16,16 @@ pub struct MonitorView {
     pub consecutive_failures: i32,
     pub revision: i64,
     pub new_count: i64,
+    pub is_sealed: bool,
+    pub sealed_monitoring_opted_in: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CandidateCase {
+    pub id: i64,
+    pub label: String,
+    pub is_sealed: bool,
+    pub sealed_monitoring_opted_in: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -40,6 +50,8 @@ pub(super) struct MonitorRow {
     pub(super) consecutive_failures: i32,
     pub(super) revision: i64,
     pub(super) new_count: i64,
+    pub(super) is_sealed: bool,
+    pub(super) sealed_monitoring_opted_in: bool,
 }
 
 impl MonitorRow {
@@ -55,6 +67,8 @@ impl MonitorRow {
             consecutive_failures: self.consecutive_failures,
             revision: self.revision,
             new_count: self.new_count,
+            is_sealed: self.is_sealed,
+            sealed_monitoring_opted_in: self.sealed_monitoring_opted_in,
         }
     }
 }
@@ -66,8 +80,10 @@ pub(super) async fn fetch_monitors(firm_id: i64, case_ids: String) -> laravel::R
                 to_char(monitor.last_checked_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS last_checked_at,
                 monitor.last_error, monitor.consecutive_failures, monitor.revision,
                 (SELECT count(*) FROM process_movements AS m
-                    WHERE m.firm_id = monitor.firm_id AND m.monitor_id = monitor.id AND m.status = 'nova') AS new_count
+                    WHERE m.firm_id = monitor.firm_id AND m.monitor_id = monitor.id AND m.status = 'nova') AS new_count,
+                lc.is_sealed, lc.sealed_monitoring_opted_in
             FROM process_monitors AS monitor
+            JOIN legal_cases AS lc ON lc.firm_id = monitor.firm_id AND lc.id = monitor.legal_case_id
             WHERE monitor.firm_id = {firm_id}
                 AND monitor.legal_case_id = ANY(string_to_array({case_ids}, ',')::bigint[])
             ORDER BY monitor.active DESC, monitor.id DESC"
@@ -156,12 +172,13 @@ pub async fn case_section(
 }
 
 /// Visible judicial cases that carry a valid CNJ number and are not actively monitored: the "enable" choices.
-pub async fn candidate_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<(i64, String)>> {
+/// Sealed cases are included only when an Administrator has explicitly opted them in (#204).
+pub async fn candidate_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<CandidateCase>> {
     let cases = LegalCase::query()
         .filter(
             LegalCase::visible_to(user_id, firm_id)
                 & LegalCase::case_type.eq(crate::models::legal_case::CASE_TYPE_JUDICIAL)
-                & LegalCase::is_sealed.eq(false)
+                & (LegalCase::is_sealed.eq(false) | LegalCase::sealed_monitoring_opted_in.eq(true))
                 & LegalCase::id.is_not_in(
                     ProcessMonitor::query()
                         .filter(ProcessMonitor::firm_id.eq(firm_id) & ProcessMonitor::active.eq(true))
@@ -177,7 +194,12 @@ pub async fn candidate_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<
         .filter_map(|case| {
             let text = case.text();
             let number = CnjNumber::parse(text.case_number.as_deref()?).ok()?;
-            Some((case.id, format!("{} — {}", number, text.title)))
+            Some(CandidateCase {
+                id: case.id,
+                label: format!("{} — {}", number, text.title),
+                is_sealed: case.is_sealed,
+                sealed_monitoring_opted_in: case.sealed_monitoring_opted_in,
+            })
         })
         .collect())
 }

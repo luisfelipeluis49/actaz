@@ -3,7 +3,7 @@
 //!
 //! Hard rules (spike 0007): no DataJud adapter (its terms forbid commercial use) and no court-site scraping. The
 //! provider is asked about a CNJ number and nothing else ([`MovementQuery`] carries no party, title or case data). Sealed
-//! cases are NOT monitored until the owner and legal decide (ADR 0073, amendment). Movements never create deadlines: a human triages them (AGENTS.md §5.5, §5.6).
+//! cases are skipped unless an Administrator explicitly opts the case in (#204, ADR 0073 amendment). Movements never create deadlines: a human triages them (AGENTS.md §5.5, §5.6).
 //! Nothing here reaches an LLM, and movement text never appears in notifications, logs or errors.
 
 pub mod fake;
