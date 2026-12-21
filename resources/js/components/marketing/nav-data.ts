@@ -77,23 +77,6 @@ const SOLUCOES: NavColumn[] = [
     },
 ];
 
-const RECURSOS: NavColumn[] = [
-    {
-        heading: 'Aprender',
-        links: [
-            link('Artigos e guias', 'LGPD, prazos e sigilo na prática (em breve)', '/recursos#artigos'),
-            link('Segurança e LGPD', 'Como os dados são protegidos hoje', '/seguranca'),
-        ],
-    },
-    {
-        heading: 'Suporte',
-        links: [
-            link('Fale com a equipe', 'Dúvidas sobre o sistema', '/contato'),
-            link('Solicitar demonstração', 'Apresentação com dados fictícios', '/contato'),
-        ],
-    },
-];
-
 const EMPRESA: NavColumn[] = [
     {
         heading: 'ActaZ',
@@ -111,7 +94,7 @@ export const NAV_ITEMS: NavItem[] = [
     { id: 'solucoes', label: 'Soluções', columns: SOLUCOES },
     { id: 'clientes', label: 'Clientes', href: '/clientes' },
     { id: 'seguranca', label: 'Segurança', href: '/seguranca' },
-    { id: 'recursos', label: 'Recursos', columns: RECURSOS },
+    { id: 'blog', label: 'Blog', href: '/blog' },
     { id: 'empresa', label: 'Empresa', columns: EMPRESA },
 ];
 
@@ -148,11 +131,11 @@ export const FOOTER_GROUPS: FooterGroup[] = [
         ],
     },
     {
-        heading: 'Recursos',
+        heading: 'Blog',
         links: [
-            { label: 'Blog', href: '/recursos#artigos' },
-            { label: 'Central de ajuda', href: '/recursos#ajuda' },
-            { label: 'Privacidade', href: '/seguranca' },
+            { label: 'Todos os artigos', href: '/blog' },
+            { label: 'Prazos e IA', href: '/blog/prazos-processuais-nao-devem-ser-calculados-por-ia' },
+            { label: 'LGPD na prática', href: '/blog/como-responder-a-um-pedido-de-titular-dentro-do-prazo' },
         ],
     },
 ];

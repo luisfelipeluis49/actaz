@@ -736,3 +736,46 @@
         scale: tan(atan2(100cqw, calc(var(--mk-fit-w) * 1px)));
     }
 }
+
+/* Blog (#389). */
+@layer components {
+    /* Photo uses <picture class="contents">; without this its <source> becomes an empty flex item. */
+    [data-marketing='root'] picture > source {
+        display: none;
+    }
+
+    .mk-strip-pub {
+        box-shadow: inset 0 0 0 1px var(--mk-lime);
+        color: var(--mk-salvia);
+    }
+
+    .mk-post-card:hover .mk-post-more {
+        text-decoration: underline;
+    }
+
+    .mk-post-body {
+        color: #2b423b;
+    }
+
+    .mk-post-body a {
+        color: var(--mk-link);
+    }
+
+    .mk-chip {
+        min-height: 44px;
+        padding-inline: 18px;
+        border: 1px solid var(--mk-border-strong);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--mk-noite);
+        font: inherit;
+        font-size: 15px;
+        cursor: pointer;
+    }
+
+    .mk-chip[aria-pressed='true'] {
+        border-color: var(--mk-floresta);
+        background: var(--mk-floresta);
+        color: var(--mk-salvia);
+    }
+}

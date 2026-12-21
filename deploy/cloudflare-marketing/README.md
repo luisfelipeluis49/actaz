@@ -3,11 +3,11 @@
 The marketing site is exported from the ActaZ app and served by the `actaz-marketing` Worker.
 The app itself does not need to be online.
 
-- `scripts/export.mjs` saves each marketing page as SSR HTML in `dist/` and its Inertia page object in `dist/__inertia/`. It also copies `public/` and writes `src/site.generated.json`, which holds the Inertia version, the page list and the redirects.
+- `scripts/export.mjs` saves each marketing page as SSR HTML in `dist/` and its Inertia page object in `dist/__inertia/`. The page list comes from the app's `sitemap.xml`, so new blog articles are exported without changing the script. It also copies `public/` and writes `src/site.generated.json`, which holds the Inertia version, the page list and the redirects.
 - `src/worker.ts` handles requests:
   - Static files come from `dist/`.
   - Requests with `X-Inertia` (client-side navigation and prefetch) get the page JSON. A stale asset version gets a 409, so the client reloads.
-  - `www` redirects to the apex, and `/planos` redirects with a 301.
+  - `www` redirects to the apex; `/planos` and `/recursos` redirect with a 301.
   - It adds security headers.
 - `src/contact.ts` validates `POST /contato-comercial` with the same rules as `MarketingContactForm` in `src/http/handlers/marketing/contact.rs`; keep the two in sync.
   - Valid requests are stored in the D1 database `actaz-marketing`, table `marketing_inquiries`.

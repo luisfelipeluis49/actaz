@@ -14,7 +14,9 @@ const alias = { '@inertiajs/react': 'tests/support/inertia-head-stub.mjs' };
 const seo = await bundle('resources/js/components/marketing/seo.ts', 'marketing-seo');
 const { HOME_FAQ } = await bundle('resources/js/components/marketing/content.ts', 'marketing-content');
 const { FOOTER_GROUPS, NAV_ITEMS } = await bundle('resources/js/components/marketing/nav-data.ts', 'marketing-nav');
-const PAGE_NAMES = ['Home', 'Produtos', 'Solucoes', 'Clientes', 'Seguranca', 'Recursos', 'Empresa', 'Contato'];
+const blog = await bundle('resources/js/components/marketing/blog/index.ts', 'marketing-blog');
+const FIRST_POST = blog.POSTS[0];
+const PAGE_NAMES = ['Home', 'Produtos', 'Solucoes', 'Clientes', 'Seguranca', 'Blog', 'BlogPost', 'Empresa', 'Contato'];
 const pages = {};
 for (const name of PAGE_NAMES) {
     pages[name] = (await bundle(`resources/js/pages/Marketing/${name}.tsx`, `marketing-${name}`, alias)).default;
@@ -76,15 +78,21 @@ const PAGES = {
     Solucoes: { url: '/solucoes', seo: seoFor('solucoes', '/solucoes', 'Soluções'), active: 'Soluções' },
     Clientes: { url: '/clientes', seo: seoFor('clientes', '/clientes', 'Clientes'), active: 'Clientes' },
     Seguranca: { url: '/seguranca', seo: seoFor('seguranca', '/seguranca', 'Segurança e LGPD'), active: 'Segurança' },
-    Recursos: { url: '/recursos', seo: seoFor('recursos', '/recursos', 'Recursos'), active: 'Recursos' },
+    Blog: { url: '/blog', seo: seoFor('blog', '/blog', 'Blog'), active: 'Blog' },
+    BlogPost: {
+        url: `/blog/${FIRST_POST.slug}`,
+        seo: { ...seoFor('blog', `/blog/${FIRST_POST.slug}`, FIRST_POST.title), pageType: 'artigo' },
+        active: 'Blog',
+        props: { slug: FIRST_POST.slug },
+    },
     Empresa: { url: '/empresa', seo: seoFor('empresa', '/empresa', 'Empresa'), active: 'Empresa' },
     Contato: { url: '/contato', seo: seoFor('contato', '/contato', 'Contato'), active: null },
 };
 
 async function render(name, extra = {}) {
     installDom();
-    const { url, seo: pageSeo } = PAGES[name];
-    setPage({ url, props: { seo: pageSeo, origin: ORIGIN, loginUrl: '/login', contactFlash: null, ...extra } });
+    const { url, seo: pageSeo, props = {} } = PAGES[name];
+    setPage({ url, props: { seo: pageSeo, origin: ORIGIN, contactFlash: null, ...props, ...extra } });
     return mount(h(pages[name]));
 }
 
@@ -107,12 +115,12 @@ function strings(value) {
 await test('social images: eight 1200×630 OG JPEGs under 300 KB, hero and photo WebPs', () => {
     const ogFiles = readdirSync(readRepoFile(IMAGES)).filter((file) => /^og-.*\.jpg$/.test(file));
     assert.deepEqual(ogFiles.sort(), [
+        'og-blog.jpg',
         'og-clientes.jpg',
         'og-contato.jpg',
         'og-empresa.jpg',
         'og-home.jpg',
         'og-produtos.jpg',
-        'og-recursos.jpg',
         'og-seguranca.jpg',
         'og-solucoes.jpg',
     ]);
@@ -243,6 +251,7 @@ for (const name of PAGE_NAMES) {
 
 await test('every internal link points to a real route and every #anchor exists on its page', async () => {
     const routes = Object.fromEntries(Object.entries(PAGES).map(([name, page]) => [page.url, name]));
+    for (const post of blog.POSTS) routes[`/blog/${post.slug}`] = 'BlogPost';
     const ids = {};
     for (const name of PAGE_NAMES) {
         const view = await render(name);
@@ -348,24 +357,11 @@ await test('Produtos: seven modules, sides alternate, screens are decorative and
     assert.equal(view.container.querySelectorAll('#integracoes li').length, 6);
 });
 
-await test('Clientes, Recursos and Empresa: no invented logos, articles or newsletter', async () => {
+await test('Clientes and Empresa: no invented logos or placeholders', async () => {
     const clientes = await render('Clientes');
     assert.ok(clientes.container.textContent.includes('Escritórios fundadores'));
     assert.ok(!clientes.container.textContent.includes('Condições de lançamento'));
     assert.equal(clientes.container.querySelector('main a[href="/contato"]').textContent, 'Quero participar');
-
-    const recursos = await render('Recursos');
-    const main = recursos.container.querySelector('main');
-    // Counts, not nodes: a failed assertion on a DOM node makes Node print the whole tree.
-    assert.equal(main.querySelectorAll('form').length, 0, 'no newsletter form');
-    assert.equal(main.querySelectorAll('input[type="search"]').length, 1, 'one search field that filters the cards');
-    const soon = [...main.querySelectorAll('article, #artigos li')];
-    assert.equal(soon.length, 7);
-    for (const card of soon) {
-        assert.equal(card.querySelector('a'), null, 'teasers are not links');
-        assert.ok(card.textContent.includes('Em breve'));
-    }
-    assert.ok(main.textContent.includes('Ainda não há artigos publicados'));
 
     const empresa = await render('Empresa');
     assert.equal(empresa.container.querySelectorAll('#demonstracao form').length, 1, 'demo form, as designed');
@@ -488,7 +484,9 @@ await test('marketing sources use design tokens, not raw Tailwind palette classe
     }
     const dirs = ['resources/js/components/marketing', 'resources/js/pages/Marketing'];
     const files = dirs.flatMap((dir) =>
-        readdirSync(readRepoFile(dir)).map((file) => readFileSync(readRepoFile(`${dir}/${file}`), 'utf8')),
+        readdirSync(readRepoFile(dir), { recursive: true, encoding: 'utf8' })
+            .filter((file) => /\.tsx?$/.test(file))
+            .map((file) => readFileSync(readRepoFile(`${dir}/${file}`), 'utf8')),
     );
     files.push(readFileSync(readRepoFile('resources/js/layouts/MarketingLayout.tsx'), 'utf8'));
     for (const source of files) {
@@ -533,10 +531,74 @@ await test('Marketing head: google-site-verification is emitted only when the se
 });
 
 await test('Per-page share images exist as progressive 1200x630 JPEGs under 300 KB', () => {
-    for (const name of ['home', 'produtos', 'solucoes', 'clientes', 'seguranca', 'recursos', 'empresa', 'contato']) {
+    for (const name of ['home', 'produtos', 'solucoes', 'clientes', 'seguranca', 'blog', 'empresa', 'contato']) {
         const path = `public/images/marketing/og-${name}.jpg`;
         const bytes = readFileSync(path);
         assert.ok(bytes.length < 300_000, `${path} is ${bytes.length} bytes`);
         assert.ok(bytes.includes(Buffer.from([0xff, 0xc2])), `${path} is progressive`);
     }
+});
+
+await test('Blog: every article is listed and linked; search and topic filter narrow the list', async () => {
+    const view = await render('Blog');
+    const main = view.container.querySelector('main');
+    // Counts, not nodes: a failed assertion on a DOM node makes Node print the whole tree.
+    const links = () =>
+        new Set([...main.querySelectorAll('#artigos a[href^="/blog/"]')].map((a) => a.getAttribute('href')));
+    assert.equal(links().size, blog.POSTS.length);
+    assert.equal(main.querySelectorAll('form').length, 0, 'no newsletter form');
+    assert.doesNotMatch(main.textContent, /Em breve/);
+
+    const chips = [...main.querySelectorAll('button[aria-pressed]')];
+    assert.equal(chips.length, blog.TOPICS.length);
+    assert.equal(chips[0].getAttribute('aria-pressed'), 'true');
+    const lgpd = chips.find((chip) => chip.textContent === 'LGPD');
+    await act(() => lgpd.click());
+    assert.equal(lgpd.getAttribute('aria-pressed'), 'true');
+    assert.equal(links().size, 1);
+    assert.equal(main.querySelector('[role="status"]').textContent, '');
+});
+
+await test('Blog data: unique slugs and anchors, ISO dates, and blog.rs lists the same posts', () => {
+    const rust = readFileSync(readRepoFile('src/http/handlers/marketing/blog.rs'), 'utf8');
+    const rustSlugs = [...rust.matchAll(/slug: "([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(
+        rustSlugs,
+        blog.POSTS.map((post) => post.slug),
+    );
+    for (const post of blog.POSTS) {
+        assert.match(post.slug, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+        assert.match(post.publishedAt, /^\d{4}-\d{2}-\d{2}$/);
+        assert.ok(rust.includes(`title: "${post.title}"`), `${post.slug}: title differs in blog.rs`);
+        assert.ok(rust.includes(`description: "${post.lead}"`), `${post.slug}: description differs in blog.rs`);
+        assert.ok(
+            post.lead.length >= 110 && post.lead.length <= 170,
+            `${post.slug}: lead is ${post.lead.length} characters`,
+        );
+        const ids = post.body.filter((block) => block.kind === 'h2').map((block) => block.id);
+        assert.ok(ids.length >= 3, `${post.slug} has sections`);
+        assert.equal(new Set(ids).size, ids.length, `${post.slug}: duplicate anchors`);
+        assert.ok(blog.readingMinutes(post) >= 2, `${post.slug} is long enough to read`);
+        assert.equal(blog.relatedPosts(post).includes(post), false);
+    }
+    assert.equal(blog.formatPostDate('2026-12-21'), '21 de dezembro de 2026');
+});
+
+await test('BlogPost: article, index of sections, related posts and BlogPosting JSON-LD', async () => {
+    const view = await render('BlogPost');
+    const article = view.container.querySelector('article');
+    assert.equal(article.querySelectorAll('h1').length, 1);
+    assert.equal(article.querySelector('h1').textContent, FIRST_POST.title);
+    assert.equal(article.querySelector('time').getAttribute('datetime'), FIRST_POST.publishedAt);
+    const toc = [...article.querySelectorAll('nav[aria-label="Neste artigo"] a')].map((a) => a.getAttribute('href'));
+    assert.ok(toc.length >= 3);
+    for (const href of toc) assert.equal(article.querySelectorAll(`h2${href}`).length, 1, href);
+    assert.equal(
+        view.container.querySelectorAll('#mais-artigos ~ ul a, [aria-labelledby="mais-artigos"] ul a').length,
+        3,
+    );
+    const posting = jsonLdGraph().find((node) => node['@type'] === 'BlogPosting');
+    assert.equal(posting.headline, FIRST_POST.title);
+    assert.equal(posting.datePublished, FIRST_POST.publishedAt);
+    assert.equal(posting.url, `${ORIGIN}/blog/${FIRST_POST.slug}`);
 });

@@ -53,7 +53,9 @@ The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2Zd
 | `/solucoes` | `Marketing/Solucoes` | Size plans ("Preço sob consulta", no prices), practice-area tabs, team roles |
 | `/clientes` | `Marketing/Clientes` | Marketing host only; the tenant host keeps its own `Site/Clients` page |
 | `/seguranca` | `Marketing/Seguranca` | Isolation, sealed cases, deadlines, LGPD boundary, audit |
-| `/recursos` | `Marketing/Recursos` | "Em breve" teasers, contact band |
+| `/blog` | `Marketing/Blog` | Featured article, article cards, text search and topic filter |
+| `/blog/{slug}` | `Marketing/BlogPost` | One article: section index, law quotes, related articles, `BlogPosting` JSON-LD |
+| `/recursos` | redirect | 301 to `/blog` |
 | `/empresa` | `Marketing/Empresa` | About, careers and press cards, demo band |
 | `/contato` | `Marketing/Contato` | Demo form with LGPD consent, posts to `/contato-comercial` |
 | `/planos` | none | Permanent (301) redirect to `/solucoes`; removed from the sitemap; `og-planos.jpg` deleted |
@@ -62,7 +64,7 @@ The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2Zd
 - **Motion and SSR:** no `window`/`document` during render; animation respects `prefers-reduced-motion`. Product mocks are decorative (`aria-hidden`, real tables, "Dados fictícios").
 - **Deviations from the canvas (conservative choices):**
   - Removed the placeholders: Clientes "[Condições comerciais...]" and the dashed reserved box, Empresa "[Texto sobre a equipe...]" and "[E-MAIL DE IMPRENSA]".
-  - Recursos cards are non-link "Em breve" teasers; the search field and newsletter form were removed. Menu and footer entries without a destination were dropped (Glossário, Central de ajuda, Novidades, Kit de imprensa, Blog, Termos de uso), as were the "Siga" social links (no real profiles exist).
+  - The blog (#389) replaced the Recursos page and its "Em breve" teasers. Articles are data files in `resources/js/components/marketing/blog/posts/` (one per article, typed blocks rendered by `PostBody`); to publish one, add the file, list it in `blog/index.ts` and add its slug, title and description to `src/http/handlers/marketing/blog.rs`. `tests/marketing-site.test.mjs` fails if the two lists differ. The sitemap, `llms.txt` and the Cloudflare export pick new articles up from that list. Legal citations in articles need a lawyer's review before publication.
   - Empresa "Ver vagas" and "Baixar o kit de imprensa" became "Fale com a equipe" (`/contato`). All demo CTAs go to `/contato`; "Entrar" uses `loginUrl`.
   - Tabs render only the selected panel. Hero mocks are not scrollable regions; the sidebar and agent card are hidden on small widths. Below `lg` the hero scrim is uniform.
   - Hero images use WebP via CSS `image-set`; `hero-themis-1440.jpg` was removed. Hero and band classes carry a solid dark `background-color` fallback so contrast is computed against the scrim.
@@ -74,7 +76,7 @@ The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2Zd
 - **Icons:** `favicon.svg` (the ActaZ balance mark), a regenerated multi-size `favicon.ico` (16/32/48, the old one was the pre-#379 logo), `apple-touch-icon.png` (180, opaque `#12322C`), `icon-192.png`, `icon-512.png` and `site.webmanifest` (`ActaZ`, `pt-BR`, theme `#12322C`) live in `public/`. `MarketingHead` emits the icon, touch-icon and manifest links via `iconTags()` in `seo.ts`, only with defined attributes. Tenant `Site/*` pages keep `/site-assets/favicon`; the only visible change is the default `/favicon.ico` fallback.
 - **www:** global middleware `redirect_marketing_www` answers `www.<ACTAZ_MARKETING_HOST>` with a 301 to `ACTAZ_MARKETING_ORIGIN`, keeping path and query.
 - **llms.txt:** `GET /llms.txt` on the marketing host only (404 elsewhere), `text/plain; charset=utf-8`, one line per page with absolute URLs; it carries `x-robots-tag: noindex, nofollow` exactly when indexing is off.
-- **Share images:** `og-produtos`, `og-solucoes`, `og-clientes`, `og-recursos` and `og-empresa` (1200x630, progressive JPEG, under 300 KB) use each page hero photo, a Floresta scrim, the ActaZ mark and wordmark, and Geist. `og-home` (hero Têmis photo), `og-seguranca` (courthouse) and `og-contato` (meeting) were regenerated in the same style, so all eight cards match.
+- **Share images:** `og-produtos`, `og-solucoes`, `og-clientes`, `og-blog` and `og-empresa` (1200x630, progressive JPEG, under 300 KB) use each page hero photo, a Floresta scrim, the ActaZ mark and wordmark, and Geist. `og-home` (hero Têmis photo), `og-seguranca` (courthouse) and `og-contato` (meeting) were regenerated in the same style, so all eight cards match.
 - **Search Console:** optional `ACTAZ_GOOGLE_SITE_VERIFICATION` (Site config) adds `<meta name="google-site-verification">` through `seo.googleSiteVerification`. See `docs/deploy.md` for the production environment and the recommended DNS TXT Domain property.
 - **Not done:** `<lastmod>` in the sitemap (no truthful date to derive) and a meta keywords tag (ignored by Google).
 
@@ -90,7 +92,7 @@ Defined in `resources/js/components/marketing/types.ts` (`MarketingPageProps`). 
     canonicalUrl: string;     // absolute https
     ogImageUrl: string;       // absolute https, or a path resolved against origin
     ogImageAlt: string;
-    pageType: 'home' | 'produtos' | 'solucoes' | 'clientes' | 'seguranca' | 'recursos' | 'empresa' | 'contato';
+    pageType: 'home' | 'produtos' | 'solucoes' | 'clientes' | 'seguranca' | 'blog' | 'artigo' | 'empresa' | 'contato';
     breadcrumbs: { name: string; url: string }[]; // Início first, current page last
   };
   origin: string;             // e.g. "https://actaz.com.br", no trailing slash
@@ -118,7 +120,7 @@ The hero `<img>` has `fetchpriority="high"` and intrinsic `width`/`height` (1440
 
 ### Social-sharing verification checklist
 
-Run these checks on the deployed marketing host for `/`, `/produtos`, `/solucoes`, `/clientes`, `/seguranca`, `/recursos`, `/empresa` and `/contato` (new pages reuse `og-home.jpg`). Previews are cached, so re-scrape after every image or copy change.
+Run these checks on the deployed marketing host for `/`, `/produtos`, `/solucoes`, `/clientes`, `/seguranca`, `/blog`, `/empresa` and `/contato` (new pages reuse `og-home.jpg`). Previews are cached, so re-scrape after every image or copy change.
 
 1. **Facebook Sharing Debugger** (`https://developers.facebook.com/tools/debug/`): paste the URL and click **Debug**, then **Scrape Again**. Expect no warnings for `og:image`, the image at 1200×630, and the pt-BR title and description. Fix any "inferred property" warning.
 2. **LinkedIn Post Inspector** (`https://www.linkedin.com/post-inspector/`): inspect the URL. Expect the large image, the title and the description. LinkedIn caches for about 7 days, and inspecting refreshes the cache.

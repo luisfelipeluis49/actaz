@@ -1,19 +1,30 @@
 {
     "origin": "https://actaz.com.br",
-    "version": "0ab2e94c40ff89cb",
+    "version": "15b51cf160f14d7e",
     "pages": {
         "/": "index",
         "/produtos": "produtos",
         "/solucoes": "solucoes",
         "/clientes": "clientes",
         "/seguranca": "seguranca",
-        "/recursos": "recursos",
+        "/blog": "blog",
         "/empresa": "empresa",
-        "/contato": "contato"
+        "/contato": "contato",
+        "/blog/prazos-processuais-nao-devem-ser-calculados-por-ia": "blog/prazos-processuais-nao-devem-ser-calculados-por-ia",
+        "/blog/como-responder-a-um-pedido-de-titular-dentro-do-prazo": "blog/como-responder-a-um-pedido-de-titular-dentro-do-prazo",
+        "/blog/djen-djes-e-domicilio-judicial-de-onde-vem-as-intimacoes": "blog/djen-djes-e-domicilio-judicial-de-onde-vem-as-intimacoes",
+        "/blog/agentes-que-citam-fontes-e-descartam-o-que-nao-confere": "blog/agentes-que-citam-fontes-e-descartam-o-que-nao-confere",
+        "/blog/segredo-de-justica-dentro-do-software-do-escritorio": "blog/segredo-de-justica-dentro-do-software-do-escritorio",
+        "/blog/honorarios-de-sucumbencia-do-registro-ao-repasse": "blog/honorarios-de-sucumbencia-do-registro-ao-repasse",
+        "/blog/taxa-de-exito-com-os-dados-do-proprio-escritorio": "blog/taxa-de-exito-com-os-dados-do-proprio-escritorio"
     },
     "redirects": {
         "/planos": {
             "to": "/solucoes",
+            "status": 301
+        },
+        "/recursos": {
+            "to": "/blog",
             "status": 301
         }
     }
