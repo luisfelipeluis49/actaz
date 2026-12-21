@@ -44,7 +44,7 @@ ActaZ's own product site, which sells ActaZ to law firms. It is separate from th
 
 ### Structure
 
-The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2ZdzVpFUa9J) is the source of truth. It replaces the earlier M8 glass design. Styles live in `resources/css/marketing.css` (`--mk-*` tokens scoped to `[data-marketing='root']`); `resources/css/app.css` is untouched. Geist comes from `data-ui-app`. Photos are Unsplash WebP files, recorded in `THIRD_PARTY_NOTICES`.
+The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2ZdzVpFUa9J) is the source of truth. It replaces the earlier M8 glass design. Styles live in `resources/css/marketing.css` (`--mk-*` tokens scoped to `[data-marketing='root']`); `resources/css/app.css` is untouched. Geist comes from `data-ui-app`. Photos are Unsplash originals, recorded in `THIRD_PARTY_NOTICES` and served as AVIF at two widths (800 and 1600px) with the WebP as fallback; `scripts/build-marketing-photos.sh` rebuilds them. The page background is the off-white `--mk-page`, cards use `--mk-card` and form fields `--mk-field`, so nothing is white on white. The hero dashboard and the product screens keep their desktop layout at every width (`.mk-fit` scales a fixed-size stage), because the ERP is a desktop product. The site has no login link: each firm signs in on its own address.
 
 | Route | Inertia page | Notes |
 | --- | --- | --- |

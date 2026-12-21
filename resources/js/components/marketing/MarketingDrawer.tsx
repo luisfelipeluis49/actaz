@@ -7,7 +7,7 @@ import { Brand } from './Brand';
 import { DEMO_HREF, DEMO_LABEL } from './content';
 import { isActiveItem, NAV_ITEMS, type NavItem } from './nav-data';
 
-type DrawerProps = { id: string; open: boolean; onClose: () => void; url: string; loginUrl: string };
+type DrawerProps = { id: string; open: boolean; onClose: () => void; url: string };
 
 /** The drawer is hidden from `lg` up; close it there so the page never stays inert behind it. */
 function useCloseAtDesktop(open: boolean, onClose: () => void) {
@@ -68,7 +68,7 @@ function DrawerLink({ item, url, onClose }: { item: NavItem; url: string; onClos
     );
 }
 
-function DrawerBody({ url, loginUrl, onClose }: { url: string; loginUrl: string; onClose: () => void }) {
+function DrawerBody({ url, onClose }: { url: string; onClose: () => void }) {
     return (
         <div className="flex h-full flex-col gap-6 overflow-y-auto p-5">
             <div className="flex items-center justify-between">
@@ -92,9 +92,6 @@ function DrawerBody({ url, loginUrl, onClose }: { url: string; loginUrl: string;
                 )}
             </nav>
             <div className="mt-auto flex flex-col gap-2">
-                <a href={loginUrl} className="mk-btn-ghost min-h-12">
-                    Entrar
-                </a>
                 <Link href={DEMO_HREF} onClick={onClose} className="mk-btn mk-btn-lime">
                     {DEMO_LABEL}
                 </Link>
@@ -107,7 +104,7 @@ function DrawerBody({ url, loginUrl, onClose }: { url: string; loginUrl: string;
  * Mobile menu: a native modal <dialog> (inert page, Escape closes, focus returns to the Menu
  * button), the same pattern as the ERP drawer.
  */
-export function MarketingDrawer({ id, open, onClose, url, loginUrl }: DrawerProps) {
+export function MarketingDrawer({ id, open, onClose, url }: DrawerProps) {
     const ref = useRef<HTMLDialogElement>(null);
     useModal(ref, open);
     useCloseEvents(ref, onClose, open);
@@ -124,7 +121,7 @@ export function MarketingDrawer({ id, open, onClose, url, loginUrl }: DrawerProp
             onClick={onBackdrop}
             className="m-0 ml-auto h-dvh max-h-dvh w-[min(22rem,calc(100%-3rem))] max-w-none bg-(--mk-noite) p-0 text-(--mk-salvia) backdrop:bg-black/50 lg:hidden"
         >
-            {open && <DrawerBody url={url} loginUrl={loginUrl} onClose={onClose} />}
+            {open && <DrawerBody url={url} onClose={onClose} />}
         </dialog>
     );
 }

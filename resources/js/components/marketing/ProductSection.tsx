@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+
 import { cn } from '../ui';
 import { CheckList, Icon, Wrap } from './blocks';
 import { Wordmark } from './Brand';
@@ -5,6 +7,9 @@ import { Avatar, MockTable } from './mock';
 import type { ProductModule } from './produtos-data';
 
 type Mock = ProductModule['mock'];
+
+/** Design size of the screen; it scales to the column, so the desktop layout never reflows. */
+const FIT = { '--mk-fit-w': 620, '--mk-fit-h': 432 } as CSSProperties;
 
 function MockChrome({ crumbs }: { crumbs: string }) {
     return (
@@ -61,18 +66,20 @@ function AsideCard({ mock, side }: { mock: Mock; side: 'left' | 'right' }) {
 function ProductMock({ mock, index }: { mock: Mock; index: number }) {
     const odd = index % 2 === 1;
     return (
-        <div aria-hidden="true" className="relative min-w-0 flex-[1.35_1_560px]">
+        <div aria-hidden="true" className="relative w-full min-w-0 flex-[1.35_1_560px]">
             <div
                 className={cn(
                     'rounded-[20px] p-2 shadow-[0_40px_90px_rgb(10_46_38/0.18)]',
-                    odd ? 'bg-(--mk-border)' : 'bg-(--mk-surface)',
+                    odd ? 'bg-(--mk-border-strong)' : 'bg-(--mk-surface)',
                 )}
             >
-                <div className="overflow-hidden rounded-[14px] border border-(--mk-border) bg-white pb-4.5">
-                    <MockChrome crumbs={mock.crumbs} />
-                    <MockToolbar mock={mock} />
-                    <div className="mt-2">
-                        <MockTable columns={mock.columns} rows={mock.rows} mono={mock.mono} />
+                <div className="mk-fit rounded-[10px] border border-(--mk-border-strong) sm:rounded-[14px]" style={FIT}>
+                    <div className="mk-fit-stage bg-(--mk-card)">
+                        <MockChrome crumbs={mock.crumbs} />
+                        <MockToolbar mock={mock} />
+                        <div className="mt-2">
+                            <MockTable columns={mock.columns} rows={mock.rows} mono={mock.mono} />
+                        </div>
                     </div>
                 </div>
             </div>
@@ -88,7 +95,7 @@ export default function ProductSection({ item, index }: { item: ProductModule; i
         <section
             id={item.id}
             aria-labelledby={`${item.id}-titulo`}
-            className={cn('scroll-mt-4 py-24 lg:py-32', odd ? 'bg-(--mk-surface)' : 'bg-(--mk-salvia)')}
+            className={cn('scroll-mt-4 py-24 lg:py-32', odd ? 'bg-(--mk-surface)' : 'bg-(--mk-page)')}
         >
             <Wrap
                 className={cn(

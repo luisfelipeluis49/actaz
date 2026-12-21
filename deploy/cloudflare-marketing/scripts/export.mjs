@@ -49,6 +49,9 @@ function fileFor(path) {
 async function exportPage(path, expectedStatus = 200) {
     const { status, body } = await get(path);
     if (status !== expectedStatus) throw new Error(`${path}: HTTP ${status}`);
+    // Without the SSR server the app answers with an empty shell; never publish that.
+    if (expectedStatus === 200 && !body.includes('data-marketing="root"'))
+        throw new Error(`${path}: not server-rendered (is SSR up?)`);
     const page = pageObject(body);
     const name = expectedStatus === 404 ? '404' : fileFor(path);
     await writeFile(join(DIST, `${name}.html`), body);

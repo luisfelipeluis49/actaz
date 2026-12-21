@@ -41,8 +41,6 @@ export type MarketingPageProps = {
     seo: MarketingSeo;
     /** Scheme and host of the marketing site, without a trailing slash, e.g. "https://actaz.com.br". */
     origin: string;
-    /** Absolute or relative URL of the ERP login page. */
-    loginUrl: string;
     contactFlash?: MarketingContactFlash;
 };
 

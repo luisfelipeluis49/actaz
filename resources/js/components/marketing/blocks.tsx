@@ -78,20 +78,35 @@ export function Icon({
 
 export const CHECK_PATH = 'M5 12l5 5L20 7';
 
-type PhotoProps = { src: string; alt: string; width: number; height: number; className?: string; eager?: boolean };
+type PhotoProps = {
+    src: string;
+    alt: string;
+    width: number;
+    height: number;
+    className?: string;
+    eager?: boolean;
+    /** Rendered width, so the browser picks the 800px or the 1600px AVIF. */
+    sizes?: string;
+};
 
-/** Below-the-fold photo: intrinsic size (no layout shift), lazy and async-decoded. */
-export function Photo({ src, alt, width, height, className, eager }: PhotoProps) {
+const PHOTO_SIZES = '(min-width: 1024px) 50vw, 100vw';
+
+/** Photo as AVIF (two widths) with the WebP as fallback; intrinsic size, lazy and async-decoded. */
+export function Photo({ src, alt, width, height, className, eager, sizes = PHOTO_SIZES }: PhotoProps) {
+    const base = `/images/marketing/${src}`;
     return (
-        <img
-            src={`/images/marketing/${src}.webp`}
-            alt={alt}
-            width={width}
-            height={height}
-            loading={eager ? 'eager' : 'lazy'}
-            decoding="async"
-            className={className}
-        />
+        <picture className="contents">
+            <source type="image/avif" srcSet={`${base}-800.avif 800w, ${base}-1600.avif 1600w`} sizes={sizes} />
+            <img
+                src={`${base}.webp`}
+                alt={alt}
+                width={width}
+                height={height}
+                loading={eager ? 'eager' : 'lazy'}
+                decoding="async"
+                className={className}
+            />
+        </picture>
     );
 }
 
