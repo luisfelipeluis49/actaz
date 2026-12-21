@@ -3,7 +3,7 @@
  * No `window`/`document`, so they run identically during SSR and in tests.
  * Honest data only: no ratings, reviews, prices, logos or social profiles we do not have.
  */
-import type { FaqItem, MarketingBreadcrumb, MarketingSeo } from './types';
+import type { ArticleMeta, FaqItem, MarketingBreadcrumb, MarketingSeo } from './types';
 
 export const SITE_NAME = 'ActaZ';
 export const SITE_LOCALE = 'pt_BR';
@@ -144,13 +144,32 @@ export function faqJsonLd(faqs: FaqItem[]) {
     };
 }
 
-export function buildJsonLd(seo: MarketingSeo, origin: string, faqs: FaqItem[] = []) {
+/** Blog article. The author is the organization: posts are signed "Equipe ActaZ". */
+export function articleJsonLd(seo: MarketingSeo, origin: string, article: ArticleMeta) {
+    const url = absoluteUrl(origin, seo.canonicalUrl);
+    return {
+        '@type': 'BlogPosting',
+        '@id': `${url}#article`,
+        headline: article.headline,
+        description: article.description,
+        datePublished: article.datePublished,
+        inLanguage: SITE_LANGUAGE,
+        url,
+        mainEntityOfPage: url,
+        image: absoluteUrl(origin, seo.ogImageUrl),
+        author: { '@id': organizationId(origin) },
+        publisher: { '@id': organizationId(origin) },
+    };
+}
+
+export function buildJsonLd(seo: MarketingSeo, origin: string, faqs: FaqItem[] = [], article?: ArticleMeta) {
     const graph: object[] = [
         organizationJsonLd(origin),
         softwareApplicationJsonLd(origin),
         breadcrumbJsonLd(origin, seo.breadcrumbs),
     ];
     if (faqs.length > 0) graph.push(faqJsonLd(faqs));
+    if (article) graph.push(articleJsonLd(seo, origin, article));
     return { '@context': 'https://schema.org', '@graph': graph };
 }
 

@@ -40,6 +40,10 @@ fn marketing_routes(route: &mut Router) {
     route
         .get("/recursos", marketing::recursos)
         .middleware(require_marketing_host);
+    route.get("/blog", marketing::blog).middleware(require_marketing_host);
+    route
+        .get("/blog/{slug}", marketing::blog_post)
+        .middleware(require_marketing_host);
     route
         .get("/empresa", marketing::empresa)
         .middleware(require_marketing_host);

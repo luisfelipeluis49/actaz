@@ -50,7 +50,7 @@ const PAGE_CASES: [(&str, &str, &str, &str, usize); 8] = [
     ("/solucoes", "Marketing/Solucoes", "solucoes", "og-solucoes.jpg", 2),
     ("/clientes", "Marketing/Clientes", "clientes", "og-clientes.jpg", 2),
     ("/seguranca", "Marketing/Seguranca", "seguranca", "og-seguranca.jpg", 2),
-    ("/recursos", "Marketing/Recursos", "recursos", "og-recursos.jpg", 2),
+    ("/blog", "Marketing/Blog", "blog", "og-blog.jpg", 2),
     ("/empresa", "Marketing/Empresa", "empresa", "og-empresa.jpg", 2),
     ("/contato", "Marketing/Contato", "contato", "og-contato.jpg", 2),
 ];
@@ -73,7 +73,6 @@ async fn marketing_host_renders_all_pages_with_exact_seo_props(app: Application)
         inertia
             .component(component)
             .equals("origin", MARKETING_ORIGIN)
-            .equals("loginUrl", "/login")
             .equals("seo.pageType", page_type)
             .equals("seo.canonicalUrl", expected_canonical.as_str())
             .equals("seo.ogImageUrl", expected_og.as_str())
@@ -87,6 +86,35 @@ async fn marketing_host_renders_all_pages_with_exact_seo_props(app: Application)
             inertia.equals("contactFlash", Value::Null);
         }
     }
+}
+
+#[laravel::test(app = marketing_app)]
+async fn blog_post_renders_by_slug_and_unknown_slug_is_not_found(app: Application) {
+    let slug = "prazos-processuais-nao-devem-ser-calculados-por-ia";
+    let response = app.get(&format!("/blog/{slug}")).header("host", MARKETING_HOST).await;
+    response.assert_ok();
+    let inertia = response.assert_inertia();
+    inertia
+        .component("Marketing/BlogPost")
+        .equals("slug", slug)
+        .equals("seo.pageType", "artigo")
+        .equals("seo.canonicalUrl", format!("{MARKETING_ORIGIN}/blog/{slug}").as_str())
+        .equals("seo.breadcrumbs.1.name", "Blog");
+    assert_eq!(inertia.prop("seo.breadcrumbs").unwrap().as_array().unwrap().len(), 3);
+
+    app.get("/blog/nao-existe")
+        .header("host", MARKETING_HOST)
+        .await
+        .assert_not_found();
+    let sitemap = app.get("/sitemap.xml").header("host", MARKETING_HOST).await;
+    assert!(sitemap.text().contains(&format!("/blog/{slug}")));
+}
+
+#[laravel::test(app = marketing_app)]
+async fn recursos_redirects_permanently_to_blog_on_the_marketing_host(app: Application) {
+    let response = app.get("/recursos").header("host", MARKETING_HOST).await;
+    response.assert_status(301);
+    response.assert_header("location", "/blog");
 }
 
 #[laravel::test(app = marketing_app)]
@@ -173,6 +201,8 @@ async fn strict_host_isolation_between_marketing_and_tenant_hosts(app: Applicati
         "/produtos",
         "/solucoes",
         "/recursos",
+        "/blog",
+        "/blog/prazos-processuais-nao-devem-ser-calculados-por-ia",
         "/empresa",
     ] {
         app.get(path).await.assert_not_found();

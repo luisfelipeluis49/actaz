@@ -16,9 +16,8 @@ const DIST = join(DEPLOY, 'dist');
 const APP = process.env.EXPORT_APP_URL ?? 'http://127.0.0.1:18090';
 const HOST = process.env.EXPORT_HOST ?? 'actaz.com.br';
 
-const PAGES = ['/', '/produtos', '/solucoes', '/clientes', '/seguranca', '/recursos', '/empresa', '/contato'];
 const TEXT_FILES = ['/robots.txt', '/sitemap.xml', '/llms.txt'];
-const REDIRECTS = ['/planos'];
+const REDIRECTS = ['/planos', '/recursos'];
 const NOT_FOUND_PROBE = '/__actaz-export-404';
 const LEAK = /127\.0\.0\.1|localhost|:1808\d|:1809\d/;
 
@@ -54,6 +53,9 @@ async function exportPage(path, expectedStatus = 200) {
         throw new Error(`${path}: not server-rendered (is SSR up?)`);
     const page = pageObject(body);
     const name = expectedStatus === 404 ? '404' : fileFor(path);
+    // Articles live one level down (blog/<slug>), so the folders may not exist yet.
+    await mkdir(dirname(join(DIST, `${name}.html`)), { recursive: true });
+    await mkdir(dirname(join(DIST, '__inertia', `${name}.json`)), { recursive: true });
     await writeFile(join(DIST, `${name}.html`), body);
     await writeFile(join(DIST, '__inertia', `${name}.json`), JSON.stringify(page));
     return { name, version: page.version };
@@ -69,6 +71,15 @@ async function exportRedirect(path) {
     const { status, location } = await get(path);
     if (status < 300 || status > 399 || !location) throw new Error(`${path}: not a redirect`);
     return [path, { to: new URL(location, `https://${HOST}`).pathname, status }];
+}
+
+/** Every page the app lists in its sitemap, as paths: the fixed pages and one per blog article. */
+async function sitemapPaths() {
+    const { status, body } = await get('/sitemap.xml');
+    if (status !== 200) throw new Error(`/sitemap.xml: HTTP ${status}`);
+    const paths = [...body.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]).pathname);
+    if (paths.length === 0) throw new Error('The sitemap lists no page');
+    return paths;
 }
 
 async function copyPublic() {
@@ -92,7 +103,8 @@ async function main() {
     await copyPublic();
     const pages = {};
     let version = null;
-    for (const path of PAGES) {
+    const paths = await sitemapPaths();
+    for (const path of paths) {
         const exported = await exportPage(path);
         pages[path] = exported.name;
         version = exported.version;
@@ -103,7 +115,7 @@ async function main() {
     await assertNoLeaks(DIST);
     const site = { origin: `https://${HOST}`, version, pages, redirects };
     await writeFile(join(DEPLOY, 'src', 'site.generated.json'), JSON.stringify(site, null, 4) + '\n');
-    console.log(`Exported ${PAGES.length} pages (Inertia version ${version}) to ${DIST}`);
+    console.log(`Exported ${paths.length} pages (Inertia version ${version}) to ${DIST}`);
 }
 
 main().catch((error) => {

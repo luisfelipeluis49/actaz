@@ -1,7 +1,7 @@
 import { Head } from '@inertiajs/react';
 
 import { buildHeadTags, buildJsonLd, fullTitle, type HeadTag, serializeJsonLd } from './seo';
-import type { FaqItem, MarketingSeo } from './types';
+import type { ArticleMeta, FaqItem, MarketingSeo } from './types';
 
 /**
  * Only defined attributes are passed: Inertia's SSR head serializer writes `undefined` props
@@ -27,11 +27,11 @@ function renderTag(tag: HeadTag) {
     return <meta key={`meta-${tag.name ?? tag.property}`} {...id} content={tag.content} />;
 }
 
-type MarketingHeadProps = { seo: MarketingSeo; origin: string; faqs?: FaqItem[] };
+type MarketingHeadProps = { seo: MarketingSeo; origin: string; faqs?: FaqItem[]; article?: ArticleMeta };
 
 /** Per-page title, description, canonical, hreflang, Open Graph, X card and JSON-LD (#210). */
-export default function MarketingHead({ seo, origin, faqs = [] }: MarketingHeadProps) {
-    const jsonLd = serializeJsonLd(buildJsonLd(seo, origin, faqs));
+export default function MarketingHead({ seo, origin, faqs = [], article }: MarketingHeadProps) {
+    const jsonLd = serializeJsonLd(buildJsonLd(seo, origin, faqs, article));
     return (
         <Head title={fullTitle(seo.title)}>
             <meta name="theme-color" content="#12322c" />

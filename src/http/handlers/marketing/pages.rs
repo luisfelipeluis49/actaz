@@ -3,17 +3,17 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use super::blog::{BLOG_POSTS, BlogPost, find_post};
 use super::contact::MARKETING_CONTACT_FLASH_KEY;
 use crate::config::site::Site;
 
-const LOGIN_URL: &str = "/login";
 const SITEMAP_PATHS: [&str; 8] = [
     "/",
     "/produtos",
     "/solucoes",
     "/clientes",
     "/seguranca",
-    "/recursos",
+    "/blog",
     "/empresa",
     "/contato",
 ];
@@ -84,16 +84,19 @@ const CLIENTES_META: MarketingMeta = MarketingMeta {
     breadcrumb_label: Some("Clientes"),
 };
 
-const RECURSOS_META: MarketingMeta = MarketingMeta {
-    component: "Marketing/Recursos",
-    path: "/recursos",
-    page_type: "recursos",
-    title: "Recursos: guias e ideias para escritórios",
-    description: "Guias e ideias sobre prazos, publicações, LGPD, sigilo e gestão financeira para escritórios de advocacia. Os primeiros conteúdos estão em preparação.",
-    og_image: "/images/marketing/og-recursos.jpg",
-    og_image_alt: "Recursos do ActaZ: guias sobre prazos, publicações, LGPD e gestão para escritórios de advocacia",
-    breadcrumb_label: Some("Recursos"),
+const BLOG_META: MarketingMeta = MarketingMeta {
+    component: "Marketing/Blog",
+    path: "/blog",
+    page_type: "blog",
+    title: "Blog: prática jurídica explicada com método",
+    description: "Guias sobre prazos processuais, publicações, LGPD, sigilo, honorários e gestão para escritórios de advocacia, escritos pela equipe do ActaZ.",
+    og_image: BLOG_OG_IMAGE,
+    og_image_alt: BLOG_OG_IMAGE_ALT,
+    breadcrumb_label: Some("Blog"),
 };
+const BLOG_OG_IMAGE: &str = "/images/marketing/og-blog.jpg";
+const BLOG_OG_IMAGE_ALT: &str =
+    "Blog do ActaZ: guias sobre prazos, publicações, LGPD e gestão para escritórios de advocacia";
 
 const EMPRESA_META: MarketingMeta = MarketingMeta {
     component: "Marketing/Empresa",
@@ -123,7 +126,7 @@ const ALL_METAS: [&MarketingMeta; 8] = [
     &SOLUCOES_META,
     &CLIENTES_META,
     &SEGURANCA_META,
-    &RECURSOS_META,
+    &BLOG_META,
     &EMPRESA_META,
     &CONTATO_META,
 ];
@@ -148,8 +151,19 @@ pub async fn clientes(_request: Request) -> laravel::Result<Page> {
     render_marketing_page(&CLIENTES_META, None)
 }
 
-pub async fn recursos(_request: Request) -> laravel::Result<Page> {
-    render_marketing_page(&RECURSOS_META, None)
+pub async fn blog(_request: Request) -> laravel::Result<Page> {
+    render_marketing_page(&BLOG_META, None)
+}
+
+/// One article; an unknown slug is a 404.
+pub async fn blog_post(Params(slug): Params<String>, _request: Request) -> laravel::Result<Page> {
+    let post = find_post(&slug).ok_or_else(|| laravel::abort(404))?;
+    render_blog_post(post)
+}
+
+/// The old resources page became the blog; the URL keeps working for links and search engines.
+pub async fn recursos(_request: Request) -> laravel::Result<Response> {
+    Ok(Redirect::to("/blog").permanent().into_response())
 }
 
 pub async fn empresa(_request: Request) -> laravel::Result<Page> {
@@ -170,8 +184,11 @@ pub async fn sitemap(_request: Request) -> laravel::Result<Response> {
     let config = laravel::config();
     let site = config.section::<Site>();
     let origin = xml_escape(&canonical_origin()?);
+    let posts = BLOG_POSTS.iter().map(|post| format!("/blog/{}", post.slug));
     let urls: String = SITEMAP_PATHS
         .iter()
+        .map(|path| (*path).to_owned())
+        .chain(posts)
         .map(|path| format!("<url><loc>{origin}{path}</loc></url>"))
         .collect();
     let response = format!(
@@ -197,6 +214,12 @@ pub async fn llms(_request: Request) -> laravel::Result<Response> {
         body.push_str(&format!(
             "- [{}]({origin}{}): {}\n",
             meta.title, meta.path, meta.description
+        ));
+    }
+    for post in &BLOG_POSTS {
+        body.push_str(&format!(
+            "- [{}]({origin}/blog/{}): {}\n",
+            post.title, post.slug, post.description
         ));
     }
     let response = body.with_header("content-type", "text/plain; charset=utf-8");
@@ -239,13 +262,37 @@ fn render_marketing_page(meta: &MarketingMeta, contact_flash: Option<Option<Valu
     head::merge(Head::new().exact_title(format!("{} | ActaZ", meta.title)));
 
     let page: Page = match contact_flash {
-        Some(flash) => inertia::render(
-            meta.component,
-            props! { seo, origin, loginUrl => LOGIN_URL, contactFlash => flash },
-        ),
-        None => inertia::render(meta.component, props! { seo, origin, loginUrl => LOGIN_URL }),
+        Some(flash) => inertia::render(meta.component, props! { seo, origin, contactFlash => flash }),
+        None => inertia::render(meta.component, props! { seo, origin }),
     };
 
+    if site.marketing_allow_indexing() {
+        Ok(page)
+    } else {
+        Ok(page.with_header("x-robots-tag", "noindex, nofollow"))
+    }
+}
+
+fn render_blog_post(post: &BlogPost) -> laravel::Result<Page> {
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let origin = canonical_origin()?;
+    let canonical_url = format!("{origin}/blog/{}", post.slug);
+    let seo = json!({
+        "title": post.title,
+        "description": post.description,
+        "canonicalUrl": canonical_url,
+        "ogImageUrl": format!("{origin}{BLOG_OG_IMAGE}"),
+        "ogImageAlt": BLOG_OG_IMAGE_ALT,
+        "pageType": "artigo",
+        "breadcrumbs": [
+            { "name": "Início", "url": format!("{origin}/") },
+            { "name": "Blog", "url": format!("{origin}/blog") },
+            { "name": post.title, "url": canonical_url },
+        ],
+    });
+    head::merge(Head::new().exact_title(format!("{} | ActaZ", post.title)));
+    let page: Page = inertia::render("Marketing/BlogPost", props! { seo, origin, slug => post.slug });
     if site.marketing_allow_indexing() {
         Ok(page)
     } else {

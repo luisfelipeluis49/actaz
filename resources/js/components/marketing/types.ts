@@ -10,7 +10,8 @@ export type MarketingPageType =
     | 'solucoes'
     | 'clientes'
     | 'seguranca'
-    | 'recursos'
+    | 'blog'
+    | 'artigo'
     | 'empresa'
     | 'contato';
 
@@ -43,5 +44,8 @@ export type MarketingPageProps = {
     origin: string;
     contactFlash?: MarketingContactFlash;
 };
+
+/** Article data for the `BlogPosting` JSON-LD node; the same text the page shows. */
+export type ArticleMeta = { headline: string; description: string; datePublished: string };
 
 export type FaqItem = { question: string; answer: string };
