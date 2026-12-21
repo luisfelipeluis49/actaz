@@ -6,7 +6,7 @@ import { FOOTER_GROUPS } from './nav-data';
 
 const yearFormatter = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', year: 'numeric' });
 
-function FooterGroups({ loginUrl }: { loginUrl: string }) {
+function FooterGroups() {
     return (
         <>
             {FOOTER_GROUPS.map((group) => (
@@ -19,17 +19,12 @@ function FooterGroups({ loginUrl }: { loginUrl: string }) {
                     ))}
                 </nav>
             ))}
-            <nav aria-label="Acesso" className="flex flex-[1_1_140px] flex-col gap-2">
-                <span className="mb-1 text-sm font-semibold text-(--mk-lime)">Acesso</span>
-                <a href={loginUrl}>Entrar no ERP</a>
-                <Link href="/contato">Solicitar demonstração</Link>
-            </nav>
         </>
     );
 }
 
 /** Dark footer (canvas Footer.dc.html) with the statement that ActaZ is a management tool. */
-export default function MarketingFooter({ loginUrl }: { loginUrl: string }) {
+export default function MarketingFooter() {
     const year = yearFormatter.format(new Date());
     return (
         <footer className="mk-footer">
@@ -39,7 +34,7 @@ export default function MarketingFooter({ loginUrl }: { loginUrl: string }) {
                         <BrandLockup markWidth={72} wordClassName="text-4xl" />
                         <p className="m-0 max-w-[300px]">{FOOTER_TAGLINE}</p>
                     </div>
-                    <FooterGroups loginUrl={loginUrl} />
+                    <FooterGroups />
                 </div>
                 <div className="flex flex-wrap justify-between gap-5 border-t border-(--mk-rule-dark) pt-7 text-[13px] text-(--mk-muted-dark-2)">
                     <p className="m-0 max-w-3xl">{FOOTER_NOTE}</p>

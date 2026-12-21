@@ -80,7 +80,7 @@ function AreaPanel({ id }: { id: string }) {
 
 export function AreasSection() {
     return (
-        <section id="areas" aria-labelledby="areas-titulo" className="scroll-mt-4 pt-36 pb-32">
+        <section id="areas" aria-labelledby="areas-titulo" className="scroll-mt-4 pt-20 lg:pt-36 pb-20 lg:pb-32">
             <Wrap className="flex flex-col gap-14">
                 <SectionIntro
                     id="areas-titulo"
@@ -101,7 +101,7 @@ export function AreasSection() {
 
 export function TeamsSection() {
     return (
-        <section id="equipes" aria-labelledby="equipes-titulo" className="scroll-mt-4 bg-(--mk-surface) py-32">
+        <section id="equipes" aria-labelledby="equipes-titulo" className="scroll-mt-4 bg-(--mk-surface) py-20 lg:py-32">
             <Wrap className="flex flex-col gap-12">
                 <h2 id="equipes-titulo" className="mk-h mk-h2 m-0 max-w-[820px]">
                     Cada equipe com a sua rotina, todas com os mesmos dados

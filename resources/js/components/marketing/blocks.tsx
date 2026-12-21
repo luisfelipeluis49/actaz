@@ -131,7 +131,7 @@ export function FaqList({ items }: { items: FaqItem[] }) {
 
 export function FaqSection({ items }: { items: FaqItem[] }) {
     return (
-        <section aria-labelledby="faq" className="pb-36">
+        <section aria-labelledby="faq" className="pb-20 lg:pb-36">
             <Wrap className="flex flex-wrap gap-14">
                 <h2 id="faq" className="mk-h mk-h2-sm m-0 flex-[1_1_300px]">
                     Perguntas frequentes
@@ -149,7 +149,7 @@ type CtaBandProps = { id: string; band: string; title: string; text?: string; la
 /** Closing photo band with the demo call to action (all CTAs go to /contato). */
 export function CtaBand({ id, band, title, text, label }: CtaBandProps) {
     return (
-        <section aria-labelledby={id} className={cn('mk-photo py-36 text-(--mk-salvia)', band)}>
+        <section aria-labelledby={id} className={cn('mk-photo py-20 lg:py-36 text-(--mk-salvia)', band)}>
             <Wrap className="flex flex-col items-start gap-6">
                 <h2
                     id={id}

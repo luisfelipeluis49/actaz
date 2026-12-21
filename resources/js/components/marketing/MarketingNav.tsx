@@ -89,7 +89,7 @@ type NavProps = { url: string; openId: string | null; onToggle: (id: string) => 
 /** The top-level menu: links for Clientes and Segurança, disclosure buttons for the panels. */
 export function DesktopNav({ url, openId, onToggle }: NavProps) {
     return (
-        <nav aria-label="Navegação principal" className="hidden flex-1 lg:block">
+        <nav aria-label="Navegação principal" className="hidden flex-auto lg:block">
             <ul className="m-0 flex list-none flex-wrap gap-0.5 p-0">
                 {NAV_ITEMS.map((item) => (
                     <li key={item.id}>

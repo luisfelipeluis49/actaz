@@ -24,7 +24,7 @@ export function HomeIntro() {
 
 export function PhotoCards() {
     return (
-        <section aria-label="Para quem o ActaZ trabalha" className="pb-32">
+        <section aria-label="Para quem o ActaZ trabalha" className="pb-20 lg:pb-32">
             <Wrap className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-6">
                 {PHOTO_CARDS.map((card) => (
                     <Link
@@ -61,7 +61,7 @@ function ModulePanel({ id }: { id: string }) {
 
 export function ModulesShowcase() {
     return (
-        <section aria-labelledby="home-modulos" className="mk-dark py-28">
+        <section aria-labelledby="home-modulos" className="mk-dark py-16 lg:py-28">
             <Wrap className="flex flex-col gap-14">
                 <h2 id="home-modulos" className="mk-h mk-h2 m-0 max-w-3xl">
                     Veja cada módulo trabalhando
@@ -80,7 +80,7 @@ export function ModulesShowcase() {
 
 export function FlowSection() {
     return (
-        <section aria-labelledby="home-fluxo" className="py-32">
+        <section aria-labelledby="home-fluxo" className="py-20 lg:py-32">
             <Wrap className="flex flex-col gap-16">
                 <SectionIntro
                     id="home-fluxo"
@@ -113,7 +113,7 @@ export function FlowSection() {
 
 export function SecurityPanel() {
     return (
-        <section aria-labelledby="home-seguranca" className="pb-36">
+        <section aria-labelledby="home-seguranca" className="pb-20 lg:pb-36">
             <Wrap>
                 <div className="flex flex-wrap gap-14 rounded-[28px] bg-(--mk-floresta) p-[clamp(36px,6vw,80px)] text-(--mk-salvia)">
                     <div className="flex flex-[1_1_380px] flex-col gap-5.5">

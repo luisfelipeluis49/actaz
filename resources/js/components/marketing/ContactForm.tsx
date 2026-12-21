@@ -165,14 +165,14 @@ function FormLevelError({ form }: { form: Form }) {
 }
 
 /** Demo request form (M8 FormField/Input/Textarea/Button), posted with Inertia to `/contato-comercial`. */
-export default function ContactForm() {
+export default function ContactForm({ labelledBy = 'form-demo' }: { labelledBy?: string }) {
     const form = useForm<ContactFormData>(EMPTY_CONTACT);
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.post(CONTACT_ENDPOINT, { preserveScroll: true, onSuccess: () => form.reset() });
     };
     return (
-        <form onSubmit={submit} aria-labelledby="form-demo" className="relative grid gap-5 sm:grid-cols-2">
+        <form onSubmit={submit} aria-labelledby={labelledBy} className="relative grid gap-5 sm:grid-cols-2">
             <TextField form={form} field="name" label="Nome" required autoComplete="name" />
             <TextField
                 form={form}

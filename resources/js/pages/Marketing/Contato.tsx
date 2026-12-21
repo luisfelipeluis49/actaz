@@ -54,7 +54,7 @@ export default function Contato() {
     const { contactFlash, loginUrl } = usePage<MarketingPageProps>().props;
     return (
         <MarketingLayout>
-            <section className="mk-dark pt-24 pb-32">
+            <section className="mk-dark pt-24 pb-20 lg:pb-32">
                 <Wrap className="flex flex-col gap-6">
                     <h1 className="mk-h1 m-0 max-w-4xl">Solicite uma demonstração do ActaZ</h1>
                     <p className="m-0 max-w-xl text-[19px] text-(--mk-muted-dark)">

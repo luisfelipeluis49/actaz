@@ -4,7 +4,7 @@ import MarketingLayout from '../../layouts/MarketingLayout';
 
 function SolutionsHero() {
     return (
-        <section className="mk-dark pt-36 pb-64">
+        <section className="mk-dark pt-20 lg:pt-36 pb-64">
             <Wrap className="flex flex-wrap items-end gap-x-20 gap-y-8">
                 <h1 className="mk-h1 m-0 flex-[1_1_640px]">Do advogado autônomo ao escritório com várias áreas</h1>
                 <p className="m-0 flex-[1_1_340px] text-[19px] text-(--mk-muted-dark)">

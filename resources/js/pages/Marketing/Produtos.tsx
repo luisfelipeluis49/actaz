@@ -5,7 +5,7 @@ import MarketingLayout from '../../layouts/MarketingLayout';
 
 function ProductsHero() {
     return (
-        <section className="mk-hero-library py-36 text-(--mk-salvia)">
+        <section className="mk-hero-library py-20 lg:py-36 text-(--mk-salvia)">
             <Wrap className="flex flex-col gap-14">
                 <div className="flex flex-wrap items-end gap-x-20 gap-y-8">
                     <h1 className="mk-h1 m-0 flex-[1_1_640px]">Um sistema para o Jurídico, o CRM e o Administrativo</h1>
@@ -36,7 +36,10 @@ function ProductsHero() {
 
 function SigningBand() {
     return (
-        <section aria-label="Do contato ao contrato" className="mk-band-signing mk-photo py-40 text-(--mk-salvia)">
+        <section
+            aria-label="Do contato ao contrato"
+            className="mk-band-signing mk-photo py-24 lg:py-40 text-(--mk-salvia)"
+        >
             <Wrap className="flex flex-col items-start gap-5">
                 <p className="mk-h m-0 max-w-3xl text-[clamp(34px,4vw,54px)] leading-[1.08]">
                     Do primeiro contato ao contrato assinado, no mesmo sistema e com o mesmo cuidado.
@@ -49,7 +52,7 @@ function SigningBand() {
 
 function Connectors() {
     return (
-        <section id="integracoes" aria-labelledby="integracoes-titulo" className="mk-dark scroll-mt-4 py-32">
+        <section id="integracoes" aria-labelledby="integracoes-titulo" className="mk-dark scroll-mt-4 py-20 lg:py-32">
             <Wrap className="flex flex-col gap-14">
                 <SectionIntro
                     id="integracoes-titulo"
@@ -73,7 +76,7 @@ function Connectors() {
 
 function DemoInvite() {
     return (
-        <section aria-labelledby="produtos-demo" className="py-32">
+        <section aria-labelledby="produtos-demo" className="py-20 lg:py-32">
             <Wrap className="flex flex-wrap items-center gap-x-20 gap-y-8">
                 <h2 id="produtos-demo" className="mk-h mk-h2 m-0 flex-[1_1_560px]">
                     Veja os módulos funcionando com dados fictícios

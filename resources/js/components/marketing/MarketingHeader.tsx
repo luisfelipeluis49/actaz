@@ -62,7 +62,7 @@ export default function MarketingHeader({ url, loginUrl, tone = 'solid' }: Heade
             onBlur={menu.onBlur}
             className={`mk-header ${tone === 'clear' ? 'absolute inset-x-0 top-0 z-50' : ''}`}
         >
-            <div className="mk-wrap flex min-h-19 max-w-[1240px] items-center gap-7 py-3.5">
+            <div className="mk-wrap flex min-h-19 max-w-[1240px] items-center gap-7 px-[clamp(20px,4vw,40px)] py-3.5">
                 <Brand current={url.split(/[?#]/)[0] === '/'} />
                 <DesktopNav url={url} openId={menu.openId} onToggle={menu.toggle} />
                 <HeaderActions loginUrl={loginUrl} className="ml-auto hidden lg:flex" />

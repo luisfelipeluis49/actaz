@@ -14,7 +14,7 @@ const PROGRAM = [
 
 function ClientsHero() {
     return (
-        <section className="mk-hero-sp py-40 text-(--mk-salvia)">
+        <section className="mk-hero-sp py-24 lg:py-40 text-(--mk-salvia)">
             <Wrap className="flex flex-wrap items-end gap-x-20 gap-y-12">
                 <h1 className="mk-h1 m-0 flex-[1_1_640px]">Escritórios fundadores</h1>
                 <p className="m-0 flex-[1_1_340px] text-[19px] text-(--mk-muted-dark)">
@@ -28,7 +28,7 @@ function ClientsHero() {
 
 function Program() {
     return (
-        <section aria-label="Programa de escritórios fundadores" className="py-30">
+        <section aria-label="Programa de escritórios fundadores" className="py-20 lg:py-30">
             <Wrap className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] border-t-2 border-(--mk-noite)">
                 {PROGRAM.map((item) => (
                     <div key={item.title} className="flex flex-col gap-3 pt-8 pr-8">
@@ -43,7 +43,7 @@ function Program() {
 
 function Stories() {
     return (
-        <section aria-labelledby="historias" className="pb-30">
+        <section aria-labelledby="historias" className="pb-20 lg:pb-30">
             <Wrap>
                 <div className="flex flex-wrap overflow-hidden rounded-[28px] bg-(--mk-surface)">
                     <div
@@ -68,7 +68,7 @@ function Stories() {
 
 function JoinBand() {
     return (
-        <section aria-labelledby="participar" className="bg-(--mk-floresta) py-30 text-(--mk-salvia)">
+        <section aria-labelledby="participar" className="bg-(--mk-floresta) py-20 lg:py-30 text-(--mk-salvia)">
             <Wrap className="flex flex-wrap items-center gap-x-20 gap-y-12">
                 <h2 id="participar" className="mk-h mk-h2 m-0 flex-[1_1_560px]">
                     Quer ser um dos escritórios fundadores?
