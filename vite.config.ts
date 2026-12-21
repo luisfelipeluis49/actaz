@@ -14,6 +14,8 @@ export default defineConfig({
             'storage/**',
             'target/**',
             'resources/js/components/liquid-glass/**',
+            'deploy/cloudflare-marketing/dist/**',
+            'deploy/cloudflare-marketing/.wrangler/**',
         ],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
@@ -21,7 +23,13 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**', 'resources/js/components/liquid-glass/**'],
+        ignorePatterns: [
+            '**/*.md',
+            'resources/views/**',
+            'resources/js/components/liquid-glass/**',
+            'deploy/cloudflare-marketing/dist/**',
+            'deploy/cloudflare-marketing/.wrangler/**',
+        ],
     },
     plugins: lazyPlugins(() => [
         laravel({

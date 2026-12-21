@@ -1,0 +1,30 @@
+// actaz.com.br marketing site (#383). Build dist/ with scripts/export.mjs first; see README.md.
+{
+    "$schema": "../../node_modules/wrangler/config-schema.json",
+    "name": "actaz-marketing",
+    "main": "src/worker.ts",
+    "compatibility_date": "2026-12-01",
+    "account_id": "4000d0560ba4d2e8e251aabe74ad69fd",
+    "workers_dev": false,
+    "routes": [
+        { "pattern": "actaz.com.br/*", "zone_name": "actaz.com.br" },
+        { "pattern": "www.actaz.com.br/*", "zone_name": "actaz.com.br" },
+    ],
+    "assets": {
+        "directory": "./dist",
+        "binding": "ASSETS",
+        "run_worker_first": true,
+        "html_handling": "auto-trailing-slash",
+        "not_found_handling": "404-page",
+    },
+    "d1_databases": [
+        {
+            "binding": "DB",
+            "database_name": "actaz-marketing",
+            "database_id": "13448ba6-f160-4236-860b-c939fdd28a81",
+            "migrations_dir": "migrations",
+        },
+    ],
+    "ratelimits": [{ "name": "CONTACT_LIMITER", "namespace_id": "3830", "simple": { "limit": 5, "period": 60 } }],
+    "observability": { "enabled": true },
+}

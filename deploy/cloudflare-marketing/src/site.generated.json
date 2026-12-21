@@ -1,0 +1,20 @@
+{
+    "origin": "https://actaz.com.br",
+    "version": "d74c3e009b46bf85",
+    "pages": {
+        "/": "index",
+        "/produtos": "produtos",
+        "/solucoes": "solucoes",
+        "/clientes": "clientes",
+        "/seguranca": "seguranca",
+        "/recursos": "recursos",
+        "/empresa": "empresa",
+        "/contato": "contato"
+    },
+    "redirects": {
+        "/planos": {
+            "to": "/solucoes",
+            "status": 301
+        }
+    }
+}
