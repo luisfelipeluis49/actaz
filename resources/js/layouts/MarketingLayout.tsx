@@ -1,12 +1,13 @@
 import '../../css/marketing.css';
 
 import { usePage } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 
 import MarketingFooter from '../components/marketing/MarketingFooter';
 import MarketingHead from '../components/marketing/MarketingHead';
 import MarketingHeader, { type HeaderTone } from '../components/marketing/MarketingHeader';
 import type { FaqItem, MarketingPageProps } from '../components/marketing/types';
+import { useScrollReveal } from '../components/marketing/useScrollReveal';
 
 type MarketingLayoutProps = {
     /** FAQ shown on the page; also emitted as JSON-LD FAQPage (same text, per Google policy). */
@@ -23,6 +24,8 @@ type MarketingLayoutProps = {
  */
 export default function MarketingLayout({ faqs, headerTone = 'solid', children }: MarketingLayoutProps) {
     const { props, url } = usePage<MarketingPageProps>();
+    const mainRef = useRef<HTMLElement>(null);
+    useScrollReveal(mainRef, url.split(/[?#]/)[0]);
     return (
         <div
             data-ui-app
@@ -37,10 +40,10 @@ export default function MarketingLayout({ faqs, headerTone = 'solid', children }
                 Pular para o conteúdo
             </a>
             <MarketingHeader url={url} loginUrl={props.loginUrl} tone={headerTone} />
-            <main id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
+            <main ref={mainRef} id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
                 {children}
             </main>
-            <MarketingFooter loginUrl={props.loginUrl} />
+            <MarketingFooter />
         </div>
     );
 }

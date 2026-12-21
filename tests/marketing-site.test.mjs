@@ -342,7 +342,7 @@ await test('Produtos: seven modules, sides alternate, screens are decorative and
     assert.equal(view.container.querySelectorAll('#integracoes li').length, 6);
 });
 
-await test('Clientes, Recursos and Empresa: no invented logos, articles, newsletter or forms', async () => {
+await test('Clientes, Recursos and Empresa: no invented logos, articles or newsletter', async () => {
     const clientes = await render('Clientes');
     assert.ok(clientes.container.textContent.includes('Escritórios fundadores'));
     assert.ok(!clientes.container.textContent.includes('Condições de lançamento'));
@@ -350,7 +350,9 @@ await test('Clientes, Recursos and Empresa: no invented logos, articles, newslet
 
     const recursos = await render('Recursos');
     const main = recursos.container.querySelector('main');
-    assert.equal(main.querySelector('input, form'), null, 'no search field or newsletter form');
+    // Counts, not nodes: a failed assertion on a DOM node makes Node print the whole tree.
+    assert.equal(main.querySelectorAll('form').length, 0, 'no newsletter form');
+    assert.equal(main.querySelectorAll('input[type="search"]').length, 1, 'one search field that filters the cards');
     const soon = [...main.querySelectorAll('article, #artigos li')];
     assert.equal(soon.length, 7);
     for (const card of soon) {
@@ -360,7 +362,7 @@ await test('Clientes, Recursos and Empresa: no invented logos, articles, newslet
     assert.ok(main.textContent.includes('Ainda não há artigos publicados'));
 
     const empresa = await render('Empresa');
-    assert.equal(empresa.container.querySelector('main form'), null);
+    assert.equal(empresa.container.querySelectorAll('#demonstracao form').length, 1, 'demo form, as designed');
     assert.equal(empresa.container.querySelectorAll('main ol li').length, 12);
     assert.doesNotMatch(empresa.container.textContent, /Ver vagas|kit de imprensa|E-MAIL DE IMPRENSA/i);
     assert.ok(empresa.container.querySelector('#carreiras a[href="/contato"]'));

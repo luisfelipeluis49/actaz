@@ -17,41 +17,43 @@ type MockTableProps = {
     mono?: number[];
 };
 
-/** Real `<table>` (header row, tabular numbers) whose last column is the status pill. */
+/** Real `<table>` whose last column is the status pill; scrolls sideways on narrow screens. */
 export function MockTable({ columns, rows, mono = [] }: MockTableProps) {
     return (
-        <table className="w-full table-fixed border-collapse text-left text-[13px]">
-            <thead>
-                <tr className="bg-(--mk-surface-row) text-(--mk-muted)">
-                    {columns.map((column) => (
-                        <th key={column} scope="col" className="px-4 py-2 font-medium">
-                            {column}
-                        </th>
-                    ))}
-                </tr>
-            </thead>
-            <tbody>
-                {rows.map((row, index) => (
-                    <tr key={index} className="border-t border-(--mk-surface)">
-                        {row.cells.map((cell, cellIndex) => (
-                            <td
-                                key={cellIndex}
-                                className={cn(
-                                    'truncate px-4 py-3',
-                                    cellIndex === 0 ? 'font-medium' : 'text-(--mk-muted)',
-                                    mono.includes(cellIndex) && 'mk-mono',
-                                )}
-                            >
-                                {cell}
-                            </td>
+        <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] border-collapse text-left text-[13px]">
+                <thead>
+                    <tr className="bg-(--mk-surface-row) text-(--mk-muted)">
+                        {columns.map((column) => (
+                            <th key={column} scope="col" className="px-4 py-2 font-medium">
+                                {column}
+                            </th>
                         ))}
-                        <td className="px-4 py-3">
-                            <Pill tone={row.status.tone}>{row.status.label}</Pill>
-                        </td>
                     </tr>
-                ))}
-            </tbody>
-        </table>
+                </thead>
+                <tbody>
+                    {rows.map((row, index) => (
+                        <tr key={index} className="border-t border-(--mk-surface)">
+                            {row.cells.map((cell, cellIndex) => (
+                                <td
+                                    key={cellIndex}
+                                    className={cn(
+                                        'px-4 py-3',
+                                        cellIndex === 0 ? 'font-medium' : 'text-(--mk-muted)',
+                                        mono.includes(cellIndex) && 'mk-mono',
+                                    )}
+                                >
+                                    {cell}
+                                </td>
+                            ))}
+                            <td className="px-4 py-3">
+                                <Pill tone={row.status.tone}>{row.status.label}</Pill>
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     );
 }
 

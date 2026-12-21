@@ -6,7 +6,7 @@ import { ACCESS_LOG, AI_FLOW, CONTROLS, PILLARS } from './seguranca-data';
 
 export function Pillars() {
     return (
-        <section aria-label="Pilares de segurança" className="py-32">
+        <section aria-label="Pilares de segurança" className="py-20 lg:py-32">
             <Wrap>
                 <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(440px,100%),1fr))] border-t-2 border-(--mk-noite) p-0">
                     {PILLARS.map((pillar) => (
@@ -93,7 +93,7 @@ function SecurityMock() {
 
 export function ControlsSection() {
     return (
-        <section aria-labelledby="controles" className="mk-dark py-32">
+        <section aria-labelledby="controles" className="mk-dark py-20 lg:py-32">
             <Wrap className="flex flex-wrap items-center gap-x-18 gap-y-14">
                 <div className="flex flex-[1_1_360px] flex-col gap-5">
                     <h2 id="controles" className="mk-h m-0 text-[clamp(36px,4.2vw,54px)]">
@@ -170,7 +170,7 @@ function NeverLeaves() {
 
 export function AiBoundary() {
     return (
-        <section aria-labelledby="ia-limites" className="py-36">
+        <section aria-labelledby="ia-limites" className="py-20 lg:py-36">
             <Wrap className="flex flex-col gap-16">
                 <SectionIntro
                     id="ia-limites"
@@ -193,7 +193,7 @@ export function AiBoundary() {
 
 export function SecurityContact() {
     return (
-        <section aria-labelledby="duvidas" className="pb-36">
+        <section aria-labelledby="duvidas" className="pb-20 lg:pb-36">
             <Wrap>
                 <div className="flex flex-wrap items-stretch overflow-hidden rounded-[28px] bg-(--mk-floresta) text-(--mk-salvia)">
                     <Photo

@@ -1,4 +1,5 @@
 import { Link } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { DemoButton, Icon, LinkButton, Photo, Wrap } from '../../components/marketing/blocks';
 import { FEATURED, HELP_LINKS, STRIP_DAYS, TEASERS, type Teaser } from '../../components/marketing/recursos-data';
@@ -77,10 +78,23 @@ function TeaserCard({ teaser }: { teaser: Teaser }) {
     );
 }
 
-function Articles() {
+const normalize = (value: string) =>
+    value
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+
+function matches(query: string, item: { cat: string; title: string; text: string }) {
+    const needle = normalize(query.trim());
+    return needle === '' || normalize(`${item.cat} ${item.title} ${item.text}`).includes(needle);
+}
+
+function Articles({ query }: { query: string }) {
+    const teasers = TEASERS.filter((teaser) => matches(query, teaser));
+    const featured = matches(query, FEATURED);
     return (
         <section id="artigos" aria-labelledby="artigos-titulo" className="scroll-mt-4">
-            <Wrap className="flex flex-col gap-10">
+            <Wrap className="flex flex-col gap-10 pb-20 lg:pb-32">
                 <div className="flex flex-col gap-2">
                     <h2 id="artigos-titulo" className="mk-h mk-h2-sm m-0">
                         Primeiros conteúdos
@@ -89,20 +103,51 @@ function Articles() {
                         Os guias abaixo estão em preparação. Ainda não há artigos publicados.
                     </p>
                 </div>
-                <FeaturedTeaser />
-                <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-x-6 gap-y-10 p-0 pb-32">
-                    {TEASERS.map((teaser) => (
+                {featured && <FeaturedTeaser />}
+                <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-x-6 gap-y-10 p-0">
+                    {teasers.map((teaser) => (
                         <TeaserCard key={teaser.title} teaser={teaser} />
                     ))}
                 </ul>
+                <p role="status" className="m-0 text-(--mk-muted)">
+                    {!featured && teasers.length === 0 ? 'Nenhum conteúdo encontrado para esta busca.' : ''}
+                </p>
             </Wrap>
         </section>
     );
 }
 
+function SearchField({ query, onChange }: { query: string; onChange: (value: string) => void }) {
+    return (
+        <label className="flex min-h-[54px] flex-[1_1_320px] items-center gap-2.5 rounded-full border border-[#7c8c84] bg-white px-5 text-base text-(--mk-muted) focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-(--mk-link)">
+            <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+            >
+                <circle cx="11" cy="11" r="7" />
+                <path d="M20 20l-4-4" />
+            </svg>
+            <span className="sr-only">Buscar nos recursos</span>
+            <input
+                type="search"
+                value={query}
+                onChange={(event) => onChange(event.target.value)}
+                placeholder="Buscar guias e artigos"
+                className="min-h-11 flex-1 border-0 bg-transparent text-(--mk-noite) outline-none"
+            />
+        </label>
+    );
+}
+
 function Help() {
     return (
-        <section aria-labelledby="ajuda" className="bg-(--mk-surface) py-30">
+        <section aria-labelledby="ajuda" className="bg-(--mk-surface) py-20 lg:py-30">
             <Wrap className="flex flex-col gap-11">
                 <h2 id="ajuda" className="mk-h m-0 text-[clamp(36px,4.2vw,54px)]">
                     Ajuda e suporte
@@ -128,7 +173,7 @@ function Help() {
 
 function ContactBand() {
     return (
-        <section aria-labelledby="recursos-contato" className="mk-dark py-30">
+        <section aria-labelledby="recursos-contato" className="mk-dark py-20 lg:py-30">
             <Wrap className="flex flex-wrap items-center gap-x-20 gap-y-8">
                 <h2 id="recursos-contato" className="mk-h m-0 flex-[1_1_520px] text-[clamp(34px,3.8vw,50px)]">
                     Dúvidas sobre prazos, LGPD ou sigilo? A equipe responde pelo canal de contato.
@@ -146,14 +191,16 @@ function ContactBand() {
 
 /** /recursos: the editorial section is not published yet, so the cards are "Em breve" teasers. */
 export default function Recursos() {
+    const [query, setQuery] = useState('');
     return (
         <MarketingLayout>
-            <section className="pt-30 pb-16">
-                <Wrap>
-                    <h1 className="mk-h1 m-0 max-w-5xl">Guias e ideias para a gestão de escritórios</h1>
+            <section className="pt-20 lg:pt-30 pb-16">
+                <Wrap className="flex flex-wrap items-end gap-x-20 gap-y-8">
+                    <h1 className="mk-h1 m-0 flex-[1_1_640px]">Guias e ideias para a gestão de escritórios</h1>
+                    <SearchField query={query} onChange={setQuery} />
                 </Wrap>
             </section>
-            <Articles />
+            <Articles query={query} />
             <Help />
             <ContactBand />
         </MarketingLayout>

@@ -84,9 +84,15 @@ function sameOrigin(request: Request, url: URL): boolean {
     return origin === null || origin === url.origin;
 }
 
-async function contactPage(env: Env, url: URL, props: Record<string, unknown>): Promise<Response> {
-    const page = await loadPage(env, url.origin, SITE.pages['/contato']);
-    return inertiaJson({ ...page, url: '/contato', props: { ...page.props, ...props } });
+async function contactPage(env: Env, url: URL, props: Record<string, unknown>, path = '/contato'): Promise<Response> {
+    const page = await loadPage(env, url.origin, SITE.pages[path]);
+    return inertiaJson({ ...page, url: path, props: { ...page.props, ...props } });
+}
+
+/** The page the form was posted from (Contato or Empresa), so errors show next to the form. */
+function formPath(request: Request, url: URL): string {
+    const referer = URL.parse(request.headers.get('Referer') ?? '');
+    return referer?.origin === url.origin && SITE.pages[referer.pathname] ? referer.pathname : '/contato';
 }
 
 async function submitContact(request: Request, env: Env, url: URL): Promise<Response> {
@@ -99,7 +105,7 @@ async function submitContact(request: Request, env: Env, url: URL): Promise<Resp
     const errors = validate(input);
     const inertia = request.headers.has('X-Inertia');
     if (Object.keys(errors).length > 0) {
-        if (inertia) return contactPage(env, url, { errors });
+        if (inertia) return contactPage(env, url, { errors }, formPath(request, url));
         return withHeaders(new Response(Object.values(errors).join('\n'), { status: 422 }));
     }
     if (!isBot(input)) await store(env, input);

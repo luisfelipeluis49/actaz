@@ -131,9 +131,10 @@ export const FOOTER_GROUPS: FooterGroup[] = [
     {
         heading: 'Soluções',
         links: [
-            { label: 'Por porte', href: `${S}#porte` },
-            { label: 'Por área de atuação', href: `${S}#areas` },
-            { label: 'Por equipe', href: `${S}#equipes` },
+            { label: 'Contencioso', href: `${S}#areas` },
+            { label: 'Trabalhista', href: `${S}#areas` },
+            { label: 'Contratos', href: `${S}#areas` },
+            { label: 'Gestão do escritório', href: `${S}#equipes` },
         ],
     },
     {
@@ -149,8 +150,9 @@ export const FOOTER_GROUPS: FooterGroup[] = [
     {
         heading: 'Recursos',
         links: [
-            { label: 'Artigos e guias', href: '/recursos#artigos' },
-            { label: 'Segurança e LGPD', href: '/seguranca' },
+            { label: 'Blog', href: '/recursos#artigos' },
+            { label: 'Central de ajuda', href: '/recursos#ajuda' },
+            { label: 'Privacidade', href: '/seguranca' },
         ],
     },
 ];

@@ -1,10 +1,11 @@
-import { CheckList, DemoButton, Icon, LinkButton, Photo, Wrap } from '../../components/marketing/blocks';
+import { CheckList, Icon, LinkButton, Photo, Wrap } from '../../components/marketing/blocks';
+import ContactForm from '../../components/marketing/ContactForm';
 import { DEMO_POINTS, STEPS, VALUES } from '../../components/marketing/empresa-data';
 import MarketingLayout from '../../layouts/MarketingLayout';
 
 function CompanyHero() {
     return (
-        <section className="mk-dark py-28">
+        <section className="mk-dark py-16 lg:py-28">
             <Wrap className="flex flex-wrap items-stretch gap-14">
                 <div className="flex flex-[1.2_1_520px] flex-col justify-center gap-7">
                     <h1 className="mk-h1 m-0 text-[clamp(46px,5.6vw,80px)]">
@@ -27,7 +28,7 @@ function CompanyHero() {
 
 function Values() {
     return (
-        <section aria-label="Princípios" className="py-32">
+        <section aria-label="Princípios" className="py-20 lg:py-32">
             <Wrap>
                 <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-12 p-0">
                     {VALUES.map((value) => (
@@ -45,7 +46,7 @@ function Values() {
 
 function Stages() {
     return (
-        <section aria-labelledby="etapas" className="bg-(--mk-surface) py-32">
+        <section aria-labelledby="etapas" className="bg-(--mk-surface) py-20 lg:py-32">
             <Wrap className="flex flex-col gap-14">
                 <div className="flex flex-wrap items-end gap-x-20 gap-y-6">
                     <h2 id="etapas" className="mk-h mk-h2 m-0 flex-[1_1_560px]">
@@ -126,7 +127,7 @@ function PressCard() {
 
 function Cards() {
     return (
-        <section aria-label="Carreiras e imprensa" className="py-32">
+        <section aria-label="Carreiras e imprensa" className="py-20 lg:py-32">
             <Wrap className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-6">
                 <CareersCard />
                 <PressCard />
@@ -137,19 +138,23 @@ function Cards() {
 
 function DemoSection() {
     return (
-        <section id="demonstracao" aria-labelledby="empresa-demo" className="mk-dark scroll-mt-4 py-32">
-            <Wrap className="flex flex-col items-start gap-5">
-                <h2 id="empresa-demo" className="mk-h m-0 max-w-3xl text-[clamp(38px,4.4vw,60px)] leading-[1.04]">
-                    Solicite uma demonstração do ActaZ
-                </h2>
-                <p className="m-0 max-w-xl text-(--mk-muted-dark)">
-                    Agendamos uma apresentação guiada pelos módulos, com dados fictícios, conforme o perfil do
-                    escritório.
-                </p>
-                <div className="text-(--mk-muted-dark)">
-                    <CheckList dark items={DEMO_POINTS} />
+        <section id="demonstracao" aria-labelledby="empresa-demo" className="mk-dark scroll-mt-4 py-20 lg:py-32">
+            <Wrap className="flex flex-wrap items-start gap-x-20 gap-y-12">
+                <div className="flex flex-[1_1_380px] flex-col gap-5">
+                    <h2 id="empresa-demo" className="mk-h m-0 text-[clamp(38px,4.4vw,60px)] leading-[1.04]">
+                        Solicite uma demonstração do ActaZ
+                    </h2>
+                    <p className="m-0 max-w-xl text-(--mk-muted-dark)">
+                        Agendamos uma apresentação guiada pelos módulos, com dados fictícios, conforme o perfil do
+                        escritório.
+                    </p>
+                    <div className="text-(--mk-muted-dark)">
+                        <CheckList dark items={DEMO_POINTS} />
+                    </div>
                 </div>
-                <DemoButton />
+                <div className="flex-[1.3_1_480px] rounded-3xl bg-(--mk-salvia) p-6 text-(--mk-noite) sm:p-9">
+                    <ContactForm labelledBy="empresa-demo" />
+                </div>
             </Wrap>
         </section>
     );
