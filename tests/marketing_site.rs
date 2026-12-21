@@ -91,7 +91,7 @@ async fn marketing_host_renders_all_pages_with_exact_seo_props(app: Application)
 #[laravel::test(app = marketing_app)]
 async fn blog_post_renders_by_slug_and_unknown_slug_is_not_found(app: Application) {
     let slug = "prazos-processuais-nao-devem-ser-calculados-por-ia";
-    let response = app.get(&format!("/blog/{slug}")).header("host", MARKETING_HOST).await;
+    let response = app.get(format!("/blog/{slug}")).header("host", MARKETING_HOST).await;
     response.assert_ok();
     let inertia = response.assert_inertia();
     inertia
