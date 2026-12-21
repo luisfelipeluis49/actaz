@@ -22,7 +22,7 @@ function ContactStatus({ flash }: { flash?: MarketingContactFlash }) {
     );
 }
 
-function HowItWorks({ loginUrl }: { loginUrl: string }) {
+function HowItWorks() {
     return (
         <aside aria-labelledby="como-funciona" className="mk-dark h-fit rounded-3xl p-8">
             <h2 id="como-funciona" className="mk-h3 m-0 mb-5 text-3xl">
@@ -39,11 +39,8 @@ function HowItWorks({ loginUrl }: { loginUrl: string }) {
                 ))}
             </ol>
             <p className="m-0 mt-6 text-sm text-(--mk-muted-dark-2)">
-                Este formulário é o canal comercial oficial. Já usa o ActaZ?{' '}
-                <a href={loginUrl} className="underline">
-                    Entre no sistema
-                </a>
-                .
+                Este formulário é o canal comercial oficial. Quem já é cliente acessa o ActaZ pelo endereço do próprio
+                escritório.
             </p>
         </aside>
     );
@@ -51,7 +48,7 @@ function HowItWorks({ loginUrl }: { loginUrl: string }) {
 
 /** /contato: demo request with explicit LGPD consent (#210). */
 export default function Contato() {
-    const { contactFlash, loginUrl } = usePage<MarketingPageProps>().props;
+    const { contactFlash } = usePage<MarketingPageProps>().props;
     return (
         <MarketingLayout>
             <section className="mk-dark pt-24 pb-20 lg:pb-32">
@@ -66,7 +63,7 @@ export default function Contato() {
             <Wrap className="relative -mt-16 mb-24 grid gap-8 lg:grid-cols-[1.5fr_1fr]">
                 <section
                     aria-labelledby="form-demo"
-                    className="flex flex-col gap-6 rounded-3xl border border-(--mk-border) bg-white p-6 shadow-[0_30px_70px_rgb(10_46_38/0.16)] sm:p-10"
+                    className="flex flex-col gap-6 rounded-3xl border border-(--mk-border) bg-(--mk-card) p-6 shadow-[0_30px_70px_rgb(10_46_38/0.16)] sm:p-10"
                 >
                     <h2 id="form-demo" className="mk-h3 m-0 text-3xl">
                         Pedido de demonstração
@@ -74,7 +71,7 @@ export default function Contato() {
                     <ContactStatus flash={contactFlash} />
                     <ContactForm />
                 </section>
-                <HowItWorks loginUrl={loginUrl} />
+                <HowItWorks />
             </Wrap>
         </MarketingLayout>
     );

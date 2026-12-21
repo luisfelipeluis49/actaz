@@ -30,16 +30,16 @@ export default function MarketingLayout({ faqs, headerTone = 'solid', children }
         <div
             data-ui-app
             data-marketing="root"
-            className="relative flex min-h-dvh flex-col overflow-x-clip bg-(--mk-salvia) font-sans text-(--mk-noite)"
+            className="relative flex min-h-dvh flex-col overflow-x-clip bg-(--mk-page) font-sans text-(--mk-noite)"
         >
             <MarketingHead seo={props.seo} origin={props.origin} faqs={faqs} />
             <a
                 href="#conteudo"
-                className="sr-only rounded-lg bg-white px-4 py-2 text-(--mk-noite) shadow-lg focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[60]"
+                className="sr-only rounded-lg bg-(--mk-card) px-4 py-2 text-(--mk-noite) shadow-lg focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[60]"
             >
                 Pular para o conteúdo
             </a>
-            <MarketingHeader url={url} loginUrl={props.loginUrl} tone={headerTone} />
+            <MarketingHeader url={url} tone={headerTone} />
             <main ref={mainRef} id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
                 {children}
             </main>

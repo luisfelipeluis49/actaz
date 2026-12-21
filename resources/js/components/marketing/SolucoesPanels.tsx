@@ -54,7 +54,7 @@ export function TrabalhistaPanel() {
                     </div>
                 ))}
             </div>
-            <div className="rounded-[14px] bg-(--mk-salvia) px-4.5 py-1.5">
+            <div className="rounded-[14px] bg-(--mk-page) px-4.5 py-1.5">
                 {CALC_OUTPUTS.map((output) => (
                     <div key={output.l} className="flex justify-between gap-3 border-b border-(--mk-border) py-3">
                         <span>
@@ -83,7 +83,7 @@ export function TributarioPanel() {
     return (
         <div className="flex flex-col gap-4.5">
             <Head title="Súmula Vinculante 8" note={<Pill tone="ok">Vigente</Pill>} />
-            <blockquote className="mk-h3 m-0 rounded-[14px] bg-(--mk-salvia) px-6.5 py-5.5 text-2xl leading-[1.35]">
+            <blockquote className="mk-h3 m-0 rounded-[14px] bg-(--mk-page) px-6.5 py-5.5 text-2xl leading-[1.35]">
                 {SV8_TEXT}
             </blockquote>
             <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3 text-sm">

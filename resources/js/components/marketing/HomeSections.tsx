@@ -8,7 +8,10 @@ import MarketingTabs from './tabs';
 
 export function HomeIntro() {
     return (
-        <section aria-labelledby="home-intro" className="pt-56 pb-28 lg:pt-80">
+        <section
+            aria-labelledby="home-intro"
+            className="pt-[calc(min(16vw,224px)+4rem)] pb-28 lg:pt-[calc(min(16vw,224px)+6rem)]"
+        >
             <Wrap className="flex flex-wrap items-end gap-x-20 gap-y-10">
                 <h2 id="home-intro" className="mk-h mk-h2 m-0 flex-[1_1_640px] tracking-[-0.01em]">
                     Jurídico, CRM e Administrativo sobre os mesmos processos, clientes e documentos.
@@ -71,7 +74,7 @@ export function ModulesShowcase() {
                     tabs={HOME_TABS}
                     skin="dark"
                     panel={(id) => <ModulePanel id={id} />}
-                    panelClassName="min-h-[520px] overflow-x-auto rounded-[20px] bg-(--mk-salvia) p-5 text-(--mk-noite) sm:p-7"
+                    panelClassName="min-h-[520px] overflow-x-auto rounded-[20px] bg-(--mk-page) p-5 text-(--mk-noite) sm:p-7"
                 />
             </Wrap>
         </section>

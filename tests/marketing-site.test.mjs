@@ -127,6 +127,12 @@ await test('social images: eight 1200×630 OG JPEGs under 300 KB, hero and photo
         assert.equal(bytes.subarray(8, 12).toString(), 'WEBP', file);
         assert.ok(bytes.length < 400 * 1024, `${file} is ${bytes.length} bytes`);
     }
+    const avifs = ['hero-themis-960', 'hero-themis-1920', ...PHOTOS.flatMap((name) => [`${name}-800`, `${name}-1600`])];
+    for (const name of avifs) {
+        const bytes = readFileSync(readRepoFile(`${IMAGES}/${name}.avif`));
+        assert.equal(bytes.subarray(4, 12).toString(), 'ftypavif', name);
+        assert.ok(bytes.length < 400 * 1024, `${name}.avif is ${bytes.length} bytes`);
+    }
     const notices = readFileSync(readRepoFile('THIRD_PARTY_NOTICES'), 'utf8');
     for (const name of PHOTOS)
         assert.ok(notices.includes(`${name}.webp`), `${name} is credited in THIRD_PARTY_NOTICES`);
@@ -252,7 +258,7 @@ await test('every internal link points to a real route and every #anchor exists 
     }
     assert.ok(hrefs.length > 150);
     for (const href of hrefs) {
-        if (href === '/login') continue;
+        assert.notEqual(href, '/login', 'the site has no login link: each firm signs in on its own address');
         const [path, hash] = href.split('#');
         if (!path) {
             assert.ok(
@@ -419,7 +425,8 @@ await test('mobile menu: modal drawer opens, Escape closes it and focus returns'
     assert.equal(drawer.open, true);
     assert.equal(button.getAttribute('aria-expanded'), 'true');
     assert.ok(drawer.contains(document.activeElement), 'focus moves into the drawer');
-    assert.ok(drawer.querySelector('a[href="/contato"]') && drawer.querySelector('a[href="/login"]'));
+    assert.ok(drawer.querySelector('a[href="/contato"]'));
+    assert.equal(drawer.querySelectorAll('a[href="/login"]').length, 0, 'no login link in the drawer');
     assert.ok(drawer.querySelector('a[href="/clientes"]') && drawer.querySelector('a[href="/produtos#cofre"]'));
     await act(() => drawer.dispatchEvent(new window.Event('cancel', { cancelable: true })));
     assert.equal(drawer.open, false);

@@ -146,12 +146,9 @@ export function MenuPanels({ openId, className }: { openId: string | null; class
     );
 }
 
-export function HeaderActions({ loginUrl, className }: { loginUrl: string; className?: string }) {
+export function HeaderActions({ className }: { className?: string }) {
     return (
         <div className={cn('items-center gap-2', className)}>
-            <a href={loginUrl} className="mk-nav-item">
-                Entrar
-            </a>
             <Link href={DEMO_HREF} className="mk-btn mk-btn-lime min-h-11 px-5">
                 {DEMO_LABEL}
             </Link>

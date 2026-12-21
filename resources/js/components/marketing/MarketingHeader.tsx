@@ -40,13 +40,13 @@ function MenuButton({ controls, expanded, onOpen }: MenuButtonProps) {
     );
 }
 
-type HeaderProps = { url: string; loginUrl: string; tone?: HeaderTone };
+type HeaderProps = { url: string; tone?: HeaderTone };
 
 /**
  * Site header (canvas Header.dc.html). `tone="clear"` floats over a photo hero with a gradient
  * for contrast; `solid` is Noite. The mega-menu panels are disclosures, not ARIA menus.
  */
-export default function MarketingHeader({ url, loginUrl, tone = 'solid' }: HeaderProps) {
+export default function MarketingHeader({ url, tone = 'solid' }: HeaderProps) {
     const [drawerOpen, setDrawerOpen] = useState(false);
     const drawerId = useId();
     const rootRef = useRef<HTMLElement>(null);
@@ -65,17 +65,11 @@ export default function MarketingHeader({ url, loginUrl, tone = 'solid' }: Heade
             <div className="mk-wrap flex min-h-19 max-w-[1240px] items-center gap-7 px-[clamp(20px,4vw,40px)] py-3.5">
                 <Brand current={url.split(/[?#]/)[0] === '/'} />
                 <DesktopNav url={url} openId={menu.openId} onToggle={menu.toggle} />
-                <HeaderActions loginUrl={loginUrl} className="ml-auto hidden lg:flex" />
+                <HeaderActions className="ml-auto hidden lg:flex" />
                 <MenuButton controls={drawerId} expanded={drawerOpen} onOpen={() => setDrawerOpen(true)} />
             </div>
             <MenuPanels openId={menu.openId} />
-            <MarketingDrawer
-                id={drawerId}
-                open={drawerOpen}
-                onClose={() => setDrawerOpen(false)}
-                url={url}
-                loginUrl={loginUrl}
-            />
+            <MarketingDrawer id={drawerId} open={drawerOpen} onClose={() => setDrawerOpen(false)} url={url} />
         </header>
     );
 }

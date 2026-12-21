@@ -27,7 +27,7 @@ export function Pillars() {
 
 function PostureCard({ label, value, note, bar }: { label: string; value: string; note?: string; bar?: number }) {
     return (
-        <div className="rounded-xl border border-(--mk-border) bg-white px-3.5 py-3">
+        <div className="rounded-xl border border-(--mk-border) bg-(--mk-card) px-3.5 py-3">
             <span className="text-xs text-(--mk-muted)">{label}</span>
             <Figure className="text-[30px]">{value}</Figure>
             {bar !== undefined && (
@@ -42,7 +42,7 @@ function PostureCard({ label, value, note, bar }: { label: string; value: string
 
 function AccessLog() {
     return (
-        <div className="overflow-hidden rounded-xl border border-(--mk-border) bg-white text-[13px]">
+        <div className="overflow-hidden rounded-xl border border-(--mk-border) bg-(--mk-card) text-[13px]">
             <div className="bg-[#f6f8f4] px-3.5 py-2.5 font-medium text-(--mk-muted)">
                 Acessos a processos sigilosos
             </div>
@@ -69,7 +69,7 @@ function SecurityMock() {
             aria-hidden="true"
             className="min-w-0 flex-[1.4_1_580px] rounded-[20px] border border-(--mk-rule-dark) bg-[rgb(242_244_239/0.1)] p-2"
         >
-            <div className="overflow-hidden rounded-[14px] bg-(--mk-salvia) text-(--mk-noite)">
+            <div className="overflow-hidden rounded-[14px] bg-(--mk-page) text-(--mk-noite)">
                 <div className="flex items-center justify-between bg-(--mk-surface) px-4.5 py-3 text-[13px] text-(--mk-muted)">
                     <span className="flex items-center gap-2.5">
                         <Wordmark tone="light" className="text-xl text-(--mk-noite)" />
@@ -141,7 +141,7 @@ function FlowStep({ step }: { step: Step }) {
         <div
             className={cn(
                 'flex flex-[1_1_240px] flex-col gap-2.5 rounded-[20px] p-7',
-                dark ? 'bg-(--mk-floresta) text-(--mk-salvia)' : 'border border-(--mk-border) bg-white',
+                dark ? 'bg-(--mk-floresta) text-(--mk-salvia)' : 'border border-(--mk-border) bg-(--mk-card)',
             )}
         >
             <span className={cn('text-[15px] font-semibold', dark ? 'text-(--mk-lime)' : 'text-(--mk-muted)')}>

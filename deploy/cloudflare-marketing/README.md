@@ -45,6 +45,6 @@ npx wrangler d1 execute actaz-marketing --remote \
   --command "SELECT id, name, email, firm_name, team_size, message, datetime(created_at, 'unixepoch') FROM marketing_inquiries ORDER BY id DESC"
 ```
 
-## Known gap
+## Login
 
-The "Entrar" links point to `/login`, and nothing serves the ERP on this host yet, so they show the 404 page.
+The site has no login link. Each firm signs in on its own instance, at a subdomain of its own domain (`actaz.<firm-domain>`).

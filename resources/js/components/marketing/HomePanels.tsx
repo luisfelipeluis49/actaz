@@ -15,9 +15,9 @@ function PanelHead({ title, note }: { title: string; note: string }) {
 }
 
 const CELL_CLASS: Record<CalendarCell['kind'], string> = {
-    weekday: 'border border-(--mk-border) bg-white',
+    weekday: 'border border-(--mk-border) bg-(--mk-card)',
     weekend: 'border border-transparent text-[#5e6e67]',
-    intimacao: 'border-2 border-(--mk-link) bg-white',
+    intimacao: 'border-2 border-(--mk-link) bg-(--mk-card)',
     holiday: 'border border-(--mk-border) bg-[#fee4e2] text-[#912018] line-through',
     due: 'border border-(--mk-lime) bg-(--mk-lime) text-(--mk-noite)',
 };
@@ -77,7 +77,7 @@ export function CrmPanel() {
                         {column.cards.map((card) => (
                             <div
                                 key={card.t}
-                                className="flex flex-col gap-1.5 rounded-[10px] border border-(--mk-border) bg-white px-3 py-2.5 text-[13px]"
+                                className="flex flex-col gap-1.5 rounded-[10px] border border-(--mk-border) bg-(--mk-card) px-3 py-2.5 text-[13px]"
                             >
                                 <strong className="font-semibold">{card.t}</strong>
                                 <span className="text-(--mk-muted)">{card.who}</span>
@@ -128,7 +128,7 @@ export function FinPanel() {
                 <Legend swatch="bg-(--mk-lime)" label="Pago" />
             </div>
             <CashChart />
-            <div className="flex flex-col rounded-xl border border-(--mk-border) bg-white">
+            <div className="flex flex-col rounded-xl border border-(--mk-border) bg-(--mk-card)">
                 {TITLES.map((row, index) => (
                     <div
                         key={row.t}
@@ -161,7 +161,7 @@ export function IaPanel() {
                 Revise o contrato de prestação de serviços da Silva &amp; Filhos com base no nosso playbook de
                 cláusulas.
             </Bubble>
-            <Bubble className="flex flex-col gap-2.5 border border-(--mk-border) bg-white px-4.5 py-4">
+            <Bubble className="flex flex-col gap-2.5 border border-(--mk-border) bg-(--mk-card) px-4.5 py-4">
                 <strong className="font-semibold">Plano proposto, aguardando sua aprovação</strong>
                 {AGENT_PLAN.map((step, index) => (
                     <span key={step} className="flex gap-2.5">
@@ -170,7 +170,7 @@ export function IaPanel() {
                     </span>
                 ))}
             </Bubble>
-            <Bubble className="flex flex-col gap-2.5 border border-(--mk-border) bg-white px-4.5 py-4">
+            <Bubble className="flex flex-col gap-2.5 border border-(--mk-border) bg-(--mk-card) px-4.5 py-4">
                 <span>
                     A cláusula de reajuste usa IGP-M, mas o modelo aprovado do escritório prevê IPCA. A multa rescisória
                     de 30% está acima do limite do playbook.

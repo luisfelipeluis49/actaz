@@ -119,7 +119,7 @@ function Articles({ query }: { query: string }) {
 
 function SearchField({ query, onChange }: { query: string; onChange: (value: string) => void }) {
     return (
-        <label className="flex min-h-[54px] flex-[1_1_320px] items-center gap-2.5 rounded-full border border-[#7c8c84] bg-white px-5 text-base text-(--mk-muted) focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-(--mk-link)">
+        <label className="flex min-h-[54px] flex-[1_1_320px] items-center gap-2.5 rounded-full border border-[#7c8c84] bg-(--mk-card) px-5 text-base text-(--mk-muted) focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-(--mk-link)">
             <svg
                 aria-hidden="true"
                 width="18"
@@ -157,7 +157,7 @@ function Help() {
                         <li key={item.t}>
                             <Link
                                 href={item.href}
-                                className="flex min-h-[190px] flex-col gap-3 rounded-[20px] bg-(--mk-salvia) p-7 text-(--mk-noite) no-underline hover:bg-white"
+                                className="flex min-h-[190px] flex-col gap-3 rounded-[20px] bg-(--mk-page) p-7 text-(--mk-noite) no-underline hover:bg-(--mk-card)"
                             >
                                 <Icon d={item.icon} size={30} className="text-(--mk-link)" />
                                 <strong className="text-xl font-semibold">{item.t}</strong>

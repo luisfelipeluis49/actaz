@@ -263,7 +263,9 @@ License:  Unsplash License (https://unsplash.com/license): free to use, includin
           photo service.
 
 Used on the ActaZ marketing site (#380), resized and converted to WebP in
-public/images/marketing/. The Unsplash photo ID is the one in the image URL:
+public/images/marketing/. Each photo also ships as <name>-800.avif and <name>-1600.avif, encoded
+from the 2400px original by scripts/build-marketing-photos.sh. The Unsplash photo ID is the one
+in the image URL:
 
   books.webp          photo-1479142506502-19b3a3b7ff33
   contract.webp       photo-1521791055366-0d553872125f

@@ -31,7 +31,7 @@ function PlanCard({ plan }: { plan: SizePlan }) {
                 'flex flex-col gap-4 rounded-3xl border p-9 shadow-[0_30px_70px_rgb(10_46_38/0.16)]',
                 dark
                     ? 'border-(--mk-rule-dark) bg-(--mk-noite) text-(--mk-salvia)'
-                    : 'border-(--mk-border) bg-white text-(--mk-noite)',
+                    : 'border-(--mk-border) bg-(--mk-card) text-(--mk-noite)',
             )}
         >
             <span className={cn('text-[15px] font-semibold', dark ? 'text-(--mk-lime)' : 'text-(--mk-link)')}>
@@ -92,7 +92,7 @@ export function AreasSection() {
                     tabs={AREA_TABS}
                     skin="light"
                     panel={(id) => <AreaPanel id={id} />}
-                    panelClassName="min-h-[500px] rounded-[22px] border border-(--mk-border) bg-white p-5 shadow-[0_40px_90px_rgb(10_46_38/0.12)] sm:p-7.5"
+                    panelClassName="min-h-[500px] rounded-[22px] border border-(--mk-border) bg-(--mk-card) p-5 shadow-[0_40px_90px_rgb(10_46_38/0.12)] sm:p-7.5"
                 />
             </Wrap>
         </section>
@@ -117,7 +117,8 @@ export function TeamsSection() {
                                 alt={team.alt}
                                 width={team.w}
                                 height={team.h}
-                                className="h-35 w-50 flex-none rounded-2xl object-cover"
+                                sizes="(min-width: 640px) 200px, 100vw"
+                                className="aspect-[3/2] w-full flex-none rounded-2xl object-cover sm:aspect-auto sm:h-35 sm:w-50"
                             />
                             <h3 className="mk-h3 m-0 flex-[1_1_240px] text-[38px]">{team.t}</h3>
                             <p className="m-0 flex-[1.4_1_340px] text-(--mk-muted)">{team.d}</p>
@@ -125,7 +126,7 @@ export function TeamsSection() {
                                 {team.uses.map((use) => (
                                     <li
                                         key={use}
-                                        className="rounded-full border border-(--mk-border-strong) bg-(--mk-salvia) px-3 py-1 text-sm"
+                                        className="rounded-full border border-(--mk-border-strong) bg-(--mk-page) px-3 py-1 text-sm"
                                     >
                                         {use}
                                     </li>

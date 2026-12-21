@@ -59,10 +59,7 @@ function Stages() {
                 </div>
                 <ol className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-3 p-0">
                     {STEPS.map((step) => (
-                        <li
-                            key={step.n}
-                            className="flex items-baseline gap-4.5 rounded-2xl bg-(--mk-salvia) px-6 py-5.5"
-                        >
+                        <li key={step.n} className="flex items-baseline gap-4.5 rounded-2xl bg-(--mk-page) px-6 py-5.5">
                             <span className="mk-h3 min-w-11.5 text-[34px] leading-none text-(--mk-link)">{step.n}</span>
                             <span className="flex flex-col gap-0.5">
                                 <strong className="font-semibold">{step.t}</strong>
@@ -104,7 +101,7 @@ function PressCard() {
     return (
         <article
             id="imprensa"
-            className="flex scroll-mt-4 flex-col overflow-hidden rounded-[28px] border border-(--mk-border) bg-white"
+            className="flex scroll-mt-4 flex-col overflow-hidden rounded-[28px] border border-(--mk-border) bg-(--mk-card)"
         >
             <Photo
                 src="sp-panorama"
@@ -152,7 +149,7 @@ function DemoSection() {
                         <CheckList dark items={DEMO_POINTS} />
                     </div>
                 </div>
-                <div className="flex-[1.3_1_480px] rounded-3xl bg-(--mk-salvia) p-6 text-(--mk-noite) sm:p-9">
+                <div className="flex-[1.3_1_480px] rounded-3xl bg-(--mk-page) p-6 text-(--mk-noite) sm:p-9">
                     <ContactForm labelledBy="empresa-demo" />
                 </div>
             </Wrap>

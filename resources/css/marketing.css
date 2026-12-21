@@ -13,25 +13,116 @@
     --mk-noite: #12322c;
     --mk-tinta: #10231d;
     --mk-salvia: #f2f4ef;
-    --mk-surface: #ebf0e8;
-    --mk-surface-row: #eef2eb;
-    --mk-border: #dfe6db;
-    --mk-border-strong: #cfd9cb;
+    /* Page is a visible off-white; cards sit one step lighter, never pure white on white. */
+    --mk-page: #e9ede3;
+    --mk-surface: #dee5d7;
+    --mk-surface-row: #e6ebdf;
+    --mk-card: #f9faf6;
+    --mk-field: #eef2e9;
+    --mk-border: #d2dbcb;
+    --mk-border-strong: #bfcbb8;
+    --mk-field-border: #8e9d93;
     --mk-muted: #52625b;
     --mk-muted-dark: #c3d3cb;
     --mk-muted-dark-2: #a9beb5;
     --mk-rule-dark: #24483f;
     --mk-rule-dark-2: #2f5a4e;
     --mk-lime: #c6f05c;
-    --mk-link: #1f7a4f;
+    --mk-verde: #1f7a4f;
+    /* Verde darkened so links keep 4.5:1 on the off-white page and on Surface. */
+    --mk-link: #1a6b45;
     --mk-z-light: #1f8a50;
     --mk-z-dark: #8ee6a8;
     --mk-scrim: 10 46 38;
 
-    background: var(--mk-salvia);
+    /* Background photos: WebP by default, AVIF where image-set(type()) is supported. */
+    --mk-img-hero-themis: url('/images/marketing/hero-themis-1440.webp');
+    --mk-img-library: url('/images/marketing/library.webp');
+    --mk-img-sp-panorama: url('/images/marketing/sp-panorama.webp');
+    --mk-img-courthouse: url('/images/marketing/courthouse.webp');
+    --mk-img-signing: url('/images/marketing/signing.webp');
+    --mk-img-paulista: url('/images/marketing/paulista.webp');
+    --mk-img-highfive: url('/images/marketing/highfive.webp');
+    --mk-img-themis-bronze: url('/images/marketing/themis-bronze.webp');
+
+    background: var(--mk-page);
     color: var(--mk-noite);
     font-size: 17px;
     line-height: 1.55;
+}
+
+@supports (background-image: image-set(url('a.avif') type('image/avif'))) {
+    [data-marketing='root'] {
+        --mk-img-hero-themis: image-set(
+            url('/images/marketing/hero-themis-960.avif') type('image/avif'),
+            url('/images/marketing/hero-themis-1440.webp') type('image/webp')
+        );
+        --mk-img-library: image-set(
+            url('/images/marketing/library-800.avif') type('image/avif'),
+            url('/images/marketing/library.webp') type('image/webp')
+        );
+        --mk-img-sp-panorama: image-set(
+            url('/images/marketing/sp-panorama-800.avif') type('image/avif'),
+            url('/images/marketing/sp-panorama.webp') type('image/webp')
+        );
+        --mk-img-courthouse: image-set(
+            url('/images/marketing/courthouse-800.avif') type('image/avif'),
+            url('/images/marketing/courthouse.webp') type('image/webp')
+        );
+        --mk-img-signing: image-set(
+            url('/images/marketing/signing-800.avif') type('image/avif'),
+            url('/images/marketing/signing.webp') type('image/webp')
+        );
+        --mk-img-paulista: image-set(
+            url('/images/marketing/paulista-800.avif') type('image/avif'),
+            url('/images/marketing/paulista.webp') type('image/webp')
+        );
+        --mk-img-highfive: image-set(
+            url('/images/marketing/highfive-800.avif') type('image/avif'),
+            url('/images/marketing/highfive.webp') type('image/webp')
+        );
+        --mk-img-themis-bronze: image-set(
+            url('/images/marketing/themis-bronze-800.avif') type('image/avif'),
+            url('/images/marketing/themis-bronze.webp') type('image/webp')
+        );
+    }
+
+    @media (min-width: 600px) {
+        [data-marketing='root'] {
+            --mk-img-hero-themis: image-set(
+                url('/images/marketing/hero-themis-1920.avif') type('image/avif'),
+                url('/images/marketing/hero-themis-1440.webp') type('image/webp')
+            );
+            --mk-img-library: image-set(
+                url('/images/marketing/library-1600.avif') type('image/avif'),
+                url('/images/marketing/library.webp') type('image/webp')
+            );
+            --mk-img-sp-panorama: image-set(
+                url('/images/marketing/sp-panorama-1600.avif') type('image/avif'),
+                url('/images/marketing/sp-panorama.webp') type('image/webp')
+            );
+            --mk-img-courthouse: image-set(
+                url('/images/marketing/courthouse-1600.avif') type('image/avif'),
+                url('/images/marketing/courthouse.webp') type('image/webp')
+            );
+            --mk-img-signing: image-set(
+                url('/images/marketing/signing-1600.avif') type('image/avif'),
+                url('/images/marketing/signing.webp') type('image/webp')
+            );
+            --mk-img-paulista: image-set(
+                url('/images/marketing/paulista-1600.avif') type('image/avif'),
+                url('/images/marketing/paulista.webp') type('image/webp')
+            );
+            --mk-img-highfive: image-set(
+                url('/images/marketing/highfive-1600.avif') type('image/avif'),
+                url('/images/marketing/highfive.webp') type('image/webp')
+            );
+            --mk-img-themis-bronze: image-set(
+                url('/images/marketing/themis-bronze-1600.avif') type('image/avif'),
+                url('/images/marketing/themis-bronze.webp') type('image/webp')
+            );
+        }
+    }
 }
 
 /* In the components layer so Tailwind utilities (absolute, lg:hidden, ...) still win. */
@@ -249,10 +340,7 @@
                 rgb(var(--mk-scrim) / 0.15) 70%,
                 rgb(var(--mk-scrim) / 0.35) 100%
             ),
-            image-set(
-                url('/images/marketing/hero-themis-800.webp') 1x,
-                url('/images/marketing/hero-themis-1440.webp') 2x
-            );
+            var(--mk-img-hero-themis);
         background-size: cover;
         background-position: right 30%;
     }
@@ -267,10 +355,7 @@
                 rgb(var(--mk-scrim) / 0.2) 75%,
                 rgb(var(--mk-scrim) / 0.4) 100%
             ),
-            image-set(
-                url('/images/marketing/hero-themis-800.webp') 1x,
-                url('/images/marketing/hero-themis-1440.webp') 2x
-            );
+            var(--mk-img-hero-themis);
         background-size: cover;
         background-position: right 25%;
     }
@@ -284,7 +369,7 @@
                 rgb(var(--mk-scrim) / 0.86) 50%,
                 rgb(var(--mk-scrim) / 0.6) 100%
             ),
-            url('/images/marketing/library.webp');
+            var(--mk-img-library);
         background-size: cover;
         background-position: center 35%;
     }
@@ -298,7 +383,7 @@
                 rgb(var(--mk-scrim) / 0.8) 50%,
                 rgb(var(--mk-scrim) / 0.45) 100%
             ),
-            url('/images/marketing/sp-panorama.webp');
+            var(--mk-img-sp-panorama);
         background-size: cover;
         background-position: center 50%;
     }
@@ -312,7 +397,7 @@
                 rgb(var(--mk-scrim) / 0.82) 45%,
                 rgb(var(--mk-scrim) / 0.3) 100%
             ),
-            url('/images/marketing/courthouse.webp');
+            var(--mk-img-courthouse);
         background-size: cover;
         background-position: center 40%;
     }
@@ -326,7 +411,7 @@
                 rgb(var(--mk-scrim) / 0.7) 50%,
                 rgb(var(--mk-scrim) / 0.25) 100%
             ),
-            url('/images/marketing/signing.webp');
+            var(--mk-img-signing);
         background-size: cover;
         background-position: center 45%;
     }
@@ -340,21 +425,20 @@
                 rgb(var(--mk-scrim) / 0.85) 45%,
                 rgb(var(--mk-scrim) / 0.25) 100%
             ),
-            url('/images/marketing/paulista.webp');
+            var(--mk-img-paulista);
         background-size: cover;
         background-position: center 40%;
     }
 
     .mk-photo-highfive {
         background-image:
-            linear-gradient(180deg, rgb(var(--mk-scrim) / 0.1), rgb(var(--mk-scrim) / 0.55)),
-            url('/images/marketing/highfive.webp');
+            linear-gradient(180deg, rgb(var(--mk-scrim) / 0.1), rgb(var(--mk-scrim) / 0.55)), var(--mk-img-highfive);
         background-size: cover;
         background-position: center 40%;
     }
 
     .mk-photo-themis-bronze {
-        background-image: url('/images/marketing/themis-bronze.webp');
+        background-image: var(--mk-img-themis-bronze);
         background-size: cover;
         background-position: center 30%;
     }
@@ -622,5 +706,33 @@
 
     .mk-faq[open] .mk-faq-plus {
         transform: rotate(45deg);
+    }
+}
+
+/* Form controls sit on a tinted field with a visible border, never white on a white card.
+   Unlayered on purpose: it must win over the shared ERP control utilities. */
+[data-marketing='root'] form :is(input:not([type='checkbox'], [type='hidden']), select, textarea) {
+    background-color: var(--mk-field);
+    border-color: var(--mk-field-border);
+}
+
+/* Product screens keep their desktop layout at every viewport: the stage is laid out at a fixed
+   design size and scaled to the width of its box. tan(atan2(a, b)) is the unitless ratio a / b. */
+@layer components {
+    .mk-fit {
+        position: relative;
+        container-type: inline-size;
+        aspect-ratio: var(--mk-fit-w) / var(--mk-fit-h);
+        overflow: hidden;
+    }
+
+    .mk-fit-stage {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: calc(var(--mk-fit-w) * 1px);
+        height: calc(var(--mk-fit-h) * 1px);
+        transform-origin: 0 0;
+        scale: tan(atan2(100cqw, calc(var(--mk-fit-w) * 1px)));
     }
 }
