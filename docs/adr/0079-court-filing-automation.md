@@ -1,7 +1,7 @@
 # ADR 0079: Court Filing Automation
 
-- **Status:** Accepted
-- **Date:** 2026-12-19
+- **Status:** Accepted (Partially Implemented — see Implementation Status below)
+- **Date:** 2026-12-19 (status updated 2026-12-22 for #436)
 - **Issue:** [#211](https://github.com/luisfelipeluis49/actaz/issues/211)
 - **Owner Decision:** [2026-12-10 — Court filing bots](../owner-decisions.md)
 - **Spike:** [Spike 0211](../spikes/0211-court-filing-automation.md)
@@ -109,3 +109,17 @@ Every table introduced by court-filing automation (`filing_credentials`, `filing
 - **Trade-off:** Opt-in A1 custody introduces sensitive cryptographic material into ActaZ's server boundary. This risk is bounded by per-firm envelope encryption with AAD, `sealed:rotate-keys`, zeroization, write-only APIs, instant purge on revocation, and full append-only audit logging.
 - **Trade-off:** Browser RPA adapters are inherently sensitive to court portal HTML/JS changes and require per-court maintenance and homologation testing. Official MNI/PDPJ-Br channels remain preferred wherever courts grant private-lawyer access.
 - **Legal review:** Open OAB/CED custody wording and consolidated CNJ/tribunal norm checks remain tracked as `TODO(legal)` in [#81](https://github.com/luisfelipeluis49/actaz/issues/81) for final counsel review.
+
+---
+
+## Implementation Status (2026-12-22, #436)
+
+| Component | Status | Notes |
+| --- | --- | --- |
+| **Assisted Filing (#212)** | **Implemented** | Packages, deterministic pre-flight checklist, per-act human confirmation, two-person double-check, Vault/FilingProof receipt storage, and append-only `filing_attempts`. |
+| **Opt-in A1 Custody Vault (#359)** | **Implemented** | Two-gate opt-in (firm admin + individual lawyer consent), per-credential AES-256-GCM envelope encryption with AAD, `sealed:rotate-keys`, instant purge on revocation, and append-only `certificate_usage_logs`. |
+| **Channel availability & post-send handoff (#436)** | **Implemented** | Single `runnable_channels_for` check gates both UI offers and server admission before `submitting`; every post-send ambiguity (timeout, dropped connection, unreadable reply, SOAP fault, block) transitions to `handoff_required` ("confira no tribunal antes de tentar de novo") and is never retried. |
+| **PJe MNI 2.2.2 live transport (#436)** | **Not live yet** | Live transport is stubbed and gated off until rebuilt against the official CNJ MNI 2.2.2 XSD/WSDL, wired to Vault document bytes and A1 mTLS/signing, and homologated per court. |
+| **Controlled browser RPA (`pje_browser`)** | **Not built** | No browser automation runner exists. Never offered in the UI and always refused by the server before `submitting`. |
+| **Cloud A3 `signHash` (BirdID, VIDaaS, SafeID)** | **Not available yet** | Requires a commercial PSC integrator account; shown as unavailable in the UI and refused before `submitting`. |
+| **e-SAJ, eproc, Projudi, local desktop signer** | **Not built** | Deferred follow-ups (#363, #360, #361); those courts use Assisted Filing (#212). |

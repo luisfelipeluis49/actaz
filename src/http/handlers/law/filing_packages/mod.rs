@@ -8,11 +8,9 @@ use serde::Serialize;
 use crate::models::filing_package::{
     ATTACHMENT_ROLES, PACKAGE_STATUSES, PETITION_KINDS, attachment_role_label, petition_kind_label, status_label,
 };
-use crate::models::{FilingPackage, LegalCase, User};
+use crate::models::{FilingPackage, Firm, LegalCase, User};
 use crate::services::court_filing::checklist::profile_for_code;
-use crate::services::court_filing::{
-    PJE_BROWSER_CHANNEL, PJE_MNI_CHANNEL, credentials, pje_mni_enabled, pje_rpa_enabled,
-};
+use crate::services::court_filing::{CLOUD_A3_AVAILABLE, runnable_channels_for};
 
 mod read;
 mod write;
@@ -199,17 +197,22 @@ pub(super) struct ActorCredentialOption {
 
 #[derive(Serialize)]
 pub(super) struct BotFilingView {
-    pub pje_mni_enabled: bool,
-    pub pje_rpa_enabled: bool,
+    pub available_channels: Vec<&'static str>,
+    pub cloud_a3_available: bool,
     pub actor_credentials: Vec<ActorCredentialOption>,
     pub preferred_channel: Option<&'static str>,
+    pub unavailable_reason: Option<&'static str>,
 }
 
-pub(super) async fn load_bot_filing(firm_id: i64, user_id: i64, court_system: &str) -> laravel::Result<BotFilingView> {
-    let mni = pje_mni_enabled();
-    let rpa = pje_rpa_enabled();
-    let creds = credentials::list_active_for_actor(firm_id, user_id).await?;
-    let actor_credentials = creds
+pub(super) async fn load_bot_filing(
+    firm: &Firm,
+    user_id: i64,
+    court_code: &str,
+    court_system: &str,
+) -> laravel::Result<BotFilingView> {
+    let availability = runnable_channels_for(court_code, court_system, firm, user_id).await?;
+    let actor_credentials = availability
+        .runnable_credentials
         .into_iter()
         .map(|c| ActorCredentialOption {
             id: c.id,
@@ -220,18 +223,12 @@ pub(super) async fn load_bot_filing(firm_id: i64, user_id: i64, court_system: &s
             expires_at: c.expires_at,
         })
         .collect();
-    let is_pje = matches!(court_system, "pje" | "pje_mni");
-    let preferred_channel = if is_pje && mni {
-        Some(PJE_MNI_CHANNEL)
-    } else if is_pje && rpa {
-        Some(PJE_BROWSER_CHANNEL)
-    } else {
-        None
-    };
+    let preferred_channel = availability.channels.first().copied();
     Ok(BotFilingView {
-        pje_mni_enabled: mni,
-        pje_rpa_enabled: rpa,
+        available_channels: availability.channels,
+        cloud_a3_available: CLOUD_A3_AVAILABLE,
         actor_credentials,
         preferred_channel,
+        unavailable_reason: availability.unavailable_reason,
     })
 }

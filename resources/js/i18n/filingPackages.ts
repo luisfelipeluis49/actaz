@@ -158,7 +158,7 @@ export const filingText = {
         submit: 'Confirmar pacote',
         needsPreflight: 'Execute e aprove a pré-checagem antes de confirmar o pacote.',
         handoff:
-            'O protocolo exigiu ação manual no portal do tribunal. Confirme o pacote novamente para registrar o comprovante.',
+            'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de tentar de novo. Se o protocolo já constar nos autos, confirme o pacote novamente apenas para registrar o comprovante abaixo.',
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
@@ -292,5 +292,7 @@ export function mimeLabel(mime: string): string {
 }
 
 export function channelLabel(channel: string): string {
-    return channel === 'manual' ? filingText.attempts.manual : channel;
+    if (channel === 'manual') return filingText.attempts.manual;
+    if (channel === 'pje_mni') return 'PJe MNI 2.2.2';
+    return channel;
 }

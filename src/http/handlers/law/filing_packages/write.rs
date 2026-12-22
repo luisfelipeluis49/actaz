@@ -13,11 +13,10 @@ use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{FilingPackage, FilingPackagePolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
-    AttachDocumentInput, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, LiveBrowserFilingRunner,
-    LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PJE_BROWSER_CHANNEL, PJE_MNI_CHANNEL, PjeBrowserCourtFiler,
-    PjeMniCourtFiler, SubmitOutcome, attach_document, cancel_package, confirm_package, create_package,
-    double_check_package, pje_mni_enabled, pje_rpa_enabled, remove_attachment, run_preflight, shared_rate_limiter,
-    submit_filing,
+    AttachDocumentInput, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, LiveMniTransport, ManualCourtFiler,
+    ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document, cancel_package, confirm_package,
+    create_package, double_check_package, ensure_channel_runnable, ensure_credential_runnable, remove_attachment,
+    run_preflight, runnable_channels_for, shared_rate_limiter, submit_filing,
 };
 
 #[laravel::input]
@@ -226,11 +225,12 @@ pub async fn submit_bot(
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
-    enforce_pje_court_system(&package)?;
-    let channel = validate_bot_channel(input.channel.trim())?;
+    let availability = runnable_channels_for(&package.court_code, &package.court_system, &ctx.firm, user.id).await?;
+    let _channel = ensure_channel_runnable(&availability, input.channel.trim())?;
     enforce_signer_ownership(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
-    let filer = build_bot_filer(channel, user.id, credential.id);
+    ensure_credential_runnable(&availability, &credential)?;
+    let filer = build_mni_filer(user.id, credential.id);
 
     let outcome = Box::pin(submit_filing(
         &package,
@@ -245,32 +245,6 @@ pub async fn submit_bot(
     Ok(submit_redirect(package_id, &outcome))
 }
 
-fn enforce_pje_court_system(package: &FilingPackage) -> laravel::Result<()> {
-    if !matches!(package.court_system.as_str(), "pje" | "pje_mni") {
-        return Err(invalid(
-            "court_system",
-            "Protocolo automático disponível apenas para processos em tribunais PJe.",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_bot_channel(channel: &str) -> laravel::Result<&'static str> {
-    match channel {
-        PJE_MNI_CHANNEL if pje_mni_enabled() => Ok(PJE_MNI_CHANNEL),
-        PJE_MNI_CHANNEL => Err(invalid(
-            "channel",
-            "O canal PJe MNI não está habilitado neste ambiente.",
-        )),
-        PJE_BROWSER_CHANNEL if pje_rpa_enabled() => Ok(PJE_BROWSER_CHANNEL),
-        PJE_BROWSER_CHANNEL => Err(invalid(
-            "channel",
-            "O canal PJe RPA (navegador controlado) não está habilitado neste ambiente.",
-        )),
-        _ => Err(invalid("channel", "Canal de protocolo automatizado inválido.")),
-    }
-}
-
 fn enforce_signer_ownership(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
     if package.confirmed_by_user_id != Some(actor.id) {
         return Err(laravel::abort_with(
@@ -281,20 +255,12 @@ fn enforce_signer_ownership(package: &FilingPackage, actor: &User) -> laravel::R
     Ok(())
 }
 
-fn build_bot_filer(channel: &'static str, actor_id: i64, credential_id: i64) -> Box<dyn CourtFiler> {
-    if channel == PJE_MNI_CHANNEL {
-        return Box::new(PjeMniCourtFiler::new(
-            actor_id,
-            Some(credential_id),
-            Arc::new(LiveMniTransport),
-            Arc::new(DisabledCloudA3Signer),
-            shared_rate_limiter(),
-        ));
-    }
-    Box::new(PjeBrowserCourtFiler::new(
+fn build_mni_filer(actor_id: i64, credential_id: i64) -> Box<dyn CourtFiler> {
+    Box::new(PjeMniCourtFiler::new(
         actor_id,
         Some(credential_id),
-        Arc::new(LiveBrowserFilingRunner),
+        Arc::new(LiveMniTransport),
+        Arc::new(DisabledCloudA3Signer),
         shared_rate_limiter(),
     ))
 }
@@ -345,9 +311,10 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
         SubmitOutcome::Filed { .. } => {
             redirect.with("status", "Protocolo registrado e comprovante arquivado no Cofre.")
         }
-        SubmitOutcome::HandoffRequired { .. } => {
-            redirect.with("warning", "Ação manual necessária no portal do tribunal.")
-        }
+        SubmitOutcome::HandoffRequired { .. } => redirect.with(
+            "warning",
+            "Ação manual necessária: confira no tribunal antes de tentar de novo.",
+        ),
         SubmitOutcome::Failed { .. } => redirect.with("warning", "Não foi possível concluir o protocolo."),
     }
 }

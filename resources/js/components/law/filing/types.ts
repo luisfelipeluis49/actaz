@@ -191,10 +191,11 @@ export interface ActorCredentialOption {
     expires_at: string | null;
 }
 
-/** `bot_filing` on the package page: PJe channels enabled in this environment and the actor's credentials. */
+/** `bot_filing` on the package page: only channels that can actually run for this court, firm and lawyer. */
 export interface BotFilingView {
-    pje_mni_enabled: boolean;
-    pje_rpa_enabled: boolean;
+    available_channels: string[];
+    cloud_a3_available: boolean;
     actor_credentials: ActorCredentialOption[];
     preferred_channel: string | null;
+    unavailable_reason?: string | null;
 }

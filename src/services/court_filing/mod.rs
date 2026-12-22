@@ -10,6 +10,7 @@ use std::pin::Pin;
 use laravel::db;
 use laravel::time::Timestamp;
 
+pub mod availability;
 pub mod checklist;
 pub mod cloud_a3;
 pub mod credentials;
@@ -25,6 +26,11 @@ mod workflow_helpers;
 mod workflow_receipt;
 mod workflow_submit;
 
+pub use availability::{
+    CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, PJE_BROWSER_IMPLEMENTED, PJE_MNI_IMPLEMENTED,
+    ensure_channel_runnable, ensure_credential_runnable, evaluate_availability, is_pje_court_system,
+    runnable_channels_for,
+};
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
 pub use manual::ManualCourtFiler;
@@ -35,6 +41,7 @@ pub use pje_browser::{
 pub use pje_mni::{
     FakeMniTransport, LiveMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
     PjeMniCourtFiler, build_mni_manifestacao_soap, mni_endpoint_for_court, pje_mni_enabled,
+    verified_mni_endpoint_for_court,
 };
 pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, shared_rate_limiter};
 pub use reseal::reseal_for_case;

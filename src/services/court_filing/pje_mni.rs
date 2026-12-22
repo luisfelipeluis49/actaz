@@ -58,10 +58,25 @@ pub struct MniResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MniTransportError {
+    /// Error that certainly occurred before any request bytes left for the court.
+    PreSend { code: &'static str, retryable: bool },
+    /// Remote CAPTCHA, WAF block, HTTP 403/429, or unexpected second factor: never solved or retried.
     CaptchaOrBlock,
+    /// Remote tribunal rate limit: never retried automatically.
     RateLimited,
+    /// Timeout after the request may have left: unclear whether the court received it.
     TimeoutAfterSubmit,
+    /// Network connection dropped after the request may have left.
+    ConnectionLost,
+    /// Reply arrived but could not be parsed as valid MNI XML.
+    UnreadableReply,
+    /// Reply exceeded the configured response size cap.
+    ResponseTooLarge,
+    /// Reply reported success without a protocol number (unclear result).
+    MissingProtocolNumber,
+    /// SOAP Fault or HTTP 5xx after sending: may mean the court processed the request.
     Fault(&'static str),
+    /// Channel disabled before sending.
     Disabled,
 }
 
@@ -356,6 +371,12 @@ const PJE_MNI_ENDPOINTS: &[(&str, &str)] = &[
     ("8.19", "https://tjrj.pje.jus.br/1g/intercomunicacao"),
 ];
 
+/// Returns an endpoint only when verified against public documentation AND homologated.
+/// Until endpoints are audited and homologated (PR 2 + per-court checklist), this returns `None`.
+pub fn verified_mni_endpoint_for_court(_court_code: &str) -> Option<&'static str> {
+    None
+}
+
 pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFilerError> {
     let trimmed = court_code.trim();
     PJE_MNI_ENDPOINTS
@@ -364,17 +385,24 @@ pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFil
         .ok_or_else(|| CourtFilerError::handoff("unsupported_court_endpoint"))
 }
 
-fn map_transport_error(err: MniTransportError) -> CourtFilerError {
+/// Maps transport failures to `CourtFilerError`.
+///
+/// Safety rule (#436, ADR 0079 §3.5): anything unclear after the request may have left
+/// (timeout, lost connection, unreadable/oversized reply, missing protocol, SOAP fault, block)
+/// MUST become `handoff_required` with `retryable = false`, never a retry. Only errors that
+/// certainly happened before sending may be marked retryable.
+pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
     match err {
-        MniTransportError::CaptchaOrBlock => CourtFilerError::handoff("captcha_or_block"),
-        MniTransportError::RateLimited => CourtFilerError {
-            code: "court_rate_limited",
-            handoff_required: true,
-            retryable: true,
-        },
-        MniTransportError::TimeoutAfterSubmit => CourtFilerError::handoff("timeout_after_submit"),
+        MniTransportError::PreSend { code, retryable } => CourtFilerError::failure(code, retryable),
         MniTransportError::Disabled => CourtFilerError::validation("channel_disabled"),
-        MniTransportError::Fault(code) => CourtFilerError::failure(code, true),
+        MniTransportError::CaptchaOrBlock => CourtFilerError::handoff("captcha_or_block"),
+        MniTransportError::RateLimited => CourtFilerError::handoff("court_rate_limited"),
+        MniTransportError::TimeoutAfterSubmit => CourtFilerError::handoff("timeout_after_submit"),
+        MniTransportError::ConnectionLost => CourtFilerError::handoff("connection_lost_after_submit"),
+        MniTransportError::UnreadableReply => CourtFilerError::handoff("unreadable_court_reply"),
+        MniTransportError::ResponseTooLarge => CourtFilerError::handoff("court_reply_too_large"),
+        MniTransportError::MissingProtocolNumber => CourtFilerError::handoff("missing_protocol_number"),
+        MniTransportError::Fault(code) => CourtFilerError::handoff(code),
     }
 }
 

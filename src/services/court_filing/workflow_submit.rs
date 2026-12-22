@@ -224,13 +224,19 @@ async fn complete_filed_submission(
     result: FilingSubmissionResult,
 ) -> laravel::Result<SubmitOutcome> {
     if let Err(err) = validate_filed_at(result.filed_at) {
-        revert_submitting_to_confirmed(package.firm_id, package.id, claimed_revision).await?;
-        return Err(err);
+        let code = "invalid_court_timestamp";
+        return handle_post_submit_failure(package, actor, claimed_revision, channel, code, err).await;
     }
     let receipt_sha256 = hex::encode(Sha256::digest(&result.receipt_bytes));
     let protocol_encrypted = crypt::encrypt_string(result.protocol_number.trim())?;
-    let (filing_proof_id, receipt_vault_document_id) =
-        store_receipt_or_revert(package, legal_case, actor, claimed_revision, &result).await?;
+    let stored = store_receipt_or_revert(package, legal_case, actor, claimed_revision, channel, &result).await;
+    let (filing_proof_id, receipt_vault_document_id) = match stored {
+        Ok(ids) => ids,
+        Err(err) => {
+            let code = "receipt_storage_failed_after_submit";
+            return handle_post_submit_failure(package, actor, claimed_revision, channel, code, err).await;
+        }
+    };
     let record = FiledRecord {
         channel,
         protocol_encrypted: &protocol_encrypted,
@@ -239,16 +245,47 @@ async fn complete_filed_submission(
         filing_proof_id,
         receipt_vault_document_id,
     };
+    finalize_filed_outcome(package, actor.id, claimed_revision, record).await
+}
+
+async fn handle_post_submit_failure(
+    package: &FilingPackage,
+    actor: &User,
+    claimed_revision: i64,
+    channel: &'static str,
+    handoff_code: &'static str,
+    manual_err: laravel::Error,
+) -> laravel::Result<SubmitOutcome> {
+    if channel == "manual" {
+        let _ = revert_submitting_to_confirmed(package.firm_id, package.id, claimed_revision).await;
+        return Err(manual_err);
+    }
+    handle_filer_error(
+        package,
+        actor,
+        claimed_revision,
+        channel,
+        CourtFilerError::handoff(handoff_code),
+    )
+    .await
+}
+
+async fn finalize_filed_outcome(
+    package: &FilingPackage,
+    actor_id: i64,
+    claimed_revision: i64,
+    record: FiledRecord<'_>,
+) -> laravel::Result<SubmitOutcome> {
     let attempt_id = db::transaction(async |tx| {
-        finalize_filed_tx(tx, package.firm_id, package.id, actor.id, claimed_revision, &record).await
+        finalize_filed_tx(tx, package.firm_id, package.id, actor_id, claimed_revision, &record).await
     })
     .await?;
-    log_filed_event(package, actor.id, attempt_id, &record).await?;
+    log_filed_event(package, actor_id, attempt_id, &record).await?;
     Ok(SubmitOutcome::Filed {
         package: FilingPackage::find_or_fail(package.id).await?,
         attempt: FilingAttempt::find_or_fail(attempt_id).await?,
-        filing_proof_id,
-        receipt_vault_document_id,
+        filing_proof_id: record.filing_proof_id,
+        receipt_vault_document_id: record.receipt_vault_document_id,
     })
 }
 
@@ -257,6 +294,7 @@ async fn store_receipt_or_revert(
     legal_case: &LegalCase,
     actor: &User,
     claimed_revision: i64,
+    channel: &'static str,
     result: &FilingSubmissionResult,
 ) -> laravel::Result<(Option<i64>, Option<i64>)> {
     match Box::pin(store_receipt(
@@ -270,7 +308,9 @@ async fn store_receipt_or_revert(
     {
         Ok(ids) => Ok(ids),
         Err(err) => {
-            let _ = revert_submitting_to_confirmed(package.firm_id, package.id, claimed_revision).await;
+            if channel == "manual" {
+                let _ = revert_submitting_to_confirmed(package.firm_id, package.id, claimed_revision).await;
+            }
             Err(err)
         }
     }

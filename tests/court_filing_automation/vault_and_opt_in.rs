@@ -148,7 +148,9 @@ async fn assert_write_only_index_and_show_props(
     show.assert_status(200);
     let show_text = show.text();
     assert!(show_text.contains("\"bot_filing\""));
-    assert!(show_text.contains("VIDaaS Pessoal"));
+    assert!(show_text.contains("\"available_channels\":[]"));
+    assert!(show_text.contains("\"cloud_a3_available\":false"));
+    assert!(!show_text.contains("VIDaaS Pessoal"));
     Ok(())
 }
 

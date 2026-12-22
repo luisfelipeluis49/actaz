@@ -1,6 +1,6 @@
 # ActaZ Roadmap
 
-The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. All planned milestones **M0–M11 are complete** as of 2026-12-20.
+The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. Milestones **M0–M9 and M11** are complete; **M10 (Courts & Filing Automation)** is in progress (#436).
 
 ## M0 — Foundation + Website
 - Repository, `AGENTS.md`, ADRs, CI/CD, and Laravel Cloud deploy guide
@@ -56,8 +56,13 @@ Issues (closed in #348): #206 liquid-glass epic, #207 tokens/dark mode/primitive
 ## M9 — Website, Communications & Integrations *(complete 2026-12-19)*
 Issues: #101 notifications & encrypted `mail_outbox` (#350), #175 WhatsApp `pt_BR` Utility templates, opt-in & hardened Vault media (#351), #221 public API v1 PATs & signed outbound webhooks (#352), #210 ActaZ pt-BR marketing website, SEO & OG assets (#353, #356), #176 portal `mail_outbox` & scanner-safe login hardening (#354), #222 scheduled management reports by e-mail (#355). Verified end-to-end in real Chrome with Playwright + `axe-core` WCAG 2.1/2.2 AA (100/100 checks, 0 violations, 0 horizontal overflow at 1280px and 390px). Live external social-debugger checks remain a post-deploy verification item in `docs/design/website.md`.
 
-## M10 — Courts & Filing Automation *(complete 2026-12-20)*
-Issues: #211 filing spike & ADR 0079 (#358), #198 case polo & Jurimetria split (#364), #204 sealed-case monitoring admin opt-in (#365), #212 assisted filing packages & receipt capture (#366), #217 DJEN party-name & custom-term watchlists (#367), #102 expanded court calendars & municipal holidays (#368), #359 Certificate Custody Vault (Cloud A3 + opt-in A1) & PJe CourtFiler bot executors (#369). Verified end-to-end in real Chrome with Playwright + `axe-core` WCAG 2.1/2.2 AA (98/98 checks, 0 violations, 0 horizontal overflow at 1280px and 390px, light & dark).
+## M10 — Courts & Filing Automation *(in progress — #436)*
+- **Working today:** #211 filing spike & ADR 0079 (#358), #198 case polo & Jurimetria split (#364), #204 sealed-case monitoring admin opt-in (#365), #212 assisted filing packages, pre-flight checklist, per-act human confirmation, two-person double-check & Vault/FilingProof receipt capture (#366), #217 DJEN party-name & custom-term watchlists (#367), #102 expanded court calendars & municipal holidays (#368), and the encrypted A1 Certificate Custody Vault, rate limiter & append-only usage audit from #359.
+- **Not live / not built yet:**
+  - **PJe MNI 2.2.2 automated filing (#436):** gated off until the official CNJ MNI 2.2.2 transport, Vault byte loading, endpoint verification, and per-court homologation are completed; never offered on the page while unavailable.
+  - **Controlled browser RPA (`pje_browser`):** not built and never offered.
+  - **Cloud A3 `signHash` (BirdID / VIDaaS / SafeID):** not available yet (requires a provider integrator account).
+  - **e-SAJ & eproc (#363), Projudi (#360), local desktop signer (#361):** not built.
 
 ## M11 — Legal AI *(complete 2026-12-20)*
 Issues: #214 NER redaction gate spike (`docs/spikes/0214-ner-redaction-gate.md`, no-go on `legal-bert-lgpd`, #371), #215 STF/STJ legal-authority corpus, provenance, refresh job & agent citations (#372, #377), #216 versioned federal legislation corpus, OCR quality gate & `buscar_norma`/`ler_artigo` tools (#373, #377), #219 deterministic pt-BR AI-writing checklist lint (#374), #218 3 Brazilian legal workflows adapted from `claude-for-legal` with Apache-2.0 attribution, rollout gate & mandatory plan approval (#375), #220 plain-language case-act explanations for clients with hardened numeric-fact guard & lawyer approval (#376), #224 research tracker (all 13 derived issues checked off and closed). Verified end-to-end in real Chrome with Playwright + `axe-core` WCAG 2.1/2.2 AA (54/54 checks, 0 violations, 0 horizontal overflow at 1280px and 390px, light & dark).

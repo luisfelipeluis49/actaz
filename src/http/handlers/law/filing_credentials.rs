@@ -14,7 +14,7 @@ use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
 use crate::models::filing_credential::{action_label, kind_label, provider_label, status_label};
 use crate::models::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy, User};
 use crate::services::court_filing::credentials::{self, EnrollA1Input, EnrollCloudA3Input, MAX_PFX_BYTES, SecretBytes};
-use crate::services::court_filing::{pje_mni_enabled, pje_rpa_enabled};
+use crate::services::court_filing::{CLOUD_A3_AVAILABLE, PJE_MNI_IMPLEMENTED, pje_mni_enabled};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -98,8 +98,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             can_enroll => can_enroll,
             credentials => credentials,
             usage_logs => usage_logs,
-            pje_mni_enabled => pje_mni_enabled(),
-            pje_rpa_enabled => pje_rpa_enabled(),
+            cloud_a3_available => CLOUD_A3_AVAILABLE,
+            pje_mni_enabled => pje_mni_enabled() && PJE_MNI_IMPLEMENTED,
+            pje_rpa_enabled => false,
         },
     )
     .without_ssr()

@@ -1,27 +1,18 @@
-import { Link, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import {
-    botChannelLabel,
-    CREDENTIALS_BASE,
-    credentialsText,
-    formatDay,
-    kindBadge,
-    kindName,
-} from '../../../i18n/filingCredentials';
+import { botChannelLabel, credentialsText, formatDay, kindBadge, kindName } from '../../../i18n/filingCredentials';
 import { FILING_BASE } from '../../../i18n/filingPackages';
 import { Badge, Button, FormField, Select } from '../../ui';
-import { linkClass, Notice, SectionCard } from '../../deadlines/surface';
+import { Notice, SectionCard } from '../../deadlines/surface';
 import type { ActorCredentialOption, BotFilingView, PackageDetail } from './types';
 import { canFile, type FilingAccess, isConfirmer, isTerminal, readyForReceipt } from './workflow';
 
 const t = credentialsText.bot;
 
-export function enabledChannels(bot: BotFilingView): string[] {
-    const channels: string[] = [];
-    if (bot.pje_mni_enabled) channels.push('pje_mni');
-    if (bot.pje_rpa_enabled) channels.push('pje_browser');
-    return channels;
+/** Returns only channels the server marked as actually runnable (never `pje_browser`). */
+export function runnableChannels(bot: BotFilingView): string[] {
+    return (bot.available_channels ?? []).filter((channel) => channel === 'pje_mni');
 }
 
 function useBotForm(pkg: PackageDetail, bot: BotFilingView, channels: string[]) {
@@ -74,13 +65,6 @@ function BotForm({ pkg, bot, channels }: { pkg: PackageDetail; bot: BotFilingVie
 }
 
 function ChannelList({ channels }: { channels: string[] }) {
-    if (channels.length === 0) {
-        return (
-            <Notice tone="info" data-filing="bot-disabled">
-                {t.channelsDisabled}
-            </Notice>
-        );
-    }
     return (
         <div className="flex flex-wrap items-center gap-2" data-filing="bot-channels">
             <span className="text-sm font-medium text-foreground">{t.channels}:</span>
@@ -94,17 +78,6 @@ function ChannelList({ channels }: { channels: string[] }) {
 }
 
 function CredentialList({ credentials }: { credentials: ActorCredentialOption[] }) {
-    if (credentials.length === 0) {
-        return (
-            <Notice tone="warning" data-filing="bot-no-credentials">
-                {t.noCredentials}{' '}
-                <Link href={CREDENTIALS_BASE} className={linkClass}>
-                    {t.noCredentialsLink}
-                </Link>
-                .
-            </Notice>
-        );
-    }
     return (
         <div>
             <h3 className="mb-2 text-sm font-medium text-foreground">{t.credentials}</h3>
@@ -126,17 +99,25 @@ function CredentialList({ credentials }: { credentials: ActorCredentialOption[] 
 type PanelProps = { pkg: PackageDetail; access: FilingAccess; bot?: BotFilingView | null };
 
 function Gate({ pkg, access, bot, channels }: PanelProps & { bot: BotFilingView; channels: string[] }) {
-    if (channels.length === 0 || bot.actor_credentials.length === 0) return null;
     if (!readyForReceipt(pkg)) return <Notice tone="info">{t.notReady}</Notice>;
     if (!isConfirmer(pkg, access)) return <Notice tone="info">{t.notConfirmer}</Notice>;
     if (!canFile(pkg, access)) return null;
     return <BotForm pkg={pkg} bot={bot} channels={channels} />;
 }
 
-/** Automated PJe filing (MNI or controlled browser) with the lawyer's own certificate; never bypasses CAPTCHAs. */
+/** Offers automatic filing only for channels that can really run; otherwise explains assisted filing plainly. */
 export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
     if (!bot || isTerminal(pkg.status)) return null;
-    const channels = enabledChannels(bot);
+    const channels = runnableChannels(bot);
+    if (channels.length === 0 || bot.actor_credentials.length === 0) {
+        return (
+            <SectionCard id="filing-bot" title={t.assistedTitle}>
+                <Notice tone="info" data-filing="bot-disabled">
+                    {t.assistedDescription}
+                </Notice>
+            </SectionCard>
+        );
+    }
     return (
         <SectionCard id="filing-bot" title={t.title} description={t.description} className="space-y-4">
             <Notice tone="warning" data-filing="bot-guardrail">

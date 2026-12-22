@@ -114,8 +114,15 @@ const CLOUD_FIELDS = {
     credential_ref: 'ref-abc',
 };
 
-await test('cloud A3: enrollment requires explicit consent and posts the signHash payload', async () => {
+await test('cloud A3: shown as unavailable by default because it requires a provider account', async () => {
     await renderCredentials();
+    assert.match(text('[data-enroll="cloud_a3"]') ?? '', /Indisponível no momento/);
+    assert.match(text('[data-cred="cloud-a3-unavailable"]') ?? '', /conta de integrador em um provedor/);
+    assert.equal(Boolean(buttonByText('Cadastrar A3 em nuvem')), false);
+});
+
+await test('cloud A3: when available, enrollment requires explicit consent and posts the signHash payload', async () => {
+    await renderCredentials({ cloud_a3_available: true });
     assert.match(text('[data-enroll="cloud_a3"]') ?? '', /Recomendado/);
     await act(() => buttonByText('Cadastrar A3 em nuvem').click());
     const dialog = openDialog();
@@ -248,41 +255,43 @@ await test('usage trail: renders actions, outcomes and package links; empty stat
 
 const READY = { ...CONFIRMED, confirmed_by_user_id: ME, confirmed_by_name: 'Ana Souza' };
 
-await test('bot panel: channel and credential picker submit the fresh revision', async () => {
-    await renderShow(READY, { bot_filing: botFiling() });
+await test('bot panel: offers only runnable MNI channel and never offers browser channel', async () => {
+    await renderShow(READY, {
+        bot_filing: botFiling({ available_channels: ['pje_mni', 'pje_browser'] }),
+    });
     const panel = $('section[aria-labelledby="filing-bot"]');
     assert.ok(Boolean(panel));
-    assert.match(text('[data-filing="bot-guardrail"]') ?? '', /Nenhum CAPTCHA é resolvido automaticamente/);
-    assert.match(text('[data-filing="bot-channels"]') ?? '', /PJe MNI 2\.2\.2\/3\.0.*PJe Navegador Controlado/);
+    assert.match(text('[data-filing="bot-guardrail"]') ?? '', /confira no tribunal antes de tentar de novo/);
+    assert.match(text('[data-filing="bot-channels"]') ?? '', /PJe MNI 2\.2\.2/);
+    assert.doesNotMatch(panel.textContent, /Navegador Controlado/);
     const creds = $('[data-filing="bot-credentials"]');
-    assert.match(creds.querySelector('[data-credential-id="41"]')?.textContent ?? '', /Recomendado/);
     assert.match(creds.querySelector('[data-credential-id="42"]')?.textContent ?? '', /Opt-in/);
     const form = $('[data-filing="bot-form"]');
     assert.equal(form.querySelector('[name="channel"]').value, 'pje_mni');
-    await fill(form, { channel: 'pje_browser', credential_id: '42' });
     await act(() => buttonByText('Protocolar automaticamente').click());
     assert.deepEqual(calls(), [
         [
             'post',
             '/erp/juridico/peticionamento/5/protocolar-bot',
-            { channel: 'pje_browser', credential_id: 42, revision: 4 },
+            { channel: 'pje_mni', credential_id: 42, revision: 4 },
         ],
     ]);
     assert.ok(Boolean($('[data-filing="receipt-form"]')), 'assisted filing stays available below');
 });
 
-await test('bot panel: disabled channels and missing credentials point to assisted filing', async () => {
-    const bot = botFiling({ pje_mni_enabled: false, pje_rpa_enabled: false, actor_credentials: [] });
+await test('bot panel: unavailable channels explain assisted filing in plain text without offering automatic filing', async () => {
+    const bot = botFiling({ available_channels: [], actor_credentials: [] });
     await renderShow(READY, { bot_filing: bot });
-    assert.match(text('[data-filing="bot-disabled"]') ?? '', /Peticionamento Assistido abaixo/);
-    const missing = $('[data-filing="bot-no-credentials"]');
-    assert.equal(missing?.querySelector('a')?.getAttribute('href') ?? null, '/erp/juridico/certificados');
+    assert.match(text('[data-filing="bot-disabled"]') ?? '', /portal do tribunal.*Cofre/);
     assert.equal(Boolean($('[data-filing="bot-form"]')), false);
+    assert.equal(Boolean(buttonByText('Protocolar automaticamente')), false);
     await renderShow({ ...CONFIRMED, confirmed_by_user_id: OTHER }, { bot_filing: botFiling() });
     assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Súmula 115 STJ/);
     assert.equal(Boolean($('[data-filing="bot-form"]')), false);
-    await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(41)] }) });
+    await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(42, { kind: 'a1_pfx' })] }) });
     assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Disponível depois da confirmação/);
+    await renderShow({ ...READY, status: 'handoff_required' }, { bot_filing: bot });
+    assert.match(document.body.textContent, /confira no tribunal antes de tentar de novo/);
     await renderShow(READY);
     assert.equal(Boolean($('section[aria-labelledby="filing-bot"]')), false);
 });
