@@ -1,8 +1,11 @@
 //! Which case each receivable title belongs to, to the cent.
 //!
-//! A title linked to a case is that case's. A reimbursement title is split by its expense shares and their
-//! settlement allocations (ADR 0041). The fee title of an invoice is split in proportion to the invoice's
-//! items (ADR 0039). Whatever is left, such as a manual line, belongs to no case.
+//! A title linked to a case is that case's, sucumbência included. A reimbursement title is split by its
+//! expense shares and their settlement allocations (ADR 0041). An invoice's fee title and its reimbursement
+//! title are split in proportion to the invoice items behind each (ADR 0039). Whatever is left, such as a
+//! manual line, belongs to no case.
+
+use std::collections::HashSet;
 
 use laravel::db::{self, FromRow};
 
@@ -20,6 +23,7 @@ struct PartRow {
 
 /// One case's part of one receivable title.
 pub(super) struct Share {
+    pub(super) title_id: i64,
     pub(super) case_id: Option<i64>,
     pub(super) contact_id: Option<i64>,
     pub(super) invoiced_cents: i64,
@@ -49,10 +53,10 @@ pub(super) async fn receivable_shares(firm_id: i64) -> laravel::Result<Vec<Share
             ) a
             WHERE x.firm_id={firm_id} AND x.active
             UNION ALL
-            SELECT i.receivable_title_id, ii.legal_case_id_snapshot, 0::bigint, ii.amount_cents
+            SELECT CASE ii.kind WHEN 'despesa' THEN i.expense_receivable_title_id ELSE i.receivable_title_id END,
+                ii.legal_case_id_snapshot, 0::bigint, ii.amount_cents
             FROM invoices i JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
-            WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.receivable_title_id IS NOT NULL
-              AND ii.kind IN ('tempo','manual')
+            WHERE i.firm_id={firm_id} AND i.status='emitida'
          )
          SELECT r.id AS title_id, r.amount_cents, r.paid_cents, r.contact_id, r.linked_case_id,
             p.case_id AS part_case_id, p.paid_weight, p.open_weight
@@ -62,6 +66,13 @@ pub(super) async fn receivable_shares(firm_id: i64) -> laravel::Result<Vec<Share
     .select_as::<PartRow>()
     .await?;
     Ok(rows.chunk_by(|a, b| a.title_id == b.title_id).flat_map(split).collect())
+}
+
+/// The receivable titles that are, in whole or in part, this case's.
+pub async fn case_title_ids(firm_id: i64, case_id: i64) -> laravel::Result<HashSet<i64>> {
+    let shares = receivable_shares(firm_id).await?;
+    let of_case = shares.into_iter().filter(|share| share.case_id == Some(case_id));
+    Ok(of_case.map(|share| share.title_id).collect())
 }
 
 /// Splits one title over its parts; the shares add up to the title, received and open alike.
@@ -91,6 +102,7 @@ fn split_amounts(amount: i64, paid: i64, weights: &[i64], paid_weights: &[i64]) 
 
 fn share(title: &PartRow, case_id: Option<i64>, invoiced_cents: i64, received_cents: i64) -> Share {
     Share {
+        title_id: title.title_id,
         case_id,
         contact_id: title.contact_id,
         invoiced_cents,

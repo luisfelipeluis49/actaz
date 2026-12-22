@@ -6,6 +6,7 @@ import { BILLING_URL, INVOICING_URL, toBillCents } from '../../../components/fin
 import type { BillingPage } from '../../../components/finance/part-b/billing/types';
 import { ReceiptIcon } from '../../../components/finance/part-b/icons';
 import { money } from '../../../components/finance/part-b/money';
+import { useMay } from '../../../components/law/cases/useMay';
 import { Pager } from '../../../components/finance/part-b/Pager';
 import { Button, buttonClasses, EmptyState, type Filters, useFilters } from '../../../components/ui';
 import { caseBillingText as text } from '../../../i18n/caseBilling';
@@ -18,30 +19,43 @@ function summaryOf({ listing: { totals }, can_manage: canManage }: BillingPage):
     return canManage ? text.summaryToBill(money(toBillCents(totals)), open) : text.summaryOpen(open);
 }
 
-function NoCases({ page, filters }: { page: BillingPage; filters: Filters }) {
-    const clear = (
+function ClearFilters({ filters }: { filters: Filters }) {
+    return (
         <Button variant="secondary" onClick={filters.clear}>
             {text.filtered.action}
         </Button>
     );
-    if (page.filters.pending) {
-        return (
-            <EmptyState icon={<ReceiptIcon />} title={text.nothingPending.title} action={clear}>
-                {text.nothingPending.body}
-            </EmptyState>
-        );
-    }
-    if (filters.active) return <EmptyState icon={<ReceiptIcon />} title={text.filtered.title} action={clear} />;
-    const cases = (
+}
+
+/** No case at all: the next step is the case list, for who may open it. */
+function NoCasesYet() {
+    const mayList = useMay('law.cases.view');
+    const cases = mayList && (
         <Link href="/erp/juridico/processos" className={buttonClasses('primary')}>
             {text.empty.action}
         </Link>
     );
     return (
         <EmptyState icon={<ReceiptIcon />} title={text.empty.title} action={cases}>
-            {text.empty.body}
+            {mayList ? text.empty.body : text.empty.noAccessBody}
         </EmptyState>
     );
+}
+
+function NoCases({ page, filters }: { page: BillingPage; filters: Filters }) {
+    const { client_id: client, pending, q } = page.filters;
+    const clear = <ClearFilters filters={filters} />;
+    if (pending && client === null && q === '') {
+        return (
+            <EmptyState icon={<ReceiptIcon />} title={text.nothingPending.title} action={clear}>
+                {text.nothingPending.body}
+            </EmptyState>
+        );
+    }
+    if (pending || client !== null || q !== '') {
+        return <EmptyState icon={<ReceiptIcon />} title={text.filtered.title} action={clear} />;
+    }
+    return <NoCasesYet />;
 }
 
 function Pages({ page }: { page: BillingPage }) {
@@ -76,6 +90,7 @@ export default function CaseBilling(page: BillingPage) {
                 {empty ? <NoCases page={page} filters={filters} /> : <BillingTable {...page} />}
                 <Pages page={page} />
                 <p className="max-w-3xl text-xs leading-relaxed text-foreground-muted">
+                    {filters.active && `${text.filteredNote} `}
                     {text.note}
                     {!canManage && ` ${text.viewOnlyNote}`}
                 </p>

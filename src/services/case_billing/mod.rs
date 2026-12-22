@@ -11,11 +11,12 @@ use laravel::time::civil::Date;
 
 use crate::models::LegalCase;
 use crate::services::case_fees::{self, CurrentTerms};
-use crate::services::invoicing;
+use crate::services::{case_expenses, invoicing};
 
 mod shares;
 mod view;
 
+pub use shares::case_title_ids;
 pub use view::*;
 
 /// Integer cents and minutes of one case, or of a group of them.
@@ -86,15 +87,15 @@ pub async fn positions(firm_id: i64, user_id: i64, with_unbilled: bool, today: D
     })
 }
 
-/// The invoicing queues, summed by case.
+/// What the invoicing queues hold, summed by case in SQL.
 async fn add_unbilled(firm_id: i64, ledger: &mut HashMap<i64, Figures>) -> laravel::Result<()> {
-    for row in invoicing::queue(firm_id).await? {
-        let figures = ledger.entry(row.legal_case_id).or_default();
-        figures.minutes += i64::from(row.minutes);
-        figures.time_cents += cents(&row.amount_cents)?;
+    for (case_id, minutes, cents) in invoicing::unbilled_time_by_case(firm_id).await? {
+        let figures = ledger.entry(case_id).or_default();
+        figures.minutes += minutes;
+        figures.time_cents += cents;
     }
-    for row in invoicing::expense_queue(firm_id).await? {
-        ledger.entry(row.legal_case_id).or_default().expense_cents += cents(&row.amount_cents)?;
+    for (case_id, cents) in case_expenses::unbilled_reimbursable_by_case(firm_id).await? {
+        ledger.entry(case_id).or_default().expense_cents += cents;
     }
     Ok(())
 }
@@ -128,7 +129,7 @@ async fn visible_positions(
         .filter(LegalCase::disclosure_visibility(user_id, firm_id) & LegalCase::is_sealed.eq(false))
         .get()
         .await?;
-    let names = client_names(firm_id).await?;
+    let names = client_names(firm_id, &cases).await?;
     let mut terms: HashMap<i64, CurrentTerms> = case_fees::current_terms(firm_id, today)
         .await?
         .into_iter()
@@ -151,14 +152,18 @@ async fn visible_positions(
         .collect())
 }
 
-async fn client_names(firm_id: i64) -> laravel::Result<HashMap<i64, String>> {
-    Ok(db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id}")
-        .select_as::<(i64, String)>()
-        .await?
-        .into_iter()
-        .collect())
-}
-
-fn cents(value: &str) -> laravel::Result<i64> {
-    value.parse().map_err(|_| laravel::abort(500))
+/// The names of these cases' clients, and of no other contact.
+async fn client_names(firm_id: i64, cases: &[LegalCase]) -> laravel::Result<HashMap<i64, String>> {
+    let wanted: BTreeSet<i64> = cases.iter().filter_map(|case| case.contact_id).collect();
+    if wanted.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<i64> = wanted.into_iter().collect();
+    Ok(
+        db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id} AND id IN ({...ids})")
+            .select_as::<(i64, String)>()
+            .await?
+            .into_iter()
+            .collect(),
+    )
 }

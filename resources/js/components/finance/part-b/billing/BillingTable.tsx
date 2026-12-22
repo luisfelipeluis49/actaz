@@ -54,7 +54,7 @@ function Totals({ listing, canManage }: { listing: Listing; canManage: boolean }
     );
 }
 
-export function BillingTable({ listing, can_manage: canManage, can_log_expenses: canLog }: BillingPage) {
+export function BillingTable({ listing, filters, can_manage: canManage, can_log_expenses: canLog }: BillingPage) {
     return (
         <Table caption={text.caption} captionHidden>
             <Head canManage={canManage} />
@@ -62,7 +62,7 @@ export function BillingTable({ listing, can_manage: canManage, can_log_expenses:
                 {listing.rows.map((line) => (
                     <CaseRow key={line.case_id} line={line} canManage={canManage} canLog={canLog} />
                 ))}
-                <OtherRows listing={listing} canManage={canManage} />
+                <OtherRows listing={listing} canManage={canManage} client={filters.client_id} />
             </TableBody>
             <Totals listing={listing} canManage={canManage} />
         </Table>

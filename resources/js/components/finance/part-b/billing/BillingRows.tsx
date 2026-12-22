@@ -7,7 +7,7 @@ import { CaseReference } from '../CaseReference';
 import { money } from '../money';
 import { FLEXIBLE, NameCell } from '../NameCell';
 import { Amount } from './cells';
-import { expensesHref, hoursOf, INVOICING_URL, receivablesHref, termsText } from './figures';
+import { caseTitlesHref, expensesHref, hoursOf, INVOICING_URL, receivablesHref, termsText } from './figures';
 import type { Amounts, Line, Listing } from './types';
 
 /** The case keeps a readable width when the table scrolls on a narrow screen. */
@@ -64,7 +64,7 @@ function HoursCell({ name, figures }: { name: string; figures: Amounts }) {
 }
 
 function Billed({ line }: { line: Line }) {
-    const href = receivablesHref(line.client_id);
+    const href = caseTitlesHref(line.case_id);
     const columns = [
         [text.columns.invoiced, line.figures.invoiced_cents],
         [text.columns.received, line.figures.received_cents],
@@ -145,7 +145,9 @@ function SummaryRow({ name, detail, figures, canManage, locked, href }: SummaryP
     );
 }
 
-export function OtherRows({ listing, canManage }: { listing: Listing; canManage: boolean }) {
+type OtherProps = { listing: Listing; canManage: boolean; client: number | null };
+
+export function OtherRows({ listing, canManage, client }: OtherProps) {
     const { restricted, unassigned } = listing;
     const billed = unassigned !== null && unassigned.invoiced_cents !== '0';
     return (
@@ -171,7 +173,7 @@ export function OtherRows({ listing, canManage }: { listing: Listing; canManage:
                     detail={text.unassignedHint}
                     figures={unassigned}
                     canManage={canManage}
-                    href={receivablesHref(null)}
+                    href={receivablesHref(client)}
                 />
             )}
         </>

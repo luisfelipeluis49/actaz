@@ -82,6 +82,28 @@ function useTasks(filters: Filters) {
     return { open, setOpen, close, onCreated };
 }
 
+type ListProps = {
+    page: TitlesPage;
+    filters: Filters;
+    canManage: boolean;
+    onCreate?: () => void;
+    onTask: (task: OpenTask) => void;
+};
+
+function TitleList({ page, filters, canManage, onCreate, onTask }: ListProps) {
+    const { kind, titles, preview_date: today } = page;
+    if (titles.length === 0) return <NoTitles kind={kind} filters={filters} onCreate={onCreate} />;
+    return (
+        <TitlesTable
+            titles={titles}
+            settlements={page.settlements}
+            today={today}
+            canManage={canManage}
+            onTask={(asked, { id }) => onTask({ task: asked, id })}
+        />
+    );
+}
+
 export default function FinanceTitles(page: TitlesPage) {
     const { firm, kind, titles, preview_date: today } = page;
     const { canManage } = useFinanceAccess();
@@ -101,18 +123,13 @@ export default function FinanceTitles(page: TitlesPage) {
             <div className="space-y-6">
                 <KindSwitch kind={kind} />
                 <TitlesTiles kind={kind} totals={page.totals} titles={titles} today={today} />
-                <TitlesFilterBar filters={filters} categories={categories} titles={titles} />
-                {titles.length === 0 ? (
-                    <NoTitles kind={kind} filters={filters} onCreate={create} />
-                ) : (
-                    <TitlesTable
-                        titles={titles}
-                        settlements={page.settlements}
-                        today={today}
-                        canManage={canManage}
-                        onTask={(asked, { id }) => setOpen({ task: asked, id })}
-                    />
-                )}
+                <TitlesFilterBar
+                    filters={filters}
+                    categories={categories}
+                    titles={titles}
+                    caseLabel={page.case_label}
+                />
+                <TitleList page={page} filters={filters} onCreate={create} onTask={setOpen} canManage={canManage} />
                 {kind === 'receber' && <CollectionNote>{page.collection_note}</CollectionNote>}
             </div>
             <TitleDialogs open={open} page={page} categories={categories} onClose={close} onCreated={onCreated} />

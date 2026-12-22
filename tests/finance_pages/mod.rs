@@ -7,6 +7,7 @@
 
 use crate::common::finance::{category, user};
 use crate::common::members::{member, seeded_firm};
+use app::models::ProfilePermission;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{case_expenses, case_fees, finance, invoicing, timesheets};
 use laravel::db::query;
@@ -15,7 +16,11 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 
 mod access;
+mod ageing;
+mod attribution;
 mod billing;
+mod case_filter;
+mod month;
 mod overview;
 
 const BILLING: &str = "/erp/juridico/faturamento";
@@ -34,7 +39,8 @@ struct Books {
     sealed: i64,
 }
 
-async fn books() -> laravel::Result<Books> {
+/// The firm, its bank account, two clients and four cases, with no money in them yet.
+async fn office() -> laravel::Result<Books> {
     let firm = seeded_firm().await?;
     let admin = user("admin").await?;
     query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
@@ -57,6 +63,11 @@ async fn books() -> laravel::Result<Books> {
         firm,
         admin,
     };
+    Ok(books)
+}
+
+async fn books() -> laravel::Result<Books> {
+    let books = office().await?;
     fill(&books).await?;
     Ok(books)
 }
@@ -183,11 +194,30 @@ async fn agreement(books: &Books, case_id: i64, cents: i64) -> laravel::Result<i
 
 /// One approved, billable hour at `rate_cents`, so the entry is worth exactly that.
 async fn approved_hour(books: &Books, case_id: i64, rate_cents: i64) -> laravel::Result<i64> {
+    approved_hour_on(books, case_id, rate_cents, "2027-02-01").await
+}
+
+async fn approved_hour_on(books: &Books, case_id: i64, rate_cents: i64, day: &str) -> laravel::Result<i64> {
+    time_entry(books, case_id, rate_cents, day, (true, "aprovado")).await
+}
+
+/// One hour, billable or not, in the given review status. An approved entry cannot be changed afterwards.
+async fn time_entry(
+    books: &Books,
+    case_id: i64,
+    rate_cents: i64,
+    day: &str,
+    (billable, status): (bool, &str),
+) -> laravel::Result<i64> {
     let (firm, member) = (books.firm.id, books.member);
     let description = timesheets::encrypt_description("Trabalho interno")?;
+    // The rate and its band are only kept once an entry is approved.
+    let approved = status == "aprovado";
+    let rate = approved.then_some(rate_cents);
+    let band = approved.then_some("associado_pleno");
     Ok(query!(
         "INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
-         VALUES ({firm},{member},{case_id},'2027-02-01',60,{description},true,'aprovado',{rate_cents},'associado_pleno') RETURNING id"
+         VALUES ({firm},{member},{case_id},{day}::date,60,{description},{billable},{status},{rate},{band}) RETURNING id"
     )
     .scalar::<i64>()
     .await?
@@ -197,7 +227,23 @@ async fn approved_hour(books: &Books, case_id: i64, rate_cents: i64) -> laravel:
 /// A reimbursable expense the office advanced, with a receipt on record.
 async fn expense(books: &Books, case_id: i64, incurred_on: &str, cents: i64) -> laravel::Result<i64> {
     let firm = books.firm.id;
-    let id = case_expenses::create(
+    let id = expense_without_receipt(books, case_id, incurred_on, cents).await?;
+    let name = laravel::crypt::encrypt_string("recibo.pdf")?;
+    let key = format!("case-expenses/{firm}/{id}/receipt.enc");
+    let hash = "0".repeat(64);
+    query!(
+        "INSERT INTO case_expense_receipts(firm_id,expense_id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted,data_key_encrypted)
+         VALUES({firm},{id},{key},{hash},10,'application/pdf',{name},{name})"
+    )
+    .insert()
+    .await?;
+    Ok(id)
+}
+
+/// The same expense before anyone attached proof of it, so it may not be billed yet.
+async fn expense_without_receipt(books: &Books, case_id: i64, incurred_on: &str, cents: i64) -> laravel::Result<i64> {
+    let firm = books.firm.id;
+    case_expenses::create(
         firm,
         case_expenses::NewExpense {
             legal_case_id: case_id,
@@ -214,17 +260,59 @@ async fn expense(books: &Books, case_id: i64, incurred_on: &str, cents: i64) -> 
             audit_user_id: books.admin.id,
         },
     )
-    .await?;
-    let name = laravel::crypt::encrypt_string("recibo.pdf")?;
-    let key = format!("case-expenses/{firm}/{id}/receipt.enc");
-    let hash = "0".repeat(64);
-    query!(
-        "INSERT INTO case_expense_receipts(firm_id,expense_id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted,data_key_encrypted)
-         VALUES({firm},{id},{key},{hash},10,'application/pdf',{name},{name})"
+    .await
+}
+
+/// A title to create; [`bill`] fills in what most tests leave alone.
+struct Bill<'a> {
+    kind: &'a str,
+    cents: i64,
+    due_on: &'a str,
+    category: &'a str,
+    competence: &'a str,
+    client: Option<i64>,
+    case_id: Option<i64>,
+}
+
+fn bill<'a>(kind: &'a str, cents: i64, due_on: &'a str) -> Bill<'a> {
+    let category = if kind == "receber" {
+        "honorarios_contratuais"
+    } else {
+        "custas_adiantadas"
+    };
+    Bill {
+        kind,
+        cents,
+        due_on,
+        category,
+        competence: "2026-01-01",
+        client: None,
+        case_id: None,
+    }
+}
+
+async fn add_title(books: &Books, bill: Bill<'_>) -> laravel::Result<i64> {
+    let ids = finance::create_titles(
+        books.firm.id,
+        finance::NewTitle {
+            kind: bill.kind,
+            category_id: category(books.firm.id, bill.category).await?,
+            default_account_id: None,
+            contact_id: bill.client,
+            legal_case_id: bill.case_id,
+            description: "Título de teste",
+            document_number: None,
+            issued_on: "2026-01-01",
+            due_on: bill.due_on,
+            competence_month: bill.competence,
+            amount_cents: bill.cents,
+            installments: 1,
+            created_by: books.member,
+            audit_user_id: books.admin.id,
+        },
     )
-    .insert()
     .await?;
-    Ok(id)
+    Ok(ids[0])
 }
 
 async fn title(
@@ -235,32 +323,42 @@ async fn title(
     client: Option<i64>,
     case_id: Option<i64>,
 ) -> laravel::Result<i64> {
-    let code = if kind == "receber" {
-        "honorarios_contratuais"
-    } else {
-        "custas_adiantadas"
-    };
-    let ids = finance::create_titles(
-        books.firm.id,
-        finance::NewTitle {
-            kind,
-            category_id: category(books.firm.id, code).await?,
-            default_account_id: None,
-            contact_id: client,
-            legal_case_id: case_id,
-            description: "Título de teste",
-            document_number: None,
-            issued_on: "2026-01-01",
-            due_on,
-            competence_month: "2026-01-01",
-            amount_cents: cents,
-            installments: 1,
-            created_by: books.member,
-            audit_user_id: books.admin.id,
+    add_title(
+        books,
+        Bill {
+            client,
+            case_id,
+            ..bill(kind, cents, due_on)
         },
     )
+    .await
+}
+
+/// Adds one permission to the user's profile in the firm.
+async fn grant(firm_id: i64, user_id: i64, key: &str) -> laravel::Result<()> {
+    let profile_id = query!("SELECT profile_id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
+        .scalar::<i64>()
+        .await?
+        .expect("profile");
+    let permission_id = query!("SELECT id FROM permissions WHERE key={key}")
+        .scalar::<i64>()
+        .await?
+        .expect("permission");
+    create!(ProfilePermission {
+        profile_id,
+        permission_id
+    })
     .await?;
-    Ok(ids[0])
+    Ok(())
+}
+
+/// Today in Brasília, as the pages count it.
+fn today() -> laravel::Result<laravel::time::civil::Date> {
+    Ok(laravel::now().in_tz("America/Sao_Paulo")?.date())
+}
+
+fn cents(value: &Value) -> i64 {
+    value.as_str().expect("cents").parse().expect("cents")
 }
 
 async fn settle(books: &Books, title_id: i64, cents: i64, paid_on: &str) -> laravel::Result<()> {

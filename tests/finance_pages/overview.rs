@@ -2,10 +2,6 @@ use super::*;
 use app::services::bank_reconciliation;
 use laravel::time::ToSpan;
 
-fn cents(value: &Value) -> i64 {
-    value.as_str().expect("cents").parse().expect("cents")
-}
-
 /// Titles late, due soon and paid today, and a statement waiting for reconciliation.
 async fn busy_day(books: &Books) -> laravel::Result<String> {
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();

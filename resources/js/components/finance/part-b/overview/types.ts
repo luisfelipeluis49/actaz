@@ -7,6 +7,8 @@ export type Balance = {
     overdue_count: number;
     soon_cents: string;
     soon_count: number;
+    /** Open titles due before the forecast's period. */
+    older_count: number;
 };
 export type PendingAccount = {
     account_id: number;

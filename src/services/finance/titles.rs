@@ -236,17 +236,20 @@ pub struct TitleBalance {
     /// Due from `today` to `soon`.
     pub soon_cents: i64,
     pub soon_count: i64,
+    /// Due before `since`.
+    pub older_count: i64,
 }
 
 /// What the firm has to receive and to pay, in one aggregate; no description is decrypted.
-pub async fn title_balances(firm_id: i64, today: Date, soon: Date) -> laravel::Result<Vec<TitleBalance>> {
+pub async fn title_balances(firm_id: i64, today: Date, soon: Date, since: Date) -> laravel::Result<Vec<TitleBalance>> {
     db::query!(
         "SELECT o.kind,
             sum(o.outstanding_cents)::bigint AS open_cents, count(*) AS open_count,
             COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on < {today}), 0)::bigint AS overdue_cents,
             count(*) FILTER (WHERE o.due_on < {today}) AS overdue_count,
             COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}), 0)::bigint AS soon_cents,
-            count(*) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}) AS soon_count
+            count(*) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}) AS soon_count,
+            count(*) FILTER (WHERE o.due_on < {since}) AS older_count
          FROM (
              SELECT t.kind, t.due_on, t.amount_cents - COALESCE((
                  SELECT sum(s.principal_cents) FROM finance_title_settlements s

@@ -59,11 +59,16 @@ export function BillingTiles(page: BillingPage) {
     );
 }
 
+/** How many are listed; restricted ones have a line of their own and are not in that number. */
+function summaryOf({ listing: { case_count: count, restricted } }: BillingPage): string {
+    return restricted ? text.casesAndRestricted(count, restricted.count) : text.cases(count);
+}
+
 export function BillingFilterBar({ page, filters }: { page: BillingPage; filters: Filters }) {
     const clients = page.listing.clients.map(({ id, name }) => ({ value: String(id), label: name }));
     return (
         <SmoothHeight className="[overflow-clip-margin:1.5rem]">
-            <FilterBar label={text.filters} filters={filters} summary={text.cases(page.listing.case_count)}>
+            <FilterBar label={text.filters} filters={filters} summary={summaryOf(page)}>
                 <FilterSearch name="q" label={text.search} placeholder={text.search} />
                 <FilterGroup>
                     <FilterSelect name="client_id" label={text.client} empty={text.anyClient} options={clients} />

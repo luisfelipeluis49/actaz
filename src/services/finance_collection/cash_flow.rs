@@ -74,7 +74,6 @@ struct StoredAgingRow {
     client_name: Option<String>,
     due_on: String,
     overdue_days: i64,
-    bucket: String,
     outstanding_cents: String,
     description: Encrypted<String>,
     legal_case_id: Option<i64>,
@@ -265,11 +264,41 @@ fn period_key(date: Date, grouping: &str) -> String {
     }
 }
 
+/// The delinquency range of a title this many days overdue.
+pub fn aging_bucket(overdue_days: i64) -> &'static str {
+    match overdue_days {
+        ..=30 => "1–30",
+        31..=60 => "31–60",
+        61..=90 => "61–90",
+        _ => ">90",
+    }
+}
+
+/// What [`aging`] adds up to in each range, in one query that reads no description.
+pub async fn aging_totals(firm_id: i64, today: Date) -> laravel::Result<BTreeMap<&'static str, i64>> {
+    let days = db::query!(
+        "SELECT o.overdue_days, sum(o.outstanding_cents)::bigint
+         FROM (
+             SELECT ({today}::date-t.due_on)::bigint AS overdue_days, t.amount_cents - COALESCE((
+                 SELECT sum(s.principal_cents) FROM finance_title_settlements s
+                 WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL
+             ), 0) AS outstanding_cents
+             FROM finance_titles t
+             WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on<{today}::date
+         ) o GROUP BY o.overdue_days"
+    )
+    .select_as::<(i64, i64)>()
+    .await?;
+    let mut totals = BTreeMap::new();
+    for (overdue_days, cents) in days {
+        *totals.entry(aging_bucket(overdue_days)).or_insert(0) += cents;
+    }
+    Ok(totals)
+}
+
 pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> {
     let rows = db::query!("SELECT t.id AS title_id,l.contact_id,c.name AS client_name,t.due_on::text AS due_on,
         ({today}::date-t.due_on)::bigint AS overdue_days,
-        CASE WHEN ({today}::date-t.due_on) <= 30 THEN '1–30' WHEN ({today}::date-t.due_on) <= 60 THEN '31–60'
-             WHEN ({today}::date-t.due_on) <= 90 THEN '61–90' ELSE '>90' END AS bucket,
         (t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents,
         t.description,l.legal_case_id
         FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
@@ -286,7 +315,7 @@ pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> 
             client_name: row.client_name.or_else(|| Some("Sem cliente vinculado".into())),
             due_on: row.due_on,
             overdue_days: row.overdue_days,
-            bucket: row.bucket,
+            bucket: aging_bucket(row.overdue_days).to_owned(),
             outstanding_cents: row.outstanding_cents,
             description: row.description.as_str().to_owned(),
             case_reference: None,

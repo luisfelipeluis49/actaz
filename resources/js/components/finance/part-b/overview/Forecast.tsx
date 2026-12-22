@@ -7,33 +7,31 @@ import { buttonClasses, Section, SectionLink } from '../../../ui';
 import { type Flow, flowOf } from '../cash-flow/flow';
 import { FlowChart, Legend } from '../cash-flow/FlowChart';
 import { LowBalance } from '../cash-flow/FlowHead';
-import { addDays } from '../dates';
 import { isZero, money } from '../money';
 import type { OverviewPage } from './types';
 
 const LINK = 'ax-focus-ring rounded-control underline decoration-border-strong underline-offset-4';
 
-type LateProps = Pick<OverviewPage, 'today' | 'receivable' | 'payable'> & { overdue: Flow['overdue']; from: string };
+type LateProps = Pick<OverviewPage, 'receivable' | 'payable'> & { overdue: Flow['overdue']; from: string };
 
-/** The forecast counts only the late titles of its period, so say which and open exactly those. */
-function LateNote({ overdue, from, today, receivable, payable }: LateProps) {
-    if (isZero(receivable.overdue_cents) && isZero(payable.overdue_cents)) return null;
-    const sides = [
-        { kind: 'receber', cents: overdue?.projectedIn ?? '0', all: receivable.overdue_cents },
-        { kind: 'pagar', cents: overdue?.projectedOut ?? '0', all: payable.overdue_cents },
-    ];
-    const counted = sides.filter(({ cents }) => !isZero(cents));
-    const older = sides.some(({ cents, all }) => BigInt(all) > BigInt(cents));
-    const period = `due_from=${from}&due_until=${addDays(today, -1)}`;
-    if (counted.length === 0) return <p className="mt-3 text-xs text-foreground-muted">{text.lateNone}</p>;
+/** The forecast counts only the late titles of its period, so say which and open those. */
+function LateNote({ overdue, from, receivable, payable }: LateProps) {
+    const counted = [
+        { kind: 'receber', cents: overdue?.projectedIn ?? '0' },
+        { kind: 'pagar', cents: overdue?.projectedOut ?? '0' },
+    ].filter(({ cents }) => !isZero(cents));
+    const older = receivable.older_count + payable.older_count > 0;
+    if (counted.length === 0) {
+        return older ? <p className="mt-3 text-xs text-foreground-muted">{text.lateNone}</p> : null;
+    }
     return (
         <p className="mt-3 text-xs text-foreground-muted">
             {text.lateCounted}{' '}
             {counted.map(({ kind, cents }, index) => (
                 <span key={kind}>
-                    {index > 0 && ' e '}
-                    <Link href={`/erp/financeiro/titulos?kind=${kind}&${period}`} className={LINK}>
-                        {money(cents)} a {kind}
+                    {index > 0 && text.lateAnd}
+                    <Link href={`/erp/financeiro/titulos?kind=${kind}&overdue=true&due_from=${from}`} className={LINK}>
+                        {text.lateSide(money(cents), kind)}
                     </Link>
                 </span>
             ))}
@@ -66,7 +64,6 @@ export function Forecast({ flow: { rows, filters }, today, receivable, payable }
                         <LateNote
                             overdue={flow.overdue}
                             from={filters.from}
-                            today={today}
                             receivable={receivable}
                             payable={payable}
                         />

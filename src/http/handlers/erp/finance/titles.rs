@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
+use crate::services::finance::FinanceTitle;
 use crate::services::sod::{self, SodRule};
 use crate::services::{crm_funnel::field_error, finance, finance_collection};
 
@@ -62,8 +63,7 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
     let kind = kind.as_str();
-    let mut titles = masked_titles(&user, ctx.firm.id, kind).await?;
-    apply_title_filters(&mut titles, &filters);
+    let (titles, case_label) = filtered_titles(&user, ctx.firm.id, kind, &filters).await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let categories = finance::categories(ctx.firm.id).await?;
     let settlements = finance::title_settlements(ctx.firm.id, kind).await?;
@@ -78,7 +78,8 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
             firm => ctx.firm,
             kind => kind,
             filters => json!({"status":filters.status,"overdue":filters.overdue,"due_from":filters.due_from,
-                "due_until":filters.due_until,"category_id":filters.category_id,"contact_id":filters.contact_id}),
+                "due_until":filters.due_until,"category_id":filters.category_id,"contact_id":filters.contact_id,"legal_case_id":filters.legal_case_id}),
+            case_label => case_label,
             accounts => accounts,
             categories => categories,
             titles => titles,
@@ -148,8 +149,7 @@ pub(super) async fn export_titles(
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
-    let mut titles = masked_titles(&user, ctx.firm.id, &kind).await?;
-    apply_title_filters(&mut titles, &filters);
+    let (titles, _) = filtered_titles(&user, ctx.firm.id, &kind, &filters).await?;
     let row_count = titles.len();
     let mut csv = vec!["id,tipo,categoria,descricao,documento,vencimento,competencia,valor_centavos,pago_centavos,saldo_centavos,status,contato,processo".to_owned()];
     for title in titles {
@@ -391,7 +391,7 @@ async fn finance_title_kind(firm_id: i64, title_id: i64) -> laravel::Result<Stri
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result<Vec<finance::FinanceTitle>> {
+pub(super) async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitle>> {
     let mut titles = finance::titles(firm_id, kind).await?;
     for title in &mut titles {
         let Some(case_id) = title.legal_case_id else { continue };

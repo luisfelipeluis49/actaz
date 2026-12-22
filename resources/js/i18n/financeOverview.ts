@@ -30,6 +30,8 @@ export const financeOverviewText = {
     forecastLink: 'Fluxo de caixa',
     lateCounted: 'A previsão conta os vencidos dos últimos 30 dias:',
     lateOlder: 'Os mais antigos ficam de fora.',
+    lateAnd: ' e ',
+    lateSide: (amount: string, kind: string) => `${amount} a ${kind}`,
     lateNone: 'Os vencidos há mais de 30 dias não entram na previsão.',
     forecastEmpty: 'Nenhum movimento neste período. Cadastre contas a pagar e a receber para ver a previsão.',
     forecastAction: 'Ir para contas a pagar e receber',

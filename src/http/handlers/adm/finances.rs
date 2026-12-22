@@ -15,13 +15,17 @@ use crate::services::{bank_reconciliation, finance, finance_books, finance_colle
 
 /// How far ahead "due soon" looks.
 const SOON_DAYS: i64 = 7;
+/// The cash flow page's default period, before and after today.
+const FLOW_PAST_DAYS: i64 = 30;
+const FLOW_AHEAD_DAYS: i64 = 90;
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let soon = shifted(today, SOON_DAYS)?;
-    let balances = finance::title_balances(ctx.firm.id, today, soon).await?;
+    let since = shifted(today, -FLOW_PAST_DAYS)?;
+    let balances = finance::title_balances(ctx.firm.id, today, soon, since).await?;
     let (cash, flow) = cash_blocks(ctx.firm.id, today).await?;
     let pending_lines = bank_reconciliation::pending_by_account(ctx.firm.id).await?;
     let month = finance_books::month_result(ctx.firm.id, &today.to_string()[..7]).await?;
@@ -52,8 +56,8 @@ fn shifted(day: Date, days: i64) -> laravel::Result<Date> {
 
 /// Today's cash and the forecast, over the cash flow page's default period so both show the same numbers.
 async fn cash_blocks(firm_id: i64, today: Date) -> laravel::Result<(Value, Value)> {
-    let from = shifted(today, -30)?.to_string();
-    let until = shifted(today, 90)?.to_string();
+    let from = shifted(today, -FLOW_PAST_DAYS)?.to_string();
+    let until = shifted(today, FLOW_AHEAD_DAYS)?.to_string();
     let rows = finance_collection::cash_flow(firm_id, &from, &until, "day", None).await?;
     let held = finance_collection::current_account_balance(firm_id, None)
         .await?
@@ -73,17 +77,15 @@ fn balance_of(balances: &[finance::TitleBalance], kind: &str) -> Value {
         "open_cents":balance.open_cents.to_string(),"open_count":balance.open_count,
         "overdue_cents":balance.overdue_cents.to_string(),"overdue_count":balance.overdue_count,
         "soon_cents":balance.soon_cents.to_string(),"soon_count":balance.soon_count,
+        "older_count":balance.older_count,
     })
 }
 
 /// The delinquency page's ranges, as sums only.
-async fn aging_block(firm_id: i64, today: Date) -> laravel::Result<BTreeMap<String, String>> {
-    let mut totals = BTreeMap::<String, i128>::new();
-    for row in finance_collection::aging(firm_id, today).await? {
-        *totals.entry(row.bucket).or_default() += row.outstanding_cents.parse::<i128>().unwrap_or(0);
-    }
+async fn aging_block(firm_id: i64, today: Date) -> laravel::Result<BTreeMap<&'static str, String>> {
+    let totals = finance_collection::aging_totals(firm_id, today).await?;
     Ok(totals
         .into_iter()
-        .map(|(bucket, total)| (bucket, total.to_string()))
+        .map(|(bucket, cents)| (bucket, cents.to_string()))
         .collect())
 }

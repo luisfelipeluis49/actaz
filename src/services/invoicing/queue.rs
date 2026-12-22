@@ -18,6 +18,20 @@ pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
     Ok(rows)
 }
 
+/// [`queue`] summed by case: (case, minutes, cents). Each entry is rounded on its own, as the queue does.
+pub async fn unbilled_time_by_case(firm_id: i64) -> laravel::Result<Vec<(i64, i64, i64)>> {
+    db::query!(
+        "SELECT te.legal_case_id, sum(te.minutes)::bigint,
+           sum(trunc((te.rate_cents_snapshot::numeric * te.minutes + 30) / 60))::bigint
+         FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
+         WHERE te.firm_id={firm_id} AND te.status='aprovado' AND te.billable AND te.invoice_id IS NULL AND c.contact_type='client'
+         GROUP BY te.legal_case_id"
+    )
+    .select_as::<(i64, i64, i64)>()
+    .await
+}
+
 pub async fn expense_queue(firm_id: i64) -> laravel::Result<Vec<ExpenseQueueRow>> {
     let clients = db::query!(
         "SELECT DISTINCT lc.contact_id FROM case_expenses e

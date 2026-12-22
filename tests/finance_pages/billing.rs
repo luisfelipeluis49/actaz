@@ -108,9 +108,14 @@ async fn filters_narrow_the_list_without_placing_restricted_amounts(app: Applica
     assert_eq!(listing["restricted"], Value::Null);
     assert_eq!(listing["unassigned"], Value::Null);
 
+    // Restricted work cannot be told apart case by case, so the filter leaves all of it out of every total.
     let listing = page(&app, &books.admin, &format!("{BILLING}?pending=true")).await?["listing"].clone();
     assert_eq!(listing["case_count"], 2);
-    assert_eq!(listing["restricted"]["count"], 1);
+    assert_eq!(listing["restricted"], Value::Null);
+    assert_eq!(listing["unassigned"], Value::Null);
+    assert_eq!(listing["totals"]["time_cents"], "35000");
+    assert_eq!(listing["totals"]["invoiced_cents"], "593100");
+    assert_eq!(listing["totals"]["open_cents"], "518100");
     Ok(())
 }
 

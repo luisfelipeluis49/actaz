@@ -1,24 +1,5 @@
 use super::*;
 use crate::common::members::member_with_permissions;
-use app::models::ProfilePermission;
-
-/// Lets the seeded user's profile see the firm's finances, without managing them.
-async fn grant_view(firm_id: i64, user_id: i64) -> laravel::Result<()> {
-    let profile_id = query!("SELECT profile_id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-        .scalar::<i64>()
-        .await?
-        .expect("profile");
-    let permission_id = query!("SELECT id FROM permissions WHERE key='finance.view'")
-        .scalar::<i64>()
-        .await?
-        .expect("permission");
-    create!(ProfilePermission {
-        profile_id,
-        permission_id
-    })
-    .await?;
-    Ok(())
-}
 
 #[laravel::test]
 async fn people_without_finance_view_are_refused_on_both_pages(app: Application) -> laravel::Result<()> {
@@ -40,7 +21,7 @@ async fn a_supervised_lawyer_who_only_views_sees_no_unbilled_or_restricted_data(
 ) -> laravel::Result<()> {
     let books = books().await?;
     let supervised = user("supervisionado").await?;
-    grant_view(books.firm.id, supervised.id).await?;
+    grant(books.firm.id, supervised.id, "finance.view").await?;
     query!("UPDATE legal_cases SET confidentiality_level='confidencial' WHERE id={books.case_c}")
         .update()
         .await?;
@@ -99,5 +80,22 @@ async fn another_firm_sees_none_of_these_books(app: Application) -> laravel::Res
         .acting_as(&outsider)
         .await
         .assert_status(404);
+    Ok(())
+}
+
+/// The empty state's "Ir para Processos" is offered only to who may open that list.
+#[laravel::test]
+async fn finance_view_alone_opens_no_case_list_and_names_no_case(app: Application) -> laravel::Result<()> {
+    let books = books().await?;
+    let viewer = member_with_permissions(&books.firm, &["finance.view"]).await?;
+    app.get("/erp/juridico/processos")
+        .acting_as(&viewer)
+        .await
+        .assert_status(403);
+    let props = page(&app, &viewer, BILLING).await?;
+    assert_eq!(props["listing"]["case_count"], 0);
+    assert_eq!(props["listing"]["restricted"]["count"], 4);
+    let permissions = props["auth"]["permissions"].as_array().expect("permissions");
+    assert!(permissions.iter().all(|permission| permission != "law.cases.view"));
     Ok(())
 }

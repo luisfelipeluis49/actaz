@@ -16,6 +16,9 @@ export const hoursOf = (minutes: number) => `${Math.floor(minutes / 60)}:${Strin
 export const receivablesHref = (client: number | null) =>
     client === null ? `${TITLES_URL}?kind=receber` : `${TITLES_URL}?kind=receber&contact_id=${client}`;
 
+/** The titles that are wholly or partly the case's: its sucumbência, its invoices and its reimbursements. */
+export const caseTitlesHref = (caseId: number) => `${TITLES_URL}?kind=receber&legal_case_id=${caseId}`;
+
 /** The expenses of the case when the person may open them by case; otherwise the client's pending ones. */
 export function expensesHref(caseId: number, client: number | null, canLog: boolean): string {
     if (canLog) return `${EXPENSES_URL}?case_id=${caseId}`;

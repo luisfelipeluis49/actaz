@@ -136,11 +136,11 @@ fn order_of(case: &CasePosition) -> (Reverse<i64>, Reverse<i64>, Reverse<i64>, S
     )
 }
 
-/// A client or a search would say whose the restricted amounts are, so either one leaves them out.
+/// Restricted work is shown only in the unfiltered list. A client or a search would say whose the amounts
+/// are; "only with something to bill" cannot be applied case by case, as the difference would reveal one.
 fn restricted_of(filters: &Filters, count: usize, figures: Figures) -> Option<(usize, Figures)> {
-    let narrowed = filters.client_id.is_some() || !filters.search.trim().is_empty();
-    let shown = count > 0 && !narrowed && (!filters.pending || figures.to_bill_cents() > 0);
-    shown.then_some((count, figures))
+    let unfiltered = filters.client_id.is_none() && !filters.pending && filters.search.trim().is_empty();
+    (count > 0 && unfiltered).then_some((count, figures))
 }
 
 /// Receivables without a case have nothing to bill and no text to search.

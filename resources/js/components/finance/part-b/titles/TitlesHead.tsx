@@ -1,3 +1,4 @@
+import { caseBillingText as billingText } from '../../../../i18n/caseBilling';
 import { SmoothHeight } from '../../../motion';
 import {
     FilterBar,
@@ -73,8 +74,8 @@ export function TitlesTiles({ kind, totals, titles, today }: TilesProps) {
 }
 
 export function useTitleFilters(kind: TitleKind, current: TitleFilters): Filters {
-    const { status, category_id, contact_id, due_from, due_until, overdue } = current;
-    const values = { status, category_id, contact_id, due_from, due_until, overdue };
+    const { status, category_id, contact_id, legal_case_id, due_from, due_until, overdue } = current;
+    const values = { status, category_id, contact_id, legal_case_id, due_from, due_until, overdue };
     return useFilters(TITLES_URL, values, { fixed: { kind } });
 }
 
@@ -85,9 +86,10 @@ const STATUS = [
     { value: 'cancelado', label: 'Cancelado' },
 ];
 
-type BarProps = { filters: Filters; categories: TitleCategory[]; titles: FinanceTitle[] };
+type BarProps = { filters: Filters; categories: TitleCategory[]; titles: FinanceTitle[]; caseLabel: string | null };
 
-export function TitlesFilterBar({ filters, categories, titles }: BarProps) {
+export function TitlesFilterBar({ filters, categories, titles, caseLabel }: BarProps) {
+    const chosenCase = filters.values.legal_case_id;
     const contact = filters.values.contact_id;
     const contactName = titles[0]?.contact_name;
     return (
@@ -114,6 +116,9 @@ export function TitlesFilterBar({ filters, categories, titles }: BarProps) {
                     <FilterDate name="due_until" label="até" min={filters.values.due_from || undefined} />
                 </FilterGroup>
                 <FilterToggle name="overdue" label="Só vencidos" />
+                {chosenCase && (
+                    <FilterToggle name="legal_case_id" value={chosenCase} label={billingText.caseFilter(caseLabel)} />
+                )}
             </FilterBar>
         </SmoothHeight>
     );

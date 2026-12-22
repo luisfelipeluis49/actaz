@@ -1,0 +1,112 @@
+//! The titles page filtered by case, which the billing page's amounts open.
+
+use super::*;
+use crate::common::members::member_with_permissions;
+
+const TITLES: &str = "/erp/financeiro/titulos";
+
+/// An award of sucumbência on case B, owed by the other side.
+async fn sucumbencia(books: &Books) -> laravel::Result<()> {
+    let opposing = client_named(books.firm.id, "Parte Contrária").await?;
+    let event = case_fees::create_event(
+        books.firm.id,
+        case_fees::NewFeeEvent {
+            case_id: books.case_b,
+            agreement_id: None,
+            kind: "sucumbencia",
+            amount_cents: 250_000,
+            recognition_on: "2027-02-01",
+            client_contact_id: None,
+            opposing_contact_id: Some(opposing),
+            responsible_membership_id: Some(books.member),
+            evidence_reference: Some("Acórdão de teste"),
+            membership_id: books.member,
+            actor_id: books.admin.id,
+        },
+    )
+    .await?;
+    case_fees::transition_event(
+        books.firm.id,
+        event,
+        "a_receber",
+        "2099-01-01",
+        "Liquidação de teste",
+        None,
+        books.member,
+        books.admin.id,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn of_case(app: &Application, user: &User, case_id: i64) -> laravel::Result<Value> {
+    page(app, user, &format!("{TITLES}?kind=receber&legal_case_id={case_id}")).await
+}
+
+/// The open amounts of the listed titles, and the names that owe them.
+fn listed(props: &Value) -> (Vec<i64>, Vec<String>) {
+    let rows = props["titles"].as_array().expect("titles");
+    let mut open: Vec<i64> = rows.iter().map(|row| cents(&row["outstanding_cents"])).collect();
+    open.sort_unstable();
+    let owed_by = rows
+        .iter()
+        .filter_map(|row| row["contact_name"].as_str().map(str::to_owned))
+        .collect();
+    (open, owed_by)
+}
+
+/// Sucumbência is owed by the other side, and invoices and reimbursements span cases: all are the case's.
+#[laravel::test]
+async fn a_case_filter_lists_every_title_that_is_wholly_or_partly_the_cases(app: Application) -> laravel::Result<()> {
+    let books = books().await?;
+    sucumbencia(&books).await?;
+
+    let b = of_case(&app, &books.admin, books.case_b).await?;
+    let (open, owed_by) = listed(&b);
+    // The reimbursement over A and B (R$ 150,00 open) and the award.
+    assert_eq!(open, [15_000, 250_000]);
+    assert!(owed_by.iter().any(|name| name == "Parte Contrária"));
+    assert_eq!(b["case_label"], "Ação Beta");
+    assert_eq!(b["filters"]["legal_case_id"], books.case_b);
+    let c = of_case(&app, &books.admin, books.case_c).await?;
+    // The invoice over A and C, whole.
+    assert_eq!(listed(&c).0, [838_500]);
+    assert_eq!(c["totals"]["open_cents"], "838500");
+    let a = of_case(&app, &books.admin, books.case_a).await?;
+    assert_eq!(listed(&a).0, [15_000, 838_500]);
+    Ok(())
+}
+
+/// A hidden case answers exactly like an id that does not exist.
+#[laravel::test]
+async fn a_case_the_person_may_not_open_filters_to_nothing(app: Application) -> laravel::Result<()> {
+    let books = books().await?;
+    let supervised = user("supervisionado").await?;
+    grant(books.firm.id, supervised.id, "finance.view").await?;
+    grant(books.firm.id, supervised.id, "exportar.dados").await?;
+    query!("UPDATE legal_cases SET confidentiality_level='confidencial' WHERE id={books.case_c}")
+        .update()
+        .await?;
+
+    let without_filters = |mut props: Value| {
+        props.as_object_mut().expect("props").remove("filters");
+        props
+    };
+    let unknown = without_filters(of_case(&app, &supervised, 999_999).await?);
+    assert_eq!(unknown["titles"], Value::Array(Vec::new()));
+    assert_eq!(unknown["case_label"], Value::Null);
+    assert_eq!(unknown["totals"]["open_cents"], "0");
+    for hidden in [books.case_c, books.sealed] {
+        assert_eq!(without_filters(of_case(&app, &supervised, hidden).await?), unknown);
+        let url = format!("{TITLES}.csv?kind=receber&legal_case_id={hidden}");
+        let response = app.get(url).acting_as(&supervised).await;
+        response.assert_ok();
+        assert_eq!(response.text().trim().lines().count(), 1);
+    }
+    let other = Firm::factory().create().await?;
+    let outsider = member_with_permissions(&other, &["finance.view", "law.cases.view"]).await?;
+    let foreign = of_case(&app, &outsider, books.case_a).await?;
+    assert_eq!(foreign["titles"], Value::Array(Vec::new()));
+    assert_eq!(foreign["case_label"], Value::Null);
+    Ok(())
+}
