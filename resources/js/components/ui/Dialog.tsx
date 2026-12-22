@@ -1,5 +1,7 @@
 import { type MouseEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
+import { followHeight } from '../motion/flow';
+import { fold, grow, type GrowOptions, release } from '../motion/surface';
 import { cn, focusFirst } from './cn';
 import { type GlassMode, glassModeFor } from './GlassSurface';
 import { CloseIcon } from './icons';
@@ -27,19 +29,53 @@ const SIZES: Record<DialogSize, string> = { sm: 'max-w-sm', md: 'max-w-lg', lg: 
 
 type Close = () => void;
 
-export function useModal(ref: RefObject<HTMLDialogElement | null>, open: boolean) {
+/** The surface follows its content: a longer form or fewer results never make it jump. */
+function followContent(dialog: HTMLDialogElement) {
+    const content = dialog.querySelector<HTMLElement>(':scope > [data-morph]');
+    return content ? followHeight(dialog, content) : () => undefined;
+}
+
+/**
+ * Opens the dialog out of the control that was pressed (or `origin`), moves the focus in and gives
+ * it back on close. Its content folds back through `ModalContent`.
+ */
+export function useModal(ref: RefObject<HTMLDialogElement | null>, open: boolean, origin?: () => GrowOptions['from']) {
     const restoreRef = useRef<HTMLElement | null>(null);
+    const originRef = useRef(origin);
     useEffect(() => {
         const dialog = ref.current;
         if (!dialog || !open) return undefined;
         restoreRef.current = document.activeElement as HTMLElement | null;
         if (!dialog.open) dialog.showModal?.();
         focusFirst(dialog);
+        grow(dialog, { from: originRef.current?.() });
+        const stop = followContent(dialog);
         return () => {
+            stop();
             if (dialog.open) dialog.close();
+            release(dialog);
             restoreRef.current?.focus?.();
         };
     }, [ref, open]);
+}
+
+/**
+ * What a modal shows while it is open. As it goes, the dialog folds back into its control: the
+ * layout effect's cleanup runs while the content is still in the document.
+ */
+export function ModalContent({ className, children }: { className?: string; children: ReactNode }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const dialog = ref.current?.closest('dialog');
+        return () => {
+            if (dialog?.open) fold(dialog);
+        };
+    }, []);
+    return (
+        <div ref={ref} data-morph className={className}>
+            {children}
+        </div>
+    );
 }
 
 export function useCloseEvents(ref: RefObject<HTMLDialogElement | null>, onClose: Close, open: boolean) {
@@ -122,7 +158,14 @@ function DialogContent({ ids, title, description, footer, closeLabel, onClose, c
     return (
         <>
             <DialogHeader {...ids} title={title} description={description} closeLabel={closeLabel} onClose={onClose} />
-            <div className="max-h-[65vh] overflow-y-auto border-y border-border bg-surface px-6 py-5">{children}</div>
+            {children && (
+                <div
+                    data-morph-scroll
+                    className="max-h-[65vh] overflow-y-auto border-y border-border bg-surface px-6 py-5"
+                >
+                    {children}
+                </div>
+            )}
             {footer && <footer className="flex justify-end gap-2 bg-surface-subtle px-6 py-4">{footer}</footer>}
         </>
     );
@@ -166,7 +209,11 @@ export function Dialog({
             data-glass-mode={mode}
             className={cn(DIALOG_CLASS, SIZES[size], className)}
         >
-            {open && <DialogContent {...props} ids={ids} closeLabel={closeLabel} />}
+            {open && (
+                <ModalContent>
+                    <DialogContent {...props} ids={ids} closeLabel={closeLabel} />
+                </ModalContent>
+            )}
         </dialog>
     );
 }

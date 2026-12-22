@@ -5,6 +5,9 @@ import { CommandMenu, useTheme } from '../../components/ui';
 import { buildCommandGroups } from './commands';
 import type { NavSection } from './nav';
 
+/** The palette opens out of the search bar, also when the shortcut opens it. */
+const searchBar = () => document.querySelector<HTMLElement>('[data-shell="search-button"]');
+
 type Props = { sections: NavSection[]; open: boolean; onOpenChange: (open: boolean) => void };
 
 /** Command-shortcut search over the same permission-filtered links as the sidebar, plus quick actions. */
@@ -24,6 +27,7 @@ export function ErpCommandMenu({ sections, open, onOpenChange }: Props) {
             groups={groups}
             open={open}
             onOpenChange={onOpenChange}
+            origin={searchBar}
             label="Buscar no ActaZ"
             placeholder="Buscar páginas e ações…"
         />

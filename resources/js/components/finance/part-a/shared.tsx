@@ -121,7 +121,7 @@ export function FinanceTable({
             tabIndex={0}
             data-surface="solid"
             className={cn(
-                'ax-focus-ring max-w-full overflow-x-auto rounded-card border border-border bg-surface',
+                'ax-focus-ring relative max-w-full overflow-x-auto rounded-card border border-border bg-surface shadow-elev-1',
                 className,
             )}
         >

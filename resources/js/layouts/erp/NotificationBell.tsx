@@ -2,6 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { GlassButton, type GlassButtonProps } from '../../components/liquid-glass';
+import { Lively, Pop, Swap } from '../../components/motion';
 import { Badge, Button, buttonClasses, Popover } from '../../components/ui';
 import {
     badgeCount,
@@ -83,7 +84,7 @@ function BellHeader({ unreadCount }: { unreadCount: number }) {
                     Notificações
                 </h2>
                 <p className="text-xs text-foreground-muted" data-bell="count">
-                    {unreadCountText(unreadCount)}
+                    <Swap value={unreadCount}>{unreadCountText(unreadCount)}</Swap>
                 </p>
             </div>
             {unreadCount > 0 && (
@@ -113,14 +114,14 @@ function BellList({ notifications, onNavigate }: { notifications: InAppNotificat
         );
     }
     return (
-        <ul
+        <Lively
             aria-label="Notificações não lidas"
             className="max-h-[min(60vh,28rem)] divide-y divide-border overflow-y-auto rounded-control border border-border bg-surface"
         >
             {notifications.map((item) => (
                 <BellItem key={item.id} item={item} onNavigate={onNavigate} />
             ))}
-        </ul>
+        </Lively>
     );
 }
 
@@ -138,13 +139,15 @@ function BellTrigger({ unreadCount, ...popoverProps }: TriggerProps) {
                 className="w-10 !px-0"
             />
             {unreadCount > 0 && (
-                <span
-                    aria-hidden="true"
-                    data-bell="badge"
-                    className="pointer-events-none absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-danger px-1 text-[0.6875rem] leading-none font-semibold text-danger-foreground tabular-nums"
-                >
-                    {badgeCount(unreadCount)}
-                </span>
+                <Pop className="pointer-events-none absolute -top-1 -right-1">
+                    <span
+                        aria-hidden="true"
+                        data-bell="badge"
+                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-danger px-1 text-[0.6875rem] leading-none font-semibold text-danger-foreground tabular-nums"
+                    >
+                        <Swap value={badgeCount(unreadCount)}>{badgeCount(unreadCount)}</Swap>
+                    </span>
+                </Pop>
             )}
         </span>
     );

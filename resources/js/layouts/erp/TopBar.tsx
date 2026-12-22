@@ -9,9 +9,12 @@ import {
 } from '../../components/liquid-glass/glass-dropdown-menu';
 import { useCommandShortcut } from '../../components/ui';
 import type { InAppNotification } from '../../i18n/notifications';
+import { Breadcrumb } from './Breadcrumb';
 import { ShellIcon } from './icons';
 import type { NavSection } from './nav';
+import { currentPathOf } from './NavList';
 import { NotificationBell } from './NotificationBell';
+import { crumbsOf, placeOf } from './place';
 import { useShellProps } from './useShell';
 
 type TopBarProps = {
@@ -22,22 +25,6 @@ type TopBarProps = {
     notifications: InAppNotification[];
     unreadCount: number;
 };
-
-/** Area names by URL prefix (longest prefix first); pages outside them show no label. */
-const AREAS: Array<[string, string]> = [
-    ['/erp/juridico', 'Jurídico'],
-    ['/erp/crm', 'CRM'],
-    ['/erp/financeiro', 'Financeiro'],
-    ['/erp/administracao', 'Administração'],
-    ['/erp/notificacoes', 'Notificações'],
-    ['/erp', 'Início'],
-];
-
-export function areaLabel(url: string): string | null {
-    const path = url.split('?')[0];
-    const match = AREAS.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
-    return match ? match[1] : null;
-}
 
 /** Quick-create destinations; only those the user's sidebar already offers are shown. */
 const QUICK_LINKS = [
@@ -80,18 +67,17 @@ function SearchButton({ onOpenSearch }: { onOpenSearch: () => void }) {
             onClick={onOpenSearch}
             aria-keyshortcuts={shortcut.aria}
             aria-haspopup="dialog"
-            aria-label="Buscar ou executar um comando"
             data-shell="search-button"
             icon={<ShellIcon name="search" className="size-4" />}
             iconPosition="start"
-            className="w-full justify-start font-normal text-foreground-muted max-sm:w-10 max-sm:!px-0"
+            className="w-full justify-start !font-normal !text-foreground-muted max-sm:w-10 max-sm:!px-0 sm:!pr-2.5 sm:!pl-4"
         >
             <span className="max-sm:sr-only sm:flex-1 sm:text-left">Buscar ou executar um comando…</span>
             <span aria-hidden="true" className="ml-auto hidden gap-1 sm:flex" data-shell="search-shortcut">
                 {shortcut.label.map((key) => (
                     <kbd
                         key={key}
-                        className="rounded-md border border-border bg-surface/60 px-1.5 font-sans text-xs text-foreground-muted"
+                        className="grid h-6 min-w-6 place-items-center rounded-md bg-foreground/8 px-1.5 font-mono text-xs font-medium text-foreground-muted"
                     >
                         {key}
                     </kbd>
@@ -122,25 +108,27 @@ function NewMenu({ links }: { links: ReturnType<typeof availableQuickLinks> }) {
 }
 
 /**
- * Plain, transparent top bar over the app's light field (one 40 px row): Menu (below `lg`) and
- * the area label on the left, the search trigger as the bar's main control in the middle, the
- * notification bell and the primary "Novo" menu on the right.
+ * Top bar (one 40 px row over a blurred page tint, so what scrolls under it never reads through):
+ * where you are on the left, the search trigger centred whatever the trail's length, then the
+ * bell and the primary "Novo" menu. Below `lg` the Menu button replaces the trail.
  */
 export function TopBar({ notifications, unreadCount, ...actions }: TopBarProps) {
     const { url, sections } = useShellProps();
-    const area = areaLabel(url);
+    const crumbs = crumbsOf(placeOf(sections, currentPathOf(url)));
     return (
         <header
             data-shell="topbar"
-            className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-2 border-b border-border/70 px-3 sm:gap-3 sm:px-6 print:hidden"
+            className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-2 border-b border-border/70 px-3 sm:gap-3 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_minmax(0,1fr)] lg:gap-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,35rem)_minmax(0,1fr)] print:hidden"
         >
             <MenuButton {...actions} />
-            {area && <p className="hidden shrink-0 text-sm font-medium text-foreground-muted lg:block">{area}</p>}
-            <div className="mx-auto min-w-0 flex-1 max-sm:flex-none sm:max-w-[560px]">
+            <Breadcrumb crumbs={crumbs} className="hidden lg:block" />
+            <div className="min-w-0 flex-1 max-sm:flex-none">
                 <SearchButton onOpenSearch={actions.onOpenSearch} />
             </div>
-            <NotificationBell notifications={notifications} unreadCount={unreadCount} />
-            <NewMenu links={availableQuickLinks(sections)} />
+            <div className="flex shrink-0 items-center justify-end gap-2 max-sm:ml-auto sm:gap-3">
+                <NotificationBell notifications={notifications} unreadCount={unreadCount} />
+                <NewMenu links={availableQuickLinks(sections)} />
+            </div>
         </header>
     );
 }

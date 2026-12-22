@@ -63,18 +63,26 @@
 
 /* Raw semantic tokens. Hex only: tests/ui-tokens-contrast.test.mjs parses these blocks. */
 :root {
-    --ax-background: #f2f4ef;
-    --ax-surface: #ffffff;
+    --ax-background: #e9ede3;
+    --ax-surface: #fbfcf9;
     --ax-surface-elevated: #ffffff;
-    --ax-surface-subtle: #ebf0e8;
+    --ax-surface-subtle: #f1f4ec;
+    --ax-input: #f1f4ec;
     --ax-foreground: #10231d;
     --ax-foreground-muted: #4f5f58;
-    --ax-border: #dfe6db;
-    --ax-border-strong: #74857c;
+    --ax-border: #d9e1d3;
+    --ax-border-strong: #7a8b82;
     --ax-ring: #1f7a4f;
     --ax-primary: #0f3d33;
     --ax-primary-hover: #17503f;
     --ax-primary-foreground: #ffffff;
+    /* Pill buttons (#391): the tinted pill's light falls from top to bottom, the clear pill is near white. */
+    --ax-primary-top: #1c5a4a;
+    --ax-primary-bottom: #0a2e26;
+    --ax-control-top: #ffffff;
+    --ax-control-bottom: #f1f4ec;
+    --ax-control-line: rgba(16, 35, 29, 0.16);
+    --ax-control-rim: rgba(255, 255, 255, 0.95);
     --ax-accent: #1f7a4f;
     --ax-accent-foreground: #ffffff;
     --ax-success: #1d6a3a;
@@ -85,7 +93,7 @@
     --ax-danger-foreground: #ffffff;
     --ax-info: #155e75;
     --ax-info-foreground: #ffffff;
-    --ax-neutral-subtle: #ebf0e8;
+    --ax-neutral-subtle: #e4eadf;
     --ax-neutral-emphasis: #3a4a43;
     --ax-info-subtle: #dff1f5;
     --ax-info-emphasis: #155e75;
@@ -112,6 +120,47 @@
     --ax-ease-standard: cubic-bezier(0.2, 0, 0, 1);
     --ax-ease-emphasized: cubic-bezier(0.3, 0, 0, 1.2);
     --ax-ease-exit: cubic-bezier(0.3, 0, 1, 1);
+    /* TEMPO.move of components/motion/tempo.ts (tests/ui-motion.test.mjs keeps them equal). */
+    --ax-duration-move: 344ms;
+    --ax-ease-move: linear(
+        0,
+        0.0163,
+        0.0583,
+        0.1171,
+        0.186,
+        0.26,
+        0.3353,
+        0.4092,
+        0.4798,
+        0.5459,
+        0.6067,
+        0.662,
+        0.7116,
+        0.7556,
+        0.7944,
+        0.8282,
+        0.8575,
+        0.8826,
+        0.9041,
+        0.9222,
+        0.9375,
+        0.9503,
+        0.9608,
+        0.9695,
+        0.9766,
+        0.9824,
+        0.987,
+        0.9907,
+        0.9936,
+        0.9958,
+        0.9976,
+        0.9988,
+        0.9998,
+        1.0005,
+        1.001,
+        1.0013,
+        1
+    );
     /* Glass levels. */
     --ax-glass-blur-frosted: 14px;
     --ax-glass-blur-clear: 8px;
@@ -131,6 +180,7 @@
     --ax-surface: #183d36;
     --ax-surface-elevated: #1d463e;
     --ax-surface-subtle: #15372f;
+    --ax-input: #143530;
     --ax-foreground: #f1eee0;
     --ax-foreground-muted: #b4c8bf;
     --ax-border: #2f564d;
@@ -139,6 +189,12 @@
     --ax-primary: #c6f05c;
     --ax-primary-hover: #d6f68a;
     --ax-primary-foreground: #10231d;
+    --ax-primary-top: #dcf88f;
+    --ax-primary-bottom: #a9d83f;
+    --ax-control-top: #2f5a50;
+    --ax-control-bottom: #204a41;
+    --ax-control-line: rgba(241, 238, 224, 0.14);
+    --ax-control-rim: rgba(255, 255, 255, 0.22);
     --ax-accent: #8ee6a8;
     --ax-accent-foreground: #10231d;
     --ax-success: #8fd9a5;
@@ -183,6 +239,7 @@
     --color-surface: var(--ax-surface);
     --color-surface-elevated: var(--ax-surface-elevated);
     --color-surface-subtle: var(--ax-surface-subtle);
+    --color-input: var(--ax-input);
     --color-foreground: var(--ax-foreground);
     --color-foreground-muted: var(--ax-foreground-muted);
     --color-border: var(--ax-border);
@@ -219,9 +276,9 @@
     --color-rail-foreground: var(--ax-rail-foreground);
     --color-brand-z: var(--ax-brand-z);
 
-    --radius-control: 0.5rem;
-    --radius-card: 0.75rem;
-    --radius-panel: 1rem;
+    --radius-control: 0.625rem;
+    --radius-card: 1rem;
+    --radius-panel: 1.25rem;
     --radius-pill: 9999px;
 
     --shadow-elev-1: 0 1px 2px rgb(var(--ax-shadow-color) / 0.08), 0 1px 1px rgb(var(--ax-shadow-color) / 0.04);
@@ -265,29 +322,389 @@
     letter-spacing: -0.02em;
 }
 
-/* Page transition: the new screen rises 8px into place; instant under reduced motion. */
-@keyframes ax-page-enter {
+[data-ui-app] h1.font-serif {
+    letter-spacing: -0.03em;
+}
+
+[data-ui-app] ::selection {
+    background-color: var(--ax-highlight);
+    color: var(--ax-highlight-foreground);
+}
+
+/* Native controls that pages use directly (#391). In the base layer, so any utility still wins. */
+@layer base {
+    [data-ui-app] :is(input[type='checkbox'], input[type='radio']) {
+        appearance: none;
+        display: inline-grid;
+        flex-shrink: 0;
+        place-content: center;
+        width: 1.125rem;
+        height: 1.125rem;
+        border: 1.5px solid var(--ax-border-strong);
+        border-radius: 0.3125rem;
+        background-color: var(--ax-input);
+        transition: background-color var(--ax-duration-fast) var(--ax-ease-standard);
+    }
+
+    [data-ui-app] input[type='radio'] {
+        border-radius: 9999px;
+    }
+
+    [data-ui-app] :is(input[type='checkbox'], input[type='radio']):is(:checked, :indeterminate) {
+        border-color: var(--ax-primary);
+        background-color: var(--ax-primary);
+    }
+
+    [data-ui-app] :is(input[type='checkbox'], input[type='radio']):disabled {
+        opacity: 0.55;
+    }
+
+    [data-ui-app] input[type='checkbox']::before {
+        content: '';
+        width: 0.375rem;
+        height: 0.625rem;
+        margin-top: -0.125rem;
+        border: solid var(--ax-primary-foreground);
+        border-width: 0 2px 2px 0;
+        opacity: 0;
+        transform: rotate(45deg) scale(0.4);
+        transition:
+            opacity var(--ax-duration-fast) ease-out,
+            transform var(--ax-duration-move) var(--ax-ease-move);
+    }
+
+    [data-ui-app] input[type='checkbox']:indeterminate::before {
+        width: 0.5rem;
+        height: 0;
+        margin-top: 0;
+        border-width: 0 0 2px;
+        rotate: -45deg;
+    }
+
+    [data-ui-app] input[type='radio']::before {
+        content: '';
+        width: 0.4375rem;
+        height: 0.4375rem;
+        border-radius: 9999px;
+        background-color: var(--ax-primary-foreground);
+        opacity: 0;
+        transform: scale(0.4);
+        transition:
+            opacity var(--ax-duration-fast) ease-out,
+            transform var(--ax-duration-move) var(--ax-ease-move);
+    }
+
+    [data-ui-app] :is(input[type='checkbox'], input[type='radio']):is(:checked, :indeterminate)::before {
+        opacity: 1;
+        transform: none;
+    }
+
+    [data-ui-app] input[type='checkbox']:is(:checked, :indeterminate)::before {
+        transform: rotate(45deg);
+    }
+
+    /* Disclosure: one chevron instead of each browser's triangle. */
+    [data-ui-app] summary {
+        cursor: pointer;
+        list-style: none;
+    }
+
+    [data-ui-app] summary::-webkit-details-marker {
+        display: none;
+    }
+
+    [data-ui-app] summary::before {
+        content: '';
+        display: inline-block;
+        flex-shrink: 0;
+        width: 0.4375rem;
+        height: 0.4375rem;
+        margin-right: 0.625rem;
+        margin-left: 0.125rem;
+        border: solid currentColor;
+        border-width: 0 1.75px 1.75px 0;
+        opacity: 0.7;
+        transform: translateY(-1px) rotate(-45deg);
+        transition: transform var(--ax-duration-fast) var(--ax-ease-standard);
+    }
+
+    [data-ui-app] details[open] > summary::before {
+        transform: translateY(-2px) rotate(45deg);
+    }
+
+    [data-ui-app] input[type='file']::file-selector-button {
+        height: 2rem;
+        margin-right: 0.75rem;
+        padding: 0 0.875rem;
+        border: 0;
+        border-radius: 9999px;
+        background-color: var(--ax-neutral-subtle);
+        color: var(--ax-foreground);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+    }
+
+    /* The kit's clear glass is black on a dark page; here it is lit forest green. */
+    :root[data-theme='dark'] [data-glass-host] {
+        --glass-tint: #2f5f54;
+    }
+}
+
+/* Movement (#391). components/motion animates what React adds and removes; the rules here cover what
+   CSS can do alone. One tempo everywhere: the springs of components/motion/tempo.ts. */
+
+/* Copies of what is leaving: a layer over everything, dialogs included, that nobody can touch. */
+[data-ui-app].ax-exit-layer {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: none;
+    pointer-events: none;
+}
+
+.ax-exit-dim {
+    position: fixed;
+    inset: 0;
+}
+
+/* A surface that has handed itself to a copy: it stays in the document until React closes it. */
+[data-leaving],
+[data-leaving]::backdrop {
+    visibility: hidden !important;
+}
+
+/* What a surface holds keeps its size and place while the surface around it grows. Its own formatting
+   context: margins inside must measure the same when it is taken out of the flow. */
+[data-morph] {
+    display: flow-root;
+}
+
+/* The look of a control stretched over the surface that grows out of it, or lands in it. */
+.ax-ghost {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 1;
+    width: 100% !important;
+    max-width: none !important;
+    height: 100% !important;
+    margin: 0 !important;
+    border-radius: inherit !important;
+    transform: none !important;
+    transition: none !important;
+    pointer-events: none;
+}
+
+@keyframes ax-fade-in {
     from {
         opacity: 0;
-        transform: translateY(8px);
     }
 }
 
-.ax-page-enter {
-    animation: ax-page-enter var(--ax-duration-base) var(--ax-ease-standard);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .ax-page-enter {
-        animation: none;
+@keyframes ax-dissolve {
+    to {
+        opacity: 0;
     }
 }
 
-/* The light field behind the app: something for the glass controls to refract. */
+[data-ui-app] dialog::backdrop {
+    animation: ax-fade-in var(--ax-duration-slow) ease-out;
+}
+
+/* Page turns and theme changes: a picture of the old screen dissolves over the live new one. */
+::view-transition {
+    pointer-events: none;
+}
+
+::view-transition-group(root) {
+    animation: none;
+}
+
+::view-transition-old(root) {
+    z-index: 1;
+    animation: ax-dissolve var(--ax-duration-base) ease-out both;
+    mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+/* A link that names its page becomes the page's title. */
+::view-transition-group(ax-title) {
+    animation-duration: var(--ax-duration-move);
+    animation-timing-function: var(--ax-ease-move);
+}
+
+::view-transition-old(ax-title),
+::view-transition-new(ax-title) {
+    width: auto;
+    height: 100%;
+    animation-duration: var(--ax-duration-base);
+}
+
+/* The module panel folds under the rail and comes back out of it. */
+.ax-side-panel {
+    width: 248px;
+    transition:
+        width var(--ax-duration-move) var(--ax-ease-move),
+        visibility var(--ax-duration-move);
+}
+
+[data-collapsed] .ax-side-panel {
+    width: 0;
+    visibility: hidden;
+}
+
+/* Disclosures open and close at their real height. */
+[data-ui-app] {
+    interpolate-size: allow-keywords;
+}
+
+[data-ui-app] details::details-content {
+    height: 0;
+    overflow: clip;
+    opacity: 0;
+    transition:
+        height var(--ax-duration-move) var(--ax-ease-move),
+        opacity var(--ax-duration-base) ease-out,
+        content-visibility var(--ax-duration-move) allow-discrete;
+}
+
+[data-ui-app] details[open]::details-content {
+    height: auto;
+    opacity: 1;
+}
+
+/* The platform's own list, dressed: it unfolds under its field and keeps keyboard and typeahead. */
+@supports (appearance: base-select) {
+    [data-ui-app] select:not([multiple], [size]),
+    [data-ui-app] select:not([multiple], [size])::picker(select) {
+        appearance: base-select;
+    }
+
+    [data-ui-app] select::picker(select) {
+        max-height: min(22rem, 60dvh);
+        margin-block: 0.375rem;
+        padding: 0.375rem;
+        border: 1px solid var(--ax-border);
+        border-radius: 1rem;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        background-color: var(--ax-surface-elevated);
+        color: var(--ax-foreground);
+        box-shadow: var(--shadow-elev-3);
+        opacity: 0;
+        transform: translateY(-0.5rem) scaleY(0.72);
+        transform-origin: top center;
+        transition:
+            opacity var(--ax-duration-base) ease-out,
+            transform var(--ax-duration-move) var(--ax-ease-move),
+            overlay var(--ax-duration-base) allow-discrete,
+            display var(--ax-duration-base) allow-discrete;
+    }
+
+    [data-ui-app] select:open::picker(select) {
+        opacity: 1;
+        transform: none;
+    }
+
+    @starting-style {
+        [data-ui-app] select:open::picker(select) {
+            opacity: 0;
+            transform: translateY(-0.5rem) scaleY(0.72);
+        }
+    }
+
+    @layer base {
+        /* One line, cut with an ellipsis, as the platform's own field does. */
+        [data-ui-app] select.appearance-none {
+            display: block;
+            align-content: center;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        /* components/ui/Select.tsx draws its own arrow. */
+        [data-ui-app] select.appearance-none::picker-icon {
+            display: none;
+        }
+
+        [data-ui-app] select option {
+            min-height: 2.25rem;
+            padding: 0.375rem 0.75rem;
+            border-radius: 0.625rem;
+            font-size: 0.875rem;
+            transition: background-color var(--ax-duration-fast) ease-out;
+        }
+
+        [data-ui-app] select option:is(:hover, :focus-visible) {
+            outline: none;
+            background-color: var(--ax-neutral-subtle);
+        }
+
+        [data-ui-app] select option:checked {
+            font-weight: 500;
+        }
+
+        [data-ui-app] select option::checkmark {
+            order: 1;
+            margin-left: auto;
+            color: var(--ax-accent);
+        }
+    }
+}
+
+/* The light field behind the app: something for the glass controls to refract. Sized in rem, so a
+   long page keeps the same glow at its top instead of stretching it over the content. */
 [data-ui-app] [data-shell='backdrop'] {
     background:
-        radial-gradient(40% 35% at 30% 0%, var(--ax-glow-1), transparent 70%),
-        radial-gradient(35% 40% at 100% 20%, var(--ax-glow-2), transparent 70%), var(--ax-background);
+        radial-gradient(44rem 21rem at 34% -3rem, var(--ax-glow-1), transparent 72%),
+        radial-gradient(32rem 28rem at 100% 9rem, var(--ax-glow-2), transparent 72%), var(--ax-background);
+}
+
+/* Top bar veil (#391): clear while the page is at its top, a blurred page tint once content scrolls
+   under it. Browsers without scroll timelines keep the tint all the time. */
+[data-ui-app] [data-shell='topbar']::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: color-mix(in srgb, var(--ax-background) 84%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.6);
+    backdrop-filter: blur(18px) saturate(1.6);
+}
+
+@keyframes ax-topbar-veil {
+    from {
+        opacity: 0;
+    }
+}
+
+@supports (animation-timeline: scroll()) {
+    [data-ui-app] [data-shell='topbar']::before {
+        animation: ax-topbar-veil linear both;
+        animation-timeline: scroll(root);
+        animation-range: 0 3rem;
+    }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    [data-ui-app] [data-shell='topbar']::before {
+        background-color: var(--ax-background);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }
 
 @layer components {
@@ -367,6 +784,47 @@
         outline: 2px solid var(--ax-ring);
         outline-offset: 2px;
     }
+
+    /* Pill buttons (#391, components/ui/Button.tsx): the approved glass look in plain CSS, so a page
+       can hold any number of them. Only the shell's own controls refract (the vendored kit). */
+    .ax-pill-tinted {
+        background-color: var(--ax-primary);
+        background-image: linear-gradient(
+            180deg,
+            var(--ax-primary-top),
+            var(--ax-primary) 60%,
+            var(--ax-primary-bottom)
+        );
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.32),
+            inset 0 -1px 2px rgb(0 0 0 / 0.18),
+            0 8px 18px -10px rgb(var(--ax-shadow-color) / 0.7);
+    }
+
+    .ax-pill-clear {
+        background-color: var(--ax-control-bottom);
+        background-image: linear-gradient(180deg, var(--ax-control-top), var(--ax-control-bottom));
+        box-shadow:
+            inset 0 1px 0 var(--ax-control-rim),
+            inset 0 0 0 1px var(--ax-control-line),
+            0 6px 14px -10px rgb(var(--ax-shadow-color) / 0.55);
+    }
+
+    .ax-pill-danger {
+        background-color: var(--ax-danger);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.28),
+            0 8px 18px -10px rgb(var(--ax-shadow-color) / 0.7);
+    }
+
+    :is(.ax-pill-tinted, .ax-pill-clear, .ax-pill-danger):hover:not(:disabled) {
+        filter: brightness(1.04);
+    }
+
+    :is(.ax-pill-tinted, .ax-pill-clear, .ax-pill-danger):active:not(:disabled) {
+        transform: translateY(0.5px);
+        filter: brightness(0.97);
+    }
 }
 
 /* Accessibility fallbacks: pure CSS, so the result is right before hydration and without JS. */
@@ -404,12 +862,26 @@
     .ax-focus-ring:focus-visible {
         outline-color: Highlight;
     }
+
+    :is(.ax-pill-tinted, .ax-pill-clear, .ax-pill-danger) {
+        border: 1px solid ButtonText;
+    }
+
+    [data-ui-app] :is(input[type='checkbox'], input[type='radio']) {
+        appearance: auto;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
     [data-ui-app] *,
     [data-ui-app] *::before,
     [data-ui-app] *::after,
+    [data-ui-app] *::backdrop,
+    [data-ui-app] details::details-content,
+    [data-ui-app] select::picker(select),
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*),
     .ax-glass,
     .ax-motion {
         transition-duration: 0ms !important;

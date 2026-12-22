@@ -5,14 +5,24 @@ import {
     type ReactNode,
     useContext,
     useId,
+    useLayoutEffect,
+    useRef,
     useState,
 } from 'react';
 
+import { arrive } from '../motion/arrive';
+import { Thumb, type ThumbTrail } from '../motion/Thumb';
 import { cn } from './cn';
 import { GlassSurface } from './GlassSurface';
 import { nextRovingIndex } from './keyboard';
 
-type TabsContextValue = { value: string; select: (value: string) => void; baseId: string; variant: 'line' | 'glass' };
+type TabsContextValue = {
+    value: string;
+    select: (value: string) => void;
+    baseId: string;
+    variant: 'line' | 'glass';
+    trail: ThumbTrail;
+};
 
 const TabsContext = createContext<TabsContextValue | null>(null);
 
@@ -39,13 +49,14 @@ export type TabsProps = {
 export function Tabs({ value, defaultValue = '', onValueChange, variant = 'line', className, children }: TabsProps) {
     const [inner, setInner] = useState(defaultValue);
     const baseId = useId();
+    const trail: ThumbTrail = useRef(null);
     const current = value ?? inner;
     const select = (next: string) => {
         if (value === undefined) setInner(next);
         onValueChange?.(next);
     };
     return (
-        <TabsContext.Provider value={{ value: current, select, baseId, variant }}>
+        <TabsContext.Provider value={{ value: current, select, baseId, variant, trail }}>
             <div className={cn('flex flex-col gap-4', className)}>{children}</div>
         </TabsContext.Provider>
     );
@@ -84,9 +95,12 @@ export function TabList({ label, className, children }: { label: string; classNa
     );
 }
 
-const TAB_STYLES = {
-    line: 'border-b-2 border-transparent px-3 py-2 -mb-px aria-selected:border-primary aria-selected:text-foreground',
-    glass: 'rounded-pill px-4 py-1.5 aria-selected:bg-surface aria-selected:text-foreground aria-selected:shadow-elev-1',
+const TAB_STYLES = { line: 'px-3 py-2.5 -mb-px', glass: 'rounded-pill px-4 py-1.5' };
+
+/** The mark of the selected tab; it travels from one tab to the next. */
+const THUMB_STYLES = {
+    line: 'absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-primary',
+    glass: 'absolute inset-0 rounded-pill bg-surface shadow-elev-1',
 };
 
 export function Tab({
@@ -100,7 +114,7 @@ export function Tab({
     className?: string;
     children: ReactNode;
 }) {
-    const { value: current, select, baseId, variant } = useTabs();
+    const { value: current, select, baseId, variant, trail } = useTabs();
     const selected = current === value;
     return (
         <button
@@ -113,12 +127,13 @@ export function Tab({
             disabled={disabled}
             onClick={() => select(value)}
             className={cn(
-                'ax-focus-ring text-sm font-medium whitespace-nowrap text-foreground-muted transition-colors hover:text-foreground disabled:opacity-50',
+                'ax-focus-ring relative text-sm font-medium whitespace-nowrap text-foreground-muted transition-colors hover:text-foreground disabled:opacity-50 aria-selected:text-foreground',
                 TAB_STYLES[variant],
                 className,
             )}
         >
-            {children}
+            {selected && <Thumb trail={trail} className={THUMB_STYLES[variant]} />}
+            <span className="relative">{children}</span>
         </button>
     );
 }
@@ -126,14 +141,22 @@ export function Tab({
 /** A tab's panel: solid content area, focusable so keyboard users reach it after the tab row. */
 export function TabPanel({ value, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { value: string }) {
     const { value: current, baseId } = useTabs();
+    const shown = current === value;
+    const ref = useRef<HTMLDivElement>(null);
+    const wasShown = useRef(shown);
+    useLayoutEffect(() => {
+        if (shown && !wasShown.current && ref.current) arrive(ref.current);
+        wasShown.current = shown;
+    }, [shown]);
     return (
         <div
             {...rest}
+            ref={ref}
             role="tabpanel"
             id={`${baseId}-panel-${slug(value)}`}
             aria-labelledby={`${baseId}-tab-${slug(value)}`}
             tabIndex={0}
-            hidden={current !== value}
+            hidden={!shown}
             className={cn('ax-focus-ring rounded-control', className)}
         >
             {children}

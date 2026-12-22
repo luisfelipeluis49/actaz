@@ -7,7 +7,7 @@ import {
     isCommandShortcut,
     resultCountLabel,
 } from './command-filter';
-import { useCloseEvents, useDialogGlassMode, useModal } from './Dialog';
+import { ModalContent, useCloseEvents, useDialogGlassMode, useModal } from './Dialog';
 import { nextRovingIndex } from './keyboard';
 
 export type { CommandGroup, CommandItem } from './command-filter';
@@ -20,6 +20,8 @@ export type CommandMenuProps = {
     shortcut?: boolean;
     label?: string;
     placeholder?: string;
+    /** The control it opens out of, whichever way it was opened (the shortcut presses no button). */
+    origin?: () => HTMLElement | null;
 };
 
 function useCommandOpen(
@@ -62,35 +64,53 @@ type ListProps = {
     onHover: (index: number) => void;
 };
 
-function CommandList({ groups, listId, active, optionId, onPick, onHover }: ListProps) {
-    let index = -1;
+type OptionProps = { item: CommandItem; id: string; selected: boolean; onPick: () => void; onHover: () => void };
+
+function CommandOption({ item, id, selected, onPick, onHover }: OptionProps) {
     return (
-        <div id={listId} role="listbox" aria-label="Resultados" className="max-h-[50vh] overflow-y-auto bg-surface p-2">
+        <div
+            id={id}
+            role="option"
+            aria-selected={selected}
+            onClick={onPick}
+            onMouseMove={onHover}
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-3 py-2 text-sm text-foreground transition-colors duration-100 aria-selected:bg-primary aria-selected:text-primary-foreground"
+        >
+            <span>{item.label}</span>
+            {item.hint && <span className="text-xs opacity-80">{item.hint}</span>}
+        </div>
+    );
+}
+
+function CommandList({ groups, listId, active, optionId, onPick, onHover }: ListProps) {
+    const flat = groups.flatMap((group) => group.items);
+    const heading = (group: CommandGroup) => `${listId}-${group.id}`;
+    return (
+        <div
+            id={listId}
+            role="listbox"
+            aria-label="Resultados"
+            data-morph-scroll
+            className="max-h-[50vh] overflow-y-auto bg-surface p-2"
+        >
             {groups.map((group) => (
-                <div key={group.id} role="group" aria-labelledby={`${listId}-${group.id}`} className="py-1">
+                <div key={group.id} role="group" aria-labelledby={heading(group)} className="py-1">
                     <div
-                        id={`${listId}-${group.id}`}
+                        id={heading(group)}
                         role="presentation"
                         className="px-3 py-1.5 text-xs font-semibold tracking-wide text-foreground-muted uppercase"
                     >
                         {group.label}
                     </div>
                     {group.items.map((item) => {
-                        index += 1;
-                        const position = index;
+                        const index = flat.indexOf(item);
                         return (
-                            <div
+                            <CommandOption
                                 key={item.id}
-                                id={optionId(position)}
-                                role="option"
-                                aria-selected={position === active}
-                                onClick={() => onPick(item)}
-                                onMouseMove={() => onHover(position)}
-                                className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-3 py-2 text-sm text-foreground aria-selected:bg-primary aria-selected:text-primary-foreground"
-                            >
-                                <span>{item.label}</span>
-                                {item.hint && <span className="text-xs opacity-80">{item.hint}</span>}
-                            </div>
+                                {...{ item, id: optionId(index), selected: index === active }}
+                                onPick={() => onPick(item)}
+                                onHover={() => onHover(index)}
+                            />
                         );
                     })}
                 </div>
@@ -204,12 +224,12 @@ function CommandPalette({ groups, label, placeholder, onClose }: PaletteProps) {
  * list. Combobox pattern: focus stays in the search field, ArrowUp/ArrowDown move the active
  * option (`aria-activedescendant`), Enter runs it, Escape closes. Accent-insensitive search.
  */
-export function CommandMenu({ groups, open, onOpenChange, shortcut = true, ...text }: CommandMenuProps) {
+export function CommandMenu({ groups, open, onOpenChange, shortcut = true, origin, ...text }: CommandMenuProps) {
     const { label = 'Paleta de comandos', placeholder = 'Buscar ações, processos e clientes…' } = text;
     const [isOpen, setOpen] = useCommandOpen(open, onOpenChange, shortcut);
     const ref = useRef<HTMLDialogElement>(null);
     const close = () => setOpen(false);
-    useModal(ref, isOpen);
+    useModal(ref, isOpen, origin);
     useCloseEvents(ref, close, isOpen);
     return (
         <dialog
@@ -220,7 +240,11 @@ export function CommandMenu({ groups, open, onOpenChange, shortcut = true, ...te
             onClick={(event) => event.target === event.currentTarget && close()}
             className="ax-glass mx-auto mt-[12vh] w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-panel p-0 backdrop:bg-black/40"
         >
-            {isOpen && <CommandPalette groups={groups} label={label} placeholder={placeholder} onClose={close} />}
+            {isOpen && (
+                <ModalContent>
+                    <CommandPalette groups={groups} label={label} placeholder={placeholder} onClose={close} />
+                </ModalContent>
+            )}
         </dialog>
     );
 }

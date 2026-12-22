@@ -1,0 +1,209 @@
+// Movement kit (#391): what the user sees move, and what assistive technology and focus get meanwhile.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+import { bundle } from './support/bundle.mjs';
+import { act, installDom, mount } from './support/dom.mjs';
+
+installDom();
+const React = await import('react');
+const motion = await bundle('resources/js/components/motion/index.ts', 'ui-motion');
+const { visitOptions } = await bundle('resources/js/components/motion/pageTurn.ts', 'ui-motion-page');
+const ui = await bundle('resources/js/components/ui/index.ts', 'ui-motion-ui');
+const h = React.createElement;
+
+/** Ids, not nodes: a failing comparison would print the whole document. */
+const focused = () => document.activeElement?.id;
+const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+/** A page that can animate: boxes have a size and every animation waits for `finish`. */
+function installMovingDom({ reduced = false } = {}) {
+    const window = installDom({ media: { '(prefers-reduced-motion: reduce)': reduced } });
+    const running = [];
+    window.document.getAnimations = () => [];
+    window.HTMLElement.prototype.getBoundingClientRect = () => ({
+        left: 10,
+        top: 10,
+        right: 110,
+        bottom: 50,
+        width: 100,
+        height: 40,
+        x: 10,
+        y: 10,
+    });
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { get: () => 40, configurable: true });
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { get: () => 100, configurable: true });
+    window.Element.prototype.animate = function animate(frames, options) {
+        let end;
+        const finished = new Promise((resolve) => (end = resolve));
+        const animation = { target: this, frames, options, finished, cancelled: false };
+        animation.cancel = () => ((animation.cancelled = true), end());
+        animation.finish = end;
+        running.push(animation);
+        return animation;
+    };
+    return { running, finish: () => (running.splice(0).forEach((a) => a.finish()), flush()) };
+}
+
+await test('tempo: springs run from 0 to 1, and the CSS copy of the tempo is the same', () => {
+    for (const { duration, easing } of Object.values(motion.TEMPO)) {
+        const points = easing.slice('linear('.length, -1).split(', ').map(Number);
+        assert.equal(points[0], 0);
+        assert.equal(points.at(-1), 1);
+        assert.ok(Math.max(...points) < 1.05, 'a hint of overshoot at most');
+        assert.ok(duration < 600, 'never keeps the user waiting');
+    }
+    const css = readFileSync('resources/css/app.css', 'utf8');
+    assert.ok(css.includes(`--ax-duration-move: ${motion.TEMPO.move.duration}ms;`));
+    const token = css.match(/--ax-ease-move:\s*linear\(([^)]*)\)/)[1];
+    const points = (list) => list.split(',').map((value) => Number(value));
+    assert.deepEqual(points(token), points(motion.TEMPO.move.easing.slice('linear('.length, -1)));
+});
+
+function Opener({ kit, remount = false }) {
+    const [open, setOpen] = React.useState(false);
+    const dialog = h(
+        kit.Dialog,
+        { open, onClose: () => setOpen(false), title: 'Nova tarefa' },
+        h('input', { id: 'titulo' }),
+    );
+    return h(
+        'div',
+        null,
+        h('button', { id: 'opener', onClick: () => setOpen(true) }, 'Nova tarefa'),
+        (!remount || open) && dialog,
+    );
+}
+
+for (const remount of [false, true]) {
+    await test(`dialog ${remount ? 'mounted open' : 'always mounted'}: folds back into its button and leaves nothing behind`, async () => {
+        const film = installMovingDom();
+        /* Loaded for this page: the kit listens to presses on the document it starts with. */
+        const kit = await import(`../node_modules/.cache/ui-tests/ui-motion-ui/index.mjs?remount=${remount}`);
+        const view = await mount(h(Opener, { kit, remount }));
+        const opener = view.container.querySelector('#opener');
+        opener.focus();
+        await act(() => opener.click());
+        const veil = film.running.find((animation) => animation.target === opener);
+        assert.ok(veil, 'the button has become the dialog');
+        await act(() =>
+            view.container.querySelector('dialog').dispatchEvent(new window.Event('cancel', { cancelable: true })),
+        );
+        const layer = document.querySelector('.ax-exit-layer');
+        assert.ok(layer, 'a copy folds back');
+        assert.equal(layer.inert, true);
+        assert.equal(layer.getAttribute('aria-hidden'), 'true');
+        assert.equal(
+            layer.querySelectorAll('[id], [name], [role]').length,
+            0,
+            'the copy never counts as the real form',
+        );
+        assert.equal(focused(), 'opener', 'focus is back before the movement ends');
+        await film.finish();
+        assert.equal(document.querySelectorAll('.ax-exit-layer, .ax-ghost').length, 0);
+        assert.equal(veil.cancelled, true, 'the button is visible again');
+        await view.unmount();
+    });
+}
+
+await test('reduced motion: everything is in its final state at once', async () => {
+    const film = installMovingDom({ reduced: true });
+    const view = await mount(h(Opener, { kit: ui }));
+    await act(() => view.container.querySelector('#opener').click());
+    await act(() =>
+        view.container.querySelector('dialog').dispatchEvent(new window.Event('cancel', { cancelable: true })),
+    );
+    assert.equal(document.querySelectorAll('.ax-exit-layer').length, 0);
+    assert.equal(film.running.length, 0);
+    await view.unmount();
+});
+
+await test('Unfold: a button becomes its form in place, takes the focus and gives it back', async () => {
+    installDom();
+    const element = h(motion.Unfold, {
+        label: 'Registrar pagamento',
+        trigger: (props) => h('button', { id: 'pay', type: 'button', ...props }, 'Registrar pagamento'),
+        children: (close) =>
+            h(
+                'form',
+                null,
+                h('input', { id: 'valor' }),
+                h('button', { id: 'cancel', type: 'button', onClick: close }, 'Cancelar'),
+            ),
+    });
+    const view = await mount(element);
+    const find = (selector) => view.container.querySelector(selector);
+    assert.equal(find('#pay').getAttribute('aria-expanded'), 'false');
+    await act(() => find('#pay').click());
+    assert.equal(Boolean(find('#pay')), false, 'the button is the form now');
+    assert.equal(find('[role="group"]').getAttribute('aria-label'), 'Registrar pagamento');
+    assert.equal(focused(), 'valor');
+    await act(() => find('#cancel').click());
+    assert.equal(Boolean(find('#valor')), false);
+    assert.equal(focused(), 'pay');
+});
+
+function Asker({ options, onAnswer }) {
+    const confirm = ui.useConfirm();
+    return h('button', { id: 'ask', onClick: async () => onAnswer(await confirm(options)) }, 'Excluir');
+}
+
+await test('useConfirm: asks in a dialog; the safe answer has the focus when the action destroys', async () => {
+    installDom();
+    const answers = [];
+    const options = { title: 'Excluir a tarefa?', confirmLabel: 'Excluir tarefa', tone: 'danger' };
+    const view = await mount(h(ui.ConfirmProvider, null, h(Asker, { options, onAnswer: (yes) => answers.push(yes) })));
+    const button = (label) =>
+        [...view.container.querySelectorAll('dialog button')].find((b) => b.textContent === label);
+    const ask = () => act(() => view.container.querySelector('#ask').click());
+    await ask();
+    assert.equal(view.container.querySelector('dialog h2').textContent, 'Excluir a tarefa?');
+    assert.equal(document.activeElement?.textContent, 'Cancelar');
+    await act(() => button('Cancelar').click());
+    await ask();
+    await act(() => button('Excluir tarefa').click());
+    await ask();
+    await act(() =>
+        view.container.querySelector('dialog').dispatchEvent(new window.Event('cancel', { cancelable: true })),
+    );
+    assert.deepEqual(answers, [false, true, false], 'Escape is a no');
+    assert.equal(view.container.querySelector('dialog').open, false);
+});
+
+await test('useConfirm: outside the shell the browser asks', async () => {
+    installDom();
+    const asked = [];
+    window.confirm = (text) => (asked.push(text), true);
+    const answers = [];
+    const options = { title: 'Excluir a tarefa?', description: 'Não dá para desfazer.', confirmLabel: 'Excluir' };
+    const view = await mount(h(Asker, { options, onAnswer: (yes) => answers.push(yes) }));
+    await act(() => view.container.querySelector('#ask').click());
+    assert.deepEqual(asked, ['Excluir a tarefa?\n\nNão dá para desfazer.']);
+    assert.deepEqual(answers, [true]);
+});
+
+await test('page changes: only a visit that brings another screen dissolves', () => {
+    installMovingDom();
+    assert.deepEqual(visitOptions('/erp', {}), {}, 'the public site is left alone');
+    document.body.innerHTML = '<div data-ui-app><main><a href="/erp/x">Caso</a></main></div>';
+    for (const quiet of [{ async: true }, { prefetch: true }, { only: ['runs'] }, { except: ['firm'] }]) {
+        assert.deepEqual(visitOptions('/erp', quiet), {}, JSON.stringify(quiet));
+    }
+    const { viewTransition } = visitOptions('/erp', { only: [], except: [], async: false, prefetch: false });
+    const transition = () => ({
+        skipped: false,
+        finished: new Promise(() => {}),
+        skipTransition() {
+            this.skipped = true;
+        },
+    });
+    const turning = transition();
+    viewTransition(turning);
+    assert.equal(turning.skipped, false);
+    assert.equal(document.documentElement.hasAttribute('data-turning'), true);
+    document.body.querySelector('main').append(Object.assign(document.createElement('dialog'), { open: true }));
+    const answered = transition();
+    viewTransition(answered);
+    assert.equal(answered.skipped, true, 'a dialog that closes with its answer folds into its button instead');
+});
