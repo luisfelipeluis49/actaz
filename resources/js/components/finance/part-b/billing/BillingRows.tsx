@@ -16,8 +16,11 @@ const LINK = 'ax-focus-ring rounded-control underline decoration-border-strong u
 
 type Shared = { canManage: boolean; canLog: boolean };
 
-function TermsCell({ line }: { line: Line }) {
+function TermsCell({ line, canManage }: { line: Line; canManage: boolean }) {
     const href = `/erp/juridico/cases/${line.case_id}/honorarios`;
+    if (!line.terms && !canManage) {
+        return <TableCell className="text-right text-foreground-muted">{text.nothing}</TableCell>;
+    }
     if (!line.terms) {
         return (
             <TableCell className="text-right whitespace-nowrap">
@@ -90,7 +93,7 @@ export function CaseRow({ line, canManage, canLog }: Shared & { line: Line }) {
                     <CaseReference text={line.case_number} />
                 </p>
             </NameCell>
-            <TermsCell line={line} />
+            <TermsCell line={line} canManage={canManage} />
             {canManage && <HoursCell name={line.title} figures={figures} />}
             {canManage && (
                 <Amount

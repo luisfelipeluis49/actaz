@@ -62,6 +62,7 @@ async fn books() -> laravel::Result<Books> {
 }
 
 /// Fee terms, the invoice, the reimbursement, what is left to bill and a title without a case.
+/// The receivables fall due in 2099, so that none turns overdue as time passes.
 async fn fill(books: &Books) -> laravel::Result<()> {
     agreement(books, books.case_a, 500_000).await?;
     agreement(books, books.sealed, 987_613).await?;
@@ -74,12 +75,12 @@ async fn fill(books: &Books) -> laravel::Result<()> {
         books,
         "receber",
         80_000,
-        "2027-06-30",
+        "2099-06-30",
         Some(books.secret_client),
         Some(books.sealed),
     )
     .await?;
-    title(books, "receber", 50_000, "2027-06-30", Some(books.client), None).await?;
+    title(books, "receber", 50_000, "2099-06-30", Some(books.client), None).await?;
     let mut sealed = LegalCase::find_or_fail(books.sealed).await?;
     sealed.seal(books.admin.id).await?;
     Ok(())
@@ -101,7 +102,7 @@ async fn invoice(books: &Books) -> laravel::Result<()> {
     )
     .await?;
     let fees = category(firm, "honorarios_contratuais").await?;
-    invoicing::emit(firm, draft, fees, "2027-03-31", "2027-03-01", books.admin.id).await?;
+    invoicing::emit(firm, draft, fees, "2099-03-31", "2027-03-01", books.admin.id).await?;
     let receivable = query!("SELECT receivable_title_id FROM invoices WHERE firm_id={firm} AND id={draft}")
         .scalar::<i64>()
         .await?
@@ -115,7 +116,7 @@ async fn reimbursement(books: &Books) -> laravel::Result<()> {
     let id = case_expenses::request_reimbursement(
         books.firm.id,
         &[older, newer],
-        "2027-04-30",
+        "2099-04-30",
         books.member,
         books.admin.id,
     )
