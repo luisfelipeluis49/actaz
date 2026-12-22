@@ -1,4 +1,5 @@
 pub mod disposal;
+pub mod finances;
 pub mod governance;
 pub mod incidents;
 pub mod lgpd_requests;

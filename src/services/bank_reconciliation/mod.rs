@@ -15,7 +15,7 @@ pub use actions::{confirm_match, create_from_line, ignore_line, unmatch};
 pub use import::import_statement;
 pub use lines::{reconciliation_entry, statement_lines, statement_lines_page};
 pub use parse::{has_multiple_statement_accounts, parse_statement};
-pub use summary::{rotate_memos, summary};
+pub use summary::{PendingAccount, pending_by_account, rotate_memos, summary};
 
 pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 

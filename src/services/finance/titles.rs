@@ -224,6 +224,41 @@ pub async fn open_receivables(firm_id: i64, today: Date, until: Date) -> laravel
     .ok_or_else(|| laravel::abort(500))
 }
 
+/// Open amounts of one kind of title, with the same rules as [`titles`].
+#[derive(Debug, Default, PartialEq, Eq, FromRow)]
+pub struct TitleBalance {
+    pub kind: String,
+    pub open_cents: i64,
+    pub open_count: i64,
+    /// Due before `today`.
+    pub overdue_cents: i64,
+    pub overdue_count: i64,
+    /// Due from `today` to `soon`.
+    pub soon_cents: i64,
+    pub soon_count: i64,
+}
+
+/// What the firm has to receive and to pay, in one aggregate; no description is decrypted.
+pub async fn title_balances(firm_id: i64, today: Date, soon: Date) -> laravel::Result<Vec<TitleBalance>> {
+    db::query!(
+        "SELECT o.kind,
+            sum(o.outstanding_cents)::bigint AS open_cents, count(*) AS open_count,
+            COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on < {today}), 0)::bigint AS overdue_cents,
+            count(*) FILTER (WHERE o.due_on < {today}) AS overdue_count,
+            COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}), 0)::bigint AS soon_cents,
+            count(*) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}) AS soon_count
+         FROM (
+             SELECT t.kind, t.due_on, t.amount_cents - COALESCE((
+                 SELECT sum(s.principal_cents) FROM finance_title_settlements s
+                 WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL
+             ), 0) AS outstanding_cents
+             FROM finance_titles t WHERE t.firm_id={firm_id} AND t.status IN ('aberto','parcial')
+         ) o GROUP BY o.kind"
+    )
+    .select_as::<TitleBalance>()
+    .await
+}
+
 /// Converts a stored title to its response shape; the description is decrypted and the outstanding amount computed.
 fn to_finance_title(row: StoredFinanceTitle) -> laravel::Result<FinanceTitle> {
     let outstanding = row

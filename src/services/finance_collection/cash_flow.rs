@@ -136,8 +136,8 @@ async fn load_flow_titles(
         .select_as::<FlowTitle>().await
 }
 
-/// Opening balance of the selected accounts, excluding money held for third parties.
-async fn current_account_balance(firm_id: i64, account_id: Option<i64>) -> laravel::Result<i128> {
+/// Current balance of the selected accounts, excluding money held for third parties.
+pub async fn current_account_balance(firm_id: i64, account_id: Option<i64>) -> laravel::Result<i128> {
     let balance = db::query!(
         "SELECT COALESCE(sum(CASE WHEN a.kind='transitoria_terceiros' THEN 0
                 ELSE b.balance_cents-COALESCE(held.balance_cents,0) END),0)::text

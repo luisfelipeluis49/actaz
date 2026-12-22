@@ -5,6 +5,7 @@ use laravel::inertia::{self, Page, props};
 pub mod publication_ops;
 
 pub mod capture;
+pub mod case_billing;
 pub mod client_funds;
 pub mod contact_interactions;
 pub mod contacts;
@@ -60,26 +61,4 @@ pub async fn dashboard(
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
-}
-
-pub async fn module_placeholder(
-    Authenticated(user): Authenticated<User>,
-    area: &str,
-    slug: &str,
-    title: &str,
-    description: &str,
-) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-
-    Ok(inertia::render(
-        "Erp/ModulePlaceholder",
-        props! {
-            firm => ctx.firm,
-            area => area,
-            slug => slug,
-            title => title,
-            description => description,
-        },
-    )
-    .without_ssr())
 }
