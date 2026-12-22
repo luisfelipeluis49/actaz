@@ -369,6 +369,8 @@ async fn cancel_mail_processing_tx(
 }
 
 /// Marks the linked `collection_outbox` row sent inside the same transaction as `mail_outbox`.
+/// A row cancelled while the provider was already accepting the message is recorded as sent too: the
+/// client received it, and the same offset must not be sent again.
 pub async fn mark_email_outbox_sent_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -384,7 +386,7 @@ pub async fn mark_email_outbox_sent_tx(
                  claimed_at = NULL,
                  claim_token = NULL,
                  updated_at = $3
-             WHERE firm_id = $1 AND mail_outbox_id = $2 AND status = 'enfileirado'
+             WHERE firm_id = $1 AND mail_outbox_id = $2 AND status IN ('enfileirado', 'cancelado')
              RETURNING id, title_id",
         )
         .bind(firm_id)

@@ -191,7 +191,25 @@ async fn outbox_sent_failure_rolls_back_both_tables_and_migration_deactivates_le
         .scalar::<String>()
         .await?;
     assert_eq!(mail_status.as_deref(), Some("processing"));
+    assert_accepted_mail_wins_over_concurrent_cancel(firm.id, tid, mail_row.id).await?;
     assert_migration_deactivates_legacy_overdue_whatsapp(firm.id, tid).await
+}
+
+/// The schedule is replaced while the provider is accepting the e-mail: the row must end as sent.
+async fn assert_accepted_mail_wins_over_concurrent_cancel(
+    firm_id: i64,
+    title_id: i64,
+    mail_id: i64,
+) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    db::transaction(async |tx| {
+        finance_collection::cancel_title_outbox_tx(tx, firm_id, title_id, "agenda_substituida").await?;
+        Ok(())
+    })
+    .await?;
+    assert_state(firm_id, title_id, "cancelado", Some("agenda_substituida")).await?;
+    db::transaction(async |tx| finance_collection::mark_email_outbox_sent_tx(tx, firm_id, mail_id, now).await).await?;
+    assert_state(firm_id, title_id, "enviado", None).await
 }
 
 async fn install_fail_on_enviado_trigger() -> laravel::Result<()> {
