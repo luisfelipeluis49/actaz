@@ -1,12 +1,14 @@
-//! Cash flow, delinquency, contract charges and collection reminders (#48).
+//! Cash flow, delinquency, contract charges and collection reminders (#48, #437).
 mod cash_flow;
 mod charges;
+mod delivery;
 mod indices;
 mod reminders;
 mod sweep;
 
 pub use cash_flow::*;
 pub use charges::*;
+pub use delivery::*;
 pub use indices::*;
 pub use reminders::*;
 pub use sweep::sweep;

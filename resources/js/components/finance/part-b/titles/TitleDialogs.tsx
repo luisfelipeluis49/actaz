@@ -28,7 +28,14 @@ export function TitleDialogs({ open, page, categories, onClose, onCreated }: Tit
     const mine = (item: { title_id: number }) => item.title_id === title.id;
     const shared = { title, onClose };
     if (open.task === 'charges') return <ChargesDialog {...shared} config={page.charge_settings.find(mine)} />;
-    if (open.task === 'reminders') return <RemindersDialog {...shared} reminders={page.reminders} />;
+    if (open.task === 'reminders')
+        return (
+            <RemindersDialog
+                {...shared}
+                reminders={page.reminders}
+                autoSendEnabled={page.collection_reminders_auto_send}
+            />
+        );
     if (open.task === 'cancel') return <CancelTitleDialog {...shared} />;
     const preview = page.charge_previews.find(mine);
     return <SettleDialog {...shared} accounts={accounts} chargePreview={preview} previewDate={page.preview_date} />;

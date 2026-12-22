@@ -37,6 +37,10 @@ export type Reminder = {
     timezone: string;
     scheduled_at: string;
     status: string;
+    active: boolean;
+    delivery_status: 'agendado' | 'enviado' | 'nao_enviado' | 'nao_confirmado';
+    failure_reason: string | null;
+    sent_at: string | null;
 };
 export type ChargePreview = {
     title_id: number;
@@ -78,6 +82,7 @@ export type TitlesPage = {
     settlements: Settlement[];
     charge_settings: ChargeConfig[];
     reminders: Reminder[];
+    collection_reminders_auto_send: boolean;
     charge_previews: ChargePreview[];
     /** Today in Brasília. */
     preview_date: string;

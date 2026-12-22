@@ -114,6 +114,40 @@ impl MetaWhatsappClient {
             .to_string();
         Ok(wamid)
     }
+
+    /// Sends a template message and preserves the typed [`WhatsappError`] so callers can distinguish
+    /// timeouts (unconfirmed outcome) from retryable rate limits and permanent rejections.
+    pub async fn send_template_detailed(
+        &self,
+        to_phone: &str,
+        template_name: &str,
+        language_code: &str,
+        body_params: &[String],
+    ) -> Result<String, WhatsappError> {
+        let url = format!("{}/{}/messages", self.graph_base_url, self.phone_number_id);
+        let parameters: Vec<Value> = body_params
+            .iter()
+            .map(|p| json!({ "type": "text", "text": p }))
+            .collect();
+        let components = if parameters.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({ "type": "body", "parameters": parameters })]
+        };
+        let payload = json!({
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to_phone,
+            "type": "template",
+            "template": {
+                "name": template_name,
+                "language": { "code": language_code },
+                "components": components,
+            }
+        });
+        let resp = self.transport.post_json(&url, &self.access_token, &payload).await?;
+        Self::parse_message_response(resp)
+    }
 }
 
 impl WhatsappClient for MetaWhatsappClient {
@@ -147,35 +181,10 @@ impl WhatsappClient for MetaWhatsappClient {
         language_code: &'a str,
         body_params: &'a [String],
     ) -> BoxFuture<'a, laravel::Result<String>> {
-        let url = format!("{}/{}/messages", self.graph_base_url, self.phone_number_id);
-        let parameters: Vec<Value> = body_params
-            .iter()
-            .map(|p| json!({ "type": "text", "text": p }))
-            .collect();
-        let components = if parameters.is_empty() {
-            Vec::new()
-        } else {
-            vec![json!({ "type": "body", "parameters": parameters })]
-        };
-        let payload = json!({
-            "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "to": to_phone,
-            "type": "template",
-            "template": {
-                "name": template_name,
-                "language": { "code": language_code },
-                "components": components,
-            }
-        });
-        let transport = Arc::clone(&self.transport);
-        let token = self.access_token.clone();
         Box::pin(async move {
-            let resp = transport
-                .post_json(&url, &token, &payload)
+            self.send_template_detailed(to_phone, template_name, language_code, body_params)
                 .await
-                .map_err(|e| laravel::abort_with(502, e.to_string()))?;
-            Self::parse_message_response(resp).map_err(|e| laravel::abort_with(502, e.to_string()))
+                .map_err(|e| laravel::abort_with(502, e.to_string()))
         })
     }
 

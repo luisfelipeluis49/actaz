@@ -1,9 +1,10 @@
 use std::str::FromStr;
 
 use laravel::db::{self, FromRow, Transaction};
-use laravel::time::ToSpan;
 use laravel::time::civil::Date;
+use laravel::time::{Timestamp, ToSpan};
 
+use super::delivery::cancel_closed_titles_outbox;
 use super::reminders::{SweepReport, TitleContact, lock_firm_tx};
 
 #[derive(FromRow)]
@@ -36,7 +37,7 @@ pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport
         ..SweepReport::default()
     };
     for reminder in due {
-        let inserted = db::transaction(async |tx| queue_reminder_tx(tx, &reminder).await).await?;
+        let inserted = db::transaction(async |tx| queue_reminder_tx(tx, &reminder, now).await).await?;
         report.queued += u32::from(inserted);
     }
     let targets = db::query!("SELECT t.id AS title_id,t.firm_id,l.legal_case_id AS case_id,t.due_on::text AS due_on,
@@ -58,14 +59,9 @@ pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport
     Ok(report)
 }
 
-/// Cancels pending dispatches and deactivates reminders of titles already settled or cancelled.
+/// Cancels pending dispatches (and linked `mail_outbox` rows) and deactivates reminders of closed titles.
 async fn cancel_closed_title_dispatches() -> laravel::Result<u64> {
-    let cancelled = db::query!(
-        "UPDATE collection_outbox o SET status='cancelado' FROM finance_titles t
-        WHERE o.firm_id=t.firm_id AND o.title_id=t.id AND t.status IN ('quitado','cancelado') AND o.status='pendente'"
-    )
-    .update()
-    .await?;
+    let cancelled = cancel_closed_titles_outbox().await?;
     db::query!(
         "UPDATE collection_reminders r SET active=false FROM finance_titles t
         WHERE r.firm_id=t.firm_id AND r.title_id=t.id AND t.status IN ('quitado','cancelado') AND r.active=true"
@@ -76,12 +72,13 @@ async fn cancel_closed_title_dispatches() -> laravel::Result<u64> {
 }
 
 /// Queues one due reminder for dispatch, or marks it as having no recipient. Returns whether it was queued.
-async fn queue_reminder_tx(tx: &mut Transaction<'_>, reminder: &ReminderDue) -> laravel::Result<bool> {
+async fn queue_reminder_tx(tx: &mut Transaction<'_>, reminder: &ReminderDue, now: Timestamp) -> laravel::Result<bool> {
     lock_firm_tx(tx, reminder.firm_id).await?;
     let Some(row) = load_due_reminder_tx(tx, reminder).await? else {
         return Ok(false);
     };
-    if !matches!(row.title_status.as_str(), "aberto" | "parcial") {
+    if !matches!(row.title_status.as_str(), "aberto" | "parcial") || (row.channel == "whatsapp" && row.offset_days > 0)
+    {
         return Ok(false);
     }
     let Some(contact_id) = row
@@ -96,7 +93,7 @@ async fn queue_reminder_tx(tx: &mut Transaction<'_>, reminder: &ReminderDue) -> 
             .await?;
         return Ok(false);
     };
-    let inserted = enqueue_outbox_tx(tx, reminder, row.title_id, contact_id).await?;
+    let inserted = enqueue_outbox_tx(tx, reminder, row.title_id, contact_id, now).await?;
     if inserted {
         tx.query("UPDATE collection_reminders SET status='enfileirada' WHERE firm_id=$1 AND id=$2")
             .bind(reminder.firm_id)
@@ -112,6 +109,7 @@ struct DueReminderRow {
     title_id: i64,
     title_status: String,
     channel: String,
+    offset_days: i16,
     contact: TitleContact,
 }
 
@@ -122,7 +120,7 @@ async fn load_due_reminder_tx(
 ) -> laravel::Result<Option<DueReminderRow>> {
     let loaded = tx
         .query(
-            "SELECT t.id,t.status,r.channel,l.contact_id,c.contact_type,c.email,c.phone
+            "SELECT t.id,t.status,r.channel,r.offset_days,l.contact_id,c.contact_type,c.email,c.phone
                 FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
                 LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
                 LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
@@ -134,6 +132,7 @@ async fn load_due_reminder_tx(
             i64,
             String,
             String,
+            i16,
             Option<i64>,
             Option<String>,
             Option<String>,
@@ -141,10 +140,11 @@ async fn load_due_reminder_tx(
         )>()
         .await?;
     Ok(loaded.map(
-        |(title_id, title_status, channel, contact_id, kind, email, phone)| DueReminderRow {
+        |(title_id, title_status, channel, offset_days, contact_id, kind, email, phone)| DueReminderRow {
             title_id,
             title_status,
             channel,
+            offset_days,
             contact: TitleContact {
                 contact_id,
                 kind,
@@ -160,15 +160,17 @@ async fn enqueue_outbox_tx(
     reminder: &ReminderDue,
     title_id: i64,
     contact_id: i64,
+    now: Timestamp,
 ) -> laravel::Result<bool> {
     let inserted = tx
         .query(
-            "INSERT INTO collection_outbox(firm_id,reminder_id,title_id,contact_id,channel,subject,body)
+            "INSERT INTO collection_outbox(firm_id,reminder_id,title_id,contact_id,channel,subject,body,snapshot_due_on,snapshot_outstanding_cents,next_attempt_at,created_at,updated_at)
                 SELECT r.firm_id,r.id,t.id,$4,r.channel,
                 'Honorários advocatícios — Fatura/Título nº ' || t.id::text || ' — Ref. ' || to_char(t.due_on,'MM/YYYY'),
                 'Honorários advocatícios. Título nº ' || t.id::text || '. Valor: R$ ' ||
                     ((balance.outstanding_cents / 100)::text || ',' || lpad((balance.outstanding_cents % 100)::text,2,'0')) ||
-                    ', vencimento em ' || to_char(t.due_on,'DD/MM/YYYY') || '.\n' || f.name || ' — ' || COALESCE(f.phone,'')
+                    ', vencimento em ' || to_char(t.due_on,'DD/MM/YYYY') || '.\n' || f.name || ' — ' || COALESCE(f.phone,''),
+                t.due_on,balance.outstanding_cents,$5,$5,$5
                 FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
                 JOIN firms f ON f.id=t.firm_id
                 LEFT JOIN LATERAL (SELECT t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS outstanding_cents
@@ -180,6 +182,7 @@ async fn enqueue_outbox_tx(
         .bind(reminder.id)
         .bind(title_id)
         .bind(contact_id)
+        .bind(now)
         .scalar::<i64>()
         .await?
         .is_some();

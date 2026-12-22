@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ReceiptIcon } from '../../../components/finance/part-b/icons';
 import { useFinanceAccess } from '../../../components/finance/part-b/permissions';
 import type { TitleFilters, TitleKind, TitlesPage } from '../../../components/finance/part-b/titles-types';
+import { AutoSendBanner } from '../../../components/finance/part-b/titles/AutoSendBanner';
 import { type OpenTask, TitleDialogs } from '../../../components/finance/part-b/titles/TitleDialogs';
 import {
     KindSwitch,
@@ -13,7 +14,7 @@ import {
     TitlesTiles,
     useTitleFilters,
 } from '../../../components/finance/part-b/titles/TitlesHead';
-import { TitlesTable } from '../../../components/finance/part-b/titles/TitlesTable';
+import { TitlesTable, type TitleTask } from '../../../components/finance/part-b/titles/TitlesTable';
 import { Button, EmptyState, type Filters, Menu } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -82,8 +83,44 @@ function useTasks(filters: Filters) {
     return { open, setOpen, close, onCreated };
 }
 
+type TitlesBodyProps = {
+    page: TitlesPage;
+    filters: Filters;
+    categories: TitlesPage['categories'];
+    canManage: boolean;
+    onCreate?: () => void;
+    onTask: (task: TitleTask, id: number) => void;
+};
+
+function TitlesBody({ page, filters, categories, canManage, onCreate, onTask }: TitlesBodyProps) {
+    const { kind, titles, preview_date: today } = page;
+    return (
+        <div className="space-y-6">
+            <KindSwitch kind={kind} />
+            {kind === 'receber' && (
+                <AutoSendBanner enabled={page.collection_reminders_auto_send} canManage={canManage} />
+            )}
+            <TitlesTiles kind={kind} totals={page.totals} titles={titles} today={today} />
+            <TitlesFilterBar filters={filters} categories={categories} titles={titles} />
+            {titles.length === 0 ? (
+                <NoTitles kind={kind} filters={filters} onCreate={onCreate} />
+            ) : (
+                <TitlesTable
+                    titles={titles}
+                    settlements={page.settlements}
+                    reminders={page.reminders}
+                    today={today}
+                    canManage={canManage}
+                    onTask={(asked, { id }) => onTask(asked, id)}
+                />
+            )}
+            {kind === 'receber' && <CollectionNote>{page.collection_note}</CollectionNote>}
+        </div>
+    );
+}
+
 export default function FinanceTitles(page: TitlesPage) {
-    const { firm, kind, titles, preview_date: today } = page;
+    const { firm, kind } = page;
     const { canManage } = useFinanceAccess();
     const filters = useTitleFilters(kind, page.filters);
     const { open, setOpen, close, onCreated } = useTasks(filters);
@@ -98,23 +135,14 @@ export default function FinanceTitles(page: TitlesPage) {
             actions={<Actions kind={kind} filters={page.filters} onCreate={create} />}
         >
             <Head title={`${name} · ActaZ`} />
-            <div className="space-y-6">
-                <KindSwitch kind={kind} />
-                <TitlesTiles kind={kind} totals={page.totals} titles={titles} today={today} />
-                <TitlesFilterBar filters={filters} categories={categories} titles={titles} />
-                {titles.length === 0 ? (
-                    <NoTitles kind={kind} filters={filters} onCreate={create} />
-                ) : (
-                    <TitlesTable
-                        titles={titles}
-                        settlements={page.settlements}
-                        today={today}
-                        canManage={canManage}
-                        onTask={(asked, { id }) => setOpen({ task: asked, id })}
-                    />
-                )}
-                {kind === 'receber' && <CollectionNote>{page.collection_note}</CollectionNote>}
-            </div>
+            <TitlesBody
+                page={page}
+                filters={filters}
+                categories={categories}
+                canManage={canManage}
+                onCreate={create}
+                onTask={(task, id) => setOpen({ task, id })}
+            />
             <TitleDialogs open={open} page={page} categories={categories} onClose={close} onCreated={onCreated} />
         </ErpLayout>
     );

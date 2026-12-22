@@ -121,7 +121,8 @@ async fn assert_default_schedule_and_validation(firm: &Firm, admin: &User, title
         .scalar::<i64>()
         .await?
         .unwrap();
-    assert_eq!(defaults, 10);
+    // 5 e-mail offsets (D-2..D+30) + 1 WhatsApp offset (D-2 only, per ADR 0057 / #437).
+    assert_eq!(defaults, 6);
     assert_invalid_offsets_rejected(firm, admin, title_id).await;
     let offsets = [-2, 3, 7, 15, 30];
     let channels = vec!["email".to_owned()];

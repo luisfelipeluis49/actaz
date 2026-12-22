@@ -58,6 +58,12 @@ struct TitleRemindersInput {
     timezone: String,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct CollectionReminderSettingsInput {
+    auto_send: bool,
+}
+
 #[laravel::query]
 struct ChargePreviewQuery {
     paid_on: Option<String>,
@@ -255,6 +261,16 @@ pub(super) async fn save_title_reminders(
         user.id,
     )
     .await?;
+    Ok(Redirect::to("/erp/financeiro/titulos?kind=receber"))
+}
+
+pub(super) async fn update_reminder_settings(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<CollectionReminderSettingsInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    finance_collection::set_auto_send(ctx.firm.id, input.auto_send, user.id).await?;
     Ok(Redirect::to("/erp/financeiro/titulos?kind=receber"))
 }
 
