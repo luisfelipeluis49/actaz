@@ -227,21 +227,15 @@ pub async fn submit(
 pub async fn submit_bot(
     Authenticated(user): Authenticated<User>,
     Params(package_id): Params<i64>,
-    Valid(input): Valid<SubmitBotInput>,
     caps: Inject<dyn ChannelCapabilitySource>,
+    Valid(input): Valid<SubmitBotInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
-    let availability = runnable_channels_with_caps(
-        &package.court_code,
-        &package.court_system,
-        &ctx.firm,
-        user.id,
-        caps.as_ref(),
-    )
-    .await?;
+    let availability =
+        runnable_channels_with_caps(&package.court_code, &package.court_system, &ctx.firm, user.id, &*caps).await?;
     let _channel = ensure_channel_runnable(&availability, input.channel.trim())?;
     enforce_bot_preconditions(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
