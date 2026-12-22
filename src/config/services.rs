@@ -307,3 +307,10 @@ pub struct LegalWorkflows {
     #[env("LEGAL_WORKFLOWS_ENABLED", default = false)]
     pub enabled: bool,
 }
+
+/// Optional extra allowed `Origin` values (comma-separated `scheme://host[:port]`) for `POST /mcp` (#397, ADR 0084).
+#[derive(Clone, Debug, Section)]
+pub struct McpServer {
+    #[env("MCP_ALLOWED_ORIGINS", default = "")]
+    pub allowed_origins: String,
+}

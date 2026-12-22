@@ -75,7 +75,7 @@ async fn obligations(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         "total": open.len(),
         "truncated": open.len() > entries.len(),
         "obligations": entries,
-        "restricted_count": restricted.len(),
+        "restricted_count": if ctx.unsealed_only { 0 } else { restricted.len() },
         "note": "restricted_count são vencimentos de processos ou documentos restritos, que devem ser consultados na \
                  página Vencimentos.",
     });

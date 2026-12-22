@@ -123,13 +123,17 @@ async fn search(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         "Situação inválida. Use active, suspended, closed ou archived.",
     )?;
     let limit = limit_arg(args, SEARCH_LIMIT, SEARCH_LIMIT).unsigned_abs();
-    let matches = case_context::search_cases(ctx.user, ctx.firm_id, &query, status.as_deref(), limit).await?;
+    let matches = if ctx.unsealed_only {
+        case_context::search_open_cases(ctx.user, ctx.firm_id, &query, status.as_deref(), limit).await?
+    } else {
+        case_context::search_cases(ctx.user, ctx.firm_id, &query, status.as_deref(), limit).await?
+    };
     let clients = contact_names(ctx.firm_id, matches.iter().filter_map(|found| found.contact_id)).await?;
-    Ok(search_output(matches, &clients))
+    Ok(search_output(matches, &clients, ctx.unsealed_only))
 }
 
 /// A sealed case comes back as restricted only. It still counts as touched, so the run follows its secrecy.
-fn search_output(matches: Vec<CaseMatch>, clients: &HashMap<i64, String>) -> ToolExecutionOutput {
+fn search_output(matches: Vec<CaseMatch>, clients: &HashMap<i64, String>, unsealed_only: bool) -> ToolExecutionOutput {
     let mut output = ToolExecutionOutput::bare("ok", Value::Null);
     let mut found_cases = Vec::with_capacity(matches.len());
     for found in matches {
@@ -144,11 +148,11 @@ fn search_output(matches: Vec<CaseMatch>, clients: &HashMap<i64, String>) -> Too
                     .touched_sources
                     .extend(client.map(|(id, _)| crm::contact_source(id)));
             }
-            CaseAccess::Sealed { id } => {
+            CaseAccess::Sealed { id } if !unsealed_only => {
                 found_cases.push(restricted_case_entry(id));
                 output.touched_case_ids.push(id);
             }
-            CaseAccess::NotFound => {}
+            CaseAccess::Sealed { .. } | CaseAccess::NotFound => {}
         }
     }
     output.result = json!({ "found": found_cases.len(), "cases": found_cases });
@@ -203,6 +207,7 @@ pub(super) async fn require_open_case(
 pub(super) async fn open_case(ctx: &ToolContext<'_>, case_id: i64) -> Result<Box<OpenCase>, ToolStop> {
     match resolve_case(ctx.user, ctx.firm_id, case_id).await? {
         CaseAccess::NotFound => Err(not_found_output("Processo não encontrado.").into()),
+        CaseAccess::Sealed { .. } if ctx.unsealed_only => Err(not_found_output("Processo não encontrado.").into()),
         CaseAccess::Sealed { id } => Err(sealed_case_output(id).into()),
         CaseAccess::Open(open_case) => Ok(open_case),
     }

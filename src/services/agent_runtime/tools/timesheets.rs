@@ -4,7 +4,7 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
 use crate::http::handlers::agenda::{TIMEZONE, local_today};
-use crate::http::handlers::erp::timesheets::{can_access_entries, minutes_by_day};
+use crate::http::handlers::erp::timesheets::{can_access_entries, minutes_by_day, minutes_by_day_unsealed};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::agent_runtime::PROPOSAL_KIND_LOG_TIME_ENTRY;
 use crate::services::agent_runtime::clock::{long_date_pt, weekday_pt};
@@ -61,7 +61,11 @@ async fn logged_hours(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let from = date_arg(args, "from")?.unwrap_or(to.saturating_sub((DEFAULT_DAYS - 1).days()));
     check_period(from, to, MAX_DAYS)?;
     let member = FirmContext::resolve_in_firm(ctx.user, ctx.firm_id).await?.membership;
-    let mut days = minutes_by_day(&member, from, to).await?;
+    let mut days = if ctx.unsealed_only {
+        minutes_by_day_unsealed(&member, from, to).await?
+    } else {
+        minutes_by_day(&member, from, to).await?
+    };
     days.sort_unstable();
 
     let source = "horas:0";

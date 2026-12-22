@@ -96,7 +96,11 @@ async fn open_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         & (Deadline::soft_deadline.le(until) | Deadline::fatal_deadline.le(until));
     let in_open_cases = due.clone() & Deadline::legal_case_id.is_in(open_case_ids(ctx.user, ctx.firm_id));
     let total = Deadline::query().filter(in_open_cases.clone()).count().await?;
-    let restricted = Deadline::query().filter(due).count().await?.saturating_sub(total);
+    let restricted = if ctx.unsealed_only {
+        0
+    } else {
+        Deadline::query().filter(due).count().await?.saturating_sub(total)
+    };
     let deadlines = Deadline::query()
         .filter(in_open_cases)
         .order_by(Deadline::fatal_deadline.asc())

@@ -84,7 +84,15 @@ async fn new_publications(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
 
     let total = Publication::query().filter(listed.clone()).count().await?;
     let unlinked = Publication::query().filter(unlinked).count().await?;
-    let all = Publication::query().filter(new).count().await?;
+    let restricted = if ctx.unsealed_only {
+        0
+    } else {
+        Publication::query()
+            .filter(new)
+            .count()
+            .await?
+            .saturating_sub(total + unlinked)
+    };
     let publications = Publication::query()
         .filter(listed)
         .order_by(Publication::availability_date.desc())
@@ -98,7 +106,7 @@ async fn new_publications(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         "total": total,
         "publications": output.result,
         "unlinked_count": unlinked,
-        "restricted_count": all.saturating_sub(total + unlinked),
+        "restricted_count": restricted,
         "note": "unlinked_count são publicações sem processo vinculado e restricted_count são de processos restritos: \
                  as duas devem ser consultadas no módulo Publicações.",
     });

@@ -195,16 +195,20 @@ async fn search(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         source_types: requested_source_types(args),
         limit: rag::DEFAULT_SEARCH_LIMIT,
     };
-    let hits = rag::search(
-        ctx.user,
-        ctx.firm_id,
-        ctx.provider,
-        ctx.embedding_model,
-        DEFAULT_EMBEDDING_DIMENSIONS,
-        &query,
-        filters,
-    )
-    .await?;
+    let hits = if ctx.unsealed_only {
+        rag::search_lexical(ctx.user, ctx.firm_id, &query, filters).await?
+    } else {
+        rag::search(
+            ctx.user,
+            ctx.firm_id,
+            ctx.provider,
+            ctx.embedding_model,
+            DEFAULT_EMBEDDING_DIMENSIONS,
+            &query,
+            filters,
+        )
+        .await?
+    };
     Ok(search_output(hits, case_id.into_iter().collect()))
 }
 

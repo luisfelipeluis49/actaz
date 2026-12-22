@@ -8,6 +8,26 @@ pub struct ScopeDescriptor {
     pub description_pt: &'static str,
 }
 
+pub const MCP_READ_SCOPE: &str = "mcp:read";
+
+/// View permissions used by read-only assistant tools exposed over MCP (#397).
+/// Holding at least one allows minting a `mcp:read` PAT; every `tools/list` and `tools/call`
+/// still enforces the token owner's live per-tool RBAC permissions dynamically.
+pub const MCP_READ_PERMISSIONS: &[&str] = &[
+    "law.cases.view",
+    "law.publications.view",
+    "agenda.view",
+    "timesheet.log",
+    "crm.contacts.view",
+    "law.vault.view",
+    "conectores.usar",
+    "modelos.usar",
+    "modelos.gerir",
+    "calculadoras.usar",
+    "finance.view",
+    "lgpd.gerir",
+];
+
 /// All scopes supported by Personal Access Tokens. Every scope maps strictly to an existing RBAC
 /// permission; token management, password changes, and 2FA actions are never exposed as PAT scopes.
 pub const ALL_SCOPES: &[ScopeDescriptor] = &[
@@ -41,6 +61,12 @@ pub const ALL_SCOPES: &[ScopeDescriptor] = &[
         label_pt: "Webhooks (gestão)",
         description_pt: "Identificação administrativa para integrações de webhook.",
     },
+    ScopeDescriptor {
+        key: MCP_READ_SCOPE,
+        required_permission: "mcp.read",
+        label_pt: "Servidor MCP (somente leitura)",
+        description_pt: "Conectar clientes de IA externos às ferramentas de leitura do assistente, respeitando suas permissões (nunca processos sigilosos).",
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -49,17 +75,27 @@ pub enum ScopeValidationError {
     Forbidden(String),
 }
 
+pub fn find_scope(scope: &str) -> Option<&'static ScopeDescriptor> {
+    ALL_SCOPES.iter().find(|descriptor| descriptor.key == scope)
+}
+
 pub fn required_permission(scope: &str) -> Option<&'static str> {
-    ALL_SCOPES
-        .iter()
-        .find(|descriptor| descriptor.key == scope)
-        .map(|descriptor| descriptor.required_permission)
+    find_scope(scope).map(|descriptor| descriptor.required_permission)
+}
+
+fn scope_permitted(descriptor: &ScopeDescriptor, user_permissions: &[String]) -> bool {
+    if descriptor.key == MCP_READ_SCOPE {
+        return user_permissions
+            .iter()
+            .any(|p| MCP_READ_PERMISSIONS.contains(&p.as_str()));
+    }
+    user_permissions.iter().any(|p| p == descriptor.required_permission)
 }
 
 pub fn available_scopes_for_permissions(user_permissions: &[String]) -> Vec<ScopeDescriptor> {
     ALL_SCOPES
         .iter()
-        .filter(|descriptor| user_permissions.iter().any(|p| p == descriptor.required_permission))
+        .filter(|descriptor| scope_permitted(descriptor, user_permissions))
         .cloned()
         .collect()
 }
@@ -68,8 +104,7 @@ pub fn effective_scopes(token_scopes: &[String], user_permissions: &[String]) ->
     ALL_SCOPES
         .iter()
         .filter(|descriptor| {
-            token_scopes.iter().any(|s| s == descriptor.key)
-                && user_permissions.iter().any(|p| p == descriptor.required_permission)
+            token_scopes.iter().any(|s| s == descriptor.key) && scope_permitted(descriptor, user_permissions)
         })
         .map(|descriptor| descriptor.key.to_string())
         .collect()
@@ -86,10 +121,10 @@ pub fn validate_requested_scopes(
     }
     for raw in requested {
         let scope = raw.trim();
-        let Some(permission) = required_permission(scope) else {
+        let Some(descriptor) = find_scope(scope) else {
             return Err(ScopeValidationError::Invalid(format!("Escopo desconhecido: {scope}.")));
         };
-        if !user_permissions.iter().any(|p| p == permission) {
+        if !scope_permitted(descriptor, user_permissions) {
             return Err(ScopeValidationError::Forbidden(scope.to_string()));
         }
     }

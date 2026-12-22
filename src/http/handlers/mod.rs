@@ -8,6 +8,7 @@ pub mod erp;
 pub mod invites;
 pub mod law;
 pub mod marketing;
+pub mod mcp;
 pub mod payment_webhooks;
 pub mod portal;
 pub mod public_api;

@@ -137,8 +137,8 @@ async fn require_finance_view(ctx: &ToolContext<'_>) -> Result<(), ToolStop> {
 async fn firm_summary(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     require_finance_view(ctx).await?;
     let (from, to) = period_arg(args, DEFAULT_DAYS, MAX_DAYS)?;
-    let receivable = finance::titles(ctx.firm_id, "receber").await?;
-    let payable = finance::titles(ctx.firm_id, "pagar").await?;
+    let receivable = visible_summary_titles(ctx, finance::titles(ctx.firm_id, "receber").await?).await?;
+    let payable = visible_summary_titles(ctx, finance::titles(ctx.firm_id, "pagar").await?).await?;
 
     let ref_key = "financeiro:0";
     let result = json!({
@@ -158,6 +158,21 @@ async fn firm_summary(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         "/erp/financeiro/titulos?kind=receber".to_string(),
     );
     Ok(ToolExecutionOutput::cited(result, vec![citation]))
+}
+
+async fn visible_summary_titles(
+    ctx: &ToolContext<'_>,
+    titles: Vec<FinanceTitle>,
+) -> laravel::Result<Vec<FinanceTitle>> {
+    if !ctx.unsealed_only {
+        return Ok(titles);
+    }
+    let case_ids: Vec<i64> = titles.iter().filter_map(|t| t.legal_case_id).collect();
+    if case_ids.is_empty() {
+        return Ok(titles);
+    }
+    let cases = visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?;
+    Ok(titles.into_iter().filter(|t| on_open_case(t, &cases)).collect())
 }
 
 /// Sums only: no description, client or case of a title leaves here, so titles of sealed cases may count.
@@ -209,12 +224,17 @@ async fn open_titles(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         .collect();
 
     let limit = limit_arg(args, TITLE_LIMIT, TITLE_LIMIT) as usize;
+    let restricted_count = if ctx.unsealed_only {
+        0
+    } else {
+        wanted.len() - open.len()
+    };
     let mut output = listed_titles(&open[..open.len().min(limit)], &cases);
     output.result = json!({
         "kind": kind,
         "total": open.len(),
         "titles": output.result,
-        "restricted_count": wanted.len() - open.len(),
+        "restricted_count": restricted_count,
         "note": "outstanding é o saldo em aberto: repita os valores como estão, sem somar. restricted_count são títulos \
                  de processos restritos, que devem ser consultados no Financeiro.",
     });

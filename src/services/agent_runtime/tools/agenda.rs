@@ -79,12 +79,20 @@ async fn user_agenda(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         ..agenda_scope(ctx, &titles).await
     };
     let items = Box::pin(items::collect(&scope, from, to)).await?;
-    Ok(agenda_output(items, &titles, (from, to), "Agenda"))
+    Ok(agenda_output(items, &titles, (from, to), "Agenda", ctx.unsealed_only))
 }
 
 /// Everything the agenda module may show the user, over the cases in `titles`. A sealed case is in it without its
 /// title: the module skips the hearings of a case it does not know, and they are to be counted.
 pub(super) async fn agenda_scope(ctx: &ToolContext<'_>, titles: &HashMap<i64, Option<String>>) -> AgendaScope {
+    let case_titles = titles
+        .iter()
+        .filter_map(|(id, title)| match title {
+            Some(title) => Some((*id, title.clone())),
+            None if ctx.unsealed_only => None,
+            None => Some((*id, SEALED_PLACEHOLDER.to_string())),
+        })
+        .collect();
     AgendaScope {
         firm_id: ctx.firm_id,
         user_id: ctx.user.id,
@@ -93,10 +101,7 @@ pub(super) async fn agenda_scope(ctx: &ToolContext<'_>, titles: &HashMap<i64, Op
         legal_case_id: None,
         can_view_cases: can_view_cases(ctx.user, ctx.firm_id).await,
         member_names: HashMap::new(),
-        case_titles: titles
-            .iter()
-            .map(|(id, title)| (*id, title.clone().unwrap_or_else(|| SEALED_PLACEHOLDER.to_string())))
-            .collect(),
+        case_titles,
     }
 }
 
@@ -107,10 +112,12 @@ pub(super) fn agenda_output(
     titles: &HashMap<i64, Option<String>>,
     (from, to): (Date, Date),
     page: &str,
+    unsealed_only: bool,
 ) -> ToolExecutionOutput {
     let found = items.len();
     let open: Vec<AgendaItem> = items.into_iter().filter(|item| on_open_case(item, titles)).collect();
     let total = open.len();
+    let restricted = if unsealed_only { 0 } else { found - total };
     let mut output = ToolExecutionOutput::bare("ok", Value::Null);
     let mut listed = Vec::new();
     for item in open.iter().take(MAX_LISTED) {
@@ -130,7 +137,7 @@ pub(super) fn agenda_output(
         "total": total,
         "truncated": total > listed.len(),
         "items": listed,
-        "restricted_count": found - total,
+        "restricted_count": restricted,
         "note": format!(
             "Itens de processos restritos não são detalhados aqui (restricted_count); veja a página {page}."
         ),

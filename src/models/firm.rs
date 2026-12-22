@@ -149,6 +149,12 @@ pub struct Firm {
     pub court_filing_a1_opted_in_at: Option<Timestamp>,
     #[default]
     pub court_filing_a1_opted_in_by: Option<i64>,
+    #[default]
+    pub mcp_enabled: bool,
+    #[default]
+    pub mcp_enabled_at: Option<Timestamp>,
+    #[default]
+    pub mcp_enabled_by: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
