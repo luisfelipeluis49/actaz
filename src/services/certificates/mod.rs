@@ -21,6 +21,6 @@ pub use envelope::{
 pub use error::{CertificateError, IcpBrasilViolation};
 pub use icp_brasil::{CertificateInfo, IcpBrasilTaxId, OID_ICP_BRASIL_CNPJ, OID_ICP_BRASIL_PF_DATA};
 pub use mtls::{build_reqwest_identity, mtls_client_builder};
-pub use pfx::LoadedA1Certificate;
+pub use pfx::{LoadedA1Certificate, MAX_PFX_BYTES};
 pub use secret::{SecretBytes, SecretKey32, wipe_bytes};
 pub use xmldsig::{XmlSignatureAlgorithm, sign_xml_enveloped};

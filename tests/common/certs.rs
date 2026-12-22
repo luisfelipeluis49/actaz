@@ -37,12 +37,15 @@ pub struct TestCertSpec<'a> {
 pub enum TaxIdExt<'a> {
     Cnpj(&'a str),
     Cpf(&'a str),
+    /// Raw UTF-8 payload for OID 2.16.76.1.3.1 (used to test multibyte UTF-8 boundary safety).
+    RawPfUtf8(&'a str),
 }
 
 struct CachedKeys {
     ca_key_pem: String,
     leaf_key_pem: String,
     leaf_key_der: Vec<u8>,
+    alt_key_der: Vec<u8>,
 }
 
 fn cached_rsa_keys() -> &'static CachedKeys {
@@ -51,15 +54,47 @@ fn cached_rsa_keys() -> &'static CachedKeys {
         let mut rng = p12_keystore::rand::rng();
         let ca_key = RsaPrivateKey::new(&mut rng, 2048).expect("ca rsa key");
         let leaf_key = RsaPrivateKey::new(&mut rng, 2048).expect("leaf rsa key");
+        let alt_key = RsaPrivateKey::new(&mut rng, 2048).expect("alt rsa key");
         let ca_key_pem = ca_key.to_pkcs8_pem(LineEnding::LF).expect("ca pem").to_string();
         let leaf_key_pem = leaf_key.to_pkcs8_pem(LineEnding::LF).expect("leaf pem").to_string();
         let leaf_key_der = leaf_key.to_pkcs8_der().expect("leaf der").as_bytes().to_vec();
+        let alt_key_der = alt_key.to_pkcs8_der().expect("alt der").as_bytes().to_vec();
         CachedKeys {
             ca_key_pem,
             leaf_key_pem,
             leaf_key_der,
+            alt_key_der,
         }
     })
+}
+
+/// Generates a malformed PFX whose private key does NOT match the leaf certificate's public key.
+pub fn generate_mismatched_key_pfx(cnpj: &str, password: &str) -> Vec<u8> {
+    let keys = cached_rsa_keys();
+    let ca_key_pair = KeyPair::from_pem(&keys.ca_key_pem).expect("ca keypair");
+    let ca_params = build_ca_params();
+    let ca_cert = ca_params.self_signed(&ca_key_pair).expect("ca self signed");
+    let issuer = Issuer::new(ca_params, ca_key_pair);
+
+    let leaf_key_pair = KeyPair::from_pem(&keys.leaf_key_pem).expect("leaf keypair");
+    let leaf_params = build_leaf_params(&TestCertSpec {
+        common_name: "ESCRITORIO MODELO ADVOGADOS",
+        tax_id_ext: Some(TaxIdExt::Cnpj(cnpj)),
+        not_before: (2026, 1, 1),
+        not_after: (2028, 12, 31),
+        is_ca: false,
+        digital_signature: true,
+        legacy_pbes1: false,
+        password,
+    });
+    let leaf_cert = leaf_params.signed_by(&leaf_key_pair, &issuer).expect("sign leaf");
+    pack_pfx(
+        &keys.alt_key_der,
+        leaf_cert.der().as_ref(),
+        ca_cert.der().as_ref(),
+        password,
+        false,
+    )
 }
 
 pub fn generate_ecnpj_pfx(cnpj: &str, password: &str) -> GeneratedPfx {
@@ -168,6 +203,10 @@ fn build_icp_brasil_san_ext(ext: &TaxIdExt<'_>) -> CustomExtension {
                     .expect("der"),
             )
         }
+        TaxIdExt::RawPfUtf8(raw) => (
+            OID_ICP_BRASIL_PF_DATA,
+            Utf8StringRef::new(raw).expect("utf8").to_der().expect("der"),
+        ),
     };
     let san_der = encode_san_other_name(oid, &value_der);
     CustomExtension::from_oid_content(&[2, 5, 29, 17], san_der)

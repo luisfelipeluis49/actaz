@@ -1,8 +1,8 @@
 //! Inclusive XML Canonicalization 1.0 (without comments) per W3C REC-xml-c14n-20010315 (#439).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use roxmltree::{Document, Node, NodeType};
+use roxmltree::{Document, Node, NodeId, NodeType};
 
 use super::error::CertificateError;
 
@@ -10,14 +10,20 @@ const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// Canonicalizes an element identified by `Id` (or the root element when `target_id` is empty).
-/// When `enveloped` is true, any XMLDSig `<Signature>` subtree is excluded before canonicalization.
+/// When `enveloped` is true, excludes only a direct-child XMLDSig `<Signature>` of the target,
+/// preserving any `<Signature>` inside deeper already-signed child elements.
 pub fn canonicalize_element(xml: &str, target_id: &str, enveloped: bool) -> Result<String, CertificateError> {
     let doc = Document::parse(xml).map_err(|err| CertificateError::XmlParseFailed(err.to_string()))?;
-    let target = find_target_element(&doc, target_id)?;
-    let mut out = String::with_capacity(xml.len());
-    let empty_ns = BTreeMap::new();
-    write_element(target, &empty_ns, true, enveloped, &mut out);
-    Ok(out)
+    let target = find_unique_target_element(&doc, target_id)?;
+    let exclude = if enveloped {
+        target
+            .children()
+            .rfind(|c| c.is_element() && is_xmldsig_signature(*c))
+            .map(|c| c.id())
+    } else {
+        None
+    };
+    Ok(canonicalize_node(target, exclude))
 }
 
 /// Canonicalizes a standalone XML fragment (such as `<SignedInfo xmlns="...">...</SignedInfo>`).
@@ -25,16 +31,51 @@ pub fn canonicalize_fragment(xml: &str) -> Result<String, CertificateError> {
     canonicalize_element(xml, "", false)
 }
 
-fn find_target_element<'a, 'input>(
+/// Canonicalizes a single parsed `Node` in its full ancestor document context (inheriting ancestor
+/// namespaces and `xml:*` attributes per W3C C14N 1.0 §2.4), optionally excluding `exclude_node`.
+pub(crate) fn canonicalize_node(node: Node<'_, '_>, exclude_node: Option<NodeId>) -> String {
+    let mut out = String::with_capacity(node.range().len() + 64);
+    let empty_ns = BTreeMap::new();
+    write_element(node, &empty_ns, true, exclude_node, &mut out);
+    out
+}
+
+/// Validates `target_id` characters and finds the unique matching element across `Id`/`ID`/`id`.
+pub(crate) fn find_unique_target_element<'a, 'input>(
     doc: &'a Document<'input>,
     target_id: &str,
 ) -> Result<Node<'a, 'input>, CertificateError> {
     if target_id.is_empty() {
         return Ok(doc.root_element());
     }
-    doc.descendants()
-        .find(|node| node.is_element() && element_has_id(*node, target_id))
-        .ok_or_else(|| CertificateError::XmlElementNotFound(target_id.to_owned()))
+    validate_xml_id(target_id)?;
+    let mut matches = doc
+        .descendants()
+        .filter(|node| node.is_element() && element_has_id(*node, target_id));
+    let first = matches
+        .next()
+        .ok_or_else(|| CertificateError::XmlElementNotFound(target_id.to_owned()))?;
+    if matches.next().is_some() {
+        return Err(CertificateError::DuplicateXmlId(target_id.to_owned()));
+    }
+    Ok(first)
+}
+
+pub(crate) fn is_xmldsig_signature(node: Node<'_, '_>) -> bool {
+    node.tag_name().name() == "Signature" && node.tag_name().namespace() == Some(XMLDSIG_NS)
+}
+
+fn validate_xml_id(target_id: &str) -> Result<(), CertificateError> {
+    let mut chars = target_id.chars();
+    let Some(first) = chars.next() else {
+        return Ok(());
+    };
+    let valid_start = first.is_ascii_alphabetic() || first == '_';
+    let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if !valid_start || !valid_rest {
+        return Err(CertificateError::InvalidXmlId(target_id.to_owned()));
+    }
+    Ok(())
 }
 
 fn element_has_id(node: Node<'_, '_>, target_id: &str) -> bool {
@@ -47,29 +88,34 @@ fn write_element(
     node: Node<'_, '_>,
     parent_ns: &BTreeMap<String, String>,
     is_subtree_root: bool,
-    enveloped: bool,
+    exclude_node: Option<NodeId>,
     out: &mut String,
 ) {
-    if enveloped && is_xmldsig_signature(node) {
+    if exclude_node == Some(node.id()) {
         return;
     }
     let current_ns = collect_in_scope_namespaces(node);
     let qname = element_qname(node);
     out.push('<');
-    out.push_str(&qname);
+    out.push_str(qname);
     write_namespace_decls(&current_ns, parent_ns, is_subtree_root, out);
-    write_sorted_attributes(node, out);
+    write_sorted_attributes(node, is_subtree_root, out);
     out.push('>');
-    write_children(node, &current_ns, enveloped, out);
+    write_children(node, &current_ns, exclude_node, out);
     out.push_str("</");
-    out.push_str(&qname);
+    out.push_str(qname);
     out.push('>');
 }
 
-fn write_children(node: Node<'_, '_>, current_ns: &BTreeMap<String, String>, enveloped: bool, out: &mut String) {
+fn write_children(
+    node: Node<'_, '_>,
+    current_ns: &BTreeMap<String, String>,
+    exclude_node: Option<NodeId>,
+    out: &mut String,
+) {
     for child in node.children() {
         match child.node_type() {
-            NodeType::Element => write_element(child, current_ns, false, enveloped, out),
+            NodeType::Element => write_element(child, current_ns, false, exclude_node, out),
             NodeType::Text => write_escaped_text(child.text().unwrap_or_default(), out),
             NodeType::PI => write_pi(child, out),
             NodeType::Root | NodeType::Comment => {}
@@ -77,16 +123,15 @@ fn write_children(node: Node<'_, '_>, current_ns: &BTreeMap<String, String>, env
     }
 }
 
-fn is_xmldsig_signature(node: Node<'_, '_>) -> bool {
-    node.tag_name().name() == "Signature" && node.tag_name().namespace() == Some(XMLDSIG_NS)
-}
-
-fn element_qname(node: Node<'_, '_>) -> String {
-    let local = node.tag_name().name();
-    match node.tag_name().namespace().and_then(|uri| node.lookup_prefix(uri)) {
-        Some(prefix) if !prefix.is_empty() => format!("{prefix}:{local}"),
-        _ => local.to_owned(),
-    }
+/// Extracts the exact original QName from the source XML so duplicate prefixes bound to one URI
+/// retain their original prefix without relying on `lookup_prefix`.
+fn element_qname<'input>(node: Node<'_, 'input>) -> &'input str {
+    let raw = &node.document().input_text()[node.range()];
+    let after_lt = raw.strip_prefix('<').unwrap_or(raw);
+    let end = after_lt
+        .find([' ', '\t', '\r', '\n', '/', '>'])
+        .unwrap_or(after_lt.len());
+    &after_lt[..end]
 }
 
 fn collect_in_scope_namespaces(node: Node<'_, '_>) -> BTreeMap<String, String> {
@@ -129,31 +174,45 @@ fn write_namespace_decls(
     }
 }
 
-fn write_sorted_attributes(node: Node<'_, '_>, out: &mut String) {
-    let mut attrs: Vec<_> = node.attributes().collect();
-    attrs.sort_by(|a, b| {
-        let key_a = (a.namespace().unwrap_or(""), a.name());
-        let key_b = (b.namespace().unwrap_or(""), b.name());
-        key_a.cmp(&key_b)
-    });
-    for attr in attrs {
-        out.push(' ');
-        if let Some(prefix) = attr.namespace().and_then(|uri| attr_prefix(node, uri)) {
-            out.push_str(prefix);
-            out.push(':');
+fn write_sorted_attributes(node: Node<'_, '_>, is_subtree_root: bool, out: &mut String) {
+    let input = node.document().input_text();
+    let mut entries: Vec<(&str, &str, String, &str)> = Vec::new();
+    let mut seen_xml_attrs: BTreeSet<&str> = BTreeSet::new();
+    for attr in node.attributes() {
+        let ns = attr.namespace().unwrap_or("");
+        if ns == XML_NS {
+            seen_xml_attrs.insert(attr.name());
         }
-        out.push_str(attr.name());
+        entries.push((ns, attr.name(), input[attr.range_qname()].to_owned(), attr.value()));
+    }
+    if is_subtree_root {
+        collect_inherited_xml_attrs(node, &mut seen_xml_attrs, &mut entries);
+    }
+    entries.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    for (_, _, qname, value) in entries {
+        out.push(' ');
+        out.push_str(&qname);
         out.push_str("=\"");
-        write_escaped_attr(attr.value(), out);
+        write_escaped_attr(value, out);
         out.push('"');
     }
 }
 
-fn attr_prefix<'a>(node: Node<'a, '_>, uri: &str) -> Option<&'a str> {
-    if uri == XML_NS {
-        return Some("xml");
+fn collect_inherited_xml_attrs<'a>(
+    node: Node<'a, 'a>,
+    seen: &mut BTreeSet<&'a str>,
+    entries: &mut Vec<(&'a str, &'a str, String, &'a str)>,
+) {
+    for ancestor in node.ancestors().skip(1) {
+        if !ancestor.is_element() {
+            continue;
+        }
+        for attr in ancestor.attributes() {
+            if attr.namespace() == Some(XML_NS) && seen.insert(attr.name()) {
+                entries.push((XML_NS, attr.name(), format!("xml:{}", attr.name()), attr.value()));
+            }
+        }
     }
-    node.lookup_prefix(uri).filter(|p| !p.is_empty())
 }
 
 fn write_escaped_text(text: &str, out: &mut String) {

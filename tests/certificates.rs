@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::services::certificates::{
-    CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, SecretBytes, SecretKey32,
-    XmlSignatureAlgorithm, mtls_client_builder, sign_cms_detached_at, sign_xml_enveloped,
+    CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES, SecretBytes, SecretKey32,
+    XmlSignatureAlgorithm, c14n, mtls_client_builder, sign_cms_detached_at, sign_xml_enveloped,
 };
 use laravel::http::client::reqwest;
 use laravel::time::Timestamp;
@@ -19,7 +19,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use crate::common::certs::{TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_localhost_server_cert, generate_pfx};
+use crate::common::certs::{
+    TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_localhost_server_cert, generate_mismatched_key_pfx,
+    generate_pfx,
+};
 
 const XMLDSIG_VERIFY_PY: &str = r#"
 import sys, base64, hashlib, subprocess, tempfile
@@ -29,19 +32,26 @@ signed_xml = sys.stdin.read().encode("utf-8")
 target_id, hash_alg = sys.argv[1], sys.argv[2]
 root = etree.fromstring(signed_xml)
 ns = {"ds": "http://www.w3.org/2000/09/xmldsig#"}
-sig = root.find("ds:Signature", ns)
-assert sig is not None, "missing Signature"
+sigs = root.findall("ds:Signature", ns)
+assert sigs, "missing Signature"
+sig = sigs[-1]
 signed_info = sig.find("ds:SignedInfo", ns)
 digest_b64 = signed_info.find(".//ds:DigestValue", ns).text.strip()
 sig_val = base64.b64decode(sig.find("ds:SignatureValue", ns).text.strip())
 cert_der = base64.b64decode(sig.find(".//ds:X509Certificate", ns).text.strip())
 
-target = root.xpath(f"//*[@Id='{target_id}']")[0]
+# Reparse serialized subtrees before C14N so libxml2 preserves inherited ancestor
+# namespaces (xmlns:xsi, xmlns:xsd) without its nested-default-namespace xmlns="" bug.
+c14n_si = etree.tostring(etree.fromstring(etree.tostring(signed_info)), method="c14n", with_comments=False)
+if not target_id:
+    root.remove(sig)
+    target = root
+else:
+    target = root.xpath(f"//*[@Id='{target_id}' or @ID='{target_id}' or @id='{target_id}']")[0]
 c14n_target = etree.tostring(etree.fromstring(etree.tostring(target)), method="c14n", with_comments=False)
 expected = base64.b64encode(hashlib.new(hash_alg, c14n_target).digest()).decode()
 assert digest_b64 == expected, f"digest mismatch: {digest_b64} != {expected}"
 
-c14n_si = etree.tostring(etree.fromstring(etree.tostring(signed_info)), method="c14n", with_comments=False)
 with tempfile.TemporaryDirectory() as d:
     cert_p, pub_p, si_p, sig_p = f"{d}/c.der", f"{d}/pub.pem", f"{d}/si.bin", f"{d}/sig.bin"
     open(cert_p, "wb").write(cert_der)
@@ -81,9 +91,15 @@ fn opens_ecnpj_and_ecpf_pfx_including_legacy_pbes1_and_redacts_debug() {
     assert!(!loaded.info().serial_number.is_empty());
 
     let debug_str = format!("{loaded:?}");
-    assert!(debug_str.contains("[REDACTED]"));
-    assert!(!debug_str.contains("SegredoA1#2026"));
-    assert!(!debug_str.contains("BEGIN PRIVATE KEY"));
+    let info_debug = format!("{:?}", loaded.info());
+    let tax_debug = format!("{:?}", loaded.info().tax_id);
+    for text in [&debug_str, &info_debug, &tax_debug] {
+        assert!(text.contains("[REDACTED]"));
+        assert!(!text.contains("ESCRITORIO MODELO"));
+        assert!(!text.contains("11222333000181"));
+        assert!(!text.contains("SegredoA1#2026"));
+        assert!(!text.contains("BEGIN PRIVATE KEY"));
+    }
 
     let mut cpf_spec = base_spec("LegacyPassword!1");
     cpf_spec.common_name = "ADVOGADO MODELO:12345678909";
@@ -94,6 +110,9 @@ fn opens_ecnpj_and_ecpf_pfx_including_legacy_pbes1_and_redacts_debug() {
         LoadedA1Certificate::open(&cpf_pfx.pfx_bytes, "LegacyPassword!1", fixed_now()).expect("open e-CPF");
     assert_eq!(loaded_cpf.info().cpf(), Some("12345678909"));
     assert_eq!(loaded_cpf.info().cnpj(), None);
+    let cpf_debug = format!("{loaded_cpf:?}");
+    assert!(!cpf_debug.contains("ADVOGADO MODELO"));
+    assert!(!cpf_debug.contains("12345678909"));
 }
 
 #[test]
@@ -282,6 +301,96 @@ fn detached_cms_signature_verified_independently_by_openssl_cms() {
     std::fs::write(&tampered_path, &tampered).expect("write tampered");
     assert!(run_openssl_cms_verify(&sig_path, &tampered_path, &ca_path).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn xmldsig_with_root_prefixed_namespaces_and_xml_lang_matches_lxml() {
+    let pfx = generate_ecnpj_pfx("11222333000181", "SpXml#2026");
+    let loaded = LoadedA1Certificate::open(&pfx.pfx_bytes, "SpXml#2026", fixed_now()).expect("open");
+    let sp_batch = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<PedidoEnvioLoteRPS xmlns=\"http://www.prefeitura.sp.gov.br/nfe\" \
+xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
+xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\
+<Cabecalho Versao=\"1\"><CPFCNPJRemetente><CNPJ>11222333000181</CNPJ></CPFCNPJRemetente></Cabecalho>\
+</PedidoEnvioLoteRPS>";
+    let signed_root = sign_xml_enveloped(&loaded, sp_batch, "", XmlSignatureAlgorithm::RsaSha1).expect("sign sp");
+    verify_xmldsig_independently(&signed_root, "", "sha1");
+
+    let child_xml = "<Envelope xmlns=\"urn:env\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\
+<Payload Id=\"p1\"><Amount>100</Amount></Payload></Envelope>";
+    let signed_child = sign_xml_enveloped(&loaded, child_xml, "p1", XmlSignatureAlgorithm::RsaSha256).expect("sign");
+    verify_xmldsig_independently(&signed_child, "p1", "sha256");
+
+    let with_lang = "<Root xmlns=\"urn:r\" xml:lang=\"pt-BR\"><Child Id=\"c1\">ok</Child></Root>";
+    let c14n_child = c14n::canonicalize_element(with_lang, "c1", false).expect("c14n xml:lang");
+    assert_eq!(
+        c14n_child,
+        "<Child xmlns=\"urn:r\" Id=\"c1\" xml:lang=\"pt-BR\">ok</Child>"
+    );
+}
+
+#[test]
+fn c14n_preserves_signed_child_and_distinct_prefixes_and_rejects_bad_ids() {
+    let pfx = generate_ecnpj_pfx("11222333000181", "C14n#2026");
+    let loaded = LoadedA1Certificate::open(&pfx.pfx_bytes, "C14n#2026", fixed_now()).expect("open");
+
+    let signed_child = "<Batch xmlns=\"urn:b\"><Item><Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\"><SignedInfo></SignedInfo></Signature></Item></Batch>";
+    let outer = sign_xml_enveloped(&loaded, signed_child, "", XmlSignatureAlgorithm::RsaSha256).expect("sign batch");
+    verify_xmldsig_independently(&outer, "", "sha256");
+    assert_eq!(
+        sign_xml_enveloped(&loaded, &outer, "", XmlSignatureAlgorithm::RsaSha256).unwrap_err(),
+        CertificateError::AlreadySigned
+    );
+
+    let same_uri = "<Root xmlns:a=\"urn:same\" xmlns:b=\"urn:same\"><a:Item b:k=\"1\" a:m=\"2\"/></Root>";
+    let canon = c14n::canonicalize_element(same_uri, "", false).expect("c14n same uri");
+    assert!(canon.contains("<a:Item b:k=\"1\" a:m=\"2\"></a:Item>"), "got: {canon}");
+
+    let dup_xml = "<Root><A Id=\"dup\"/><B id=\"dup\"/></Root>";
+    assert_eq!(
+        sign_xml_enveloped(&loaded, dup_xml, "dup", XmlSignatureAlgorithm::RsaSha256).unwrap_err(),
+        CertificateError::DuplicateXmlId("dup".to_owned())
+    );
+    assert_eq!(
+        sign_xml_enveloped(&loaded, dup_xml, "bad\"id", XmlSignatureAlgorithm::RsaSha256).unwrap_err(),
+        CertificateError::InvalidXmlId("bad\"id".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn hardens_pfx_size_key_match_multibyte_cpf_and_open_async() {
+    let oversized = vec![0u8; MAX_PFX_BYTES + 1];
+    assert_eq!(
+        LoadedA1Certificate::open(&oversized, "pw", fixed_now()).unwrap_err(),
+        CertificateError::PfxTooLarge {
+            max_bytes: MAX_PFX_BYTES
+        }
+    );
+
+    let mismatched = generate_mismatched_key_pfx("11222333000181", "pw");
+    assert_eq!(
+        LoadedA1Certificate::open(&mismatched, "pw", fixed_now()).unwrap_err(),
+        CertificateError::KeyCertMismatch
+    );
+
+    // Byte index 8 falls inside multibyte UTF-8 char 'á' (0xC3 0xA1); must not panic.
+    let mut bad_utf8 = base_spec("pw");
+    bad_utf8.tax_id_ext = Some(TaxIdExt::RawPfUtf8("0101199á12345678909"));
+    let bad_pfx = generate_pfx(bad_utf8);
+    assert_eq!(
+        LoadedA1Certificate::open(&bad_pfx.pfx_bytes, "pw", fixed_now()).unwrap_err(),
+        CertificateError::NotIcpBrasil(IcpBrasilViolation::MissingTaxIdExtension)
+    );
+
+    let good = generate_ecnpj_pfx("11222333000181", "AsyncPw#1");
+    let opened = LoadedA1Certificate::open_async(
+        SecretBytes::new(good.pfx_bytes),
+        SecretBytes::from_string("AsyncPw#1".to_owned()),
+        fixed_now(),
+    )
+    .await
+    .expect("open_async");
+    assert_eq!(opened.info().cnpj(), Some("11222333000181"));
 }
 
 fn run_openssl_cms_verify(sig: &Path, content: &Path, ca: &Path) -> Result<(), String> {

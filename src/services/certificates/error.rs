@@ -20,10 +20,14 @@ pub enum IcpBrasilViolation {
 pub enum CertificateError {
     #[error("wrong certificate password")]
     WrongPassword,
+    #[error("PKCS#12 (.pfx/.p12) archive exceeds maximum size of {max_bytes} bytes")]
+    PfxTooLarge { max_bytes: usize },
     #[error("malformed or unsupported PKCS#12 (.pfx/.p12) archive")]
     MalformedPfx,
     #[error("PKCS#12 archive does not contain a private key and matching leaf certificate")]
     MissingKeyPair,
+    #[error("private key does not match the leaf certificate public key")]
+    KeyCertMismatch,
     #[error("unsupported private key algorithm; ICP-Brasil A1 requires an RSA key")]
     UnsupportedKeyType,
     #[error("invalid X.509 certificate encoding")]
@@ -38,8 +42,14 @@ pub enum CertificateError {
     TlsIdentityFailed,
     #[error("invalid XML input: {0}")]
     XmlParseFailed(String),
+    #[error("invalid XML target Id '{0}'")]
+    InvalidXmlId(String),
+    #[error("duplicate XML elements share Id '{0}'")]
+    DuplicateXmlId(String),
     #[error("XML element with Id '{0}' not found")]
     XmlElementNotFound(String),
+    #[error("target XML element already has an enveloped XMLDSig Signature")]
+    AlreadySigned,
     #[error("cryptographic signing failed")]
     SigningFailed,
 }
