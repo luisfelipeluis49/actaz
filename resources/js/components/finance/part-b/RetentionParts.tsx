@@ -4,6 +4,7 @@ import { Reveal } from '../../motion';
 import {
     Button,
     Card,
+    EmptyState,
     FormField,
     Input,
     Table,
@@ -134,6 +135,7 @@ export function RetentionTable({
     canManage: boolean;
     onSubmit: ClientSubmit;
 }) {
+    if (clients.length === 0) return <EmptyState title="Nenhum cliente com prazo informativo" />;
     return (
         <Table
             caption="Nenhum dado é eliminado automaticamente. Os prazos são calculados pela última cobrança ou pagamento e pelo encerramento registrado."

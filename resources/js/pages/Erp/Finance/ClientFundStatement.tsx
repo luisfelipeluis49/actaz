@@ -24,9 +24,7 @@ type Props = { firm: { name: string }; statement: Statement; items: Item[]; expe
 function StatementFacts({ firm, statement }: Pick<Props, 'firm' | 'statement'>) {
     return (
         <>
-            <p>
-                {text.statementFor} · {firm.name}
-            </p>
+            <p>{firm.name}</p>
             <p>
                 {text.client}: {statement.client_name}
             </p>
@@ -45,7 +43,7 @@ export default function ClientFundStatementPage({ firm, statement, items, expens
     return (
         <ErpLayout
             firmName={firm.name}
-            title={`Nº ${statementNumber(statement)}`}
+            title={`${text.statement} nº ${statementNumber(statement)}`}
             lead={
                 <Link className={backLink} href="/erp/financeiro/valores-de-terceiros">
                     {text.backToClientFunds}

@@ -105,12 +105,14 @@ export function FilterSelect({ name, label, empty, options }: FilterSelectProps)
     );
 }
 
-export function FilterDate({ name, label, min, max }: { name: string; label: string; min?: string; max?: string }) {
+type FilterDateProps = { name: string; label: string; type?: 'date' | 'month'; min?: string; max?: string };
+
+export function FilterDate({ name, label, type = 'date', min, max }: FilterDateProps) {
     const { values, set, isActive } = useFilterBar();
     return (
         <Segment name={name} label={label}>
             <input
-                type="date"
+                type={type}
                 name={name}
                 value={values[name] ?? ''}
                 min={min}

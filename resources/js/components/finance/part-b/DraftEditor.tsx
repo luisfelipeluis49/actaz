@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { useSingleFlight } from '../../../lib/useSingleFlight';
 import { Button, FormField, Input, Select } from '../../ui';
 import {
     brDate,
@@ -13,6 +14,9 @@ import {
     type QueueItem,
     sumCents,
 } from './invoicing-types';
+
+/** Every save redirects to the unfiltered list, so the page starts over and its filters match. */
+const SAVE = { preserveScroll: true, preserveState: 'errors' } as const;
 
 type RefreshForm = ReturnType<typeof useRefreshForm>;
 const useRefreshForm = () => useForm({ expense_ids: [] as number[] });
@@ -31,9 +35,10 @@ function removeLabel(item: DraftItem): string {
 
 function DraftItemRow({ item, invoiceId, refresh }: { item: DraftItem; invoiceId: number; refresh: RefreshForm }) {
     const refreshAmount = () =>
-        refresh.patch(`/erp/financeiro/faturamento/${invoiceId}/itens/${item.id}/despesa`, { preserveScroll: true });
-    const remove = () =>
-        router.delete(`/erp/financeiro/faturamento/${invoiceId}/itens/${item.id}`, { preserveScroll: true });
+        refresh.patch(`/erp/financeiro/faturamento/${invoiceId}/itens/${item.id}/despesa`, SAVE);
+    const { run, sending } = useSingleFlight();
+    const url = `/erp/financeiro/faturamento/${invoiceId}/itens/${item.id}`;
+    const remove = () => void run((done) => router.delete(url, { ...SAVE, onFinish: done }));
     return (
         <li className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-surface p-2 text-sm">
             <span>
@@ -50,7 +55,13 @@ function DraftItemRow({ item, invoiceId, refresh }: { item: DraftItem; invoiceId
                         {text.refreshExpenseAmount}
                     </Button>
                 )}
-                <Button variant="secondary" size="sm" aria-label={removeLabel(item)} onClick={remove}>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label={removeLabel(item)}
+                    disabled={sending}
+                    onClick={remove}
+                >
                     {text.remove}
                 </Button>
             </div>
@@ -68,7 +79,7 @@ function AddTimeForm({ invoiceId, queue }: { invoiceId: number; queue: QueueItem
     function submit(event: FormEvent) {
         event.preventDefault();
         addTime.post(`/erp/financeiro/faturamento/${invoiceId}/itens/tempo`, {
-            preserveScroll: true,
+            ...SAVE,
             onSuccess: () => addTime.reset(),
         });
     }
@@ -105,7 +116,7 @@ function AddExpenseForm({ invoiceId, expenseQueue }: { invoiceId: number; expens
     function submit(event: FormEvent) {
         event.preventDefault();
         addExpense.post(`/erp/financeiro/faturamento/${invoiceId}/itens/despesas`, {
-            preserveScroll: true,
+            ...SAVE,
             onSuccess: () => addExpense.reset(),
         });
     }
@@ -137,7 +148,7 @@ function ManualItemForm({ invoiceId }: { invoiceId: number }) {
     function submit(event: FormEvent) {
         event.preventDefault();
         manual.post(`/erp/financeiro/faturamento/${invoiceId}/itens/manuais`, {
-            preserveScroll: true,
+            ...SAVE,
             onSuccess: () => manual.reset(),
         });
     }

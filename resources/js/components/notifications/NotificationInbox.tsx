@@ -1,6 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 
-import { Badge, Button, buttonClasses, Card, cn, SegmentedLinks } from '../ui';
+import { Badge, Button, buttonClasses, Card, cn, EmptyState, SegmentedLinks } from '../ui';
 import {
     formatDateTimeBR,
     type InAppNotification,
@@ -139,7 +139,7 @@ export function NotificationList({ page, filter }: { page: NotificationPage; fil
     return (
         <Card as="section" aria-label="Lista de notificações" className="overflow-hidden">
             {page.items.length === 0 ? (
-                <p className="px-5 py-10 text-center text-sm text-foreground-muted">{empty}</p>
+                <EmptyState className="border-0 shadow-none">{empty}</EmptyState>
             ) : (
                 <ul className="divide-y divide-border">
                     {page.items.map((item) => (

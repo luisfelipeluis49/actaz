@@ -7,6 +7,7 @@ import {
     IndicesTable,
 } from '../../../components/finance/part-b/IndicesParts';
 import { Notice } from '../../../components/finance/part-b/Notice';
+import { EmptyState } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { collectionText as text } from '../../../i18n/finance-collection';
 
@@ -20,7 +21,11 @@ export default function Indices({ firm, indices, can_manage, bacen_notice }: Pro
         form.post('/erp/financeiro/indices');
     }
     return (
-        <ErpLayout firmName={firm.name} title={text.indices} description={text.financeSection}>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.indices}
+            description="Valores mensais de IPCA e taxa legal registrados pelo escritório."
+        >
             <Head title={`${text.indices} · ActaZ`} />
             <div className="space-y-6">
                 <Notice tone="warning">{bacen_notice || text.bacenNotice}</Notice>
@@ -29,8 +34,11 @@ export default function Indices({ firm, indices, can_manage, bacen_notice }: Pro
                     <h2 id="indices-table-title" className="font-serif text-xl text-foreground">
                         {text.registeredValues}
                     </h2>
-                    <IndicesTable indices={indices} form={form} canManage={can_manage} />
-                    {indices.length === 0 && <p className="p-4 text-sm text-foreground-muted">{text.noRows}</p>}
+                    {indices.length === 0 ? (
+                        <EmptyState title={text.noRows} />
+                    ) : (
+                        <IndicesTable indices={indices} form={form} canManage={can_manage} />
+                    )}
                 </section>
             </div>
         </ErpLayout>

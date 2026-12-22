@@ -10,6 +10,7 @@ installDom();
 const React = await import('react');
 const h = React.createElement;
 const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
+const Invoicing = () => headerPages.find(([path]) => path === 'Finance/Invoicing')[1];
 const load = async (path, name) =>
     (await bundle(`resources/js/pages/Erp/${path}.tsx`, `ui-wave3-${name}`, alias)).default;
 
@@ -17,6 +18,23 @@ const Charges = await load('Finance/Charges', 'charges');
 const ClientFunds = await load('Finance/ClientFunds', 'client-funds');
 const Statement = await load('Finance/ClientFundStatement', 'statement');
 const Budget = await load('Finance/Budget', 'budget');
+function fundsProps(kind) {
+    return {
+        receipts: [],
+        balances: [],
+        statements: [],
+        authorizations: [],
+        retention_agreements: [],
+        fee_titles: [],
+        clients: [],
+        cases: [],
+        accounts: [{ id: 3, name: 'Conta', kind, active: true }],
+        expenses: [],
+        bank_details: [],
+        can_manage: true,
+    };
+}
+
 const HEADERS = [
     ['Finance/Books', { from: '2026-01', until: '2026-02', legal_note: 'Nota', report: emptyReport() }],
     [
@@ -38,11 +56,41 @@ const HEADERS = [
     ['Timesheets/BillingConfig', { legal_case: { id: 4, title: 'Caso' }, config: null, bands: [], overrides: [] }],
     ['Crm/ChecklistTemplates', { templates: [] }],
     ['Crm/ConflictRecords', { records: [] }],
+    ['Finance/ClientFunds', fundsProps('banco')],
+    ['Finance/Invoicing', invoicingProps()],
+    ['Relatorios/Index', reportProps()],
     ['Crm/Reports', { filters: { de: '2026-01', ate: '2026-02' }, report: crmReport() }],
 ];
 const headerPages = [];
 for (const [path, props] of HEADERS) {
     headerPages.push([path, await load(path, path.replace('/', '-').toLowerCase()), props]);
+}
+
+function invoicingProps() {
+    const lists = ['queue', 'expense_queue', 'restricted', 'restricted_expenses', 'invoices', 'categories'];
+    return {
+        ...Object.fromEntries(lists.map((name) => [name, []])),
+        drafts: {},
+        can_manage: true,
+        can_add_manual: true,
+        month: '2026-12-01',
+        today: '2026-12-22',
+        legal_form: 'sociedade',
+        tax_regime: 'lucro_presumido',
+        iss_retention_bps: 0,
+        iss_fixo: false,
+        filters: { status: null, client_id: null, month: null },
+    };
+}
+
+function reportProps() {
+    return {
+        tabs: ['kpis'],
+        tab: 'kpis',
+        filters: { de: '2026-01', ate: '2026-02', responsavel: null },
+        members: [],
+        report: { metrics: [], columns: [{ label: 'Membro', format: 'text' }], rows: [] },
+    };
 }
 
 function emptyReport() {
@@ -132,21 +180,6 @@ await test('disconnecting the provider asks first and is sent once', async () =>
     await disconnect();
     assert.deepEqual(calls(), [['post', '/erp/financeiro/cobrancas/conexao/9/desconexao']]);
     assert.equal(view.container.querySelectorAll('h1').length, 1);
-});
-
-const fundsProps = (kind) => ({
-    receipts: [],
-    balances: [],
-    statements: [],
-    authorizations: [],
-    retention_agreements: [],
-    fee_titles: [],
-    clients: [],
-    cases: [],
-    accounts: [{ id: 3, name: 'Conta', kind, active: true }],
-    expenses: [],
-    bank_details: [],
-    can_manage: true,
 });
 
 const RECEIPTS = '/erp/financeiro/valores-de-terceiros/recebimentos';
@@ -251,4 +284,48 @@ await test('opening another budget year shows that year in the grid', async () =
     assert.notEqual(first(), before);
     assert.match(first(), /456/);
     assert.equal(view.container.querySelectorAll('h1').length, 1);
+});
+
+const clicks = (element) =>
+    act(() => {
+        element.click();
+        element.click();
+    });
+
+await test('revoking an authorization and deleting bank details are sent once', async () => {
+    const authorization = {
+        id: 8,
+        client_name: 'Cliente',
+        kind: 'clausula_contratual',
+        document_reference: 'x',
+        clause: 'c',
+        signed_on: null,
+        revoked: false,
+    };
+    const view = await render(ClientFunds, {
+        ...fundsProps('banco'),
+        authorizations: [authorization],
+        clients: [{ id: 2, name: 'Cliente' }],
+        bank_details: [[2, 'PIX']],
+    });
+    await clicks(button('Revogar', view.container));
+    assert.equal(calls().length, 1);
+    const bank = view.container.querySelector('section[aria-labelledby="bank-heading"]');
+    await change(bank.querySelector('select'), '2');
+    await clicks([...bank.querySelectorAll('button')].at(-1));
+    assert.deepEqual(calls().slice(1), [['delete', '/erp/financeiro/valores-de-terceiros/clientes/2/dados-bancarios']]);
+});
+
+await test('invoice filters apply at once, and the client number only on Enter', async () => {
+    const view = await render(Invoicing(), invoicingProps());
+    const bar = view.container.querySelector('form[role="search"]');
+    await change(bar.querySelector('input[name="client_id"]'), 'n 12');
+    assert.equal(bar.querySelector('input[name="client_id"]').value, '12');
+    assert.equal(calls().length, 0);
+    await send(bar);
+    await change(bar.querySelector('input[name="month"]'), '2026-11');
+    assert.deepEqual(calls(), [
+        ['get', '/erp/financeiro/faturamento', { client_id: '12' }],
+        ['get', '/erp/financeiro/faturamento', { client_id: '12', month: '2026-11' }],
+    ]);
 });

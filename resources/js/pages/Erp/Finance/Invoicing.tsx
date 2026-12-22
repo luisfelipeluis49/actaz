@@ -70,7 +70,12 @@ function useDraftQueue(props: Props) {
         router.post(
             '/erp/financeiro/faturamento',
             { ...create.data, client_id: clientId, time_entry_ids: timeEntryIds, expense_ids: expenseIds },
-            { preserveScroll: true, onStart: () => setCreating(true), onFinish: () => setCreating(false) },
+            {
+                preserveScroll: true,
+                preserveState: 'errors',
+                onStart: () => setCreating(true),
+                onFinish: () => setCreating(false),
+            },
         );
     };
     return { create, selection, creating, submitDraft };

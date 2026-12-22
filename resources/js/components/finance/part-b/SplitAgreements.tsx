@@ -4,6 +4,7 @@ import {
     Button,
     Card,
     CardTitle,
+    EmptyState,
     FormField,
     Input,
     Select,
@@ -87,6 +88,7 @@ export function MembersSection({ members }: { members: SplitMember[] }) {
 const percent = (bps: number) => `${(bps / 100).toLocaleString('pt-BR')}%`;
 
 export function AgreementsTable({ agreements }: { agreements: Agreement[] }) {
+    if (agreements.length === 0) return <EmptyState title="Nenhum acordo de rateio registrado" />;
     return (
         <Table caption="Acordos de rateio registrados" captionHidden className="min-w-[720px]">
             <TableHead>

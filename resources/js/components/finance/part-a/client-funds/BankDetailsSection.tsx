@@ -1,6 +1,7 @@
-import { router, useForm } from '@inertiajs/react';
+import { router } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { Button, Card, FormField, Input } from '../../../ui';
 import { MutedText, SectionTitle } from '../shared';
@@ -11,23 +12,28 @@ function useBankDetails(props: ClientFundsProps) {
     const [bankClient, setBankClient] = useState('');
     const [bankInput, setBankInput] = useState('');
     const bankMap = new Map(props.bank_details);
-    const bankForm = useForm({ details: '' });
+    const save = useSingleFlight();
+    const removal = useSingleFlight();
     function submitBank(event: FormEvent) {
         event.preventDefault();
         if (!bankClient) return;
-        bankForm.setData('details', bankInput);
-        router.post(`${path}/clientes/${bankClient}/dados-bancarios`, { details: bankInput });
+        const url = `${path}/clientes/${bankClient}/dados-bancarios`;
+        void save.run((done) => router.post(url, { details: bankInput }, { onFinish: done }));
     }
+    const remove = () =>
+        void removal.run((done) => router.delete(`${path}/clientes/${bankClient}/dados-bancarios`, { onFinish: done }));
     const pickClient = (value: string) => {
         setBankClient(value);
         setBankInput(bankMap.get(Number(value)) ?? '');
     };
-    return { bankClient, bankInput, setBankInput, bankMap, bankForm, submitBank, pickClient };
+    const busy = { saving: save.sending, removing: removal.sending };
+    return { bankClient, bankInput, setBankInput, bankMap, busy, submitBank, remove, pickClient };
 }
 
 /** Client bank account / PIX key used for pass-on transfers (stored encrypted). */
 export function BankDetailsSection({ props }: { props: ClientFundsProps }) {
-    const { bankClient, bankInput, setBankInput, bankMap, bankForm, submitBank, pickClient } = useBankDetails(props);
+    const details = useBankDetails(props);
+    const { bankClient, bankInput, setBankInput, bankMap, busy, submitBank, remove, pickClient } = details;
     return (
         <Card as="section" aria-labelledby="bank-heading" className="space-y-3 p-5">
             <SectionTitle id="bank-heading" size="lg">
@@ -39,15 +45,12 @@ export function BankDetailsSection({ props }: { props: ClientFundsProps }) {
                 <FormField label={text.bankAccountOrPix}>
                     <Input maxLength={500} value={bankInput} onChange={(event) => setBankInput(event.target.value)} />
                 </FormField>
-                <Button type="submit" disabled={bankForm.processing || !bankClient}>
+                <Button type="submit" disabled={busy.saving || !bankClient}>
                     {text.save}
                 </Button>
             </form>
             {bankClient && bankMap.has(Number(bankClient)) && (
-                <Button
-                    variant="secondary"
-                    onClick={() => router.delete(`${path}/clientes/${bankClient}/dados-bancarios`)}
-                >
+                <Button variant="secondary" disabled={busy.removing} onClick={remove}>
                     {text.deleteBankDetails}
                 </Button>
             )}
