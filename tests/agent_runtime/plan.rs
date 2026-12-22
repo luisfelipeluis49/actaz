@@ -46,8 +46,24 @@ async fn post_plan_action(
         "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/{action}"
     ))
     .json(json!({ "plan_revision": plan_revision }))
+    .header("x-inertia", "true")
     .acting_as(actor)
     .await
+}
+
+async fn newest_session_and_run(firm_id: i64, user_id: i64) -> laravel::Result<(AgentSession, AgentRun)> {
+    let session = AgentSession::query()
+        .filter(AgentSession::firm_id.eq(firm_id) & AgentSession::user_id.eq(user_id))
+        .order_by(AgentSession::id.desc())
+        .first()
+        .await?
+        .expect("session created");
+    let run = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(firm_id) & AgentRun::session_id.eq(session.id))
+        .first()
+        .await?
+        .expect("run created");
+    Ok((session, run))
 }
 
 /// Creating a session pauses at `aguardando_aprovacao` with zero subtask calls.
@@ -59,22 +75,12 @@ async fn start_paused_run(
 ) -> laravel::Result<(AgentSession, AgentRun)> {
     app.post("/erp/juridico/agentes")
         .json(json!({ "prompt": "Analise o caso completo" }))
+        .header("x-inertia", "true")
         .acting_as(admin)
         .await
         .assert_redirect();
 
-    let session = AgentSession::query()
-        .filter(AgentSession::firm_id.eq(firm.id) & AgentSession::user_id.eq(admin.id))
-        .order_by(AgentSession::id.desc())
-        .first()
-        .await?
-        .expect("session created");
-    let run = AgentRun::query()
-        .filter(AgentRun::firm_id.eq(firm.id) & AgentRun::session_id.eq(session.id))
-        .first()
-        .await?
-        .expect("run created");
-
+    let (session, run) = newest_session_and_run(firm.id, admin.id).await?;
     assert_eq!(run.status, "aguardando_aprovacao");
     assert_eq!(run.plan_revision, 1);
     assert_eq!(
@@ -115,6 +121,7 @@ async fn edit_plan(app: &Application, admin: &User, session: &AgentSession, run:
                 { "agent_type": "documentos", "objective": "Objetivo adicionado documentos" }
             ]
         }))
+        .header("x-inertia", "true")
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -162,6 +169,7 @@ async fn assert_cancel_flow(app: &Application, admin: &User, session: &AgentSess
     app.swap(RuntimeLlmOverride(Some(cancel_provider.clone())));
     app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
         .json(json!({ "prompt": "Segunda consulta para cancelar" }))
+        .header("x-inertia", "true")
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -361,6 +369,7 @@ async fn run_auto_prompt(app: &Application, admin: &User, session_id: i64) -> la
     Box::pin(
         app.post(format!("/erp/juridico/agentes/{session_id}/runs"))
             .json(json!({ "prompt": "Execução automática" }))
+            .header("x-inertia", "true")
             .acting_as(admin)
             .into_future(),
     )

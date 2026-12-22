@@ -8,35 +8,30 @@ pub(super) async fn approve_create_task(
 ) -> laravel::Result<ProposalDecisionOutcome> {
     user.authorize(TaskPolicy::create, firm_id).await?;
 
-    let payload: CreateTaskProposalPayload =
-        serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))?;
-
-    if !can_view_linked_case(user.id, firm_id, Some(payload.legal_case_id)).await {
-        return Err(laravel::abort(404));
+    let payload: CreateTaskProposalPayload = parse_payload(proposal)?;
+    if let Some(case_id) = payload.legal_case_id {
+        if !can_view_linked_case(user.id, firm_id, Some(case_id)).await {
+            return Err(laravel::abort(404));
+        }
+        ensure_open_case(user, firm_id, case_id).await?;
     }
-    ensure_open_case(user, firm_id, payload.legal_case_id).await?;
 
     let fields = task_fields(&payload)?;
     let approval = approval_for(user, firm_id, proposal);
 
     db::transaction(async |tx| {
-        if !lock_pending_proposal(tx, firm_id, approval.proposal_id).await? {
-            return Err(laravel::abort(409));
-        }
-
-        let task = insert_task(&approval, payload.legal_case_id, fields).await?;
-        record_task_created(&approval, &task).await?;
-        mark_proposal_approved(tx, &approval, "create_task", "Task", task.id).await?;
-
-        Ok(ProposalDecisionOutcome::Approved {
-            record_type: "Task".to_string(),
-            record_id: task.id,
-        })
+        let create = async {
+            let task = insert_task(&approval, payload.legal_case_id, fields).await?;
+            record_task_created(&approval, &task).await?;
+            Ok(task.id)
+        };
+        commit_approval(tx, &approval, (PROPOSAL_KIND_CREATE_TASK, "Task"), create).await
     })
     .await
 }
 
 struct TaskFields {
+    area: String,
     priority: String,
     due_on: Option<civil::Date>,
     title: String,
@@ -44,6 +39,11 @@ struct TaskFields {
 }
 
 fn task_fields(payload: &CreateTaskProposalPayload) -> laravel::Result<TaskFields> {
+    let area = payload
+        .area
+        .as_deref()
+        .filter(|area| AGENDA_AREAS.contains(area))
+        .unwrap_or("law");
     let priority = if TASK_PRIORITIES.contains(&payload.priority.as_str()) {
         payload.priority.clone()
     } else {
@@ -70,6 +70,7 @@ fn task_fields(payload: &CreateTaskProposalPayload) -> laravel::Result<TaskField
         .map(str::to_string);
 
     Ok(TaskFields {
+        area: area.to_string(),
         priority,
         due_on,
         title,
@@ -77,8 +78,9 @@ fn task_fields(payload: &CreateTaskProposalPayload) -> laravel::Result<TaskField
     })
 }
 
-async fn insert_task(approval: &Approval<'_>, legal_case_id: i64, fields: TaskFields) -> laravel::Result<Task> {
+async fn insert_task(approval: &Approval<'_>, legal_case_id: Option<i64>, fields: TaskFields) -> laravel::Result<Task> {
     let TaskFields {
+        area,
         priority,
         due_on,
         title,
@@ -86,9 +88,9 @@ async fn insert_task(approval: &Approval<'_>, legal_case_id: i64, fields: TaskFi
     } = fields;
     create!(Task {
         firm_id: approval.firm_id,
-        legal_case_id: Some(legal_case_id),
+        legal_case_id: legal_case_id,
         assignee_id: Some(approval.user_id),
-        area: "law".to_string(),
+        area: area,
         title: title,
         description: description,
         status: "todo".to_string(),
@@ -130,8 +132,7 @@ pub(super) async fn approve_save_vault_draft(
         return Err(laravel::abort(403));
     }
 
-    let payload: SaveVaultDraftProposalPayload =
-        serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))?;
+    let payload: SaveVaultDraftProposalPayload = parse_payload(proposal)?;
 
     ensure_open_case(user, firm_id, payload.legal_case_id).await?;
 

@@ -10,71 +10,68 @@ use crate::services::legal_authorities::{
 
 use super::*;
 
-const DEFAULT_TOOL_LIMIT: i64 = 5;
-const MAX_TOOL_LIMIT: i64 = 10;
+const DEFAULT_LIMIT: i64 = 5;
+const MAX_LIMIT: i64 = 10;
 
-pub(super) async fn execute_authority_search(call: &ToolCall) -> laravel::Result<ToolExecutionOutput> {
-    let Some(query) = str_arg(call, "query") else {
-        return Ok(proposal_error(
-            "Informe query (tema jurídico, súmula ou número de tema) para consultar o acervo oficial.",
-        ));
-    };
+pub(super) const TOOLS: &[ToolSpec] = &[ToolSpec {
+    name: "buscar_autoridade_juridica",
+    title: "Buscando súmulas e teses do STF e do STJ",
+    description: "Consulta somente leitura no acervo oficial de súmulas, súmulas vinculantes, teses e temas repetitivos/repercussão geral do STF e STJ. Informe apenas o tema jurídico, súmula ou número do tema (nunca dados pessoais de clientes).",
+    input_schema: search_schema,
+    effect: ToolEffect::Read,
+    permission: None,
+    module: "autoridades",
+    run: |_, args| Box::pin(search(args)),
+}];
+
+fn search_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Tema jurídico, súmula ou número do tema (apenas termos jurídicos, nunca dados pessoais de clientes)"
+            },
+            "court": {
+                "type": "string",
+                "enum": COURTS,
+                "description": "Filtro opcional pelo tribunal superior"
+            },
+            "kind": {
+                "type": "string",
+                "enum": KINDS,
+                "description": "Filtro opcional pelo tipo de enunciado"
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": MAX_LIMIT,
+                "description": "Quantidade máxima de resultados (padrão 5, máximo 10)"
+            }
+        },
+        "required": ["query"]
+    })
+}
+
+async fn search(args: &Value) -> ToolResult {
+    let query = str_arg(args, "query").ok_or_else(|| {
+        error_output("Informe query (tema jurídico, súmula ou número de tema) para consultar o acervo oficial.")
+    })?;
     if query.chars().count() > MAX_QUERY_CHARS {
-        return Ok(proposal_error(
+        return Err(error_output(
             "A consulta excede o limite de 500 caracteres. Resuma o tema jurídico ou informe o número da súmula.",
-        ));
+        )
+        .into());
     }
-
-    let court = match parse_court(call) {
-        Ok(value) => value,
-        Err(msg) => return Ok(proposal_error(msg)),
-    };
-    let kind = match parse_kind(call) {
-        Ok(value) => value,
-        Err(msg) => return Ok(proposal_error(msg)),
-    };
-    let limit = parse_limit(call);
-
+    let invalid_kind = "Tipo inválido. Utilize sumula, sumula_vinculante, tese, tema_repetitivo ou repercussao_geral.";
     let filters = AuthoritySearchFilters {
-        court,
-        kind,
+        court: choice_arg(args, "court", &COURTS, "Tribunal inválido. Utilize STF ou STJ.")?,
+        kind: choice_arg(args, "kind", &KINDS, invalid_kind)?,
         validity_status: None,
-        limit,
+        limit: limit_arg(args, DEFAULT_LIMIT, MAX_LIMIT),
     };
     let hits = search_authorities(&query, &filters).await?;
     Ok(build_authority_output(hits))
-}
-
-fn parse_court(call: &ToolCall) -> Result<Option<String>, &'static str> {
-    let Some(raw) = str_arg(call, "court") else {
-        return Ok(None);
-    };
-    let upper = raw.to_ascii_uppercase();
-    if COURTS.contains(&upper.as_str()) {
-        Ok(Some(upper))
-    } else {
-        Err("Tribunal inválido. Utilize STF ou STJ.")
-    }
-}
-
-fn parse_kind(call: &ToolCall) -> Result<Option<String>, &'static str> {
-    let Some(raw) = str_arg(call, "kind") else {
-        return Ok(None);
-    };
-    let lower = raw.to_ascii_lowercase();
-    if KINDS.contains(&lower.as_str()) {
-        Ok(Some(lower))
-    } else {
-        Err("Tipo inválido. Utilize sumula, sumula_vinculante, tese, tema_repetitivo ou repercussao_geral.")
-    }
-}
-
-fn parse_limit(call: &ToolCall) -> i64 {
-    call.arguments
-        .get("limit")
-        .and_then(|v| v.as_i64())
-        .map(|n| n.clamp(1, MAX_TOOL_LIMIT))
-        .unwrap_or(DEFAULT_TOOL_LIMIT)
 }
 
 fn build_authority_output(hits: Vec<AuthoritySearchHit>) -> ToolExecutionOutput {

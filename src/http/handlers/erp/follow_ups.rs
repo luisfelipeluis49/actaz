@@ -38,16 +38,16 @@ pub struct FollowUpFilters {
 }
 
 #[derive(db::FromRow, Serialize)]
-struct Row {
+pub struct Row {
     assistant_membership_id: Option<i64>,
     id: i64,
     opportunity_id: i64,
-    contact_id: i64,
-    contact_name: String,
+    pub contact_id: i64,
+    pub contact_name: String,
     opportunity_title: String,
-    sequence: i16,
-    due_on: civil::Date,
-    status: String,
+    pub sequence: i16,
+    pub due_on: civil::Date,
+    pub status: String,
     cancel_reason: Option<String>,
     responsible_member_id: Option<i64>,
     responsible_name: Option<String>,
@@ -156,6 +156,21 @@ fn filter_rows(rows: db::Builder, status: &str, responsible: &str, me: i64) -> d
     }
 }
 
+/// Follow-ups already due first, then by date.
+fn by_urgency(rows: db::Builder) -> db::Builder {
+    rows.order_by(db::raw!("CASE follow_up.status WHEN 'due' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END").asc())
+        .order_by(col("follow_up.due_on").asc())
+        .order_by(col("follow_up.id").asc())
+}
+
+/// The open follow-ups the page lists for `user` when it opens: all of the firm's for an Administrator, else their own.
+pub async fn open_for(user: &User, ctx: &FirmContext) -> laravel::Result<Vec<Row>> {
+    let view_all = FollowUpPolicy::view_all(user, ctx.firm.id).await;
+    let responsible = responsible_scope(view_all, None);
+    let rows = filter_rows(rows_query(ctx.firm.id), "open", &responsible, ctx.membership.id);
+    by_urgency(rows).get::<Row>().await
+}
+
 async fn index(
     Authenticated(user): Authenticated<User>,
     Query(filters): Query<FollowUpFilters>,
@@ -168,10 +183,7 @@ async fn index(
     let responsible = responsible_scope(view_all, filters.responsible.as_deref());
     let rows = filter_rows(rows_query(firm_id), status, &responsible, ctx.membership.id);
     let scope = HandlingScope::for_user(&user, firm_id).await;
-    let page = rows
-        .order_by(db::raw!("CASE follow_up.status WHEN 'due' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END").asc())
-        .order_by(col("follow_up.due_on").asc())
-        .order_by(col("follow_up.id").asc())
+    let page = by_urgency(rows)
         .paginate::<Row>(PER_PAGE)
         .await?
         .with_query_string()

@@ -110,8 +110,7 @@ pub async fn collect(scope: &AgendaScope, start: civil::Date, end: civil::Date) 
     items.extend(collect_appointments(scope, start, end).await?);
     items.extend(collect_task_due_dates(scope, start, end).await?);
     items.extend(collect_deadline_dates(scope, start, end).await?);
-    items.extend(collect_hearings(scope, start, end).await?);
-    items.extend(collect_expert_examination_dates(scope, start, end).await?);
+    items.extend(super::court::collect_court_events(scope, start, end).await?);
 
     sort(&mut items);
 
@@ -346,7 +345,7 @@ fn is_visible_case(scope: &AgendaScope, legal_case_id: i64) -> bool {
     scope.case_titles.contains_key(&legal_case_id)
 }
 
-async fn collect_hearings(
+pub(super) async fn collect_hearings(
     scope: &AgendaScope,
     start: civil::Date,
     end: civil::Date,
@@ -402,7 +401,7 @@ fn hearing_item(scope: &AgendaScope, hearing: Hearing) -> laravel::Result<Agenda
 }
 
 /// Report due dates are shown as typed in (ordered by the court), never computed.
-async fn collect_expert_examination_dates(
+pub(super) async fn collect_expert_examination_dates(
     scope: &AgendaScope,
     start: civil::Date,
     end: civil::Date,

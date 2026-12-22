@@ -15,9 +15,9 @@ use crate::models::{
     AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentSession, AgentToolCall, AgentToolCallCase,
     FirmUser, User, record_activity,
 };
+use crate::services::agent_run_access::run_has_inaccessible_case;
 use crate::services::agent_runtime::{
-    CaseAccess, StoredCitations, ToolCitation, find_fabricated_citations, resolve_case, run_has_inaccessible_case,
-    workflow_spec_from_opt,
+    CaseAccess, StoredCitations, ToolCitation, find_fabricated_citations, resolve_case, workflow_spec_from_opt,
 };
 use crate::services::timesheets::csv_cell;
 
@@ -219,11 +219,9 @@ async fn session_run_views(
         .limit(20)
         .get()
         .await?;
-    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
     let mut run_views = Vec::with_capacity(runs.len());
     for run in &runs {
-        let cache = &mut case_access_cache;
-        run_views.push(build_run_audit(firm_id, user, session.legal_case_id, run, is_owner, cache).await?);
+        run_views.push(build_run_audit(firm_id, user, session.legal_case_id, run, is_owner).await?);
     }
     Ok(run_views)
 }
@@ -263,9 +261,7 @@ async fn prepare_export(user: &User, session_id: i64, run_id: i64, format: &str)
         .await?;
     }
 
-    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
-    let cache = &mut case_access_cache;
-    let view = build_run_audit(ctx.firm.id, user, session.legal_case_id, &run, is_owner, cache).await?;
+    let view = build_run_audit(ctx.firm.id, user, session.legal_case_id, &run, is_owner).await?;
     Ok(PreparedExport {
         firm_id: ctx.firm.id,
         session_id: session.id,

@@ -24,13 +24,15 @@ use crate::config::filesystems::VAULT_DISK;
 use crate::config::services::MicrosoftConnector;
 use crate::jobs::IndexRagSource;
 use crate::models::agent_runtime::{
-    PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_IMPORT_EXTERNAL_FILE, PROPOSAL_KIND_PROPOSE_MEMORY,
+    PROPOSAL_KIND_CREATE_APPOINTMENT, PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_IMPORT_EXTERNAL_FILE,
+    PROPOSAL_KIND_LOG_TIME_ENTRY, PROPOSAL_KIND_PROPOSE_MEMORY, PROPOSAL_KIND_REGISTER_INTERACTION,
     PROPOSAL_KIND_SAVE_VAULT_DRAFT, PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_PENDING, PROPOSAL_STATUS_REJECTED,
+    RUN_STATUS_RUNNING,
 };
 use crate::models::connector::{AUDIT_EVENT_IMPORT, ConnectorAuditLog, ConnectorPolicy, PROVIDER_MICROSOFT_365};
 use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_APPROVED};
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_VAULT_DOCUMENT};
-use crate::models::task::{TASK_PRIORITIES, can_view_linked_case};
+use crate::models::task::{AGENDA_AREAS, TASK_PRIORITIES, can_view_linked_case};
 use crate::models::{
     AgentProposal, AgentProposalPolicy, Contact, ContactPolicy, Firm, FirmMemory, FirmMemoryPolicy, Task, TaskPolicy,
     User, VaultDocumentPolicy, record_activity,
@@ -44,19 +46,33 @@ use crate::services::vault::{self, DOCUMENT_KINDS, ExternalSource, MAX_DOCUMENT_
 
 use super::case_context::{CaseAccess, can_view_cases, resolve_case};
 
+mod appointments;
+mod interactions;
 mod memory_import;
 mod tasks_vault;
+mod time_entries;
 
+pub use appointments::CreateAppointmentProposalPayload;
+pub use interactions::RegisterInteractionProposalPayload;
+pub use time_entries::LogTimeEntryProposalPayload;
+
+use appointments::approve_create_appointment;
+use interactions::approve_register_interaction;
 use memory_import::*;
 use tasks_vault::*;
+use time_entries::approve_log_time_entry;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateTaskProposalPayload {
-    pub legal_case_id: i64,
+    /// `None` for a reminder of the person, outside any case.
+    pub legal_case_id: Option<i64>,
     pub title: String,
     pub description: Option<String>,
     pub priority: String,
     pub due_on: Option<String>,
+    /// One of [`AGENDA_AREAS`]. Missing on proposals recorded before #393, which are all about cases (`law`).
+    #[serde(default)]
+    pub area: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,13 +169,15 @@ pub async fn record_proposal(
     .await
 }
 
+/// Locks the run, or answers 409 when it was stopped, timed out, revoked or erased while the tool worked (ADR 0083).
 async fn lock_run(tx: &mut laravel::db::Transaction<'_>, firm_id: i64, run_id: i64) -> laravel::Result<()> {
-    tx.query("SELECT id FROM agent_runs WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+    tx.query("SELECT id FROM agent_runs WHERE firm_id = $1 AND id = $2 AND status = $3 FOR UPDATE")
         .bind(firm_id)
         .bind(run_id)
+        .bind(RUN_STATUS_RUNNING)
         .select_one_as::<i64>()
         .await?
-        .ok_or_else(|| laravel::abort(404))?;
+        .ok_or_else(|| laravel::abort(409))?;
     Ok(())
 }
 
@@ -215,6 +233,9 @@ pub async fn approve_proposal_with_connector(
 
     match proposal.kind.as_str() {
         PROPOSAL_KIND_CREATE_TASK => Box::pin(approve_create_task(user, firm_id, &proposal)).await,
+        PROPOSAL_KIND_CREATE_APPOINTMENT => Box::pin(approve_create_appointment(user, firm_id, &proposal)).await,
+        PROPOSAL_KIND_REGISTER_INTERACTION => Box::pin(approve_register_interaction(user, firm_id, &proposal)).await,
+        PROPOSAL_KIND_LOG_TIME_ENTRY => Box::pin(approve_log_time_entry(user, firm_id, &proposal)).await,
         PROPOSAL_KIND_SAVE_VAULT_DRAFT => Box::pin(approve_save_vault_draft(user, firm_id, &proposal)).await,
         PROPOSAL_KIND_PROPOSE_MEMORY => Box::pin(approve_propose_memory(user, firm_id, &proposal)).await,
         PROPOSAL_KIND_IMPORT_EXTERNAL_FILE => {
@@ -298,6 +319,43 @@ async fn ensure_open_case(user: &User, firm_id: i64, case_id: i64) -> laravel::R
         )),
         CaseAccess::NotFound => Err(laravel::abort(404)),
     }
+}
+
+/// The contact must be one `user` may see and must not be erased; otherwise 404, as if it did not exist.
+async fn ensure_active_contact(user: &User, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    if !ContactPolicy::view_any(user, firm_id).await {
+        return Err(laravel::abort(404));
+    }
+    let active = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id) & Contact::anonymized_at.is_null())
+        .exists()
+        .await?;
+    if active { Ok(()) } else { Err(laravel::abort(404)) }
+}
+
+/// The payload as its executor reads it. An erased one no longer parses and is refused (422).
+fn parse_payload<T: serde::de::DeserializeOwned>(proposal: &AgentProposal) -> laravel::Result<T> {
+    serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))
+}
+
+/// Creates the record and marks the proposal approved in one transaction. A proposal that was decided in the meantime
+/// answers 409 before `create` runs. `names` are the proposal kind and the stored record type.
+async fn commit_approval(
+    tx: &mut laravel::db::Transaction<'_>,
+    approval: &Approval<'_>,
+    names: (&str, &str),
+    create: impl Future<Output = laravel::Result<i64>> + Send,
+) -> laravel::Result<ProposalDecisionOutcome> {
+    if !lock_pending_proposal(tx, approval.firm_id, approval.proposal_id).await? {
+        return Err(laravel::abort(409));
+    }
+    let (kind, record_type) = names;
+    let record_id = create.await?;
+    mark_proposal_approved(tx, approval, kind, record_type, record_id).await?;
+    Ok(ProposalDecisionOutcome::Approved {
+        record_type: record_type.to_string(),
+        record_id,
+    })
 }
 
 async fn lock_pending_proposal(

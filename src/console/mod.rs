@@ -34,6 +34,7 @@ fn schedule(schedule: &mut Schedule) {
     schedule_retention_and_alerts(schedule);
     schedule_finance_and_portal(schedule);
     schedule_notifications(schedule);
+    schedule_agent_runs(schedule);
 }
 
 fn schedule_publications(schedule: &mut Schedule) {
@@ -227,6 +228,16 @@ fn schedule_notifications(schedule: &mut Schedule) {
         .daily_at("10:30")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(10));
+}
+
+fn schedule_agent_runs(schedule: &mut Schedule) {
+    // Assistant runs (#393, ADR 0083): every minute, closes the runs whose job died. Idempotent; logs counts only.
+    schedule
+        .job(crate::jobs::SweepStalledAgentRuns)
+        .name("agent_runtime.sweep_stalled")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(1));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

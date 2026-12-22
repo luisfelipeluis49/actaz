@@ -136,6 +136,7 @@ async fn post_agent_session(app: &Application, user: &User, body: serde_json::Va
         app.post("/erp/juridico/agentes")
             .acting_as(user)
             .json(body)
+            .header("x-inertia", "true")
             .into_future(),
     )
     .await

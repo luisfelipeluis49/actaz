@@ -112,7 +112,7 @@ impl LlmProvider for SealedAllToolsProvider {
     }
 }
 
-async fn create_sealed_case(firm_id: i64) -> laravel::Result<LegalCase> {
+pub(super) async fn create_sealed_case(firm_id: i64) -> laravel::Result<LegalCase> {
     let mut sealed_case = create!(LegalCase::factory() {
         firm_id: firm_id,
         title: "Temp".to_string(),
@@ -207,7 +207,7 @@ fn sealed_plan_json() -> String {
     .to_string()
 }
 
-fn assert_secret_free(text: &str, location: &str) {
+pub(super) fn assert_secret_free(text: &str, location: &str) {
     for secret in FORBIDDEN_SECRETS {
         assert!(!text.contains(secret), "sealed secret {secret} leaked into {location}");
     }
@@ -258,6 +258,7 @@ async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> larav
                 "prompt": "Qual o resumo do processo?",
                 "legal_case_id": sealed_case.id
             }))
+            .header("x-inertia", "true")
             .acting_as(&admin)
             .into_future(),
     )

@@ -11,118 +11,156 @@ use crate::services::federal_legislation::{
 
 use super::*;
 
-const DEFAULT_TOOL_LIMIT: i64 = 5;
-const MAX_TOOL_LIMIT: i64 = 10;
+const DEFAULT_LIMIT: i64 = 5;
+const MAX_LIMIT: i64 = 10;
 
-pub(super) async fn execute_norm_search(call: &ToolCall) -> laravel::Result<ToolExecutionOutput> {
-    let Some(query) = str_arg(call, "query") else {
-        return Ok(proposal_error(
-            "Informe query (nome, sigla ou número da norma federal) para consultar o acervo oficial.",
-        ));
-    };
+const QUERY_WITH_PII: &str = "A consulta de legislação deve conter apenas nomes ou números de normas, nunca dados pessoais de clientes ou números de processo.";
+const ARTICLE_WITH_PII: &str = "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes ou números de processo.";
+const ARTICLE_TOO_LONG: &str =
+    "Os parâmetros de leitura de artigo excedem o limite de 200 caracteres. Informe apenas referências normativas.";
+const INVALID_NORM_TYPE: &str = "Tipo de norma inválido. Utilize constituicao, lei_complementar, lei_ordinaria, decreto_lei, decreto, medida_provisoria ou emenda_constitucional.";
+
+pub(super) const TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        name: "buscar_norma",
+        title: "Buscando na legislação federal",
+        description: "Consulta somente leitura de leis e normas federais brasileiras no acervo oficial versionado. Informe apenas nome, sigla ou número da norma (nunca dados pessoais de clientes ou números de processo).",
+        input_schema: norm_schema,
+        effect: ToolEffect::Read,
+        permission: None,
+        module: "legislacao",
+        run: |_, args| Box::pin(search(args)),
+    },
+    ToolSpec {
+        name: "ler_artigo",
+        title: "Lendo o artigo da lei",
+        description: "Lê o texto exato de um artigo (e opcionalmente parágrafo, inciso e alínea) de uma norma federal oficial, retornando data de consulta e avisos de revogação ou redação alterada. Nunca presuma texto quando não encontrado.",
+        input_schema: article_schema,
+        effect: ToolEffect::Read,
+        permission: None,
+        module: "legislacao",
+        run: |_, args| Box::pin(article(args)),
+    },
+];
+
+fn norm_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Nome, sigla ou número da norma federal (ex.: CPC/2015, LGPD, 13.709). Máximo 200 caracteres; nunca inclua dados pessoais."
+            },
+            "norm_type": {
+                "type": "string",
+                "enum": NORM_TYPES,
+                "description": "Filtro opcional pelo tipo de norma"
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": MAX_LIMIT,
+                "description": "Quantidade máxima de resultados (padrão 5, máximo 10)"
+            }
+        },
+        "required": ["query"]
+    })
+}
+
+fn article_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "norm": {
+                "type": "string",
+                "description": "Sigla, número ou URN da norma federal (ex.: CPC/2015, LGPD, Lei 13.709/2018)"
+            },
+            "article": {
+                "type": "string",
+                "description": "Número do artigo (ex.: 219, Art. 18, 1.179)"
+            },
+            "paragraph": {
+                "type": "string",
+                "description": "Parágrafo opcional (ex.: § 1º, 2, único)"
+            },
+            "inciso": {
+                "type": "string",
+                "description": "Inciso opcional em algarismos romanos (ex.: I, II, IV)"
+            },
+            "alinea": {
+                "type": "string",
+                "description": "Alínea opcional (ex.: a, b)"
+            }
+        },
+        "required": ["norm", "article"]
+    })
+}
+
+async fn search(args: &Value) -> ToolResult {
+    let query = str_arg(args, "query").ok_or_else(|| {
+        error_output("Informe query (nome, sigla ou número da norma federal) para consultar o acervo oficial.")
+    })?;
     if query.chars().count() > MAX_QUERY_CHARS {
-        return Ok(proposal_error(
+        return Err(error_output(
             "A consulta excede o limite de 200 caracteres. Informe apenas o nome, sigla ou número da norma.",
-        ));
+        )
+        .into());
     }
     if contains_client_pii(&query) {
-        return Ok(proposal_error(
-            "A consulta de legislação deve conter apenas nomes ou números de normas, nunca dados pessoais de clientes ou números de processo.",
-        ));
+        return Err(error_output(QUERY_WITH_PII).into());
     }
-    let norm_type = match parse_norm_type(call) {
-        Ok(value) => value,
-        Err(msg) => return Ok(proposal_error(msg)),
-    };
-    let limit = parse_limit(call);
+    let norm_type = choice_arg(args, "norm_type", &NORM_TYPES, INVALID_NORM_TYPE)?;
+    let limit = limit_arg(args, DEFAULT_LIMIT, MAX_LIMIT);
 
     match search_norms(&query, norm_type.as_deref(), limit).await {
         Ok(hits) => Ok(build_norm_search_output(hits)),
-        Err(LegislationError::PiiInQuery) => Ok(proposal_error(
-            "A consulta de legislação deve conter apenas nomes ou números de normas, nunca dados pessoais de clientes ou números de processo.",
-        )),
-        Err(LegislationError::QueryTooLong(_)) => Ok(proposal_error("A consulta excede o limite de 200 caracteres.")),
-        Err(err) => Err(laravel::Error::msg(err.to_string())),
+        Err(LegislationError::PiiInQuery) => Err(error_output(QUERY_WITH_PII).into()),
+        Err(LegislationError::QueryTooLong(_)) => {
+            Err(error_output("A consulta excede o limite de 200 caracteres.").into())
+        }
+        Err(err) => Err(laravel::Error::msg(err.to_string()).into()),
     }
 }
 
-pub(super) async fn execute_read_article(call: &ToolCall) -> laravel::Result<ToolExecutionOutput> {
-    let Some(norm) = str_arg(call, "norm") else {
-        return Ok(proposal_error(
-            "Informe norm (sigla, URN ou número da lei, ex.: CPC/2015 ou Lei 13.709/2018).",
-        ));
-    };
-    let Some(article) = str_arg(call, "article") else {
-        return Ok(proposal_error(
-            "Informe article (número do artigo, ex.: 219 ou Art. 18).",
-        ));
-    };
-    let req = ReadArticleRequest {
+async fn article(args: &Value) -> ToolResult {
+    let norm = str_arg(args, "norm")
+        .ok_or_else(|| error_output("Informe norm (sigla, URN ou número da lei, ex.: CPC/2015 ou Lei 13.709/2018)."))?;
+    let article = str_arg(args, "article")
+        .ok_or_else(|| error_output("Informe article (número do artigo, ex.: 219 ou Art. 18)."))?;
+    let request = ReadArticleRequest {
         norm,
         article,
-        paragraph: str_arg(call, "paragraph"),
-        inciso: str_arg(call, "inciso"),
-        alinea: str_arg(call, "alinea"),
+        paragraph: str_arg(args, "paragraph"),
+        inciso: str_arg(args, "inciso"),
+        alinea: str_arg(args, "alinea"),
     };
-    if let Some(err) = validate_read_article_args(&req) {
-        return Ok(err);
-    }
-    match read_article(&req).await {
+    check_article_request(&request)?;
+    match read_article(&request).await {
         Ok(ReadArticleOutcome::Found(hit)) => Ok(build_article_found_output(*hit)),
         Ok(ReadArticleOutcome::NotFound { reason_pt_br }) => Ok(build_article_not_found_output(reason_pt_br)),
-        Err(LegislationError::PiiInQuery) => Ok(proposal_error(
-            "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes ou números de processo.",
-        )),
-        Err(LegislationError::QueryTooLong(_)) => Ok(proposal_error(
-            "Os parâmetros de leitura de artigo excedem o limite de 200 caracteres. Informe apenas referências normativas.",
-        )),
-        Err(err) => Err(laravel::Error::msg(err.to_string())),
+        Err(LegislationError::PiiInQuery) => Err(error_output(ARTICLE_WITH_PII).into()),
+        Err(LegislationError::QueryTooLong(_)) => Err(error_output(ARTICLE_TOO_LONG).into()),
+        Err(err) => Err(laravel::Error::msg(err.to_string()).into()),
     }
 }
 
-fn validate_read_article_args(req: &ReadArticleRequest) -> Option<ToolExecutionOutput> {
+fn check_article_request(request: &ReadArticleRequest) -> Result<(), ToolStop> {
     let params = [
-        Some(req.norm.as_str()),
-        Some(req.article.as_str()),
-        req.paragraph.as_deref(),
-        req.inciso.as_deref(),
-        req.alinea.as_deref(),
+        Some(request.norm.as_str()),
+        Some(request.article.as_str()),
+        request.paragraph.as_deref(),
+        request.inciso.as_deref(),
+        request.alinea.as_deref(),
     ];
-    for val in params.into_iter().flatten() {
-        if val.chars().count() > MAX_QUERY_CHARS {
-            return Some(proposal_error(
-                "Os parâmetros de leitura de artigo excedem o limite de 200 caracteres. Informe apenas referências normativas.",
-            ));
+    for value in params.into_iter().flatten() {
+        if value.chars().count() > MAX_QUERY_CHARS {
+            return Err(error_output(ARTICLE_TOO_LONG).into());
         }
-        if contains_client_pii(val) {
-            return Some(proposal_error(
-                "Os parâmetros de leitura de artigo devem conter apenas referências normativas, nunca dados pessoais de clientes ou números de processo.",
-            ));
+        if contains_client_pii(value) {
+            return Err(error_output(ARTICLE_WITH_PII).into());
         }
     }
-    None
-}
-
-fn parse_norm_type(call: &ToolCall) -> Result<Option<String>, &'static str> {
-    let Some(raw) = str_arg(call, "norm_type") else {
-        return Ok(None);
-    };
-    let lower = raw.to_ascii_lowercase();
-    if NORM_TYPES.contains(&lower.as_str()) {
-        Ok(Some(lower))
-    } else {
-        Err(
-            "Tipo de norma inválido. Utilize constituicao, lei_complementar, lei_ordinaria, decreto_lei, decreto, medida_provisoria ou emenda_constitucional.",
-        )
-    }
-}
-
-fn parse_limit(call: &ToolCall) -> i64 {
-    call.arguments
-        .get("limit")
-        .and_then(|v| v.as_i64())
-        .map(|n| n.clamp(1, MAX_TOOL_LIMIT))
-        .unwrap_or(DEFAULT_TOOL_LIMIT)
+    Ok(())
 }
 
 fn build_norm_search_output(hits: Vec<NormSearchHit>) -> ToolExecutionOutput {

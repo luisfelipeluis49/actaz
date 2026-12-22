@@ -131,6 +131,7 @@ pub(super) async fn approve_plan(
 ) -> laravel::Result<AgentRun> {
     app.post(format!("/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/aprovar"))
         .json(json!({ "plan_revision": plan_revision }))
+        .header("x-inertia", "true")
         .acting_as(actor)
         .await
         .assert_redirect();

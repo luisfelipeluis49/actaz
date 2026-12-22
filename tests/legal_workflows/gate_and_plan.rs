@@ -104,6 +104,7 @@ async fn submit_workflow_run(
     }
     app.post("/erp/juridico/agentes")
         .json(payload)
+        .header("x-inertia", "true")
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -180,6 +181,16 @@ async fn disable_auto_run(firm: &mut app::models::Firm) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Asks without choosing a workflow, as the page does.
+async fn start_normal_run(app: &Application, admin: &app::models::User, prompt: &str) {
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": prompt }))
+        .header("x-inertia", "true")
+        .acting_as(admin)
+        .await
+        .assert_redirect();
+}
+
 #[laravel::test(app = app_with_workflows_disabled)]
 async fn plan_edit_rejects_workflow_subagent_on_normal_run_when_disabled(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
@@ -194,11 +205,7 @@ async fn plan_edit_rejects_workflow_subagent_on_normal_run_when_disabled(app: Ap
         &app,
         Arc::new(ScriptedProvider::new([completion(&plan_json, vec![], 25, "p1")])),
     );
-    app.post("/erp/juridico/agentes")
-        .json(json!({ "prompt": "Consulta livre inicial" }))
-        .acting_as(&admin)
-        .await
-        .assert_redirect();
+    start_normal_run(&app, &admin, "Consulta livre inicial").await;
 
     let (session, run) = latest_session_and_run(firm.id, admin.id).await?;
     assert_eq!(run.status, "aguardando_aprovacao");
@@ -239,11 +246,7 @@ async fn orchestrator_cannot_execute_workflow_subagent_on_normal_auto_run(app: A
     ]));
     install_provider(&app, provider);
 
-    app.post("/erp/juridico/agentes")
-        .json(json!({ "prompt": "Pergunta comum em auto-run" }))
-        .acting_as(&admin)
-        .await
-        .assert_redirect();
+    start_normal_run(&app, &admin, "Pergunta comum em auto-run").await;
 
     let (_, run) = latest_session_and_run(firm.id, admin.id).await?;
     let subtasks = AgentSubtask::query()

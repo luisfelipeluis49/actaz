@@ -27,6 +27,17 @@ pub async fn lock_funnel(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Res
     Ok(())
 }
 
+/// Locks the firm no more than an insert of its data does. For transactions that lock other rows before they insert:
+/// finance and member removal take the firm first, and exclusively.
+pub async fn hold_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM firms WHERE id = $1 FOR KEY SHARE")
+        .bind(firm_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}
+
 pub async fn first_open_stage(firm_id: i64) -> laravel::Result<FunnelStage> {
     FunnelStage::query()
         .filter(FunnelStage::firm_id.eq(firm_id) & FunnelStage::kind.eq("open"))

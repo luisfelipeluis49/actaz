@@ -29,6 +29,10 @@ the privacy acknowledgment column and converts existing triage text to ciphertex
 
 The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_ups.sweep` job (`SweepFollowUps`, [ADR 0024](adr/0024-crm-follow-ups.md)). It needs the scheduler and a queue worker. No flag or secret is needed. The job is idempotent and only updates `follow_ups` rows. It sends nothing to leads. The migration doesn't backfill: only leads created after the deploy get follow-ups.
 
+## Assistant panel API and stalled-run sweep (#393)
+
+The release with `2026_12_21_004550_add_contact_and_run_control_to_agents` and `2026_12_21_004600_add_office_agents_and_actions` adds the every-minute `agent_runtime.sweep_stalled` job (`SweepStalledAgentRuns`, [ADR 0083](adr/0083-agent-panel-api-and-run-control.md)) to fail runs stuck in `running` past the job lifetime. It needs the scheduler and a queue worker. No new environment variables or flags are required; the panel API uses the existing Gemini and per-firm "IA no ERP" configuration.
+
 ## Database role
 
 `DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. If the role query fails, the app logs it and keeps booting. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).

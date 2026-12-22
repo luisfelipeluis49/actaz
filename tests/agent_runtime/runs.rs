@@ -206,6 +206,7 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
                 "prompt": "Resuma o processo e seus prazos.",
                 "legal_case_id": legal_case.id
             }))
+            .header("x-inertia", "true")
             .acting_as(&admin)
             .into_future(),
     )

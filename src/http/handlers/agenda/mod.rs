@@ -1,6 +1,7 @@
 //! Shared Agenda & Tasks board used by CRM, Jurídico and ADM (`docs/domain/agenda.md`).
 
 pub mod appointments;
+pub mod court;
 pub mod items;
 pub mod task_statuses;
 pub mod tasks;

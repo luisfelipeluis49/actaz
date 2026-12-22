@@ -14,6 +14,8 @@ pub use entries::{can_access_entries, destroy, index, minutes_by_day, store, sub
 pub use rates::{billing_config, rates, save_billing_config, save_rate_band, update_member_rate};
 pub use report::{ReportFilters, report, report_csv};
 
+pub use entries::{NewEntry, check_new, create_entry};
+
 const INDEX: &str = "/erp/horas";
 
 pub fn routes(route: &mut Router) {

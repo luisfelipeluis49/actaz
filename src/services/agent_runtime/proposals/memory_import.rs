@@ -14,8 +14,7 @@ pub(super) async fn approve_propose_memory(
     firm_id: i64,
     proposal: &AgentProposal,
 ) -> laravel::Result<ProposalDecisionOutcome> {
-    let payload: ProposeMemoryProposalPayload =
-        serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))?;
+    let payload: ProposeMemoryProposalPayload = parse_payload(proposal)?;
 
     if let Some(case_id) = payload.legal_case_id {
         ensure_open_case(user, firm_id, case_id).await?;
@@ -128,7 +127,7 @@ pub(super) async fn approve_import_external_file(
     let ms_config = config.section::<MicrosoftConnector>();
     ensure_microsoft_enabled(ms_config, firm_id).await?;
 
-    let payload = import_payload(proposal)?;
+    let payload: ImportExternalFileProposalPayload = parse_payload(proposal)?;
     ensure_import_links(user, firm_id, &payload).await?;
 
     let testing = config.app.env == laravel::config::app::Environment::Testing;
@@ -151,10 +150,6 @@ pub(super) async fn approve_import_external_file(
     })
 }
 
-fn import_payload(proposal: &AgentProposal) -> laravel::Result<ImportExternalFileProposalPayload> {
-    serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))
-}
-
 async fn ensure_microsoft_enabled(ms_config: &MicrosoftConnector, firm_id: i64) -> laravel::Result<()> {
     let firm = Firm::find(firm_id).await?;
     if effective_microsoft_enabled(ms_config, firm.as_ref()) {
@@ -174,21 +169,7 @@ async fn ensure_import_links(
         ensure_open_case(user, firm_id, case_id).await?;
     }
     if let Some(contact_id) = payload.contact_id {
-        ensure_contact_visible(user, firm_id, contact_id).await?;
-    }
-    Ok(())
-}
-
-async fn ensure_contact_visible(user: &User, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
-    if !ContactPolicy::view_any(user, firm_id).await {
-        return Err(laravel::abort(404));
-    }
-    let exists = Contact::query()
-        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
-        .exists()
-        .await?;
-    if !exists {
-        return Err(laravel::abort(404));
+        ensure_active_contact(user, firm_id, contact_id).await?;
     }
     Ok(())
 }

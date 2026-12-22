@@ -236,6 +236,25 @@ async fn purge_expired_lead_conflicts(firm_id: i64, today: Date) -> laravel::Res
     .await
 }
 
+/// Keeps the contact from being erased, anonymized or merged until the caller's transaction ends; `false` when they are
+/// already gone.
+///
+/// Locks around a contact are taken in one order, so that no two transactions wait for each other: the firm, the
+/// contact, the assistant's runs (by id), what belongs to a run, its session. Merges and both erasures take the firm
+/// and the contact exclusively before they change anything. Whoever only adds rows about the contact takes both here,
+/// before its first insert, and shares them with others who do.
+pub async fn hold_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    crm_funnel::hold_firm(tx, firm_id).await?;
+    Ok(tx
+        .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR SHARE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?
+        .is_some())
+}
+
+/// The exclusive side of [`hold_contact`].
 async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
     crm_funnel::lock_funnel(tx, firm_id).await?;
     Ok(tx

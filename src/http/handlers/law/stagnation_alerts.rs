@@ -153,7 +153,7 @@ pub async fn dashboard_summary(user: &User, firm_id: i64) -> laravel::Result<Opt
 }
 
 /// The firm's alerts on cases this user may see (sealed-case helpers, #28).
-fn visible_alerts(user_id: i64, firm_id: i64) -> laravel::db::Builder<StagnationAlert> {
+pub fn visible_alerts(user_id: i64, firm_id: i64) -> laravel::db::Builder<StagnationAlert> {
     StagnationAlert::query().filter(
         StagnationAlert::firm_id.eq(firm_id)
             & StagnationAlert::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)),

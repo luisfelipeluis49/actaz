@@ -49,7 +49,7 @@ struct Card {
 }
 
 /// Won and lost columns show outcomes from this many days back.
-const RECENT_OUTCOME_DAYS: i32 = 90;
+pub const RECENT_OUTCOME_DAYS: i32 = 90;
 
 #[derive(db::FromRow, Serialize)]
 struct OlderOutcomes {
@@ -153,6 +153,31 @@ async fn board_cards(firm_id: i64) -> laravel::Result<Vec<Card>> {
         .order_by(col("opportunity.id").desc())
         .get::<Card>()
         .await
+}
+
+/// A column of the board in numbers.
+pub struct StageTotals {
+    pub name: String,
+    /// `open`, `won` or `lost`.
+    pub kind: String,
+    pub cards: usize,
+    pub follow_ups_due: usize,
+}
+
+/// The board's columns, each with how many cards it shows and how many of them have a follow-up due.
+pub async fn stage_totals(firm_id: i64) -> laravel::Result<Vec<StageTotals>> {
+    let cards = board_cards(firm_id).await?;
+    let stages = board_stages(firm_id).await?;
+    let totals = stages.into_iter().map(|stage| {
+        let on_stage: Vec<&Card> = cards.iter().filter(|card| card.stage_id == stage.id).collect();
+        StageTotals {
+            name: stage.name,
+            kind: stage.kind,
+            cards: on_stage.len(),
+            follow_ups_due: on_stage.iter().filter(|card| card.follow_up_due).count(),
+        }
+    });
+    Ok(totals.collect())
 }
 
 async fn older_outcomes(firm_id: i64) -> laravel::Result<Vec<OlderOutcomes>> {

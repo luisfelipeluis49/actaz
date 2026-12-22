@@ -161,6 +161,14 @@ async fn erase_consents_and_opportunities(firm_id: i64, contact_id: i64) -> lara
 
 async fn scrub_related_modules(firm_id: i64, contact_id: i64, client: bool) -> laravel::Result<()> {
     crate::services::document_validation::scrub_for_contact(firm_id, contact_id, !client, "[eliminado]").await?;
+    // Assistant runs that read or proposed something about the contact (#393).
+    Box::pin(crate::services::agent_runtime::scrub_runs_for_source(
+        firm_id,
+        crate::models::agent_runtime::SOURCE_CONTACT,
+        contact_id,
+        "[eliminado]",
+    ))
+    .await?;
     Box::pin(crate::services::portal::scrub_for_contact(
         firm_id,
         contact_id,
@@ -178,6 +186,12 @@ async fn scrub_related_modules(firm_id: i64, contact_id: i64, client: bool) -> l
     crate::services::channel_capture::scrub_for_contact(firm_id, contact_id).await?;
     crate::services::publications::watchlist::lifecycle::erase_for_contact(firm_id, contact_id).await?;
     crate::services::case_act_explanations::scrub_for_contact(firm_id, contact_id).await?;
+    Box::pin(crate::services::agent_runtime::scrub_runs_for_contact(
+        firm_id,
+        contact_id,
+        "[eliminado]",
+    ))
+    .await?;
     Ok(())
 }
 

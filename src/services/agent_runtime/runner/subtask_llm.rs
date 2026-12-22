@@ -75,7 +75,7 @@ pub(super) fn call_subtask_llm<'a>(
             tier: decision.tier,
             turns,
             tools,
-            options: Default::default(),
+            options: CompletionOptions::default(),
         };
         let request = in_run(request, remaining);
         let ctx = subagent_ctx(run, subtask_id, purpose_str, decision);
@@ -129,6 +129,7 @@ pub(super) fn run_tool_calls<'a>(
                 turns.push(tool_limit_turn(call));
                 continue;
             }
+            Box::pin(ensure_run_active(env)).await?;
             let output = Box::pin(execute_one_tool(env, subtask_id, &embedding_model, call))
                 .await
                 .map_err(|err| format!("Erro na ferramenta {}: {err}", call.name))?;
@@ -149,6 +150,7 @@ async fn execute_one_tool(
         env.user,
         env.run.firm_id,
         env.run.id,
+        env.run.contact_id,
         subtask_id,
         env.agent_type,
         env.linked_case_id,

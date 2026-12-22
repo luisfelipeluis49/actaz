@@ -26,6 +26,7 @@ use crate::services::agent_routing::{
     self, FirmMonthlyUsage, FirmRoutingSettings, PromptComplexity, RoutingDecision, RoutingFeatures, RoutingPurpose,
     UserRoutingMode,
 };
+use crate::services::agent_run_control;
 use crate::services::agents::{
     AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, JOB_CALL_BUDGET,
     LlmError, LlmProvider, MessageRole, ModelTier, ProviderContinuation,

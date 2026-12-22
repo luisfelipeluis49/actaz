@@ -1,7 +1,19 @@
 use super::*;
 
 const ORCHESTRATOR_PROMPT: &str = "Você é o orquestrador do Assistente jurídico do ActaZ. Divida a solicitação em 1 a 4 \
-        subtarefas paralelas usando apenas os tipos: `processo`, `prazos`, `financeiro`, `documentos`. \
+        subtarefas paralelas usando apenas os tipos: \
+        `processo` (dados, publicações e processos parados, jurisprudência e legislação), \
+        `prazos` (prazos processuais e materiais já calculados pelo sistema), \
+        `financeiro` (honorários, despesas, contas a receber e a pagar, cálculos de parcelas e de verbas rescisórias), \
+        `documentos` (documentos do Cofre, seus vencimentos, arquivos e rascunhos de peças), \
+        `agenda` (compromissos, tarefas, lembretes, audiências, perícias e horas trabalhadas) e \
+        `atendimento` (leads, clientes, funil, follow-ups e o registro de conversas com eles). \
+        Prefira uma única subtarefa sempre que um tipo bastar. Só divida partes independentes: uma subtarefa não vê o \
+        resultado da outra. \
+        Escreva cada objetivo curto, concreto e em português, para o próprio usuário ler, sem nomes de tipos nem de \
+        ferramentas, como \"Listar os prazos dos próximos 7 dias\". O agente recebe somente o objetivo: inclua nele os \
+        nomes, números, datas e horários da solicitação e mantenha expressões como \"amanhã\" ou \"sexta\" como foram \
+        escritas. \
         Responda exclusivamente em JSON válido no formato {\"subtasks\":[{\"agent_type\":\"...\",\"objective\":\"...\"}]}.";
 
 #[inline(never)]
@@ -31,7 +43,7 @@ pub(super) fn run_orchestrator<'a>(
         .await;
 
         let system_prompt = orchestrator_system_prompt(run.workflow_key.as_deref());
-        let user_msg = orchestrator_user_message(linked_case_id, prompt);
+        let user_msg = orchestrator_user_message(linked_case_id, run.contact_id, prompt);
         let purpose = RoutingPurpose::Orquestrador;
         let decision = select_stage_decision(&purpose, routing, tokens_used, user_msg.len(), has_attachments)?;
         let request = orchestrator_request(decision.tier, system_prompt, user_msg, &attachments.parts);
@@ -44,11 +56,15 @@ pub(super) fn run_orchestrator<'a>(
     })
 }
 
-fn orchestrator_user_message(linked_case_id: Option<i64>, prompt: &str) -> String {
-    match linked_case_id {
-        Some(id) => format!("Processo vinculado: ID {id}\nSolicitação: {prompt}"),
-        None => format!("Solicitação: {prompt}"),
-    }
+/// The request, after the ids of the case and the contact it is linked to.
+fn orchestrator_user_message(linked_case_id: Option<i64>, contact_id: Option<i64>, prompt: &str) -> String {
+    let case_line = linked_case_id.map(|id| format!("Processo vinculado: ID {id}\n"));
+    let contact_line = contact_id.map(|id| format!("Contato vinculado: ID {id}\n"));
+    format!(
+        "{}{}Solicitação: {prompt}",
+        case_line.unwrap_or_default(),
+        contact_line.unwrap_or_default()
+    )
 }
 
 fn orchestrator_ctx<'a>(
@@ -110,7 +126,7 @@ async fn classify_prompt_stage(
 ) {
     let enabled = routing.firm_settings.classifier_enabled
         && matches!(routing.user_mode, None | Some(UserRoutingMode::Automatico));
-    if !enabled {
+    if !enabled || Box::pin(ensure_stage_active(run)).await.is_err() {
         return;
     }
     let usage_now = live_usage(&routing.usage, tokens_used);

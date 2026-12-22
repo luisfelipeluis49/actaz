@@ -23,10 +23,9 @@ pub(super) async fn build_run_audit(
     session_case_id: Option<i64>,
     run: &AgentRun,
     is_owner: bool,
-    case_access_cache: &mut HashMap<i64, bool>,
 ) -> laravel::Result<RunAuditView> {
     let tools = load_tool_calls(firm_id, run.id).await?;
-    let (proposals, is_redacted) = load_proposals(firm_id, user, session_case_id, run, case_access_cache).await?;
+    let (proposals, is_redacted) = load_proposals(firm_id, user, session_case_id, run).await?;
     let bundle = AuditBundle {
         tools,
         proposals,
@@ -139,7 +138,6 @@ async fn load_proposals(
     user: &User,
     session_case_id: Option<i64>,
     run: &AgentRun,
-    case_access_cache: &mut HashMap<i64, bool>,
 ) -> laravel::Result<(Vec<ProposalAudit>, bool)> {
     let raw_proposals = AgentProposal::query()
         .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::run_id.eq(run.id))
@@ -154,7 +152,6 @@ async fn load_proposals(
         run.legal_case_id,
         run.id,
         &proposal_case_ids,
-        case_access_cache,
     )
     .await?;
     Ok((raw_proposals.into_iter().map(proposal_audit).collect(), is_redacted))
