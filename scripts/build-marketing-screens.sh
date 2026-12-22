@@ -42,6 +42,7 @@ trabalhista-cel  processo-trabalhista-2-m 2240x1520 830x420+700+820
 tributario       processo-tributario-m   2240x1520 1500x1006+696+160
 tributario-cel   processo-tributario-m   2240x1520 962x420+698+742
 clausulas        clausulas               2880x1800 1648x600+702+138
+clausulas-cel    clausulas-cel           840x1800  792x744+24+197
 sigilo           sigilo                  2880x1800 2148x1406+690+324 48
 sigilo-cel       sigilo                  2880x1800 1050x786+1778+674
 "

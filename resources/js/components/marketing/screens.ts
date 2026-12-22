@@ -126,6 +126,7 @@ export const SCREENS = {
         height: 600,
         title: 'Modelos e cláusulas',
         alt: 'Cláusula de proteção de dados pessoais nos modelos do ActaZ, com categoria, versão e texto.',
+        phone: { name: 'clausulas-cel', width: 792, height: 744 },
     },
     sigilo: {
         name: 'sigilo',
