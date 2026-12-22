@@ -1,9 +1,8 @@
 use laravel::auth::Authenticated;
-use laravel::crypt;
 use laravel::model::update;
 use laravel::prelude::*;
 
-use super::requirements::{AttachInput, DecisionInput, resolve_visible_case_and_authorize};
+use super::requirements::{AttachInput, DecisionInput, case_redirect, resolve_visible_case_and_authorize};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
     DocumentRequirement, DocumentRequirementPolicy, User, VaultDocument, VaultDocumentPolicy, record_activity,
@@ -50,7 +49,7 @@ pub(super) async fn upload(
     .await?;
 
     document_validation::validate(&user, &mut req, &doc).await?;
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }
 
 pub(super) async fn attach(
@@ -83,7 +82,7 @@ pub(super) async fn attach(
     }
 
     document_validation::validate(&user, &mut req, &doc).await?;
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }
 
 pub(super) async fn revalidate(
@@ -116,7 +115,7 @@ pub(super) async fn revalidate(
     }
 
     document_validation::validate(&user, &mut req, &doc).await?;
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }
 
 fn decision_status(raw: &str) -> laravel::Result<&str> {
@@ -130,14 +129,14 @@ fn decision_status(raw: &str) -> laravel::Result<&str> {
     Ok(status)
 }
 
-fn encrypted_notes(notes: Option<&str>) -> laravel::Result<Option<String>> {
+fn validated_notes(notes: Option<&str>) -> laravel::Result<Option<String>> {
     let Some(notes) = notes.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
     if notes.chars().count() > 1000 {
         return Err(field_error("notes", "Use até 1000 caracteres."));
     }
-    Ok(Some(crypt::encrypt_string(notes)?))
+    Ok(Some(notes.to_string()))
 }
 
 pub(super) async fn decide(
@@ -151,13 +150,13 @@ pub(super) async fn decide(
     user.authorize(DocumentRequirementPolicy::decide, &req).await?;
 
     let status = decision_status(&input.status)?;
-    let notes_encrypted = encrypted_notes(input.notes.as_deref())?;
+    let review_notes = validated_notes(input.notes.as_deref())?;
 
     update!(req {
         status: status.to_string(),
         reviewed_by_id: Some(user.id),
         reviewed_at: Some(laravel::now()),
-        review_notes_encrypted: notes_encrypted,
+        review_notes_encrypted: review_notes,
     })
     .await?;
 
@@ -169,11 +168,11 @@ pub(super) async fn decide(
         } else {
             "document_requirement.rejected"
         },
-        Some("legal_case"),
+        Some("LegalCase"),
         Some(legal_case.id),
         serde_json::json!({ "requirement_id": req.id }),
     )
     .await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }

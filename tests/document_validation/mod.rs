@@ -19,6 +19,7 @@ use std::sync::Mutex;
 
 mod findings;
 mod lifecycle;
+mod redirects;
 
 #[derive(Default)]
 struct ScriptedProvider {
