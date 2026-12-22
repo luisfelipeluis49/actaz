@@ -3,6 +3,8 @@ import { type FormEvent, useMemo, useState } from 'react';
 
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fund-account-warning.js';
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
+import { useConfirm } from '../../../ui';
 import { centsFromBrl, type ClientFundsProps, path } from './funds-types';
 
 type StatementData = {
@@ -107,21 +109,7 @@ type Selection = {
     setSelectedExpenses: (ids: number[]) => void;
 };
 
-function postStatement(
-    props: ClientFundsProps,
-    form: StatementForm,
-    selectedReceipts: number[],
-    selectedExpenses: number[],
-    event: FormEvent,
-) {
-    event.preventDefault();
-    const account = props.accounts.find((item) => item.id === Number(form.data.holding_account_id));
-    if (
-        account &&
-        requiresClientFundAccountConfirmation(account.kind) &&
-        !window.confirm(text.statementAccountConfirmation)
-    )
-        return;
+function postStatement(form: StatementForm, selection: Selection, onFinish: () => void) {
     form.transform((data) => ({
         ...data,
         fee_cents: centsFromBrl(data.fee_brl),
@@ -130,15 +118,34 @@ function postStatement(
         case_fee_agreement_id: data.case_fee_agreement_id ? Number(data.case_fee_agreement_id) : null,
         fee_title_ids: form.data.fee_title_ids,
         confirm_free_standing_fee_retention: data.confirm_free_standing_fee_retention,
-        receipt_ids: selectedReceipts,
-        expense_ids: selectedExpenses,
+        receipt_ids: selection.selectedReceipts,
+        expense_ids: selection.selectedExpenses,
     }));
-    form.post(`${path}/prestacoes`);
+    form.post(`${path}/prestacoes`, { onFinish });
+}
+
+/** Asks first when the money sits in a bank or cash account, then sends the statement once. */
+function useStatementSubmit(props: ClientFundsProps, form: StatementForm, selection: Selection) {
+    const confirm = useConfirm();
+    const { run, sending } = useSingleFlight();
+    const askAccount = () =>
+        confirm({
+            title: 'Confirmar a conta dos valores?',
+            description: text.statementAccountConfirmation,
+            confirmLabel: text.generateStatement,
+        });
+    const submitStatement = (event: FormEvent) => {
+        event.preventDefault();
+        const account = props.accounts.find((item) => item.id === Number(form.data.holding_account_id));
+        const needsConfirmation = account && requiresClientFundAccountConfirmation(account.kind);
+        void run((done) => postStatement(form, selection, done), needsConfirmation ? askAccount : undefined);
+    };
+    return { submitStatement, sending };
 }
 
 function useStatementActions(props: ClientFundsProps, form: StatementForm, selection: Selection) {
     const { selectedReceipts, setSelectedReceipts, selectedExpenses, setSelectedExpenses } = selection;
-    const submitStatement = (event: FormEvent) => postStatement(props, form, selectedReceipts, selectedExpenses, event);
+    const submit = useStatementSubmit(props, form, selection);
     function toggleReceipt(id: number, checked: boolean) {
         const next = checked ? [...selectedReceipts, id] : selectedReceipts.filter((item) => item !== id);
         setSelectedReceipts(next);
@@ -154,7 +161,7 @@ function useStatementActions(props: ClientFundsProps, form: StatementForm, selec
         setSelectedExpenses(next);
         form.setData('expense_ids', next);
     }
-    return { submitStatement, toggleReceipt, toggleExpense };
+    return { ...submit, toggleReceipt, toggleExpense };
 }
 
 /**

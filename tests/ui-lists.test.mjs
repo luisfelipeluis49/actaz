@@ -234,3 +234,21 @@ await test('initials and dates: short to the eye, whole to a screen reader', asy
     const date = container.querySelector('time');
     assert.deepEqual([date.getAttribute('datetime'), date.textContent], ['2027-02-03', '3 fev']);
 });
+
+await test('filter bar: a date filter can ask for a month', async () => {
+    start();
+    const view = await mount(
+        h(() => {
+            const filters = ui.useFilters('/erp/faturas', { month: null });
+            return h(
+                ui.FilterBar,
+                { label: 'Filtrar faturas', filters },
+                h(ui.FilterDate, { name: 'month', label: 'Competência', type: 'month' }),
+            );
+        }),
+    );
+    const input = view.container.querySelector('input[name="month"]');
+    assert.equal(input.type, 'month');
+    await act(() => change(input, '2026-12'));
+    assert.deepEqual(visits(), [['get', '/erp/faturas', { month: '2026-12' }]]);
+});

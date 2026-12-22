@@ -1,5 +1,4 @@
 import { Head, Link } from '@inertiajs/react';
-import { PageTitle } from '../../../components/finance/part-b/Notice';
 import {
     EventsTable,
     type FeeEvent,
@@ -63,20 +62,16 @@ export default function Sucumbencia({ firm, rows, events }: Props) {
     const pending = rows.filter((row) => row.category_code === 'sucumbencia_pendente_rateio');
     const owed = rows.filter((row) => row.category_code === 'sucumbencia_devida_advogado');
     return (
-        <ErpLayout firmName={firm.name} title="Honorários de sucumbência">
-            <Head title="Honorários de sucumbência — ActaZ" />
-            <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
-                <div>
-                    <p className="text-sm text-foreground-muted">Financeiro</p>
-                    <PageTitle>Honorários de sucumbência</PageTitle>
-                </div>
-                <Link
-                    href="/erp/financeiro/honorarios-sucumbencia/rateios"
-                    className={buttonClasses('secondary', 'lg')}
-                >
+        <ErpLayout
+            firmName={firm.name}
+            title="Honorários de sucumbência"
+            actions={
+                <Link href="/erp/financeiro/honorarios-sucumbencia/rateios" className={buttonClasses('secondary')}>
                     Acordos e vínculos
                 </Link>
-            </header>
+            }
+        >
+            <Head title="Honorários de sucumbência — ActaZ" />
             <EventsSection events={events} />
             <PendingSection rows={pending} />
             <OwedSection rows={owed} />

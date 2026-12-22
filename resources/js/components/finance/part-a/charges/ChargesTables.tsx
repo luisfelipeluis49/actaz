@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { paymentChargeText as t } from '../../../../i18n/finance';
 import { formatFinanceCents } from '../../../../i18n/finance-money';
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { Button, Card, TableBody, TableCell, TableEmpty, TableRow } from '../../../ui';
 import { FinanceTable, HeadRow, rowHeaderClass, SectionTitle } from '../shared';
 import { CANCELLABLE_STATUSES, type Charge, datePtBr, type InboxError } from './types';
@@ -50,6 +51,17 @@ function PaymentCell({ charge }: { charge: Charge }) {
     );
 }
 
+function CancelCharge({ chargeId }: { chargeId: number }) {
+    const { run, sending } = useSingleFlight();
+    const cancel = () =>
+        void run((done) => router.post(`/erp/financeiro/cobrancas/${chargeId}/cancelamento`, {}, { onFinish: done }));
+    return (
+        <Button variant="secondary" size="sm" disabled={sending} onClick={cancel}>
+            {t.cancel}
+        </Button>
+    );
+}
+
 function ChargeRow({ charge, canManage }: { charge: Charge; canManage: boolean }) {
     return (
         <TableRow>
@@ -64,15 +76,7 @@ function ChargeRow({ charge, canManage }: { charge: Charge; canManage: boolean }
             <TableCell>{t.statusLabels[charge.status] ?? charge.status}</TableCell>
             <PaymentCell charge={charge} />
             <TableCell>
-                {canManage && CANCELLABLE_STATUSES.includes(charge.status) && (
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => router.post(`/erp/financeiro/cobrancas/${charge.id}/cancelamento`)}
-                    >
-                        {t.cancel}
-                    </Button>
-                )}
+                {canManage && CANCELLABLE_STATUSES.includes(charge.status) && <CancelCharge chargeId={charge.id} />}
             </TableCell>
         </TableRow>
     );

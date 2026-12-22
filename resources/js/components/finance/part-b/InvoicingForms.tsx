@@ -66,7 +66,7 @@ export function IssSettingsForm({ retentionBps, issFixo }: { retentionBps: numbe
     const form = useForm({ iss_retention_percent: (retentionBps / 100).toFixed(2), iss_fixo: issFixo });
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.patch('/erp/financeiro/faturamento/configuracoes', { preserveScroll: true });
+        form.patch('/erp/financeiro/faturamento/configuracoes', { preserveScroll: true, preserveState: 'errors' });
     }
     return (
         <Card as="section" className="grid gap-3 p-4 sm:p-6" aria-labelledby="iss-settings-title">
@@ -128,7 +128,10 @@ export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, to
     const form = useForm({ category_id: defaultCategory ? String(defaultCategory) : '', issued_on: today, due_on: '' });
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.post(`/erp/financeiro/faturamento/${invoiceId}/emissao`, { preserveScroll: true });
+        form.post(`/erp/financeiro/faturamento/${invoiceId}/emissao`, {
+            preserveScroll: true,
+            preserveState: 'errors',
+        });
     }
     return (
         <form className="grid gap-2" onSubmit={submit}>
@@ -173,7 +176,7 @@ function useNsfeForm(invoice: Invoice) {
             nsfe_issued_on: data.nsfe_issued_on || null,
             nsfe_xml: data.nsfe_xml,
         }));
-        nsfe.patch(`/erp/financeiro/faturamento/${invoice.id}/nsfe`, { preserveScroll: true });
+        nsfe.patch(`/erp/financeiro/faturamento/${invoice.id}/nsfe`, { preserveScroll: true, preserveState: 'errors' });
     }
     return { nsfe, submit };
 }
@@ -214,7 +217,10 @@ function CancelForm({ invoiceId }: { invoiceId: number }) {
     const cancel = useForm({ reason: '' });
     function submit(event: FormEvent) {
         event.preventDefault();
-        cancel.post(`/erp/financeiro/faturamento/${invoiceId}/cancelamentos`, { preserveScroll: true });
+        cancel.post(`/erp/financeiro/faturamento/${invoiceId}/cancelamentos`, {
+            preserveScroll: true,
+            preserveState: 'errors',
+        });
     }
     return (
         <form className="grid gap-2" onSubmit={submit}>

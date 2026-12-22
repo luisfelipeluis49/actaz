@@ -1,5 +1,5 @@
 import { Head } from '@inertiajs/react';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../../../components/ui';
+import { EmptyState, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../../../components/ui';
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { retentionText } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -42,10 +42,10 @@ function RecordRow({ record }: { record: ConflictRecord }) {
 
 export default function ConflictRecords({ firm, records }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={retentionText.records} compact>
+        <ErpLayout firmName={firm.name} title={retentionText.records}>
             <Head title={retentionText.records} />
             {records.length === 0 ? (
-                <p className="text-foreground-muted">{retentionText.empty}</p>
+                <EmptyState>{retentionText.empty}</EmptyState>
             ) : (
                 <Table caption={retentionText.records} captionHidden>
                     <TableHead>

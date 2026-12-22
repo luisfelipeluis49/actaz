@@ -1,13 +1,13 @@
 import { Head, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import {
-    FinanceNav,
     IndexEditor,
     type IndexFormData,
     type IndexRow,
     IndicesTable,
 } from '../../../components/finance/part-b/IndicesParts';
-import { Notice, PageTitle } from '../../../components/finance/part-b/Notice';
+import { Notice } from '../../../components/finance/part-b/Notice';
+import { EmptyState } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { collectionText as text } from '../../../i18n/finance-collection';
 
@@ -21,26 +21,26 @@ export default function Indices({ firm, indices, can_manage, bacen_notice }: Pro
         form.post('/erp/financeiro/indices');
     }
     return (
-        <ErpLayout firmName={firm.name} title={text.indices} compact>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.indices}
+            description="Valores mensais de IPCA e taxa legal registrados pelo escritório."
+        >
             <Head title={`${text.indices} · ActaZ`} />
-            <main className="mx-auto max-w-6xl space-y-6 p-2 sm:p-4">
-                <header className="flex flex-wrap items-end justify-between gap-3">
-                    <div>
-                        <p className="text-sm text-foreground-muted">{text.financeSection}</p>
-                        <PageTitle>{text.indices}</PageTitle>
-                    </div>
-                    <FinanceNav />
-                </header>
+            <div className="space-y-6">
                 <Notice tone="warning">{bacen_notice || text.bacenNotice}</Notice>
                 {can_manage && <IndexEditor form={form} onSubmit={submit} />}
                 <section aria-labelledby="indices-table-title" className="space-y-3">
                     <h2 id="indices-table-title" className="font-serif text-xl text-foreground">
                         {text.registeredValues}
                     </h2>
-                    <IndicesTable indices={indices} form={form} canManage={can_manage} />
-                    {indices.length === 0 && <p className="p-4 text-sm text-foreground-muted">{text.noRows}</p>}
+                    {indices.length === 0 ? (
+                        <EmptyState title={text.noRows} />
+                    ) : (
+                        <IndicesTable indices={indices} form={form} canManage={can_manage} />
+                    )}
                 </section>
-            </main>
+            </div>
         </ErpLayout>
     );
 }

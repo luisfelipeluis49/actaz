@@ -1,10 +1,11 @@
-import { router } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { formatIsoDateBR } from '../../../../i18n/cases';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
-import { Button, Card, FormField, Input, TableBody, TableCell, TableRow, Textarea } from '../../../ui';
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
+import { Button, Card, FormField, Input, TableBody, TableCell, TableRow, Textarea, useConfirm } from '../../../ui';
 import { FinanceTable, HeadRow, rowHeaderClass, SectionTitle } from '../shared';
 import {
     authorizationText,
@@ -16,31 +17,53 @@ import {
 
 const money = formatFinanceCents;
 
-function submitReversal(statementId: number, event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!window.confirm(text.confirmStatementReversal)) return;
-    const formData = new FormData(event.currentTarget);
-    const reversedOn = formData.get('reversed_on');
-    const reason = formData.get('reason');
-    router.post(`/erp/financeiro/valores-de-terceiros/prestacoes/${statementId}/estornar`, {
-        reversed_on: typeof reversedOn === 'string' ? reversedOn : '',
-        reason: typeof reason === 'string' ? reason : '',
-    });
+function useReversal(statementId: number) {
+    const form = useForm({ reversed_on: '', reason: '' });
+    const confirm = useConfirm();
+    const { run, sending } = useSingleFlight();
+    const ask = () =>
+        confirm({
+            title: 'Estornar a prestação de contas?',
+            description: text.confirmStatementReversal,
+            confirmLabel: text.reverseStatement,
+            tone: 'danger',
+        });
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        const url = `/erp/financeiro/valores-de-terceiros/prestacoes/${statementId}/estornar`;
+        void run((done) => form.post(url, { onFinish: done }), ask);
+    };
+    return { form, submit, busy: form.processing || sending };
 }
 
 /** Reversal (estorno) form for a statement that was not reversed yet. */
 export function StatementReversalForm({ statementId }: { statementId: number }) {
+    const { form, submit, busy } = useReversal(statementId);
     return (
         <Card className="border-danger p-4">
-            <form className="space-y-3" onSubmit={(event) => submitReversal(statementId, event)}>
+            <form className="space-y-3" onSubmit={submit}>
                 <h2 className="font-semibold text-foreground">{text.reverseStatement}</h2>
-                <FormField id="fund-statement-reversal-date" label={text.reversalDate}>
-                    <Input name="reversed_on" type="date" required className="max-w-56" />
+                <FormField id="fund-statement-reversal-date" label={text.reversalDate} error={form.errors.reversed_on}>
+                    <Input
+                        name="reversed_on"
+                        type="date"
+                        required
+                        className="max-w-56"
+                        value={form.data.reversed_on}
+                        onChange={(event) => form.setData('reversed_on', event.target.value)}
+                    />
                 </FormField>
-                <FormField id="fund-statement-reversal-reason" label={text.reversalReason}>
-                    <Textarea name="reason" required maxLength={240} rows={3} />
+                <FormField id="fund-statement-reversal-reason" label={text.reversalReason} error={form.errors.reason}>
+                    <Textarea
+                        name="reason"
+                        required
+                        maxLength={240}
+                        rows={3}
+                        value={form.data.reason}
+                        onChange={(event) => form.setData('reason', event.target.value)}
+                    />
                 </FormField>
-                <Button type="submit" variant="danger">
+                <Button type="submit" variant="danger" disabled={busy}>
                     {text.reverseStatement}
                 </Button>
             </form>

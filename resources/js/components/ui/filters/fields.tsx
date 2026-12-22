@@ -105,18 +105,26 @@ export function FilterSelect({ name, label, empty, options }: FilterSelectProps)
     );
 }
 
-export function FilterDate({ name, label, min, max }: { name: string; label: string; min?: string; max?: string }) {
+type FilterDateProps = { name: string; label: string; type?: 'date' | 'month'; min?: string; max?: string };
+
+export function FilterDate({ name, label, type = 'date', min, max }: FilterDateProps) {
     const { values, set, isActive } = useFilterBar();
     return (
         <Segment name={name} label={label}>
             <input
-                type="date"
+                type={type}
                 name={name}
                 value={values[name] ?? ''}
                 min={min}
                 max={max}
                 onChange={(event) => set(name, event.target.value)}
-                className={cn(BARE, 'h-10 w-[7.75rem] cursor-pointer tabular-nums', isActive(name) && 'font-semibold')}
+                className={cn(
+                    BARE,
+                    'h-10 cursor-pointer tabular-nums',
+                    /* A month is written out, "setembro de 2026", so it needs more room than a date. */
+                    type === 'month' ? 'w-[11.5rem]' : 'w-[7.75rem]',
+                    isActive(name) && 'font-semibold',
+                )}
             />
         </Segment>
     );
