@@ -181,7 +181,7 @@ pub async fn index(
     let members = firm_members(ctx.firm.id).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
     let rows = deadline_rows(ctx.firm.id, deadlines, &cases, &members, today).await?;
-    let reviews = review_rows(ctx.firm.id, &cases).await?;
+    let reviews = review_rows(&user, ctx.firm.id, &cases).await?;
 
     let can_manage = DeadlinePolicy::create(&user, ctx.firm.id).await;
     let publication_reviews = crate::http::handlers::law::publication_reviews::pending_rows(&user, ctx.firm.id).await?;
@@ -429,21 +429,25 @@ struct ReviewRow {
     calculation: Option<Calculation>,
 }
 
-async fn review_rows(firm_id: i64, cases: &[CaseOption]) -> laravel::Result<Vec<ReviewRow>> {
-    let mut rows = Vec::new();
-    for review in DeadlineReview::pending_for_firm(firm_id).await? {
-        let Some(deadline) = Deadline::query()
-            .filter(Deadline::id.eq(review.deadline_id) & Deadline::firm_id.eq(firm_id))
-            .first()
-            .await?
-        else {
+/// The pending proposals of the cases the user may see, and only those (#399).
+async fn review_rows(user: &User, firm_id: i64, cases: &[CaseOption]) -> laravel::Result<Vec<ReviewRow>> {
+    let reviews = DeadlineReview::pending_visible(user.id, firm_id).await?;
+    let deadline_ids: Vec<i64> = reviews.iter().map(|review| review.deadline_id).collect();
+    let deadlines = Deadline::query()
+        .filter(Deadline::firm_id.eq(firm_id) & Deadline::id.is_in(deadline_ids))
+        .get()
+        .await?;
+
+    let mut rows = Vec::with_capacity(reviews.len());
+    for review in reviews {
+        let Some(deadline) = deadlines.iter().find(|d| d.id == review.deadline_id) else {
             continue;
         };
         let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
         rows.push(ReviewRow {
             id: review.id,
             deadline_id: deadline.id,
-            deadline_title: deadline.title,
+            deadline_title: deadline.title.clone(),
             case_label: case
                 .map(|c| c.case_number.clone().unwrap_or_else(|| c.title.clone()))
                 .unwrap_or_default(),
