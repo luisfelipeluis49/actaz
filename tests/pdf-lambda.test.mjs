@@ -102,24 +102,23 @@ await test('refuses missing, wrong, empty, and unreadable tokens with 401', asyn
     const wrongToken = await invoke(urlEvent('<p>Teste</p>', { headers: { authorization: 'Bearer errado' } }));
     assert.equal(wrongToken.statusCode, 401);
 
-    let attempts = 0;
-    const captureA = captureStream();
-    const captureB = captureStream();
-    const from = (stream, meta) =>
-        (stream === captureA.raw ? captureA : captureB).httpResponseStream.from(stream, meta);
-    const failing = createLambdaHandler({
-        handle,
-        loadToken: () => {
-            attempts += 1;
-            return Promise.reject(new Error('ssm unreachable'));
-        },
-        httpResponseStream: { from },
-    });
-    await failing(urlEvent('<p>Teste</p>'), captureA.raw);
-    await failing(urlEvent('<p>Teste</p>'), captureB.raw);
-    assert.equal(captureA.result().statusCode, 401);
-    assert.equal(captureB.result().statusCode, 401);
-    assert.equal(attempts, 1, 'cold-start read runs once and stays closed on failure');
+    let reads = 0;
+    const loadToken = () => {
+        reads += 1;
+        return reads === 1 ? Promise.reject(new Error('ssm unreachable')) : Promise.resolve(TOKEN);
+    };
+    const capture = [captureStream(), captureStream(), captureStream()];
+    const from = (stream, meta) => capture.find((one) => one.raw === stream).httpResponseStream.from(stream, meta);
+    const handler = createLambdaHandler({ handle, loadToken, httpResponseStream: { from } });
+    for (const one of capture) {
+        await handler(urlEvent('<p>Teste</p>'), one.raw);
+    }
+    assert.deepEqual(
+        capture.map((one) => one.result().statusCode),
+        [401, 200, 200],
+        'refuses while the token cannot be read, and recovers at the next request',
+    );
+    assert.equal(reads, 2, 'a token that was read is kept');
 
     const emptyToken = await invoke(
         urlEvent('<p>Teste</p>', { headers: { authorization: 'Bearer ' } }),

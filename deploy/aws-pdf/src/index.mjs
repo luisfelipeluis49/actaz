@@ -8,12 +8,11 @@ import { createLambdaHandler, loadSsmToken } from './adapter.mjs';
 init(new WebAssembly.Module(readFileSync(new URL('./engine.wasm', import.meta.url))));
 
 const runtime = globalThis.awslambda;
-const tokenPromise = loadSsmToken(process.env.PDF_SERVICE_TOKEN_PARAM).catch(() => undefined);
 
 export const handler = runtime.streamifyResponse(
     createLambdaHandler({
         handle,
-        loadToken: () => tokenPromise,
+        loadToken: () => loadSsmToken(process.env.PDF_SERVICE_TOKEN_PARAM),
         httpResponseStream: runtime.HttpResponseStream,
     }),
 );

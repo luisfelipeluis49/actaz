@@ -3,14 +3,14 @@
 The `actaz-pdf` Lambda function turns page source from the ActaZ app into PDF/A-2b files with [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf). It is the production host; Cloudflare Workers Free stays for trials and the demo ([ADR 0088](../../docs/adr/0088-pdf-engine.md)).
 
 - `src/adapter.mjs` converts a Function URL payload format 2.0 event (including `isBase64Encoded` bodies) into a standard `Request` and streams the `Response` back over `awslambda.HttpResponseStream`. Every validation, size, PDF/A, and constant-time bearer-token check lives only in [../cloudflare-pdf/src/handler.ts](../cloudflare-pdf/src/handler.ts).
-- `src/index.mjs` loads the hash-checked `engine.wasm` once per cold start, reads the bearer token from SSM Parameter Store, and exports the `awslambda.streamifyResponse` handler.
+- `src/index.mjs` loads the hash-checked `engine.wasm` once per cold start, reads the bearer token from SSM Parameter Store at the first request, and exports the `awslambda.streamifyResponse` handler.
 - `scripts/build.mjs` extracts `engine.wasm` with [../cloudflare-pdf/scripts/engine.mjs](../cloudflare-pdf/scripts/engine.mjs), strips TypeScript types from `handler.ts`, and writes a self-contained ESM bundle to `build/bundle/` (git-ignored).
 - `template.yaml` deploys the `arm64` `nodejs24.x` function, its least-privilege role, and a public streaming Function URL.
 - `tests/pdf-lambda.test.mjs` runs the Lambda adapter and the built bundle with the real engine (`npm run test:js`).
 
 ## Token storage
 
-The shared bearer token is stored as a standard **SSM Parameter Store `SecureString`** (free tier, KMS-encrypted at rest) and read once at cold start via the runtime's `@aws-sdk/client-ssm`. It never appears in `template.yaml`, CloudFormation parameters or outputs, Lambda environment variables, or shell arguments; if the cold-start read fails or returns an empty string, every request is refused with `401`.
+The shared bearer token is stored as a standard **SSM Parameter Store `SecureString`** (free tier, KMS-encrypted at rest) and read at an instance's first request via the runtime's `@aws-sdk/client-ssm`, then kept. It never appears in `template.yaml`, CloudFormation parameters or outputs, Lambda environment variables, or shell arguments; while it cannot be read or is empty, every request is refused with `401`, and the next request reads it again.
 
 ## AWS choices (checked against current docs)
 

@@ -49,16 +49,29 @@ export async function writeResponse(response, responseStream, httpResponseStream
     await finished(stream);
 }
 
-/** Caches one cold-start token read. Any error or empty value resolves to undefined so every request gets 401. */
+/**
+ * Reads the token at the first request and keeps it. Without a token every request gets 401; a failed or empty read is
+ * not kept, so one short SSM failure does not leave a warm instance refusing every document.
+ */
 export function tokenCache(loadToken) {
     let pending;
-    return () => {
-        pending ??= Promise.resolve()
-            .then(loadToken)
-            .then((value) => (typeof value === 'string' ? value.trim() || undefined : undefined))
-            .catch(() => undefined);
-        return pending;
+    return async () => {
+        pending ??= readToken(loadToken);
+        const token = await pending;
+        if (!token) {
+            pending = undefined;
+        }
+        return token;
     };
+}
+
+async function readToken(loadToken) {
+    try {
+        const value = await loadToken();
+        return typeof value === 'string' ? value.trim() || undefined : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** Reads a SecureString parameter from AWS SSM Parameter Store using the runtime's SDK v3. */
