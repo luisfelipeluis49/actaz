@@ -163,7 +163,7 @@ fn schedule_finance_and_portal(schedule: &mut Schedule) {
         .name("finance.collection_outbox.deliver")
         .every_minute()
         .on_one_runner()
-        .without_overlapping_for(laravel::time::ToSpan::minutes(2));
+        .without_overlapping_for(laravel::time::ToSpan::minutes(10));
     schedule
         .job(crate::jobs::ProcessPaymentWebhooks)
         .name("payments.webhooks.process")

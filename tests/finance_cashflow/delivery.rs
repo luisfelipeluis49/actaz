@@ -253,7 +253,7 @@ async fn backlog_older_than_48h_is_cancelled_and_daily_cap_limits_to_one_per_cha
     app.job(SweepCollectionReminders).await.assert_succeeded();
     app.travel(49.hours());
     let c_cap = contact(firm.id, "Cliente Cap Diario", true, false).await?;
-    let t_cap = seed_brt_email(firm.id, &admin, "2027-03-12", c_cap, &[-2, 0]).await?;
+    let t_cap = seed_brt_email(firm.id, &admin, "2027-03-12", c_cap, &[-1, 0]).await?;
     app.job(SweepCollectionReminders).await.assert_succeeded();
     app.job(DeliverCollectionOutbox::default()).await.assert_succeeded();
     app.job(DeliverMailOutbox::default()).await.assert_succeeded();
@@ -287,7 +287,7 @@ async fn contact_timezone_and_weekday_window_defer_sends_until_business_hours(ap
     app.travel_to("2027-03-10T13:00:00Z".parse::<Timestamp>()?);
     enable_auto_send(&app, &admin, true).await;
     let cid = contact(firm.id, "Cliente Pacifico", true, false).await?;
-    let tid = seed_due_email_title(firm.id, &admin, "2027-03-08", 10_000, cid, &[0], "America/Los_Angeles").await?;
+    let tid = seed_due_email_title(firm.id, &admin, "2027-03-09", 10_000, cid, &[0], "America/Los_Angeles").await?;
     app.job(SweepCollectionReminders).await.assert_succeeded();
     app.job(DeliverCollectionOutbox::default()).await.assert_succeeded();
     app.job(DeliverMailOutbox::default()).await.assert_succeeded();
@@ -303,38 +303,80 @@ async fn contact_timezone_and_weekday_window_defer_sends_until_business_hours(ap
 }
 
 #[laravel::test]
-async fn contact_erasure_and_merge_cancel_outbox_and_queued_mail(app: Application) -> laravel::Result<()> {
+async fn contact_erasure_via_retention_and_merge_cancel_outbox_and_queued_mail(
+    app: Application,
+) -> laravel::Result<()> {
     let (firm, admin, _, _) = setup().await?;
     let mailer = mail::fake();
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     enable_auto_send(&app, &admin, true).await;
-    let c_erase = contact(firm.id, "Cliente Apagar", true, false).await?;
-    let c_anon = contact(firm.id, "Cliente Anonimizado", true, false).await?;
+    let c_anon = seed_erasable_client(firm.id).await?;
     let c_source = contact(firm.id, "Cliente Origem Merge", true, false).await?;
     let c_target = contact(firm.id, "Cliente Destino Merge", true, false).await?;
-    let t_erase = seed_brt_email(firm.id, &admin, "2027-03-10", c_erase, &[0]).await?;
     let t_anon = seed_brt_email(firm.id, &admin, "2027-03-10", c_anon, &[0]).await?;
     let t_merge = seed_brt_email(firm.id, &admin, "2027-03-10", c_source, &[0]).await?;
     app.job(SweepCollectionReminders).await.assert_succeeded();
     app.job(DeliverCollectionOutbox::default()).await.assert_succeeded();
-    finance_collection::cancel_contact_outbox_on_erasure(firm.id, c_erase).await?;
-    query!("UPDATE contacts SET anonymized_at = now() WHERE firm_id = {firm.id} AND id = {c_anon}")
-        .update()
-        .await?;
+    prepare_closed_title_with_inflight_mail(firm.id, &admin, t_anon).await?;
+    assert_eq!(
+        app::services::crm_retention::sweep_firm(firm.id, super::date("2035-03-15")).await?,
+        1
+    );
     contact_merge::merge(&admin, firm.id, c_source, c_target).await?;
     app.job(DeliverMailOutbox::default()).await.assert_succeeded();
     mailer.assert_nothing_sent();
-    assert_outbox_state(firm.id, t_erase, "cancelado", Some("contato_removido")).await?;
     assert_outbox_state(firm.id, t_anon, "cancelado", Some("contato_removido")).await?;
     assert_outbox_state(firm.id, t_merge, "cancelado", Some("contato_mesclado")).await?;
-    let pending_mail = query!(
+    assert_erased_contact_has_zero_mail_rows(firm.id, c_anon).await?;
+    Ok(())
+}
+
+async fn prepare_closed_title_with_inflight_mail(firm_id: i64, admin: &User, title_id: i64) -> laravel::Result<()> {
+    let acc = account(firm_id, admin, "Conta quitação retenção").await?;
+    settle_amount(firm_id, admin, title_id, acc, 10_000, "2027-03-10").await?;
+    // Simulate a lingering in-flight outbox + pending mail_outbox row so the real retention sweep cancels both.
+    query!(
+        "UPDATE mail_outbox SET status = 'pending'
+         WHERE firm_id = {firm_id} AND id IN (
+             SELECT mail_outbox_id FROM collection_outbox WHERE firm_id = {firm_id} AND title_id = {title_id}
+         )"
+    )
+    .update()
+    .await?;
+    query!(
+        "UPDATE collection_outbox SET status = 'enfileirado', failure_reason = NULL
+         WHERE firm_id = {firm_id} AND title_id = {title_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn seed_erasable_client(firm_id: i64) -> laravel::Result<i64> {
+    let cid = contact(firm_id, "Cliente Retenção Real", true, false).await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on = '2027-03-10' WHERE firm_id = {firm_id} AND id = {cid}")
+        .update()
+        .await?;
+    let case = create!(LegalCase::factory() { firm_id, contact_id: Some(cid) }).await?;
+    query!("UPDATE legal_cases SET status = 'closed', closed_on = '2027-03-10' WHERE firm_id = {firm_id} AND id = {case.id}")
+        .update()
+        .await?;
+    Ok(cid)
+}
+
+async fn assert_erased_contact_has_zero_mail_rows(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let remaining = query!(
         "SELECT count(*) FROM mail_outbox
-         WHERE firm_id = {firm.id} AND dedupe_key LIKE 'collection_outbox:%' AND status = 'pending'"
+         WHERE firm_id = {firm_id}
+           AND (status = 'pending' OR id IN (
+               SELECT mail_outbox_id FROM collection_outbox
+               WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND mail_outbox_id IS NOT NULL
+           ))"
     )
     .scalar::<i64>()
     .await?
     .unwrap();
-    assert_eq!(pending_mail, 0);
+    assert_eq!(remaining, 0);
     Ok(())
 }
 

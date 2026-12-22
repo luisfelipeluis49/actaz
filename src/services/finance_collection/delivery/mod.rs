@@ -2,6 +2,7 @@
 
 mod cancel;
 mod email;
+mod state;
 mod whatsapp;
 
 pub use cancel::{
@@ -9,7 +10,11 @@ pub use cancel::{
     cancel_title_outbox_tx,
 };
 pub use email::{
-    CollectionMailGate, mark_email_outbox_failed, mark_email_outbox_sent, verify_collection_mail_for_delivery,
+    CollectionMailGate, mark_email_outbox_failed_tx, mark_email_outbox_sent_tx, verify_collection_mail_for_delivery,
+};
+use state::{
+    handle_row_error, mark_cancelled_claimed_tx, mark_failed_claimed_tx, release_to_pending_claimed_tx,
+    retry_backoff_seconds,
 };
 
 use std::sync::Arc;
@@ -17,13 +22,16 @@ use std::sync::Arc;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use laravel::time::{Timestamp, ToSpan};
+use uuid::Uuid;
 
 use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::services::whatsapp::WhatsappTransport;
 
-use super::reminders::{is_within_send_window, next_window_slot};
+use super::window::{
+    BACKLOG_MAX_AGE_HOURS, effective_timezone, is_backlog_expired, is_within_send_window, local_time,
+    next_window_timestamp,
+};
 
-pub const BACKLOG_MAX_AGE_HOURS: i64 = 48;
 const STALE_PROCESSING_SECONDS: i64 = 600;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,19 +47,20 @@ pub struct CollectionDeliveryReport {
     pub unconfirmed: u64,
 }
 
-#[derive(FromRow)]
-pub(super) struct ClaimedOutbox {
+#[derive(Clone, Debug, FromRow)]
+pub struct ClaimedOutbox {
     pub id: i64,
     pub firm_id: i64,
     pub channel: String,
+    pub claim_token: String,
 }
 
-#[derive(FromRow)]
 pub(super) struct ValidatedRow {
     pub outbox_id: i64,
     pub firm_id: i64,
     pub title_id: i64,
     pub contact_id: i64,
+    pub claim_token: String,
     pub offset_days: i16,
     pub attempts: i32,
     pub max_attempts: i32,
@@ -71,44 +80,136 @@ pub(super) enum PrecheckOutcome {
     Released,
 }
 
-/// Expires stale backlog rows, recovers crashed claims, claims due rows atomically, and dispatches them.
+/// Expires stale backlog rows, recovers crashed claims, and claims/processes one row at a time with fresh `now`.
 pub async fn deliver_batch(
     limit: i64,
     whatsapp_config: &WhatsappConfig,
     whatsapp_transport: Arc<dyn WhatsappTransport>,
 ) -> laravel::Result<CollectionDeliveryReport> {
-    let now = laravel::now().timestamp();
-    let expired = expire_old_backlog(now).await?;
-    let unconfirmed_recovered = recover_stale_claims(now).await?;
-    let claimed = claim_rows(now, limit).await?;
+    let start_now = laravel::now().timestamp();
+    let expired = expire_old_backlog(start_now).await?;
+    let unconfirmed_recovered = recover_stale_claims(start_now).await?;
     let mut report = CollectionDeliveryReport {
         expired,
-        claimed: claimed.len() as u64,
         unconfirmed: unconfirmed_recovered,
         ..CollectionDeliveryReport::default()
     };
-    for row in claimed {
-        if row.channel == "email" {
-            email::process_claimed(&row, now, &mut report).await?;
-        } else if row.channel == "whatsapp" {
-            whatsapp::process_claimed(&row, now, whatsapp_config, Arc::clone(&whatsapp_transport), &mut report).await?;
-        }
+    for _ in 0..limit.max(0) {
+        let now = laravel::now().timestamp();
+        let Some(row) = claim_next_row(now).await? else {
+            break;
+        };
+        report.claimed += 1;
+        process_claimed_row(&row, now, whatsapp_config, Arc::clone(&whatsapp_transport), &mut report).await;
     }
     Ok(report)
 }
 
-async fn expire_old_backlog(now: Timestamp) -> laravel::Result<u64> {
-    let cutoff = now - BACKLOG_MAX_AGE_HOURS.hours();
-    db::query!(
-        "UPDATE collection_outbox
-         SET status = 'cancelado',
-             failure_reason = 'backlog_expirado',
-             claimed_at = NULL,
-             updated_at = {now}
-         WHERE status = 'pendente' AND created_at < {cutoff}"
-    )
-    .update()
+/// Claims a single pending due row atomically with a unique `claim_token`.
+pub async fn claim_next_row(now: Timestamp) -> laravel::Result<Option<ClaimedOutbox>> {
+    let token = Uuid::new_v4().to_string();
+    db::transaction(async |tx| {
+        tx.query(
+            "WITH claimed AS (
+                SELECT o.id
+                FROM collection_outbox o
+                JOIN firms f ON f.id = o.firm_id
+                WHERE o.status = 'pendente'
+                  AND o.next_attempt_at <= $1
+                  AND f.collection_reminders_auto_send = true
+                ORDER BY o.next_attempt_at ASC, o.id ASC
+                LIMIT 1
+                FOR UPDATE OF o SKIP LOCKED
+             )
+             UPDATE collection_outbox o
+             SET status = 'processando',
+                 claimed_at = $1,
+                 claim_token = $2,
+                 dispatched_at = NULL,
+                 updated_at = $1
+             FROM claimed
+             WHERE o.id = claimed.id
+             RETURNING o.id, o.firm_id, o.channel, o.claim_token",
+        )
+        .bind(now)
+        .bind(&token)
+        .select_one_as::<ClaimedOutbox>()
+        .await
+    })
     .await
+}
+
+/// Processes one claimed row; isolates unexpected errors so a bad row never blocks other firms.
+pub async fn process_claimed_row(
+    row: &ClaimedOutbox,
+    now: Timestamp,
+    whatsapp_config: &WhatsappConfig,
+    whatsapp_transport: Arc<dyn WhatsappTransport>,
+    report: &mut CollectionDeliveryReport,
+) {
+    let outcome = match row.channel.as_str() {
+        "email" => email::process_claimed(row, now, report).await,
+        "whatsapp" => whatsapp::process_claimed(row, now, whatsapp_config, whatsapp_transport, report).await,
+        _ => Ok(()),
+    };
+    if outcome.is_err() {
+        tracing::warn!(
+            firm_id = row.firm_id,
+            outbox_id = row.id,
+            channel = %row.channel,
+            "collection outbox row processing failed"
+        );
+        handle_row_error(row, now, report).await;
+    }
+}
+
+#[derive(FromRow)]
+struct BacklogCandidate {
+    id: i64,
+    firm_id: i64,
+    scheduled_at: Timestamp,
+    reminder_timezone: String,
+    contact_timezone: Option<String>,
+}
+
+async fn expire_old_backlog(now: Timestamp) -> laravel::Result<u64> {
+    let prefilter = now - BACKLOG_MAX_AGE_HOURS.hours();
+    let candidates = db::query!(
+        "SELECT o.id, o.firm_id, r.scheduled_at, r.timezone AS reminder_timezone, c.timezone AS contact_timezone
+         FROM collection_outbox o
+         JOIN collection_reminders r ON r.firm_id = o.firm_id AND r.id = o.reminder_id
+         LEFT JOIN contacts c ON c.firm_id = o.firm_id AND c.id = o.contact_id
+         WHERE o.status = 'pendente' AND r.scheduled_at < {prefilter}
+         ORDER BY r.scheduled_at ASC, o.id ASC
+         LIMIT 500"
+    )
+    .select_as::<BacklogCandidate>()
+    .await?;
+    let mut expired = 0_u64;
+    for candidate in candidates {
+        let tz = effective_timezone(
+            candidate
+                .contact_timezone
+                .as_deref()
+                .or(Some(&candidate.reminder_timezone)),
+        );
+        if !is_backlog_expired(candidate.scheduled_at, tz, now)? {
+            continue;
+        }
+        let updated = db::query!(
+            "UPDATE collection_outbox
+             SET status = 'cancelado',
+                 failure_reason = 'backlog_expirado',
+                 claimed_at = NULL,
+                 claim_token = NULL,
+                 updated_at = {now}
+             WHERE firm_id = {candidate.firm_id} AND id = {candidate.id} AND status = 'pendente'"
+        )
+        .update()
+        .await?;
+        expired += updated;
+    }
+    Ok(expired)
 }
 
 async fn recover_stale_claims(now: Timestamp) -> laravel::Result<u64> {
@@ -118,6 +219,7 @@ async fn recover_stale_claims(now: Timestamp) -> laravel::Result<u64> {
          SET status = 'nao_confirmado',
              failure_reason = 'whatsapp_nao_confirmado',
              claimed_at = NULL,
+             claim_token = NULL,
              updated_at = {now}
          WHERE status = 'processando'
            AND channel = 'whatsapp'
@@ -128,7 +230,7 @@ async fn recover_stale_claims(now: Timestamp) -> laravel::Result<u64> {
     .await?;
     db::query!(
         "UPDATE collection_outbox
-         SET status = 'pendente', claimed_at = NULL, updated_at = {now}
+         SET status = 'pendente', claimed_at = NULL, claim_token = NULL, updated_at = {now}
          WHERE status = 'processando' AND claimed_at <= {stale_cutoff}"
     )
     .update()
@@ -136,48 +238,21 @@ async fn recover_stale_claims(now: Timestamp) -> laravel::Result<u64> {
     Ok(unconfirmed)
 }
 
-async fn claim_rows(now: Timestamp, limit: i64) -> laravel::Result<Vec<ClaimedOutbox>> {
-    let cutoff = now - BACKLOG_MAX_AGE_HOURS.hours();
-    db::transaction(async |tx| {
-        tx.query(
-            "WITH claimed AS (
-                SELECT o.id
-                FROM collection_outbox o
-                JOIN firms f ON f.id = o.firm_id
-                WHERE o.status = 'pendente'
-                  AND o.next_attempt_at <= $1
-                  AND o.created_at >= $2
-                  AND f.collection_reminders_auto_send = true
-                ORDER BY o.next_attempt_at ASC, o.id ASC
-                LIMIT $3
-                FOR UPDATE OF o SKIP LOCKED
-             )
-             UPDATE collection_outbox o
-             SET status = 'processando', claimed_at = $1, updated_at = $1
-             FROM claimed
-             WHERE o.id = claimed.id
-             RETURNING o.id, o.firm_id, o.channel",
-        )
-        .bind(now)
-        .bind(cutoff)
-        .bind(limit)
-        .select_as::<ClaimedOutbox>()
-        .await
-    })
-    .await
-}
-
 #[derive(FromRow)]
 struct LockedSnapshot {
     status: String,
+    claim_token: Option<String>,
+    dispatched_at: Option<Timestamp>,
     title_id: i64,
     contact_id: i64,
     channel: String,
-    created_at: Timestamp,
     attempts: i32,
     max_attempts: i32,
     snapshot_due_on: Option<Date>,
     offset_days: i16,
+    scheduled_at: Timestamp,
+    reminder_active: bool,
+    reminder_timezone: String,
     auto_send: bool,
     firm_name: String,
     firm_phone: Option<String>,
@@ -192,7 +267,7 @@ struct LockedSnapshot {
     contact_timezone: Option<String>,
 }
 
-/// Locks firm, title, and outbox row and re-verifies every pre-send invariant.
+/// Locks firm, title, and outbox row and re-verifies claim ownership and every pre-send invariant.
 pub(super) async fn load_and_validate_tx(
     tx: &mut Transaction<'_>,
     claimed: &ClaimedOutbox,
@@ -201,26 +276,29 @@ pub(super) async fn load_and_validate_tx(
     let Some(snap) = lock_snapshot_tx(tx, claimed).await? else {
         return Ok(PrecheckOutcome::Released);
     };
-    if snap.status != "processando" {
+    if snap.status != "processando"
+        || snap.claim_token.as_deref() != Some(claimed.claim_token.as_str())
+        || snap.dispatched_at.is_some()
+    {
         return Ok(PrecheckOutcome::Released);
     }
-    if let Some(reason) = invalidation_reason(&snap, now) {
-        mark_cancelled_tx(tx, claimed.firm_id, claimed.id, reason, now).await?;
+    let tz = effective_timezone(snap.contact_timezone.as_deref().or(Some(&snap.reminder_timezone))).to_string();
+    if let Some(reason) = invalidation_reason(&snap, &tz, now)? {
+        mark_cancelled_claimed_tx(tx, claimed, reason, now).await?;
         return Ok(PrecheckOutcome::Cancelled);
     }
     if !snap.auto_send {
-        release_to_pending_tx(tx, claimed.firm_id, claimed.id, now, now).await?;
+        release_to_pending_claimed_tx(tx, claimed, now, now).await?;
         return Ok(PrecheckOutcome::Released);
     }
-    let tz = effective_timezone(snap.contact_timezone.as_deref()).to_string();
     let local = local_time(now, &tz)?;
     if !is_within_send_window(&local) {
-        let next_at = next_window_timestamp_tx(tx, &local, &tz).await?;
-        release_to_pending_tx(tx, claimed.firm_id, claimed.id, next_at, now).await?;
+        let next_at = next_window_timestamp(&local, &tz)?;
+        release_to_pending_claimed_tx(tx, claimed, next_at, now).await?;
         return Ok(PrecheckOutcome::Deferred);
     }
     if has_sent_today_tx(tx, claimed.firm_id, snap.title_id, &snap.channel, claimed.id, &tz, now).await? {
-        mark_cancelled_tx(tx, claimed.firm_id, claimed.id, "limite_diario", now).await?;
+        mark_cancelled_claimed_tx(tx, claimed, "limite_diario", now).await?;
         return Ok(PrecheckOutcome::Cancelled);
     }
     Ok(PrecheckOutcome::Ready(to_validated(claimed, snap, &tz)))
@@ -257,9 +335,11 @@ async fn fetch_locked_snapshot_tx(
     outbox_id: i64,
 ) -> laravel::Result<Option<LockedSnapshot>> {
     tx.query(
-        "SELECT o.status, o.title_id, o.contact_id, o.channel, o.created_at, o.attempts, o.max_attempts,
-                o.snapshot_due_on, r.offset_days, f.collection_reminders_auto_send AS auto_send,
-                f.name AS firm_name, f.phone AS firm_phone, t.status AS title_status, t.due_on,
+        "SELECT o.status, o.claim_token, o.dispatched_at, o.title_id, o.contact_id, o.channel,
+                o.attempts, o.max_attempts, o.snapshot_due_on,
+                r.offset_days, r.scheduled_at, r.active AS reminder_active, r.timezone AS reminder_timezone,
+                f.collection_reminders_auto_send AS auto_send, f.name AS firm_name, f.phone AS firm_phone,
+                t.status AS title_status, t.due_on,
                 (t.amount_cents - COALESCE((
                     SELECT SUM(s.principal_cents) FROM finance_title_settlements s
                     WHERE s.firm_id = t.firm_id AND s.title_id = t.id AND s.reversed_by_entry_id IS NULL
@@ -282,26 +362,29 @@ async fn fetch_locked_snapshot_tx(
     .await
 }
 
-fn invalidation_reason(snap: &LockedSnapshot, now: Timestamp) -> Option<&'static str> {
-    if snap.created_at < now - BACKLOG_MAX_AGE_HOURS.hours() {
-        return Some("backlog_expirado");
-    }
+fn invalidation_reason(snap: &LockedSnapshot, tz: &str, now: Timestamp) -> laravel::Result<Option<&'static str>> {
     if snap.title_status == "quitado" || snap.outstanding_cents <= 0 {
-        return Some("titulo_quitado");
+        return Ok(Some("titulo_quitado"));
     }
     if snap.title_status == "cancelado" || !matches!(snap.title_status.as_str(), "aberto" | "parcial") {
-        return Some("titulo_cancelado");
+        return Ok(Some("titulo_cancelado"));
+    }
+    if !snap.reminder_active {
+        return Ok(Some("agenda_substituida"));
+    }
+    if is_backlog_expired(snap.scheduled_at, tz, now)? {
+        return Ok(Some("backlog_expirado"));
     }
     if snap.snapshot_due_on.is_some_and(|saved| saved != snap.due_on) {
-        return Some("vencimento_alterado");
+        return Ok(Some("vencimento_alterado"));
     }
     if snap.linked_contact_id != Some(snap.contact_id)
         || snap.contact_anonymized
         || snap.contact_type.as_deref() != Some("client")
     {
-        return Some("contato_removido");
+        return Ok(Some("contato_removido"));
     }
-    None
+    Ok(None)
 }
 
 fn to_validated(claimed: &ClaimedOutbox, snap: LockedSnapshot, tz: &str) -> ValidatedRow {
@@ -310,6 +393,7 @@ fn to_validated(claimed: &ClaimedOutbox, snap: LockedSnapshot, tz: &str) -> Vali
         firm_id: claimed.firm_id,
         title_id: snap.title_id,
         contact_id: snap.contact_id,
+        claim_token: claimed.claim_token.clone(),
         offset_days: snap.offset_days,
         attempts: snap.attempts,
         max_attempts: snap.max_attempts,
@@ -321,40 +405,6 @@ fn to_validated(claimed: &ClaimedOutbox, snap: LockedSnapshot, tz: &str) -> Vali
         contact_phone: snap.contact_phone,
         contact_timezone: tz.to_string(),
     }
-}
-
-pub(super) fn effective_timezone(tz: Option<&str>) -> &str {
-    tz.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("America/Sao_Paulo")
-}
-
-pub(super) fn local_time(now: Timestamp, tz: &str) -> laravel::Result<laravel::time::ZonedDateTime> {
-    match now.in_tz(tz) {
-        Ok(zdt) => Ok(zdt),
-        Err(_) => now.in_tz("America/Sao_Paulo").map_err(Into::into),
-    }
-}
-
-pub(super) async fn next_window_timestamp_tx(
-    tx: &mut Transaction<'_>,
-    local: &laravel::time::ZonedDateTime,
-    tz: &str,
-) -> laravel::Result<Timestamp> {
-    let (date, hour, minute) = next_window_slot(local);
-    let safe_tz = if local.time_zone().iana_name().is_some() {
-        tz
-    } else {
-        "America/Sao_Paulo"
-    };
-    tx.query("SELECT (($1::date + make_time($2::int, $3::int, 0)) AT TIME ZONE $4)")
-        .bind(date.to_string())
-        .bind(i32::from(hour))
-        .bind(i32::from(minute))
-        .bind(safe_tz)
-        .scalar::<Timestamp>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))
 }
 
 async fn has_sent_today_tx(
@@ -372,14 +422,9 @@ async fn has_sent_today_tx(
             "SELECT EXISTS(
                 SELECT 1
                 FROM collection_outbox
-                WHERE firm_id = $1
-                  AND title_id = $2
-                  AND channel = $3
-                  AND id <> $4
-                  AND (
-                      status IN ('enfileirado', 'enviado', 'nao_confirmado')
-                      OR (status = 'processando' AND dispatched_at IS NOT NULL)
-                  )
+                WHERE firm_id = $1 AND title_id = $2 AND channel = $3 AND id <> $4
+                  AND (status IN ('enfileirado', 'enviado', 'nao_confirmado')
+                       OR (status = 'processando' AND dispatched_at IS NOT NULL))
                   AND (COALESCE(sent_at, dispatched_at, updated_at) AT TIME ZONE $5)::date
                       = ($6::timestamptz AT TIME ZONE $5)::date
             )",
@@ -394,81 +439,4 @@ async fn has_sent_today_tx(
         .await?
         .unwrap_or(false);
     Ok(exists)
-}
-
-pub(super) async fn mark_cancelled_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    outbox_id: i64,
-    reason: &str,
-    now: Timestamp,
-) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE collection_outbox
-         SET status = 'cancelado', failure_reason = $3, claimed_at = NULL, updated_at = $4
-         WHERE firm_id = $1 AND id = $2",
-    )
-    .bind(firm_id)
-    .bind(outbox_id)
-    .bind(reason)
-    .bind(now)
-    .update()
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn mark_failed_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    outbox_id: i64,
-    reason: &str,
-    now: Timestamp,
-) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE collection_outbox
-         SET status = 'falhou', failure_reason = $3, claimed_at = NULL, updated_at = $4
-         WHERE firm_id = $1 AND id = $2",
-    )
-    .bind(firm_id)
-    .bind(outbox_id)
-    .bind(reason)
-    .bind(now)
-    .update()
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn release_to_pending_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    outbox_id: i64,
-    next_attempt_at: Timestamp,
-    now: Timestamp,
-) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE collection_outbox
-         SET status = 'pendente',
-             claimed_at = NULL,
-             dispatched_at = NULL,
-             next_attempt_at = $3,
-             updated_at = $4
-         WHERE firm_id = $1 AND id = $2",
-    )
-    .bind(firm_id)
-    .bind(outbox_id)
-    .bind(next_attempt_at)
-    .bind(now)
-    .update()
-    .await?;
-    Ok(())
-}
-
-pub(super) fn retry_backoff_seconds(attempt: i32) -> i64 {
-    match attempt {
-        1 => 60,
-        2 => 300,
-        3 => 900,
-        4 => 1800,
-        _ => 3600,
-    }
 }

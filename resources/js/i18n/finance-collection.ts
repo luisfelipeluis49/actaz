@@ -112,6 +112,7 @@ export const collectionText = {
         saldo_alterado: 'Saldo restante do título foi alterado antes do envio.',
         contato_removido: 'Contato removido, anonimizado ou desvinculado do título.',
         contato_mesclado: 'Contato mesclado em outro cadastro.',
+        destinatario_alterado: 'Endereço de e-mail do contato foi alterado antes do envio.',
         contato_sem_canal: 'Contato sem canal cadastrado para envio.',
         agenda_substituida: 'Agenda de lembretes substituída.',
         provedor_rejeitou: 'Envio recusado pelo provedor.',

@@ -40,6 +40,7 @@ async fn alter_collection_outbox(tx: &mut Transaction<'_>) -> laravel::Result<()
          ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 5 CHECK (max_attempts >= 1),
          ADD COLUMN next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
          ADD COLUMN claimed_at TIMESTAMPTZ NULL,
+         ADD COLUMN claim_token TEXT NULL,
          ADD COLUMN dispatched_at TIMESTAMPTZ NULL,
          ADD COLUMN sent_at TIMESTAMPTZ NULL,
          ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),

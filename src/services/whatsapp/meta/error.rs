@@ -66,16 +66,20 @@ impl WhatsappError {
     }
 
     pub fn is_retryable(&self) -> bool {
+        matches!(
+            self.kind,
+            WhatsappErrorKind::RateLimited { .. } | WhatsappErrorKind::Transport
+        )
+    }
+
+    /// True when the request may already have reached Meta and the delivery outcome is unknown
+    /// (client/read timeout or Meta 5xx response).
+    pub fn is_unconfirmed(&self) -> bool {
         match self.kind {
-            WhatsappErrorKind::RateLimited { .. } | WhatsappErrorKind::Transport => true,
+            WhatsappErrorKind::Timeout => true,
             WhatsappErrorKind::ApiError { status, .. } => (500..=599).contains(&status),
             _ => false,
         }
-    }
-
-    /// True when the request may already have reached Meta and the delivery outcome is unknown.
-    pub fn is_unconfirmed(&self) -> bool {
-        matches!(self.kind, WhatsappErrorKind::Timeout)
     }
 
     pub fn backoff_seconds(&self, attempt: u32) -> u64 {
@@ -84,9 +88,6 @@ impl WhatsappError {
                 retry_after_secs.saturating_mul(1_u64 << attempt.min(5))
             }
             WhatsappErrorKind::Transport => 5_u64.saturating_mul(1_u64 << attempt.min(4)),
-            WhatsappErrorKind::ApiError { status, .. } if (500..=599).contains(&status) => {
-                10_u64.saturating_mul(1_u64 << attempt.min(4))
-            }
             _ => 0,
         }
     }

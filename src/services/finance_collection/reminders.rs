@@ -2,14 +2,13 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use laravel::db::{self, FromRow, Transaction};
-use laravel::time::civil::{Date, Weekday};
-use laravel::time::{ToSpan, ZonedDateTime};
+use laravel::time::ToSpan;
+use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
-
 use super::delivery::cancel_title_outbox_tx;
+use super::window::next_send_slot;
 
 #[derive(FromRow, Serialize)]
 pub struct ReminderRow {
@@ -60,62 +59,6 @@ impl TitleContact {
                 _ => false,
             }
     }
-}
-
-pub fn national_business_day(date: Date) -> bool {
-    !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
-        && !NationalCalendar
-            .non_working_reason(&CourtRef::unknown(), date)
-            .is_some_and(|reason| reason.kind == NonWorkingKind::Holiday)
-}
-
-pub fn next_reminder_date(mut date: Date) -> Date {
-    for _ in 0..14 {
-        if national_business_day(date) {
-            return date;
-        }
-        date = date.checked_add(1.day()).expect("reminder dates stay within calendar");
-    }
-    date
-}
-
-pub fn next_send_slot(date: Date, hour: u8, minute: u8) -> (Date, u8, u8) {
-    if national_business_day(date) {
-        if hour < 8 {
-            return (date, 9, 0);
-        }
-        if hour < 18 || (hour == 18 && minute == 0) {
-            return (date, hour, minute);
-        }
-    }
-    let next = if national_business_day(date) && (hour > 18 || (hour == 18 && minute > 0)) {
-        date.checked_add(1.day()).expect("reminder dates stay within calendar")
-    } else {
-        date
-    };
-    (next_reminder_date(next), 9, 0)
-}
-
-/// True when `local` falls inside the 08:00–18:00 national business-day window (ADR 0040).
-pub fn is_within_send_window(local: &ZonedDateTime) -> bool {
-    let hour = local.hour() as u8;
-    let minute = local.minute() as u8;
-    let second = local.second() as u8;
-    national_business_day(local.date()) && hour >= 8 && (hour < 18 || (hour == 18 && minute == 0 && second == 0))
-}
-
-/// Next valid business-day send slot on or after `local`, rounding up sub-minute seconds.
-pub fn next_window_slot(local: &ZonedDateTime) -> (Date, u8, u8) {
-    let mut hour = local.hour() as u8;
-    let mut minute = local.minute() as u8;
-    if local.second() > 0 {
-        minute += 1;
-        if minute >= 60 {
-            minute = 0;
-            hour += 1;
-        }
-    }
-    next_send_slot(local.date(), hour, minute)
 }
 
 /// Rebuilds the neutral pt-BR e-mail reminder subject and body from current title and firm data.

@@ -102,7 +102,8 @@ async fn deliver_one(row: ClaimedRow, report: &mut DeliveryReport) -> laravel::R
 }
 
 async fn check_collection_gate(row: &ClaimedRow) -> laravel::Result<bool> {
-    match finance_collection::verify_collection_mail_for_delivery(row.firm_id, row.id).await? {
+    let recipient = row.recipient_email_encrypted.as_str();
+    match finance_collection::verify_collection_mail_for_delivery(row.firm_id, row.id, recipient).await? {
         CollectionMailGate::Proceed => Ok(true),
         CollectionMailGate::Cancelled => Ok(false),
         CollectionMailGate::DeferUntil(next_attempt_at) => {
@@ -119,19 +120,28 @@ async fn check_collection_gate(row: &ClaimedRow) -> laravel::Result<bool> {
     }
 }
 
+/// Marks `collection_outbox` and `mail_outbox` as sent in one transaction (preserving lock order
+/// `collection_outbox` -> `mail_outbox`). E-mail delivery is at-least-once: a crash after provider
+/// acceptance and before commit may resend once.
 async fn mark_sent(row: &ClaimedRow) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    db::query!(
-        "UPDATE mail_outbox
-         SET status = 'sent', sent_at = {now}, attempts = attempts + 1, last_error = NULL, updated_at = {now}
-         WHERE firm_id = {row.firm_id} AND id = {row.id}"
-    )
-    .update()
-    .await?;
-    if row.category == CATEGORY_COLLECTION_REMINDER {
-        finance_collection::mark_email_outbox_sent(row.firm_id, row.id).await?;
-    }
-    Ok(())
+    db::transaction(async |tx| {
+        if row.category == CATEGORY_COLLECTION_REMINDER {
+            finance_collection::mark_email_outbox_sent_tx(tx, row.firm_id, row.id, now).await?;
+        }
+        tx.query(
+            "UPDATE mail_outbox
+             SET status = 'sent', sent_at = $3, attempts = attempts + 1, last_error = NULL, updated_at = $3
+             WHERE firm_id = $1 AND id = $2",
+        )
+        .bind(row.firm_id)
+        .bind(row.id)
+        .bind(now)
+        .update()
+        .await?;
+        Ok(())
+    })
+    .await
 }
 
 async fn record_failure(row: &ClaimedRow, sanitized_error: &str) -> laravel::Result<bool> {
@@ -141,19 +151,27 @@ async fn record_failure(row: &ClaimedRow, sanitized_error: &str) -> laravel::Res
     let status = if exhausted { "failed" } else { "pending" };
     let next_attempt_at = now + backoff_seconds(next_attempts).seconds();
 
-    db::query!(
-        "UPDATE mail_outbox
-         SET status = {status}, attempts = {next_attempts}, next_attempt_at = {next_attempt_at},
-             last_error = {sanitized_error}, updated_at = {now}
-         WHERE firm_id = {row.firm_id} AND id = {row.id}"
-    )
-    .update()
-    .await?;
-    if exhausted && row.category == CATEGORY_COLLECTION_REMINDER {
-        finance_collection::mark_email_outbox_failed(row.firm_id, row.id).await?;
-    }
-
-    Ok(exhausted)
+    db::transaction(async |tx| {
+        if exhausted && row.category == CATEGORY_COLLECTION_REMINDER {
+            finance_collection::mark_email_outbox_failed_tx(tx, row.firm_id, row.id, now).await?;
+        }
+        tx.query(
+            "UPDATE mail_outbox
+             SET status = $3, attempts = $4, next_attempt_at = $5, last_error = $6, updated_at = $7
+             WHERE firm_id = $1 AND id = $2",
+        )
+        .bind(row.firm_id)
+        .bind(row.id)
+        .bind(status)
+        .bind(next_attempts)
+        .bind(next_attempt_at)
+        .bind(sanitized_error)
+        .bind(now)
+        .update()
+        .await?;
+        Ok(exhausted)
+    })
+    .await
 }
 
 fn backoff_seconds(attempt: i32) -> i64 {

@@ -17,6 +17,7 @@ pub async fn cancel_title_outbox_tx(
              SET status = 'cancelado',
                  failure_reason = $3,
                  claimed_at = NULL,
+                 claim_token = NULL,
                  updated_at = $4
              WHERE firm_id = $1 AND title_id = $2 AND status IN ('pendente', 'processando', 'enfileirado')
              RETURNING mail_outbox_id",
@@ -45,6 +46,7 @@ pub async fn cancel_contact_outbox_on_merge_tx(
              SET status = 'cancelado',
                  failure_reason = 'contato_mesclado',
                  claimed_at = NULL,
+                 claim_token = NULL,
                  updated_at = $3
              WHERE firm_id = $1 AND contact_id = $2 AND status IN ('pendente', 'processando', 'enfileirado')
              RETURNING mail_outbox_id",
@@ -59,10 +61,30 @@ pub async fn cancel_contact_outbox_on_merge_tx(
     Ok(count)
 }
 
-/// Cancels in-flight `collection_outbox` rows for an erased contact and deletes linked `mail_outbox` rows
-/// so no encrypted e-mail address for the erased contact remains queued or stored in `mail_outbox`.
+/// Cancels in-flight `collection_outbox` rows FIRST, then deletes linked `mail_outbox` rows,
+/// matching the lock order (`collection_outbox` -> `mail_outbox`) of the mail delivery gate
+/// so no address remains queued and concurrent erasure cannot deadlock with delivery.
 pub async fn cancel_contact_outbox_on_erasure(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
+    db::query!(
+        "UPDATE collection_outbox
+         SET status = 'cancelado',
+             failure_reason = 'contato_removido',
+             claimed_at = NULL,
+             claim_token = NULL,
+             updated_at = {now}
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+           AND status IN ('pendente', 'processando', 'enfileirado')"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "SELECT id FROM collection_outbox
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND mail_outbox_id IS NOT NULL
+         ORDER BY id FOR UPDATE"
+    )
+    .select_as::<(i64,)>()
+    .await?;
     db::query!(
         "DELETE FROM mail_outbox
          WHERE firm_id = {firm_id}
@@ -72,17 +94,6 @@ pub async fn cancel_contact_outbox_on_erasure(firm_id: i64, contact_id: i64) -> 
            )"
     )
     .delete()
-    .await?;
-    db::query!(
-        "UPDATE collection_outbox
-         SET status = 'cancelado',
-             failure_reason = 'contato_removido',
-             claimed_at = NULL,
-             updated_at = {now}
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-           AND status IN ('pendente', 'processando', 'enfileirado')"
-    )
-    .update()
     .await?;
     Ok(())
 }
@@ -97,6 +108,7 @@ pub async fn cancel_closed_titles_outbox() -> laravel::Result<u64> {
                  SET status = 'cancelado',
                      failure_reason = CASE WHEN t.status = 'quitado' THEN 'titulo_quitado' ELSE 'titulo_cancelado' END,
                      claimed_at = NULL,
+                     claim_token = NULL,
                      updated_at = $1
                  FROM finance_titles t
                  WHERE o.firm_id = t.firm_id AND o.title_id = t.id

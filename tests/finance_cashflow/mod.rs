@@ -9,6 +9,8 @@ use std::str::FromStr;
 mod aging;
 mod cash_flow;
 mod delivery;
+mod delivery_hardening;
+mod delivery_mail_gate;
 mod delivery_whatsapp;
 mod outbox;
 mod outbox_routes;

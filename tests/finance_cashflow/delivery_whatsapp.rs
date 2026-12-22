@@ -246,7 +246,7 @@ async fn assert_opt_in_and_opt_out_gates(app: &Application, firm_id: i64, admin:
 #[laravel::test]
 async fn whatsapp_never_sends_overdue_offsets_or_after_due_date(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = setup().await?;
-    app.travel_to("2027-03-12T15:00:00Z".parse::<Timestamp>()?);
+    app.travel_to("2027-03-11T14:00:00Z".parse::<Timestamp>()?);
     finance_collection::set_auto_send(firm.id, true, admin.id).await?;
     connect_firm_whatsapp(firm.id, "connected").await?;
     let cid = contact(firm.id, "Cliente Atraso WA", true, true).await?;
@@ -267,7 +267,7 @@ async fn whatsapp_never_sends_overdue_offsets_or_after_due_date(app: Application
     )
     .await?;
     assert_overdue_whatsapp_rejected_and_filtered(firm.id, &admin, tid).await?;
-    // Today (2027-03-12) is already past due_on (2027-03-10): even the D-2 WhatsApp row must NOT send!
+    // Today (2027-03-11) is past due_on (2027-03-10), within 48h of D-0: WhatsApp must cancel as pos_vencimento.
     app.job(SweepCollectionReminders).await.assert_succeeded();
     let transport = Arc::new(StubWhatsappTransport::new(vec![]));
     finance_collection::deliver_batch(50, &meta_config(), transport.clone()).await?;
@@ -292,7 +292,7 @@ async fn assert_overdue_whatsapp_rejected_and_filtered(firm_id: i64, admin: &Use
     finance_collection::save_reminders(
         firm_id,
         tid,
-        &[-2, 3, 7],
+        &[0, 3, 7],
         &["email".to_owned(), "whatsapp".to_owned()],
         "America/Sao_Paulo",
         admin.id,

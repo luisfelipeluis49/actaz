@@ -58,6 +58,7 @@ pub struct CollectionOutbox {
     #[default]
     pub next_attempt_at: Timestamp,
     pub claimed_at: Option<Timestamp>,
+    pub claim_token: Option<String>,
     pub dispatched_at: Option<Timestamp>,
     pub sent_at: Option<Timestamp>,
     pub failure_reason: Option<String>,
