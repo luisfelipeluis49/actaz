@@ -2,6 +2,7 @@ pub mod chunk;
 pub mod extract;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use laravel::crypt::{self, Encrypted};

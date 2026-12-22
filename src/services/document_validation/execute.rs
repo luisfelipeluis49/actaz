@@ -280,6 +280,7 @@ fn completion_request(tier: ModelTier, user_prompt: String, media_part: ContentP
             thinking_level: None,
             response_mime_type: Some("application/json".to_string()),
             response_schema: Some(validation_response_schema()),
+            budget: Some(JOB_CALL_BUDGET),
         },
     }
 }

@@ -27,8 +27,8 @@ use crate::services::agent_routing::{
     UserRoutingMode,
 };
 use crate::services::agents::{
-    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmError, LlmProvider,
-    MessageRole, ModelTier, ProviderContinuation,
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, JOB_CALL_BUDGET,
+    LlmError, LlmProvider, MessageRole, ModelTier, ProviderContinuation,
 };
 use crate::services::rag::content_part_for_bytes;
 use crate::services::vault;
@@ -69,7 +69,11 @@ pub const MAX_TOOL_CALLS_PER_COMPLETION: usize = 8;
 
 pub const MAX_CONCURRENT_SUBAGENTS: usize = 4;
 
-pub const DEFAULT_RUN_TIMEOUT: Duration = Duration::from_secs(60);
+/// One pass of a run. Its job is stopped after two minutes (ADR 0046 has all the limits in one table).
+pub const DEFAULT_RUN_TIMEOUT: Duration = Duration::from_secs(100);
+
+/// What one model call of a run may write. The thoughts count too, and alone they can use up the provider's default.
+const CALL_OUTPUT_TOKENS: u32 = 8192;
 
 pub const DEFAULT_TOKEN_BUDGET: u64 = 100_000;
 
@@ -300,7 +304,8 @@ impl<'a> RunScope<'a> {
             budgets: self.budgets,
             connector_transport,
             tokens_used: &self.tokens_used,
-            deadline: self.deadline,
+            // The last quarter of the time belongs to the final answer.
+            deadline: self.deadline - self.budgets.run_timeout / 4,
         };
         join_all(subtask_futures(&base, subtasks, routing)).await
     }

@@ -8,18 +8,43 @@ pub(super) struct AttemptResult {
     pub(super) tokens_used: u64,
 }
 
+/// What the person reads on a step that failed at the provider, by the run's error code. When all steps failed with
+/// the same text, the run ends with that code.
+pub(super) const PROVIDER_REASONS: [(&str, &str); 3] = [
+    (
+        "provider_unavailable",
+        "O serviço de IA está sobrecarregado ou fora do ar no momento.",
+    ),
+    (
+        "provider_account",
+        "A conta do serviço de IA precisa de atenção do administrador.",
+    ),
+    (
+        "provider_error",
+        "O serviço de IA não deu uma resposta que possa ser usada.",
+    ),
+];
+
+pub(super) const OUT_OF_TIME: &str = "Tempo limite excedido.";
+
 impl SubtaskLlmFailure {
     fn provider(err: &LlmError, can_escalate: bool) -> Self {
+        let unusable = matches!(
+            err,
+            LlmError::InvalidResponse | LlmError::InvalidToolCalls | LlmError::Incomplete
+        );
+        let code = err.run_error_code();
+        let known = PROVIDER_REASONS.iter().find(|(known, _)| *known == code);
         Self {
-            should_escalate: can_escalate && matches!(err, LlmError::InvalidResponse | LlmError::InvalidToolCalls),
-            reason: format!("Falha no provedor: {err}"),
+            should_escalate: can_escalate && unusable,
+            reason: known.map_or(OUT_OF_TIME, |(_, reason)| reason).to_string(),
         }
     }
 
     fn timeout() -> Self {
         Self {
             should_escalate: false,
-            reason: "Tempo limite excedido.".to_string(),
+            reason: OUT_OF_TIME.to_string(),
         }
     }
 
@@ -52,6 +77,7 @@ pub(super) fn call_subtask_llm<'a>(
             tools,
             options: Default::default(),
         };
+        let request = in_run(request, remaining);
         let ctx = subagent_ctx(run, subtask_id, purpose_str, decision);
         let call_started = Instant::now();
         let outcome = Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await;
@@ -59,9 +85,12 @@ pub(super) fn call_subtask_llm<'a>(
         let (finish_reason, failure) = match outcome {
             Ok(Ok(completion)) => {
                 let recorded = Box::pin(ctx.record_completion(&completion, latency_ms, run_tokens_used)).await;
-                return recorded.map(|()| completion).map_err(SubtaskLlmFailure::persistence);
+                recorded.map_err(SubtaskLlmFailure::persistence)?;
+                return completion
+                    .whole()
+                    .map_err(|err| SubtaskLlmFailure::provider(&err, can_escalate));
             }
-            Ok(Err(err)) => ("error", SubtaskLlmFailure::provider(&err, can_escalate)),
+            Ok(Err(err)) => (err.word(), SubtaskLlmFailure::provider(&err, can_escalate)),
             Err(_) => ("timeout", SubtaskLlmFailure::timeout()),
         };
         let _ = Box::pin(ctx.record_failure(latency_ms, finish_reason)).await;

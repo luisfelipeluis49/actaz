@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 mod audit;
+mod provider_failures;
 mod rules;
 mod runtime;
 mod structural_guard;

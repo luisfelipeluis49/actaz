@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
-- **Issue:** [#11](https://github.com/luisfelipeluis49/actaz/issues/11)
+- **Issue:** [#11](https://github.com/luisfelipeluis49/actaz/issues/11), [#404](https://github.com/luisfelipeluis49/actaz/issues/404) (attempts and time limits)
 - **Related:** [ADR 0006](0006-llm-provider-abstraction.md), [ADR 0010](0010-website-assistant-gemini.md), #54 (LLM audit), #56 (RAG), #57 (multimodal intake)
 
 ## Context
@@ -25,7 +25,7 @@ Registry and documentation state checked on 2026-12-05. Release cadence is only 
 
 ## Decision
 
-Keep `LlmProvider` and `FakeLlmProvider` in `src/services/agents/`. Implement Gemini over the Interactions API for chat and function calls, and `embedContent` for embeddings. The adapter's injectable transport marks the API-key `HeaderValue` sensitive, sends it only in a header, disables redirects, and applies a single deadline across chat fallback attempts. Fake transports capture requests and return responses without network access.
+Keep `LlmProvider` and `FakeLlmProvider` in `src/services/agents/`. Implement Gemini over the Interactions API for chat and function calls, and `embedContent` for embeddings. The adapter's injectable transport marks the API-key `HeaderValue` sensitive, sends it only in a header, disables redirects, and applies one time budget to all attempts of a request. Fake transports capture requests and return responses without network access.
 
 The provider contract has typed user/assistant/system messages, assistant-tool-call turns, tool-result turns linked by call ID, provider/model-bound opaque continuation data, extensible content parts, and structured-output options. Gemini continuation steps are kept byte-for-byte as JSON values and replayed unchanged, including thought signatures; a continuation cannot fall back to a different provider/model. Completions return provider/model, finish status, usage, and request ID for the #54 audit. The adapter maps allowlisted Gemini error codes to sanitized types: a model-specific `model_not_found` can fall back, while authentication, invalid requests, billing failures, and exhausted quota stop fallback; rate limits include retry information when supplied. Fast uses `thinking_level=low`, Balanced uses `medium`, and Reasoning uses `high`; Reasoning therefore requests a different model behavior even where its configured model ID matches Balanced. Models can be overridden per tier.
 
@@ -36,12 +36,50 @@ Configuration uses:
 - `GEMINI_API_KEY` — Gemini Developer API key, server-side only.
 - `GEMINI_PAID_SERVICES` — must be explicitly `true`, along with a non-empty key and the current firm's published intake identity, explicit assistant opt-in, recorded confirmation date/user, transfer-mechanism enum, and nonblank destination declaration, before website chat sends requests to Google; otherwise AI reports not configured. The privacy page and chat handler share this effective predicate.
 - `GEMINI_FAST_MODEL`, `GEMINI_BALANCED_MODEL`, `GEMINI_REASONING_MODEL` — per-tier model IDs. Defaults are `gemini-3.5-flash-lite` for Fast and `gemini-3.8-flash` for Balanced and Reasoning. Both stable model pages list 1,048,576 input tokens and 65,536 output tokens; 3.8 Flash supports low/medium/high thinking, while 3.5 Flash-Lite supports low/medium/high and multimodal input. [3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite), [3.8 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash).
-- `GEMINI_CHAT_MODELS` — optional ordered fallbacks tried after the selected tier model.
+- `GEMINI_CHAT_MODELS` — models asked after the selected tier's model failed, in this order. The Fast model when unset; a blank value counts as unset. `none` switches the fallback off.
 - `GEMINI_EMBEDDING_MODEL` — defaults to `gemini-embedding-001`.
 
 The app boots when `GEMINI_API_KEY` is absent or `GEMINI_PAID_SERVICES` is false; AI operations return a typed not-configured result, and the public assistant responds in pt-BR with the team contact path. The reqwest transport is only supplied by the production container binding, tests replace it with a fail-closed transport, and direct provider construction always requires an explicit transport. Test fixtures use only synthetic keys. Public-chat audits store provider/model, finish status, usage, and request ID; question and response text are excluded.
 
 Gemini quotas are not constants in application configuration: RPM, input TPM, and RPD vary by project tier and model and are visible in AI Studio. The adapter returns typed rate-limit and quota errors with retry information when the response includes it. [Rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [Gemini API error codes](https://ai.google.dev/gemini-api/docs/api-errors), [troubleshooting](https://ai.google.dev/gemini-api/docs/troubleshooting).
+
+## Attempts, time limits, and cut answers
+
+Added on 2026-12-22 ([#404](https://github.com/luisfelipeluis49/actaz/issues/404)). On that day `gemini-3.8-flash` failed in all 9 measured calls, with a server error after 0.4 to 2 seconds or with no answer within 25, while `gemini-3.5-flash-lite` answered 10 of 11. Each error ended the request of the person who waited.
+
+**Attempts.** The client asks a model up to three times when the error passes by itself: a server error, no answer in time, or a rate limit. It waits 1 s after the first failure and 2 s after the second, each with up to a quarter more at random. A `Retry-After` of at most 10 s replaces a shorter pause. When it is longer, or when the wait would leave the next model too little time, that model is asked at once. An unknown model, an answer that cannot be read, and an answer cut before its first word also go to the next model at once. A wrong key, missing billing, an exhausted daily quota, and a refused request end the request with the first call. A continuation of tool calls stays on its model and only gets the attempts, and so do embeddings.
+
+**Fallback.** Without `GEMINI_CHAT_MODELS` the Fast model is asked after the Balanced and the Reasoning one. A Fast request then has no other model.
+
+**Time.** All attempts, pauses, and models of a request share one budget. An attempt gets at most 40 % of it while others can follow, and all the time left when it is the last one. While another model can answer, a model that hung is not asked again. These are all the limits:
+
+| What | Limit | One attempt | Set by |
+| --- | --- | --- | --- |
+| Website chat and any other call inside a web request; WhatsApp answers; embeddings | 25 s | 10 s | `PROVIDER_CALL_BUDGET`, the default |
+| Plan, step, and final answer of an assistant run; document validation | 60 s, in a run at most the time left minus 1 s | 24 s | `JOB_CALL_BUDGET` |
+| Vault transcription | 45 s | 18 s | `TRANSCRIPTION_BUDGET`; its job is stopped after 60 s |
+| Classifier of an assistant run | 10 s | 4 s | `CLASSIFIER_BUDGET` |
+| Plan and steps of a run together | 75 s | | three quarters of `DEFAULT_RUN_TIMEOUT`; the rest belongs to the final answer |
+| One pass of a run | 100 s | | `DEFAULT_RUN_TIMEOUT` |
+| The job of a run or of a document validation | 120 s | | `timeout` of the job; a sweep that closes stalled runs must not be faster |
+
+**Output.** `max_output_tokens` includes the model's thoughts. When they use it up, the interaction ends with the status `incomplete` and a cut or empty text. The assistant's plan, steps, and final answer get 8,192 tokens, its classifier 1,024; other calls keep what they ask for, or 1,024. In a run a cut answer is an error: a cut plan does not become a plan of one step, and a cut final answer is not stored. A cut step is done again one tier up ([ADR 0055](0055-automatic-model-routing.md)).
+
+**What is stored.** A failed call stores one word for the kind of error, never the provider's message or the request. The run's error code tells the person whether to try again later or to call the administrator. When all steps of a run failed for the same reason, the run gets the code of that reason.
+
+| Error | `agent_messages.finish_reason` | `agent_runs.error_code` |
+| --- | --- | --- |
+| Server error, no connection | `unavailable` | `provider_unavailable` |
+| No answer in time | `timeout` | `provider_unavailable`, or `time_budget_exceeded` when the run's own time ended |
+| Rate limit | `rate_limited` | `provider_unavailable` |
+| Daily quota | `quota` | `provider_account` |
+| Key missing or refused, billing | `account` | `provider_account` |
+| Unknown model | `model_unavailable` | `provider_error` |
+| Refused request | `refused` | `provider_error` |
+| Unreadable answer, tool calls that were not offered | `invalid_response` | `provider_error` |
+| Answer cut at the output limit | `incomplete` | `provider_error` |
+
+Older rows hold `error` or `timeout`.
 
 ## Data protection, residency, and LGPD
 
@@ -71,6 +109,6 @@ Vertex AI uses a Google Cloud project/location endpoint and production authentic
 - Supported Files API media maps to Interactions `document`, `image`, `audio`, or `video` content blocks by MIME type; unsupported types fail before transport. Gemini's documented video MIME types are `video/mp4`, `video/mpeg`, `video/mov`, `video/avi`, `video/x-flv`, `video/mpg`, `video/webm`, `video/wmv`, and `video/3gpp`. [Supported video formats](https://ai.google.dev/gemini-api/docs/video-understanding#supported-formats).
 - Provider tests use an injected fake transport; no test sends a network request or depends on an API key.
 - A small custom reqwest transport is necessary to mark `x-goog-api-key` sensitive and refuse redirects; framework response fakes are not used for this provider.
-- Typed, sanitized errors provide consistent handling for chat and embeddings, but model-specific quota/backoff policies remain the caller's responsibility.
+- Typed, sanitized errors provide consistent handling for chat and embeddings. The client repeats passing errors itself; a caller only chooses the time budget and the output limit.
 - Per-firm opt-in, legal-basis/transfer-mechanism checks, data classification, redaction (identifier redaction **closed by [ADR 0075](0075-pii-redaction-gate.md)**), and the #54 audit trail are prerequisites for ERP personal data. Sealed-case content and court credentials remain forbidden without exception.
 - Re-evaluate exact Vertex model/region/terms before any residency claim; changing from API key to Vertex alone does not establish Brazil residency.

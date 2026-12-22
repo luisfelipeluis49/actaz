@@ -89,6 +89,31 @@ impl LlmProvider for SlowProvider {
     }
 }
 
+/// Its deadline agent never answers, everything else does at once.
+struct HangingStepProvider {
+    plan_json: String,
+}
+
+impl LlmProvider for HangingStepProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        let sys = system_prompt(request);
+        if sys.contains("especializado em Prazos") {
+            return Box::pin(std::future::pending());
+        }
+        let is_plan = sys.contains("orquestrador");
+        let text = if is_plan {
+            &self.plan_json
+        } else {
+            "Resumo [sem fonte vinculada]"
+        };
+        Box::pin(async move { completion(text, vec![], 10, "quick") })
+    }
+
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async { Err(LlmError::NotConfigured) })
+    }
+}
+
 fn four_subtask_plan() -> String {
     json!({
         "subtasks": [
@@ -166,6 +191,57 @@ async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> l
 
     assert_semaphore_cap(&admin, &session, case_12.id).await?;
     assert_time_budget_expiry(&admin, &session, case_12.id).await
+}
+
+/// A run of two seconds with these agents, of which `prazos` hangs.
+async fn run_with_a_hanging_step(admin: &User, session: &AgentSession, agents: &[&str]) -> laravel::Result<AgentRun> {
+    let steps: Vec<_> = agents
+        .iter()
+        .map(|agent| json!({ "agent_type": agent, "objective": "Consultar" }))
+        .collect();
+    let provider = HangingStepProvider {
+        plan_json: json!({ "subtasks": steps }).to_string(),
+    };
+    let run = queued_run(
+        session,
+        admin.id,
+        session.legal_case_id.unwrap_or_default(),
+        ("Trava", 100_000),
+    )
+    .await?;
+    let budgets = RuntimeBudgets {
+        run_timeout: Duration::from_secs(2),
+        ..Default::default()
+    };
+    execute_run_with_budgets(&provider, admin, run, budgets).await
+}
+
+/// The steps end at three quarters of the run's time, the rest belongs to the final answer (#404).
+#[laravel::test]
+async fn a_step_that_hangs_leaves_time_for_the_final_answer(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    let case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Demorado".to_string(),
+    })
+    .await?;
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(case.id),
+        title_encrypted: "Demora".to_string(),
+    })
+    .await?;
+
+    let partial = run_with_a_hanging_step(&admin, &session, &["processo", "prazos"]).await?;
+    assert_eq!(partial.status, "partial");
+    assert!(partial.answer_encrypted.is_some());
+
+    let failed = run_with_a_hanging_step(&admin, &session, &["prazos"]).await?;
+    assert_eq!(failed.status, "failed");
+    assert_eq!(failed.error_code.as_deref(), Some("timeout"));
+    Ok(())
 }
 
 fn fabricated_citation_provider(case_id: i64) -> ScriptedProvider {
