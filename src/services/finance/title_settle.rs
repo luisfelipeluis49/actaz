@@ -404,16 +404,10 @@ impl Settle<'_, '_> {
         .await
     }
 
-    /// A fully paid title stops its collection reminders and open provider charges.
+    /// A fully paid title stops its collection reminders, pending outbox/mail rows, and open provider charges.
     async fn close_collection_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
         let (firm_id, title_id) = (self.firm_id, self.title_id);
-        tx.query(
-            "UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'",
-        )
-        .bind(firm_id)
-        .bind(title_id)
-        .update()
-        .await?;
+        crate::services::finance_collection::cancel_title_outbox_tx(tx, firm_id, title_id, "titulo_quitado").await?;
         tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
             .bind(firm_id)
             .bind(title_id)

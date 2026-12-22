@@ -141,11 +141,7 @@ async fn mark_cancelled_tx(
     .bind(title_id)
     .update()
     .await?;
-    tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
-        .bind(firm_id)
-        .bind(title_id)
-        .update()
-        .await?;
+    crate::services::finance_collection::cancel_title_outbox_tx(tx, firm_id, title_id, "titulo_cancelado").await?;
     tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
         .bind(firm_id)
         .bind(title_id)

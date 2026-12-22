@@ -51,7 +51,6 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE IF EXISTS login_attempts",
     "DROP TABLE IF EXISTS user_two_factor",
     "DROP TABLE IF EXISTS firm_security_policies",
-    "DROP TABLE IF EXISTS mail_outbox",
     "DROP TABLE IF EXISTS notification_preferences",
     "DROP TABLE IF EXISTS in_app_notifications",
     "DROP TABLE IF EXISTS break_glass_requests",
@@ -116,8 +115,9 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "ALTER TABLE time_entries DROP COLUMN invoice_id",
     "ALTER TABLE case_expenses DROP CONSTRAINT case_expenses_invoice_fk, DROP COLUMN invoice_id",
     "DROP TABLE invoices",
-    // The collection outbox has a firm-scoped contact foreign key that also depends on this key.
+    // The collection outbox has a firm-scoped contact foreign key and references mail_outbox.
     "DROP TABLE collection_outbox",
+    "DROP TABLE IF EXISTS mail_outbox",
     // Client funds and payment contacts use the contacts composite key but are outside this legacy fixture.
     "DROP TABLE client_fund_critical_tasks",
     "DROP TABLE client_fund_bank_details",
