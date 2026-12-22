@@ -5,12 +5,10 @@ import {
     type ReactNode,
     useContext,
     useId,
-    useLayoutEffect,
     useRef,
     useState,
 } from 'react';
 
-import { arrive } from '../motion/arrive';
 import { Thumb, type ThumbTrail } from '../motion/Thumb';
 import { cn } from './cn';
 import { GlassSurface } from './GlassSurface';
@@ -133,30 +131,22 @@ export function Tab({
             )}
         >
             {selected && <Thumb trail={trail} className={THUMB_STYLES[variant]} />}
-            <span className="relative">{children}</span>
+            <span className="relative z-1">{children}</span>
         </button>
     );
 }
 
-/** A tab's panel: solid content area, focusable so keyboard users reach it after the tab row. */
+/** A tab's panel: solid content area, focusable so keyboard users reach it after the tab row. One turns into the next. */
 export function TabPanel({ value, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { value: string }) {
     const { value: current, baseId } = useTabs();
-    const shown = current === value;
-    const ref = useRef<HTMLDivElement>(null);
-    const wasShown = useRef(shown);
-    useLayoutEffect(() => {
-        if (shown && !wasShown.current && ref.current) arrive(ref.current);
-        wasShown.current = shown;
-    }, [shown]);
     return (
         <div
             {...rest}
-            ref={ref}
             role="tabpanel"
             id={`${baseId}-panel-${slug(value)}`}
             aria-labelledby={`${baseId}-tab-${slug(value)}`}
             tabIndex={0}
-            hidden={!shown}
+            hidden={current !== value}
             className={cn('ax-focus-ring rounded-control', className)}
         >
             {children}

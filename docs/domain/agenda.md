@@ -38,9 +38,10 @@ Query string (all optional; invalid values are ignored, see `AgendaFilters`):
 ### Kanban board (tasks)
 
 Columns, in order: `todo` (A fazer), `in_progress` (Em andamento), `done` (Concluída). Cards move
-with drag and drop **or** with the "Mover para …" buttons on each card, so the board works with a
-keyboard and with assistive technology. Moving to `done` sets `completed_at`; moving out of `done`
-clears it. Moving to the column the card is already in does nothing and logs nothing.
+with drag and drop **or** through the card actions menu ("Mover para …" items in
+`board/TaskCard.tsx`), so the board works with a keyboard and with assistive technology. Moving to
+`done` sets `completed_at`; moving out of `done` clears it. Moving to the column the card is
+already in does nothing and logs nothing.
 
 Task fields: `title` (required, ≤ 255), `description` (≤ 5000), `area` (`crm`/`law`/`adm`),
 `priority` (`low`/`normal`/`high`, default `normal`), `assignee_id` (an **active** member of the
@@ -55,11 +56,11 @@ style per kind:
 
 | Kind | Source | Date shown | Style |
 | --- | --- | --- | --- |
-| `appointment` | `Appointment` | Each local day from `starts_at` to `ends_at` | Solid indigo bar, with time or "Dia inteiro" |
-| `task` | `Task.due_on` | Due date | Dashed green bar, struck through when done |
-| `deadline` | `Deadline` (read-only) | `soft_deadline` ("Prazo interno") and `fatal_deadline` ("Prazo fatal") as two items | Amber bar; fatal dates in red |
-| `hearing` | `Hearing` (#30; not cancelled) | Local day of `starts_at`, with time | Sky-blue bar |
-| `expert_examination` | `ExpertExamination` (#30; not concluded) | `examination_event`: `examination` (date and time of the perícia) and `report_due` (report date set by the court, until the report is filed) | Dotted violet bar |
+| `appointment` | `Appointment` | Each local day from `starts_at` to `ends_at` | `success` tone (green tile/badge), with time or "Dia inteiro" |
+| `task` | `Task.due_on` | Due date | `neutral` tone tile/badge; muted with check icon when done |
+| `deadline` | `Deadline` (read-only) | `soft_deadline` ("Prazo interno") and `fatal_deadline` ("Prazo fatal") as two items | `warning` tone (amber) for internal, `danger` tone (red) for fatal |
+| `hearing` | `Hearing` (#30; not cancelled) | Local day of `starts_at`, with time | `info` tone (blue tile/badge), with time |
+| `expert_examination` | `ExpertExamination` (#30; not concluded) | `examination_event`: `examination` (date and time of the perícia) and `report_due` (report date set by the court, until the report is filed) | `info` tone (blue tile/badge) |
 
 Deadlines are read as stored, without recomputation (the deadline engine, #24, owns the dates).
 Only open deadlines (`completed_at IS NULL`) are shown. Deadlines belong to cases, so they count
@@ -108,8 +109,10 @@ To add a kind (hearings and expert examinations were added this way in #30; see 
 2. Write a `collect_*` function that applies every part of `AgendaScope` (firm, area, assignee,
    case, and case visibility) and call it from `collect`.
 3. Give it a place in `AgendaItem::sort_key`.
-4. Add the member to the `AgendaItem` type in `types.ts`, plus a style and label in
-   `AgendaViews.tsx`. TypeScript's exhaustive `switch` flags any place that misses it.
+4. Add the member to the `AgendaItem` type in `types.ts`, and update `kinds.ts` (`TONES`, `kindOf`,
+   `timeOn`, `minutesIn`, `placeOf`, `itemsInWords`), `icons.tsx`, `strings.ts`, `week/tiles.tsx`
+   (`LOOKS`), `AgendaList.tsx`, and `ItemDialog.tsx` as needed. TypeScript's exhaustive record
+   types flag any place that misses it.
 5. Add tenant-isolation and case-visibility tests (`tests/agenda.rs`, or the feature's own test file as
    `tests/hearings.rs` does).
 

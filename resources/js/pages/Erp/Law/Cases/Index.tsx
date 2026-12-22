@@ -1,11 +1,12 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 
-import { buttonClasses, EmptyState } from '@/components/ui';
+import { Button, buttonClasses, EmptyState, type Filters, Segmented } from '@/components/ui';
 
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import CaseFiltersBar, { type CaseFilters, useCaseFilters } from '../../../../components/law/cases/CaseFilters';
 import CasesTable, { type CaseRow } from '../../../../components/law/cases/CasesTable';
 import FlashStatus from '../../../../components/law/cases/FlashStatus';
+import { CaseIcon, SearchIcon } from '../../../../components/law/cases/icons';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -20,16 +21,55 @@ interface Props {
 
 const NEW_CASE = '/erp/juridico/processos/novo';
 
-function EmptyCases({ filtered, canManage }: { filtered: boolean; canManage: boolean }) {
-    if (filtered) {
+const isFiltered = ({ q, status, case_type, practice_area, client_polo, responsible_user_id }: CaseFilters) =>
+    [q, status, case_type, practice_area, client_polo, responsible_user_id].some(Boolean);
+
+/** "21 casos", or how many of them the filters of this answer leave. */
+function countOf(total: number, filters: CaseFilters): string {
+    const cases = `${total.toLocaleString('pt-BR')} ${total === 1 ? 'caso' : 'casos'}`;
+    if (!isFiltered(filters)) return cases;
+    return `${cases} ${total === 1 ? 'encontrado' : 'encontrados'}`;
+}
+
+/** Every case, or the ones the signed-in person answers for: the same choice as the filter "Responsável". */
+function WhoseCases({ filters, members }: { filters: Filters; members: Props['members'] }) {
+    const { auth } = usePage<{ auth?: { user?: { id?: number } | null } }>().props;
+    const me = members.find((member) => member.id === auth?.user?.id);
+    if (!me) return null;
+    const chosen = filters.values.responsible_user_id;
+    const whose = { '': 'all', [String(me.id)]: 'mine' }[chosen] ?? 'other';
+    return (
+        <Segmented
+            label="Casos de quem"
+            value={whose}
+            options={[
+                { value: 'all', label: 'Todos' },
+                { value: 'mine', label: 'Meus' },
+            ]}
+            onChange={(next) => filters.set('responsible_user_id', next === 'mine' ? String(me.id) : '')}
+        />
+    );
+}
+
+function EmptyCases({ filters, canManage }: { filters: Filters; canManage: boolean }) {
+    if (filters.active) {
         return (
-            <EmptyState title="Nenhum caso corresponde aos filtros.">
-                Ajuste a busca ou limpe os filtros para ver todos os casos.
+            <EmptyState
+                icon={<SearchIcon className="size-5" />}
+                title="Nenhum caso corresponde aos filtros."
+                action={
+                    <Button variant="secondary" onClick={filters.clear}>
+                        Limpar filtros
+                    </Button>
+                }
+            >
+                Ajuste a busca ou veja todos os casos.
             </EmptyState>
         );
     }
     return (
         <EmptyState
+            icon={<CaseIcon className="size-5" />}
             title="Nenhum caso cadastrado ainda."
             action={
                 canManage && (
@@ -47,22 +87,24 @@ function EmptyCases({ filtered, canManage }: { filtered: boolean; canManage: boo
 export default function Index({ firm, cases, filters, members, practice_areas, client_polos, can_manage }: Props) {
     const filterState = useCaseFilters(filters);
     const areaLabels = Object.fromEntries(practice_areas.map((area) => [area.value, area.label]));
-    const total = cases.total === 1 ? '1 caso encontrado' : `${cases.total} casos encontrados`;
-    const newCase = can_manage && (
-        <Link href={NEW_CASE} className={buttonClasses('primary')}>
-            Novo caso
-        </Link>
-    );
-
     return (
         <ErpLayout
             firmName={firm.name}
-            title="Processos & Casos"
-            description={<p role="status">{total}</p>}
-            actions={newCase}
+            title="Processos"
+            description={<p role="status">{countOf(cases.total, filters)}</p>}
+            actions={
+                <>
+                    <WhoseCases filters={filterState} members={members} />
+                    {can_manage && (
+                        <Link href={NEW_CASE} className={buttonClasses('primary')}>
+                            Novo caso
+                        </Link>
+                    )}
+                </>
+            }
         >
-            <Head title="Processos & Casos — ActaZ" />
-            <div className="space-y-4">
+            <Head title="Processos — ActaZ" />
+            <div className="space-y-6">
                 <FlashStatus />
                 <CaseFiltersBar
                     filters={filterState}
@@ -71,7 +113,7 @@ export default function Index({ firm, cases, filters, members, practice_areas, c
                     clientPolos={client_polos}
                 />
                 {cases.data.length === 0 ? (
-                    <EmptyCases filtered={filterState.active} canManage={can_manage} />
+                    <EmptyCases filters={filterState} canManage={can_manage} />
                 ) : (
                     <CasesTable rows={cases.data} areaLabels={areaLabels} />
                 )}

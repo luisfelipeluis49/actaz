@@ -159,7 +159,7 @@ fn attempt_remaining(env: &SubtaskEnv<'_>) -> Result<Duration, AttemptStop> {
     }
     env.deadline
         .checked_duration_since(Instant::now())
-        .ok_or_else(|| AttemptStop::fatal("Tempo limite excedido."))
+        .ok_or_else(|| AttemptStop::fatal(OUT_OF_TIME))
 }
 
 fn final_outcome(

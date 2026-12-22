@@ -1,3 +1,7 @@
+import { Head } from '@inertiajs/react';
+
+import { CrmIcon } from '../../../components/crm/icons';
+import { SplitView } from '../../../components/crm/SplitView';
 import {
     type MessageItem,
     type ThreadItem,
@@ -5,6 +9,8 @@ import {
     ThreadPanel,
     type WhatsappTemplate,
 } from '../../../components/crm/WhatsappThread';
+import { EmptyState } from '../../../components/ui';
+import { chatText as text } from '../../../i18n/crm-inbox';
 import { whatsappText } from '../../../i18n/whatsapp';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -17,29 +23,26 @@ interface Props {
 }
 
 export default function CrmWhatsapp({ firm, threads, active_thread, messages, templates = [] }: Props) {
+    const waiting = threads.filter((thread) => thread.needs_human_attention).length;
+    const summary = threads.length > 0 && <p>{text.summary(threads.length, waiting)}</p>;
     return (
-        <ErpLayout firmName={firm.name} title={whatsappText.inboxTitle}>
-            <div className="space-y-4">
-                <p className="text-sm text-foreground-muted">{whatsappText.inboxSubtitle}</p>
-                {threads.length === 0 ? (
-                    <div className="rounded-card border border-border bg-surface p-8 text-center text-sm text-foreground-muted">
-                        {whatsappText.inbox.noThreads}
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                        <ThreadList threads={threads} activeId={active_thread?.id} />
-                        <section className="flex flex-col rounded-card border border-border bg-surface text-foreground shadow-elev-1 lg:col-span-2">
-                            {active_thread ? (
-                                <ThreadPanel thread={active_thread} messages={messages} templates={templates} />
-                            ) : (
-                                <div className="p-8 text-center text-sm text-foreground-muted">
-                                    {whatsappText.inbox.selectThread}
-                                </div>
-                            )}
-                        </section>
-                    </div>
-                )}
-            </div>
+        <ErpLayout firmName={firm.name} title={whatsappText.inboxTitle} description={summary}>
+            <Head title={whatsappText.inboxTitle} />
+            {threads.length === 0 ? (
+                <EmptyState icon={<CrmIcon name="whatsapp" className="size-5" />} title={text.none}>
+                    {text.noneHint}
+                </EmptyState>
+            ) : (
+                <SplitView list={<ThreadList threads={threads} activeId={active_thread?.id} />}>
+                    {active_thread ? (
+                        <ThreadPanel thread={active_thread} messages={messages} templates={templates} />
+                    ) : (
+                        <p className="m-auto p-8 text-center text-sm text-foreground-muted">
+                            {whatsappText.inbox.selectThread}
+                        </p>
+                    )}
+                </SplitView>
+            )}
         </ErpLayout>
     );
 }

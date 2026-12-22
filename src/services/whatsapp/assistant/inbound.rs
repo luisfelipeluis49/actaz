@@ -402,6 +402,7 @@ fn completion_request(
             thinking_level: None,
             response_mime_type: Some("application/json".to_string()),
             response_schema: Some(schema),
+            budget: None,
         },
     }
 }

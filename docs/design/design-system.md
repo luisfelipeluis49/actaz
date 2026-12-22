@@ -154,22 +154,24 @@ How it works: React's tree is always in its final state. What enters is animated
 | A word, icon or count turns into another | `<Swap value={…}>`; `Button` labels do it by themselves |
 | The mark of the current choice | `Segmented`, `Tabs`, or `<Thumb trail>`; `sharedTrail(name)` when each choice is a page |
 | A small thing laid over another (counter, dot, chip) | `Pop` |
-| Content takes another's place | `arrive(element)` |
+| Content takes another's place | Nothing to do inside a page: the old part fades out over the new one, which grows from its size. For a surface: `arrive(element)` |
 | A box follows the height of what it holds | `SmoothHeight` |
 | A surface you position yourself | `useSurface(ref, pane => ({ from }))` |
 | `<details>`, `<select>`, checkboxes | CSS already moves them |
 | Another page | Nothing to do: the old screen dissolves, the new one builds itself, and the pressed name travels into the title |
-| The same page with new data | Nothing to do: sections slide, new parts open room, changed words fade (`soften.ts`) |
+| The same page with new data | Nothing to do (`soften.ts`): words fade into the new ones, a part that joins opens its room, one that leaves folds away, sections slide, and a table closes or opens with its rows and slides its columns |
+| Parts shown in turn (panels, steps) | Give them `hidden`, or render one or the other: the old one turns into the new one |
 
 ### Rules
 
 1. Never add a transition library, `setTimeout` for an animation, or an `isClosing` state. If a case is missing, extend the kit.
 2. Movement answers a person's action or shows that something changed. No looping decoration, no entrance on scroll. The only thing that repeats is the sign that work is running.
 3. Keep 100 to 500 ms. Things that go are quicker than things that come.
-4. Animate `transform`, `opacity` and, for one element at a time, its size. Never `box-shadow`, `filter: blur` over large areas, or the size of long tables.
-5. Do not transform an ancestor of a WebGL glass button.
-6. A live clock or counter gets `aria-live="off"`; the floor ignores texts that change more than once every 1.5 s.
-7. Check with reduced motion on: same content, same focus, no movement.
+4. Never blank an area to fill it again: what leaves stays in sight, as an inert copy, until what takes its place is there.
+5. Animate `transform`, `opacity` and, for one element at a time, its size. Never `box-shadow`, `filter: blur` over large areas, or the size of long tables.
+6. Do not transform an ancestor of a WebGL glass button.
+7. A live clock or counter gets `aria-live="off"`; the floor ignores texts that change more than once every 1.5 s.
+8. Check with reduced motion on: same content, same focus, no movement.
 
 ## 8. Before you finish a screen
 

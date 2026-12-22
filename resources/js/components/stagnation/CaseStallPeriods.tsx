@@ -1,10 +1,11 @@
 import { usePage } from '@inertiajs/react';
-import type { ReactNode } from 'react';
 
-import { Card } from '@/components/ui';
+import { type Fact, Facts, Notice, Section } from '@/components/ui';
 
-import { formatPlainDateBR } from '../deadlines/CalculationTrail';
+import { formatIsoDateBR } from '../../i18n/cases';
 import { stagnationAlertMessage, stagnationStrings } from '../../i18n/stagnation';
+import DateRow from '../law/cases/DateRow';
+import FormFromButton from '../law/cases/FormFromButton';
 import StallPeriodsForm from './StallPeriodsForm';
 
 /** The `stall_periods` prop built by `law::case_stall_periods::dossier_section` (#106). */
@@ -36,53 +37,55 @@ export interface StallPeriodsSection {
 
 const t = stagnationStrings.stall;
 
-type Dates = NonNullable<StallPeriodsSection['dates']>;
+const day = (date: string | null | undefined) => date && <span className="tabular-nums">{formatIsoDateBR(date)}</span>;
 
-function DateTerm({ label, children }: { label: string; children: ReactNode }) {
+/** What the lawyer told us, and the dates that come out of it. */
+function facts({ dates, ...section }: StallPeriodsSection): Fact[] {
+    const { enforcement_kind: kind, prescription_years, plaintiff_pending_since } = section;
+    const years = dates?.prescription_years;
+    return [
+        { label: t.enforcementKind, value: kind && (t.enforcementKinds[kind] ?? kind) },
+        { label: t.milestone, value: day(section.unsuccessful_attempt_known_on) },
+        { label: t.prescriptionYears, value: prescription_years !== null && t.yearsValue(prescription_years) },
+        { label: t.suspensionWarning, value: day(dates?.suspension_warning) },
+        { label: t.suspensionEnd, value: day(dates?.suspension_end) },
+        {
+            label: t.prescription,
+            value: dates?.prescription && (
+                <>
+                    <strong className="font-semibold text-danger">{day(dates.prescription)}</strong>
+                    {years && <span className="text-foreground-muted"> (1 ano + {t.yearsValue(years)})</span>}
+                </>
+            ),
+        },
+        { label: t.pendingSince, value: day(plaintiff_pending_since) },
+    ];
+}
+
+function AlertItem({ alert }: { alert: StallPeriodsSection['alerts'][number] }) {
+    const { kind, legal_date, days_without_movement } = alert;
+    const message = kind === 'threshold' ? '' : stagnationAlertMessage(alert, formatIsoDateBR);
+    return (
+        <DateRow
+            date={legal_date}
+            tone="warning"
+            title={stagnationStrings.kinds[kind] ?? kind}
+            detail={message || `Sem movimentação há ${stagnationStrings.daysValue(days_without_movement)}`}
+        />
+    );
+}
+
+function Alerts({ alerts }: { alerts: StallPeriodsSection['alerts'] }) {
+    if (alerts.length === 0) return null;
     return (
         <div>
-            <dt className="text-xs font-medium tracking-wider text-foreground-muted uppercase">{label}</dt>
-            <dd className="mt-1 text-sm text-foreground tabular-nums">{children}</dd>
+            <h3 className="text-[0.8125rem] font-semibold text-foreground">{t.openAlerts}</h3>
+            <ul className="divide-y divide-border">
+                {alerts.map((alert) => (
+                    <AlertItem key={alert.id} alert={alert} />
+                ))}
+            </ul>
         </div>
-    );
-}
-
-function StallDates({ dates }: { dates: Dates }) {
-    return (
-        <dl className="mb-4 grid gap-4 sm:grid-cols-3">
-            <DateTerm label={t.suspensionWarning}>{formatPlainDateBR(dates.suspension_warning)}</DateTerm>
-            <DateTerm label={t.suspensionEnd}>{formatPlainDateBR(dates.suspension_end)}</DateTerm>
-            <DateTerm label={t.prescription}>
-                <span className="font-semibold text-danger">
-                    {dates.prescription ? formatPlainDateBR(dates.prescription) : '—'}
-                </span>
-                {dates.prescription_years !== null && (
-                    <span className="ml-1 text-foreground-muted">
-                        (1 ano + {t.yearsValue(dates.prescription_years)})
-                    </span>
-                )}
-            </DateTerm>
-        </dl>
-    );
-}
-
-function StallAlerts({ alerts }: { alerts: StallPeriodsSection['alerts'] }) {
-    if (alerts.length === 0) return <p className="mb-4 text-sm text-foreground-muted">{t.noAlerts}</p>;
-    return (
-        <ul className="mb-4 space-y-2 text-sm">
-            {alerts.map((alert) => (
-                <li key={alert.id} className="rounded-control border border-border bg-warning-subtle px-3 py-2">
-                    <span className="block text-xs font-medium text-foreground">
-                        {stagnationStrings.kinds[alert.kind] ?? alert.kind}
-                    </span>
-                    <span className="text-warning-emphasis">
-                        {alert.kind === 'threshold'
-                            ? stagnationStrings.daysValue(alert.days_without_movement)
-                            : stagnationAlertMessage(alert, formatPlainDateBR)}
-                    </span>
-                </li>
-            ))}
-        </ul>
     );
 }
 
@@ -95,26 +98,31 @@ export default function CaseStallPeriods({ caseId }: { caseId: number }) {
     if (!section) {
         return null;
     }
-
+    const known = facts(section).filter(({ value }) => Boolean(value));
+    const defined = section.enforcement_kind !== null || section.plaintiff_pending_since !== null;
+    const standing = section.alerts.length === 0 && t.noAlerts;
     return (
-        <Card as="section" aria-labelledby="case-stall-periods" className="p-6">
-            <h2 id="case-stall-periods" className="mb-2 font-serif text-xl text-foreground">
-                {t.title}
-            </h2>
-            <p className="mb-4 text-sm text-foreground-muted">{t.intro}</p>
-            {section.notes.map((note) => (
-                <p
-                    key={note}
-                    role="note"
-                    className="mb-3 rounded-control border border-border bg-warning-subtle px-4 py-3 text-sm text-warning-emphasis"
-                >
-                    {t.notes[note] ?? note}
-                </p>
-            ))}
-            {section.dates && <StallDates dates={section.dates} />}
-            <h3 className="mb-2 text-sm font-semibold text-foreground">{t.openAlerts}</h3>
-            <StallAlerts alerts={section.alerts} />
-            {section.can_manage && <StallPeriodsForm caseId={caseId} section={section} />}
-        </Card>
+        <Section id="case-stall-periods" title={t.title} description={t.intro}>
+            <div className="space-y-5">
+                {section.notes.map((note) => (
+                    <Notice key={note} tone="warning" role="note">
+                        {t.notes[note] ?? note}
+                    </Notice>
+                ))}
+                <Alerts alerts={section.alerts} />
+                {known.length > 0 && <Facts items={known} columns={2} />}
+                {section.can_manage ? (
+                    <FormFromButton
+                        button={defined ? t.change : t.define}
+                        form={(close) => <StallPeriodsForm caseId={caseId} section={section} onDone={close} />}
+                    >
+                        {standing}
+                    </FormFromButton>
+                ) : (
+                    standing && <p className="text-sm text-foreground-muted">{standing}</p>
+                )}
+                <p className="text-xs text-foreground-muted">{t.rule}</p>
+            </div>
+        </Section>
     );
 }

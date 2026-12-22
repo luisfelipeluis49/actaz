@@ -130,7 +130,8 @@ await test('dossier summary: shows the polo label, or "Não informado" when abse
     assert.equal(detail().textContent, 'Polo ativo (autor / requerente)');
     installDom();
     await mount(h(CaseSummary, { legalCase: summary(null), areaLabels: {}, responsibleName: null }));
-    assert.equal(detail().textContent, 'Não informado');
+    assert.equal(Boolean(detail()), false);
+    assert.match(document.body.textContent, /Não informado:[^.]*polo do cliente/);
 });
 
 const row = (id, polo, extra = {}) => ({
@@ -185,13 +186,13 @@ await test('case list: polo filter reflects the query and submits client_polo', 
     assert.deepEqual(query, { client_polo: 'terceiro' });
 });
 
-await test('case list: rows with a polo show a compact badge; rows without one show none', async () => {
+await test('case list: the polo is the quiet line under the client; rows without one say nothing', async () => {
     await render(CaseIndex, indexProps());
     const rows = [...document.querySelectorAll('tbody tr')];
     assert.equal(rows.length, 2);
     const clientCell = (tr) => tr.querySelectorAll('td')[1];
-    assert.equal(clientCell(rows[0]).querySelector('[data-tone]')?.textContent, 'Polo ativo');
-    assert.equal(clientCell(rows[1]).querySelector('[data-tone]')?.textContent ?? null, null);
+    assert.equal(clientCell(rows[0]).textContent, 'Cliente 1Polo ativo');
+    assert.equal(clientCell(rows[1]).textContent, 'Cliente 2');
 });
 
 await test('case list: the peek button opens a labelled panel, Escape closes it and restores focus', async () => {

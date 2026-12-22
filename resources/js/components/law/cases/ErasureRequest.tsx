@@ -1,9 +1,11 @@
 import { Form } from '@inertiajs/react';
+import { useState } from 'react';
 
-import { Button, FormField, Input } from '@/components/ui';
+import { Button, Dialog, FormField, Input } from '@/components/ui';
 
 import { formatIsoDateBR } from '../../../i18n/cases';
-import { sectionLabelClass } from './SecrecyLifting';
+
+const FORM_ID = 'case-erasure-form';
 
 function retentionText(retentionUntil: string | null): string {
     return retentionUntil
@@ -11,35 +13,72 @@ function retentionText(retentionUntil: string | null): string {
         : 'Enquanto o processo não for arquivado definitivamente, os dados são conservados para o exercício regular de direitos (LGPD, art. 7º, VI); o prazo de 5 anos começa no arquivamento. Pedidos de eliminação são recusados, e a recusa fica registrada.';
 }
 
-/** A data subject's erasure request on the case's data (LGPD, #105). */
-export default function ErasureRequest({ caseId, retentionUntil }: { caseId: number; retentionUntil: string | null }) {
+function ErasureFields({ retentionUntil, error }: { retentionUntil: string | null; error?: string }) {
     return (
-        <div className="mt-6">
-            <h3 className={sectionLabelClass}>Pedido de eliminação de dados (LGPD)</h3>
-            <p id="case-erasure-hint" className="mt-2 text-xs text-foreground-muted">
+        <>
+            <p id="case-erasure-hint" className="text-sm leading-relaxed text-foreground">
                 {retentionText(retentionUntil)}
             </p>
-            <Form
-                action={`/erp/juridico/cases/${caseId}/pedidos-eliminacao`}
-                method="post"
-                options={{ preserveScroll: true }}
-                className="mt-2 flex flex-wrap items-end gap-2"
+            <FormField
+                id="case-erasure-received_on"
+                label="Data de recebimento do pedido"
+                error={error}
+                className="max-w-56"
             >
-                {({ errors, processing }) => (
-                    <>
-                        <FormField
-                            id="case-erasure-received_on"
-                            label="Data de recebimento do pedido"
-                            error={errors.received_on}
-                        >
-                            <Input name="received_on" type="date" required aria-describedby="case-erasure-hint" />
-                        </FormField>
-                        <Button type="submit" size="sm" disabled={processing}>
-                            Registrar pedido
-                        </Button>
-                    </>
-                )}
-            </Form>
-        </div>
+                <Input name="received_on" type="date" required aria-describedby="case-erasure-hint" />
+            </FormField>
+        </>
+    );
+}
+
+type FormProps = {
+    caseId: number;
+    retentionUntil: string | null;
+    onSaving: (saving: boolean) => void;
+    onDone: () => void;
+};
+
+function ErasureForm({ caseId, retentionUntil, onSaving, onDone }: FormProps) {
+    return (
+        <Form
+            id={FORM_ID}
+            action={`/erp/juridico/cases/${caseId}/pedidos-eliminacao`}
+            method="post"
+            options={{ preserveScroll: true }}
+            onStart={() => onSaving(true)}
+            onFinish={() => onSaving(false)}
+            onSuccess={onDone}
+            className="space-y-4"
+        >
+            {({ errors }) => <ErasureFields retentionUntil={retentionUntil} error={errors.received_on} />}
+        </Form>
+    );
+}
+
+/** A data subject's erasure request on the case's data (LGPD, #105): rare, so it opens from "Mais". */
+export default function ErasureRequest({
+    open,
+    onClose,
+    ...form
+}: Pick<FormProps, 'caseId' | 'retentionUntil'> & { open: boolean; onClose: () => void }) {
+    const [saving, setSaving] = useState(false);
+    return (
+        <Dialog
+            open={open}
+            onClose={onClose}
+            title="Pedido de eliminação de dados"
+            footer={
+                <>
+                    <Button variant="secondary" onClick={onClose}>
+                        Cancelar
+                    </Button>
+                    <Button type="submit" form={FORM_ID} variant="danger" loading={saving}>
+                        Registrar pedido
+                    </Button>
+                </>
+            }
+        >
+            <ErasureForm {...form} onSaving={setSaving} onDone={onClose} />
+        </Dialog>
     );
 }

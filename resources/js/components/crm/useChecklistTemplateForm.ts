@@ -1,6 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { type FormEvent, useRef } from 'react';
-import type { ChecklistTemplateOption, TemplateItem } from './IntakeChecklists';
+import type { ChecklistTemplateOption, TemplateItem } from './contact/IntakeChecklists';
 import { usePendingFocus } from './focus';
 
 export type Template = ChecklistTemplateOption & { items: TemplateItem[] };

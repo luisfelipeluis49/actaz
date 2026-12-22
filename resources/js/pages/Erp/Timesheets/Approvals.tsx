@@ -1,68 +1,61 @@
-import { Form, Head } from '@inertiajs/react';
-import { PageTitle } from '../../../components/finance/part-b/Notice';
+import { Head } from '@inertiajs/react';
+import { useMemo } from 'react';
+
+import { useLocalFilters } from '../../../components/finance/part-b/forms/useLocalFilters';
+import { CheckIcon } from '../../../components/finance/part-b/icons';
 import {
-    Button,
-    Table,
-    TableBody,
-    TableCell,
-    TableEmpty,
-    TableHead,
-    TableHeaderCell,
-    TableRow,
-} from '../../../components/ui';
+    activityCount,
+    ApprovalFilterBar,
+    ApprovalsTable,
+    matchesApproval,
+} from '../../../components/timesheets/ApprovalsTable';
+import { duration, type TimeEntry, totalMinutes } from '../../../components/timesheets/hours';
+import { HoursNav } from '../../../components/timesheets/HoursNav';
+import { Button, EmptyState } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
-import { formatIsoDateBR } from '../../../i18n/cases';
 
-type Entry = { id: number; case_title: string; worked_on: string; minutes: number; description: string };
+/** "6 atividades esperam aprovação, 9h15 ao todo". */
+function approvalSummary(entries: TimeEntry[]): string {
+    if (entries.length === 0) return 'Nada espera aprovação';
+    const verb = entries.length === 1 ? 'espera' : 'esperam';
+    return `${activityCount(entries.length)} ${verb} aprovação, ${duration(totalMinutes(entries))} ao todo`;
+}
 
-function EntryRow({ entry }: { entry: Entry }) {
+function Waiting({ entries }: { entries: TimeEntry[] }) {
+    const filters = useLocalFilters({ person: '', case: '' });
+    const shown = entries.filter((entry) => matchesApproval(entry, filters));
+    const clear = (
+        <Button variant="secondary" onClick={filters.clear}>
+            Limpar filtros
+        </Button>
+    );
     return (
-        <TableRow>
-            <TableCell className="tabular-nums">{formatIsoDateBR(entry.worked_on)}</TableCell>
-            <TableCell>{entry.case_title}</TableCell>
-            <TableCell>{entry.description}</TableCell>
-            <TableCell className="tabular-nums">
-                {Math.floor(entry.minutes / 60)}h{String(entry.minutes % 60).padStart(2, '0')}
-            </TableCell>
-            <TableCell>
-                <Form
-                    action={`/erp/horas/${entry.id}/aprovacao`}
-                    method="post"
-                    aria-label={`Aprovar atividade ${entry.id}`}
-                >
-                    <Button type="submit" size="lg">
-                        Aprovar
-                    </Button>
-                </Form>
-            </TableCell>
-        </TableRow>
+        <>
+            <ApprovalFilterBar filters={filters} entries={entries} shown={shown} />
+            {shown.length > 0 ? (
+                <ApprovalsTable entries={shown} />
+            ) : (
+                <EmptyState icon={<CheckIcon />} title="Nada espera aprovação com estes filtros" action={clear} />
+            )}
+        </>
     );
 }
 
-export default function Approvals({ firm, entries }: { firm: { name: string }; entries: Entry[] }) {
+export default function TimesheetsApprovals({ firm, entries }: { firm: { name: string }; entries: TimeEntry[] }) {
+    const cases = useMemo(() => entries.map(({ legal_case_id: id, case_title: title }) => ({ id, title })), [entries]);
     return (
-        <ErpLayout firmName={firm.name} title="Aprovação de horas" compact>
-            <Head title="Aprovação de horas" />
-            <main className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6">
-                <PageTitle>Fila de aprovação</PageTitle>
-                <Table caption="Horas enviadas para aprovação" captionHidden className="min-w-[680px]">
-                    <TableHead>
-                        <tr>
-                            <TableHeaderCell>Data</TableHeaderCell>
-                            <TableHeaderCell>Processo</TableHeaderCell>
-                            <TableHeaderCell>Atividade</TableHeaderCell>
-                            <TableHeaderCell>Duração</TableHeaderCell>
-                            <TableHeaderCell>Ação</TableHeaderCell>
-                        </tr>
-                    </TableHead>
-                    <TableBody>
-                        {entries.map((entry) => (
-                            <EntryRow key={entry.id} entry={entry} />
-                        ))}
-                        {entries.length === 0 && <TableEmpty colSpan={5}>Não há horas pendentes.</TableEmpty>}
-                    </TableBody>
-                </Table>
-            </main>
+        <ErpLayout firmName={firm.name} title="Aprovação de horas" description={approvalSummary(entries)}>
+            <Head title="Aprovação de horas · ActaZ" />
+            <div className="space-y-6">
+                <HoursNav current="approvals" cases={cases} />
+                {entries.length > 0 ? (
+                    <Waiting entries={entries} />
+                ) : (
+                    <EmptyState icon={<CheckIcon />} title="Nada espera aprovação">
+                        As horas que a equipe enviar aparecem aqui.
+                    </EmptyState>
+                )}
+            </div>
         </ErpLayout>
     );
 }

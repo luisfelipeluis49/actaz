@@ -1,9 +1,11 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { Button, Card } from '@/components/ui';
+import { Lively } from '@/components/motion';
+import { Button, Section } from '@/components/ui';
 
 import { documentValidationPtBR as t } from '../../i18n/documentValidation';
+import FormFromButton, { FormEnd } from './cases/FormFromButton';
 import RequirementCard from './cases/RequirementCard';
 import RequirementFields, { type RequirementData, requirementPayload } from './cases/RequirementFields';
 
@@ -72,66 +74,85 @@ interface Props {
     expectedKinds: ExpectedKindOption[];
     requirements: DocumentRequirementView[];
     contacts: CaseContactOption[];
+    /** The case's client, whose documents are asked for most of the time. */
+    clientId?: number;
     vaultDocuments: CaseVaultOption[];
 }
 
-function AddRequirementForm({ caseId, expectedKinds, contacts }: Pick<Props, 'caseId' | 'expectedKinds' | 'contacts'>) {
-    const addForm = useForm<RequirementData>({
+type AddProps = Pick<Props, 'caseId' | 'expectedKinds' | 'contacts' | 'clientId'> & { onDone: () => void };
+
+function AddRequirementForm({ caseId, expectedKinds, contacts, clientId, onDone }: AddProps) {
+    const holder = contacts.find(({ id }) => id === clientId) ?? contacts[0];
+    const form = useForm<RequirementData>({
         label: '',
         expected_kind: expectedKinds[0]?.value ?? 'rg_cnh',
         max_age_days: '',
-        contact_id: contacts[0] ? String(contacts[0].id) : '',
+        contact_id: holder ? String(holder.id) : '',
     });
-
-    const handleAdd = (e: FormEvent) => {
-        e.preventDefault();
-        router.post(`/erp/juridico/processos/${caseId}/documentos-exigidos`, requirementPayload(addForm.data), {
+    const add = (event: FormEvent) => {
+        event.preventDefault();
+        form.transform(requirementPayload);
+        form.post(`/erp/juridico/processos/${caseId}/documentos-exigidos`, {
             preserveScroll: true,
-            onSuccess: () => addForm.setData('label', ''),
+            onSuccess: onDone,
         });
     };
-
     return (
-        <form onSubmit={handleAdd} className="space-y-3 border-t border-border pt-4">
-            <h3 className="text-sm font-semibold text-foreground">{t.addTitle}</h3>
+        <form onSubmit={add} className="space-y-4">
             <RequirementFields
                 idPrefix="doc-req"
-                data={addForm.data}
-                setField={(field, value) => addForm.setData(field, value)}
+                data={form.data}
+                errors={form.errors}
+                setField={(field, value) => form.setData(field, value)}
                 expectedKinds={expectedKinds}
                 contacts={contacts}
-                placeholders
             />
-            <Button type="submit" disabled={addForm.processing}>
-                {t.addButton}
-            </Button>
+            <FormEnd onCancel={onDone}>
+                <Button type="submit" size="sm" loading={form.processing}>
+                    {t.addButton}
+                </Button>
+            </FormEnd>
         </form>
     );
 }
 
 /** Documents required from the client on the dossier (#29), with AI pre-validation and a human decision. */
 export default function CaseDocumentRequirements(props: Props) {
-    const { caseId, canValidate, aiEnabled, requirements, contacts } = props;
+    const { caseId, canValidate, aiEnabled, requirements, contacts, expectedKinds, vaultDocuments } = props;
+    const options = { expectedKinds, contacts, vaultDocuments };
     return (
-        <Card as="section" aria-labelledby="case-document-requirements" className="space-y-4 p-6">
-            <h2 id="case-document-requirements" className="font-serif text-xl text-foreground">
-                {t.sectionTitle}
-            </h2>
-            {!aiEnabled && (
-                <p className="rounded-control border border-border bg-warning-subtle px-3 py-2 text-xs text-warning-emphasis">
-                    {t.aiDisabledNotice}
-                </p>
-            )}
-            {requirements.length === 0 ? (
-                <p className="text-sm text-foreground-muted">{t.empty}</p>
-            ) : (
-                <ul className="space-y-3">
+        <Section title={t.sectionTitle} description={!aiEnabled && t.aiDisabledNotice} id="case-document-requirements">
+            {requirements.length > 0 && (
+                <Lively className="-mt-3.5 mb-3 divide-y divide-border border-b border-border">
                     {requirements.map((req) => (
-                        <RequirementCard key={req.id} {...props} req={req} />
+                        <RequirementCard
+                            key={req.id}
+                            caseId={caseId}
+                            req={req}
+                            canValidate={canValidate}
+                            {...options}
+                        />
                     ))}
-                </ul>
+                </Lively>
             )}
-            {canValidate && contacts.length > 0 && <AddRequirementForm {...props} caseId={caseId} />}
-        </Card>
+            {canValidate && contacts.length > 0 ? (
+                <FormFromButton
+                    button={t.addTitle}
+                    form={(close) => (
+                        <AddRequirementForm
+                            caseId={caseId}
+                            expectedKinds={expectedKinds}
+                            contacts={contacts}
+                            clientId={props.clientId}
+                            onDone={close}
+                        />
+                    )}
+                >
+                    {requirements.length === 0 && t.empty}
+                </FormFromButton>
+            ) : (
+                requirements.length === 0 && <p className="text-sm text-foreground-muted">{t.empty}</p>
+            )}
+        </Section>
     );
 }

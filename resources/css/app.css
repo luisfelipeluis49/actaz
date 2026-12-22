@@ -475,6 +475,18 @@
     inset: 0;
 }
 
+/* The same for content that turns into other content where it stands: part of the surface it is in, so what covers
+   that surface covers the copies too. */
+.ax-echo-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+
 /* A surface that has handed itself to a copy: it stays in the document until React closes it. */
 [data-leaving],
 [data-leaving]::backdrop {
