@@ -1,125 +1,87 @@
 import { Link } from '@inertiajs/react';
 
-import {
-    WORKFLOW_STATUSES,
-    workflowStatusLabels,
-    workflowStepHints,
-    type WorkflowStatus,
-} from '../../../i18n/deadlineWorkflow';
-import { Badge, Card, cn } from '../../ui';
-import { CalculationDetails, type Calculation, formatPlainDateBR } from '../CalculationTrail';
-import { KIND_LABEL } from '../DeadlinesTable';
-import { linkClass, SectionCard } from '../surface';
-import WorkflowStatusBadge from '../WorkflowStatusBadge';
-
-export interface DeadlineDetail {
-    id: number;
-    title: string;
-    kind: string;
-    substantive_nature: 'judicial' | 'extrajudicial' | null;
-    legal_case_id: number;
-    case_title: string;
-    case_number: string | null;
-    assignee_id: number | null;
-    assignee_name: string | null;
-    soft_deadline: string;
-    fatal_deadline: string;
-    workflow_status: WorkflowStatus;
-    /** #91: set when a lawyer cancelled the deadline after a publication review; it is then closed. */
-    cancelled_on: string | null;
-    calculation: Calculation | null;
-}
+import { cn, Facts, Section } from '../../ui';
+import { CalculationWarnings, TrailLines } from '../CalculationTrail';
+import { type Calculation, formatPlainDateBR } from '../calculation';
+import { KIND_LABEL } from '../DeadlineList';
+import { linkClass } from '../surface';
+import type { DeadlineDetail } from './types';
 
 const NATURE_LABEL: Record<string, string> = {
     judicial: 'judicial (ajuizamento)',
     extrajudicial: 'extrajudicial',
 };
 
-function SummaryHeading({ deadline }: { deadline: DeadlineDetail }) {
+function kindOf({ kind, substantive_nature }: DeadlineDetail): string {
+    const label = KIND_LABEL[kind] ?? kind;
+    return substantive_nature ? `${label} — ${NATURE_LABEL[substantive_nature]}` : label;
+}
+
+/** Procedural deadlines only count in business days (art. 219 CPC); the trail words the length of the others. */
+function lengthOf({ kind, calculation }: DeadlineDetail): string | undefined {
+    if (!calculation || kind !== 'procedural') return undefined;
+    const length = calculation.effective_length;
+    return length === 1 ? '1 dia útil' : `${length} dias úteis`;
+}
+
+/** Under the page's title: the case it belongs to. */
+export function DeadlineContext({ deadline }: { deadline: DeadlineDetail }) {
+    const { case_number, case_title } = deadline;
     return (
-        <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-                <h2 id="deadline-title" className="font-serif text-2xl text-foreground">
-                    {deadline.title}
-                </h2>
-                <p className="text-sm text-foreground-muted">
-                    {KIND_LABEL[deadline.kind] ?? deadline.kind}
-                    {deadline.substantive_nature && ` — ${NATURE_LABEL[deadline.substantive_nature]}`}
-                </p>
-                <p className="mt-2 text-sm">
-                    <Link href={`/erp/juridico/cases/${deadline.legal_case_id}`} className={linkClass}>
-                        {deadline.case_number ?? deadline.case_title}
-                    </Link>
-                    {deadline.case_number && <span className="text-foreground-muted"> — {deadline.case_title}</span>}
-                </p>
+        <p className="min-w-0">
+            <Link
+                href={`/erp/juridico/cases/${deadline.legal_case_id}`}
+                className={cn(linkClass, case_number && 'mr-1 font-mono text-[0.8125rem] whitespace-nowrap')}
+            >
+                {case_number ?? case_title}
+            </Link>{' '}
+            {case_number && case_title}
+        </p>
+    );
+}
+
+function BigDay({ date, mark }: { date: string; mark: string }) {
+    return (
+        <span className="mt-0.5 flex items-center gap-2.5 text-2xl leading-tight font-semibold tracking-tight tabular-nums sm:text-[1.75rem]">
+            <span aria-hidden="true" className={cn('h-7 w-1 shrink-0 rounded-full', mark)} />
+            {formatPlainDateBR(date)}
+        </span>
+    );
+}
+
+/** The two dates that rule the work, then what they were counted from. */
+export function DeadlineDates({ deadline }: { deadline: DeadlineDetail }) {
+    const published = deadline.calculation?.publication_date;
+    return (
+        <Section title="Datas">
+            <Facts
+                missing={false}
+                items={[
+                    { label: 'Prazo fatal', value: <BigDay date={deadline.fatal_deadline} mark="bg-danger" /> },
+                    { label: 'Prazo interno', value: <BigDay date={deadline.soft_deadline} mark="bg-warning" /> },
+                ]}
+            />
+            <Facts
+                columns={3}
+                missing={false}
+                className="mt-5 border-t border-border pt-4"
+                items={[
+                    { label: 'Tipo', value: kindOf(deadline) },
+                    { label: 'Publicação', value: published && formatPlainDateBR(published) },
+                    { label: 'Duração efetiva', value: lengthOf(deadline) },
+                ]}
+            />
+        </Section>
+    );
+}
+
+export function DeadlineCalculation({ calculation }: { calculation: Calculation }) {
+    return (
+        <Section title="Memória de cálculo">
+            <div className="space-y-5">
+                <CalculationWarnings warnings={calculation.warnings} />
+                <TrailLines calculation={calculation} />
             </div>
-            {deadline.cancelled_on ? (
-                <Badge tone="neutral">Cancelado</Badge>
-            ) : (
-                <WorkflowStatusBadge status={deadline.workflow_status} />
-            )}
-        </div>
-    );
-}
-
-/** Title, case, fatal/soft dates, assignee and the calculation trail. */
-export function DeadlineSummary({ deadline }: { deadline: DeadlineDetail }) {
-    return (
-        <Card as="section" aria-labelledby="deadline-title" className="mb-6 p-6">
-            <SummaryHeading deadline={deadline} />
-            <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-3">
-                <div>
-                    <dt className="text-foreground-muted">Prazo fatal</dt>
-                    <dd className="font-semibold tabular-nums">{formatPlainDateBR(deadline.fatal_deadline)}</dd>
-                </div>
-                <div>
-                    <dt className="text-foreground-muted">Prazo interno</dt>
-                    <dd className="tabular-nums">{formatPlainDateBR(deadline.soft_deadline)}</dd>
-                </div>
-                <div>
-                    <dt className="text-foreground-muted">Responsável</dt>
-                    <dd>{deadline.assignee_name ?? 'Sem responsável'}</dd>
-                </div>
-            </dl>
-            {deadline.calculation && <CalculationDetails calculation={deadline.calculation} className="mt-4" />}
-        </Card>
-    );
-}
-
-function stepClass(done: boolean, active: boolean) {
-    if (active) return 'border-primary bg-info-subtle font-semibold text-info-emphasis';
-    if (done) return 'border-success bg-success-subtle text-success-emphasis';
-    return 'border-border text-foreground-muted';
-}
-
-/** The five workflow steps, with the current one marked `aria-current="step"`. */
-export function WorkflowSteps({ deadline }: { deadline: DeadlineDetail }) {
-    const current = WORKFLOW_STATUSES.indexOf(deadline.workflow_status);
-    return (
-        <SectionCard id="steps-title" title="Etapas" className="mb-6">
-            <ol className="grid gap-3 sm:grid-cols-5">
-                {WORKFLOW_STATUSES.map((status, index) => {
-                    const done = index < current;
-                    const active = index === current;
-                    return (
-                        <li
-                            key={status}
-                            aria-current={active ? 'step' : undefined}
-                            className={cn('rounded-control border px-3 py-2 text-sm', stepClass(done, active))}
-                        >
-                            <span className="sr-only">
-                                {done ? 'Etapa concluída: ' : active ? 'Etapa atual: ' : 'Próxima etapa: '}
-                            </span>
-                            {index + 1}. {workflowStatusLabels[status]}
-                        </li>
-                    );
-                })}
-            </ol>
-            <p className="mt-3 text-sm text-foreground-muted">
-                {deadline.cancelled_on
-                    ? `Prazo cancelado em ${formatPlainDateBR(deadline.cancelled_on)}, após a revisão da publicação de origem. Não admite mais andamento.`
-                    : workflowStepHints[deadline.workflow_status]}
-            </p>
-        </SectionCard>
+        </Section>
     );
 }

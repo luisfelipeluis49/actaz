@@ -88,7 +88,7 @@ export interface ExpertExaminationItem extends AgendaItemBase {
 
 /**
  * Everything with a date on the shared agenda. New kinds (e.g. hearings, #30) add a member here
- * and a branch in `AgendaItemCard`; see docs/domain/agenda.md.
+ * and its branches in `kinds.ts`; see docs/domain/agenda.md.
  */
 export type AgendaItem = AppointmentItem | TaskDueItem | DeadlineItem | HearingItem | ExpertExaminationItem;
 
