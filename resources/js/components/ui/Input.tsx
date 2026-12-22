@@ -1,4 +1,4 @@
-import type { AriaAttributes, InputHTMLAttributes, Ref, TextareaHTMLAttributes } from 'react';
+import type { AriaAttributes, InputHTMLAttributes, Ref, TextareaHTMLAttributes, WheelEvent } from 'react';
 
 import { cn } from './cn';
 import { useFormField } from './FormField';
@@ -32,9 +32,22 @@ export function useFieldAria<T extends FieldAria>(props: T): T {
 export type InputProps = InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> };
 
 /** Text input. Inside <FormField> it is labelled and linked to its hint and error. */
-export function Input({ className, type = 'text', ...props }: InputProps) {
+export function Input({ className, type = 'text', onWheel, ...props }: InputProps) {
     const aria = useFieldAria(props);
-    return <input {...aria} type={type} className={cn(controlBase, 'h-10', className)} />;
+    // A browser turns the value of a focused number field with the wheel. Whoever scrolls the page over it
+    // would change a deadline or an amount without noticing (#426), so the field lets go and the page scrolls.
+    const letGo = (event: WheelEvent<HTMLInputElement>) => {
+        onWheel?.(event);
+        if (document.activeElement === event.currentTarget) event.currentTarget.blur();
+    };
+    return (
+        <input
+            {...aria}
+            type={type}
+            onWheel={type === 'number' ? letGo : onWheel}
+            className={cn(controlBase, 'h-10', className)}
+        />
+    );
 }
 
 export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: Ref<HTMLTextAreaElement> };

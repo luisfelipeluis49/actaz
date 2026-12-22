@@ -1,4 +1,4 @@
-import { cn, Facts, Notice } from '../ui';
+import { cn, Notice } from '../ui';
 import {
     type Calculation,
     type CalculationWarning,
@@ -80,18 +80,28 @@ export function TrailLines({ calculation }: { calculation: Calculation }) {
 
 function CalculationSummary({ calculation }: { calculation: Calculation }) {
     const { fatal_date, soft_date, publication_date, effective_length } = calculation;
-    const day = (date: string) => <span className="font-semibold tabular-nums">{formatPlainDateBR(date)}</span>;
+    const items = [
+        { label: 'Prazo fatal', value: formatPlainDateBR(fatal_date), strong: true },
+        { label: 'Prazo interno', value: formatPlainDateBR(soft_date), strong: true },
+        {
+            label: 'Publicação',
+            value: publication_date ? formatPlainDateBR(publication_date) : '—',
+            strong: Boolean(publication_date),
+        },
+        { label: 'Duração efetiva', value: effective_length, strong: false },
+    ];
+    // The columns follow the width of the panel, not of the window, and a date never breaks in two (#426).
     return (
-        <Facts
-            columns={4}
-            missing={false}
-            items={[
-                { label: 'Prazo fatal', value: day(fatal_date) },
-                { label: 'Prazo interno', value: day(soft_date) },
-                { label: 'Publicação', value: publication_date ? day(publication_date) : '—' },
-                { label: 'Duração efetiva', value: effective_length },
-            ]}
-        />
+        <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-x-6 gap-y-4">
+            {items.map(({ label, value, strong }) => (
+                <div key={label}>
+                    <dt className="text-[0.8125rem] text-foreground-muted">{label}</dt>
+                    <dd className={cn('mt-0.5 text-sm whitespace-nowrap tabular-nums', strong && 'font-semibold')}>
+                        {value}
+                    </dd>
+                </div>
+            ))}
+        </dl>
     );
 }
 

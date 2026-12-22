@@ -14,6 +14,7 @@ use crate::models::calendar_entry::{
 use crate::models::court::{CourtOption, court_options};
 use crate::models::{CalendarEntryPolicy, Court, CourtUnit, User};
 use crate::support::deadlines::CalendarEntryType;
+use crate::support::legal_notes::shown_citation;
 
 pub const INDEX_PATH: &str = "/erp/juridico/calendario";
 const TIMEZONE: &str = "America/Sao_Paulo";
@@ -264,7 +265,7 @@ pub fn entry_row(entry: &CalendarEntry, courts: &[CourtOption]) -> laravel::Resu
         starts_time: local_time(entry.starts_at)?,
         ends_time: local_time(entry.ends_at)?,
         title: entry.title.clone(),
-        legal_basis: entry.legal_basis.clone(),
+        legal_basis: shown_citation(&entry.legal_basis),
         source_url: entry.source_url.clone(),
         status: entry.status,
         change_reason: entry.change_reason.clone(),

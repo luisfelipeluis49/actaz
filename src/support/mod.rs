@@ -5,6 +5,7 @@ pub mod cnj;
 pub mod deadlines;
 pub mod fees;
 pub mod i18n;
+pub mod legal_notes;
 pub mod money;
 pub mod oab;
 pub mod practice_areas;

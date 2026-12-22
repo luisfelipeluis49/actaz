@@ -56,6 +56,24 @@ await test('Dialog: native modal, labelled and described, Escape and backdrop cl
     assert.equal(closes, 2, 'a click on the backdrop (the dialog itself) closes');
 });
 
+await test('Input: scrolling over a focused number field lets it go instead of changing it', async () => {
+    reset();
+    const heard = [];
+    const field = (type) => h(ui.Input, { type, defaultValue: '5', onWheel: () => heard.push(type) });
+    const view = await mount(h('div', null, field('number'), field('text')));
+    const [number, text] = view.container.querySelectorAll('input');
+    const wheel = (target) => act(() => target.dispatchEvent(new window.Event('wheel', { bubbles: true })));
+    number.focus();
+    await wheel(number);
+    assert.notEqual(document.activeElement, number, 'only a focused number field turns with the wheel');
+    text.focus();
+    await wheel(number);
+    assert.equal(document.activeElement, text, 'the wheel over one field does not take the focus from another');
+    await wheel(text);
+    assert.equal(document.activeElement, text, 'a text field keeps the focus');
+    assert.deepEqual(heard, ['number', 'number', 'text'], "the caller's own handler still runs");
+});
+
 function TabsHarness() {
     return h(
         ui.Tabs,

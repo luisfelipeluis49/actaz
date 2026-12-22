@@ -419,6 +419,10 @@ only (TODO(legal) L9).
 
 ## 9. TODO(legal)
 
+A stored `legal_basis` keeps its `TODO(legal)` pointer until the final legal review, but no page shows it:
+`support::legal_notes` turns it into "a confirmar" where calculations, calendar entries and review reasons are sent to a
+page (#426).
+
 The spike's list (L1–L11) still applies. Items that the implementation depends on:
 
 - **L2:** whether Law 5.010/1966 Art. 62 binds the regional labour courts. TRT2's 01/11 and recess come from its own

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::request_for;
 use crate::models::{PublicationReview, PublicationReviewPolicy, User};
+use crate::support::legal_notes::shown_calculation;
 
 #[laravel::query]
 pub struct ReviewPreviewQuery {
@@ -38,7 +39,10 @@ pub async fn show(
     // Loaded from the request, so a portal trigger (#103, F3) or a backward deadline (#103, F4) gets its days too.
     let calendar = crate::models::deadline::calendar_for(ctx.firm.id, &request).await?;
     Ok(Json(match calendar.calculate(&request) {
-        Ok(calculation) => json!({ "ready": true, "calculation": calculation }),
+        Ok(calculation) => json!({
+            "ready": true,
+            "calculation": shown_calculation(serde_json::to_value(calculation)?),
+        }),
         Err(error) => json!({ "ready": true, "error": error.to_string() }),
     }))
 }

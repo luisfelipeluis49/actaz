@@ -355,8 +355,3 @@ fn reason_for(entry: &CalendarEntry) -> String {
     }
     reason.chars().take(1000).collect()
 }
-
-/// Reviews as shown on the Prazos page, with their deadline and proposed trail.
-pub fn proposal_calculation(review: &DeadlineReview) -> Option<Calculation> {
-    serde_json::from_value(review.proposed_calculation.clone()).ok()
-}

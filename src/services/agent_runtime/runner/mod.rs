@@ -16,11 +16,13 @@ use tokio::sync::Semaphore;
 
 use crate::config::services::Gemini;
 use crate::models::agent_runtime::{
-    RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_QUEUED,
-    RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE, SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
+    PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_REJECTED, RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_COMPLETED,
+    RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_QUEUED, RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE,
+    SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
 };
 use crate::models::{
-    AgentMessageRecord, AgentPlanRevision, AgentRun, AgentRunAttachment, AgentSubtask, Firm, User, VaultDocument,
+    AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentRunAttachment, AgentSubtask, Firm, User,
+    VaultDocument,
 };
 use crate::services::agent_routing::{
     self, FirmMonthlyUsage, FirmRoutingSettings, PromptComplexity, RoutingDecision, RoutingFeatures, RoutingPurpose,

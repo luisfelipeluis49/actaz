@@ -1,5 +1,23 @@
 use super::*;
 
+/// What the closing answer is written from: the results of the steps and the proposals they left for the user.
+pub(super) struct Findings<'a> {
+    pub(super) outcomes: &'a [SubtaskOutcome],
+    pub(super) proposals: Vec<AgentProposal>,
+}
+
+impl<'a> Findings<'a> {
+    /// Reads the proposals as they stand now: the user may have decided some while other steps still worked (#426).
+    pub(super) async fn load(run: &AgentRun, outcomes: &'a [SubtaskOutcome]) -> laravel::Result<Self> {
+        let proposals = AgentProposal::query()
+            .filter(AgentProposal::firm_id.eq(run.firm_id) & AgentProposal::run_id.eq(run.id))
+            .order_by(AgentProposal::id.asc())
+            .get()
+            .await?;
+        Ok(Self { outcomes, proposals })
+    }
+}
+
 const SYNTHESISER_PROMPT: &str = "Você é o sintetizador do Assistente jurídico do ActaZ. Consolide os resultados dos \
         subagentes em uma resposta clara em português do Brasil (pt-BR). \
         REGRAS OBRIGATÓRIAS:\n\
@@ -10,7 +28,12 @@ const SYNTHESISER_PROMPT: &str = "Você é o sintetizador do Assistente jurídic
            prefixo nem invente identificadores ausentes.\n\
         2. Se fizer qualquer observação jurídica sem registro correspondente, marque explicitamente com `[sem fonte vinculada]`.\n\
         3. Se algum subagente falhou, informe claramente o que está faltando na resposta.\n\
-        4. Apenas leia e proponha; nunca execute ou simule protocolamentos, envios ou assinaturas.";
+        4. Apenas leia e proponha; nunca execute ou simule protocolamentos, envios ou assinaturas.\n\
+        5. As propostas da execução aparecem em cartões acima da resposta, e o usuário decide neles, até enquanto você \
+           escreve. Use a situação listada em \"Propostas desta execução\": trate a aprovada como já registrada e a \
+           recusada como não registrada; da pendente, diga só o que foi preparado e que a decisão é no cartão. Nunca \
+           peça confirmação ou aprovação no texto e nunca afirme que uma proposta pendente ou aprovada não foi criada \
+           ou executada, mesmo que o resultado de um agente diga isso.";
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -18,7 +41,7 @@ pub(super) fn run_synthesiser<'a>(
     provider: &'a dyn LlmProvider,
     run: &'a AgentRun,
     prompt: &'a str,
-    outcomes: &'a [SubtaskOutcome],
+    findings: &'a Findings<'a>,
     attachments: &'a LoadedAttachments,
     budgets: &'a RuntimeBudgets,
     routing: &'a RunRoutingContext,
@@ -27,7 +50,7 @@ pub(super) fn run_synthesiser<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
     Box::pin(async move {
         let remaining = stage_remaining(budgets, tokens_used, deadline)?;
-        let summary_input = summary_input(prompt, outcomes);
+        let summary_input = summary_input(prompt, findings);
         let purpose = RoutingPurpose::Sintetizador;
         let has_attachments = !attachments.parts.is_empty();
         let decision = select_stage_decision(&purpose, routing, tokens_used, summary_input.len(), has_attachments)?;
@@ -61,18 +84,20 @@ fn synthesiser_system_prompt(workflow_key: Option<&str>) -> String {
     };
     format!(
         "{SYNTHESISER_PROMPT}\n\
-         5. Fluxo jurídico versionado '{}' ({}): inicie a resposta com '{}' e preserve citações exatas como `[clausula:ID]`, `[lgpd:ID]`, `[publicacao:ID]`, `[processo:ID]`, `[artigo:ID]` e `[autoridade:ID]`.",
+         6. Fluxo jurídico versionado '{}' ({}): inicie a resposta com '{}' e preserve citações exatas como `[clausula:ID]`, `[lgpd:ID]`, `[publicacao:ID]`, `[processo:ID]`, `[artigo:ID]` e `[autoridade:ID]`.",
         spec.label_pt, spec.prompt_version, spec.draft_disclaimer_pt,
     )
 }
 
-fn summary_input(prompt: &str, outcomes: &[SubtaskOutcome]) -> String {
+fn summary_input(prompt: &str, findings: &Findings) -> String {
+    let outcomes = findings.outcomes;
     let mut input = format!("Pergunta do usuário: {prompt}\n\nResultados dos agentes:\n");
     for outcome in outcomes {
         let status = if outcome.succeeded { "Concluído:\n" } else { "Falhou: " };
         let line = format!("- Agente {}: {status}{}\n", outcome.agent_type.label_pt(), outcome.text);
         input.push_str(&line);
     }
+    input.push_str(&proposal_lines(&findings.proposals));
     let refs = available_ref_list(outcomes);
     if !refs.is_empty() {
         input.push_str("\nFontes disponíveis: ");
@@ -80,6 +105,23 @@ fn summary_input(prompt: &str, outcomes: &[SubtaskOutcome]) -> String {
         input.push('\n');
     }
     input
+}
+
+/// One line per proposal with its state; empty when the run proposed nothing.
+fn proposal_lines(proposals: &[AgentProposal]) -> String {
+    if proposals.is_empty() {
+        return String::new();
+    }
+    let mut lines = String::from("\nPropostas desta execução:\n");
+    for proposal in proposals {
+        let state = match proposal.status.as_str() {
+            PROPOSAL_STATUS_APPROVED => "aprovada pelo usuário e já registrada",
+            PROPOSAL_STATUS_REJECTED => "recusada pelo usuário",
+            _ => "pendente, à espera da decisão no cartão",
+        };
+        lines.push_str(&format!("- {}: {state}\n", proposal.title_encrypted.as_str()));
+    }
+    lines
 }
 
 fn available_ref_list(outcomes: &[SubtaskOutcome]) -> Vec<String> {
