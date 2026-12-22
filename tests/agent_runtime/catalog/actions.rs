@@ -229,10 +229,10 @@ async fn citation_tokens_stay_out_of_what_a_proposal_records(app: Application) -
     let interaction = json!({
         "contact_id": client.id,
         "channel": "ligacao",
-        "summary": format!("Confirmou o envio [contato:{}]", client.id),
+        "summary": format!("Confirmou [[processo:{}]] o envio ([contato:{}]) do [anexo [prazo:4]", case.id, client.id),
     });
     let logged = payload(&desk.propose("propose_interaction", interaction).await?);
-    assert_eq!(logged["summary"], "Confirmou o envio");
+    assert_eq!(logged["summary"], "Confirmou o envio do [anexo");
 
     let hours = json!({ "legal_case_id": case.id, "minutes": 90, "description": "Réplica [processo:1][prazo:2]" });
     assert_eq!(
