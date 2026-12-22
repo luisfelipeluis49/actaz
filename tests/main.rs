@@ -11,6 +11,7 @@ mod common {
     pub mod gemini_transport;
     pub mod members;
     pub mod parse;
+    pub mod pdf;
     pub mod pii_fixture;
     pub mod pii_support;
     pub mod uploads;

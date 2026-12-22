@@ -146,4 +146,5 @@ export const invoicingText = {
     simpleDeclarationNotice: 'Anexar declaração do Simples Nacional.',
     subtotalByBand: 'Subtotal por faixa',
     legalServices: 'Serviços advocatícios',
+    downloadPdf: 'Baixar PDF',
 } as const;

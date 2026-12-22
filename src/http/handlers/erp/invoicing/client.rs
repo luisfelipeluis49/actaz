@@ -29,18 +29,43 @@ pub(super) async fn client_view(
     Params(id): Params<i64>,
 ) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let invoice = load_invoice(&ctx, id).await?;
-    let items = load_items(&ctx, id).await?;
-    let description = invoice_description(&invoice);
-    let (lines, total_minutes) = collect_item_lines(&user, &ctx, items).await?;
-    let data = invoice_data(&invoice, &description, total_minutes, &lines);
-    Ok(
-        inertia::render("Erp/Finance/InvoiceClient", props! {invoice=>data,items=>lines})
-            .without_ssr()
-            .encrypt_history(true)
-            .with_header("cache-control", "private, no-store"),
+    let document = client_document(&user, &ctx, id).await?;
+    let data = invoice_data(
+        &document.invoice,
+        &document.description,
+        document.total_minutes,
+        &document.lines,
+    );
+    Ok(inertia::render(
+        "Erp/Finance/InvoiceClient",
+        props! {invoice=>data,items=>document.lines},
     )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
+/// What the client may see of an issued or cancelled invoice, on screen and in the PDF.
+pub(super) struct ClientDocument {
+    pub(super) invoice: ClientInvoice,
+    pub(super) description: String,
+    pub(super) lines: Vec<Value>,
+    pub(super) total_minutes: i64,
+}
+
+/// Loads the invoice for a member who may see finance, masks its lines, and records views of sealed cases.
+pub(super) async fn client_document(user: &User, ctx: &FirmContext, id: i64) -> laravel::Result<ClientDocument> {
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let invoice = load_invoice(ctx, id).await?;
+    let items = load_items(ctx, id).await?;
+    let description = invoice_description(&invoice);
+    let (lines, total_minutes) = collect_item_lines(user, ctx, items).await?;
+    Ok(ClientDocument {
+        invoice,
+        description,
+        lines,
+        total_minutes,
+    })
 }
 
 async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoice> {
@@ -56,7 +81,8 @@ async fn load_items(ctx: &FirmContext, id: i64) -> laravel::Result<Vec<ItemRow>>
     db::query!(
         "SELECT ii.id,ii.kind,ii.description,ii.amount_cents,ii.legal_case_id_snapshot,ii.case_number_snapshot,
           ii.billing_mode_snapshot,ii.mask_rates_snapshot,ii.minutes_snapshot,ii.worked_on_snapshot::text,
-          ii.band_code_snapshot,ii.rate_cents_snapshot::text,ii.member_name_snapshot
+          COALESCE((SELECT rb.name FROM rate_bands rb WHERE rb.firm_id=ii.firm_id AND rb.code=ii.band_code_snapshot),
+            ii.band_code_snapshot),ii.rate_cents_snapshot::text,ii.member_name_snapshot
          FROM invoice_items ii WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} ORDER BY ii.id"
     )
     .select_as::<ItemRow>()
@@ -108,7 +134,7 @@ fn manual_line(item: &ItemRow) -> (i64, Value) {
             "amount_cents":item.3.to_string(),
             "case_label":null,
             "masked":false,
-            "band_code":null,
+            "band":null,
             "rate_cents":null,
             "member_name":null
         }),
@@ -134,7 +160,7 @@ async fn expense_line(user: &User, ctx: &FirmContext, item: &ItemRow) -> laravel
             "kind":"despesa","description":"Reembolso de despesas","minutes":null,"worked_on":null,
             "amount_cents":if masked { Value::Null } else { Value::String(item.3.to_string()) },
             "case_label":if masked { Some("Processo restrito") } else { item.5.as_deref() },"masked":masked,
-            "band_code":null,"rate_cents":null
+            "band":null,"rate_cents":null
         }),
     ))
 }
@@ -164,14 +190,14 @@ async fn time_item(
             minutes,
             worked_on: item.9.clone(),
             amount_cents: item.3,
-            band_code: item.10.clone(),
+            band: item.10.clone(),
             rate_cents: item.11.clone(),
             member_name,
         });
     } else {
         let mut line = json!({"kind":"tempo","description":"Serviços advocatícios","minutes":minutes,
             "worked_on":item.9,"amount_cents":item.3.to_string(),"case_label":case_label,"masked":false,
-            "band_code":item.10,"rate_cents":item.11});
+            "band":item.10,"rate_cents":item.11});
         line.as_object_mut().expect("item object").insert(
             "member_name".to_owned(),
             member_name.map(Value::String).unwrap_or(Value::Null),
@@ -226,7 +252,7 @@ fn push_visible_case(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
             "amount_cents":line.amount_cents.to_string(),
             "case_label":group.case_label,
             "masked":false,
-            "band_code":line.band_code,
+            "band":line.band,
             "rate_cents":line.rate_cents
         });
         item.as_object_mut().expect("item object").insert(
@@ -241,7 +267,7 @@ fn push_visible_case(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
 fn push_band_subtotals(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
     let mut subtotals = BTreeMap::<(String, i64), (i64, i64, i64)>::new();
     for line in group.lines {
-        let band = line.band_code.unwrap_or_else(|| "Faixa".to_owned());
+        let band = line.band.unwrap_or_else(|| "Faixa".to_owned());
         let rate = line
             .rate_cents
             .and_then(|value| value.parse::<i64>().ok())
@@ -262,7 +288,7 @@ fn push_band_subtotals(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
                 "amount_cents":amount.to_string(),
                 "case_label":group.case_label,
                 "masked":true,
-                "band_code":band,
+                "band":band,
                 "rate_cents":rate.to_string()
             }),
         ));
@@ -277,7 +303,7 @@ fn push_masked_summary(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
         item_id,
         json!({"kind":"tempo","description":"Serviços advocatícios",
         "minutes":if group.visible { Value::from(minutes) } else { Value::Null },"worked_on":null,"amount_cents":null,
-        "case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null}),
+        "case_label":group.case_label,"masked":true,"band":null,"rate_cents":null}),
     ));
 }
 
@@ -290,25 +316,31 @@ fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, 
 }
 
 #[derive(db::FromRow)]
-struct ClientInvoice {
-    id: i64,
-    status: String,
-    invoice_number: Option<String>,
-    issued_on: Option<String>,
-    due_on: Option<String>,
-    competence_month: String,
-    gross_cents: String,
-    expense_cents: String,
-    irrf_cents: String,
-    csrf_cents: String,
-    csrf_cumulative_cents: String,
-    iss_cents: String,
-    net_cents: String,
-    nsfe_number: Option<String>,
-    nsfe_issued_on: Option<String>,
-    public_body_payer: bool,
-    autonomous: bool,
-    simples_nacional: bool,
+pub(super) struct ClientInvoice {
+    pub(super) id: i64,
+    pub(super) status: String,
+    pub(super) invoice_number: Option<String>,
+    pub(super) issued_on: Option<String>,
+    pub(super) due_on: Option<String>,
+    pub(super) competence_month: String,
+    pub(super) gross_cents: String,
+    pub(super) expense_cents: String,
+    pub(super) irrf_cents: String,
+    pub(super) csrf_cents: String,
+    pub(super) csrf_cumulative_cents: String,
+    pub(super) iss_cents: String,
+    pub(super) net_cents: String,
+    pub(super) nsfe_number: Option<String>,
+    pub(super) nsfe_issued_on: Option<String>,
+    pub(super) public_body_payer: bool,
+    pub(super) autonomous: bool,
+    pub(super) simples_nacional: bool,
+}
+
+impl ClientInvoice {
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.status == "cancelada"
+    }
 }
 
 struct ClientCaseItems {
@@ -324,7 +356,7 @@ struct ClientTimeItem {
     minutes: i32,
     worked_on: Option<String>,
     amount_cents: i64,
-    band_code: Option<String>,
+    band: Option<String>,
     rate_cents: Option<String>,
     member_name: Option<String>,
 }
