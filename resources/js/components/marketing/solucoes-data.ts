@@ -51,7 +51,11 @@ export const AREA_TABS: TabDef[] = [
         label: 'Tributário',
         text: 'Cada processo fiscal com seu próximo passo, e a legislação federal para consultar.',
     },
-    { id: 'contr', label: 'Contratos e empresarial', text: 'As cláusulas e os documentos do escritório, com versão.' },
+    {
+        id: 'contr',
+        label: 'Contratos e empresarial',
+        text: 'As cláusulas do escritório, cada uma com categoria e versão.',
+    },
 ];
 
 export const TEAMS = [

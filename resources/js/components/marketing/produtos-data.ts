@@ -83,7 +83,7 @@ export const MODULES: ProductModule[] = [
                 d: 'Busca nos documentos do próprio escritório, sem enviar processos sigilosos.',
             },
         ],
-        screen: 'resposta',
+        screen: 'plano',
     },
     {
         id: 'cofre',

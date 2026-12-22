@@ -435,7 +435,7 @@ await test('Produtos: seven modules, sides alternate, each with its real screen 
             ['calculo'],
             ['funil'],
             ['fluxo'],
-            ['resposta'],
+            ['plano', 'resposta'],
             ['documentos'],
             ['peticao'],
             ['portal', 'portal-celular'],

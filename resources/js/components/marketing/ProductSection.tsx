@@ -3,8 +3,20 @@ import { CheckList, Icon, Wrap } from './blocks';
 import ProductScreen from './ProductScreen';
 import type { ProductModule } from './produtos-data';
 
-/** The module's screen. The portal also shows what the client sees on a phone, a real phone view. */
+/**
+ * The module's screens. The assistant shows its plan and then the answer; the portal also shows
+ * what the client sees on a phone, a real phone view.
+ */
 function ModuleScreens({ item }: { item: ProductModule }) {
+    if (item.screen === 'plano') {
+        return (
+            <div className="flex flex-col items-center gap-10">
+                <ProductScreen id="plano" />
+                {/* Too dense to read on a phone, where the plan alone tells the story. */}
+                <ProductScreen id="resposta" className="max-sm:hidden" />
+            </div>
+        );
+    }
     if (item.screen !== 'portal') return <ProductScreen id={item.screen} />;
     return (
         <div className="flex flex-col items-center gap-10">

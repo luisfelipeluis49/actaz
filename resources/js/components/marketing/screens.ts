@@ -13,8 +13,6 @@ export type Screen = Shot & {
     phone?: Shot;
 };
 
-const DOCUMENTS_PHONE: Shot = { name: 'documentos-cel', width: 482, height: 500 };
-
 export const SCREENS = {
     inicio: {
         name: 'inicio',
@@ -60,15 +58,14 @@ export const SCREENS = {
         height: 942,
         title: 'Resposta do assistente',
         alt: 'Resposta do assistente do ActaZ sobre o que vence primeiro em um processo, com as fontes numeradas dentro do texto.',
-        phone: { name: 'resposta-cel', width: 876, height: 280 },
     },
     documentos: {
         name: 'documentos',
-        width: 1494,
-        height: 756,
+        width: 2100,
+        height: 846,
         title: 'Cofre de documentos',
-        alt: 'Cofre de documentos do ActaZ com o nome, o estado, a versão e o código de integridade de um arquivo.',
-        phone: DOCUMENTS_PHONE,
+        alt: 'Cofre de documentos do ActaZ com um arquivo e seu nome, estado, versão, tipo e número do processo.',
+        phone: { name: 'documentos-cel', width: 720, height: 300 },
     },
     peticao: {
         name: 'peticao',
@@ -80,7 +77,7 @@ export const SCREENS = {
     portal: {
         name: 'portal',
         width: 1740,
-        height: 1126,
+        height: 1146,
         title: 'Portal do cliente',
         alt: 'Portal do cliente do ActaZ no computador, com o resumo escrito pelo escritório, os documentos pedidos e os prazos do processo.',
     },
@@ -104,33 +101,31 @@ export const SCREENS = {
         width: 1200,
         height: 1048,
         title: 'Audiências',
-        alt: 'Lista de audiências no ActaZ, com data, horário, tipo e processo de cada uma.',
+        alt: 'Lista de audiências no ActaZ, com data, horário e tipo de cada uma.',
         phone: { name: 'audiencias-cel', width: 650, height: 1048 },
     },
     trabalhista: {
         name: 'trabalhista',
         width: 1500,
-        height: 1344,
+        height: 1084,
         title: 'Processo trabalhista',
-        alt: 'Processo trabalhista no ActaZ, com prazos, tarefas e audiência em ordem de data.',
-        phone: { name: 'trabalhista-cel', width: 962, height: 686 },
+        alt: 'Processo trabalhista no ActaZ, com o próximo prazo e a próxima audiência em ordem de data.',
+        phone: { name: 'trabalhista-cel', width: 830, height: 420 },
     },
     tributario: {
         name: 'tributario',
         width: 1500,
         height: 1006,
         title: 'Processo tributário',
-        alt: 'Processo tributário no ActaZ, com a próxima tarefa e o próximo prazo logo no começo da página.',
+        alt: 'Processo tributário no ActaZ, com a próxima tarefa e o próximo prazo.',
         phone: { name: 'tributario-cel', width: 962, height: 420 },
     },
-    // The clause cards run the full width of the window, so phones get a document card instead.
     clausulas: {
         name: 'clausulas',
-        width: 2140,
-        height: 1266,
-        title: 'Cláusulas e documentos',
-        alt: 'Textos do escritório no ActaZ, cada um identificado pelo nome e pela versão.',
-        phone: DOCUMENTS_PHONE,
+        width: 1648,
+        height: 600,
+        title: 'Modelos e cláusulas',
+        alt: 'Cláusula de proteção de dados pessoais nos modelos do ActaZ, com categoria, versão e texto.',
     },
     sigilo: {
         name: 'sigilo',

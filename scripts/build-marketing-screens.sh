@@ -28,21 +28,20 @@ fluxo            fluxo-de-caixa-m        2240x1520 1494x890+699+484
 fluxo-cel        fluxo-de-caixa-m        2240x1520 1040x648+1120+614
 plano            assistente-plano        2880x1800 876x834+1978+144
 resposta         assistente-conversa-2   2880x1800 1222x942+1589+754
-resposta-cel     assistente-resposta     2880x1800 876x280+1978+372
-documentos       documentos-m            2240x1520 1494x756+699+612
-documentos-cel   documentos-m            2240x1520 482x500+715+630
+documentos       documentos              2880x1800 2100x846+716+518
+documentos-cel   documentos              2880x1800 720x300+716+518
 peticao          peticionamento          2880x1800 1074x682+1766+770
-portal           portal-processo         2880x1800 1740x1126+570+284
+portal           portal-processo         2880x1800 1740x1146+570+264
 portal-celular   portal-processo-cel     780x1688  780x1688+0+0
 integracoes      integracoes-m           2240x1520 1500x1098+696+398
 integracoes-cel  integracoes-m           2240x1520 704x512+745+986
 audiencias       audiencias              2880x1800 1200x1048+696+488
 audiencias-cel   audiencias              2880x1800 650x1048+696+488
-trabalhista      processo-trabalhista-m  2240x1520 1500x1344+696+160
-trabalhista-cel  processo-trabalhista-m  2240x1520 962x686+698+820
+trabalhista      processo-trabalhista-2-m 2240x1520 1500x1084+696+160
+trabalhista-cel  processo-trabalhista-2-m 2240x1520 830x420+700+820
 tributario       processo-tributario-m   2240x1520 1500x1006+696+160
 tributario-cel   processo-tributario-m   2240x1520 962x420+698+742
-clausulas        clausulas               2880x1800 2140x1266+696+134
+clausulas        clausulas               2880x1800 1648x600+702+138
 sigilo           sigilo                  2880x1800 2148x1406+690+324 48
 sigilo-cel       sigilo                  2880x1800 1050x786+1778+674
 "
