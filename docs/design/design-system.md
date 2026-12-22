@@ -127,10 +127,13 @@ Import from `components/ui`. Copy is pt-BR. Every control has a visible focus ri
 | `FormField` + `Input`, `Textarea`, `Select` | `label`, `hint`, `error`, `required` | Wires label, `aria-invalid` and `aria-describedby`. The error opens its own room |
 | `Dialog` | `open`, `onClose`, `title`, `description`, `footer`, `size`, `closeOnBackdrop` | Native `<dialog>`. Set `closeOnBackdrop={false}` when typed text could be lost |
 | `useConfirm()` | `if (await confirm({ title, description, confirmLabel, tone }))` | Instead of `window.confirm`. Name the action on the button ("Excluir modelo"), not "OK" |
+| `Menu` | `label`, `items` `{ label, href, onSelect, tone, separated, … }`, `trigger` | The actions of one thing: a "…" at the end of a row, or "Mais" beside the main action. A dialog opened from it grows out of the item and folds back into the button |
 | `Popover`, `CommandMenu` | `trigger`, `label`, `align`; `groups` | Escape closes and returns focus |
 | `useToast()` | `notify({ title, description, tone })` | Results of actions whose place on screen is gone |
 | `Table`, `TableHead`, `TableBody`, `TableRow`, `TableHeaderCell`, `TableCell`, `TableEmpty` | `caption` (required), `captionHidden`; `sort`, `onSort` | Scrolls inside itself. Rows need stable keys, so they can move |
 | `Badge` | `tone`, `dot` | The words carry the meaning |
+| `Facts` | `items` `{ label, value, wide }`, `columns` | What is known about a record. Unknown facts go in one quiet line, not in a column of dashes |
+| `Avatar`, `DateBlock` | `name`, `named`; `date`, `tone` | A person as initials; a day at the start of a row about a date |
 | `Card` | `as` | For anything that is not a titled `Section` |
 
 ## 7. Movement
@@ -172,4 +175,4 @@ How it works: React's tree is always in its final state. What enters is animated
 1. `npm run check`, `npm run test:js`, `python3 scripts/stylus-guard.py` (files ≤ 500 lines, functions ≤ 40 lines, nesting ≤ 3).
 2. axe WCAG 2.1 AA in light and dark, no horizontal overflow at 1280, 1440 and 1920 px.
 3. Open and close everything that opens, by mouse and by keyboard; Escape returns focus to the control.
-4. A new control needs a case in `tests/ui-primitives.test.mjs`; a new colour token goes in both theme blocks.
+4. A new control needs a case in `tests/ui-primitives.test.mjs` or `tests/ui-lists.test.mjs`; a new colour token goes in both theme blocks.

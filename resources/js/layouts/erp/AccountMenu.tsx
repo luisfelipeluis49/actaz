@@ -2,18 +2,12 @@ import { Link, router } from '@inertiajs/react';
 import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { useSurface } from '../../components/motion/useSurface';
-import { ThemeToggle } from '../../components/ui';
+import { initialsOf, ThemeToggle } from '../../components/ui';
 import { ptBR } from '../../i18n/pt-BR';
 import { ACCOUNT_PATH } from './nav';
 import { NavIcon } from './NavIcons';
 
 export type ShellUser = { name: string; email: string } | undefined;
-
-function initials(name: string | undefined): string {
-    const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);
-    const letters = parts.length > 1 ? [parts[0], parts[parts.length - 1]] : parts.slice(0, 1);
-    return letters.map((part) => part.charAt(0).toUpperCase()).join('') || '?';
-}
 
 function useDismiss(rootRef: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
     useEffect(() => {
@@ -91,14 +85,14 @@ export function AccountMenu({ user }: { user: ShellUser }) {
             {open && <MenuPanel id={panelId} user={user} onClose={() => setOpen(false)} />}
             <button
                 type="button"
-                aria-label={`Menu da conta de ${user?.name ?? 'usuário'}, ${initials(user?.name)}`}
+                aria-label={`Menu da conta de ${user?.name ?? 'usuário'}, ${initialsOf(user?.name)}`}
                 title={user?.name}
                 aria-expanded={open}
                 aria-controls={panelId}
                 onClick={() => setOpen(!open)}
                 className="ax-focus-ring grid size-10 place-items-center rounded-full bg-highlight text-xs font-semibold text-highlight-foreground ring-2 ring-white/15 transition-transform hover:scale-105"
             >
-                {initials(user?.name)}
+                {initialsOf(user?.name)}
             </button>
         </div>
     );

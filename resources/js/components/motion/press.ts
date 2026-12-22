@@ -16,12 +16,19 @@ const CONTROL = [
 const FRESH_MS = 1500;
 
 /** The control and where it was: it may be gone by the time the surface opens. */
-export type Press = { control: HTMLElement; box: DOMRect };
+export type Press = {
+    control: HTMLElement;
+    box: DOMRect;
+    /** For an item of a menu, the button of that menu: it is still there when the surface folds. */
+    home: HTMLElement | null;
+};
 
 let last: (Press & { at: number }) | null = null;
 
 export function pressOn(control: HTMLElement): Press {
-    return { control, box: control.getBoundingClientRect() };
+    const menu = control.closest<HTMLElement>('[data-home]');
+    const home = menu ? document.getElementById(menu.dataset.home ?? '') : null;
+    return { control, box: control.getBoundingClientRect(), home };
 }
 
 /** A keyboard activation is a click too, so Enter and Space count as presses. */

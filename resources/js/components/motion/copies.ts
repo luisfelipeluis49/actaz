@@ -1,7 +1,17 @@
 /** Inert, anonymous copies: what the eye still sees while React's tree is already in its final state. */
 
 /** Drops what would make a copy count as the real thing: ids, field names, live-region roles, glass hosts. */
-const IDENTITY = ['id', 'name', 'for', 'role', 'aria-live', 'aria-labelledby', 'aria-describedby', 'autofocus'];
+const IDENTITY = [
+    'id',
+    'name',
+    'for',
+    'role',
+    'aria-live',
+    'aria-labelledby',
+    'aria-describedby',
+    'autofocus',
+    'popover',
+];
 const GLASS = ['data-glass-host', 'data-glass-ready', 'data-glass-popup'];
 
 function anonymize(copy: HTMLElement) {

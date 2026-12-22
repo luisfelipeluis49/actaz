@@ -277,3 +277,36 @@ await test('a screen that stays: a part that joins moves in; a wholesale change 
     const film = await after(replaceAll);
     assert.equal(film.length, 1, 'not sixty movements at once');
 });
+
+await test('menu: folds into its button in sight, and a dialog opened from it folds there too', async () => {
+    const film = installMovingDom();
+    const kit = await onThisPage('ui-motion-ui');
+    const Row = () => {
+        const [open, setOpen] = React.useState(false);
+        const items = [{ label: 'Registrar pagamento', onSelect: () => setOpen(true) }];
+        return h(
+            'div',
+            null,
+            h(kit.Menu, { label: 'Ações', items }),
+            h(kit.Dialog, { open, onClose: () => setOpen(false), title: 'Pagamento' }, h('input', { id: 'valor' })),
+        );
+    };
+    const view = await mount(h(Row));
+    const button = view.container.querySelector('button');
+    await act(() => button.click());
+    await film.finish();
+    await act(() => view.container.querySelector('[role="menuitem"]').click());
+    const leaving = document.querySelector('.ax-exit-layer > *');
+    assert.ok(leaving, 'the menu is seen leaving');
+    assert.equal(leaving.hasAttribute('popover'), false, 'a popover that is not open is not drawn');
+    assert.equal(focused(), 'valor');
+    await film.finish();
+    assert.equal(document.querySelectorAll('.ax-exit-layer').length, 0);
+    await act(() => view.container.querySelector('dialog button[aria-label="Fechar"]').click());
+    const landing = film.running.find(
+        ({ frames }) => frames.at(-1)?.left === '10px' && frames.at(-1)?.height === '40px',
+    );
+    assert.ok(landing, 'the dialog lands in the button of the menu');
+    await film.finish();
+    assert.equal(document.querySelectorAll('.ax-exit-layer').length, 0);
+});

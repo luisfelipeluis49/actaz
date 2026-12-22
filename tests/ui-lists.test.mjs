@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
-import { act, installDom, mount } from './support/dom.mjs';
+import { act, installDom, key, mount } from './support/dom.mjs';
 
 const STUB = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
 
@@ -144,4 +144,76 @@ await test('section and tile: named by their words; the whole tile leads to what
     assert.equal(link.getAttribute('href'), '/erp/financeiro');
     assert.match(link.textContent, /A receber.*184,3 mil.*4 parcelas/);
     assert.equal(container.querySelectorAll('a').length, 1, 'a tile without an address is not a link');
+});
+
+const focusedText = () => document.activeElement?.textContent;
+
+await test('menu: arrows and letters walk the actions, choosing one closes it, Escape gives the focus back', async () => {
+    start();
+    const done = [];
+    const items = [
+        { label: 'Registrar pagamento', onSelect: () => done.push('pagar') },
+        false,
+        { label: 'Baixar recibo', href: '/erp/recibo.pdf', download: true },
+        { label: 'Indisponível', disabled: true },
+        { label: 'Cancelar título', tone: 'danger', separated: true, onSelect: () => done.push('cancelar') },
+    ];
+    const { container } = await mount(h(ui.Menu, { label: 'Ações do título 12', items }));
+    const button = container.querySelector('button');
+    assert.equal(button.getAttribute('aria-label'), 'Ações do título 12');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    await act(() => button.click());
+    const menu = document.getElementById(button.getAttribute('aria-controls'));
+    assert.equal(menu.getAttribute('role'), 'menu');
+    assert.equal(menu.querySelectorAll('[role="menuitem"]').length, 4);
+    assert.equal(focusedText(), 'Registrar pagamento');
+    await act(() => key(document.activeElement, 'ArrowDown'));
+    assert.equal(focusedText(), 'Baixar recibo');
+    await act(() => key(document.activeElement, 'ArrowDown'));
+    assert.equal(focusedText(), 'Cancelar título', 'a disabled action is passed over');
+    await act(() => key(document.activeElement, 'r'));
+    assert.equal(focusedText(), 'Registrar pagamento');
+    await act(() => key(document.activeElement, 'Escape'));
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement === button, true);
+    await act(() => button.click());
+    await act(() => key(document.activeElement, 'End'));
+    await act(() => document.activeElement.click());
+    assert.deepEqual(done, ['cancelar']);
+    assert.equal(container.querySelector('[role="menu"]'), null);
+});
+
+await test('menu: without anything to do there is no button', async () => {
+    start();
+    const { container } = await mount(h(ui.Menu, { label: 'Ações', items: [false, null] }));
+    assert.equal(container.childElementCount, 0);
+});
+
+await test('facts: what is known, and one line for what is not', async () => {
+    start();
+    const items = [
+        { label: 'Tribunal', value: 'TJSP' },
+        { label: 'Vara', value: null },
+        { label: 'Parcelas', value: 0 },
+        { label: 'Comarca', value: '' },
+    ];
+    const { container } = await mount(h(ui.Facts, { items }));
+    assert.deepEqual(
+        [...container.querySelectorAll('dt')].map((term) => term.textContent),
+        ['Tribunal', 'Parcelas'],
+    );
+    assert.equal(container.querySelector('p').textContent, 'Não informado: vara e comarca.');
+});
+
+await test('initials and dates: short to the eye, whole to a screen reader', async () => {
+    start();
+    assert.equal(ui.initialsOf('Helena Beatriz da Costa'), 'HC');
+    assert.equal(ui.initialsOf('Ana de Sá'), 'AS');
+    assert.equal(ui.initialsOf(null), '?');
+    const { container } = await mount(
+        h('div', null, h(ui.Avatar, { name: 'Ana de Sá', named: true }), h(ui.DateBlock, { date: '2027-02-03' })),
+    );
+    assert.equal(container.querySelector('[role="img"]').getAttribute('aria-label'), 'Ana de Sá');
+    const date = container.querySelector('time');
+    assert.deepEqual([date.getAttribute('datetime'), date.textContent], ['2027-02-03', '3 fev']);
 });

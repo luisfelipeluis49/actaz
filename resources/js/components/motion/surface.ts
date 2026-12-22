@@ -124,7 +124,8 @@ export function grow(pane: HTMLElement, { from, keep = false }: GrowOptions = {}
         unpin();
         sizing.cancel();
     });
-    origins.set(pane, { control: press.control, show: keep ? () => undefined : hide(press.control) });
+    const control = press.control.isConnected ? press.control : (press.home ?? press.control);
+    origins.set(pane, { control, show: keep ? () => undefined : hide(control) });
     wear(pane, press.control);
     cascade(pane);
 }
