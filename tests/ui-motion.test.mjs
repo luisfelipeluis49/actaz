@@ -253,6 +253,28 @@ async function liveScreen() {
     return { after, stop, byId: (id) => document.getElementById(id) };
 }
 
+await test('page changes: the new screen builds itself while the old one is still dissolving', async () => {
+    const page = await bundle('resources/js/components/motion/pageTurn.ts', 'ui-motion-build');
+    const { running } = installMovingDom();
+    document.body.innerHTML = `<main><div>
+        <header id="head">Caso</header>
+        <nav id="tabs"><a>Processo</a><a>Despesas</a><a>Honorários</a></nav>
+        <div style="background-color: rgba(0, 0, 0, 0); box-shadow: none"><section id="left">Resumo</section><section id="right">Sigilo</section></div>
+    </div></main>`;
+    page.enterScreen(document.querySelector('main'), 'Erp/Law/Cases/Show');
+    assert.deepEqual(
+        running.map(({ target }) => target.id),
+        ['head', 'tabs', 'left', 'right'],
+        'a row of tabs is one part',
+    );
+    const css = readFileSync('resources/css/app.css', 'utf8');
+    const dissolve = Number(css.match(/--ax-duration-base:\s*(\d+)ms/)[1]);
+    assert.ok(
+        running.every(({ options }) => options.delay < dissolve),
+        'no part waits for the old screen to be gone',
+    );
+});
+
 await test('a screen that stays: changed words fade into the new ones, controls and drawings do not', async () => {
     const { after, stop, byId } = await liveScreen();
     assert.deepEqual(await after(() => (byId('total').firstChild.data = '3 casos')), ['total']);
