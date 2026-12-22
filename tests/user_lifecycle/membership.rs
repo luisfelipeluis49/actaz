@@ -1,10 +1,14 @@
 use super::setup;
-use app::models::agent_runtime::{AgentRun, AgentSession, RUN_STATUS_CANCELLED, RUN_STATUS_QUEUED};
+use app::jobs::RunAgentSession;
+use app::models::agent_runtime::{
+    AgentRun, AgentSession, RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_CANCELLED, RUN_STATUS_QUEUED,
+};
 use app::models::profile::{MEMBER_STATUS_ACTIVE, MEMBER_STATUS_SUSPENDED};
 use app::models::{Firm, FirmUser, Profile, User};
 use app::services::user_lifecycle;
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
+use laravel::queue::dispatch;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -76,24 +80,34 @@ async fn seed_user_session_and_run(firm_a: &Firm, autonomous_a: &User) -> larave
     db::query!("UPDATE users SET remember_token = 'rem-tok-1' WHERE id = {autonomous_a.id}")
         .update()
         .await?;
-    let sess = create!(AgentSession {
-        firm_id: firm_a.id,
-        user_id: autonomous_a.id,
+    seed_run(firm_a, autonomous_a, RUN_STATUS_QUEUED).await
+}
+
+async fn seed_run(firm: &Firm, user: &User, status: &str) -> laravel::Result<AgentRun> {
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: user.id,
         title_encrypted: "Sessão".to_string(),
     })
     .await?;
-    let run = create!(AgentRun {
-        firm_id: firm_a.id,
-        session_id: sess.id,
-        user_id: autonomous_a.id,
-        status: RUN_STATUS_QUEUED.to_string(),
+    create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: user.id,
+        status: status.to_string(),
         prompt_encrypted: "Prompt".to_string(),
         token_budget: 1000,
         tokens_used: 0,
     })
-    .await?;
+    .await
+}
 
-    Ok(run)
+async fn assert_run_revoked(run_id: i64) -> laravel::Result<()> {
+    let run = AgentRun::find_or_fail(run_id).await?;
+    assert_eq!(run.status, RUN_STATUS_CANCELLED);
+    assert_eq!(run.error_code.as_deref(), Some("member_revoked"));
+    assert!(run.finished_at.is_some());
+    Ok(())
 }
 
 async fn assert_last_active_admin_is_protected(firm_b: &Firm, admin_b: &User) -> laravel::Result<()> {
@@ -134,9 +148,7 @@ async fn assert_suspension_revokes_access(app: &Application, autonomous_a: &User
         .scalar::<i64>()
         .await?;
     assert!(rem_tok.is_none());
-    let updated_run = AgentRun::find_or_fail(run_id).await?;
-    assert_eq!(updated_run.status, RUN_STATUS_CANCELLED);
-    assert_eq!(updated_run.error_code.as_deref(), Some("member_revoked"));
+    assert_run_revoked(run_id).await?;
 
     // Defence in depth: next request with existing session/acting_as is rejected (403)
     app.get("/erp").acting_as(autonomous_a).await.assert_forbidden();
@@ -148,6 +160,43 @@ async fn assert_suspension_revokes_access(app: &Application, autonomous_a: &User
         .assert_invalid(&["email"]);
 
     Ok(())
+}
+
+/// A run paused for the approval of its plan ends with the membership (#396).
+#[laravel::test]
+async fn removing_a_member_cancels_their_run_waiting_for_approval(app: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, admin_a, autonomous_a, ..) = setup().await?;
+    let membership = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
+    let run = seed_run(&firm_a, &autonomous_a, RUN_STATUS_AWAITING_APPROVAL).await?;
+
+    app.delete(format!("/adm/users/{}", membership.id))
+        .acting_as(&admin_a)
+        .await
+        .assert_redirect_to("/adm/users");
+
+    assert_run_revoked(run.id).await
+}
+
+/// The job repeats the check, for a run the removal did not reach (#396).
+#[laravel::test]
+async fn the_job_cancels_a_former_members_run_waiting_for_approval(_: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, _admin_a, autonomous_a, ..) = setup().await?;
+    let mut membership = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
+    let run = seed_run(&firm_a, &autonomous_a, RUN_STATUS_AWAITING_APPROVAL).await?;
+    update!(membership {
+        active: false,
+        status: MEMBER_STATUS_SUSPENDED.to_string()
+    })
+    .await?;
+
+    dispatch(RunAgentSession {
+        firm_id: firm_a.id,
+        user_id: autonomous_a.id,
+        run_id: run.id,
+    })
+    .await?;
+
+    assert_run_revoked(run.id).await
 }
 
 #[laravel::test]
