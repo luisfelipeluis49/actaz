@@ -11,6 +11,7 @@ use crate::support::deadlines::{
     AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH,
     SubstantiveNature, TriggerKind,
 };
+use crate::support::legal_notes::shown_calculation;
 
 /// Lenient query: a half-filled form yields `{ "ready": false }` instead of an error.
 #[laravel::query]
@@ -87,7 +88,7 @@ async fn calculation_response(firm_id: i64, request: &DeadlineRequest) -> larave
         Ok(calculation) => json!({
             "ready": true,
             "court_ref": request.court.code(),
-            "calculation": calculation,
+            "calculation": shown_calculation(serde_json::to_value(calculation)?),
         }),
         Err(error) => json!({ "ready": true, "error": error.to_string() }),
     };

@@ -16,6 +16,7 @@ use crate::models::{
     Deadline, LegalCase, Publication, PublicationReview, PublicationReviewPolicy, SealedCaseView, Task, User,
 };
 use crate::support::deadlines::TriggerKind;
+use crate::support::legal_notes::shown_calculation;
 
 /// A pending review as listed on the Prazos page and counted on the dashboard.
 #[derive(Serialize)]
@@ -256,7 +257,11 @@ async fn correction_view(
 
     let calendar = crate::models::deadline::court_calendar(deadline.firm_id, &request.court, trigger_date).await?;
     let (fatal_deadline, calculation, error) = match calendar.calculate(&request) {
-        Ok(c) => (Some(c.fatal_date), serde_json::to_value(&c).ok(), None),
+        Ok(c) => (
+            Some(c.fatal_date),
+            serde_json::to_value(&c).ok().map(shown_calculation),
+            None,
+        ),
         Err(e) => (None, None, Some(e.to_string())),
     };
     Ok(Some(CorrectionView {
@@ -327,6 +332,6 @@ async fn deadline_view(deadline: Deadline) -> laravel::Result<DeadlineView> {
         completed,
         cancelled,
         can_recalculate,
-        calculation: deadline.calculation,
+        calculation: deadline.calculation.map(shown_calculation),
     })
 }

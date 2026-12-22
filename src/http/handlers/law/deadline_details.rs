@@ -16,6 +16,7 @@ use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
 use crate::models::{Deadline, DeadlinePolicy, FilingProof, FirmUser, LegalCase, SealedCaseView, User};
 use crate::support::deadlines::SubstantiveNature;
+use crate::support::legal_notes::shown_calculation;
 
 #[derive(Serialize)]
 struct DeadlineDetail {
@@ -175,7 +176,7 @@ fn deadline_detail(
             Some(at) => Some(at.in_tz(FIRM_TIMEZONE)?.date()),
             None => None,
         },
-        calculation: deadline.calculation.clone(),
+        calculation: deadline.calculation.clone().map(shown_calculation),
     })
 }
 

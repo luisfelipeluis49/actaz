@@ -12,13 +12,14 @@ pub use urgency::{Urgency, UrgencyScale};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::court_options;
 use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
-use crate::models::deadline_review::{DeadlineReview, proposal_calculation};
+use crate::models::deadline_review::DeadlineReview;
 use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
 use crate::support::deadlines::{
-    AlternateTrigger, Calculation, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, STF_SEGMENT,
+    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, STF_SEGMENT,
     SubstantiveNature, TriggerKind,
 };
+use crate::support::legal_notes::{shown_calculation, shown_citation};
 
 const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
 /// Case statuses that no longer accept new deadlines in the form (#23: active, suspended, closed, archived).
@@ -147,7 +148,7 @@ fn deadline_row(
         soft_deadline: deadline.soft_deadline,
         fatal_deadline: deadline.fatal_deadline,
         urgency,
-        calculation: deadline.calculation,
+        calculation: deadline.calculation.map(shown_calculation),
     }
 }
 
@@ -426,7 +427,7 @@ struct ReviewRow {
     previous_soft_deadline: civil::Date,
     proposed_soft_deadline: civil::Date,
     reason: String,
-    calculation: Option<Calculation>,
+    calculation: serde_json::Value,
 }
 
 /// The pending proposals of the cases the user may see, and only those (#399).
@@ -455,8 +456,8 @@ async fn review_rows(user: &User, firm_id: i64, cases: &[CaseOption]) -> laravel
             proposed_fatal_deadline: review.proposed_fatal_deadline,
             previous_soft_deadline: review.previous_soft_deadline,
             proposed_soft_deadline: review.proposed_soft_deadline,
-            calculation: proposal_calculation(&review),
-            reason: review.reason,
+            calculation: shown_calculation(review.proposed_calculation),
+            reason: shown_citation(&review.reason),
         });
     }
     Ok(rows)

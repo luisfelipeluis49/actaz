@@ -129,11 +129,12 @@ pub(super) fn synthesize_and_finish<'a>(
             let error_code = no_success_error_code(outcomes, deadline);
             return Box::pin(fail_run(run, error_code, tokens_used.load(Ordering::Relaxed))).await;
         }
+        let findings = Findings::load(&run, outcomes).await?;
         let synthesis = Box::pin(run_synthesiser(
             provider,
             &run,
             prompt,
-            outcomes,
+            &findings,
             attachments,
             budgets,
             routing,
