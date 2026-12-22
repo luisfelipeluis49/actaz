@@ -130,10 +130,13 @@ async fn assert_audit_holds_no_text() -> laravel::Result<()> {
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Result<()> {
     enable_website_assistant(&app).await?;
+    let busy = || gemini_transport::response(503, json!({ "error": { "status": "UNAVAILABLE" } }));
     let transport = gemini_transport::FakeGeminiTransport::install(
         &app,
         [
-            gemini_transport::response(503, json!({ "error": { "status": "UNAVAILABLE" } })),
+            busy(),
+            busy(),
+            busy(),
             gemini_transport::response(
                 200,
                 gemini_transport::interaction_reply("fallback-1", "model-b", "Resposta do segundo modelo."),
@@ -148,9 +151,10 @@ async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Resu
         .assert_json(json!({ "reply": "Resposta do segundo modelo." }));
 
     let requests = transport.requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].body["model"], "model-a");
-    assert_eq!(requests[1].body["model"], "model-b");
+    let models: Vec<_> = requests.iter().map(|request| &request.body["model"]).collect();
+    assert_eq!(models, ["model-a", "model-a", "model-a", "model-b"]);
+    // A web request keeps its 25 seconds, of which one attempt gets ten.
+    assert_eq!(requests[0].timeout, std::time::Duration::from_secs(10));
     Ok(())
 }
 

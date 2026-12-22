@@ -1,28 +1,13 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 import { useState } from 'react';
-import {
-    DecimalField,
-    Errors,
-    Field,
-    buttonClass,
-    fieldClass,
-    linkClass,
-    minimumPath,
-    panelClass,
-    templatePath,
-    type Minimum,
-} from '../../../../components/crm/ProposalFields';
-import {
-    AreaField,
-    SettingsActions,
-    SettingsList,
-    settingsHeading,
-    UfField,
-    useSettingsSubmit,
-} from '../../../../components/crm/ProposalSettings';
-import { practiceAreas } from '../../../../i18n/crm';
-import { formatCurrencyBRL } from '../../../../i18n/pt-BR';
-import { proposalText as text } from '../../../../i18n/proposals';
+
+import { CrmIcon } from '../../../../components/crm/icons';
+import { FirmUfDialog, MinimumDialog } from '../../../../components/crm/proposals/MinimumDialogs';
+import { MINIMUM_FILTERS, MinimumsTable } from '../../../../components/crm/proposals/MinimumsTable';
+import type { Minimum } from '../../../../components/crm/proposals/types';
+import { useLocalFilters } from '../../../../components/crm/useLocalFilters';
+import { Button, EmptyState } from '../../../../components/ui';
+import { minimumText as text } from '../../../../i18n/proposals';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -32,124 +17,50 @@ interface Props {
     default_uf: string | null;
 }
 
-function FirmUfForm({ states, defaultUf }: { states: string[]; defaultUf: string | null }) {
-    const uf = useForm({ uf: defaultUf ?? '' });
-    return (
-        <form
-            className={panelClass}
-            aria-label={text.firmUf}
-            onSubmit={(e) => {
-                e.preventDefault();
-                uf.patch('/erp/crm/propostas/uf-padrao', { preserveScroll: true });
-            }}
-        >
-            <div className="flex flex-wrap items-end gap-3">
-                <UfField
-                    label={text.firmUf}
-                    states={states}
-                    value={uf.data.uf}
-                    onChange={(value) => uf.setData('uf', value)}
-                />
-                <button type="submit" className={buttonClass} disabled={uf.processing}>
-                    {text.saveUf}
-                </button>
-            </div>
-            <Errors errors={uf.errors} />
-        </form>
-    );
-}
-
-const areaLabel = (area: string | null) => (area ? practiceAreas[area as keyof typeof practiceAreas] : text.allAreas);
-
-function ServiceField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-    return (
-        <Field label={text.serviceName}>
-            <input
-                className={fieldClass}
-                required
-                maxLength={120}
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-            />
-        </Field>
-    );
-}
-
-type FormProps = { minimum?: Minimum; states: string[]; defaultUf: string | null; onDone: () => void };
-
-function MinimumForm({ minimum, states, defaultUf, onDone }: FormProps) {
-    const form = useForm({
-        uf: minimum?.uf ?? defaultUf ?? '',
-        service: minimum?.service ?? '',
-        practice_area: minimum?.practice_area ?? null,
-        minimum_cents: minimum?.minimum_cents ?? null,
-    });
-    const href = minimum ? `${minimumPath}/${minimum.id}` : minimumPath;
-    const { reset, save, remove } = useSettingsSubmit(form, href, Boolean(minimum), onDone);
-    return (
-        <form className={panelClass} aria-labelledby="minimum-form-heading" onSubmit={save}>
-            <h2 id="minimum-form-heading" className={settingsHeading}>
-                {minimum ? text.change : text.add}
-            </h2>
-            <UfField
-                label={text.uf}
-                states={states}
-                value={form.data.uf}
-                onChange={(value) => form.setData('uf', value)}
-            />
-            <ServiceField value={form.data.service} onChange={(value) => form.setData('service', value)} />
-            <AreaField value={form.data.practice_area} onChange={(value) => form.setData('practice_area', value)} />
-            <DecimalField
-                key={reset}
-                label={text.minimumAmount}
-                required
-                value={form.data.minimum_cents}
-                onChange={(value) => form.setData('minimum_cents', value)}
-            />
-            <Errors errors={form.errors} />
-            <SettingsActions
-                editing={Boolean(minimum)}
-                processing={form.processing}
-                onCancel={onDone}
-                onRemove={remove}
-            />
-        </form>
-    );
+/** What is open over the table: the service of a dialog stays while the dialog folds back. */
+function useDialogs() {
+    const [open, setOpen] = useState<'service' | 'uf' | null>(null);
+    const [form, setForm] = useState<{ minimum?: Minimum; turn: number }>({ turn: 0 });
+    const edit = (minimum?: Minimum) => {
+        setForm(({ turn }) => ({ minimum, turn: turn + 1 }));
+        setOpen('service');
+    };
+    return { open, form, edit, setUf: () => setOpen('uf'), close: () => setOpen(null) };
 }
 
 export default function Minimums({ firm, minimums, states, default_uf }: Props) {
-    const [selected, setSelected] = useState<number>();
-    const minimum = minimums.find((row) => row.id === selected);
-    const entries = minimums.map((row) => ({
-        id: row.id,
-        title: `${row.uf} · ${row.service}`,
-        detail: `${areaLabel(row.practice_area)} · ${formatCurrencyBRL(row.minimum_cents)}`,
-        changeLabel: `${text.change} ${row.service} (${row.uf})`,
-    }));
+    const dialogs = useDialogs();
+    const filters = useLocalFilters(MINIMUM_FILTERS);
+    const shared = { states, defaultUf: default_uf, onClose: dialogs.close };
     return (
-        <ErpLayout compact firmName={firm.name} title={text.feeTable}>
-            <Head title={text.feeTable} />
-            <div className="mx-auto max-w-6xl space-y-4">
-                <Link href={templatePath} className={linkClass}>
-                    {text.templates}
-                </Link>
-                <FirmUfForm states={states} defaultUf={default_uf} />
-                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-                    <SettingsList
-                        title={text.feeTableEntries}
-                        empty={text.noMinimums}
-                        entries={entries}
-                        onSelect={setSelected}
-                    />
-                    <MinimumForm
-                        key={minimum?.id ?? 'new'}
-                        minimum={minimum}
-                        states={states}
-                        defaultUf={default_uf}
-                        onDone={() => setSelected(undefined)}
-                    />
-                </div>
-            </div>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.title}
+            description={<p>{text.summary(minimums.length)}</p>}
+            actions={
+                <>
+                    <Button variant="secondary" onClick={dialogs.setUf}>
+                        {text.firmUf(default_uf)}
+                    </Button>
+                    <Button onClick={() => dialogs.edit()}>{text.add}</Button>
+                </>
+            }
+        >
+            <Head title={text.title} />
+            {minimums.length > 0 ? (
+                <MinimumsTable minimums={minimums} filters={filters} onEdit={dialogs.edit} />
+            ) : (
+                <EmptyState icon={<CrmIcon name="percent" className="size-5" />} title={text.none}>
+                    {text.noneHint}
+                </EmptyState>
+            )}
+            <MinimumDialog
+                key={dialogs.form.turn}
+                {...shared}
+                open={dialogs.open === 'service'}
+                minimum={dialogs.form.minimum}
+            />
+            <FirmUfDialog key={`uf-${default_uf}`} {...shared} open={dialogs.open === 'uf'} />
         </ErpLayout>
     );
 }

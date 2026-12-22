@@ -105,7 +105,7 @@ export const hearingStrings = {
     },
     backward: {
         button: 'Prazos da audiência',
-        buttonLabel: (date: string) => `Criar prazo contado da audiência de ${date}`,
+        buttonLabel: (date: string) => `Prazos da audiência de ${date}`,
         title: 'Criar prazo contado para trás da audiência',
         intro: 'O prazo é contado para trás a partir do dia da audiência (excluído), em dias úteis, pulando feriados, dias sem expediente, suspensões e o recesso do Art. 220 CPC. A data nunca é adiada.',
         rule: 'Prazo',

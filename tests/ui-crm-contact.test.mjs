@@ -1,0 +1,191 @@
+// The contact page (#395): an interaction is logged from the header, from the history or from a follow-up.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { bundle } from './support/bundle.mjs';
+import { answerVisit, setPage } from './support/crm-inertia-stub.mjs';
+import { act, installDom, mount } from './support/dom.mjs';
+
+installDom();
+const React = await import('react');
+const alias = { '@inertiajs/react': 'tests/support/crm-inertia-stub.mjs' };
+const { default: ContactDetail } = await bundle(
+    'resources/js/pages/Erp/Crm/ContactDetail.tsx',
+    'ui-crm-contact',
+    alias,
+);
+
+const CONTACT = {
+    id: 3,
+    name: 'Marina Lopes',
+    email: 'marina@exemplo.test',
+    phone: '(11) 90000-0000',
+    contact_type: 'lead',
+    status: 'active',
+    source: 'website',
+    created_at: '2027-03-02T12:00:00Z',
+    anonymized_at: null,
+};
+const CALL = {
+    id: 9,
+    kind: 'ligacao',
+    direction: 'entrada',
+    occurred_at: '2027-03-03T15:00:00Z',
+    author: 'Ana Souza',
+    summary: 'Pediu um orçamento.',
+    corrected: false,
+    corrects_interaction_id: null,
+    opportunity_id: null,
+};
+const PAGE = {
+    firm: { name: 'Souza Advogados' },
+    contact: CONTACT,
+    subject: null,
+    description: null,
+    consents: [],
+    can_revoke: false,
+    can_erase: true,
+    retention_due: null,
+    interactions: { current_page: 1, data: [CALL], next_page_url: null },
+    can_log_interactions: true,
+    legal_interactions: true,
+    opportunities: [],
+    is_supervised: false,
+    assisted_ids: [],
+    assistant_options: null,
+    assistant_manager_id: 1,
+    opportunity_members: [],
+    can_edit_opportunities: false,
+    follow_ups: [],
+    can_manage_conflicts: false,
+    checklists: [],
+    checklist_templates: [],
+    portal_access: null,
+    can_manage_portal: false,
+};
+
+async function renderContact(props = {}, url = '/erp/crm/contacts/3') {
+    installDom();
+    const user = { name: 'Ana Souza', email: 'ana@escritorio.test' };
+    setPage({ url, props: { auth: { user, permissions: [] } } });
+    const page = (more) => React.createElement(ContactDetail, { ...PAGE, ...props, ...more });
+    const view = await mount(page());
+    return { update: (more) => view.rerender(page(more)) };
+}
+
+const dialog = () => document.querySelector('dialog[open]');
+const button = (label, root = document) =>
+    [...root.querySelectorAll('button')].find(
+        (node) => (node.getAttribute('aria-label') ?? node.textContent) === label,
+    );
+const press = (label, root) => act(() => button(label, root).click());
+const choose = (name, value) => act(() => document.querySelector(`input[name="${name}"][value="${value}"]`).click());
+const write = (selector, value) =>
+    act(() => {
+        const field = document.querySelector(selector);
+        const kind = field.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
+        Object.getOwnPropertyDescriptor(kind.prototype, 'value').set.call(field, value);
+        field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+const nextFrame = () => act(() => new Promise((done) => requestAnimationFrame(done)));
+const lines = () => [...document.querySelectorAll('[data-interaction]')].map((line) => line.dataset.interaction);
+const said = () =>
+    [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent).filter((words) => words !== '');
+const visits = () => globalThis.__INERTIA_VISITS__;
+
+async function fillCall() {
+    await choose('kind', 'ligacao');
+    await choose('direction', 'saida');
+    await write('#interaction-when', '2027-03-04T10:30');
+    await write('#interaction-summary', 'Confirmou o horário.');
+}
+
+await test('Contact: the button builds the form, and what is saved becomes a line of the history', async () => {
+    const view = await renderContact();
+    assert.equal(dialog(), null, 'no form until it is asked for');
+    await press('Registrar interação');
+    assert.equal(dialog().querySelector('h2').textContent, 'Registrar interação');
+    await fillCall();
+    await act(() => dialog().querySelector('button[type="submit"]').click());
+
+    const [visit] = visits();
+    assert.deepEqual([visit.method, visit.url], ['post', '/erp/crm/contacts/3/interactions']);
+    assert.deepEqual(visit.data, {
+        kind: 'ligacao',
+        direction: 'saida',
+        occurred_at: '2027-03-04T10:30',
+        summary: 'Confirmou o horário.',
+        for_scheduling: false,
+        corrects_interaction_id: null,
+        opportunity_id: null,
+    });
+
+    const saved = { ...CALL, id: 10, direction: 'saida', summary: 'Confirmou o horário.' };
+    await view.update({ interactions: { ...PAGE.interactions, data: [saved, CALL] } });
+    await act(() => answerVisit('onSuccess'));
+    assert.equal(dialog(), null);
+    assert.deepEqual(lines(), ['10', '9'], 'newest first');
+    assert.deepEqual(said(), ['Interação registrada.']);
+});
+
+await test('Contact: a refused interaction stays open with the focus on what is wrong', async () => {
+    await renderContact();
+    await press('Registrar interação');
+    await fillCall();
+    await act(() => dialog().querySelector('button[type="submit"]').click());
+    await act(() => answerVisit('onError', { summary: 'Escreva um resumo mais curto.' }));
+    await nextFrame();
+    const field = document.querySelector('#interaction-summary');
+    assert.ok(dialog(), 'the dialog waits for the correction');
+    assert.equal(field.getAttribute('aria-invalid'), 'true');
+    assert.equal(document.activeElement.id, 'interaction-summary');
+    assert.equal(field.value, 'Confirmou o horário.', 'nothing typed is lost');
+});
+
+await test('Contact: ?registrar=interacao, from a follow-up, arrives with the form open', async () => {
+    await renderContact({}, '/erp/crm/contacts/3?registrar=interacao');
+    assert.equal(dialog()?.querySelector('h2').textContent, 'Registrar interação');
+    assert.ok(dialog().contains(document.activeElement), 'and focused');
+});
+
+await test('Contact: the line above the history opens into the same form, in place', async () => {
+    await renderContact();
+    await press('Registrar uma ligação, um e-mail, uma nota…');
+    assert.equal(dialog(), null);
+    assert.equal(document.querySelectorAll('#interaction-form').length, 1);
+    await write('#interaction-summary', 'Rascunho');
+    await press('Cancelar');
+    assert.equal(document.querySelectorAll('#interaction-form').length, 0);
+    await press('Registrar interação');
+    assert.equal(document.querySelector('#interaction-summary').value, 'Rascunho', 'a draft waits for its author');
+});
+
+await test('Contact: a correction names the entry it corrects', async () => {
+    await renderContact();
+    const correct = [...document.querySelectorAll('[data-interaction="9"] button')].at(-1);
+    await act(() => correct.click());
+    assert.equal(dialog().querySelector('h2').textContent, 'Registrar correção');
+    assert.equal(document.querySelector('#interaction-when').value, '2027-03-03T12:00', 'in the time of Brasília');
+    await write('#interaction-summary', 'Pediu dois orçamentos.');
+    await act(() => dialog().querySelector('button[type="submit"]').click());
+    const { data } = visits()[0];
+    assert.deepEqual([data.corrects_interaction_id, data.summary], [9, 'Pediu dois orçamentos.']);
+});
+
+await test('Contact: who may not log interactions gets no form, not even by the address', async () => {
+    await renderContact({ can_log_interactions: false }, '/erp/crm/contacts/3?registrar=interacao');
+    assert.equal(dialog(), null);
+    assert.equal(button('Registrar interação'), undefined);
+    assert.deepEqual(lines(), ['9'], 'the history is there to read');
+});
+
+await test('Contact: erasing the data waits for a second, deliberate step', async () => {
+    await renderContact();
+    await press('Mais');
+    const erase = [...document.querySelectorAll('[role="menuitem"]')].at(-1);
+    await act(() => erase.click());
+    assert.equal(document.activeElement.textContent, 'Cancelar', 'the safe choice has the focus');
+    assert.deepEqual(visits(), []);
+    await act(() => dialog().querySelector('button[type="submit"]').click());
+    assert.deepEqual([visits()[0].method, visits()[0].url], ['post', '/erp/crm/contatos/3/eliminacao']);
+});

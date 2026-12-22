@@ -71,6 +71,12 @@ pub struct DashboardSummary {
     top: Vec<AlertRow>,
 }
 
+impl DashboardSummary {
+    pub fn open_count(&self) -> u64 {
+        self.open_count
+    }
+}
+
 fn filtered_alerts(user: &User, firm_id: i64, filters: &AlertFilters) -> laravel::db::Builder<StagnationAlert> {
     let mut query = visible_alerts(user.id, firm_id).filter(StagnationAlert::status.eq(status_of(filters)));
     if filters.scope == "mine" {

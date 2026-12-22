@@ -1,8 +1,11 @@
 import { useForm } from '@inertiajs/react';
-import { type FormEvent, type ReactNode, useId } from 'react';
+import type { FormEvent } from 'react';
+
+import { Button, FormField, Notice, Textarea, useConfirm } from '@/components/ui';
 
 import { explanationText } from '../../../i18n/caseActExplanations';
-import { Button, FormField, Textarea } from '../../ui';
+import CheckLine from '../cases/CheckLine';
+import { FormEnd } from '../cases/FormFromButton';
 import type { CaseActExplanationView } from './types';
 
 const t = explanationText.review;
@@ -10,40 +13,13 @@ const t = explanationText.review;
 type ApproveData = { approved_text: string; publish_to_portal: boolean; send_whatsapp: boolean };
 type ReviewErrors = Record<string, string | undefined>;
 
-function Checkbox({
-    checked,
-    onChange,
-    name,
-    children,
-}: {
-    checked: boolean;
-    onChange: (checked: boolean) => void;
-    name: string;
-    children: ReactNode;
-}) {
-    const id = useId();
-    return (
-        <div className="flex items-start gap-2 text-sm text-foreground">
-            <input
-                id={id}
-                name={name}
-                type="checkbox"
-                className="ax-focus-ring mt-0.5 size-4 shrink-0 accent-primary"
-                checked={checked}
-                onChange={(e) => onChange(e.target.checked)}
-            />
-            <label htmlFor={id}>{children}</label>
-        </div>
-    );
-}
-
 function Alert({ messages }: { messages: (string | undefined)[] }) {
     const shown = [...new Set(messages.filter(Boolean))];
     if (shown.length === 0) return null;
     return (
-        <p role="alert" className="text-sm font-medium text-danger">
+        <Notice tone="danger" role="alert">
             {shown.join(' ')}
-        </p>
+        </Notice>
     );
 }
 
@@ -53,23 +29,28 @@ function fallbackErrorMessages(errors: ReviewErrors, skipKeys: string[] = []): s
         .map(([, msg]) => msg as string);
 }
 
-function RejectButton({ caseId, explanation }: { caseId: number; explanation: CaseActExplanationView }) {
+type Props = { caseId: number; explanation: CaseActExplanationView; onDone: () => void };
+
+/** Asks first: a rejected explanation cannot be opened again. */
+function useReject({ caseId, explanation, onDone }: Props) {
     const form = useForm<Record<string, never>>({});
-    const errors = form.errors as ReviewErrors;
-    const reject = () => {
-        if (!window.confirm(t.rejectConfirm)) return;
-        // Always the revision of the latest render, so a stale tab gets the server's 409.
+    const confirm = useConfirm();
+    const reject = async () => {
+        const sure = await confirm({
+            title: t.rejectTitle,
+            description: t.rejectConfirm,
+            confirmLabel: t.reject,
+            tone: 'danger',
+        });
+        if (!sure) return;
+        // The revision on the screen, so a stale tab gets the server's 409.
         form.transform(() => ({ revision: explanation.revision }));
-        form.post(`/erp/juridico/cases/${caseId}/explicacoes/${explanation.id}/rejeitar`, { preserveScroll: true });
+        form.post(`/erp/juridico/cases/${caseId}/explicacoes/${explanation.id}/rejeitar`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
-    return (
-        <>
-            <Button type="button" variant="secondary" onClick={reject} disabled={form.processing}>
-                {form.processing ? t.rejecting : t.reject}
-            </Button>
-            <Alert messages={fallbackErrorMessages(errors)} />
-        </>
-    );
+    return { reject, rejecting: form.processing, errors: form.errors as ReviewErrors };
 }
 
 type Channel = 'publish_to_portal' | 'send_whatsapp';
@@ -83,30 +64,29 @@ function ChannelFields({
     setChannel: (field: Channel, value: boolean) => void;
 }) {
     return (
-        <fieldset className="space-y-2">
-            <legend className="sr-only">{t.channelsLegend}</legend>
-            <Checkbox
+        <fieldset className="grid gap-3 sm:grid-cols-2">
+            <legend className="mb-2 text-sm font-medium text-foreground">{t.channelsLegend}</legend>
+            <CheckLine
                 name="publish_to_portal"
                 checked={data.publish_to_portal}
-                onChange={(v) => setChannel('publish_to_portal', v)}
+                onChange={(value) => setChannel('publish_to_portal', value)}
             >
                 {t.publish}
-            </Checkbox>
-            <Checkbox
+            </CheckLine>
+            <CheckLine
                 name="send_whatsapp"
                 checked={data.send_whatsapp}
-                onChange={(v) => setChannel('send_whatsapp', v)}
+                onChange={(value) => setChannel('send_whatsapp', value)}
+                hint={t.whatsappHint}
             >
                 {t.whatsapp}
-            </Checkbox>
+            </CheckLine>
         </fieldset>
     );
 }
 
-type Props = { caseId: number; explanation: CaseActExplanationView };
-
 /** The approve form state; the payload always carries the revision of the latest render. */
-function useApproveForm({ caseId, explanation }: Props) {
+function useApproveForm({ caseId, explanation, onDone }: Props) {
     const form = useForm<ApproveData>({
         approved_text: explanation.approved_text ?? explanation.draft_text,
         publish_to_portal: explanation.status === 'draft' ? true : explanation.portal_visible,
@@ -122,33 +102,52 @@ function useApproveForm({ caseId, explanation }: Props) {
         }
         form.clearErrors();
         form.transform((data) => ({ ...data, revision: explanation.revision }));
-        form.post(`/erp/juridico/cases/${caseId}/explicacoes/${explanation.id}/aprovar`, { preserveScroll: true });
+        form.post(`/erp/juridico/cases/${caseId}/explicacoes/${explanation.id}/aprovar`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
     return { form, errors, approve };
 }
 
 /** Editable review of a draft (or a not-yet-sent approval): the lawyer edits the text, picks channels and approves. */
-export default function ExplanationReviewForm({ caseId, explanation }: Props) {
-    const { form, errors, approve } = useApproveForm({ caseId, explanation });
+export default function ExplanationReviewForm(props: Props) {
+    const { form, errors, approve } = useApproveForm(props);
+    const { reject, rejecting, errors: rejectErrors } = useReject(props);
+    const { data, setData, processing } = form;
     return (
-        <form onSubmit={approve} noValidate className="mt-3 space-y-3" data-review-form={explanation.id}>
+        <form onSubmit={approve} noValidate className="space-y-4" data-review-form={props.explanation.id}>
             <FormField label={t.textLabel} hint={t.textHint} error={errors.approved_text} required>
                 <Textarea
                     name="approved_text"
                     rows={6}
                     maxLength={4000}
-                    value={form.data.approved_text}
-                    onChange={(e) => form.setData('approved_text', e.target.value)}
+                    value={data.approved_text}
+                    onChange={(event) => setData('approved_text', event.target.value)}
                 />
             </FormField>
-            <ChannelFields data={form.data} setChannel={(field, value) => form.setData(field, value)} />
+            <ChannelFields data={data} setChannel={(field, value) => setData(field, value)} />
             <Alert messages={fallbackErrorMessages(errors, ['approved_text'])} />
-            <div className="flex flex-wrap items-start gap-2">
-                <Button type="submit" disabled={form.processing}>
-                    {form.processing ? t.approving : form.data.send_whatsapp ? t.approveAndSend : t.approve}
+            <Alert messages={fallbackErrorMessages(rejectErrors)} />
+            <FormEnd
+                onCancel={props.onDone}
+                start={
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-danger!"
+                        onClick={reject}
+                        loading={rejecting}
+                        loadingLabel={t.rejecting}
+                    >
+                        {t.reject}
+                    </Button>
+                }
+            >
+                <Button type="submit" size="sm" loading={processing} loadingLabel={t.approving}>
+                    {data.send_whatsapp ? t.approveAndSend : t.approve}
                 </Button>
-                <RejectButton caseId={caseId} explanation={explanation} />
-            </div>
+            </FormEnd>
         </form>
     );
 }

@@ -1,15 +1,16 @@
-import { Head, router, usePage } from '@inertiajs/react';
-import { useState, type FormEvent } from 'react';
+import { Head, router } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
 
-import { AgendaFilterForm, initialDraft } from '../../../components/agenda/AgendaFilterForm';
-import { AgendaToolbar } from '../../../components/agenda/AgendaToolbar';
-
+import { AgendaFilterBar, useAgendaFilters } from '../../../components/agenda/AgendaFilterBar';
+import { AgendaList } from '../../../components/agenda/AgendaList';
+import { AgendaActions, AgendaToolbar } from '../../../components/agenda/AgendaToolbar';
 import AppointmentDialog from '../../../components/agenda/AppointmentDialog';
-import { ListView, WeekView } from '../../../components/agenda/AgendaViews';
+import { addDays } from '../../../components/agenda/dates';
+import { asItem, ItemDialog } from '../../../components/agenda/ItemDialog';
+import { itemsInWords } from '../../../components/agenda/kinds';
+import { agendaStrings as t } from '../../../components/agenda/strings';
 import TaskBoard from '../../../components/agenda/TaskBoard';
 import TaskDialog from '../../../components/agenda/TaskDialog';
-import { addDays, formatPlainDate } from '../../../components/agenda/dates';
-import { agendaStrings as t } from '../../../components/agenda/strings';
 import type {
     AgendaFilters,
     AgendaItem,
@@ -20,7 +21,9 @@ import type {
     MemberOption,
     TaskCard,
 } from '../../../components/agenda/types';
-import { buttonClass } from '../../../components/agenda/ui';
+import { WeekView } from '../../../components/agenda/week/WeekView';
+import { FlashStatus } from '../../../components/deadlines/surface';
+import { Button, EmptyState, type Filters } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
@@ -43,190 +46,158 @@ const AREA_PATHS: Record<Area, string> = {
     adm: '/erp/adm/agenda',
 };
 
-type Query = Record<string, string>;
+/** What is open over the page. Without a record, the form makes a new one. */
+type Open =
+    | { form: 'task'; task: TaskCard | null }
+    | { form: 'appointment'; appointment: AppointmentItem | null }
+    | { form: null; item: AgendaItem };
 
-function queryFor(
-    filters: AgendaFilters,
-    routeArea: Area,
-    overrides: Partial<Record<keyof AgendaFilters, string | null>> = {},
-): Query {
-    const merged: Record<string, string | number | null> = { ...filters, ...overrides };
-    if (merged.area === routeArea) {
-        merged.area = null;
+/** Forms for what is edited here; everything else, and everyone who may only read, gets the facts. */
+function openingOf(item: AgendaItem, { tasks, permissions }: Props): Open {
+    if (!permissions.can_manage) return { form: null, item };
+    if (item.kind === 'appointment') return { form: 'appointment', appointment: item };
+    const task = item.kind === 'task' && tasks.find(({ id }) => id === item.id);
+    return task ? { form: 'task', task } : { form: null, item };
+}
+
+function AgendaDialogs({ props, open, onClose }: { props: Props; open: Open | null; onClose: () => void }) {
+    const { filters, route_area, members, cases, today, tasks, current_user_id, permissions } = props;
+    if (!open) return null;
+    if (open.form === null) {
+        const task = tasks.find(({ id }) => open.item.kind === 'task' && id === open.item.id);
+        return <ItemDialog item={open.item} task={task} onClose={onClose} />;
     }
-    if (merged.view === 'board') {
-        merged.view = null;
-    }
-    return Object.fromEntries(
-        Object.entries(merged).filter(
-            (entry): entry is [string, string | number] => entry[1] !== null && entry[1] !== '',
-        ),
-    ) as Query;
-}
-
-type Dialog =
-    | { type: 'task'; task: TaskCard | null }
-    | { type: 'appointment'; appointment: AppointmentItem | null }
-    | null;
-
-type SetDialog = (dialog: Dialog) => void;
-
-interface PeriodProps {
-    props: Props;
-    visit: (query: Query) => void;
-    setDialog: SetDialog;
-}
-
-function WeekNav({ props, visit }: Omit<PeriodProps, 'setDialog'>) {
-    const { filters, route_area, range, today } = props;
-    const go = (week: string) => visit(queryFor(filters, route_area, { week }));
-    return (
-        <div className="flex gap-2">
-            <button type="button" className={buttonClass.small} onClick={() => go(addDays(range.start, -7))}>
-                {t.actions.previousWeek}
-            </button>
-            <button type="button" className={buttonClass.small} onClick={() => go(today)}>
-                {t.actions.thisWeek}
-            </button>
-            <button type="button" className={buttonClass.small} onClick={() => go(addDays(range.start, 7))}>
-                {t.actions.nextWeek}
-            </button>
-        </div>
-    );
-}
-
-/** Week grid or day list for the selected period. */
-function PeriodSection({ props, visit, setDialog }: PeriodProps) {
-    const { filters, range, today, items, permissions } = props;
-    const viewProps = {
-        items,
-        start: range.start,
-        end: range.end,
-        today,
-        canManage: permissions.can_manage,
-        onEditAppointment: (appointment: AppointmentItem) => setDialog({ type: 'appointment', appointment }),
-    };
-    return (
-        <section aria-labelledby="agenda-period" className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="agenda-period" className="text-sm font-semibold text-foreground tabular-nums">
-                    {t.agenda.period(formatPlainDate(range.start), formatPlainDate(range.end))}
-                </h2>
-                {filters.view === 'week' && <WeekNav props={props} visit={visit} />}
-            </div>
-            {filters.view === 'week' ? <WeekView {...viewProps} /> : <ListView {...viewProps} />}
-        </section>
-    );
-}
-
-function AgendaDialogs({ props, dialog, setDialog }: { props: Props; dialog: Dialog; setDialog: SetDialog }) {
-    const { filters, route_area, members, cases, today, current_user_id, permissions } = props;
     const defaultArea: Area = filters.area === 'all' ? route_area : filters.area;
-    const shared = { defaultArea, members, cases, canViewCases: permissions.can_view_cases };
-    const onClose = () => setDialog(null);
-    if (dialog?.type === 'task') {
-        return <TaskDialog key={dialog.task?.id ?? 'new'} task={dialog.task} {...shared} onClose={onClose} />;
-    }
-    if (dialog?.type === 'appointment') {
-        return (
-            <AppointmentDialog
-                key={dialog.appointment?.id ?? 'new'}
-                appointment={dialog.appointment}
-                defaultStart={today}
-                currentUserId={current_user_id}
-                {...shared}
-                onClose={onClose}
-            />
-        );
-    }
-    return null;
-}
-
-function StatusNotice() {
-    const { status } = usePage<{ status?: string }>().props;
-    if (typeof status !== 'string' || !status) {
-        return null;
-    }
+    const shared = { defaultArea, members, cases, canViewCases: permissions.can_view_cases, onClose };
+    if (open.form === 'task') return <TaskDialog key={open.task?.id ?? 'new'} task={open.task} {...shared} />;
     return (
-        <div
-            role="status"
-            className="rounded-card border border-success bg-success-subtle px-4 py-3 text-sm text-success-emphasis"
-        >
-            {status}
-        </div>
-    );
-}
-
-function useAgendaNavigation(props: Props) {
-    const { filters, route_area } = props;
-    const path = AREA_PATHS[route_area];
-    const [draft, setDraft] = useState(() => initialDraft(filters));
-    const visit = (query: Query) => router.get(path, query, { preserveScroll: true });
-
-    const applyFilters = (e: FormEvent) => {
-        e.preventDefault();
-        visit(
-            queryFor(filters, route_area, {
-                area: draft.area,
-                assignee: draft.assignee || null,
-                from: draft.from || null,
-                to: draft.to || null,
-                legal_case_id: draft.legal_case_id || null,
-            }),
-        );
-    };
-
-    const viewHref = (view: AgendaView) => {
-        const search = new URLSearchParams(queryFor(filters, route_area, { view })).toString();
-        return search ? `${path}?${search}` : path;
-    };
-
-    return { path, draft, setDraft, visit, applyFilters, viewHref };
-}
-
-function AgendaContent({ props, visit, setDialog }: PeriodProps) {
-    if (props.filters.view !== 'board') {
-        return <PeriodSection props={props} visit={visit} setDialog={setDialog} />;
-    }
-    return (
-        <TaskBoard
-            tasks={props.tasks}
-            canManage={props.permissions.can_manage}
-            onEdit={(task) => setDialog({ type: 'task', task })}
+        <AppointmentDialog
+            key={open.appointment?.id ?? 'new'}
+            appointment={open.appointment}
+            defaultStart={today}
+            currentUserId={current_user_id}
+            {...shared}
         />
     );
 }
 
+/** Moving between views and weeks. What was filtered goes along; the week keeps its own days. */
+function useAgendaVisits({ filters, route_area, range, today }: Props) {
+    const path = AREA_PATHS[route_area];
+    const bar = useAgendaFilters(path, route_area, filters);
+    const [pending, setPending] = useState<AgendaView | null>(null);
+
+    const visit = (view: AgendaView, week: string | null) => {
+        const { area, from, to, ...who } = bar.values;
+        const days = view === 'week' ? { week } : { from, to, week };
+        const asked = { ...who, ...days, area: area === route_area ? '' : area, view: view === 'board' ? '' : view };
+        const query = Object.fromEntries(Object.entries(asked).filter(([, value]) => value)) as Record<string, string>;
+        setPending(view);
+        router.get(path, query, {
+            preserveScroll: true,
+            preserveState: true,
+            onFinish: ({ interrupted }) => {
+                if (!interrupted) setPending(null);
+            },
+        });
+    };
+    const onWeek = {
+        previous: () => visit('week', addDays(range.start, -7)),
+        next: () => visit('week', addDays(range.start, 7)),
+        today: () => visit('week', today),
+    };
+    return { bar, chosen: pending ?? filters.view, choose: (view: AgendaView) => visit(view, filters.week), onWeek };
+}
+
+/** "5 em aberto, 1 atrasada, 1 vence hoje" */
+function tasksInWords(tasks: TaskCard[], today: string): string {
+    const open = tasks.filter(({ status }) => status !== 'done');
+    const late = open.filter(({ due_on }) => due_on !== null && due_on < today).length;
+    const now = open.filter(({ due_on }) => due_on === today).length;
+    return [
+        `${open.length} ${t.board.open}`,
+        late > 0 && `${late} ${t.board.late(late)}`,
+        now > 0 && `${now} ${t.board.today(now)}`,
+    ]
+        .filter(Boolean)
+        .join(', ');
+}
+
+function summaryOf({ filters, tasks, items, today }: Props): string {
+    if (filters.view === 'board') return tasks.length === 0 ? t.board.none : tasksInWords(tasks, today);
+    if (items.length > 0) return itemsInWords(items);
+    return filters.view === 'week' ? t.agenda.emptyWeek : t.agenda.empty;
+}
+
+function NothingListed({ filters }: { filters: Filters }) {
+    const clear = filters.active && (
+        <Button variant="secondary" onClick={filters.clear}>
+            {t.filters.clear}
+        </Button>
+    );
+    return <EmptyState title={t.agenda.empty} action={clear} />;
+}
+
+function AgendaContent({
+    props,
+    bar,
+    onOpen,
+}: {
+    props: Props;
+    bar: Filters;
+    onOpen: (open: Open) => void;
+}): ReactNode {
+    const { filters, tasks, items, range, today, permissions } = props;
+    if (filters.view === 'board') {
+        return (
+            <TaskBoard
+                tasks={tasks}
+                today={today}
+                showArea={filters.area === 'all'}
+                canManage={permissions.can_manage}
+                onOpen={(task) => onOpen(openingOf(asItem(task), props))}
+            />
+        );
+    }
+    const view = { items, ...range, today, onOpen: (item: AgendaItem) => onOpen(openingOf(item, props)) };
+    if (filters.view === 'week') return <WeekView {...view} />;
+    return items.length === 0 ? <NothingListed filters={bar} /> : <AgendaList {...view} />;
+}
+
 export default function AgendaIndex(props: Props) {
-    const { firm, filters, members, cases, current_user_id, permissions } = props;
-    const nav = useAgendaNavigation(props);
-    const [dialog, setDialog] = useState<Dialog>(null);
+    const { firm, filters, range, members, cases, current_user_id, permissions } = props;
+    const { bar, chosen, choose, onWeek } = useAgendaVisits(props);
+    const [open, setOpen] = useState<Open | null>(null);
+    const { view } = filters;
+    const actions = (
+        <AgendaActions
+            canManage={permissions.can_manage}
+            onNewAppointment={() => setOpen({ form: 'appointment', appointment: null })}
+            onNewTask={() => setOpen({ form: 'task', task: null })}
+        />
+    );
+    const period = view === 'board' ? undefined : { ...range, onWeek: view === 'week' ? onWeek : undefined };
 
     return (
-        <ErpLayout firmName={firm.name} title={t.title}>
+        <ErpLayout firmName={firm.name} title={t.title} description={summaryOf(props)} actions={actions}>
             <Head title={`${t.title} — ActaZ`} />
-            <div className="flex flex-col gap-6">
-                <StatusNotice />
-                <AgendaToolbar
-                    currentView={filters.view}
-                    viewHref={nav.viewHref}
-                    canManage={permissions.can_manage}
-                    onNewAppointment={() => setDialog({ type: 'appointment', appointment: null })}
-                    onNewTask={() => setDialog({ type: 'task', task: null })}
-                />
-                <AgendaFilterForm
-                    draft={nav.draft}
-                    setDraft={nav.setDraft}
-                    onSubmit={nav.applyFilters}
-                    clearHref={nav.path}
+            <div className="space-y-4">
+                <FlashStatus className="" />
+                <AgendaToolbar chosen={chosen} onChoose={choose} period={period} />
+                <AgendaFilterBar
+                    filters={bar}
+                    view={view}
                     members={members}
                     cases={cases}
                     currentUserId={current_user_id}
                     canViewCases={permissions.can_view_cases}
                 />
-                <AgendaContent props={props} visit={nav.visit} setDialog={setDialog} />
+                {/* A view of its own: the last one leaves as the next comes in where it stood. */}
+                <div key={view}>
+                    <AgendaContent props={props} bar={bar} onOpen={setOpen} />
+                </div>
             </div>
-            <AgendaDialogs props={props} dialog={dialog} setDialog={setDialog} />
+            <AgendaDialogs props={props} open={open} onClose={() => setOpen(null)} />
         </ErpLayout>
     );
 }

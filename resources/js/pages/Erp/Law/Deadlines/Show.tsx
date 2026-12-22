@@ -1,22 +1,20 @@
 import { Head, usePage } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
 
+import { AssigneeCard } from '../../../../components/deadlines/show/AssigneeCard';
 import {
-    type DeadlineDetail,
-    DeadlineSummary,
-    WorkflowSteps,
+    DeadlineCalculation,
+    DeadlineContext,
+    DeadlineDates,
 } from '../../../../components/deadlines/show/DeadlineSummary';
-import { ProofsTable, type ProofRow } from '../../../../components/deadlines/show/ProofsTable';
-import { AssignForm, CheckSection, FilingForm, StartForm } from '../../../../components/deadlines/show/WorkflowForms';
-import { BackLink, FlashStatus, Notice, SectionCard } from '../../../../components/deadlines/surface';
+import { NextStep } from '../../../../components/deadlines/show/NextStep';
+import { ProofList } from '../../../../components/deadlines/show/ProofList';
+import { StepLine } from '../../../../components/deadlines/show/StepLine';
+import type { Abilities, DeadlineDetail, ProofRow } from '../../../../components/deadlines/show/types';
+import { FlashStatus, Notice } from '../../../../components/deadlines/surface';
+import WorkflowStatusBadge from '../../../../components/deadlines/WorkflowStatusBadge';
+import { Badge, Section } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
-
-interface Abilities {
-    assign: boolean;
-    start: boolean;
-    file: boolean;
-    check: boolean;
-    is_filer: boolean;
-}
 
 interface Props {
     firm: { id: number; name: string };
@@ -29,57 +27,84 @@ interface Props {
     max_proof_kilobytes: number;
 }
 
-function Notices({ warning }: { warning: string | null }) {
+function Notices({ warning, deadline, abilities }: Pick<Props, 'warning' | 'deadline' | 'abilities'>) {
     const workflowError = usePage<{ errors?: Record<string, string> }>().props.errors?.workflow;
     return (
         <>
-            <FlashStatus />
+            <FlashStatus className="" />
             {warning && (
-                <Notice tone="warning" role="alert" className="mb-4">
+                <Notice tone="warning" role="alert">
                     {warning}
                 </Notice>
             )}
             {workflowError && (
-                <Notice tone="danger" role="alert" className="mb-4">
+                <Notice tone="danger" role="alert">
                     {workflowError}
+                </Notice>
+            )}
+            {deadline.workflow_status === 'filed' && abilities.is_filer && (
+                <Notice tone="info" role="note">
+                    Você registrou este protocolo. A conferência (dupla checagem) deve ser feita por outra pessoa.
                 </Notice>
             )}
         </>
     );
 }
 
-function WorkflowActions({ deadline, assignable, abilities, max_proof_kilobytes }: Props) {
-    const base = `/erp/juridico/prazos/${deadline.id}`;
+/** Under the title: where the deadline stands and which case it belongs to. */
+function Standing({ deadline }: Pick<Props, 'deadline'>) {
     return (
-        <div className="grid gap-6 lg:grid-cols-2">
-            {abilities.assign && <AssignForm base={base} assigneeId={deadline.assignee_id} assignable={assignable} />}
-            {abilities.start && <StartForm base={base} />}
-            {abilities.file && <FilingForm base={base} maxProofKilobytes={max_proof_kilobytes} />}
-            {deadline.workflow_status === 'filed' && abilities.is_filer && (
-                <Notice tone="info" role="note" className="p-6">
-                    Você registrou este protocolo. A conferência (dupla checagem) deve ser feita por outra pessoa.
-                </Notice>
+        <div className="flex max-w-[30rem] items-start gap-3 min-[1400px]:max-w-none">
+            {deadline.cancelled_on ? (
+                <Badge>Cancelado</Badge>
+            ) : (
+                <WorkflowStatusBadge status={deadline.workflow_status} />
             )}
-            {abilities.check && <CheckSection base={base} />}
+            <DeadlineContext deadline={deadline} />
+        </div>
+    );
+}
+
+function Details({ deadline, proofs, children }: Pick<Props, 'deadline' | 'proofs'> & { children: ReactNode }) {
+    return (
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="space-y-5">
+                <DeadlineDates deadline={deadline} />
+                {deadline.calculation && <DeadlineCalculation calculation={deadline.calculation} />}
+                <Section title="Comprovantes de protocolo">
+                    <ProofList proofs={proofs} />
+                </Section>
+            </div>
+            <div className="xl:sticky xl:top-20">{children}</div>
         </div>
     );
 }
 
 export default function DeadlineShow(props: Props) {
-    const { firm, deadline, proofs, warning } = props;
+    const { firm, deadline, proofs, assignable, abilities, max_proof_kilobytes } = props;
+    const [assigning, setAssigning] = useState(false);
+    const nextStep = { deadline, proofs, abilities, maxProofKilobytes: max_proof_kilobytes };
     return (
-        <ErpLayout firmName={firm.name} title="Prazo">
+        <ErpLayout
+            firmName={firm.name}
+            title={deadline.title}
+            description={<Standing deadline={deadline} />}
+            actions={<NextStep {...nextStep} onAssign={() => setAssigning(true)} />}
+        >
             <Head title={`${deadline.title} — Prazo — ActaZ`} />
-            <BackLink href="/erp/juridico/prazos">← Voltar para Prazos</BackLink>
-            <Notices warning={warning} />
-
-            <DeadlineSummary deadline={deadline} />
-            <WorkflowSteps deadline={deadline} />
-            <WorkflowActions {...props} />
-
-            <SectionCard id="proofs-title" title="Comprovantes de protocolo" className="mt-6">
-                <ProofsTable proofs={proofs} />
-            </SectionCard>
+            <div className="space-y-5">
+                <Notices {...props} />
+                <StepLine status={deadline.workflow_status} cancelledOn={deadline.cancelled_on} />
+                <Details deadline={deadline} proofs={proofs}>
+                    <AssigneeCard
+                        deadline={deadline}
+                        members={assignable}
+                        canAssign={abilities.assign}
+                        open={assigning}
+                        onOpenChange={setAssigning}
+                    />
+                </Details>
+            </div>
         </ErpLayout>
     );
 }

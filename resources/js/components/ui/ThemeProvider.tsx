@@ -1,4 +1,13 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+    createContext,
+    type ReactNode,
+    useCallback,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useState,
+} from 'react';
 
 import {
     applyTheme,
@@ -11,6 +20,7 @@ import {
     watchSystemTheme,
     writeThemePreference,
 } from '../../lib/theme';
+import { dissolve } from '../motion/dissolve';
 
 type ThemeContextValue = {
     preference: ThemePreference;
@@ -37,21 +47,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         setHydrated(true);
         return watchSystemTheme(setSystemDark);
     }, []);
-    useEffect(() => {
+    // A layout effect: the new look must be on the page when the dissolve takes its picture.
+    useLayoutEffect(() => {
         if (hydrated) applyTheme(document.documentElement, preference, resolvedTheme);
     }, [hydrated, preference, resolvedTheme]);
     // Each ERP page mounts its own shell, so the next page's [data-ui-app] is already in the DOM
     // when this cleanup runs: keep the theme then (no light flash); clear it only on leaving the app.
     useEffect(
         () => () => {
-            if (!document.querySelector('[data-ui-app]')) clearTheme(document.documentElement);
+            /* A panel folding away is only a copy of the shell's look, not a shell. */
+            const shell = document.querySelector('[data-ui-app]:not(.ax-exit-layer)');
+            if (!shell) clearTheme(document.documentElement);
         },
         [],
     );
 
     const setPreference = useCallback((next: ThemePreference) => {
         writeThemePreference(next);
-        setPreferenceState(next);
+        dissolve(() => setPreferenceState(next));
     }, []);
 
     const value = useMemo(

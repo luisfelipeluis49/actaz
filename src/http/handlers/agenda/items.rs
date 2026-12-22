@@ -110,23 +110,16 @@ pub async fn collect(scope: &AgendaScope, start: civil::Date, end: civil::Date) 
     items.extend(collect_appointments(scope, start, end).await?);
     items.extend(collect_task_due_dates(scope, start, end).await?);
     items.extend(collect_deadline_dates(scope, start, end).await?);
-    items.extend(collect_court_events(scope, start, end).await?);
+    items.extend(super::court::collect_court_events(scope, start, end).await?);
 
-    items.sort_by_key(AgendaItem::sort_key);
+    sort(&mut items);
 
     Ok(items)
 }
 
-/// Only the hearings and expert examinations, sorted by date.
-pub async fn collect_court_events(
-    scope: &AgendaScope,
-    start: civil::Date,
-    end: civil::Date,
-) -> laravel::Result<Vec<AgendaItem>> {
-    let mut items = collect_hearings(scope, start, end).await?;
-    items.extend(collect_expert_examination_dates(scope, start, end).await?);
+/// By day: deadlines, tasks, all-day items, then by time.
+pub fn sort(items: &mut [AgendaItem]) {
     items.sort_by_key(AgendaItem::sort_key);
-    Ok(items)
 }
 
 async fn collect_appointments(
@@ -303,6 +296,11 @@ pub struct HearingItem {
     pub date: civil::Date,
     pub start_time: String,
     pub end_time: Option<String>,
+    /// The instants behind the times above, for Início (#392); the agenda page does not receive them.
+    #[serde(skip)]
+    pub starts_at: Timestamp,
+    #[serde(skip)]
+    pub ends_at: Option<Timestamp>,
     pub hearing_type: String,
     pub mode: String,
     pub status: String,
@@ -324,6 +322,9 @@ pub struct ExpertExaminationItem {
     /// `examination` (data da perícia) or `report_due` (prazo do laudo).
     pub examination_event: &'static str,
     pub time: Option<String>,
+    /// The instant behind `time`, for Início (#392); the agenda page does not receive it.
+    #[serde(skip)]
+    pub starts_at: Option<Timestamp>,
     pub place: Option<String>,
     pub status: String,
     pub legal_case_id: i64,
@@ -344,7 +345,7 @@ fn is_visible_case(scope: &AgendaScope, legal_case_id: i64) -> bool {
     scope.case_titles.contains_key(&legal_case_id)
 }
 
-async fn collect_hearings(
+pub(super) async fn collect_hearings(
     scope: &AgendaScope,
     start: civil::Date,
     end: civil::Date,
@@ -384,6 +385,8 @@ fn hearing_item(scope: &AgendaScope, hearing: Hearing) -> laravel::Result<Agenda
         date: starts.date(),
         start_time: starts.strftime("%H:%M").to_string(),
         end_time: ends.map(|e| e.strftime("%H:%M").to_string()),
+        starts_at: hearing.starts_at,
+        ends_at: hearing.ends_at,
         case_title: scope.case_title(Some(hearing.legal_case_id)),
         responsible_name: scope.member_name(hearing.responsible_user_id),
         id: hearing.id,
@@ -398,7 +401,7 @@ fn hearing_item(scope: &AgendaScope, hearing: Hearing) -> laravel::Result<Agenda
 }
 
 /// Report due dates are shown as typed in (ordered by the court), never computed.
-async fn collect_expert_examination_dates(
+pub(super) async fn collect_expert_examination_dates(
     scope: &AgendaScope,
     start: civil::Date,
     end: civil::Date,
@@ -477,6 +480,7 @@ fn examination_item(
         area: "law",
         date,
         examination_event,
+        starts_at: examination.examination_at.filter(|_| time.is_some()),
         time,
         place: examination.examination_place.clone(),
         status: examination.status.clone(),

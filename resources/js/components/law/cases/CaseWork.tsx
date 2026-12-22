@@ -1,17 +1,13 @@
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
+import { type ReactNode, useState } from 'react';
 
-import {
-    activityLabels,
-    caseFieldLabels,
-    caseStatusLabels,
-    deadlineKindLabels,
-    formatIsoDateBR,
-    formatTimestampBR,
-    labelFor,
-    taskStatusLabels,
-} from '../../../i18n/cases';
+import { Reveal } from '@/components/motion';
+import { Avatar, Badge, type BadgeTone, Section } from '@/components/ui';
+
+import { dayInSaoPaulo, deadlineKindLabels, formatIsoDateBR, labelFor, taskStatusLabels } from '../../../i18n/cases';
 import { PublicationReviewWarning } from '../../deadlines/PublicationReviews';
-import { Section } from './DossierParts';
+import DateRow from './DateRow';
+import { fatalState, plural } from './dateState';
+import MoreButton from './MoreButton';
 
 export interface DeadlineRow {
     id: number;
@@ -34,132 +30,129 @@ export interface TaskRow {
     assignee_name: string | null;
 }
 
-export interface ActivityRow {
-    id: number;
-    action: string;
-    user_name: string | null;
-    metadata: { fields?: string[]; from?: string; to?: string } & Record<string, unknown>;
-    created_at: string;
-}
+const LIST = 'divide-y divide-border';
 
-/** Today in São Paulo as `yyyy-MM-dd`, to compare with the ISO fatal dates. */
-function todayInSaoPaulo(): string {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-}
-
-function DeadlineState({ deadline, today }: { deadline: DeadlineRow; today: string }) {
-    if (deadline.cancelled_at) return <span className="text-foreground-muted">Cancelado</span>;
-    if (deadline.completed_at) return <span className="text-success">Cumprido</span>;
-    if (deadline.fatal_deadline < today) return <span className="font-medium text-danger">Vencido</span>;
-    return <span className="text-foreground">Em aberto</span>;
-}
-
-function DeadlineRowView({ deadline, today }: { deadline: DeadlineRow; today: string }) {
+/** What no longer needs anyone, out of the way until someone asks for it. */
+function Settled({ words, children }: { words: string; children: ReactNode }) {
+    const [open, setOpen] = useState(false);
     return (
-        <TableRow>
-            <TableCell className="font-medium">
-                {deadline.title}
-                <PublicationReviewWarning reviewId={deadline.publication_review_id} />
-            </TableCell>
-            <TableCell className="text-foreground-muted">{labelFor(deadlineKindLabels, deadline.kind)}</TableCell>
-            <TableCell className="text-foreground-muted tabular-nums">
-                {formatIsoDateBR(deadline.soft_deadline)}
-            </TableCell>
-            <TableCell className="font-medium tabular-nums">{formatIsoDateBR(deadline.fatal_deadline)}</TableCell>
-            <TableCell>
-                <DeadlineState deadline={deadline} today={today} />
-            </TableCell>
-        </TableRow>
+        <>
+            {open && (
+                <Reveal>
+                    <ul className={`${LIST} border-t border-border`}>{children}</ul>
+                </Reveal>
+            )}
+            <div className="mt-3 -mb-1.5">
+                <MoreButton open={open} onToggle={() => setOpen(!open)}>
+                    {open ? `Ocultar ${words}` : `Mostrar ${words}`}
+                </MoreButton>
+            </div>
+        </>
+    );
+}
+
+export const isOpenDeadline = ({ completed_at, cancelled_at }: DeadlineRow) => !completed_at && !cancelled_at;
+export const isOpenTask = ({ status }: TaskRow) => status !== 'done';
+
+function DeadlineBadge({ deadline, today }: { deadline: DeadlineRow; today: string }) {
+    if (deadline.cancelled_at) return <Badge>Cancelado</Badge>;
+    if (deadline.completed_at) return <Badge tone="success">Cumprido</Badge>;
+    const { tone, label } = fatalState(deadline.fatal_deadline, today);
+    return <Badge tone={tone}>{label}</Badge>;
+}
+
+/** A deadline of the case: its fatal day, what has to be done and how much time is left. */
+export function DeadlineItem({ deadline, today }: { deadline: DeadlineRow; today: string }) {
+    const { id, title, kind, soft_deadline, fatal_deadline, publication_review_id } = deadline;
+    return (
+        <DateRow
+            date={fatal_deadline}
+            tone={isOpenDeadline(deadline) ? fatalState(fatal_deadline, today).tone : 'neutral'}
+            title={title}
+            href={`/erp/juridico/prazos/${id}`}
+            detail={
+                <>
+                    <p className="tabular-nums">
+                        {labelFor(deadlineKindLabels, kind)} · fatal {formatIsoDateBR(fatal_deadline)} · interno{' '}
+                        {formatIsoDateBR(soft_deadline)}
+                    </p>
+                    {publication_review_id && (
+                        <div className="relative z-10 w-fit">
+                            <PublicationReviewWarning reviewId={publication_review_id} />
+                        </div>
+                    )}
+                </>
+            }
+            end={<DeadlineBadge deadline={deadline} today={today} />}
+        />
     );
 }
 
 export function DeadlinesSection({ deadlines }: { deadlines: DeadlineRow[] }) {
-    const today = todayInSaoPaulo();
+    const today = dayInSaoPaulo();
+    const open = deadlines.filter(isOpenDeadline);
+    const settled = deadlines.filter((deadline) => !isOpenDeadline(deadline));
+    const item = (deadline: DeadlineRow) => <DeadlineItem key={deadline.id} deadline={deadline} today={today} />;
     return (
         <Section title="Prazos" id="case-deadlines">
-            {deadlines.length === 0 ? (
-                <p className="text-sm text-foreground-muted">Nenhum prazo vinculado a este caso.</p>
-            ) : (
-                <Table caption="Prazos do caso" captionHidden>
-                    <TableHead>
-                        <tr>
-                            <TableHeaderCell>Prazo</TableHeaderCell>
-                            <TableHeaderCell>Tipo</TableHeaderCell>
-                            <TableHeaderCell>Prazo interno</TableHeaderCell>
-                            <TableHeaderCell>Prazo fatal</TableHeaderCell>
-                            <TableHeaderCell>Situação</TableHeaderCell>
-                        </tr>
-                    </TableHead>
-                    <TableBody>
-                        {deadlines.map((deadline) => (
-                            <DeadlineRowView key={deadline.id} deadline={deadline} today={today} />
-                        ))}
-                    </TableBody>
-                </Table>
+            {open.length === 0 && (
+                <p className="text-sm text-foreground-muted">
+                    {deadlines.length === 0 ? 'Nenhum prazo vinculado a este caso.' : 'Nenhum prazo em aberto.'}
+                </p>
+            )}
+            {open.length > 0 && <ul className={`-my-3 ${LIST}`}>{open.map(item)}</ul>}
+            {settled.length > 0 && (
+                <Settled words={plural(settled.length, 'prazo encerrado', 'prazos encerrados')}>
+                    {settled.map(item)}
+                </Settled>
             )}
         </Section>
+    );
+}
+
+const TASK_TONES: Record<string, BadgeTone> = { todo: 'neutral', in_progress: 'info', done: 'success' };
+
+function TaskItem({ task, today }: { task: TaskRow; today: string }) {
+    const { title, status, due_on, assignee_name } = task;
+    const late = isOpenTask(task) && due_on !== null && due_on <= today;
+    return (
+        <DateRow
+            date={due_on}
+            tone={late ? 'danger' : 'neutral'}
+            title={title}
+            detail={
+                <p className="tabular-nums">
+                    {due_on ? `Vence em ${formatIsoDateBR(due_on)}` : 'Sem vencimento'}
+                    {assignee_name ? '' : ' · sem responsável'}
+                </p>
+            }
+            end={
+                <>
+                    <Badge tone={TASK_TONES[status]}>{labelFor(taskStatusLabels, status)}</Badge>
+                    {assignee_name && <Avatar name={assignee_name} named />}
+                </>
+            }
+        />
     );
 }
 
 export function TasksSection({ tasks }: { tasks: TaskRow[] }) {
+    const today = dayInSaoPaulo();
+    const open = tasks.filter(isOpenTask);
+    const done = tasks.filter((task) => !isOpenTask(task));
+    const item = (task: TaskRow) => <TaskItem key={task.id} task={task} today={today} />;
     return (
         <Section title="Tarefas" id="case-tasks">
-            {tasks.length === 0 ? (
-                <p className="text-sm text-foreground-muted">Nenhuma tarefa vinculada a este caso.</p>
-            ) : (
-                <ul className="divide-y divide-border">
-                    {tasks.map((task) => (
-                        <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                            <span className="font-medium text-foreground">{task.title}</span>
-                            <span className="text-foreground-muted">
-                                {labelFor(taskStatusLabels, task.status)}
-                                {' · '}
-                                {task.due_on ? `Vence em ${formatIsoDateBR(task.due_on)}` : 'Sem vencimento'}
-                                {task.assignee_name ? ` · ${task.assignee_name}` : ''}
-                            </span>
-                        </li>
-                    ))}
-                </ul>
+            {open.length === 0 && (
+                <p className="text-sm text-foreground-muted">
+                    {tasks.length === 0 ? 'Nenhuma tarefa vinculada a este caso.' : 'Nenhuma tarefa por fazer.'}
+                </p>
             )}
-        </Section>
-    );
-}
-
-function describeActivity(row: ActivityRow): string {
-    if (row.action === 'legal_case.status_changed' && row.metadata.from && row.metadata.to) {
-        return `${labelFor(caseStatusLabels, row.metadata.from)} → ${labelFor(caseStatusLabels, row.metadata.to)}`;
-    }
-    if (row.action === 'legal_case.updated' && Array.isArray(row.metadata.fields)) {
-        return `Campos alterados: ${row.metadata.fields.map((field) => caseFieldLabels[field] ?? field).join(', ')}`;
-    }
-    return '';
-}
-
-function ActivityItem({ row }: { row: ActivityRow }) {
-    const detail = describeActivity(row);
-    return (
-        <li className="border-l-2 border-border pl-3 text-sm">
-            <p className="font-medium text-foreground">{activityLabels[row.action] ?? row.action}</p>
-            {detail && <p className="text-foreground-muted">{detail}</p>}
-            <p className="text-xs text-foreground-muted">
-                <time dateTime={row.created_at}>{formatTimestampBR(row.created_at)}</time>
-                {row.user_name ? ` · ${row.user_name}` : ''}
-            </p>
-        </li>
-    );
-}
-
-export function ActivitySection({ activity }: { activity: ActivityRow[] }) {
-    return (
-        <Section title="Histórico" id="case-activity">
-            {activity.length === 0 ? (
-                <p className="text-sm text-foreground-muted">Nenhuma atividade registrada.</p>
-            ) : (
-                <ol className="space-y-3">
-                    {activity.map((row) => (
-                        <ActivityItem key={row.id} row={row} />
-                    ))}
-                </ol>
+            {open.length > 0 && <ul className={`-my-3 ${LIST}`}>{open.map(item)}</ul>}
+            {done.length > 0 && (
+                <Settled words={plural(done.length, 'tarefa concluída', 'tarefas concluídas')}>
+                    {done.map(item)}
+                </Settled>
             )}
         </Section>
     );

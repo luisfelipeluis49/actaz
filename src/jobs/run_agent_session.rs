@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 
 use crate::config::services::{Gemini, LegalWorkflows};
-use crate::models::agent_runtime::{RUN_STATUS_FAILED, RUN_STATUS_QUEUED};
+use crate::models::agent_runtime::{RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_FAILED, RUN_STATUS_QUEUED};
 use crate::models::{AgentRun, Firm, FirmUser, User};
 use crate::services::agent_run_control::RUN_JOB_LIFETIME;
 use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run_with_connector};
@@ -141,7 +141,7 @@ async fn ensure_member_active_for_run(user: &User, firm_id: i64, run_id: i64) ->
          SET status = 'cancelled', error_code = 'member_revoked',
              finished_at = COALESCE(finished_at, {now}), updated_at = {now}
          WHERE firm_id = {firm_id} AND id = {run_id}
-           AND status IN ('queued', 'running', 'awaiting_plan_approval')"
+           AND status IN ('queued', 'running', {RUN_STATUS_AWAITING_APPROVAL})"
     )
     .update()
     .await;

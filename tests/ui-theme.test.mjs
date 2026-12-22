@@ -150,6 +150,9 @@ await test('ThemeProvider + ThemeToggle switch, persist and clean up the theme',
     assert.equal(root.getAttribute('data-theme'), 'dark');
     assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
     assert.equal(window.localStorage.getItem('actaz:theme'), 'dark');
+    /* A panel that was open as the shell went is still folding away. */
+    document.body.append(Object.assign(document.createElement('div'), { className: 'ax-exit-layer' }));
+    document.querySelector('.ax-exit-layer').dataset.uiApp = '';
     await view.unmount();
     assert.equal(root.hasAttribute('data-theme'), false, 'leaving the app shell clears the theme');
 });

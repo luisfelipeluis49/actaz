@@ -175,7 +175,7 @@ export default function PublicationsIndex({ firm, publications, filters, counts,
             <Head title="Publicações — ActaZ" />
             <FlashStatus />
 
-            <StaleTribunals tribunals={stale_tribunals} />
+            <StaleTribunals tribunals={stale_tribunals} className="mb-6" />
             <nav aria-label="Ferramentas de publicações" className="mb-4 flex flex-wrap gap-2">
                 {can_audit && (
                     <Link href="/erp/juridico/reconciliacao-cadernos" className={buttonClasses('secondary', 'sm')}>

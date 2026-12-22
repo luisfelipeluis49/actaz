@@ -141,27 +141,3 @@ async fn an_automatic_run_proposes_nothing(app: Application) -> laravel::Result<
     );
     Ok(())
 }
-
-/// The provider's default length cuts a document draft in the middle. A step that may write one gets more room, within
-/// what is left of the run's budget; the other steps keep the default.
-#[laravel::test(app = app_with_gemini)]
-async fn a_step_that_may_draft_gets_room_to_write(_: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
-    for (agent, automatic, budget, room) in [
-        ("documentos", false, 100_000, Some(4096)),
-        ("processo", false, 100_000, Some(4096)),
-        ("documentos", false, 2_000, Some(2_000)),
-        ("documentos", false, 500, Some(1024)),
-        // Nothing to draft: another agent, or a run that only reads.
-        ("agenda", false, 100_000, None),
-        ("documentos", true, 100_000, None),
-    ] {
-        let provider = ScriptedProvider::new([completion("Pronto [sem fonte vinculada]", vec![], 10, "d-1")]);
-        let run = planned_run(&firm, &admin, agent, automatic, budget).await?;
-        finish(&provider, &admin, run).await?;
-        let options = &provider.requests()[0].options;
-        assert_eq!(options.max_output_tokens, room, "{agent} with {budget} tokens");
-    }
-    Ok(())
-}

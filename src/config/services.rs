@@ -48,7 +48,8 @@ pub struct Gemini {
     #[env("GEMINI_PAID_SERVICES", default = false)]
     pub paid_services: bool,
 
-    /// Optional chat fallback models to try after the selected tier model, comma-separated.
+    /// Chat models asked after the selected tier's model failed, comma-separated. The Fast model when unset or
+    /// blank; `none` for no fallback.
     #[env("GEMINI_CHAT_MODELS", separator = ",")]
     pub chat_models: Option<Vec<String>>,
 
@@ -95,16 +96,18 @@ impl Gemini {
         Self::env_model(self.reasoning_model.as_ref(), Self::DEFAULT_REASONING_MODEL)
     }
 
-    /// Optional ordered fallbacks tried after the tier's selected model.
+    /// The models asked after the tier's own one failed, in this order. A blank variable reads as unset, so only the
+    /// word `none` can say that there is no fallback.
     pub fn fallback_models(&self) -> Vec<String> {
-        let models: Vec<String> = self
-            .chat_models
-            .iter()
-            .flatten()
-            .map(|m| m.trim().to_string())
-            .filter(|m| !m.is_empty())
-            .collect();
+        let Some(models) = &self.chat_models else {
+            return vec![self.fast_model()];
+        };
         models
+            .iter()
+            .map(|model| model.trim())
+            .filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("none"))
+            .map(str::to_string)
+            .collect()
     }
 
     pub fn embedding_model(&self) -> String {

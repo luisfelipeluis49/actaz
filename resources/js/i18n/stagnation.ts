@@ -69,7 +69,10 @@ export const stagnationStrings = {
     lastMovementOrMilestone: 'Última movimentação / marco',
     stall: {
         title: 'Prazos legais de paralisação',
-        intro: 'Alertas legais (art. 485, II e III, e art. 921 do CPC; art. 40 da Lei 6.830/1980) somam-se aos dias de alerta do escritório. Eles só avisam: nunca alteram a situação do processo nem os prazos. Os prazos são contados em dias e anos corridos, por serem prazos de paralisação e de prescrição, não prazos processuais (art. 219, parágrafo único, CPC).',
+        intro: 'Avisos que se somam aos dias de alerta do escritório. Eles nunca alteram a situação do processo nem os prazos.',
+        rule: 'Contados em dias e anos corridos, por serem prazos de paralisação e de prescrição, não prazos processuais (arts. 219, parágrafo único, 485, II e III, e 921 do CPC; art. 40 da Lei 6.830/1980).',
+        define: 'Definir prazos legais',
+        change: 'Alterar prazos legais',
         enforcementKind: 'Tipo de execução',
         enforcementNone: 'Não é execução',
         enforcementKinds: {

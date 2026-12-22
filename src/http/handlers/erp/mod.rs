@@ -1,4 +1,5 @@
 use laravel::auth::Authenticated;
+use laravel::http::Query;
 use laravel::inertia::{self, Page, props};
 
 pub mod publication_ops;
@@ -15,6 +16,7 @@ pub mod finance_books;
 pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;
+mod home;
 pub mod intake_checklists;
 pub mod invoicing;
 pub mod notifications;
@@ -32,22 +34,32 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 
 #[laravel::auth::page(home)]
-pub async fn dashboard(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn dashboard(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<home::BoardFilters>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    // Stagnation alerts widget (#31)
-    let stagnation_alerts =
-        crate::http::handlers::law::stagnation_alerts::dashboard_summary(&user, ctx.firm.id).await?;
-    let publication_ops = publication_ops::widget(&user, ctx.firm.id).await?;
+    let board = home::board(&user, &ctx, &filters).await?;
 
+    // The board carries hours and receivables, so it is kept out of caches like the pages it summarises.
     Ok(inertia::render(
         "Erp/Dashboard",
         props! {
             firm => ctx.firm,
-            stagnation_alerts => stagnation_alerts,
-            publication_ops => publication_ops,
+            stagnation_alerts => board.stagnation_alerts,
+            publication_ops => board.publication_ops,
+            today => board.today,
+            kpis => board.kpis,
+            deadlines => board.deadlines,
+            publications => board.publications,
+            agenda => board.agenda,
+            agenda_span => board.agenda_span,
+            agenda_until => board.agenda_until,
         },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn module_placeholder(

@@ -180,11 +180,21 @@ async fn complete_run(
 }
 
 fn no_success_error_code(outcomes: &[SubtaskOutcome], deadline: Instant) -> &'static str {
-    if Instant::now() >= deadline || outcomes.iter().any(|o| o.text == "timeout") {
+    let out_of_time = |outcome: &SubtaskOutcome| ["timeout", OUT_OF_TIME].contains(&outcome.text.as_str());
+    if let Some(code) = shared_provider_code(outcomes) {
+        code
+    } else if Instant::now() >= deadline || outcomes.iter().any(out_of_time) {
         "timeout"
     } else {
         "all_subtasks_failed"
     }
+}
+
+/// The provider's error code when it is what failed every step.
+fn shared_provider_code(outcomes: &[SubtaskOutcome]) -> Option<&'static str> {
+    let first = outcomes.first()?;
+    let (code, reason) = PROVIDER_REASONS.iter().find(|(_, reason)| *reason == first.text)?;
+    outcomes.iter().all(|outcome| outcome.text == *reason).then_some(*code)
 }
 
 #[allow(clippy::too_many_arguments)]

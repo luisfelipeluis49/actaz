@@ -184,7 +184,7 @@ fn publication_row(p: Publication, case_titles: &HashMap<i64, String>, names: &H
         case_title: p.legal_case_id.and_then(|id| case_titles.get(&id).cloned()),
         suggested_user_name: p.suggested_user_id.and_then(|id| names.get(&id).cloned()),
         cancelled: p.is_cancelled(),
-        is_new: p.seen_at.is_none() && p.is_pending(),
+        is_new: p.is_new(),
         id: p.id,
         tribunal: p.tribunal,
         court_unit: p.court_unit,

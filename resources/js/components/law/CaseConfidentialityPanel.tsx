@@ -1,11 +1,9 @@
-import { Card } from '@/components/ui';
+import { Section } from '@/components/ui';
 
 import { formatIsoDateBR } from '../../i18n/cases';
 import CaseCredentials from './cases/CaseCredentials';
-import ErasureRequest from './cases/ErasureRequest';
-import { AccessLog, AddMemberForm, MemberList, StrictSealBox } from './cases/SealedAccess';
+import { Members, StrictSeal } from './cases/SealedAccess';
 import SecrecyLifting from './cases/SecrecyLifting';
-import SealedBadge from './SealedBadge';
 
 export { RELEASE_QUESTION } from './cases/SecrecyLifting';
 
@@ -30,32 +28,32 @@ export interface Confidentiality {
     retention_until: string | null;
 }
 
-/** The sealed-case block: badge, who may see it, strict secrecy, lifting, allow-list and the access log. */
-function SealedSection({ caseId, c }: { caseId: number; c: Confidentiality }) {
+/** Who sees the case, or that everyone does again. */
+function rule({ is_sealed, strict_seal, secrecy_lifted_on }: Confidentiality): string | null {
+    if (is_sealed) {
+        return strict_seal
+            ? 'Sigilo estrito: só os membros abaixo e os administradores do escritório veem este processo (art. 189, § 1º, do CPC). Os acessos ficam registrados.'
+            : 'Só os membros abaixo, os sócios (perfil com gestão de sigilo) e os administradores veem este processo (art. 189, § 1º, do CPC).';
+    }
+    if (!secrecy_lifted_on) return null;
+    return `Segredo de justiça levantado por decisão de ${formatIsoDateBR(secrecy_lifted_on)}; processo liberado para o escritório.`;
+}
+
+function SealedBlocks({ caseId, c }: { caseId: number; c: Confidentiality }) {
     return (
-        <div className="mb-6">
-            <SealedBadge />
-            <p className="mt-2 text-sm text-foreground-muted">
-                {c.strict_seal
-                    ? 'Sigilo estrito: só os membros abaixo e os administradores do escritório veem este processo (art. 189, § 1º, do CPC). Os acessos ficam registrados.'
-                    : 'Só os membros abaixo, os sócios (perfil com gestão de sigilo) e os administradores veem este processo (art. 189, § 1º, do CPC).'}
-            </p>
+        <>
+            <Members caseId={caseId} confidentiality={c} />
             {(c.can_manage_strict || c.strict_needs_membership) && (
-                <StrictSealBox caseId={caseId} strictSeal={c.strict_seal} canManage={c.can_manage_strict} />
+                <StrictSeal caseId={caseId} strictSeal={c.strict_seal} canManage={c.can_manage_strict} />
             )}
             {c.can_lift_secrecy && <SecrecyLifting caseId={caseId} liftedOn={c.secrecy_lifted_on} />}
-            <MemberList caseId={caseId} members={c.members} canManage={c.can_manage_members} />
-            {c.can_manage_members && c.candidates.length > 0 && (
-                <AddMemberForm caseId={caseId} candidates={c.candidates} />
-            )}
-            <AccessLog views={c.views} />
-        </div>
+        </>
     );
 }
 
 /**
- * Dossier panel: the sealed case's allow-list (Art. 189 §1 CPC), strict secrecy and view log (#99), and the case's
- * court credentials.
+ * The sealed case's allow-list (Art. 189 §1 CPC), strict secrecy, the lifting of the secrecy and the case's court
+ * credentials. The view log (#99) stands on its own, in `AccessLog`.
  */
 export default function CaseConfidentialityPanel({
     caseId,
@@ -64,24 +62,13 @@ export default function CaseConfidentialityPanel({
     caseId: number;
     confidentiality: Confidentiality;
 }) {
-    if (!c.is_sealed && !c.can_view_credentials && !c.can_handle_erasure && !c.secrecy_lifted_on) {
-        return null;
-    }
-
+    if (!c.is_sealed && !c.can_view_credentials && !c.secrecy_lifted_on) return null;
     return (
-        <Card as="section" aria-labelledby="case-confidentiality" className="p-6">
-            <h2 id="case-confidentiality" className="mb-4 font-serif text-xl text-foreground">
-                Sigilo e credenciais
-            </h2>
-            {c.is_sealed && <SealedSection caseId={caseId} c={c} />}
-            {!c.is_sealed && c.secrecy_lifted_on && (
-                <p className="mb-6 text-sm text-foreground-muted">
-                    Segredo de justiça levantado por decisão de {formatIsoDateBR(c.secrecy_lifted_on)}; processo
-                    liberado para o escritório.
-                </p>
-            )}
-            {c.can_view_credentials && <CaseCredentials credentials={c.credentials} />}
-            {c.can_handle_erasure && <ErasureRequest caseId={caseId} retentionUntil={c.retention_until} />}
-        </Card>
+        <Section id="case-confidentiality" title="Sigilo e credenciais" description={rule(c)}>
+            <div className="divide-y divide-border">
+                {c.is_sealed && <SealedBlocks caseId={caseId} c={c} />}
+                {c.can_view_credentials && <CaseCredentials credentials={c.credentials} />}
+            </div>
+        </Section>
     );
 }

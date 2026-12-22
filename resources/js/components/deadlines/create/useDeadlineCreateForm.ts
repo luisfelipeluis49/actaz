@@ -2,7 +2,6 @@ import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { UNITS } from '../DeadlineFields';
-import { useCalculationPreview } from '../useCalculationPreview';
 import {
     type CaseOption,
     createPayload,
@@ -11,10 +10,12 @@ import {
     GAZETTE,
     initialCreateData,
     isStfCode,
+    missingForPreview,
     PORTAL,
     PRESETS,
     triggerOptions,
 } from './options';
+import { useLivePreview } from './useLivePreview';
 
 type SetData = InertiaFormProps<CreateData>['setData'];
 
@@ -52,14 +53,17 @@ function presetChooser(setPreset: (value: string) => void, setData: SetData) {
     };
 }
 
-function kindSetter(setData: SetData) {
-    return (kind: string) =>
+/** Another kind than the template's: the form no longer follows that template. */
+function kindSetter(setPreset: (value: string) => void, setData: SetData) {
+    return (kind: string) => {
+        setPreset('');
         setData((current) => ({
             ...current,
             kind,
             unit: UNITS[kind][0].value,
             doubled_reason: kind === 'procedural' ? current.doubled_reason : '',
         }));
+    };
 }
 
 /** State, derived court rules, live preview and submit of the "Novo prazo" form. */
@@ -75,7 +79,8 @@ export function useDeadlineCreateForm(cases: CaseOption[]) {
     const offersPortal =
         data.kind === 'procedural' && GAZETTE.includes(data.trigger_kind) && (!stf || data.personal_intimation);
     useStfTriggerGuard(stf, data, setData);
-    const preview = useCalculationPreview(createPreviewUrl(data, offersPortal));
+    const missing = missingForPreview(data);
+    const live = useLivePreview(missing === null ? createPreviewUrl(data, offersPortal) : null);
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
@@ -87,12 +92,13 @@ export function useDeadlineCreateForm(cases: CaseOption[]) {
         form,
         preset,
         choosePreset: presetChooser(setPreset, setData),
-        setKind: kindSetter(setData),
+        setKind: kindSetter(setPreset, setData),
         selectedCase,
         stf,
         triggers: triggerOptions(stf, data.personal_intimation),
         offersPortal,
-        preview,
+        missing,
+        live,
         submit,
     };
 }

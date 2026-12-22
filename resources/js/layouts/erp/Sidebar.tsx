@@ -1,12 +1,14 @@
 import { Link } from '@inertiajs/react';
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { ActazMark } from '../../components/brand/ActazMark';
+import { Pop, Swap, Thumb, type ThumbTrail } from '../../components/motion';
 import { cn } from '../../components/ui';
 import { AccountMenu, type ShellUser } from './AccountMenu';
-import { flattenNavItems, moduleOf, type NavSection } from './nav';
+import { flattenNavItems, type NavSection } from './nav';
 import { NavIcon } from './NavIcons';
 import { currentPathOf, type NavCounts, NavList } from './NavList';
+import { placeOf } from './place';
 
 export type { ShellUser };
 
@@ -23,7 +25,7 @@ const ASSISTANT_HREF = '/erp/juridico/agentes';
 
 /** The module shown in the panel: follows the current page, a rail click previews another one. */
 function useActiveModule(sections: NavSection[], currentUrl: string) {
-    const current = moduleOf(sections, currentPathOf(currentUrl));
+    const current = placeOf(sections, currentPathOf(currentUrl))?.section.id ?? sections[0]?.id ?? '';
     const [state, setState] = useState({ url: currentUrl, id: current });
     const id = state.url === currentUrl ? state.id : current;
     return [id, current, (next: string) => setState({ url: currentUrl, id: next })] as const;
@@ -58,9 +60,16 @@ function onRailKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     tabs[(moves[event.key] + tabs.length) % tabs.length]?.focus();
 }
 
-type TabProps = { section: NavSection; prefix: string; selected: boolean; holdsPage: boolean; onSelect: () => void };
+type TabProps = {
+    section: NavSection;
+    prefix: string;
+    selected: boolean;
+    holdsPage: boolean;
+    trail: ThumbTrail;
+    onSelect: () => void;
+};
 
-function RailTab({ section, prefix, selected, holdsPage, onSelect }: TabProps) {
+function RailTab({ section, prefix, selected, holdsPage, trail, onSelect }: TabProps) {
     return (
         <button
             type="button"
@@ -75,13 +84,14 @@ function RailTab({ section, prefix, selected, holdsPage, onSelect }: TabProps) {
             className={cn(
                 'ax-focus-ring relative grid size-10 place-items-center rounded-xl transition-colors',
                 selected
-                    ? 'bg-rail-foreground/14 text-highlight'
+                    ? 'text-highlight'
                     : 'text-rail-foreground/70 hover:bg-rail-foreground/10 hover:text-rail-foreground',
             )}
         >
-            <NavIcon name={section.icon} className="size-5" />
+            {selected && <Thumb trail={trail} className="absolute inset-0 rounded-xl bg-rail-foreground/14" />}
+            <NavIcon name={section.icon} className="relative z-1 size-5" />
             {holdsPage && !selected && (
-                <span aria-hidden="true" className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-highlight" />
+                <Pop className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-highlight">{null}</Pop>
             )}
         </button>
     );
@@ -99,9 +109,15 @@ type RailProps = {
 
 /** Dark module rail: brand mark, one tab per module, then the footer controls and the account. */
 function Rail({ sections, prefix, active, current, onSelect, footer, rounded }: RailProps) {
+    const trail: ThumbTrail = useRef(null);
     return (
-        <div className={cn('flex w-16 shrink-0 flex-col items-center bg-rail py-4 text-rail-foreground', rounded)}>
-            <Link href="/erp" prefetch="hover" aria-label="ActaZ, início" className="ax-focus-ring rounded-lg">
+        <div
+            className={cn(
+                'flex w-16 shrink-0 flex-col items-center bg-rail py-4 text-rail-foreground transition-[border-radius] duration-300',
+                rounded,
+            )}
+        >
+            <Link href="/erp" aria-label="ActaZ, início" className="ax-focus-ring rounded-lg">
                 <ActazMark variant="core" tone="white" width={34} />
             </Link>
             <div
@@ -114,7 +130,7 @@ function Rail({ sections, prefix, active, current, onSelect, footer, rounded }: 
                 {sections.map((section) => (
                     <RailTab
                         key={section.id}
-                        {...{ section, prefix }}
+                        {...{ section, prefix, trail }}
                         selected={section.id === active}
                         holdsPage={section.id === current}
                         onSelect={() => onSelect(section.id)}
@@ -133,7 +149,6 @@ function AssistantCard({ sections }: { sections: NavSection[] }) {
     return (
         <Link
             href={ASSISTANT_HREF}
-            prefetch="hover"
             className="ax-focus-ring mx-3 mb-3 flex items-center gap-3 rounded-2xl border border-border bg-background/70 p-3 transition-colors hover:border-border-strong"
         >
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-highlight text-highlight-foreground">
@@ -171,7 +186,9 @@ function Panel({
     return (
         <div className={cn('flex w-[248px] min-w-0 flex-col bg-surface', rounded)}>
             <div className="flex items-center justify-between gap-2 px-5 pt-5 pb-3">
-                <h2 className="truncate font-serif text-xl text-foreground">{section?.label}</h2>
+                <h2 className="truncate font-serif text-xl text-foreground">
+                    <Swap value={section?.id}>{section?.label}</Swap>
+                </h2>
                 {header}
             </div>
             <NavList
@@ -276,8 +293,8 @@ export function DesktopSidebar(props: SidebarProps) {
                         </>
                     }
                 />
-                <div hidden={collapsed} className="h-full">
-                    <Panel {...props} prefix={prefix} active={active} rounded="h-full rounded-r-[21px]" />
+                <div inert={collapsed} className="ax-side-panel h-full overflow-hidden rounded-r-[21px]">
+                    <Panel {...props} prefix={prefix} active={active} rounded="h-full" />
                 </div>
             </div>
         </aside>

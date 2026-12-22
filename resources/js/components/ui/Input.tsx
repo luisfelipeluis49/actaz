@@ -6,7 +6,7 @@ import { useFormField } from './FormField';
 export { FormField, type FormFieldProps, useFormField } from './FormField';
 
 export const controlBase =
-    'ax-focus-ring w-full rounded-control border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-foreground-muted disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:opacity-70 aria-invalid:border-danger';
+    'ax-focus-ring w-full rounded-control border border-border-strong bg-input px-3 text-sm text-foreground transition-colors duration-150 ease-standard placeholder:text-foreground-muted hover:border-foreground-muted focus-visible:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger';
 
 type FieldAria = {
     id?: string;

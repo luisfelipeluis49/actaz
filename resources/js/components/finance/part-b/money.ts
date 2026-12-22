@@ -1,0 +1,23 @@
+import { formatFinanceCents } from '../../../i18n/finance-money';
+
+/** "R$ 1.234,56"; below zero with the same sign as money that left, "− R$ 1.234,56". */
+export const money = (cents: string) => formatFinanceCents(cents).replace('-', '−\u00a0');
+
+/** i64 cents (string) → `1234,56` for a BRL text input, exact via BigInt. */
+export const centsInput = (value: string) => {
+    const cents = BigInt(value);
+    const sign = cents < 0n ? '-' : '';
+    const absolute = cents < 0n ? -cents : cents;
+    return `${sign}${absolute / 100n},${(absolute % 100n).toString().padStart(2, '0')}`;
+};
+
+/** `1.234,56` → `"123456"` cents, or null when the text is not a BRL amount. */
+export const parseBrlCents = (value: string): string | null => {
+    const clean = value.replaceAll('.', '').trim();
+    if (!/^\d+(,\d{0,2})?$/.test(clean)) return null;
+    const [reais, centavos = ''] = clean.split(',');
+    return (BigInt(reais) * 100n + BigInt(centavos.padEnd(2, '0') || '0')).toString();
+};
+
+export const sumCents = (values: string[]) => values.reduce((total, cents) => total + BigInt(cents), 0n).toString();
+export const isZero = (cents: string) => BigInt(cents) === 0n;

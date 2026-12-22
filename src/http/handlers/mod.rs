@@ -11,6 +11,7 @@ pub mod marketing;
 pub mod payment_webhooks;
 pub mod portal;
 pub mod public_api;
+pub mod record_options;
 pub mod signature_webhooks;
 pub mod site;
 pub mod whatsapp_webhooks;

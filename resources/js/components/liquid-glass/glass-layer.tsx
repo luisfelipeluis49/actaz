@@ -288,6 +288,8 @@ const GROW_WIDE = 128
 
 /** The CSS the glass relies on. Rendered once per page by <GlassStyles /> (React 19 dedupes it). */
 export const GLASS_CSS = `
+/* ActaZ: React puts this style ahead of app.css, so the first layer named here would become the weakest one and lose to Tailwind's reset. */
+@layer properties,theme,base,components,utilities;
 ${TEMPO_CSS}
 /* Layered, so a utility class on the host (absolute, fixed) still wins over relative. */
 @layer components{:where([data-glass-host]){position:relative;isolation:isolate}}

@@ -1,4 +1,5 @@
 import { formatPlainDateBR } from '../deadlines/CalculationTrail';
+import { Notice } from '../ui';
 
 /** A tribunal of the firm's active cases without a DJEN batch for N business days (#90). */
 export interface StaleTribunal {
@@ -19,39 +20,29 @@ function describe(tribunal: StaleTribunal): string {
     } sem lote)`;
 }
 
-/** Warning shown in the publications inbox and on the dashboard. Renders nothing when every tribunal is fresh. */
-export default function StaleTribunals({
-    tribunals,
-    compact = false,
-}: {
-    tribunals: StaleTribunal[];
-    compact?: boolean;
-}) {
-    if (tribunals.length === 0) {
-        return null;
-    }
-
+/** Warning of the publications inbox and of Início. Renders nothing when every tribunal is fresh. */
+export default function StaleTribunals({ tribunals, className }: { tribunals: StaleTribunal[]; className?: string }) {
+    if (tribunals.length === 0) return null;
     return (
-        <section
-            aria-labelledby="stale-tribunals-title"
-            className={`rounded-card border border-warning bg-warning-subtle p-5 ${compact ? 'mt-6 max-w-3xl' : 'mb-6'}`}
+        <Notice
+            tone="warning"
+            title={`Tribunais sem publicações recentes no DJEN (${tribunals.length})`}
+            titleAs="h2"
+            className={className}
         >
-            <h2 id="stale-tribunals-title" className="text-base font-semibold text-warning-emphasis">
-                Tribunais sem publicações recentes no DJEN ({tribunals.length})
-            </h2>
-            <p className="mt-1 text-sm text-warning-emphasis">
+            <p className="mt-1">
                 Estes tribunais têm processos ativos do escritório, mas não enviam lotes ao DJEN há alguns dias úteis.
                 Intimações podem estar faltando: confira diretamente no tribunal.
             </p>
-            <ul className="mt-3 space-y-1 text-sm text-warning-emphasis">
+            <ul className="mt-2 space-y-1">
                 {tribunals.map((tribunal) => (
                     <li key={tribunal.acronym}>
-                        <strong>{tribunal.acronym}</strong>
-                        {tribunal.name !== tribunal.acronym && <span> — {tribunal.name}</span>}: {describe(tribunal)} ·{' '}
+                        <strong className="font-semibold">{tribunal.acronym}</strong>
+                        {tribunal.name !== tribunal.acronym && ` (${tribunal.name})`}: {describe(tribunal)} ·{' '}
                         {tribunal.active_cases} {tribunal.active_cases === 1 ? 'processo ativo' : 'processos ativos'}
                     </li>
                 ))}
             </ul>
-        </section>
+        </Notice>
     );
 }

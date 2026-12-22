@@ -1,12 +1,14 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
-import { type Dispatch, type FormEvent, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'react';
+import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'react';
 
 import {
     canSubmitSettlement,
     pendingSettlementPreview,
     settlePreviewResult,
 } from '../../../lib/settlement-preview-state.js';
-import { centsInput, type ChargePreview, type FinanceTitle, parseBrlCents, type TitleAccount } from './titles-types';
+import { staying } from './forms/staying';
+import { centsInput, parseBrlCents } from './money';
+import type { ChargePreview, FinanceTitle, TitleAccount } from './titles-types';
 
 export type SettleData = {
     account_id: string;
@@ -92,7 +94,7 @@ function useSettleForm(
 ) {
     return useForm<SettleData>({
         account_id: String(title.default_account_id ?? accounts.find((a) => a.active)?.id ?? ''),
-        principal_brl: title.kind === 'receber' ? centsInput(title.outstanding_cents) : '',
+        principal_brl: centsInput(title.outstanding_cents),
         acrescimo_brl: chargePreview?.error ? '' : chargePreview ? centsInput(chargePreview.extra_cents) : '0,00',
         desconto_brl: '0,00',
         paid_on: previewDate,
@@ -120,7 +122,7 @@ type SettlementArgs = {
     accounts: TitleAccount[];
     chargePreview?: ChargePreview;
     previewDate: string;
-    canManage: boolean;
+    onSaved: () => void;
 };
 
 /**
@@ -128,12 +130,12 @@ type SettlementArgs = {
  * preview is re-fetched whenever the principal or the payment date changes; a manual edit of the
  * extra amount is kept when the preview arrives.
  */
-export function useSettlement({ title, accounts, chargePreview, previewDate, canManage }: SettlementArgs) {
+export function useSettlement({ title, accounts, chargePreview, previewDate, onSaved }: SettlementArgs) {
     const settle = useSettleForm(title, accounts, chargePreview, previewDate);
-    const state = usePreviewState(chargePreview, canManage && title.kind === 'receber');
+    const state = usePreviewState(chargePreview, title.kind === 'receber');
     const handles: PreviewHandles = { settle, ...state };
     useEffect(() => {
-        if (!canManage || title.kind !== 'receber') return;
+        if (title.kind !== 'receber') return;
         const principal = parseBrlCents(settle.data.principal_brl);
         if (!principal || !settle.data.paid_on) {
             clearPreview(handles);
@@ -143,19 +145,18 @@ export function useSettlement({ title, accounts, chargePreview, previewDate, can
         markPending(handles);
         requestPreview(handles, title.id, principal, settle.data.paid_on, controller.signal);
         return () => controller.abort();
-    }, [canManage, title.id, title.kind, settle.data.principal_brl, settle.data.paid_on]);
+    }, [title.id, title.kind, settle.data.principal_brl, settle.data.paid_on]);
     function changePreviewInput(field: 'principal_brl' | 'paid_on', value: string) {
-        markPending(handles);
+        if (title.kind === 'receber') markPending(handles);
         settle.setData(field, value);
     }
     function changeExtra(value: string) {
         state.manualExtraOverride.current = true;
         settle.setData('acrescimo_brl', value);
     }
-    function submit(event: FormEvent) {
-        event.preventDefault();
+    function submit() {
         if (!canSubmitSettlement(settle.processing, state.previewPending)) return;
-        settle.post(`/erp/financeiro/titulos/${title.id}/baixas`);
+        settle.post(`/erp/financeiro/titulos/${title.id}/baixas`, staying(onSaved));
     }
     return { settle, ...state, changePreviewInput, changeExtra, submit };
 }

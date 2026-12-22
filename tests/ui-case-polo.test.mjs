@@ -130,7 +130,8 @@ await test('dossier summary: shows the polo label, or "Não informado" when abse
     assert.equal(detail().textContent, 'Polo ativo (autor / requerente)');
     installDom();
     await mount(h(CaseSummary, { legalCase: summary(null), areaLabels: {}, responsibleName: null }));
-    assert.equal(detail().textContent, 'Não informado');
+    assert.equal(Boolean(detail()), false);
+    assert.match(document.body.textContent, /Não informado:[^.]*polo do cliente/);
 });
 
 const row = (id, polo, extra = {}) => ({
@@ -170,29 +171,28 @@ const indexProps = (filters = {}, rows = [row(1, 'ativo'), row(2, null)]) => ({
 
 await test('case list: polo filter reflects the query and submits client_polo', async () => {
     await render(CaseIndex, indexProps({ client_polo: 'passivo' }));
-    const select = document.getElementById('client_polo');
+    const select = document.querySelector('form[role="search"] select[name="client_polo"]');
     assert.ok(select, 'polo filter select');
-    assert.equal(document.querySelector('label[for="client_polo"]').textContent.trim(), 'Polo do cliente');
+    assert.match(select.closest('label').textContent, /^Polo do cliente/);
     assert.equal(select.value, 'passivo');
     assert.deepEqual(
         options(select).map(([value]) => value),
         ['', ...POLOS],
     );
     await act(() => setValue(select, 'terceiro'));
-    await act(() => document.querySelector('form[role="search"]').requestSubmit());
     const [method, url, query] = calls().at(-1);
     assert.equal(method, 'get');
     assert.equal(url, '/erp/juridico/processos');
     assert.deepEqual(query, { client_polo: 'terceiro' });
 });
 
-await test('case list: rows with a polo show a compact badge; rows without one show none', async () => {
+await test('case list: the polo is the quiet line under the client; rows without one say nothing', async () => {
     await render(CaseIndex, indexProps());
     const rows = [...document.querySelectorAll('tbody tr')];
     assert.equal(rows.length, 2);
     const clientCell = (tr) => tr.querySelectorAll('td')[1];
-    assert.equal(clientCell(rows[0]).querySelector('[data-tone]')?.textContent, 'Polo ativo');
-    assert.equal(clientCell(rows[1]).querySelector('[data-tone]')?.textContent ?? null, null);
+    assert.equal(clientCell(rows[0]).textContent, 'Cliente 1Polo ativo');
+    assert.equal(clientCell(rows[1]).textContent, 'Cliente 2');
 });
 
 await test('case list: the peek button opens a labelled panel, Escape closes it and restores focus', async () => {

@@ -1,6 +1,6 @@
 import { type MouseEvent, useRef } from 'react';
 
-import { useCloseEvents, useDialogGlassMode, useModal } from '../../components/ui/Dialog';
+import { ModalContent, useCloseEvents, useDialogGlassMode, useModal } from '../../components/ui/Dialog';
 import { CloseIcon } from '../../components/ui/icons';
 import type { NavSection } from './nav';
 import type { NavCounts } from './NavList';
@@ -54,13 +54,13 @@ export function MobileDrawer({ id, open, onClose, firmName, sections, currentUrl
             className="ax-glass m-0 h-dvh max-h-dvh w-[min(20rem,calc(100%-3rem))] max-w-none rounded-none rounded-r-panel p-0 backdrop:bg-black/40 lg:hidden print:hidden"
         >
             {open && (
-                <div className="h-full">
+                <ModalContent className="h-full">
                     <SidebarContent
                         {...{ firmName, sections, currentUrl, user, counts }}
                         onNavigate={onClose}
                         header={<CloseButton onClose={onClose} />}
                     />
-                </div>
+                </ModalContent>
             )}
         </dialog>
     );

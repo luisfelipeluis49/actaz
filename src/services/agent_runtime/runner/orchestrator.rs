@@ -30,7 +30,7 @@ pub(super) fn run_orchestrator<'a>(
     deadline: Instant,
 ) -> Pin<Box<dyn Future<Output = Result<Vec<SubtaskPlan>, String>> + Send + 'a>> {
     Box::pin(async move {
-        let remaining = stage_remaining(budgets, tokens_used, deadline)?;
+        stage_remaining(budgets, tokens_used, deadline)?;
         let has_attachments = !attachments.parts.is_empty();
         Box::pin(classify_prompt_stage(
             provider,
@@ -49,13 +49,10 @@ pub(super) fn run_orchestrator<'a>(
         let request = orchestrator_request(decision.tier, system_prompt, user_msg, &attachments.parts);
         let purpose_str = purpose.as_str();
         let ctx = orchestrator_ctx(run, &purpose_str, &decision, attachments);
-        let content = complete_stage(provider, &ctx, &request, remaining, tokens_used).await?;
-        Ok(plan_or_default(
-            &content,
-            budgets.max_subtasks,
-            prompt,
-            run.workflow_key.as_deref(),
-        ))
+        let remaining = stage_remaining(budgets, tokens_used, deadline)?;
+        let content = complete_stage(provider, &ctx, request, remaining, tokens_used).await?;
+        let workflow_key = run.workflow_key.as_deref();
+        Ok(plan_or_default(&content, budgets.max_subtasks, prompt, workflow_key))
     })
 }
 
@@ -143,9 +140,8 @@ async fn classify_prompt_stage(
             routing.classified_complexity = Some(outcome.complexity);
         }
         Err(failure) => {
-            let timed_out = matches!(failure.error, LlmError::Timeout | LlmError::CallBudgetExceeded);
             let ctx = classifier_ctx(run, &purpose, &failure.decision);
-            let _ = Box::pin(ctx.record_failure(failure.latency_ms, if timed_out { "timeout" } else { "error" })).await;
+            let _ = Box::pin(ctx.record_failure(failure.latency_ms, failure.error.word())).await;
         }
     }
 }

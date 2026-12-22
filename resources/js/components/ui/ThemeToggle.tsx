@@ -1,4 +1,7 @@
+import { useRef } from 'react';
+
 import { THEME_LABELS, THEME_PREFERENCES, type ThemePreference } from '../../lib/theme';
+import { Thumb, type ThumbTrail } from '../motion/Thumb';
 import { cn } from './cn';
 import { useTheme } from './ThemeProvider';
 
@@ -30,6 +33,7 @@ function ThemeIcon({ preference }: { preference: ThemePreference }) {
  */
 export function ThemeToggle({ showLabels = true, className }: { showLabels?: boolean; className?: string }) {
     const { preference, setPreference } = useTheme();
+    const trail: ThumbTrail = useRef(null);
     return (
         <div
             role="group"
@@ -44,14 +48,17 @@ export function ThemeToggle({ showLabels = true, className }: { showLabels?: boo
                     aria-label={showLabels ? undefined : THEME_LABELS[option]}
                     onClick={() => setPreference(option)}
                     className={cn(
-                        'ax-focus-ring inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5 text-sm font-medium transition-colors',
-                        preference === option
-                            ? 'bg-surface text-foreground shadow-elev-1'
-                            : 'text-foreground-muted hover:text-foreground',
+                        'ax-focus-ring relative inline-flex items-center rounded-pill px-3 py-1.5 text-sm font-medium transition-colors',
+                        preference === option ? 'text-foreground' : 'text-foreground-muted hover:text-foreground',
                     )}
                 >
-                    <ThemeIcon preference={option} />
-                    {showLabels && <span>{THEME_LABELS[option]}</span>}
+                    {preference === option && (
+                        <Thumb trail={trail} className="absolute inset-0 rounded-pill bg-surface shadow-elev-1" />
+                    )}
+                    <span className="relative z-1 inline-flex items-center gap-1.5">
+                        <ThemeIcon preference={option} />
+                        {showLabels && <span>{THEME_LABELS[option]}</span>}
+                    </span>
                 </button>
             ))}
         </div>

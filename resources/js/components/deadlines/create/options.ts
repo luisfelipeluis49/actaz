@@ -71,8 +71,8 @@ export const TRIGGERS = [
 
 /** The portal intimation of the same act (#103, F3): only with a DJe/DJEN trigger; the earlier date wins. */
 export const PORTAL_TRIGGERS = [
-    { value: 'intimation', label: 'Intimação pelo portal (consulta eletrônica)' },
-    { value: 'tacit_electronic', label: 'Intimação tácita pelo portal (envio + 10 dias)' },
+    { value: 'intimation', label: 'Consulta eletrônica' },
+    { value: 'tacit_electronic', label: 'Tácita (envio + 10 dias)' },
 ];
 export const GAZETTE = ['availability', 'publication'];
 export const PORTAL = ['intimation', 'tacit_electronic', 'electronic_citation_confirmed'];
@@ -84,18 +84,23 @@ export const PORTAL = ['intimation', 'tacit_electronic', 'electronic_citation_co
 export const PRESETS = [
     {
         value: 'mandado_de_seguranca',
-        label: 'Mandado de segurança — 120 dias (Lei 12.016/2009, Art. 23)',
+        label: 'Mandado de segurança, 120 dias',
         title: 'Impetração de mandado de segurança (Lei 12.016/2009, Art. 23)',
         length: '120',
         unit: 'days',
     },
     {
         value: 'acao_rescisoria',
-        label: 'Ação rescisória — 2 anos (Art. 975 CPC)',
+        label: 'Ação rescisória, 2 anos',
         title: 'Ajuizamento de ação rescisória (Art. 975 CPC)',
         length: '2',
         unit: 'years',
     },
+];
+
+export const KINDS = [
+    { value: 'procedural', label: 'Processual', hint: 'Dias úteis (art. 219 CPC).' },
+    { value: 'substantive', label: 'Material', hint: 'Dias corridos, meses ou anos (art. 132 CC).' },
 ];
 
 /** CNJ segment J = 1 (Supremo Tribunal Federal), from a `J.TR[/unit]` code. */
@@ -119,6 +124,18 @@ export function triggerOptions(stf: boolean, personalIntimation: boolean) {
     return TRIGGERS.filter((t) => !stf || personalIntimation || !PORTAL.includes(t.value)).map((t) =>
         stf && t.value === 'publication' ? { ...t, label: 'Publicação — "DJ do dia" (Res. STF 700/2020, art. 3º)' } : t,
     );
+}
+
+const LIST = new Intl.ListFormat('pt-BR', { type: 'conjunction' });
+
+/** What the engine still needs before it can count, or `null` when nothing is missing. */
+export function missingForPreview(data: CreateData): string | null {
+    const missing = [
+        data.legal_case_id === '' && 'o processo',
+        data.trigger_date === '' && 'a data do marco inicial',
+        data.length === '' && 'a duração',
+    ].filter((name) => name !== false);
+    return missing.length > 0 ? `Informe ${LIST.format(missing)}.` : null;
 }
 
 const PREVIEW_KEYS = [

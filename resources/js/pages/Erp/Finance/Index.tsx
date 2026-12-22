@@ -1,106 +1,104 @@
-import { Head, Link, usePage } from '@inertiajs/react';
-import { AccountsSection } from '../../../components/finance/part-b/AccountsSection';
-import { CategoriesSection } from '../../../components/finance/part-b/CategoriesSection';
-import { EntriesTable } from '../../../components/finance/part-b/EntriesTable';
-import { FiscalSettingsForm } from '../../../components/finance/part-b/FiscalSettingsForm';
-import { BookSection, NewEntryForm, TransferSection } from '../../../components/finance/part-b/LedgerForms';
-import type {
-    FiscalSettings,
-    LedgerAccount,
-    LedgerCategory,
-    LedgerEntry,
-} from '../../../components/finance/part-b/ledger-types';
-import { Badge, buttonClasses } from '../../../components/ui';
-import ErpLayout from '../../../layouts/ErpLayout';
+import { Head } from '@inertiajs/react';
+import { useState } from 'react';
+
+import { useLocalFilters } from '../../../components/finance/part-b/forms/useLocalFilters';
+import type { LedgerPage } from '../../../components/finance/part-b/ledger-types';
+import { AccountsPanel } from '../../../components/finance/part-b/ledger/AccountsPanel';
+import { CategoriesPanel } from '../../../components/finance/part-b/ledger/CategoriesPanel';
+import { EntriesPanel } from '../../../components/finance/part-b/ledger/EntriesPanel';
+import {
+    LedgerDialogs,
+    type LedgerTab,
+    type LedgerTask,
+} from '../../../components/finance/part-b/ledger/LedgerDialogs';
+import {
+    AccountTiles,
+    LedgerActions,
+    ledgerSummary,
+    OverdueClientMoney,
+} from '../../../components/finance/part-b/ledger/LedgerHead';
+import { useFinanceAccess } from '../../../components/finance/part-b/permissions';
+import { Tab, TabList, TabPanel, Tabs } from '../../../components/ui';
 import { financeText as text } from '../../../i18n/finance';
-import { collectionText } from '../../../i18n/finance-collection';
+import ErpLayout from '../../../layouts/ErpLayout';
 
-type Props = {
-    firm: { name: string };
-    accounts: LedgerAccount[];
-    categories: LedgerCategory[];
-    entries: LedgerEntry[];
-    fiscal: FiscalSettings;
-    personal_expense_warning: boolean;
-    client_fund_overdue_count: number;
-};
-
-const navLink = buttonClasses('secondary');
-
-function FinanceLinks({ overdueCount }: { overdueCount: number }) {
-    return (
-        <div className="flex flex-wrap gap-3">
-            <Link className={navLink} href="/erp/financeiro/valores-de-terceiros">
-                Valores de terceiros
-                {overdueCount > 0 && (
-                    <Badge tone="danger" aria-label={`${overdueCount} recebimentos exigem atenção`}>
-                        {overdueCount}
-                    </Badge>
-                )}
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/despesas">
-                Despesas de processos
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/titulos">
-                Contas a pagar e a receber
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/fluxo-de-caixa">
-                {collectionText.cashFlow}
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/inadimplencia">
-                {collectionText.aging}
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/indices">
-                {collectionText.indices}
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/conciliacao">
-                {text.reconciliation}
-            </Link>
-        </div>
-    );
+/** Which tab is in front, which dialog is open, and how one leads to the other. */
+function useLedger() {
+    const [tab, setTab] = useState<LedgerTab>('entries');
+    const [task, setTask] = useState<LedgerTask | null>(null);
+    const filters = useLocalFilters({ account: '', category: '', month: '' });
+    const close = () => setTask(null);
+    const showNew = (where: LedgerTab) => {
+        close();
+        filters.clear();
+        setTab(where);
+    };
+    const showEntriesOf = (account: number) => {
+        filters.clear();
+        filters.set('account', String(account));
+        setTab('entries');
+    };
+    return { tab, setTab, task, setTask, filters, close, showNew, showEntriesOf };
 }
 
-function EntriesSection({ props, canManage }: { props: Props; canManage: boolean }) {
+function Panels({ page, ledger }: { page: LedgerPage; ledger: ReturnType<typeof useLedger> }) {
+    const access = useFinanceAccess();
+    const { canManage } = access;
+    const { tab, setTab, setTask, filters, showEntriesOf } = ledger;
+    const create = (task: LedgerTask) => (canManage ? () => setTask(task) : undefined);
     return (
-        <section aria-labelledby="entries-title" className="space-y-4">
-            <h2 id="entries-title" className="font-serif text-xl text-foreground">
-                {text.entries}
-            </h2>
-            <EntriesTable
-                accounts={props.accounts}
-                categories={props.categories}
-                entries={props.entries}
-                canManage={canManage}
-            />
-            {canManage && (
-                <NewEntryForm
-                    accounts={props.accounts}
-                    categories={props.categories}
-                    fiscal={props.fiscal}
-                    personalExpenseWarning={props.personal_expense_warning}
+        <Tabs value={tab} onValueChange={(value) => setTab(value as LedgerTab)}>
+            <TabList label="Livro financeiro">
+                <Tab value="entries">{text.entries}</Tab>
+                <Tab value="accounts">Contas</Tab>
+                <Tab value="categories">Categorias</Tab>
+            </TabList>
+            <TabPanel value="entries">
+                <EntriesPanel
+                    {...page}
+                    filters={filters}
+                    canManage={canManage}
+                    onReverse={(id) => setTask({ reverse: id })}
+                    onCreate={create('entry')}
                 />
-            )}
-        </section>
+            </TabPanel>
+            <TabPanel value="accounts">
+                <AccountsPanel
+                    accounts={page.accounts}
+                    {...access}
+                    onEntries={showEntriesOf}
+                    onCreate={create('account')}
+                />
+            </TabPanel>
+            <TabPanel value="categories">
+                <CategoriesPanel
+                    categories={page.categories}
+                    canManage={canManage}
+                    onEdit={(id) => setTask({ edit: id })}
+                />
+            </TabPanel>
+        </Tabs>
     );
 }
 
-export default function FinanceIndex(props: Props) {
-    const { firm, accounts, categories, fiscal, client_fund_overdue_count } = props;
-    const page = usePage<{ auth?: { permissions?: string[]; is_administrator?: boolean } }>();
-    const canManage = page.props.auth?.permissions?.includes('finance.manage') ?? false;
-    const isAdministrator = page.props.auth?.is_administrator ?? false;
+export default function FinanceIndex(page: LedgerPage) {
+    const { firm, accounts, client_fund_overdue_count: overdue } = page;
+    const access = useFinanceAccess();
+    const ledger = useLedger();
     return (
-        <ErpLayout firmName={firm.name} title={text.title} compact>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.title}
+            description={ledgerSummary(accounts)}
+            actions={<LedgerActions accounts={accounts} {...access} onTask={ledger.setTask} />}
+        >
             <Head title={`${text.title} · ActaZ`} />
-            <div className="mx-auto max-w-7xl space-y-8">
-                <FinanceLinks overdueCount={client_fund_overdue_count} />
-                {canManage && <FiscalSettingsForm fiscal={fiscal} />}
-                <AccountsSection accounts={accounts} canManage={canManage} isAdministrator={isAdministrator} />
-                <CategoriesSection categories={categories} canManage={canManage} />
-                <EntriesSection props={props} canManage={canManage} />
-                {canManage && <TransferSection accounts={accounts} />}
-                {isAdministrator && <BookSection />}
+            <div className="space-y-6">
+                <OverdueClientMoney count={overdue} />
+                <AccountTiles accounts={accounts} />
+                <Panels page={page} ledger={ledger} />
             </div>
+            <LedgerDialogs task={ledger.task} page={page} onClose={ledger.close} onAdded={ledger.showNew} />
         </ErpLayout>
     );
 }
