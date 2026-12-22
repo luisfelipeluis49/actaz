@@ -126,7 +126,7 @@ pub async fn preview(
     contact_id: Option<i64>,
 ) -> laravel::Result<Preview> {
     let loaded = load(user, firm_id, template_id, legal_case_id, contact_id).await?;
-    let missing = missing_fields(&loaded);
+    let missing = fields_to_type(&loaded);
     let fields = FIELDS
         .iter()
         .filter(|(name, _, _)| loaded.used_fields.contains(*name))
@@ -156,10 +156,25 @@ pub async fn preview(
     })
 }
 
-fn missing_fields(loaded: &Loaded) -> std::collections::BTreeSet<String> {
-    let mut missing = grammar::missing_fields(&loaded.nodes, &loaded.resolved.values);
+/// Every field the user has to type. Typing one can show a conditional block, whose own gaps are then needed too.
+fn fields_to_type(loaded: &Loaded) -> std::collections::BTreeSet<String> {
+    let mut values = loaded.resolved.values.clone();
+    let mut needed = std::collections::BTreeSet::new();
+    loop {
+        let missing = missing_fields(loaded, &values);
+        if missing.is_empty() {
+            return needed;
+        }
+        values.extend(missing.iter().map(|field| (field.clone(), "typed".to_string())));
+        needed.extend(missing);
+    }
+}
+
+/// The fields the document needs and `values` does not have.
+fn missing_fields(loaded: &Loaded, values: &Values) -> std::collections::BTreeSet<String> {
+    let mut missing = grammar::missing_fields(&loaded.nodes, values);
     for nodes in loaded.clauses.values() {
-        missing.extend(grammar::missing_fields(nodes, &loaded.resolved.values));
+        missing.extend(grammar::missing_fields(nodes, values));
     }
     missing
 }
@@ -260,7 +275,7 @@ pub async fn generate(
 
     let loaded = load(user, firm_id, template_id, input.legal_case_id, input.contact_id).await?;
     let values = merge_manual_values(&loaded, &input.manual_values)?;
-    ensure_no_missing_fields(&loaded)?;
+    ensure_no_missing_fields(&loaded, &values)?;
 
     let text = grammar::render(&loaded.nodes, &values, &loaded.clauses).map_err(|e| field_error("source", &e.0))?;
     let title = document_title(&loaded.template.name);
@@ -314,8 +329,8 @@ async fn record_generation(user: &User, loaded: &Loaded, draft: &Draft, vault_id
     Ok(())
 }
 
-fn ensure_no_missing_fields(loaded: &Loaded) -> laravel::Result<()> {
-    let missing = missing_fields(loaded);
+fn ensure_no_missing_fields(loaded: &Loaded, values: &Values) -> laravel::Result<()> {
+    let missing = missing_fields(loaded, values);
     if missing.is_empty() {
         return Ok(());
     }
