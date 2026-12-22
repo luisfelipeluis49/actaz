@@ -15,6 +15,7 @@ import {
     TableHeaderCell,
     TableRow,
 } from '../../ui';
+import { useSubmitOnce } from '../useSubmitOnce';
 import { SectionCard } from '../../deadlines/surface';
 import type { CredentialView } from './types';
 
@@ -24,16 +25,21 @@ const COLUMNS = [t.label, t.kind, t.owner, t.subject, t.expires, t.status, t.con
 /** "Revogar e expurgar": confirmation dialog warning that the key material is hard-deleted. */
 function RevokeButton({ credential }: { credential: CredentialView }) {
     const [open, setOpen] = useState(false);
+    const { submitting, start, finish } = useSubmitOnce();
     const revoke = () => {
-        router.post(`${CREDENTIALS_BASE}/${credential.id}/revogar`, {}, { preserveScroll: true });
-        setOpen(false);
+        if (!start()) return;
+        const onFinish = () => {
+            finish();
+            setOpen(false);
+        };
+        router.post(`${CREDENTIALS_BASE}/${credential.id}/revogar`, {}, { preserveScroll: true, onFinish });
     };
     const footer = (
         <>
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
                 {t.keep}
             </Button>
-            <Button type="button" variant="danger" onClick={revoke} data-cred="revoke-confirm">
+            <Button type="button" variant="danger" onClick={revoke} disabled={submitting} data-cred="revoke-confirm">
                 {t.confirmRevoke}
             </Button>
         </>

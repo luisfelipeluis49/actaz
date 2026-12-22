@@ -1,42 +1,14 @@
 /** Shared building blocks for the Finance (part A) screens (#209 · B4a). Tokens only, no raw palette. */
 import type { ReactNode } from 'react';
 
-import { buttonClasses, cn, Stat, TableHead, TableHeaderCell } from '../../ui';
+import { cn, Stat, TableHead, TableHeaderCell } from '../../ui';
 
 export { Notice } from '../../ui';
 
-/** Secondary navigation/action link styled as a button. */
-export const linkButton = buttonClasses('secondary', 'md');
 /** Native checkbox/radio styled with the theme accent (the `Input` primitive is for text controls). */
 export const checkboxClass = 'mt-0.5 size-5 shrink-0 accent-primary';
 /** Row header cell (`<th scope="row">`) matching `TableCell` spacing. */
 export const rowHeaderClass = 'px-4 py-3 text-left align-top font-medium';
-
-type PageHeaderProps = {
-    eyebrow?: ReactNode;
-    title: ReactNode;
-    children?: ReactNode;
-    nav?: ReactNode;
-    navLabel?: string;
-};
-
-/** Page heading: eyebrow, serif title, description and an optional navigation group. */
-export function PageHeader({ eyebrow, title, children, nav, navLabel }: PageHeaderProps) {
-    return (
-        <header className="flex flex-wrap items-end justify-between gap-3">
-            <div className="space-y-1">
-                {eyebrow && <p className="text-sm text-foreground-muted">{eyebrow}</p>}
-                <h1 className="font-serif text-3xl leading-tight text-foreground">{title}</h1>
-                {children}
-            </div>
-            {nav && (
-                <nav aria-label={navLabel} className="flex flex-wrap gap-2">
-                    {nav}
-                </nav>
-            )}
-        </header>
-    );
-}
 
 /** Top-level number of a finance screen. */
 export function KpiCard({ as = 'h2', ...rest }: { label: ReactNode; value: ReactNode; as?: 'h2' | 'h3' }) {

@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
+import { useSubmitOnce } from '../../law/useSubmitOnce';
 import type { FieldErrors } from './types';
 
 type Method = 'post' | 'patch' | 'delete';
@@ -11,14 +12,14 @@ type Payload = Record<string, string | number | boolean | string[] | null>;
  * (`name`, `url`, `events`) never show each other's validation messages.
  */
 export function useSubmit() {
-    const [processing, setProcessing] = useState(false);
+    const { submitting: processing, start, finish } = useSubmitOnce();
     const [errors, setErrors] = useState<FieldErrors>({});
 
-    const submit = useCallback((method: Method, url: string, data: Payload = {}, onSuccess?: () => void) => {
+    const submit = (method: Method, url: string, data: Payload = {}, onSuccess?: () => void) => {
+        if (!start()) return;
         const options = {
             preserveScroll: true,
-            onStart: () => setProcessing(true),
-            onFinish: () => setProcessing(false),
+            onFinish: finish,
             onError: (next: FieldErrors) => setErrors(next),
             onSuccess: () => {
                 setErrors({});
@@ -30,7 +31,7 @@ export function useSubmit() {
         } else {
             router[method](url, data, options);
         }
-    }, []);
+    };
 
     return { submit, processing, errors, setErrors };
 }

@@ -2,7 +2,7 @@ import { Head } from '@inertiajs/react';
 
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import { publicationReviewStrings } from '../../../../components/deadlines/PublicationReviews';
-import { BackLink, FlashStatus, Notice } from '../../../../components/deadlines/surface';
+import { FlashStatus, LeadLink, Notice } from '../../../../components/deadlines/surface';
 import { PublicationDeadlineForm } from '../../../../components/publications/PublicationDeadlineForm';
 import {
     type CaseSummary,
@@ -82,9 +82,12 @@ function SideColumn(props: Props) {
 
 export default function PublicationsShow(props: Props) {
     return (
-        <ErpLayout firmName={props.firm.name} title="Publicação">
+        <ErpLayout
+            firmName={props.firm.name}
+            title="Publicação"
+            lead={<LeadLink href="/erp/juridico/publicacoes">‹ Voltar às publicações</LeadLink>}
+        >
             <Head title="Publicação — ActaZ" />
-            <BackLink href="/erp/juridico/publicacoes">‹ Voltar às publicações</BackLink>
             <FlashStatus />
             <CancelledNotice publication={props.publication} />
 

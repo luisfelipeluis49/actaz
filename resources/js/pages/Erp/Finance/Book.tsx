@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { financeText as text } from '../../../i18n/finance';
@@ -37,7 +37,6 @@ function blockInvalid(event: FormEvent<HTMLFormElement>) {
 }
 
 function BookFilters({ filters }: { filters: Props['filters'] }) {
-    const query = `from=${encodeURIComponent(filters.from)}&until=${encodeURIComponent(filters.until)}`;
     return (
         <Card className="p-5">
             <form
@@ -58,9 +57,6 @@ function BookFilters({ filters }: { filters: Props['filters'] }) {
                     untilLabel={text.ui.until}
                 />
                 <Button type="submit">{text.ui.apply}</Button>
-                <a className={buttonClasses('secondary')} href={`/erp/financeiro/livro-caixa.csv?${query}`}>
-                    {text.exportCsv}
-                </a>
             </form>
         </Card>
     );
@@ -87,15 +83,38 @@ function BookTable({ rows }: { rows: BookRow[] }) {
     );
 }
 
+function BookActions({ filters }: { filters: Props['filters'] }) {
+    const query = `from=${encodeURIComponent(filters.from)}&until=${encodeURIComponent(filters.until)}`;
+    return (
+        <a className={buttonClasses('secondary')} href={`/erp/financeiro/livro-caixa.csv?${query}`}>
+            {text.exportCsv}
+        </a>
+    );
+}
+
+const back = (
+    <Link
+        className="ax-focus-ring rounded-control underline underline-offset-4"
+        href="/erp/financeiro/livros-e-relatorios"
+    >
+        ← Livros e relatórios
+    </Link>
+);
+
 export default function FinanceBook({ firm, recognition, filters, rows, receipts_total, payments_total }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={text.book} compact>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.book}
+            lead={back}
+            description={text.ui.bookDescription}
+            actions={<BookActions filters={filters} />}
+        >
             <Head title={`${text.book} · ActaZ`} />
-            <main className="mx-auto max-w-5xl space-y-6">
+            <div className="space-y-6">
                 <p className="text-sm font-medium text-foreground">
                     Base de reconhecimento ativa: {recognition === 'caixa' ? 'Caixa' : 'Competência'}.
                 </p>
-                <p className="text-sm text-foreground-muted">{text.ui.bookDescription}</p>
                 <BookFilters filters={filters} />
                 <section aria-labelledby="book-totals-title" className="grid gap-4 sm:grid-cols-2">
                     <h2 id="book-totals-title" className="sr-only">
@@ -108,7 +127,7 @@ export default function FinanceBook({ firm, recognition, filters, rows, receipts
                     <SectionTitle id="book-table-title">{text.ui.byCategory}</SectionTitle>
                     <BookTable rows={rows} />
                 </section>
-            </main>
+            </div>
         </ErpLayout>
     );
 }

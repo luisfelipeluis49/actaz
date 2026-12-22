@@ -1,7 +1,7 @@
 import { Head, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { Notice, SectionCard } from '../../../components/adm/AdmUi';
+import { Notice, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
 import { Button, FormField, Input, Textarea } from '../../../components/ui';
 import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -68,18 +68,31 @@ function GovernanceFields({ form }: { form: GovernanceForm }) {
     );
 }
 
+function NotesField({ form }: { form: GovernanceForm }) {
+    return (
+        <FormField label="Observações internas">
+            <Textarea rows={3} value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} />
+        </FormField>
+    );
+}
+
 export default function LgpdGovernance({ governance }: { governance: Governance }) {
     const { form, submit } = useGovernanceForm(governance);
     return (
-        <ErpLayout title={securityText.governanceTitle}>
+        <ErpLayout
+            title={securityText.governanceTitle}
+            description="Encarregado (DPO), relatório de impacto (RIPD) e revisão anual."
+        >
             <Head title={securityText.governanceTitle} />
-            <div className="max-w-2xl space-y-6">
+            <div className="space-y-6">
+                <PageFlash errors="none" className="" />
                 {governance.needs_review && (
                     <Notice tone="warning">
                         Lembrete: a revisão de governança LGPD / RIPD está pendente ou tem mais de 12 meses.
                     </Notice>
                 )}
                 <SectionCard
+                    className="max-w-2xl"
                     title="Encarregado (DPO) e RIPD"
                     description="Os dados do Encarregado (DPO) são exibidos na página pública de Privacidade (/privacidade). O registro de atividades de tratamento (ROPA) está documentado em docs/domain/ropa.md."
                 >
@@ -90,13 +103,7 @@ export default function LgpdGovernance({ governance }: { governance: Governance 
                                 Documento RIPD no Cofre: <strong>{governance.ripd_document_title}</strong>
                             </p>
                         )}
-                        <FormField label="Observações internas">
-                            <Textarea
-                                rows={3}
-                                value={form.data.notes}
-                                onChange={(e) => form.setData('notes', e.target.value)}
-                            />
-                        </FormField>
+                        <NotesField form={form} />
                         <Button type="submit" loading={form.processing}>
                             Salvar governança
                         </Button>

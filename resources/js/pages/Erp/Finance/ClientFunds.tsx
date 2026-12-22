@@ -1,7 +1,7 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { clientFundsText as text } from '../../../i18n/client-funds';
-import { linkButton, PageHeader } from '../../../components/finance/part-a/shared';
+import { buttonClasses } from '../../../components/ui';
 import { AuthorizationSection } from '../../../components/finance/part-a/client-funds/AuthorizationSection';
 import { BankDetailsSection } from '../../../components/finance/part-a/client-funds/BankDetailsSection';
 import {
@@ -14,46 +14,32 @@ import { ReceiptFormSection } from '../../../components/finance/part-a/client-fu
 import { StatementBuilderSection } from '../../../components/finance/part-a/client-funds/StatementBuilderSection';
 import { useStatementBuilder } from '../../../components/finance/part-a/client-funds/useStatementBuilder';
 
-function ClientFundsHeader() {
+/** The receipt form and the statement builder share one draft, inside the shell's confirm dialog. */
+function ClientFundsWorkspace(props: ClientFundsProps) {
+    const builder = useStatementBuilder(props);
     return (
-        <PageHeader
-            eyebrow={text.finance}
-            title={text.title}
-            navLabel={text.financeNavigation}
-            nav={
-                <>
-                    <Link className={linkButton} href="/erp/financeiro">
-                        {text.finance}
-                    </Link>
-                    <Link className={linkButton} href="/erp/financeiro/despesas">
-                        {text.expensesNavigation}
-                    </Link>
-                    <a className={linkButton} href={`${path}/prestacoes.csv`}>
-                        {text.downloadCsv}
-                    </a>
-                </>
-            }
-        >
-            <p className="max-w-3xl text-sm text-foreground-muted">{text.liabilityHint}</p>
-        </PageHeader>
+        <div className="space-y-8">
+            <BalancesSection balances={props.balances} />
+            {props.can_manage && <ReceiptFormSection props={props} builder={builder} />}
+            <ReceiptsSection receipts={props.receipts} />
+            {props.can_manage && <AuthorizationSection props={props} />}
+            {props.can_manage && <StatementBuilderSection props={props} builder={builder} />}
+            <StatementsSection statements={props.statements} />
+            {props.can_manage && <BankDetailsSection props={props} />}
+        </div>
     );
 }
 
 export default function ClientFundsPage(props: ClientFundsProps) {
-    const builder = useStatementBuilder(props);
+    const csv = (
+        <a className={buttonClasses('secondary')} href={`${path}/prestacoes.csv`}>
+            {text.downloadCsv}
+        </a>
+    );
     return (
-        <ErpLayout firmName={props.firm.name} title={text.title} compact>
+        <ErpLayout firmName={props.firm.name} title={text.title} description={text.liabilityHint} actions={csv}>
             <Head title={`${text.title} · ${props.firm.name}`} />
-            <main className="mx-auto max-w-7xl space-y-8">
-                <ClientFundsHeader />
-                <BalancesSection balances={props.balances} />
-                {props.can_manage && <ReceiptFormSection props={props} builder={builder} />}
-                <ReceiptsSection receipts={props.receipts} />
-                {props.can_manage && <AuthorizationSection props={props} />}
-                {props.can_manage && <StatementBuilderSection props={props} builder={builder} />}
-                <StatementsSection statements={props.statements} />
-                {props.can_manage && <BankDetailsSection props={props} />}
-            </main>
+            <ClientFundsWorkspace {...props} />
         </ErpLayout>
     );
 }

@@ -1,20 +1,13 @@
 import { reportsText } from '../../../i18n/relatorios';
-import { Card, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow } from '../../ui';
+import { Stat, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow } from '../../ui';
 import { cellText, formatValue, type Metric, type Report, tabLabel } from './format';
 
-/** Summary KPIs: top-level figures, so they may use the glass material. */
+/** Summary KPIs. */
 export function MetricsGrid({ metrics }: { metrics: Metric[] }) {
     return (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {metrics.map((metric) => (
-                <Card key={metric.label} surface="glass" className="p-4">
-                    <dl>
-                        <dt className="text-sm text-foreground">{metric.label}</dt>
-                        <dd className="mt-1 font-serif text-2xl text-foreground tabular-nums">
-                            {formatValue(metric.value, metric.format)}
-                        </dd>
-                    </dl>
-                </Card>
+                <Stat key={metric.label} label={metric.label} value={formatValue(metric.value, metric.format)} />
             ))}
         </div>
     );

@@ -1,5 +1,6 @@
 import { Head } from '@inertiajs/react';
 
+import { AskAssistant } from '../../../../components/assistant/AskAssistant';
 import { JurimetriaEstimate } from '../../../../components/law/tools/jurimetria/JurimetriaEstimate';
 import { JurimetriaFilterForm } from '../../../../components/law/tools/jurimetria/JurimetriaFilterForm';
 import { DimensionTable, Distribution, TotalsKpis } from '../../../../components/law/tools/jurimetria/JurimetriaStats';
@@ -11,6 +12,7 @@ import type {
     Summary,
 } from '../../../../components/law/tools/jurimetria/types';
 import { useJurimetriaForm } from '../../../../components/law/tools/jurimetria/useJurimetriaForm';
+import { EmptyState, Section, SectionLink } from '../../../../components/ui';
 import { jurimetriaText as t } from '../../../../i18n/jurimetria';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -36,28 +38,28 @@ function reportHref(filters: JurimetriaFilters): string {
     return `/erp/relatorios?${reportQuery.toString()}`;
 }
 
+/** Static text only: nothing about the cases on screen ever leaves with it. */
+const EXPLAIN =
+    'Explique como interpretar as métricas de jurimetria (taxa de êxito, intervalo de confiança e taxa de acordo) e quais são as suas limitações.';
+
 function SummarySection({ total, filters }: { total: Summary | null; filters: JurimetriaFilters }) {
     return (
-        <section aria-labelledby="juri-resumo" className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="juri-resumo" className="text-lg font-semibold text-foreground">
-                    {t.totals.n}
-                </h2>
-                <a
-                    href={reportHref(filters)}
-                    className="ax-focus-ring rounded-control text-sm font-medium text-info-emphasis underline"
-                >
-                    {t.reportsLink}
-                </a>
-            </div>
-            {total === null ? (
-                <p className="rounded-card border border-border bg-surface p-4 text-sm text-foreground-muted">
-                    {t.insufficientHistory}
-                </p>
-            ) : (
-                <TotalsKpis total={total} />
-            )}
-        </section>
+        <Section
+            variant="plain"
+            title={t.totals.n}
+            actions={<SectionLink href={reportHref(filters)}>{t.reportsLink}</SectionLink>}
+        >
+            {total === null ? <EmptyState title={t.insufficientHistory} /> : <TotalsKpis total={total} />}
+        </Section>
+    );
+}
+
+function Intro() {
+    return (
+        <>
+            <p>{t.intro}</p>
+            <p className="mt-1">{t.privacy}</p>
+        </>
     );
 }
 
@@ -66,14 +68,18 @@ export default function JurimetriaIndex(props: Props) {
     const state = useJurimetriaForm(filters);
     const total = overview.total;
     return (
-        <ErpLayout firmName={firm.name} title={t.title}>
+        <ErpLayout
+            firmName={firm.name}
+            title={t.title}
+            description={<Intro />}
+            actions={
+                <AskAssistant prompt={EXPLAIN} context={null} size="md">
+                    Explicar métricas
+                </AskAssistant>
+            }
+        >
             <Head title={`${t.title} — ActaZ`} />
             <div className="space-y-6">
-                <header className="space-y-1">
-                    <h1 className="font-serif text-2xl text-foreground">{t.title}</h1>
-                    <p className="text-sm text-foreground-muted">{t.intro}</p>
-                    <p className="text-sm text-foreground-muted">{t.privacy}</p>
-                </header>
                 <JurimetriaFilterForm state={state} members={members} clientPolos={client_polos} />
                 <SummarySection total={total} filters={filters} />
                 {overview.distribution.length > 0 && <Distribution rows={overview.distribution} />}

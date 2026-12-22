@@ -316,9 +316,8 @@ await test('index: filter submits a GET with only non-empty values; clear resets
     assert.equal($('select[name="court"]')?.value ?? null, 'STJ');
     await act(() => $('form[role="search"]').requestSubmit());
     assert.deepEqual(calls(), [['get', '/erp/juridico/autoridades', { q: 'reexame', court: 'STJ' }]]);
-    const clear = $$('button').find((b) => b.textContent.trim() === 'Limpar');
-    await act(() => clear.click());
-    assert.deepEqual(calls()[1], ['get', '/erp/juridico/autoridades', undefined]);
+    await act(() => $('button[aria-label="Limpar filtros"]').click());
+    assert.deepEqual(calls()[1], ['get', '/erp/juridico/autoridades', {}]);
 });
 
 await test('index: empty state when no authority matches', async () => {

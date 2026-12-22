@@ -2,6 +2,7 @@ import { Form } from '@inertiajs/react';
 
 import { Button, Input } from '@/components/ui';
 
+import FormFromButton from '../FormFromButton';
 import { stages } from './types';
 import { bigControl, FeeLabel, FormErrors } from './ui';
 
@@ -35,13 +36,13 @@ export function TransitionForm({ caseId, eventId, stage }: { caseId: number; eve
     );
 }
 
-/** Administrative cancellation of a fee event, with a required reason. */
-export function CancelEventForm({ caseId, eventId }: { caseId: number; eventId: number }) {
+function CancelFields({ caseId, eventId, close }: { caseId: number; eventId: number; close: () => void }) {
     return (
         <Form
             action={transitionsUrl(caseId, eventId)}
             method="post"
-            className="mt-3 grid gap-3 rounded-control border border-border bg-danger-subtle p-3 sm:grid-cols-2"
+            onSuccess={close}
+            className="grid gap-3 sm:grid-cols-2"
         >
             {({ errors, processing }) => (
                 <>
@@ -54,12 +55,28 @@ export function CancelEventForm({ caseId, eventId }: { caseId: number; eventId: 
                     </FeeLabel>
                     <input type="hidden" name="evidence_reference" value="" />
                     <FormErrors errors={errors} />
-                    <Button type="submit" variant="danger" size="lg" disabled={processing}>
-                        Cancelar evento
-                    </Button>
+                    <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
+                        <Button variant="ghost" size="sm" onClick={close}>
+                            Voltar
+                        </Button>
+                        <Button type="submit" variant="danger" size="sm" disabled={processing}>
+                            Cancelar evento
+                        </Button>
+                    </div>
                 </>
             )}
         </Form>
+    );
+}
+
+/** Administrative cancellation of a fee event, with a required reason. */
+export function CancelEventForm({ caseId, eventId }: { caseId: number; eventId: number }) {
+    return (
+        <FormFromButton
+            button="Cancelar evento"
+            className="mt-3"
+            form={(close) => <CancelFields caseId={caseId} eventId={eventId} close={close} />}
+        />
     );
 }
 

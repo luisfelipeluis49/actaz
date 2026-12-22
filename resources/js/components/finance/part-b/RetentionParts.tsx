@@ -1,8 +1,10 @@
 import type { FormEvent } from 'react';
 
+import { Reveal } from '../../motion';
 import {
     Button,
     Card,
+    EmptyState,
     FormField,
     Input,
     Table,
@@ -51,16 +53,18 @@ export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: 
                     Processo fiscal em aberto
                 </label>
                 {open && (
-                    <FormField label="Nota sobre o processo fiscal" id="retention-note">
-                        <Textarea
-                            name="tax_proceeding_note"
-                            required
-                            maxLength={240}
-                            disabled={!canManage}
-                            defaultValue={note ?? ''}
-                            className="min-h-24"
-                        />
-                    </FormField>
+                    <Reveal>
+                        <FormField label="Nota sobre o processo fiscal" id="retention-note">
+                            <Textarea
+                                name="tax_proceeding_note"
+                                required
+                                maxLength={240}
+                                disabled={!canManage}
+                                defaultValue={note ?? ''}
+                                className="min-h-24"
+                            />
+                        </FormField>
+                    </Reveal>
                 )}
                 {canManage && <Button type="submit">Salvar configuração</Button>}
             </form>
@@ -131,6 +135,7 @@ export function RetentionTable({
     canManage: boolean;
     onSubmit: ClientSubmit;
 }) {
+    if (clients.length === 0) return <EmptyState title="Nenhum cliente com prazo informativo" />;
     return (
         <Table
             caption="Nenhum dado é eliminado automaticamente. Os prazos são calculados pela última cobrança ou pagamento e pelo encerramento registrado."

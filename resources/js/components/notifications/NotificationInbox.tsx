@@ -1,6 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 
-import { Badge, Button, buttonClasses, Card, cn } from '../ui';
+import { Badge, Button, buttonClasses, Card, cn, EmptyState, SegmentedLinks } from '../ui';
 import {
     formatDateTimeBR,
     type InAppNotification,
@@ -47,23 +47,12 @@ export function InboxHeader({ unreadCount }: { unreadCount: number }) {
 }
 
 export function FilterBar({ filter }: { filter: NotificationFilter }) {
-    return (
-        <nav aria-label="Filtrar notificações" className="flex gap-2">
-            {FILTERS.map((option) => {
-                const current = option.value === filter;
-                return (
-                    <Link
-                        key={option.value}
-                        href={inboxUrl(option.value)}
-                        aria-current={current ? 'page' : undefined}
-                        className={buttonClasses(current ? 'primary' : 'secondary', 'sm')}
-                    >
-                        {option.label}
-                    </Link>
-                );
-            })}
-        </nav>
-    );
+    const items = FILTERS.map((option) => ({
+        href: inboxUrl(option.value),
+        label: option.label,
+        current: option.value === filter,
+    }));
+    return <SegmentedLinks label="Filtrar notificações" name="notification-filter" items={items} />;
 }
 
 function ItemText({ item }: { item: InAppNotification }) {
@@ -150,7 +139,7 @@ export function NotificationList({ page, filter }: { page: NotificationPage; fil
     return (
         <Card as="section" aria-label="Lista de notificações" className="overflow-hidden">
             {page.items.length === 0 ? (
-                <p className="px-5 py-10 text-center text-sm text-foreground-muted">{empty}</p>
+                <EmptyState className="border-0 shadow-none">{empty}</EmptyState>
             ) : (
                 <ul className="divide-y divide-border">
                     {page.items.map((item) => (

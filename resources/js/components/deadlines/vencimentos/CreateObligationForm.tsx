@@ -1,6 +1,9 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { FormEnd } from '../../law/cases/FormFromButton';
+import { Reveal, Unfold } from '../../motion';
+
 import { vencimentosStrings as t } from '../../../i18n/vencimentos';
 import { Button, FormField, Input, Select, Textarea } from '../../ui';
 import type { CaseOption, KindOption, Member } from './types';
@@ -47,6 +50,37 @@ function WhatAndWhen({ form, kinds }: { form: Form; kinds: KindOption[] }) {
     );
 }
 
+function IntervalField({ form }: { form: Form }) {
+    return (
+        <Reveal>
+            <FormField id="ob-new-interval" label={t.create.interval}>
+                <Input
+                    type="number"
+                    min={1}
+                    max={3660}
+                    required
+                    value={form.data.recurrence_interval_days}
+                    onChange={(e) => form.setData('recurrence_interval_days', e.target.value)}
+                />
+            </FormField>
+        </Reveal>
+    );
+}
+
+function EndsOnField({ form }: { form: Form }) {
+    return (
+        <Reveal>
+            <FormField id="ob-new-ends_on" label={t.create.endsOn}>
+                <Input
+                    type="date"
+                    value={form.data.recurrence_ends_on}
+                    onChange={(e) => form.setData('recurrence_ends_on', e.target.value)}
+                />
+            </FormField>
+        </Reveal>
+    );
+}
+
 function RecurrenceFields({ form }: { form: Form }) {
     const kind = form.data.recurrence_kind;
     return (
@@ -59,27 +93,8 @@ function RecurrenceFields({ form }: { form: Form }) {
                     <option value="custom_days">{t.create.recurrenceCustom}</option>
                 </Select>
             </FormField>
-            {kind === 'custom_days' && (
-                <FormField id="ob-new-interval" label={t.create.interval}>
-                    <Input
-                        type="number"
-                        min={1}
-                        max={3660}
-                        required
-                        value={form.data.recurrence_interval_days}
-                        onChange={(e) => form.setData('recurrence_interval_days', e.target.value)}
-                    />
-                </FormField>
-            )}
-            {kind !== 'none' && (
-                <FormField id="ob-new-ends_on" label={t.create.endsOn}>
-                    <Input
-                        type="date"
-                        value={form.data.recurrence_ends_on}
-                        onChange={(e) => form.setData('recurrence_ends_on', e.target.value)}
-                    />
-                </FormField>
-            )}
+            {kind === 'custom_days' && <IntervalField form={form} />}
+            {kind !== 'none' && <EndsOnField form={form} />}
         </>
     );
 }
@@ -117,7 +132,7 @@ function WhoAndWhere({ form, members, cases }: { form: Form; members: Member[]; 
     );
 }
 
-function useCreateObligationForm(kinds: KindOption[]) {
+function useCreateObligationForm(kinds: KindOption[], onDone: () => void) {
     const form = useForm<CreateData>({
         kind: kinds[0]?.value ?? 'outro',
         title: '',
@@ -134,46 +149,56 @@ function useCreateObligationForm(kinds: KindOption[]) {
         event.preventDefault();
         form.post('/erp/juridico/vencimentos', {
             preserveScroll: true,
-            onSuccess: () => form.reset('title', 'notes', 'due_on'),
+            onSuccess: () => {
+                form.reset('title', 'notes', 'due_on');
+                onDone();
+            },
         });
     };
     return { form, submit };
 }
 
-/** New obligation (Vencimentos): a due date with optional recurrence and alert lead days. */
-export function CreateObligationForm({
-    kinds,
-    members,
-    cases,
-}: {
-    kinds: KindOption[];
-    members: Member[];
-    cases: CaseOption[];
-}) {
-    const { form, submit } = useCreateObligationForm(kinds);
+type FormProps = { kinds: KindOption[]; members: Member[]; cases: CaseOption[] };
+
+function ObligationFields({ form, kinds, members, cases }: FormProps & { form: Form }) {
     return (
-        <details className="mb-4 rounded-card border border-border bg-surface p-4" open>
-            <summary className="ax-focus-ring cursor-pointer rounded-sm text-sm font-semibold text-foreground">
-                {t.create.heading}
-            </summary>
-            <form onSubmit={submit} className="mt-3 grid gap-3 md:grid-cols-2">
-                <WhatAndWhen form={form} kinds={kinds} />
-                <RecurrenceFields form={form} />
-                <WhoAndWhere form={form} members={members} cases={cases} />
-                <FormField id="ob-new-notes" label={t.create.notes} className="md:col-span-2">
-                    <Textarea
-                        maxLength={2000}
-                        rows={2}
-                        value={form.data.notes}
-                        onChange={(e) => form.setData('notes', e.target.value)}
-                    />
-                </FormField>
-                <div className="md:col-span-2">
-                    <Button type="submit" disabled={form.processing}>
+        <>
+            <WhatAndWhen form={form} kinds={kinds} />
+            <RecurrenceFields form={form} />
+            <WhoAndWhere form={form} members={members} cases={cases} />
+            <FormField id="ob-new-notes" label={t.create.notes} className="md:col-span-2">
+                <Textarea
+                    maxLength={2000}
+                    rows={2}
+                    value={form.data.notes}
+                    onChange={(e) => form.setData('notes', e.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function ObligationForm({ onDone, ...options }: FormProps & { onDone: () => void }) {
+    const { form, submit } = useCreateObligationForm(options.kinds, onDone);
+    return (
+        <form onSubmit={submit} className="grid gap-3 md:grid-cols-2">
+            <ObligationFields form={form} {...options} />
+            <div className="md:col-span-2">
+                <FormEnd onCancel={onDone}>
+                    <Button type="submit" size="sm" disabled={form.processing}>
                         {t.create.submit}
                     </Button>
-                </div>
-            </form>
-        </details>
+                </FormEnd>
+            </div>
+        </form>
+    );
+}
+
+/** New obligation (Vencimentos): a due date with optional recurrence and alert lead days. */
+export function CreateObligationForm(props: FormProps) {
+    return (
+        <Unfold label={t.create.heading} trigger={(trigger) => <Button {...trigger}>{t.create.heading}</Button>}>
+            {(close) => <ObligationForm {...props} onDone={close} />}
+        </Unfold>
     );
 }

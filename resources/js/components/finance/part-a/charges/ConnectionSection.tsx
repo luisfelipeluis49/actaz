@@ -2,7 +2,8 @@ import { type InertiaFormProps, router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { paymentChargeText as t } from '../../../../i18n/finance';
-import { Button, Card, FormField, Input, Select } from '../../../ui';
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
+import { Button, Card, FormField, Input, Select, useConfirm } from '../../../ui';
 import { FieldError, MutedText, SectionTitle } from '../shared';
 import { type Account, type Connection, datePtBr } from './types';
 
@@ -105,20 +106,37 @@ function SettlementSelect({
     );
 }
 
+function useConnectionActions(connection: Connection) {
+    const confirm = useConfirm();
+    const { run, sending } = useSingleFlight();
+    const post = (action: string, ask?: () => Promise<boolean>) =>
+        void run((done) => {
+            const url = `/erp/financeiro/cobrancas/conexao/${connection.id}/${action}`;
+            router.post(url, {}, { onFinish: done });
+        }, ask);
+    const disconnect = () =>
+        post('desconexao', () =>
+            confirm({
+                title: 'Desconectar o provedor?',
+                description: t.confirmDisconnect,
+                confirmLabel: t.disconnect,
+                tone: 'danger',
+            }),
+        );
+    return { post, disconnect, sending };
+}
+
 function ConnectionActions({ connection }: { connection: Connection }) {
-    const base = `/erp/financeiro/cobrancas/conexao/${connection.id}`;
+    const { post, disconnect, sending } = useConnectionActions(connection);
     return (
         <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => router.post(`${base}/validacao`)}>
+            <Button variant="secondary" disabled={sending} onClick={() => post('validacao')}>
                 {t.validateConnection}
             </Button>
-            <Button variant="secondary" onClick={() => router.post(`${base}/token`)}>
+            <Button variant="secondary" disabled={sending} onClick={() => post('token')}>
                 {t.regenerateWebhookToken}
             </Button>
-            <Button
-                variant="secondary"
-                onClick={() => window.confirm(t.confirmDisconnect) && router.post(`${base}/desconexao`)}
-            >
+            <Button variant="secondary" disabled={sending} onClick={disconnect}>
                 {t.disconnect}
             </Button>
         </div>

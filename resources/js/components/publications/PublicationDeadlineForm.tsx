@@ -13,6 +13,7 @@ import {
 } from '../deadlines/DeadlineFields';
 import { InlineError, SectionCard } from '../deadlines/surface';
 import { type CalculationPreview, useCalculationPreview } from '../deadlines/useCalculationPreview';
+import { Reveal } from '../motion';
 import { Button, FormField, Input } from '../ui';
 import type { CaseSummary, PublicationView } from './PublicationDetails';
 
@@ -89,11 +90,13 @@ function DeadlineFormFields({ d, members }: { d: ReturnType<typeof usePublicatio
             <KindRadios kind={data.kind} error={errors.kind} onChange={d.setKind} />
             <LengthUnitFields data={data} errors={errors} onChange={(key, value) => setData(key, value)} />
             {data.kind === 'procedural' && (
-                <DoublingField
-                    value={data.doubled_reason}
-                    error={errors.doubled_reason}
-                    onChange={(value) => setData('doubled_reason', value)}
-                />
+                <Reveal>
+                    <DoublingField
+                        value={data.doubled_reason}
+                        error={errors.doubled_reason}
+                        onChange={(value) => setData('doubled_reason', value)}
+                    />
+                </Reveal>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
                 <SoftOffsetField

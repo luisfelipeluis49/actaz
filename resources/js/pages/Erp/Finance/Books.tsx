@@ -2,9 +2,9 @@ import { Head, Link } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { formatFinanceCents } from '../../../i18n/finance-money';
-import { Button, Card } from '../../../components/ui';
+import { Button, buttonClasses, Card } from '../../../components/ui';
 import { MonthRangeFields } from '../../../components/finance/part-a/MonthRangeFields';
-import { MutedText, Notice, PageHeader } from '../../../components/finance/part-a/shared';
+import { MutedText, Notice } from '../../../components/finance/part-a/shared';
 import {
     CashBookSection,
     PeriodTable,
@@ -16,8 +16,6 @@ import { autonomoDirection, type Report } from '../../../components/finance/part
 
 type Props = { firm: { name: string }; from: string; until: string; report: Report; legal_note: string };
 const cents = formatFinanceCents;
-const navLink =
-    'ax-focus-ring rounded-control text-foreground underline underline-offset-4 hover:text-foreground-muted';
 
 function validate(event: FormEvent<HTMLFormElement>) {
     const form = event.currentTarget;
@@ -33,25 +31,17 @@ function validate(event: FormEvent<HTMLFormElement>) {
     }
 }
 
-function BooksNav({ from, until }: { from: string; until: string }) {
+function BooksActions({ from, until }: { from: string; until: string }) {
+    const period = `from=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}`;
     return (
-        <nav aria-label="Relatórios financeiros" className="flex flex-wrap gap-3 text-sm font-medium">
-            <Link
-                className={navLink}
-                href={`/erp/financeiro/livro-caixa?from=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}`}
-            >
-                Livro-Caixa
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/orcamento">
-                Orçamento e realizado
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/exportacao">
+        <>
+            <Link className={buttonClasses('secondary')} href="/erp/financeiro/exportacao">
                 Exportação contábil
             </Link>
-            <Link className={navLink} href="/erp/financeiro/retencao">
-                Retenção documental
+            <Link className={buttonClasses('secondary')} href={`/erp/financeiro/livro-caixa?${period}`}>
+                Livro-Caixa
             </Link>
-        </nav>
+        </>
     );
 }
 
@@ -92,38 +82,29 @@ function AutonomoSection({ report }: { report: Report }) {
     );
 }
 
-function BooksHeader({
-    from,
-    until,
-    report,
-    legalNote,
-}: {
-    from: string;
-    until: string;
-    report: Report;
-    legalNote: string;
-}) {
+function BooksBasis({ report, legalNote }: { report: Report; legalNote: string }) {
     return (
-        <PageHeader title="Livros e relatórios">
-            <p className="text-sm text-foreground-muted">
+        <>
+            <p>
                 Base fiscal ativa em todos os relatórios:{' '}
                 <strong className="text-foreground">{report.recognition === 'caixa' ? 'caixa' : 'competência'}.</strong>
             </p>
-            <p className="text-sm text-foreground-muted">{legalNote}</p>
-            <div className="pt-1">
-                <BooksNav from={from} until={until} />
-            </div>
-        </PageHeader>
+            <p>{legalNote}</p>
+        </>
     );
 }
 
 export default function FinanceBooks({ firm, from, until, report, legal_note }: Props) {
     const autonomo = report.legal_form === 'autonomo_pf';
     return (
-        <ErpLayout firmName={firm.name} title="Livros e relatórios" compact>
+        <ErpLayout
+            firmName={firm.name}
+            title="Livros e relatórios"
+            description={<BooksBasis report={report} legalNote={legal_note} />}
+            actions={<BooksActions from={from} until={until} />}
+        >
             <Head title="Livros e relatórios · ActaZ" />
-            <main className="mx-auto max-w-6xl space-y-7">
-                <BooksHeader from={from} until={until} report={report} legalNote={legal_note} />
+            <div className="space-y-6">
                 <BooksFilters from={from} until={until} />
                 <CashBookSection rows={report.cash_book} />
                 {!autonomo && (
@@ -142,7 +123,7 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                         Livro-Caixa.
                     </MutedText>
                 )}
-            </main>
+            </div>
         </ErpLayout>
     );
 }

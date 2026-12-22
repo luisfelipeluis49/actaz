@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 
 import { formatIsoDateBR, formatTimestampBR } from '../../i18n/cases';
 import { linkClass, Notice, SectionCard } from '../deadlines/surface';
+import { useSubmitOnce } from '../law/useSubmitOnce';
 import { Button, Dialog, FormField, Select } from '../ui';
 import { ALERT, type CommunicationRow, label, NATURE, OUTCOME, PORTAL_STATUS } from './shared';
 
@@ -147,16 +148,16 @@ export function DocumentsSection({ content }: { content: { links: string[]; addi
 
 function useOpenCommunication(id: number) {
     const [confirming, setConfirming] = useState(false);
-    const [processing, setProcessing] = useState(false);
+    const { submitting: processing, start, finish } = useSubmitOnce();
     const open = () => {
-        setProcessing(true);
+        if (!start()) return;
         router.post(
             `/erp/juridico/domicilio/comunicacoes/${id}/abertura`,
             { confirmed: true },
             {
                 preserveScroll: true,
                 onFinish: () => {
-                    setProcessing(false);
+                    finish();
                     setConfirming(false);
                 },
             },

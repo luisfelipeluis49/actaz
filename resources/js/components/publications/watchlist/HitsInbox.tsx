@@ -3,7 +3,8 @@ import { useState } from 'react';
 
 import { labelFor } from '../../../i18n/publications';
 import { hitFilterLabels, watchlistBasePath, watchlistText } from '../../../i18n/publicationWatchlists';
-import { cn } from '../../ui';
+import { Lively } from '../../motion';
+import { cn, EmptyState } from '../../ui';
 import { HitCard } from './HitCard';
 import { LinkHitDialog } from './LinkHitDialog';
 import type { CaseOption, ContactOption, StatusCount, WatchlistHit } from './types';
@@ -55,15 +56,13 @@ export function HitsInbox({ hits, counts, status, contacts, cases, canManage }: 
         <>
             <HitFilterPills counts={counts} current={status} />
             {hits.length === 0 ? (
-                <p className="rounded-card border border-border bg-surface px-4 py-6 text-center text-sm text-foreground-muted">
-                    {text.empty}
-                </p>
+                <EmptyState title={text.empty} />
             ) : (
-                <div className="space-y-4">
+                <Lively as="div" className="space-y-4">
                     {hits.map((hit) => (
                         <HitCard key={hit.id} hit={hit} canManage={canManage} onLink={() => setLinkingId(hit.id)} />
                     ))}
-                </div>
+                </Lively>
             )}
             {canManage && linking && (
                 <LinkHitDialog hit={linking} contacts={contacts} cases={cases} onClose={() => setLinkingId(null)} />

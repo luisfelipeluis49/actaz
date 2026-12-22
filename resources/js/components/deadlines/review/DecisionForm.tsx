@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 
+import { Reveal } from '../../motion';
 import { Button, cn, FormField, Input, Textarea } from '../../ui';
 import { formatPlainDateBR } from '../CalculationTrail';
 import { legendClass, PreviewBody } from '../DeadlineFields';
@@ -141,6 +142,25 @@ function submitLabel(decision: Decision, previewFatal: string | null) {
     return decision === 'cancel' ? 'Cancelar o prazo' : 'Manter o prazo';
 }
 
+function ReasonField({ d }: { d: ReturnType<typeof useDecisionForm> }) {
+    const { data, setData, errors } = d.form;
+    return (
+        <FormField
+            id="reason"
+            label={data.decision === 'cancel' ? 'Motivo do cancelamento' : 'Observação (opcional)'}
+            error={errors.reason}
+        >
+            <Textarea
+                rows={3}
+                value={data.reason}
+                maxLength={1000}
+                required={data.decision === 'cancel'}
+                onChange={(e) => setData('reason', e.target.value)}
+            />
+        </FormField>
+    );
+}
+
 /** Keep, recalculate (with a live preview) or cancel the deadline whose publication changed (#91, #107). */
 export function DecisionForm({
     review,
@@ -161,20 +181,12 @@ export function DecisionForm({
                 error={errors.decision}
                 onChange={(value) => setData('decision', value)}
             />
-            {data.decision === 'recalculate' && <RecalculateFields d={d} deadline={deadline} />}
-            <FormField
-                id="reason"
-                label={data.decision === 'cancel' ? 'Motivo do cancelamento' : 'Observação (opcional)'}
-                error={errors.reason}
-            >
-                <Textarea
-                    rows={3}
-                    value={data.reason}
-                    maxLength={1000}
-                    required={data.decision === 'cancel'}
-                    onChange={(e) => setData('reason', e.target.value)}
-                />
-            </FormField>
+            {data.decision === 'recalculate' && (
+                <Reveal>
+                    <RecalculateFields d={d} deadline={deadline} />
+                </Reveal>
+            )}
+            <ReasonField d={d} />
             <Button type="submit" disabled={processing || (data.decision === 'recalculate' && !d.previewFatal)}>
                 {submitLabel(data.decision, d.previewFatal)}
             </Button>

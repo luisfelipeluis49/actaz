@@ -4,7 +4,8 @@ import { type FormEvent, useState } from 'react';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fund-account-warning.js';
-import { Button, Card, FormField, Input } from '../../../ui';
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
+import { Button, Card, FormField, Input, useConfirm } from '../../../ui';
 import { checkboxClass, SectionTitle } from '../shared';
 import { AccountSelect, CaseSelect, ClientSelect, SelectField } from './FundsFields';
 import { centsFromBrl, type ClientFundsProps, path } from './funds-types';
@@ -116,19 +117,31 @@ function useReceiptForm(props: ClientFundsProps) {
         cleared_on: new Date().toISOString().slice(0, 10),
         description: '',
     });
+    const confirm = useConfirm();
+    const { run, sending } = useSingleFlight();
+    const askAccount = () =>
+        confirm({
+            title: 'Confirmar a conta de custódia?',
+            description: text.receiptConfirmation,
+            confirmLabel: text.registerReceipt,
+        });
     function submitReceipt(event: FormEvent) {
         event.preventDefault();
         const account = props.accounts.find((item) => item.id === Number(receiptForm.data.account_id));
-        if (account && requiresClientFundAccountConfirmation(account.kind) && !window.confirm(text.receiptConfirmation))
-            return;
-        receiptForm.transform((data) => ({
-            ...data,
-            legal_case_id: data.legal_case_id ? Number(data.legal_case_id) : null,
-            gross_cents: centsFromBrl(data.gross_brl),
-        }));
-        receiptForm.post(`${path}/recebimentos`);
+        const needsConfirmation = account && requiresClientFundAccountConfirmation(account.kind);
+        void run(
+            (done) => {
+                receiptForm.transform((data) => ({
+                    ...data,
+                    legal_case_id: data.legal_case_id ? Number(data.legal_case_id) : null,
+                    gross_cents: centsFromBrl(data.gross_brl),
+                }));
+                receiptForm.post(`${path}/recebimentos`, { onFinish: done });
+            },
+            needsConfirmation ? askAccount : undefined,
+        );
     }
-    return { receiptForm, submitReceipt };
+    return { receiptForm, submitReceipt, sending };
 }
 
 function CustodyAccountField({ props, form }: { props: ClientFundsProps; form: ReceiptFormState }) {
@@ -183,7 +196,7 @@ function ReceiptFields({ props, builder, form }: Props & { form: ReceiptFormStat
 
 /** Registers money received on behalf of a client (managers only). */
 export function ReceiptFormSection({ props, builder }: Props) {
-    const { receiptForm, submitReceipt } = useReceiptForm(props);
+    const { receiptForm, submitReceipt, sending } = useReceiptForm(props);
     return (
         <Card as="section" aria-labelledby="receipt-heading" className="space-y-3 p-5">
             <SectionTitle id="receipt-heading" size="lg">
@@ -191,7 +204,7 @@ export function ReceiptFormSection({ props, builder }: Props) {
             </SectionTitle>
             <form onSubmit={submitReceipt} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <ReceiptFields props={props} builder={builder} form={receiptForm} />
-                <Button type="submit" disabled={receiptForm.processing}>
+                <Button type="submit" disabled={receiptForm.processing || sending}>
                     {text.registerReceipt}
                 </Button>
             </form>

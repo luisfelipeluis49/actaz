@@ -8,7 +8,8 @@ import {
     type CredentialRow,
 } from '../../../../components/law/tools/CredentialForm';
 import { Notice } from '../../../../components/law/tools/Notice';
-import { Button, Card } from '../../../../components/ui';
+import { Lively, Reveal } from '../../../../components/motion';
+import { Button, Section, useConfirm } from '../../../../components/ui';
 import { formatTimestampBR } from '../../../../i18n/cases';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -38,10 +39,18 @@ function CredentialSummary({ credential }: { credential: CredentialRow }) {
     );
 }
 
-function remove(credential: CredentialRow) {
-    if (window.confirm(`Excluir a credencial de ${credential.portal_name}?`)) {
+function RemoveButton({ credential }: { credential: CredentialRow }) {
+    const confirm = useConfirm();
+    const remove = async () => {
+        const title = `Excluir a credencial de ${credential.portal_name}?`;
+        if (!(await confirm({ title, confirmLabel: 'Excluir credencial', tone: 'danger' }))) return;
         router.delete(`/erp/juridico/cofre/${credential.id}`);
-    }
+    };
+    return (
+        <Button size="sm" variant="secondary" onClick={remove}>
+            Excluir
+        </Button>
+    );
 }
 
 type ItemProps = {
@@ -62,17 +71,17 @@ function CredentialItem({ credential, options, canManage, editing, onToggle }: I
                         <Button size="sm" variant="secondary" onClick={onToggle} aria-expanded={editing}>
                             Editar
                         </Button>
-                        <Button size="sm" variant="secondary" onClick={() => remove(credential)}>
-                            Excluir
-                        </Button>
+                        <RemoveButton credential={credential} />
                     </div>
                 )}
             </div>
             <CredentialReveal credentialId={credential.id} portalName={credential.portal_name} />
             {editing && (
-                <div className="mt-3 rounded-control border border-border p-4">
-                    <CredentialForm credential={credential} options={options} onDone={onToggle} />
-                </div>
+                <Reveal>
+                    <div className="mt-3 rounded-control border border-border p-4">
+                        <CredentialForm credential={credential} options={options} onDone={onToggle} />
+                    </div>
+                </Reveal>
             )}
         </li>
     );
@@ -89,14 +98,11 @@ function CredentialList({
 }) {
     const [editing, setEditing] = useState<number | null>(null);
     return (
-        <Card as="section" aria-labelledby="credentials-list" className="mb-6 p-6">
-            <h2 id="credentials-list" className="mb-4 text-base font-semibold text-foreground">
-                Credenciais
-            </h2>
+        <Section id="credentials-list" title="Credenciais">
             {credentials.length === 0 ? (
                 <p className="text-sm text-foreground-muted">Nenhuma credencial cadastrada.</p>
             ) : (
-                <ul className="divide-y divide-border">
+                <Lively as="ul" className="divide-y divide-border">
                     {credentials.map((credential) => (
                         <CredentialItem
                             key={credential.id}
@@ -107,38 +113,35 @@ function CredentialList({
                             onToggle={() => setEditing(editing === credential.id ? null : credential.id)}
                         />
                     ))}
-                </ul>
+                </Lively>
             )}
-        </Card>
+        </Section>
     );
 }
+
+const INTRO =
+    'Logins e senhas de portais dos tribunais ficam criptografados. Para ver uma credencial, confirme sua senha; cada consulta fica registrada no histórico, sem o conteúdo. Credenciais de processos em segredo de justiça só aparecem para os membros autorizados.';
 
 /** Jurídico > Cofre: court portal credentials, encrypted at rest and revealed on demand (#28). */
 export default function CredentialsIndex({ firm, credentials, cases, members, can_manage }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const options = { cases, members };
     return (
-        <ErpLayout firmName={firm.name} title="Cofre de credenciais">
+        <ErpLayout firmName={firm.name} title="Cofre de credenciais" description={INTRO}>
             <Head title="Cofre de credenciais — ActaZ" />
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-4">
-                    {status}
-                </Notice>
-            )}
-            <p className="mb-6 max-w-3xl text-sm text-foreground-muted">
-                Logins e senhas de portais dos tribunais ficam criptografados. Para ver uma credencial, confirme sua
-                senha; cada consulta fica registrada no histórico, sem o conteúdo. Credenciais de processos em segredo
-                de justiça só aparecem para os membros autorizados.
-            </p>
-            <CredentialList credentials={credentials} options={options} canManage={can_manage} />
-            {can_manage && (
-                <Card as="section" aria-labelledby="credentials-new" className="p-6">
-                    <h2 id="credentials-new" className="mb-4 text-base font-semibold text-foreground">
-                        Nova credencial
-                    </h2>
-                    <CredentialForm credential={null} options={options} />
-                </Card>
-            )}
+            <div className="space-y-6">
+                {typeof status === 'string' && (
+                    <Notice tone="success" role="status">
+                        {status}
+                    </Notice>
+                )}
+                <CredentialList credentials={credentials} options={options} canManage={can_manage} />
+                {can_manage && (
+                    <Section id="credentials-new" title="Nova credencial">
+                        <CredentialForm credential={null} options={options} />
+                    </Section>
+                )}
+            </div>
         </ErpLayout>
     );
 }

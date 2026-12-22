@@ -1,6 +1,7 @@
 import { Head, usePage } from '@inertiajs/react';
 
 import { Notice } from '../../../../components/law/tools/Notice';
+import { Lively } from '../../../../components/motion';
 import {
     type EventRow,
     type RequestRow,
@@ -8,7 +9,7 @@ import {
 } from '../../../../components/law/tools/signature-types';
 import { SignatureDetail } from '../../../../components/law/tools/SignatureDetail';
 import { SignatureCreateForm } from '../../../../components/law/tools/SignatureForms';
-import { Badge, Card, cn } from '../../../../components/ui';
+import { Badge, Card, cn, EmptyState } from '../../../../components/ui';
 import { signatureStatusLabel, signaturesPtBR as t } from '../../../../i18n/signatures';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -71,13 +72,13 @@ function RequestList({ rows, selected }: { rows: RequestRow[]; selected: number 
                 {t.listTitle}
             </h2>
             {rows.length === 0 ? (
-                <p className="px-4 py-6 text-sm text-foreground-muted">{t.empty}</p>
+                <EmptyState title={t.empty} className="rounded-none border-0 shadow-none" />
             ) : (
-                <ul className="divide-y divide-border">
+                <Lively as="ul" className="divide-y divide-border">
                     {rows.map((row) => (
                         <RequestItem key={row.id} row={row} selected={row.id === selected} />
                     ))}
-                </ul>
+                </Lively>
             )}
             <p className="border-t border-border px-4 py-2 text-xs text-foreground-muted">{t.hidden}</p>
         </Card>
@@ -95,10 +96,9 @@ export default function AssinaturasIndex({
 }: Props) {
     const detail = rows.find((row) => row.id === selected) ?? null;
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
             <PageNotices />
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
             {!signing_enabled && (
                 <Notice tone="warning" className="mb-4">
                     {t.notConfigured}

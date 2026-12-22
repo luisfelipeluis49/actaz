@@ -1,6 +1,6 @@
 import { Head, usePage } from '@inertiajs/react';
 
-import { Notice, sectionTitle } from '../../../components/adm/AdmUi';
+import { Notice } from '../../../components/adm/AdmUi';
 import { DeliveriesTable } from '../../../components/adm/public-api/DeliveriesTable';
 import { SecretReveal } from '../../../components/adm/public-api/SecretReveal';
 import { TokenCreateForm } from '../../../components/adm/public-api/TokenCreateForm';
@@ -8,6 +8,7 @@ import { TokensTable } from '../../../components/adm/public-api/TokensTable';
 import type { PublicApiProps } from '../../../components/adm/public-api/types';
 import { WebhookCreateForm } from '../../../components/adm/public-api/WebhookCreateForm';
 import { WebhooksList } from '../../../components/adm/public-api/WebhooksList';
+import { Section } from '../../../components/ui';
 import { publicApiText } from '../../../i18n/publicApi';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -15,7 +16,10 @@ const t = publicApiText;
 
 /** Flash `status` shared by HandleInertiaRequests, plus page-level errors (e.g. rotating a revoked token). */
 function FlashMessages() {
-    const { status, errors } = usePage<{ status?: string | null; errors?: Record<string, string> }>().props;
+    const { status, errors } = usePage<{
+        status?: string | null;
+        errors?: Record<string, string>;
+    }>().props;
     const pageError = errors?.token ?? errors?.webhook ?? errors?.delivery ?? errors?.error ?? errors?.message;
     return (
         <>
@@ -35,45 +39,41 @@ function FlashMessages() {
 
 function TokensSection({ props }: { props: PublicApiProps }) {
     return (
-        <section aria-labelledby="pat-title" className="space-y-4" data-section="tokens">
-            <div>
-                <h2 id="pat-title" className={sectionTitle}>
-                    {t.tokens.title}
-                </h2>
-                <p className="text-sm text-foreground-muted">{t.tokens.description}</p>
-            </div>
-            <TokenCreateForm scopes={props.available_scopes} />
-            <TokensTable tokens={props.tokens} showOwner={props.can_manage_webhooks} />
-        </section>
+        <div data-section="tokens">
+            <Section id="pat-title" variant="plain" title={t.tokens.title} description={t.tokens.description}>
+                <div className="space-y-4">
+                    <TokenCreateForm scopes={props.available_scopes} />
+                    <TokensTable tokens={props.tokens} showOwner={props.can_manage_webhooks} />
+                </div>
+            </Section>
+        </div>
     );
 }
 
 function WebhooksSection({ props }: { props: PublicApiProps }) {
     return (
-        <section aria-labelledby="webhooks-title" className="space-y-4" data-section="webhooks">
-            <div>
-                <h2 id="webhooks-title" className={sectionTitle}>
-                    {t.webhooks.title}
-                </h2>
-                <p className="text-sm text-foreground-muted">{t.webhooks.description}</p>
-            </div>
-            <WebhookCreateForm events={props.available_events} />
-            <WebhooksList webhooks={props.webhooks} events={props.available_events} />
-            <div className="space-y-3" data-section="deliveries">
-                <h3 className="font-serif text-lg text-foreground">{t.deliveries.title}</h3>
-                <DeliveriesTable deliveries={props.recent_deliveries} webhooks={props.webhooks} />
-            </div>
-        </section>
+        <div data-section="webhooks">
+            <Section id="webhooks-title" variant="plain" title={t.webhooks.title} description={t.webhooks.description}>
+                <div className="space-y-4">
+                    <WebhookCreateForm events={props.available_events} />
+                    <WebhooksList webhooks={props.webhooks} events={props.available_events} />
+                    <div data-section="deliveries">
+                        <Section as="h3" variant="plain" title={t.deliveries.title}>
+                            <DeliveriesTable deliveries={props.recent_deliveries} webhooks={props.webhooks} />
+                        </Section>
+                    </div>
+                </div>
+            </Section>
+        </div>
     );
 }
 
 /** /adm/api (#221): personal access tokens for every active member; outbound webhooks for administrators. */
 export default function PublicApi(props: PublicApiProps) {
     return (
-        <ErpLayout title={t.pageTitle}>
+        <ErpLayout title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
             <div className="space-y-8">
-                <p className="text-sm text-foreground-muted">{t.intro}</p>
                 <FlashMessages />
                 <SecretReveal
                     key={`token-${props.revealed_token ?? 'none'}`}

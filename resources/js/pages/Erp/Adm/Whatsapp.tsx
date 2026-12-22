@@ -1,8 +1,9 @@
-import { router, useForm } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import type { ComponentProps, FormEvent } from 'react';
 
-import { Notice, Term } from '../../../components/adm/AdmUi';
-import { Badge, Button, Card, FormField, Input } from '../../../components/ui';
+import { Notice, PageFlash } from '../../../components/adm/AdmUi';
+import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
+import { Badge, Button, Facts, FormField, Input, Section } from '../../../components/ui';
 import { whatsappText } from '../../../i18n/whatsapp';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -82,44 +83,54 @@ function Field({
     );
 }
 
-function StatusHeader({ firmId, connection }: { firmId: number; connection: ConnectionProp | null }) {
+function Disconnect({ firmId }: { firmId: number }) {
+    const { submitting, run } = useGuardedVisit();
+    const disconnect = () =>
+        run(
+            (done) =>
+                router.delete(`/adm/whatsapp/${firmId}`, {
+                    preserveScroll: true,
+                    ...done,
+                }),
+            {
+                title: 'Desconectar o WhatsApp?',
+                description: 'As mensagens deixam de ser enviadas e recebidas até uma nova conexão.',
+                confirmLabel: whatsappText.actions.disconnect,
+                tone: 'danger',
+            },
+        );
+    return (
+        <Button variant="danger" size="sm" loading={submitting} onClick={disconnect}>
+            {whatsappText.actions.disconnect}
+        </Button>
+    );
+}
+
+function StatusLine({ connection }: { connection: ConnectionProp | null }) {
     const statusLabel = connection
         ? (whatsappText.connectionStatus[connection.status] ?? connection.status)
         : whatsappText.connectionStatus.notConfigured;
     return (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-            <div>
-                <span className="text-xs font-medium tracking-wide text-foreground-muted uppercase">
-                    Status da conexão
-                </span>
-                <div className="mt-1 flex items-center gap-2">
-                    <Badge tone={connection?.status === 'connected' ? 'success' : 'neutral'}>{statusLabel}</Badge>
-                    {connection && (
-                        <span className="text-xs text-foreground-muted">Revisão #{connection.revision}</span>
-                    )}
-                </div>
-            </div>
-            {connection && connection.status === 'connected' && (
-                <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => router.delete(`/adm/whatsapp/${firmId}`, { preserveScroll: true })}
-                >
-                    {whatsappText.actions.disconnect}
-                </Button>
-            )}
+        <div className="flex items-center gap-2">
+            <Badge tone={connection?.status === 'connected' ? 'success' : 'neutral'}>{statusLabel}</Badge>
+            {connection && <span className="text-xs text-foreground-muted">Revisão #{connection.revision}</span>}
         </div>
     );
 }
 
 function ConnectionDetails({ connection }: { connection: ConnectionProp }) {
+    const configured = `${connection.configured_by_name ?? '—'} em ${formatTs(connection.configured_at)}`;
     return (
-        <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Term label={whatsappText.hints.lastWebhook}>{formatTs(connection.last_webhook_at)}</Term>
-            <Term label={whatsappText.hints.configuredBy}>
-                {connection.configured_by_name ?? '—'} em {formatTs(connection.configured_at)}
-            </Term>
-        </dl>
+        <Facts
+            className="mt-4"
+            items={[
+                {
+                    label: whatsappText.hints.lastWebhook,
+                    value: connection.last_webhook_at ? formatTs(connection.last_webhook_at) : null,
+                },
+                { label: whatsappText.hints.configuredBy, value: configured },
+            ]}
+        />
     );
 }
 
@@ -176,19 +187,25 @@ function ConnectionFormView({ firmId, connection }: { firmId: number; connection
 }
 
 export default function AdmWhatsapp({ firm, connection, provider_configured = true }: Props) {
+    const connected = connection?.status === 'connected';
     return (
-        <ErpLayout firmName={firm.name} title={whatsappText.admTitle}>
-            <div className="mx-auto max-w-3xl space-y-6">
-                <p className="text-sm text-foreground-muted">{whatsappText.admSubtitle}</p>
+        <ErpLayout firmName={firm.name} title={whatsappText.admTitle} description={whatsappText.admSubtitle}>
+            <Head title={whatsappText.admTitle} />
+            <div className="space-y-6">
+                <PageFlash errors="none" className="" />
                 {!provider_configured && <Notice tone="warning">{whatsappText.hints.providerNotConfigured}</Notice>}
-                <Card className="p-5">
-                    <StatusHeader firmId={firm.id} connection={connection} />
+                <Section
+                    title="Status da conexão"
+                    actions={connected && <Disconnect firmId={firm.id} />}
+                    className="max-w-3xl"
+                >
+                    <StatusLine connection={connection} />
                     {connection && <ConnectionDetails connection={connection} />}
                     <Notice tone="warning" className="mt-4 text-xs">
                         {whatsappText.hints.dedicatedNumber}
                     </Notice>
                     <ConnectionFormView firmId={firm.id} connection={connection} />
-                </Card>
+                </Section>
             </div>
         </ErpLayout>
     );

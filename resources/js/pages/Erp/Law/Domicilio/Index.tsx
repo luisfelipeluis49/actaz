@@ -187,6 +187,9 @@ function ClientsSection({ clients }: { clients: ClientRow[] }) {
     );
 }
 
+const INTRO =
+    'Acompanhe as citações e intimações enviadas às empresas clientes pelo Domicílio Judicial Eletrônico. A listagem traz só os dados da comunicação; abrir o teor registra ciência em nome da empresa e inicia o prazo.';
+
 /** Jurídico > Domicílio Eletrônico: client companies and their communications (#82). */
 export default function DomicilioIndex({
     firm,
@@ -198,15 +201,13 @@ export default function DomicilioIndex({
     sync_enabled,
 }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title="Domicílio Judicial Eletrônico">
+        <ErpLayout
+            firmName={firm.name}
+            title="Domicílio Judicial Eletrônico"
+            description={sync_enabled ? INTRO : `${INTRO} A consulta automática está desligada neste ambiente.`}
+        >
             <Head title="Domicílio Judicial Eletrônico — ActaZ" />
             <Toast />
-            <p className="mb-6 max-w-3xl text-sm text-foreground-muted">
-                Acompanhe as citações e intimações enviadas às empresas clientes pelo Domicílio Judicial Eletrônico. A
-                listagem traz só os dados da comunicação; abrir o teor registra ciência em nome da empresa e inicia o
-                prazo.
-                {!sync_enabled && ' A consulta automática está desligada neste ambiente.'}
-            </p>
             <AlertsSection alerts={alerts} />
             <ClientsSection clients={clients} />
             {can_manage && <NewClientSection contacts={contacts} />}

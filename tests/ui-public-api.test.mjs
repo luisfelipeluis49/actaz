@@ -108,6 +108,12 @@ function typeInto(input, value) {
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
 }
 
+/** The server's answer as the router gives it: the outcome, then always `onFinish`. */
+function answer(outcome, errors) {
+    globalThis.__INERTIA_OPTIONS__[outcome](errors);
+    globalThis.__INERTIA_OPTIONS__.onFinish?.();
+}
+
 async function clickAction(root, action) {
     await act(() => $(root, `[data-action="${action}"]`).click());
 }
@@ -222,7 +228,7 @@ await test('create PAT: client validation, then exactly name, scopes and numeric
             { name: 'Integração BI', scopes: ['cases:read', 'contacts:read'], expires_in_days: 30 },
         ],
     ]);
-    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ expires_in_days: 'Erro do servidor.' }));
+    await act(() => answer('onError', { expires_in_days: 'Erro do servidor.' }));
     assert.ok(form.textContent.includes('Erro do servidor.'), 'server errors show inline');
 });
 
@@ -241,7 +247,7 @@ await test('rotate and revoke PAT go through a confirmation dialog', async () =>
     assert.equal(calls().length, 0, 'nothing sent before confirming');
     await clickAction(openDialog(), 'confirm');
     assert.deepEqual(calls().at(-1), ['post', '/adm/api/tokens/1/rotate', {}]);
-    await act(() => globalThis.__INERTIA_OPTIONS__.onSuccess());
+    await act(() => answer('onSuccess'));
     assert.equal(openDialog(), null, 'dialog closes on success');
     await clickAction(row, 'revoke');
     assert.equal(openDialog().querySelector('h2, [id$="-title"]').textContent.trim(), 'Revogar token?');
@@ -271,12 +277,12 @@ await test('webhook: create, edit (PATCH with active), rotate secret, delete and
         '/adm/api/webhooks/5',
         { name: WEBHOOK.name, url: WEBHOOK.url, events: ['case.created'], active: false },
     ]);
-    await act(() => globalThis.__INERTIA_OPTIONS__.onSuccess());
+    await act(() => answer('onSuccess'));
     await clickAction(card, 'rotate-secret');
     assert.ok(openDialog().textContent.includes('24 horas'));
     await clickAction(openDialog(), 'confirm');
     assert.deepEqual(calls().at(-1), ['post', '/adm/api/webhooks/5/rotate-secret', {}]);
-    await act(() => globalThis.__INERTIA_OPTIONS__.onSuccess());
+    await act(() => answer('onSuccess'));
     await clickAction(card, 'remove');
     await clickAction(openDialog(), 'confirm');
     assert.deepEqual(calls().at(-1), ['delete', '/adm/api/webhooks/5', undefined]);
@@ -300,7 +306,7 @@ await test('webhook confirm dialog shows failed rotate-secret and delete errors,
     const card = $(view.container, '[data-webhook-id="5"]');
     await clickAction(card, 'rotate-secret');
     await clickAction(openDialog(), 'confirm');
-    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ webhook: 'Falha ao rotacionar o segredo.' }));
+    await act(() => answer('onError', { webhook: 'Falha ao rotacionar o segredo.' }));
     assert.equal($(openDialog(), '[role="alert"]').textContent, 'Falha ao rotacionar o segredo.');
     assert.ok(openDialog(), 'dialog stays open on failure');
     await act(() => $(openDialog(), '[data-autofocus]').click());
@@ -308,7 +314,7 @@ await test('webhook confirm dialog shows failed rotate-secret and delete errors,
     await clickAction(card, 'remove');
     assert.equal($(openDialog(), '[role="alert"]'), null, 'errors are cleared on close');
     await clickAction(openDialog(), 'confirm');
-    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ webhook: 'Falha ao excluir.' }));
+    await act(() => answer('onError', { webhook: 'Falha ao excluir.' }));
     assert.equal($(openDialog(), '[role="alert"]').textContent, 'Falha ao excluir.');
 });
 
@@ -317,7 +323,7 @@ await test('deliveries: a rejected redeliver surfaces an alert above the table',
     const section = $(view.container, '[data-section="deliveries"]');
     assert.equal($(section, '[data-delivery-error]'), null);
     await clickAction($(view.container, '[data-delivery-id="1"]'), 'redeliver');
-    await act(() => globalThis.__INERTIA_OPTIONS__.onError({ delivery: 'Entrega pendente não pode ser reenviada.' }));
+    await act(() => answer('onError', { delivery: 'Entrega pendente não pode ser reenviada.' }));
     const alert = $(section, '[role="alert"][data-delivery-error]');
     assert.equal(alert.textContent, 'Entrega pendente não pode ser reenviada.');
 });

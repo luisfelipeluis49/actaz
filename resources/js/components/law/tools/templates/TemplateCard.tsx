@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 
 import { documentTemplatesPtBR as t } from '../../../../i18n/document-templates';
-import { Badge, Button, buttonClasses, Card, FormField, Textarea } from '../../../ui';
+import { Badge, Button, buttonClasses, Card, FormField, Textarea, useConfirm } from '../../../ui';
 import { send, type TemplateRow } from './shared';
 
 export type TemplatePerms = { canManage: boolean; canGenerate: boolean };
@@ -21,10 +21,16 @@ function TemplateHeader({ template, live }: { template: TemplateRow; live: boole
 }
 
 function TemplateActions({ template, live, perms }: { template: TemplateRow; live: boolean; perms: TemplatePerms }) {
-    const unpublish = () => {
-        if (window.confirm(t.confirmUnpublish)) {
-            send(`/erp/juridico/modelos/${template.id}/despublicar`, { expected_revision: template.revision });
-        }
+    const confirm = useConfirm();
+    const unpublish = async () => {
+        const question = {
+            title: t.confirmUnpublish,
+            description: t.confirmUnpublishDetail,
+            confirmLabel: t.templateUnpublish,
+            tone: 'danger' as const,
+        };
+        if (!(await confirm(question))) return;
+        send(`/erp/juridico/modelos/${template.id}/despublicar`, { expected_revision: template.revision });
     };
     return (
         <div className="mt-3 flex flex-wrap gap-2">

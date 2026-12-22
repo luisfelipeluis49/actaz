@@ -1,8 +1,10 @@
 import { Head, router } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
-import { checkClass, mutedText, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
-import { Button, FormField, Input } from '../../../components/ui';
+import { checkClass, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
+import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
+import { Lively } from '../../../components/motion';
+import { Badge, type BadgeTone, Button, EmptyState, FormField, Input } from '../../../components/ui';
 import { formatTimestampBR } from '../../../i18n/cases';
 import { vaultPtBR as t } from '../../../i18n/vault';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -60,12 +62,10 @@ interface Props {
 
 function PolicyCard({ policy }: { policy: RetentionPolicyRow }) {
     const [years, setYears] = useState(policy.retention_years);
+    const { submitting, run } = useGuardedVisit();
     const id = `policy-${policy.document_kind}`;
-    const save = () =>
-        router.post('/adm/eliminacao-documentos/politicas', {
-            document_kind: policy.document_kind,
-            retention_years: years,
-        });
+    const data = { document_kind: policy.document_kind, retention_years: years };
+    const save = () => run((done) => router.post('/adm/eliminacao-documentos/politicas', data, done));
     return (
         <div className="rounded-control border border-border bg-surface p-3">
             <p className="text-sm font-medium text-foreground">
@@ -86,7 +86,7 @@ function PolicyCard({ policy }: { policy: RetentionPolicyRow }) {
                         onChange={(e) => setYears(Number(e.target.value))}
                     />
                 </div>
-                <Button size="sm" onClick={save}>
+                <Button size="sm" loading={submitting} onClick={save}>
                     {t.savePolicy}
                 </Button>
             </div>
@@ -96,7 +96,7 @@ function PolicyCard({ policy }: { policy: RetentionPolicyRow }) {
 
 function PoliciesSection({ policies }: { policies: RetentionPolicyRow[] }) {
     return (
-        <SectionCard title={t.retentionPoliciesTitle} className="mb-8">
+        <SectionCard title={t.retentionPoliciesTitle}>
             <div className="grid gap-3 md:grid-cols-3">
                 {policies.map((policy) => (
                     <PolicyCard key={policy.document_kind} policy={policy} />
@@ -139,13 +139,15 @@ function DueItem({ doc, checked, onToggle }: { doc: DueDocumentItem; checked: bo
 function useDueSelection() {
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const [reason, setReason] = useState('');
+    const { submitting, run } = useGuardedVisit();
     const toggle = (id: number) =>
         setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        router.post('/adm/eliminacao-documentos/solicitar', { document_ids: selectedIds, reason });
+        const data = { document_ids: selectedIds, reason };
+        run((done) => router.post('/adm/eliminacao-documentos/solicitar', data, done));
     };
-    return { selectedIds, reason, setReason, toggle, submit };
+    return { selectedIds, reason, setReason, toggle, submit, submitting };
 }
 
 function DueQueueForm({ documents }: { documents: DueDocumentItem[] }) {
@@ -165,38 +167,67 @@ function DueQueueForm({ documents }: { documents: DueDocumentItem[] }) {
             <FormField id="disposal-reason" label={t.disposalReasonLabel} required>
                 <Input value={due.reason} onChange={(e) => due.setReason(e.target.value)} />
             </FormField>
-            <Button type="submit" variant="danger" disabled={due.selectedIds.length === 0 || !due.reason.trim()}>
+            <Button
+                type="submit"
+                variant="danger"
+                loading={due.submitting}
+                disabled={due.selectedIds.length === 0 || !due.reason.trim()}
+            >
                 {t.requestDisposal}
             </Button>
         </form>
     );
 }
 
-function decideRequest(req: DisposalRequestView, action: 'aprovar' | 'rejeitar') {
-    router.post(`/adm/eliminacao-documentos/${req.id}/${action}`, { expected_revision: req.revision });
+const REQUEST_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
+    pending: { label: 'Pendente', tone: 'warning' },
+    approved: { label: 'Aprovada', tone: 'success' },
+    rejected: { label: 'Recusada', tone: 'neutral' },
+};
+
+const approvalQuestion = (req: DisposalRequestView) =>
+    ({
+        title: `Aprovar a solicitação #${req.id} e eliminar ${req.items.length} documento(s)?`,
+        description: 'A eliminação não pode ser desfeita. Um termo de eliminação é emitido.',
+        confirmLabel: t.approveDisposal,
+        tone: 'danger',
+    }) as const;
+
+function DecisionButtons({ req }: { req: DisposalRequestView }) {
+    const { submitting, run } = useGuardedVisit();
+    const url = `/adm/eliminacao-documentos/${req.id}`;
+    const data = { expected_revision: req.revision };
+    const approve = () => run((done) => router.post(`${url}/aprovar`, data, done), approvalQuestion(req));
+    const reject = () => run((done) => router.post(`${url}/rejeitar`, data, done));
+    return (
+        <div className="flex items-center gap-2">
+            <Button variant="danger" size="sm" aria-disabled={submitting} onClick={approve}>
+                {t.approveDisposal}
+            </Button>
+            <Button variant="secondary" size="sm" aria-disabled={submitting} onClick={reject}>
+                {t.rejectDisposal}
+            </Button>
+        </div>
+    );
 }
 
 function RequestItem({ req }: { req: DisposalRequestView }) {
+    const status = REQUEST_STATUS[req.status] ?? {
+        label: req.status,
+        tone: 'neutral',
+    };
     return (
         <li className="flex flex-wrap items-center justify-between gap-4 py-3">
             <div>
-                <p className="text-sm font-medium text-foreground">
-                    Solicitação #{req.id} · {req.status} · {req.items.length} documento(s)
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+                    Solicitação #{req.id} <Badge tone={status.tone}>{status.label}</Badge> {req.items.length}{' '}
+                    documento(s)
                 </p>
                 <p className="text-xs text-foreground-muted">
                     Solicitante: {req.requested_by_name ?? '—'} · Motivo: {req.reason}
                 </p>
             </div>
-            {req.can_decide && (
-                <div className="flex items-center gap-2">
-                    <Button variant="danger" size="sm" onClick={() => decideRequest(req, 'aprovar')}>
-                        {t.approveDisposal}
-                    </Button>
-                    <Button variant="secondary" size="sm" onClick={() => decideRequest(req, 'rejeitar')}>
-                        {t.rejectDisposal}
-                    </Button>
-                </div>
-            )}
+            {req.can_decide && <DecisionButtons req={req} />}
         </li>
     );
 }
@@ -219,39 +250,53 @@ function TermItem({ term }: { term: DisposalTermView }) {
     );
 }
 
-function ListOrEmpty({ empty, children }: { empty: string | null; children: ReactNode }) {
-    if (empty) return <p className={mutedText}>{empty}</p>;
-    return <ul className="divide-y divide-border">{children}</ul>;
+function ListSection({ title, empty, children }: { title: string; empty: string | null; children: ReactNode }) {
+    if (empty) {
+        return (
+            <SectionCard variant="plain" title={title}>
+                <EmptyState title={empty} />
+            </SectionCard>
+        );
+    }
+    return (
+        <SectionCard title={title}>
+            <Lively as="ul" className="divide-y divide-border">
+                {children}
+            </Lively>
+        </SectionCard>
+    );
 }
 
 export default function DocumentDisposal({ firm, due_documents, requests, terms, policies }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={t.disposalPageTitle}>
+        <ErpLayout firmName={firm.name} title={t.disposalPageTitle} description={t.disposalPageDescription}>
             <Head title={`${t.disposalPageTitle} — ActaZ`} />
-            <PageFlash errors="first" className="mb-5" />
-            <p className="mb-6 max-w-3xl text-sm leading-6 text-foreground-muted">{t.disposalPageDescription}</p>
-            <PoliciesSection policies={policies} />
-            <SectionCard title={t.dueQueueTitle} className="mb-8">
+            <div className="space-y-6">
+                <PageFlash errors="first" className="" />
+                <PoliciesSection policies={policies} />
                 {due_documents.length === 0 ? (
-                    <p className={mutedText}>{t.dueQueueEmpty}</p>
+                    <SectionCard variant="plain" title={t.dueQueueTitle}>
+                        <EmptyState title={t.dueQueueEmpty} />
+                    </SectionCard>
                 ) : (
-                    <DueQueueForm documents={due_documents} />
+                    <SectionCard title={t.dueQueueTitle}>
+                        <DueQueueForm documents={due_documents} />
+                    </SectionCard>
                 )}
-            </SectionCard>
-            <SectionCard title={t.disposalRequestsTitle} className="mb-8">
-                <ListOrEmpty empty={requests.length === 0 ? t.disposalRequestsEmpty : null}>
+                <ListSection
+                    title={t.disposalRequestsTitle}
+                    empty={requests.length === 0 ? t.disposalRequestsEmpty : null}
+                >
                     {requests.map((req) => (
                         <RequestItem key={req.id} req={req} />
                     ))}
-                </ListOrEmpty>
-            </SectionCard>
-            <SectionCard title={t.disposalTermsTitle}>
-                <ListOrEmpty empty={terms.length === 0 ? t.disposalTermsEmpty : null}>
+                </ListSection>
+                <ListSection title={t.disposalTermsTitle} empty={terms.length === 0 ? t.disposalTermsEmpty : null}>
                     {terms.map((term) => (
                         <TermItem key={term.id} term={term} />
                     ))}
-                </ListOrEmpty>
-            </SectionCard>
+                </ListSection>
+            </div>
         </ErpLayout>
     );
 }

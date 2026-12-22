@@ -1,22 +1,21 @@
 import { useForm } from '@inertiajs/react';
 
 import { leadDistribution as strings, practiceAreas } from '../../i18n/crm';
-import { Button, Card } from '../ui';
+import { Button, Section } from '../ui';
 import { checkClass, errorText, mutedText } from './AdmUi';
 
 type Member = { id: number; name: string; practice_areas: string[] };
 
 export default function LeadDistribution({ enabled, members }: { enabled: boolean; members: Member[] }) {
     return (
-        <Card as="section" className="mb-6 space-y-4 p-5">
-            <h2 id="lead-distribution-heading" className="font-serif text-xl text-foreground">
-                {strings.heading}
-            </h2>
-            <EnabledForm enabled={enabled} />
-            {members.map((member) => (
-                <MemberAreas key={member.id} member={member} />
-            ))}
-        </Card>
+        <Section id="lead-distribution-heading" title={strings.heading}>
+            <div className="space-y-4">
+                <EnabledForm enabled={enabled} />
+                {members.map((member) => (
+                    <MemberAreas key={member.id} member={member} />
+                ))}
+            </div>
+        </Section>
     );
 }
 

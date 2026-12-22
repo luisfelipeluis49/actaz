@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { useSingleFlight } from '../../../lib/useSingleFlight';
 import {
     Badge,
     type BadgeTone,
@@ -9,9 +10,7 @@ import {
     Card,
     CardDescription,
     CardTitle,
-    FormField,
-    Input,
-    Select,
+    EmptyState,
     Table,
     TableBody,
     TableCell,
@@ -20,6 +19,7 @@ import {
     TableRow,
 } from '../../ui';
 import { DraftEditor } from './DraftEditor';
+import { InvoiceFilterBar, isFiltered } from './InvoiceFilterBar';
 import { EmitForm, IssuedActions, WithholdingPreviewBox } from './InvoicingForms';
 import {
     type DraftItem,
@@ -51,31 +51,20 @@ export type InvoiceListProps = {
 
 const statusTone: Record<string, BadgeTone> = { rascunho: 'neutral', emitida: 'success', cancelada: 'danger' };
 
-function InvoiceFilters({ filters }: { filters: InvoicingFilters }) {
-    const csv = `/erp/financeiro/faturamento.csv?status=${encodeURIComponent(filters.status ?? '')}&client_id=${encodeURIComponent(String(filters.client_id ?? ''))}&month=${encodeURIComponent(filters.month ?? '')}`;
+function RemoveDraft({ invoiceId }: { invoiceId: number }) {
+    const { run, sending } = useSingleFlight();
+    const remove = () =>
+        void run((done) =>
+            router.delete(`/erp/financeiro/faturamento/${invoiceId}`, {
+                preserveScroll: true,
+                preserveState: 'errors',
+                onFinish: done,
+            }),
+        );
     return (
-        <form method="get" action="/erp/financeiro/faturamento" className="grid gap-3 sm:grid-cols-4">
-            <FormField label={text.statusFilter}>
-                <Select name="status" defaultValue={filters.status ?? ''}>
-                    <option value="">{text.allStatuses}</option>
-                    <option value="rascunho">{text.draftStatus}</option>
-                    <option value="emitida">{text.issuedStatus}</option>
-                    <option value="cancelada">{text.canceledStatus}</option>
-                </Select>
-            </FormField>
-            <FormField label={text.clientFilter}>
-                <Input type="number" min="1" name="client_id" defaultValue={filters.client_id ?? ''} />
-            </FormField>
-            <FormField label={text.competenceFilter}>
-                <Input type="month" name="month" defaultValue={filters.month ?? ''} />
-            </FormField>
-            <Button type="submit" variant="secondary" className="self-end">
-                {text.filter}
-            </Button>
-            <a className={buttonClasses('secondary', 'md', 'self-end')} href={csv}>
-                {text.exportCsv}
-            </a>
-        </form>
+        <Button variant="secondary" disabled={sending} onClick={remove}>
+            {text.removeDraft}
+        </Button>
     );
 }
 
@@ -100,12 +89,7 @@ function DraftActions({ invoice, props }: { invoice: Invoice; props: InvoiceList
                 legalForm={props.legalForm}
                 today={props.today}
             />
-            <Button
-                variant="secondary"
-                onClick={() => router.delete(`/erp/financeiro/faturamento/${invoice.id}`, { preserveScroll: true })}
-            >
-                {text.removeDraft}
-            </Button>
+            <RemoveDraft invoiceId={invoice.id} />
         </>
     );
 }
@@ -159,7 +143,7 @@ function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListPr
     );
 }
 
-export function InvoiceListSection(props: InvoiceListProps) {
+function InvoiceTable(props: InvoiceListProps) {
     const headers = [
         text.number,
         text.client,
@@ -171,6 +155,25 @@ export function InvoiceListSection(props: InvoiceListProps) {
         text.actions,
     ];
     return (
+        <Table caption={text.invoiceListRegion} captionHidden>
+            <TableHead>
+                <tr>
+                    {headers.map((label) => (
+                        <TableHeaderCell key={label}>{label}</TableHeaderCell>
+                    ))}
+                </tr>
+            </TableHead>
+            <TableBody>
+                {props.invoices.map((invoice) => (
+                    <InvoiceRow key={invoice.id} invoice={invoice} props={props} />
+                ))}
+            </TableBody>
+        </Table>
+    );
+}
+
+export function InvoiceListSection(props: InvoiceListProps) {
+    return (
         <Card as="section" className="grid gap-4 p-4 sm:p-6" aria-labelledby="invoice-list-title">
             <div>
                 <CardTitle as="h2" id="invoice-list-title">
@@ -178,21 +181,14 @@ export function InvoiceListSection(props: InvoiceListProps) {
                 </CardTitle>
                 <CardDescription>{text.nsfeNonBlocking}</CardDescription>
             </div>
-            <InvoiceFilters filters={props.filters} />
-            <Table caption={text.invoiceListRegion} captionHidden>
-                <TableHead>
-                    <tr>
-                        {headers.map((label) => (
-                            <TableHeaderCell key={label}>{label}</TableHeaderCell>
-                        ))}
-                    </tr>
-                </TableHead>
-                <TableBody>
-                    {props.invoices.map((invoice) => (
-                        <InvoiceRow key={invoice.id} invoice={invoice} props={props} />
-                    ))}
-                </TableBody>
-            </Table>
+            <InvoiceFilterBar filters={props.filters} />
+            {props.invoices.length === 0 ? (
+                <EmptyState
+                    title={isFiltered(props.filters) ? 'Nenhuma fatura com estes filtros' : 'Nenhuma fatura ainda'}
+                />
+            ) : (
+                <InvoiceTable {...props} />
+            )}
         </Card>
     );
 }

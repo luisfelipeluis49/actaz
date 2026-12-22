@@ -7,18 +7,23 @@ import type { CalendarEntryRow } from './types';
 function useRevoke(entry: CalendarEntryRow | null, onDone: () => void) {
     const [reason, setReason] = useState('');
     const [reasonError, setReasonError] = useState<string | null>(null);
+    const [submitting, setSubmitting] = useState(false);
     const revoke = () => {
-        if (!entry) {
+        if (!entry || submitting) {
             return;
         }
         if (reason.trim() === '') {
             setReasonError('Informe o motivo da revogação.');
             return;
         }
+        setSubmitting(true);
         router.post(
             `/erp/juridico/calendario/${entry.id}/revogacao`,
             { reason },
             {
+                /* The redirect drops the filters, so the page starts over and the filter bar matches the table. */
+                preserveState: 'errors',
+                onFinish: () => setSubmitting(false),
                 onSuccess: () => {
                     onDone();
                     setReason('');
@@ -28,18 +33,18 @@ function useRevoke(entry: CalendarEntryRow | null, onDone: () => void) {
             },
         );
     };
-    return { reason, setReason, reasonError, revoke };
+    return { reason, setReason, reasonError, submitting, revoke };
 }
 
 /** Confirms revoking a firm calendar entry; the reason is required. */
 export function RevokeDialog({ entry, onClose }: { entry: CalendarEntryRow | null; onClose: () => void }) {
-    const { reason, setReason, reasonError, revoke } = useRevoke(entry, onClose);
+    const { reason, setReason, reasonError, submitting, revoke } = useRevoke(entry, onClose);
     const footer = (
         <>
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancelar
             </Button>
-            <Button variant="danger" onClick={revoke}>
+            <Button variant="danger" onClick={revoke} loading={submitting}>
                 Revogar entrada
             </Button>
         </>

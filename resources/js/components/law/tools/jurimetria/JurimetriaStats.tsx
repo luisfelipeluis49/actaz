@@ -1,34 +1,22 @@
 import { jurimetriaText as t, outcomeLabels } from '../../../../i18n/jurimetria';
-import { Card, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow } from '../../../ui';
+import { Stat, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow } from '../../../ui';
 import { days, type Group, integer, interval, pct, type Summary } from './types';
 
-function Kpi({ label, value, extra }: { label: string; value: string; extra?: string }) {
-    return (
-        <Card surface="glass" className="p-4">
-            <dl>
-                <dt className="text-sm text-foreground-muted">{label}</dt>
-                <dd className="mt-1 font-serif text-2xl text-foreground tabular-nums">{value}</dd>
-                {extra && <dd className="text-xs text-foreground-muted">{extra}</dd>}
-            </dl>
-        </Card>
-    );
-}
-
-/** Top-level KPI summary: the only glass on this page. */
+/** Top-level KPI summary. */
 export function TotalsKpis({ total }: { total: Summary }) {
     return (
         <>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Kpi label={t.totals.n} value={integer.format(total.n)} />
-                <Kpi
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Stat label={t.totals.n} value={integer.format(total.n)} />
+                <Stat
                     label={t.totals.success}
                     value={pct(total.success_bp)}
-                    extra={`${t.columns.interval}: ${interval(total.success_low_bp, total.success_high_bp)}`}
+                    hint={`${t.columns.interval}: ${interval(total.success_low_bp, total.success_high_bp)}`}
                 />
-                <Kpi label={t.totals.settlement} value={pct(total.settlement_bp)} />
-                <Kpi label={t.totals.days} value={days(total.average_days)} />
+                <Stat label={t.totals.settlement} value={pct(total.settlement_bp)} />
+                <Stat label={t.totals.days} value={days(total.average_days)} />
             </div>
-            <p className="text-xs text-foreground-muted">{t.successHelp}</p>
+            <p className="mt-3 text-xs text-foreground-muted">{t.successHelp}</p>
         </>
     );
 }

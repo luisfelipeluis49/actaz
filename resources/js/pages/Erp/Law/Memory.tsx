@@ -18,19 +18,18 @@ interface Props {
 export default function Memory({ firm, memories, proposals, can_manage }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.pageDescription}>
             <Head title={`${t.pageTitle} — ActaZ`} />
             {typeof status === 'string' && (
                 <Notice tone="success" role="status" className="mb-5">
                     {status}
                 </Notice>
             )}
-            <div className="mb-6">
-                <p className="max-w-3xl text-sm leading-6 text-foreground-muted">{t.pageDescription}</p>
+            <div className="space-y-6">
+                {can_manage && <MemoryCreateForm />}
+                <MemoryProposals proposals={proposals} />
+                <MemoryList memories={memories} />
             </div>
-            {can_manage && <MemoryCreateForm />}
-            <MemoryProposals proposals={proposals} />
-            <MemoryList memories={memories} />
         </ErpLayout>
     );
 }

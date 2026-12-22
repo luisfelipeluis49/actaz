@@ -236,7 +236,10 @@ export function StatementBuilderSection({ props, builder }: Props) {
                 <MoneyFields builder={builder} />
                 <TransferFields props={props} builder={builder} />
                 <StatementSummary builder={builder} />
-                <Button type="submit" disabled={statementForm.processing || !picked.length || net < 0n}>
+                <Button
+                    type="submit"
+                    disabled={statementForm.processing || builder.sending || !picked.length || net < 0n}
+                >
                     {text.generateStatement}
                 </Button>
             </form>

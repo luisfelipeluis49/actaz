@@ -1,6 +1,7 @@
 import { Head, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { AskAssistant } from '../../../components/assistant/AskAssistant';
 import { tabLabel, type Report } from '../../../components/erp/relatorios/format';
 import { REPORTS_PATH, ReportFilterForm, ReportTabs } from '../../../components/erp/relatorios/ReportFilters';
 import { MetricsGrid, ReportTable } from '../../../components/erp/relatorios/ReportResults';
@@ -9,7 +10,7 @@ import {
     hasScheduleContent,
     ScheduledReportsSection,
 } from '../../../components/erp/relatorios/ScheduledReportsSection';
-import { buttonClasses } from '../../../components/ui';
+import { buttonClasses, Notice, Section } from '../../../components/ui';
 import { reportsText } from '../../../i18n/relatorios';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -30,12 +31,9 @@ function StatusBanner() {
     const { status } = usePage<{ status?: string | null }>().props;
     if (!status) return null;
     return (
-        <p
-            role="status"
-            className="rounded-card border border-success bg-success-subtle px-4 py-3 text-sm font-medium text-success-emphasis"
-        >
+        <Notice tone="success" role="status">
             {status}
-        </p>
+        </Notice>
     );
 }
 
@@ -87,22 +85,25 @@ function useReportFilters(filters: Props['filters'], tab: string) {
 }
 
 function ReportSection({ report, tab, suffix }: { report: Report; tab: string; suffix: string }) {
+    const csv = (
+        <a href={`${REPORTS_PATH}/${tab}/csv?${suffix}`} className={buttonClasses('secondary', 'sm')}>
+            {reportsText.exportCsv}
+        </a>
+    );
     return (
-        <section aria-labelledby="relatorio-resumo" className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="relatorio-resumo" className="font-serif text-xl leading-tight text-foreground">
-                    {tabLabel(tab)}
-                </h2>
-                <a href={`${REPORTS_PATH}/${tab}/csv?${suffix}`} className={buttonClasses('secondary', 'sm')}>
-                    {reportsText.exportCsv}
-                </a>
+        <Section id="relatorio-resumo" title={tabLabel(tab)} actions={csv} variant="plain">
+            <div className="space-y-3">
+                {tab === 'exito' && <p className="text-sm text-foreground-muted">{reportsText.successNote}</p>}
+                <MetricsGrid metrics={report.metrics} />
+                <ReportTable report={report} tab={tab} />
             </div>
-            {tab === 'exito' && <p className="text-sm text-foreground-muted">{reportsText.successNote}</p>}
-            <MetricsGrid metrics={report.metrics} />
-            <ReportTable report={report} tab={tab} />
-        </section>
+        </Section>
     );
 }
+
+const ASK_PROMPT =
+    'Explique como analisar os relatórios gerenciais de um escritório de advocacia (produtividade, tarefas, ' +
+    'êxito e financeiro) e que decisões eles costumam apoiar.';
 
 export default function RelatoriosIndex(props: Props) {
     const { firm, tabs, tab, filters, members, report } = props;
@@ -111,14 +112,19 @@ export default function RelatoriosIndex(props: Props) {
     const suffix = filterSuffix(filters, usesResponsible);
 
     return (
-        <ErpLayout firmName={firm.name} title={reportsText.title}>
+        <ErpLayout
+            firmName={firm.name}
+            title={reportsText.title}
+            description={reportsText.intro}
+            actions={
+                <AskAssistant prompt={ASK_PROMPT} context={null} size="md">
+                    Como analisar os relatórios
+                </AskAssistant>
+            }
+        >
             <Head title={reportsText.title} />
             <div className="space-y-6">
                 <StatusBanner />
-                <header className="space-y-1">
-                    <h1 className="font-serif text-2xl leading-tight text-foreground">{reportsText.title}</h1>
-                    <p className="text-sm text-foreground-muted">{reportsText.intro}</p>
-                </header>
                 <ReportTabs tabs={tabs} tab={tab} suffix={suffix} />
                 <ReportFilterForm
                     data={form.data}

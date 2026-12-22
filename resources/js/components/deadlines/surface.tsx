@@ -33,6 +33,15 @@ export function BackLink({ href, children }: { href: string; children: ReactNode
     );
 }
 
+/** The way back, for the quiet line above a page title (`ErpLayout`'s `lead`). */
+export function LeadLink({ href, children }: { href: string; children: ReactNode }) {
+    return (
+        <Link href={href} className={linkClass}>
+            {children}
+        </Link>
+    );
+}
+
 /** A titled card; `id` names the heading for links and `aria-labelledby`. */
 export function SectionCard({
     id,

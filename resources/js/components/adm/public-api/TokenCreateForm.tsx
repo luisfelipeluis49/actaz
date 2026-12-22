@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 
 import { DEFAULT_EXPIRY_DAYS, MAX_EXPIRY_DAYS, publicApiText } from '../../../i18n/publicApi';
-import { Button, Card, CardContent, CardHeader, CardTitle, FormField, Input } from '../../ui';
+import { Button, FormField, Input, Section } from '../../ui';
 import { ChoiceGroup } from './ChoiceGroup';
 import type { FieldErrors, ScopeOption } from './types';
 import { useSubmit } from './useSubmit';
@@ -37,26 +37,14 @@ export function TokenCreateForm({ scopes }: { scopes: ScopeOption[] }) {
         submit('post', '/adm/api/tokens', tokenPayload(draft), () => setDraft(EMPTY));
     };
     return (
-        <Card as="section" aria-labelledby="pat-create-title">
-            <CardHeader>
-                <CardTitle as="h3" id="pat-create-title">
-                    {t.createTitle}
-                </CardTitle>
-            </CardHeader>
-            <CardContent>
-                <form onSubmit={onSubmit} noValidate className="space-y-4" data-form="token">
-                    <TokenFields draft={draft} setDraft={setDraft} errors={errors} scopes={scopes} />
-                    <Button
-                        type="submit"
-                        loading={processing}
-                        loadingLabel={t.submitting}
-                        disabled={scopes.length === 0}
-                    >
-                        {t.submit}
-                    </Button>
-                </form>
-            </CardContent>
-        </Card>
+        <Section as="h3" id="pat-create-title" title={t.createTitle}>
+            <form onSubmit={onSubmit} noValidate className="space-y-4" data-form="token">
+                <TokenFields draft={draft} setDraft={setDraft} errors={errors} scopes={scopes} />
+                <Button type="submit" loading={processing} loadingLabel={t.submitting} disabled={scopes.length === 0}>
+                    {t.submit}
+                </Button>
+            </form>
+        </Section>
     );
 }
 

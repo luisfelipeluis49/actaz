@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { vencimentosStrings as t } from '../../../i18n/vencimentos';
+import { Reveal } from '../../motion';
 import { Button, Input } from '../../ui';
 import type { ObligationRow } from './types';
 
@@ -112,13 +113,23 @@ function ActionButtons({ a, base, revision }: { a: Actions; base: string; revisi
             >
                 {t.actions.done}
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => a.toggle('renew')}>
+            <Button size="sm" variant="secondary" aria-expanded={a.open === 'renew'} onClick={() => a.toggle('renew')}>
                 {t.actions.renew}
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => a.toggle('snooze')}>
+            <Button
+                size="sm"
+                variant="secondary"
+                aria-expanded={a.open === 'snooze'}
+                onClick={() => a.toggle('snooze')}
+            >
                 {t.actions.snooze}
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => a.toggle('cancel')}>
+            <Button
+                size="sm"
+                variant="secondary"
+                aria-expanded={a.open === 'cancel'}
+                onClick={() => a.toggle('cancel')}
+            >
                 {t.actions.cancel}
             </Button>
         </div>
@@ -132,9 +143,21 @@ export function RowActions({ row }: { row: ObligationRow }) {
     return (
         <div className="flex flex-col gap-2">
             <ActionButtons a={a} base={base} revision={String(row.revision)} />
-            {a.open === 'renew' && <RenewForm a={a} row={row} base={base} />}
-            {a.open === 'cancel' && <CancelForm a={a} row={row} base={base} />}
-            {a.open === 'snooze' && <SnoozeForm a={a} row={row} base={base} />}
+            {a.open === 'renew' && (
+                <Reveal>
+                    <RenewForm a={a} row={row} base={base} />
+                </Reveal>
+            )}
+            {a.open === 'cancel' && (
+                <Reveal>
+                    <CancelForm a={a} row={row} base={base} />
+                </Reveal>
+            )}
+            {a.open === 'snooze' && (
+                <Reveal>
+                    <SnoozeForm a={a} row={row} base={base} />
+                </Reveal>
+            )}
             {a.error && (
                 <p role="alert" className="text-xs font-medium text-danger">
                     {a.error}

@@ -1,8 +1,10 @@
 import { router } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { formatTimestampBR } from '../../i18n/cases';
 import { formatVaultSizeBR, vaultPtBR as t } from '../../i18n/vault';
-import { Badge, Button } from '../ui';
+import { Badge, Button, useConfirm } from '../ui';
+import { LegalHoldDialog, legalHoldUrl } from './LegalHoldDialog';
 import { type DocumentRow, formatDateBR } from './types';
 import { VaultTransitionBar, VaultVersionHistory, VaultVersionUpload } from './VaultDocumentPanels';
 
@@ -62,24 +64,49 @@ function DocumentSummary({ document }: { document: DocumentRow }) {
     );
 }
 
-function toggleHold(doc: DocumentRow) {
-    const url = `/erp/juridico/documentos/${doc.id}/bloqueio-legal`;
-    if (doc.legal_hold) {
-        router.post(url, { hold: false, expected_revision: doc.revision });
-        return;
-    }
-    const reason = window.prompt(t.legalHoldReasonPrompt);
-    if (!reason?.trim()) return;
-    router.post(url, { hold: true, expected_revision: doc.revision, reason: reason.trim() });
+/** Every change redirects to the unfiltered list: keep the page only when it comes back with errors. */
+const VISIT = { preserveState: 'errors', preserveScroll: true } as const;
+
+function HoldAction({ document }: { document: DocumentRow }) {
+    const [asking, setAsking] = useState(false);
+    const release = () =>
+        router.post(legalHoldUrl(document.id), { hold: false, expected_revision: document.revision }, VISIT);
+    return (
+        <>
+            <Button
+                size="sm"
+                variant="secondary"
+                className="text-warning-emphasis"
+                onClick={document.legal_hold ? release : () => setAsking(true)}
+            >
+                {document.legal_hold ? t.toggleLegalHoldOff : t.toggleLegalHoldOn}
+            </Button>
+            <LegalHoldDialog document={document} open={asking} onClose={() => setAsking(false)} />
+        </>
+    );
 }
 
-function remove(doc: DocumentRow) {
-    if (window.confirm(t.removeConfirmation(doc.title))) {
-        router.delete(`/erp/juridico/documentos/${doc.id}`);
-    }
+function RemoveAction({ document }: { document: DocumentRow }) {
+    const confirm = useConfirm();
+    const remove = async () => {
+        const question = {
+            title: t.removeConfirmation(document.title),
+            description: t.removeConfirmationDetail,
+            confirmLabel: t.remove,
+            tone: 'danger' as const,
+        };
+        if (!(await confirm(question))) return;
+        router.delete(`/erp/juridico/documentos/${document.id}`, VISIT);
+    };
+    return (
+        <Button size="sm" variant="ghost" className="text-danger hover:bg-danger-subtle" onClick={remove}>
+            {t.remove}
+        </Button>
+    );
 }
 
 function DocumentActions({ document, perms }: { document: DocumentRow; perms: VaultPermissions }) {
+    const verify = () => router.post(`/erp/juridico/documentos/${document.id}/verificar-integridade`, {}, VISIT);
     return (
         <div className="flex shrink-0 flex-wrap items-center gap-3">
             <a
@@ -88,33 +115,11 @@ function DocumentActions({ document, perms }: { document: DocumentRow; perms: Va
             >
                 {t.download}
             </a>
-            <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => router.post(`/erp/juridico/documentos/${document.id}/verificar-integridade`)}
-            >
+            <Button size="sm" variant="secondary" onClick={verify}>
                 {t.verifyIntegrity}
             </Button>
-            {perms.canManageLifecycle && (
-                <Button
-                    size="sm"
-                    variant="secondary"
-                    className="text-warning-emphasis"
-                    onClick={() => toggleHold(document)}
-                >
-                    {document.legal_hold ? t.toggleLegalHoldOff : t.toggleLegalHoldOn}
-                </Button>
-            )}
-            {perms.canManage && document.can_delete && (
-                <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-danger hover:bg-danger-subtle"
-                    onClick={() => remove(document)}
-                >
-                    {t.remove}
-                </Button>
-            )}
+            {perms.canManageLifecycle && <HoldAction document={document} />}
+            {perms.canManage && document.can_delete && <RemoveAction document={document} />}
         </div>
     );
 }

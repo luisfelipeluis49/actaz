@@ -1,6 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { AskAssistant } from '@/components/assistant/AskAssistant';
 import { buttonClasses } from '@/components/ui';
 
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
@@ -21,25 +22,45 @@ interface Props {
     today: string;
 }
 
+/** General wording only: the prompt never carries case data. */
+const NEXT_STEPS_PROMPT = 'Quais processos estão parados há mais tempo e que providência você sugere para cada um?';
+
+function HeaderActions({ canManageRules }: { canManageRules: boolean }) {
+    return (
+        <>
+            <AskAssistant prompt={NEXT_STEPS_PROMPT} context={null} size="md">
+                Sugerir providências
+            </AskAssistant>
+            {canManageRules && (
+                <Link href="/erp/juridico/processos-parados/regras" className={buttonClasses('secondary')}>
+                    {t.rulesLink}
+                </Link>
+            )}
+        </>
+    );
+}
+
 export default function StagnationIndex({ firm, alerts, filters, practice_areas, can_manage_rules, today }: Props) {
     const [dismissing, setDismissing] = useState<StagnationAlertRow | null>(null);
     const areaLabel = (slug: string | null) => practice_areas.find((a) => a.value === slug)?.label ?? slug ?? '—';
 
     return (
-        <ErpLayout firmName={firm.name} title={t.title}>
+        <ErpLayout
+            firmName={firm.name}
+            title={t.title}
+            description={t.intro}
+            actions={<HeaderActions canManageRules={can_manage_rules} />}
+        >
             <Head title={`${t.title} — ActaZ`} />
-            <FlashStatus />
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
-                <p className="max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
-                {can_manage_rules && (
-                    <Link href="/erp/juridico/processos-parados/regras" className={buttonClasses('secondary')}>
-                        {t.rulesLink}
-                    </Link>
-                )}
-            </div>
-            <StagnationFilters filters={filters} practiceAreas={practice_areas} />
-            <StagnationTable rows={alerts.data} total={alerts.total} areaLabel={areaLabel} onDismiss={setDismissing} />
-            <div className="mt-4">
+            <div className="space-y-6">
+                <FlashStatus className="" />
+                <StagnationFilters filters={filters} practiceAreas={practice_areas} />
+                <StagnationTable
+                    rows={alerts.data}
+                    total={alerts.total}
+                    areaLabel={areaLabel}
+                    onDismiss={setDismissing}
+                />
                 <Pagination links={alerts.links} />
             </div>
             {dismissing && <DismissDialog alert={dismissing} today={today} onClose={() => setDismissing(null)} />}

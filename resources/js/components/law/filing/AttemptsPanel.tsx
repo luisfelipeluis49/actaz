@@ -20,6 +20,7 @@ import {
     TableHeaderCell,
     TableRow,
 } from '../../ui';
+import { useSubmitOnce } from '../useSubmitOnce';
 import { SectionCard } from '../../deadlines/surface';
 import type { AttemptView } from './types';
 
@@ -78,16 +79,27 @@ export function AttemptsPanel({ attempts }: { attempts: AttemptView[] }) {
 /** "Cancelar pacote": confirmation dialog posting the current revision (stale tabs get a 409). */
 export function CancelPackage({ packageId, revision }: { packageId: number; revision: number }) {
     const [open, setOpen] = useState(false);
+    const { submitting, start, finish } = useSubmitOnce();
     const cancel = () => {
-        router.post(`/erp/juridico/peticionamento/${packageId}/cancelar`, { revision }, { preserveScroll: true });
-        setOpen(false);
+        if (!start()) return;
+        router.post(
+            `/erp/juridico/peticionamento/${packageId}/cancelar`,
+            { revision },
+            {
+                preserveScroll: true,
+                onFinish: () => {
+                    finish();
+                    setOpen(false);
+                },
+            },
+        );
     };
     const footer = (
         <>
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
                 {t.cancel.keep}
             </Button>
-            <Button type="button" variant="danger" onClick={cancel} data-filing="cancel-confirm">
+            <Button type="button" variant="danger" onClick={cancel} disabled={submitting} data-filing="cancel-confirm">
                 {t.cancel.confirm}
             </Button>
         </>

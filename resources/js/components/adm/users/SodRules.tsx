@@ -1,7 +1,9 @@
 import { useState } from 'react';
 
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '../../ui';
+import { Reveal } from '../../motion';
+import { Button, Input, Section } from '../../ui';
 import { warningOutline } from '../AdmUi';
+import { useGuardedVisit } from '../useGuardedVisit';
 import { relaxSodRule, restoreSodRule, type SodOverrideRow, type SodRuleSpec } from './model';
 
 type Relaxing = {
@@ -23,8 +25,10 @@ function useRelaxing(): Relaxing {
 }
 
 function RelaxForm({ rule, relaxing }: { rule: SodRuleSpec; relaxing: Relaxing }) {
+    const { submitting, run } = useGuardedVisit();
+    const save = () => run((done) => relaxSodRule(rule.key, relaxing.justification, relaxing.cancel, done));
     return (
-        <div className="flex flex-col items-end gap-1.5">
+        <Reveal className="flex flex-col items-end gap-1.5">
             <div className="w-64 max-w-full">
                 <Input
                     type="text"
@@ -35,14 +39,14 @@ function RelaxForm({ rule, relaxing }: { rule: SodRuleSpec; relaxing: Relaxing }
                 />
             </div>
             <div className="flex flex-wrap justify-end gap-1.5">
-                <Button size="sm" onClick={() => relaxSodRule(rule.key, relaxing.justification, relaxing.cancel)}>
+                <Button size="sm" loading={submitting} onClick={save}>
                     Salvar flexibilização
                 </Button>
                 <Button variant="secondary" size="sm" onClick={relaxing.cancel}>
                     Cancelar
                 </Button>
             </div>
-        </div>
+        </Reveal>
     );
 }
 
@@ -55,9 +59,11 @@ function RuleControl({
     override?: SodOverrideRow;
     relaxing: Relaxing;
 }) {
+    const { submitting, run } = useGuardedVisit();
     if (override) {
+        const restore = () => run((done) => restoreSodRule(rule.key, done));
         return (
-            <Button variant="secondary" size="sm" onClick={() => restoreSodRule(rule.key)}>
+            <Button variant="secondary" size="sm" aria-disabled={submitting} onClick={restore}>
                 Restaurar regra
             </Button>
         );
@@ -91,26 +97,20 @@ function RuleItem({ rule, override, relaxing }: { rule: SodRuleSpec; override?: 
 export function SodRules({ rules, overrides }: { rules: SodRuleSpec[]; overrides: SodOverrideRow[] }) {
     const relaxing = useRelaxing();
     return (
-        <Card as="section">
-            <CardHeader>
-                <CardTitle as="h2">Segregação de Funções (SoD)</CardTitle>
-                <CardDescription>
-                    Regras fixas aplicadas no servidor. Em escritórios individuais, o administrador pode flexibilizar
-                    uma regra mediante justificativa registrada em auditoria.
-                </CardDescription>
-            </CardHeader>
-            <CardContent>
-                <ul className="divide-y divide-border">
-                    {rules.map((rule) => (
-                        <RuleItem
-                            key={rule.key}
-                            rule={rule}
-                            override={overrides.find((o) => o.rule_key === rule.key)}
-                            relaxing={relaxing}
-                        />
-                    ))}
-                </ul>
-            </CardContent>
-        </Card>
+        <Section
+            title="Segregação de Funções (SoD)"
+            description="Regras fixas aplicadas no servidor. Em escritórios individuais, o administrador pode flexibilizar uma regra mediante justificativa registrada em auditoria."
+        >
+            <ul className="divide-y divide-border">
+                {rules.map((rule) => (
+                    <RuleItem
+                        key={rule.key}
+                        rule={rule}
+                        override={overrides.find((o) => o.rule_key === rule.key)}
+                        relaxing={relaxing}
+                    />
+                ))}
+            </ul>
+        </Section>
     );
 }

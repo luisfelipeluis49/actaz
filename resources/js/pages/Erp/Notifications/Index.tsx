@@ -4,18 +4,16 @@ import { FilterBar, InboxHeader, NotificationList } from '../../../components/no
 import { OutboxFailuresCard } from '../../../components/notifications/OutboxFailuresCard';
 import { PreferencesCard } from '../../../components/notifications/PreferencesCard';
 import type { NotificationsIndexProps } from '../../../components/notifications/types';
+import { Notice } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 function StatusBanner() {
     const { status } = usePage<{ status?: string | null }>().props;
     if (!status) return null;
     return (
-        <p
-            role="status"
-            className="rounded-card border border-success bg-success-subtle px-4 py-3 text-sm font-medium text-success-emphasis"
-        >
+        <Notice tone="success" role="status">
             {status}
-        </p>
+        </Notice>
     );
 }
 

@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { AskAssistant } from '@/components/assistant/AskAssistant';
 import { Button } from '@/components/ui';
 
 import { formatPlainDate } from '../../../../components/agenda/dates';
@@ -25,15 +26,47 @@ interface Props {
     permissions: { can_manage: boolean; can_create_deadlines: boolean };
 }
 
-function NewButtons({ onHearing, onExamination }: { onHearing: () => void; onExamination: () => void }) {
+/** General wording only: the prompt never carries case data. */
+const PREPARE_PROMPT =
+    'Revise a agenda de audiências e perícias das próximas semanas: aponte conflitos de horário e o que preparar.';
+
+function HeaderActions({
+    canManage,
+    onHearing,
+    onExamination,
+}: {
+    canManage: boolean;
+    onHearing: () => void;
+    onExamination: () => void;
+}) {
     return (
         <>
-            <Button variant="secondary" onClick={onHearing}>
-                {t.newHearing}
-            </Button>
-            <Button variant="secondary" onClick={onExamination}>
-                {t.newExamination}
-            </Button>
+            <AskAssistant prompt={PREPARE_PROMPT} context={null} size="md">
+                Preparar a agenda
+            </AskAssistant>
+            {canManage && (
+                <>
+                    <Button variant="secondary" onClick={onExamination}>
+                        {t.newExamination}
+                    </Button>
+                    <Button onClick={onHearing}>{t.newHearing}</Button>
+                </>
+            )}
+        </>
+    );
+}
+
+interface ListingsProps extends Pick<Props, 'hearings' | 'examinations'> {
+    kind: string | null;
+    onHearing?: (hearing: HearingView) => void;
+    onExamination?: (examination: ExaminationView) => void;
+}
+
+function Listings({ kind, hearings, examinations, onHearing, onExamination }: ListingsProps) {
+    return (
+        <>
+            {kind !== 'expert_examination' && <HearingsTable hearings={hearings} onEdit={onHearing} />}
+            {kind !== 'hearing' && <ExaminationsTable examinations={examinations} onEdit={onExamination} />}
         </>
     );
 }
@@ -70,35 +103,57 @@ function AgendaDialogs({ hearing, examination, cases, members, closeHearing, clo
     );
 }
 
+function PeriodInWords({ period }: Pick<Props, 'period'>) {
+    return (
+        <p className="tabular-nums">
+            {formatPlainDate(period.start)} a {formatPlainDate(period.end)}
+        </p>
+    );
+}
+
+/** Which hearing or examination the dialog is open on. */
+function useEditing() {
+    const [hearing, setHearing] = useState<HearingView | 'new' | null>(null);
+    const [examination, setExamination] = useState<ExaminationView | 'new' | null>(null);
+    return { hearing, setHearing, examination, setExamination };
+}
+
 export default function Index({ firm, filters, period, hearings, examinations, cases, members, permissions }: Props) {
-    const [editingHearing, setEditingHearing] = useState<HearingView | 'new' | null>(null);
-    const [editingExamination, setEditingExamination] = useState<ExaminationView | 'new' | null>(null);
+    const editing = useEditing();
     const canManage = permissions.can_manage;
-    const actions = canManage ? (
-        <NewButtons onHearing={() => setEditingHearing('new')} onExamination={() => setEditingExamination('new')} />
-    ) : null;
 
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout
+            firmName={firm.name}
+            title={t.pageTitle}
+            description={<PeriodInWords period={period} />}
+            actions={
+                <HeaderActions
+                    canManage={canManage}
+                    onHearing={() => editing.setHearing('new')}
+                    onExamination={() => editing.setExamination('new')}
+                />
+            }
+        >
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <FlashStatus />
-            <AgendaFilters filters={filters} period={period} cases={cases} members={members} actions={actions} />
-            <p className="mb-4 text-sm text-foreground-muted tabular-nums">
-                {formatPlainDate(period.start)} a {formatPlainDate(period.end)}
-            </p>
-            {filters.kind !== 'expert_examination' && (
-                <HearingsTable hearings={hearings} onEdit={canManage ? setEditingHearing : undefined} />
-            )}
-            {filters.kind !== 'hearing' && (
-                <ExaminationsTable examinations={examinations} onEdit={canManage ? setEditingExamination : undefined} />
-            )}
+            <div className="space-y-6">
+                <FlashStatus className="" />
+                <AgendaFilters filters={filters} cases={cases} members={members} />
+                <Listings
+                    kind={filters.kind}
+                    hearings={hearings}
+                    examinations={examinations}
+                    onHearing={canManage ? editing.setHearing : undefined}
+                    onExamination={canManage ? editing.setExamination : undefined}
+                />
+            </div>
             <AgendaDialogs
-                hearing={editingHearing}
-                examination={editingExamination}
+                hearing={editing.hearing}
+                examination={editing.examination}
                 cases={cases}
                 members={members}
-                closeHearing={() => setEditingHearing(null)}
-                closeExamination={() => setEditingExamination(null)}
+                closeHearing={() => editing.setHearing(null)}
+                closeExamination={() => editing.setExamination(null)}
             />
         </ErpLayout>
     );

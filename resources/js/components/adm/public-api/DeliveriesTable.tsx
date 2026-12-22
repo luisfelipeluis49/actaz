@@ -3,10 +3,10 @@ import {
     Badge,
     type BadgeTone,
     Button,
+    EmptyState,
     Table,
     TableBody,
     TableCell,
-    TableEmpty,
     TableHead,
     TableHeaderCell,
     TableRow,
@@ -56,6 +56,7 @@ type GridProps = {
 };
 
 function DeliveriesGrid({ deliveries, names, disabled, onRedeliver }: GridProps) {
+    if (deliveries.length === 0) return <EmptyState title={t.empty} />;
     return (
         <Table caption={t.caption} captionHidden>
             <TableHead>
@@ -66,7 +67,6 @@ function DeliveriesGrid({ deliveries, names, disabled, onRedeliver }: GridProps)
                 </tr>
             </TableHead>
             <TableBody>
-                {deliveries.length === 0 && <TableEmpty colSpan={t.columns.length}>{t.empty}</TableEmpty>}
                 {deliveries.map((delivery) => (
                     <DeliveryTableRow
                         key={delivery.id}
@@ -81,7 +81,12 @@ function DeliveriesGrid({ deliveries, names, disabled, onRedeliver }: GridProps)
     );
 }
 
-type RowProps = { delivery: DeliveryRow; webhookName: string; disabled: boolean; onRedeliver: () => void };
+type RowProps = {
+    delivery: DeliveryRow;
+    webhookName: string;
+    disabled: boolean;
+    onRedeliver: () => void;
+};
 
 function DeliveryTableRow({ delivery: d, webhookName, disabled, onRedeliver }: RowProps) {
     const error = sanitizeError(d.last_error);

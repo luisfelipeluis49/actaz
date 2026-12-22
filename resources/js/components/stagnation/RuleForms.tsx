@@ -1,7 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { Button, FormField, Input, Select } from '@/components/ui';
+import { Button, FormField, Input, Select, useConfirm } from '@/components/ui';
 
 import { stagnationStrings } from '../../i18n/stagnation';
 
@@ -20,12 +20,13 @@ const ruleUrl = '/erp/juridico/processos-parados/regras';
 
 function useRuleEditor(rule: RuleRow) {
     const form = useForm({ days: String(rule.days) });
+    const confirm = useConfirm();
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.put(`${ruleUrl}/${rule.id}`, { preserveScroll: true });
     };
-    const destroy = () => {
-        if (window.confirm(t.confirmRemove)) {
+    const destroy = async () => {
+        if (await confirm({ title: t.confirmRemove, confirmLabel: t.remove, tone: 'danger' })) {
             router.delete(`${ruleUrl}/${rule.id}`, { preserveScroll: true });
         }
     };

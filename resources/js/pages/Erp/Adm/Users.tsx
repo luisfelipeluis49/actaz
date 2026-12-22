@@ -21,18 +21,21 @@ interface Props {
 }
 
 function FlashMessages() {
-    const { status, errors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
+    const { status, errors } = usePage<{
+        status?: string;
+        errors?: Record<string, string>;
+    }>().props;
     const toast = typeof status === 'string' ? status : null;
     const memberError = errors?.member ?? errors?.sod ?? null;
     return (
         <>
             {toast && (
-                <Notice tone="success" role="status" className="mb-4">
+                <Notice tone="success" role="status">
                     {toast}
                 </Notice>
             )}
             {memberError && (
-                <Notice tone="danger" role="alert" className="mb-4">
+                <Notice tone="danger" role="alert">
                     {memberError}
                 </Notice>
             )}
@@ -46,33 +49,36 @@ export default function Users(props: Props) {
     const pendingInvites = members.filter((m) => m.status === 'convidado' && !m.removed);
     const teamMembers = members.filter((m) => m.status !== 'convidado');
     return (
-        <ErpLayout firmName={firm.name} title="Equipe & Perfis de Acesso">
-            <Head title="Equipe & Perfis — ActaZ" />
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm text-foreground-muted">
-                    Gerencie convites, status de acesso, perfis e regras de segregação de funções (SoD).
-                </p>
-                <Link href="/adm/users/revisao-acessos" className={buttonClasses('primary')}>
+        <ErpLayout
+            firmName={firm.name}
+            title="Equipe & Perfis de Acesso"
+            description="Gerencie convites, status de acesso, perfis e regras de segregação de funções (SoD)."
+            actions={
+                <Link href="/adm/users/revisao-acessos" className={buttonClasses('secondary')}>
                     Revisão de acessos
                 </Link>
-            </div>
-            <FlashMessages />
-            <InviteForm profiles={profiles} />
-            {pendingInvites.length > 0 && <PendingInvites invites={pendingInvites} />}
-            {canManageDistribution && (
-                <LeadDistribution
-                    enabled={firm.crm_auto_distribution_enabled}
-                    members={teamMembers.filter((member) => !member.removed)}
+            }
+        >
+            <Head title="Equipe & Perfis — ActaZ" />
+            <div className="space-y-6">
+                <FlashMessages />
+                <InviteForm profiles={profiles} />
+                {pendingInvites.length > 0 && <PendingInvites invites={pendingInvites} />}
+                {canManageDistribution && (
+                    <LeadDistribution
+                        enabled={firm.crm_auto_distribution_enabled}
+                        members={teamMembers.filter((member) => !member.removed)}
+                    />
+                )}
+                <MembersTable
+                    team={teamMembers}
+                    profiles={profiles}
+                    oabSections={props.oab_sections}
+                    canManageDistribution={canManageDistribution}
+                    currentUserId={props.current_user_id}
                 />
-            )}
-            <MembersTable
-                team={teamMembers}
-                profiles={profiles}
-                oabSections={props.oab_sections}
-                canManageDistribution={canManageDistribution}
-                currentUserId={props.current_user_id}
-            />
-            <SodRules rules={props.sod_rules} overrides={props.sod_overrides} />
+                <SodRules rules={props.sod_rules} overrides={props.sod_overrides} />
+            </div>
         </ErpLayout>
     );
 }

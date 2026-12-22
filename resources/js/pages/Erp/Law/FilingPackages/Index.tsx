@@ -26,14 +26,23 @@ interface Props {
 /** Assisted court filing (#212): every package the user may see, with filters and the create dialog. */
 export default function Index({ firm, packages, filters, cases, petition_kinds, statuses, can_manage }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout
+            firmName={firm.name}
+            title={t.pageTitle}
+            description={t.intro}
+            actions={
+                can_manage && (
+                    /* The dialog reads its case once: a new filter gives it a new form. */
+                    <NewPackageDialog
+                        key={filters.case_id ?? 'all'}
+                        cases={cases}
+                        kinds={petition_kinds}
+                        defaultCaseId={filters.case_id}
+                    />
+                )
+            }
+        >
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-                <p className="max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
-                {can_manage && (
-                    <NewPackageDialog cases={cases} kinds={petition_kinds} defaultCaseId={filters.case_id} />
-                )}
-            </div>
             <FilingNotices />
             <PackagesFilters filters={filters} statuses={statuses} cases={cases} />
             <PackagesTable packages={packages} />

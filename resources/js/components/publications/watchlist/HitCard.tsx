@@ -5,7 +5,7 @@ import { formatPlainDateBR } from '../../deadlines/CalculationTrail';
 import { Detail, linkClass } from '../../deadlines/surface';
 import { labelFor } from '../../../i18n/publications';
 import { hitStatusLabels, watchlistBasePath, watchlistText } from '../../../i18n/publicationWatchlists';
-import { Badge, Button, Card } from '../../ui';
+import { Badge, Button, Card, Notice } from '../../ui';
 import { ErrorText } from './ErrorText';
 import { firstError, formatTimestampDateBR, httpErrorMessage, safeExternalUrl, type WatchlistHit } from './types';
 
@@ -19,14 +19,9 @@ const STATUS_TONES: Record<string, 'warning' | 'success' | 'neutral'> = {
 
 function HomonymWarning() {
     return (
-        <p
-            role="note"
-            className="rounded-card border border-warning bg-warning-subtle px-3 py-2 text-sm font-medium text-warning-emphasis"
-            data-homonym-warning
-        >
-            <span aria-hidden="true">⚠ </span>
+        <Notice tone="warning" role="note" className="font-medium" data-homonym-warning>
             {watchlistText.homonym}
-        </p>
+        </Notice>
     );
 }
 

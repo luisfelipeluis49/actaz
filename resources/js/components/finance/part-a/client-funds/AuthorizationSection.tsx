@@ -1,6 +1,7 @@
 import { type InertiaFormProps, router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { Button, Card, FormField, Input, TableBody, TableCell, TableRow, Textarea } from '../../../ui';
 import { FinanceTable, HeadRow, MutedText, rowHeaderClass, SectionTitle } from '../shared';
@@ -102,6 +103,17 @@ function AuthorizationFields({ props, form }: { props: ClientFundsProps; form: A
     );
 }
 
+function RevokeButton({ authorizationId }: { authorizationId: number }) {
+    const { run, sending } = useSingleFlight();
+    const revoke = () =>
+        void run((done) => router.post(`${path}/autorizacoes/${authorizationId}/revogar`, {}, { onFinish: done }));
+    return (
+        <Button variant="secondary" size="sm" disabled={sending} onClick={revoke}>
+            {text.revoke}
+        </Button>
+    );
+}
+
 function AuthorizationRow({ authorization }: { authorization: Authorization }) {
     return (
         <TableRow>
@@ -112,17 +124,7 @@ function AuthorizationRow({ authorization }: { authorization: Authorization }) {
             <TableCell>{authorization.document_reference}</TableCell>
             <TableCell>{authorization.clause ?? authorization.signed_on}</TableCell>
             <TableCell>{authorization.revoked ? text.revoked : text.valid}</TableCell>
-            <TableCell>
-                {!authorization.revoked && (
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => router.post(`${path}/autorizacoes/${authorization.id}/revogar`)}
-                    >
-                        {text.revoke}
-                    </Button>
-                )}
-            </TableCell>
+            <TableCell>{!authorization.revoked && <RevokeButton authorizationId={authorization.id} />}</TableCell>
         </TableRow>
     );
 }

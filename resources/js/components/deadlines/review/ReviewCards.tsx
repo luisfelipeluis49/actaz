@@ -1,7 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { formatDateBR } from '../../../i18n/pt-BR';
-import { cn } from '../../ui';
+import { Notice } from '../../ui';
 import { CalculationDetails, formatPlainDateBR } from '../CalculationTrail';
 import { publicationReviewStrings } from '../PublicationReviews';
 import { Detail, linkClass, SectionCard } from '../surface';
@@ -38,28 +38,22 @@ function DecisionSummary({ review }: { review: ReviewView }) {
 export function ReviewBanner({ review }: { review: ReviewView }) {
     const pending = review.status === 'pending';
     return (
-        <div
+        <Notice
+            tone={pending ? 'danger' : 'neutral'}
             role={pending ? 'alert' : undefined}
-            className={cn(
-                'mb-6 rounded-card border p-5',
-                pending
-                    ? 'border-danger bg-danger-subtle text-danger-emphasis'
-                    : 'border-border bg-surface text-foreground',
-            )}
+            title={pending ? publicationReviewStrings.kind[review.kind] : STATUS_LABEL[review.status]}
+            className="mb-6"
         >
-            <p className="text-base font-semibold">
-                {pending ? publicationReviewStrings.kind[review.kind] : STATUS_LABEL[review.status]}
-            </p>
-            <p className="mt-1 text-sm">
+            <p className="mt-1">
                 {review.kind === 'cancelled'
                     ? publicationReviewStrings.cancelledBanner
                     : publicationReviewStrings.changedBanner}
             </p>
-            <p className="mt-1 text-sm">
+            <p className="mt-1">
                 Detectado em {formatDateBR(review.flagged_at)}. Nenhuma data foi alterada automaticamente.
             </p>
             {!pending && <DecisionSummary review={review} />}
-        </div>
+        </Notice>
     );
 }
 

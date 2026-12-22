@@ -1,8 +1,11 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { Notice, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { Notice, PageFlash, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { Lively } from '../../../components/motion';
 import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
+import { formatTimestampBR } from '../../../i18n/cases';
+import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Incident {
@@ -50,7 +53,7 @@ function UpdateForm({ incident }: { incident: Incident }) {
         form.patch(`/adm/incidentes/${incident.id}`);
     };
     return (
-        <SectionCard title={incident.title}>
+        <SectionCard title="Atualizar incidente">
             <form onSubmit={submit} className="space-y-4">
                 <FormField label="Status">
                     <Select
@@ -79,18 +82,36 @@ function UpdateForm({ incident }: { incident: Incident }) {
 
 function EventLog({ events }: { events: EventRow[] }) {
     return (
-        <section className="rounded-card border border-border bg-surface p-5 shadow-elev-1">
-            <h3 className="font-serif text-lg text-foreground">Histórico imutável</h3>
-            <ul className="mt-3 space-y-2 text-sm text-foreground">
+        <SectionCard title="Histórico imutável">
+            <Lively as="ul" className="space-y-2 text-sm text-foreground">
                 {events.map((ev) => (
                     <li key={ev.id} className="border-b border-border pb-2">
                         <span className="font-medium">{ev.actor_name ?? 'Usuário removido'}</span> · {ev.event_type} ·{' '}
-                        <span className="text-foreground-muted tabular-nums">{ev.created_at}</span>
+                        <span className="text-foreground-muted tabular-nums">{formatTimestampBR(ev.created_at)}</span>
                         {ev.summary && <p className="text-foreground-muted">{ev.summary}</p>}
                     </li>
                 ))}
-            </ul>
-        </section>
+            </Lively>
+        </SectionCard>
+    );
+}
+
+function BackToIncidents() {
+    return (
+        <Link href="/adm/incidentes" className={textLink}>
+            ← Voltar para Incidentes de segurança
+        </Link>
+    );
+}
+
+function Summary({ incident }: { incident: Incident }) {
+    const severity = (securityText.incidentSeverities as Record<string, string>)[incident.severity];
+    const status = (securityText.incidentStatuses as Record<string, string>)[incident.status];
+    return (
+        <p>
+            Severidade: {severity ?? incident.severity} · Status: {status ?? incident.status} · Detectado em{' '}
+            {formatTimestampBR(incident.detected_at)}
+        </p>
     );
 }
 
@@ -104,15 +125,14 @@ export default function IncidentShow({
     anpd_deadline_text: string;
 }) {
     return (
-        <ErpLayout title={incident.title}>
+        <ErpLayout title={incident.title} lead={<BackToIncidents />} description={<Summary incident={incident} />}>
             <Head title={incident.title} />
             <div className="space-y-6">
-                <Link href="/adm/incidentes" className={`${textLink} text-sm`}>
-                    ← Voltar para Incidentes de segurança
-                </Link>
+                <PageFlash errors="none" className="" />
                 <Notice tone="warning">
                     <strong>Prazo referencial ANPD:</strong> {anpd_deadline_text}
-                    {incident.anpd_deadline_at && ` · Vencimento estimado: ${incident.anpd_deadline_at}`}
+                    {incident.anpd_deadline_at &&
+                        ` · Vencimento estimado: ${formatTimestampBR(incident.anpd_deadline_at)}`}
                 </Notice>
                 <UpdateForm incident={incident} />
                 <EventLog events={events} />

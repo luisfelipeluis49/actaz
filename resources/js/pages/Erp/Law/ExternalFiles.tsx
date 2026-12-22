@@ -5,7 +5,8 @@ import { ExternalBrowser } from '../../../components/law/tools/external/External
 import { ExternalImportForm } from '../../../components/law/tools/external/ExternalImportForm';
 import type { ExternalDrive, ExternalItem, ImportOptions } from '../../../components/law/tools/external/types';
 import { Notice } from '../../../components/law/tools/Notice';
-import { Button, Card } from '../../../components/ui';
+import { Reveal } from '../../../components/motion';
+import { Button, Card, Section } from '../../../components/ui';
 import { connectorsPtBR as t } from '../../../i18n/connectors';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -25,26 +26,23 @@ interface Props extends ImportOptions {
 
 function NotConfigured() {
     return (
-        <section className="max-w-2xl rounded-card border border-warning/40 bg-warning-subtle p-6 text-warning-emphasis">
-            <h2 className="text-base font-semibold">{t.notConfiguredTitle}</h2>
-            <p className="mt-2 text-sm">{t.notConfiguredDescription}</p>
-        </section>
+        <Notice tone="warning" title={t.notConfiguredTitle} titleAs="h2" className="max-w-2xl">
+            {t.notConfiguredDescription}
+        </Notice>
     );
 }
 
 function ConnectPrompt({ reconnect }: { reconnect: boolean }) {
     return (
-        <Card as="section" className="max-w-2xl p-6">
-            <h2 className="text-base font-semibold text-foreground">
-                {reconnect ? t.reconnectTitle : t.disconnectedTitle}
-            </h2>
-            <p className="mt-2 text-sm text-foreground">
-                {reconnect ? t.reconnectDescription : t.disconnectedDescription}
-            </p>
-            <Button className="mt-4" onClick={() => router.post('/erp/juridico/arquivos-externos/conectar')}>
+        <Section
+            className="max-w-2xl"
+            title={reconnect ? t.reconnectTitle : t.disconnectedTitle}
+            description={reconnect ? t.reconnectDescription : t.disconnectedDescription}
+        >
+            <Button onClick={() => router.post('/erp/juridico/arquivos-externos/conectar')}>
                 {reconnect ? t.reconnectAction : t.connectAction}
             </Button>
-        </Card>
+        </Section>
     );
 }
 
@@ -81,12 +79,9 @@ function ConnectedView(props: Props) {
                 onImport={setSelectedItem}
             />
             {selectedItem && props.can_import && (
-                <ExternalImportForm
-                    key={`${selectedItem.drive_id}:${selectedItem.item_id}`}
-                    item={selectedItem}
-                    options={options}
-                    onClose={() => setSelectedItem(null)}
-                />
+                <Reveal key={`${selectedItem.drive_id}:${selectedItem.item_id}`}>
+                    <ExternalImportForm item={selectedItem} options={options} onClose={() => setSelectedItem(null)} />
+                </Reveal>
             )}
         </div>
     );
@@ -105,16 +100,13 @@ function Content(props: Props) {
 export default function ExternalFiles(props: Props) {
     const { status } = usePage<{ status?: string }>().props;
     return (
-        <ErpLayout firmName={props.firm.name} title={t.pageTitle}>
+        <ErpLayout firmName={props.firm.name} title={t.pageTitle} description={t.pageDescription}>
             <Head title={`${t.pageTitle} — ActaZ`} />
             {typeof status === 'string' && (
                 <Notice tone="success" role="status" className="mb-5">
                     {status}
                 </Notice>
             )}
-            <div className="mb-6">
-                <p className="max-w-3xl text-sm leading-6 text-foreground-muted">{t.pageDescription}</p>
-            </div>
             <Content {...props} />
         </ErpLayout>
     );
