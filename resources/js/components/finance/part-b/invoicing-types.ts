@@ -64,6 +64,93 @@ export type RestrictedRow = {
 export type RestrictedExpenseRow = { client_id: number; client_name: string; count: number; amount_cents: string };
 export type InvoicingFilters = { status: string | null; client_id: number | null; month: string | null };
 
+export type ProviderRoute =
+    | { kind: 'resolved'; provider: 'sefin_nacional' | 'sao_paulo'; reason: string }
+    | { kind: 'unsupported'; reason: string };
+
+export type FirmNfseSettings = {
+    firm_id: number;
+    enabled: boolean;
+    environment: 'homologacao' | 'producao' | string;
+    production_confirmed_at: string | null;
+    cnpj: string | null;
+    municipal_registration: string | null;
+    municipality_ibge: string | null;
+    municipality_convenio: 'desconhecido' | 'emissor_nacional' | 'emissor_proprio' | string;
+    formerly_simples_migrated: boolean;
+    op_simp_nac: string | null;
+    reg_ap_trib_sn: string | null;
+    reg_esp_trib: string;
+    national_service_code: string | null;
+    municipal_service_code: string | null;
+    nbs_code: string | null;
+    iss_rate_bps: number | null;
+    dps_series: string | null;
+    next_dps_number: number;
+};
+
+export type FirmCertificateSummary = {
+    id: number;
+    label: string;
+    subject_cn: string;
+    cnpj: string;
+    issuer_cn: string | null;
+    serial_number: string;
+    not_before: string;
+    expires_at: string;
+    status: string;
+};
+
+export type NfseDocumentSummary = {
+    id: number;
+    invoice_id: number;
+    provider: string;
+    environment: string;
+    status: string;
+    dps_id: string;
+    access_key: string | null;
+    nfse_number: string | null;
+    issued_at: string | null;
+    rejection_code: string | null;
+    rejection_message: string | null;
+    rejection_guidance: string | null;
+    cancelled_at: string | null;
+    cancellation_reason_code: string | null;
+    has_authorized_xml: boolean;
+};
+
+export type NfsePreview = {
+    invoice_id: number;
+    invoice_number: string;
+    competence_month: string;
+    environment: string;
+    provider_code: string | null;
+    provider_label: string | null;
+    test_mode_capability: 'sandbox' | 'validate_only' | null;
+    route: ProviderRoute;
+    issuer_name: string;
+    issuer_cnpj: string | null;
+    issuer_im: string | null;
+    municipality_ibge: string | null;
+    tax_regime_label: string;
+    iss_fixo: boolean;
+    national_service_code: string | null;
+    municipal_service_code: string | null;
+    nbs_code: string | null;
+    service_description: string;
+    taker_name: string;
+    taker_document_kind: string | null;
+    taker_document_masked: string | null;
+    service_gross_cents: string;
+    expense_excluded_cents: string;
+    iss_cents: string;
+    irrf_cents: string;
+    csrf_cents: string;
+    net_cents: string;
+    blocking_issues: string[];
+    can_issue: boolean;
+};
+
 export const money = (value: string) => formatFinanceCents(value);
 export const shortMonth = (value: string) => value.slice(0, 7);
 export const hours = (minutes: number) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;

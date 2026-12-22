@@ -141,9 +141,10 @@ async fn rotate_remaining_records() -> laravel::Result<String> {
     let mail_outbox_count = crate::services::mail_outbox::rotate_encrypted_fields().await?;
     let filing_package_count = crate::services::court_filing::rotate_encrypted_fields().await?;
     let explanation_count = crate::services::case_act_explanations::rotate_encrypted_fields().await?;
+    let nfse_count = crate::services::nfse::rotate_encrypted_fields().await?;
     Ok(format!(
         "{portal_count} registros do Portal do Cliente, {whatsapp_count} registros do WhatsApp, \
-         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais, {webhook_count} webhooks de saída, {mail_outbox_count} e-mails da fila de saída, {filing_package_count} pacotes de peticionamento e {explanation_count} explicações de atos processuais recriptografados."
+         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais, {webhook_count} webhooks de saída, {mail_outbox_count} e-mails da fila de saída, {filing_package_count} pacotes de peticionamento, {explanation_count} explicações de atos processuais e {nfse_count} registros de NFS-e/certificados recriptografados."
     ))
 }
 

@@ -7,6 +7,7 @@ mod helpers;
 mod items;
 mod lifecycle;
 mod list;
+mod nfse;
 use client::*;
 use draft::*;
 use helpers::*;
@@ -35,4 +36,5 @@ pub fn routes(route: &mut Router) {
     route.patch("/erp/financeiro/faturamento/{id}/nsfe", update_nsfe);
     route.get("/erp/financeiro/faturamento/{id}/nsfe.xml", download_nsfe_xml);
     route.get("/erp/financeiro/faturamento/{id}/cliente", client_view);
+    nfse::routes(route);
 }

@@ -3,7 +3,8 @@ import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Button, buttonClasses, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
-import { type Invoice, type InvoicingCategory, money, type WithholdingPreview } from './invoicing-types';
+import { type Invoice, type InvoicingCategory, money, type NfseDocumentSummary, type WithholdingPreview } from './invoicing-types';
+import { NfseInvoicePanel } from './NfseInvoicePanel';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 
@@ -238,7 +239,7 @@ function CancelForm({ invoiceId }: { invoiceId: number }) {
     );
 }
 
-function NsfeBlock({ invoice }: { invoice: Invoice }) {
+function NsfeBlock({ invoice, hasActiveAutomated }: { invoice: Invoice; hasActiveAutomated: boolean }) {
     const nsfeRecorded = Boolean(invoice.nsfe_number || invoice.nsfe_issued_on || invoice.has_nsfe_xml);
     return (
         <>
@@ -246,9 +247,9 @@ function NsfeBlock({ invoice }: { invoice: Invoice }) {
                 <p role="status" className="text-sm text-foreground-muted">
                     {text.nsfeImmutable}
                 </p>
-            ) : (
+            ) : !hasActiveAutomated ? (
                 <NsfeForm invoice={invoice} />
-            )}
+            ) : null}
             {invoice.has_nsfe_xml && (
                 <a className={buttonClasses('secondary')} href={`/erp/financeiro/faturamento/${invoice.id}/nsfe.xml`}>
                     {text.downloadNsfeXml}
@@ -258,13 +259,41 @@ function NsfeBlock({ invoice }: { invoice: Invoice }) {
     );
 }
 
-export function IssuedActions({ invoice, autonomous }: { invoice: Invoice; autonomous: boolean }) {
+export function IssuedActions({
+    invoice,
+    autonomous,
+    nfseDoc,
+    nfseEnabled,
+    canManage,
+}: {
+    invoice: Invoice;
+    autonomous: boolean;
+    nfseDoc: NfseDocumentSummary | undefined;
+    nfseEnabled: boolean;
+    canManage: boolean;
+}) {
+    const hasActiveAutomated = Boolean(
+        nfseDoc && ['preparada', 'enviando', 'autorizada', 'incerta'].includes(nfseDoc.status),
+    );
     return (
         <>
             {autonomous ? (
                 <p className="text-sm text-foreground-muted">{text.receiptDocument}</p>
             ) : (
-                <NsfeBlock invoice={invoice} />
+                <>
+                    <NfseInvoicePanel
+                        invoice={invoice}
+                        doc={nfseDoc}
+                        nfseEnabled={nfseEnabled}
+                        canManage={canManage}
+                    />
+                    <NsfeBlock invoice={invoice} hasActiveAutomated={hasActiveAutomated} />
+                </>
+            )}
+            {hasActiveAutomated && (
+                <p role="status" className="text-xs text-warning-emphasis">
+                    {text.nfse.invoiceCancelBlockedNote}
+                </p>
             )}
             <CancelForm invoiceId={invoice.id} />
         </>

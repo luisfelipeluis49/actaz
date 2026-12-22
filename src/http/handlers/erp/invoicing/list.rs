@@ -1,6 +1,6 @@
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
-use crate::services::{finance, invoicing};
+use crate::models::{FinancePolicy, FirmPolicy, LegalCase, SealedCaseView, User};
+use crate::services::{finance, invoicing, nfse};
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::http::Download;
@@ -27,23 +27,51 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let (invoices, filters) = filtered_invoices(ctx.firm.id, &request).await?;
     let (drafts, withholding_previews) = draft_details(&ctx, &invoices).await?;
     let can_add_manual = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
+    let is_admin = FirmPolicy::manage_site_identity(&user, &ctx.firm).await;
     let categories = finance::categories(ctx.firm.id).await?;
-    let fiscal =
-        db::query!("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id={ctx.firm.id}")
-            .select_one_as::<(String, String, i32, bool)>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
+    let fiscal = load_firm_fiscal(ctx.firm.id).await?;
+    let nfse_bundle = load_nfse_props(&ctx.firm, &fiscal.0).await?;
     let now = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let month = format!("{}-01", &now[..7]);
     Ok(inertia::render(
         "Erp/Finance/Invoicing",
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
-        invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,month=>month,filters=>filters,
-        today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3},
+        invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
+        today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3,
+        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents},
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+struct NfsePageProps {
+    settings: nfse::FirmNfseSettings,
+    route: nfse::ProviderRoute,
+    cert_custody_enabled: bool,
+    certificates: Vec<nfse::FirmCertificateSummary>,
+    documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
+}
+
+async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String, i32, bool)> {
+    db::query!("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id={firm_id}")
+        .select_one_as::<(String, String, i32, bool)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn load_nfse_props(firm: &crate::models::Firm, legal_form: &str) -> laravel::Result<NfsePageProps> {
+    let settings = nfse::get_settings(firm.id).await?;
+    let route = settings.resolve_route(legal_form, nfse::SAO_PAULO_PROVIDER_AVAILABLE);
+    let certificates = nfse::list_firm_certificates(firm.id).await?;
+    let documents = nfse::latest_documents_by_invoice(firm.id).await?;
+    Ok(NfsePageProps {
+        settings,
+        route,
+        cert_custody_enabled: firm.nfse_cert_custody_enabled,
+        certificates,
+        documents,
+    })
 }
 
 /// Time entries waiting to be invoiced; entries on restricted cases are summarised per client.

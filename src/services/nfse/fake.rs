@@ -1,0 +1,199 @@
+//! Deterministic offline fake `NfseProvider` for tests (zero network traffic) (#439).
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use laravel::time::Timestamp;
+
+use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
+
+use super::provider::{
+    AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
+    NfseEmissionPayload, NfseProvider, NfseTransportError, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
+};
+use super::xml::{DpsPayload, build_dps_id, build_dps_xml};
+
+#[derive(Clone, Debug)]
+pub struct RecordedEmit {
+    pub dps_id: String,
+    pub environment: String,
+    pub signed_xml: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordedCancel {
+    pub access_key: Option<String>,
+    pub nfse_number: String,
+    pub reason_code: String,
+    pub reason_text: String,
+}
+
+#[derive(Default)]
+struct FakeState {
+    emit_queue: VecDeque<Result<EmitDpsOutcome, NfseTransportError>>,
+    query_queue: VecDeque<Result<QueryDpsOutcome, NfseTransportError>>,
+    cancel_queue: VecDeque<Result<CancelNfseOutcome, NfseTransportError>>,
+    emits: Vec<RecordedEmit>,
+    queries: Vec<String>,
+    cancels: Vec<RecordedCancel>,
+}
+
+/// Queue-driven fake NFS-e provider used in integration tests; never opens a socket.
+#[derive(Clone)]
+pub struct FakeNfseProvider {
+    provider_code: &'static str,
+    test_mode: TestModeCapability,
+    state: Arc<Mutex<FakeState>>,
+}
+
+impl Default for FakeNfseProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeNfseProvider {
+    pub fn new() -> Self {
+        Self {
+            provider_code: "sefin_nacional",
+            test_mode: TestModeCapability::Sandbox,
+            state: Arc::new(Mutex::new(FakeState::default())),
+        }
+    }
+
+    pub fn validate_only(provider_code: &'static str) -> Self {
+        Self {
+            provider_code,
+            test_mode: TestModeCapability::ValidateOnly,
+            state: Arc::new(Mutex::new(FakeState::default())),
+        }
+    }
+
+    pub fn push_emit(&self, result: Result<EmitDpsOutcome, NfseTransportError>) {
+        self.state.lock().expect("fake lock").emit_queue.push_back(result);
+    }
+
+    pub fn push_query(&self, result: Result<QueryDpsOutcome, NfseTransportError>) {
+        self.state.lock().expect("fake lock").query_queue.push_back(result);
+    }
+
+    pub fn push_cancel(&self, result: Result<CancelNfseOutcome, NfseTransportError>) {
+        self.state.lock().expect("fake lock").cancel_queue.push_back(result);
+    }
+
+    pub fn recorded_emits(&self) -> Vec<RecordedEmit> {
+        self.state.lock().expect("fake lock").emits.clone()
+    }
+
+    pub fn recorded_queries(&self) -> Vec<String> {
+        self.state.lock().expect("fake lock").queries.clone()
+    }
+
+    pub fn recorded_cancels(&self) -> Vec<RecordedCancel> {
+        self.state.lock().expect("fake lock").cancels.clone()
+    }
+
+    pub fn sample_authorized(dps_id: &str, nfse_number: &str, issued_at: Timestamp) -> AuthorizedNote {
+        let num_pad = format!(
+            "{:0>13}",
+            nfse_number.chars().filter(char::is_ascii_digit).collect::<String>()
+        );
+        let access_key = format!("35503082211222333000181{num_pad}26120000000010");
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
+<infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe><xDescServ>Servicos advocaticios</xDescServ>\
+<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"/></DPS></infNFSe></NFSe>"
+        );
+        AuthorizedNote {
+            access_key: Some(access_key),
+            nfse_number: nfse_number.to_owned(),
+            issued_at,
+            xml,
+        }
+    }
+}
+
+impl NfseProvider for FakeNfseProvider {
+    fn code(&self) -> &'static str {
+        self.provider_code
+    }
+
+    fn test_mode_capability(&self) -> TestModeCapability {
+        self.test_mode
+    }
+
+    fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError> {
+        Ok(build_dps_id(
+            &payload.municipality_ibge,
+            &payload.issuer_cnpj,
+            &payload.document_series,
+            payload.document_number,
+        ))
+    }
+
+    fn build_and_sign_emission(
+        &self,
+        payload: &NfseEmissionPayload,
+        document_id: &str,
+        cert: &LoadedA1Certificate,
+    ) -> Result<String, NfseTransportError> {
+        let dps = DpsPayload::from_emission(payload, document_id)?;
+        let unsigned = build_dps_xml(&dps);
+        sign_xml_enveloped(cert, &unsigned, document_id, XmlSignatureAlgorithm::RsaSha256)
+            .map_err(|_| NfseTransportError::Config("failed to sign DPS XML".to_owned()))
+    }
+
+    fn emit_dps<'a>(
+        &'a self,
+        request: EmitDpsRequest<'a>,
+    ) -> BoxFuture<'a, Result<EmitDpsOutcome, NfseTransportError>> {
+        let mut state = self.state.lock().expect("fake lock");
+        state.emits.push(RecordedEmit {
+            dps_id: request.dps_id.to_owned(),
+            environment: request.environment.as_db().to_owned(),
+            signed_xml: request.signed_xml.to_owned(),
+        });
+        let resp = state.emit_queue.pop_front().unwrap_or_else(|| {
+            Ok(EmitDpsOutcome::Authorized(Self::sample_authorized(
+                request.dps_id,
+                "1001",
+                laravel::now().timestamp(),
+            )))
+        });
+        Box::pin(async move { resp })
+    }
+
+    fn query_by_dps_id<'a>(
+        &'a self,
+        request: QueryDpsRequest<'a>,
+    ) -> BoxFuture<'a, Result<QueryDpsOutcome, NfseTransportError>> {
+        let mut state = self.state.lock().expect("fake lock");
+        state.queries.push(request.dps_id.to_owned());
+        let resp = state.query_queue.pop_front().unwrap_or(Ok(QueryDpsOutcome::NotFound));
+        Box::pin(async move { resp })
+    }
+
+    fn cancel_nfse<'a>(
+        &'a self,
+        request: CancelNfseRequest<'a>,
+    ) -> BoxFuture<'a, Result<CancelNfseOutcome, NfseTransportError>> {
+        let mut state = self.state.lock().expect("fake lock");
+        state.cancels.push(RecordedCancel {
+            access_key: request.access_key.map(str::to_owned),
+            nfse_number: request.nfse_number.to_owned(),
+            reason_code: request.reason_code.to_owned(),
+            reason_text: request.reason_text.to_owned(),
+        });
+        let resp = state.cancel_queue.pop_front().unwrap_or_else(|| {
+            Ok(CancelNfseOutcome::Cancelled {
+                event_xml: format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\"><infEvento Id=\"EVT{}\"/></evento>",
+                    request.access_key.unwrap_or(request.nfse_number)
+                ),
+            })
+        });
+        Box::pin(async move { resp })
+    }
+}

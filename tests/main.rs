@@ -90,6 +90,7 @@ mod llm_redaction_guard;
 mod marketing_site;
 mod mcp;
 mod multimodal_input;
+mod nfse_issuance;
 mod notifications;
 mod oab_registrations;
 mod outbound_webhooks;

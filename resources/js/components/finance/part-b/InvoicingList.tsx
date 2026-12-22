@@ -28,6 +28,7 @@ import {
     type InvoicingCategory,
     type InvoicingFilters,
     money,
+    type NfseDocumentSummary,
     type QueueItem,
     shortMonth,
     statusLabel,
@@ -47,6 +48,8 @@ export type InvoiceListProps = {
     legalForm: string;
     today: string;
     filters: InvoicingFilters;
+    nfseEnabled: boolean;
+    nfseDocuments: Record<number, NfseDocumentSummary>;
 };
 
 const statusTone: Record<string, BadgeTone> = { rascunho: 'neutral', emitida: 'success', cancelada: 'danger' };
@@ -116,7 +119,13 @@ function InvoiceActions({ invoice, props }: { invoice: Invoice; props: InvoiceLi
                 </p>
             )}
             {invoice.status === 'emitida' && props.canManage && (
-                <IssuedActions invoice={invoice} autonomous={autonomous} />
+                <IssuedActions
+                    invoice={invoice}
+                    autonomous={autonomous}
+                    nfseDoc={props.nfseDocuments[invoice.id]}
+                    nfseEnabled={props.nfseEnabled}
+                    canManage={props.canManage}
+                />
             )}
         </div>
     );

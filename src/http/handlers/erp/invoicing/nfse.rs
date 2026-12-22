@@ -1,0 +1,332 @@
+//! HTTP handlers for firm e-CNPJ A1 custody, agnostic NFS-e settings, per-firm routing, preview,
+//! human-confirmed issuance, uncertain-state lookup, cancellation, XML download, and DANFSe HTML (#439, ADR 0086).
+
+use std::sync::Arc;
+
+use laravel::auth::Authenticated;
+use laravel::db;
+use laravel::http::Download;
+use laravel::prelude::*;
+
+use crate::http::handlers::law::secure_upload::{self, SecureMultipartRequest};
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::{FinancePolicy, FirmUser, User};
+use crate::services::certificates::SecretBytes;
+use crate::services::nfse::{
+    self, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, ProviderRoute, SAO_PAULO_PROVIDER_AVAILABLE,
+    UpdateNfseSettingsInput, render_danfse_html, resolve_provider_instance,
+};
+use crate::services::payments;
+
+use super::{PATH, field_error, parse_iss_retention_percent};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct FirmCertOptInInput {
+    pub enabled: bool,
+    pub acknowledged: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct NfseSettingsInput {
+    pub enabled: bool,
+    pub environment: String,
+    pub confirm_production: bool,
+    pub cnpj: Option<String>,
+    pub municipal_registration: Option<String>,
+    pub municipality_ibge: Option<String>,
+    pub municipality_convenio: Option<String>,
+    pub formerly_simples_migrated: Option<bool>,
+    pub op_simp_nac: Option<String>,
+    pub reg_ap_trib_sn: Option<String>,
+    pub reg_esp_trib: Option<String>,
+    pub national_service_code: Option<String>,
+    pub municipal_service_code: Option<String>,
+    pub nbs_code: Option<String>,
+    pub iss_rate_percent: Option<String>,
+    pub dps_series: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct TakerDocumentInput {
+    pub document_kind: String,
+    pub document: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct CancelNfseInput {
+    pub reason_code: String,
+    pub reason_text: String,
+}
+
+pub(super) fn routes(route: &mut Router) {
+    route.patch("/erp/financeiro/faturamento/nfse/configuracoes", update_nfse_settings);
+    route.post(
+        "/erp/financeiro/faturamento/nfse/certificado/opt-in",
+        update_firm_cert_opt_in,
+    );
+    route.post("/erp/financeiro/faturamento/nfse/certificado", enroll_firm_certificate);
+    route.delete(
+        "/erp/financeiro/faturamento/nfse/certificado/{cert_id}",
+        revoke_firm_certificate,
+    );
+    route.post(
+        "/erp/financeiro/faturamento/{id}/nfse/tomador-documento",
+        save_taker_document,
+    );
+    route.get("/erp/financeiro/faturamento/{id}/nfse/previa", preview_nfse);
+    route.post("/erp/financeiro/faturamento/{id}/nfse/emissao", issue_nfse);
+    route.post("/erp/financeiro/faturamento/{id}/nfse/consulta", query_nfse);
+    route.post("/erp/financeiro/faturamento/{id}/nfse/cancelamento", cancel_nfse);
+    route.get("/erp/financeiro/faturamento/{id}/nfse/danfse", download_nfse_danfse);
+    route.get(
+        "/erp/financeiro/faturamento/{id}/nfse/xml",
+        download_authorized_nfse_xml,
+    );
+}
+
+pub(super) async fn update_nfse_settings(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NfseSettingsInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let payload = into_settings_input(input)?;
+    nfse::save_settings(&ctx.firm, &user, payload).await?;
+    Ok(Redirect::to(PATH).with("status", "Configurações de emissão de NFS-e salvas."))
+}
+
+fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSettingsInput> {
+    let iss_rate_bps = match input
+        .iss_rate_percent
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        Some(raw) => Some(
+            parse_iss_retention_percent(raw)
+                .ok_or_else(|| field_error("iss_rate_percent", "Informe uma alíquota de ISS válida (ex.: 2,00)."))?,
+        ),
+        None => None,
+    };
+    Ok(UpdateNfseSettingsInput {
+        enabled: input.enabled,
+        environment: input.environment,
+        confirm_production: input.confirm_production,
+        cnpj: input.cnpj,
+        municipal_registration: input.municipal_registration,
+        municipality_ibge: input.municipality_ibge,
+        municipality_convenio: input.municipality_convenio.unwrap_or_else(|| "desconhecido".to_owned()),
+        formerly_simples_migrated: input.formerly_simples_migrated.unwrap_or(false),
+        op_simp_nac: input.op_simp_nac,
+        reg_ap_trib_sn: input.reg_ap_trib_sn,
+        reg_esp_trib: input.reg_esp_trib.unwrap_or_else(|| "0".to_owned()),
+        national_service_code: input.national_service_code,
+        municipal_service_code: input.municipal_service_code,
+        nbs_code: input.nbs_code,
+        iss_rate_bps,
+        dps_series: input.dps_series,
+    })
+}
+
+pub(super) async fn update_firm_cert_opt_in(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<FirmCertOptInInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    nfse::set_firm_cert_custody(&ctx.firm, &user, input.enabled, input.acknowledged).await?;
+    let msg = if input.enabled {
+        "Custódia do certificado e-CNPJ A1 habilitada para o escritório."
+    } else {
+        "Custódia do certificado e-CNPJ A1 desabilitada para o escritório."
+    };
+    Ok(Redirect::to(PATH).with("status", msg))
+}
+
+pub(super) async fn enroll_firm_certificate(
+    Authenticated(user): Authenticated<User>,
+    request: SecureMultipartRequest,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let mut upload = secure_upload::parse(request, "pfx", MAX_FIRM_PFX_BYTES).await?;
+    let pfx_bytes = SecretBytes::new(std::mem::take(&mut upload.bytes));
+    let pin = SecretBytes::from_string(upload.fields.remove("pin").unwrap_or_default());
+    let consent_accepted = matches!(
+        upload.fields.get("consent_accepted").map(|v| v.trim()),
+        Some("true" | "1" | "on")
+    );
+    nfse::enroll_firm_ecnpj(
+        &ctx.firm,
+        &user,
+        EnrollFirmCertInput {
+            label: upload.fields.remove("label").unwrap_or_default(),
+            pfx_bytes,
+            pin,
+            consent_accepted,
+            consent_version: upload
+                .fields
+                .remove("consent_version")
+                .unwrap_or_else(|| "v1".to_owned()),
+        },
+    )
+    .await?;
+    Ok(Redirect::to(PATH).with("status", "Certificado e-CNPJ A1 cadastrado em custódia criptografada."))
+}
+
+pub(super) async fn revoke_firm_certificate(
+    Authenticated(user): Authenticated<User>,
+    Params(cert_id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    nfse::revoke_firm_certificate(&ctx.firm, cert_id, &user).await?;
+    Ok(Redirect::to(PATH).with(
+        "status",
+        "Certificado e-CNPJ A1 revogado e material criptográfico removido.",
+    ))
+}
+
+pub(super) async fn save_taker_document(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<TakerDocumentInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let contact_id = db::query!(
+        "SELECT client_contact_id FROM invoices WHERE firm_id = {ctx.firm.id} AND id = {id} AND status = 'emitida'"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    payments::save_payer_document(
+        ctx.firm.id,
+        contact_id,
+        &input.document_kind,
+        &input.document,
+        member.id,
+        user.id,
+    )
+    .await?;
+    Ok(Redirect::to(PATH).with("status", "CPF/CNPJ do tomador salvo para emissão de NFS-e."))
+}
+
+pub(super) async fn preview_nfse(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let preview = nfse::preview_for_invoice(ctx.firm.id, id).await?;
+    Ok(Json(preview)
+        .with_header("cache-control", "private, no-store")
+        .into_response())
+}
+
+pub(super) async fn issue_nfse(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let provider = resolve_firm_provider(ctx.firm.id).await?;
+    let doc = nfse::issue_for_invoice(ctx.firm.id, id, &user, provider.as_ref()).await?;
+    let msg = match doc.status.as_str() {
+        "autorizada" => "NFS-e autorizada com sucesso pela autoridade fiscal.",
+        "validada_teste" => "Envio validado em modo de teste: nenhuma nota fiscal foi criada.",
+        "incerta" => {
+            "Tempo esgotado na transmissão. A nota está em estado 'incerta'; consulte o resultado antes de qualquer nova ação."
+        }
+        _ => "A autoridade fiscal rejeitou a NFS-e. Veja o motivo e como corrigir na fatura.",
+    };
+    Ok(Redirect::to(PATH).with("status", msg))
+}
+
+pub(super) async fn query_nfse(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let provider = resolve_firm_provider(ctx.firm.id).await?;
+    let doc = nfse::reconcile_uncertain(ctx.firm.id, id, &user, provider.as_ref()).await?;
+    let msg = match doc.status.as_str() {
+        "autorizada" => "Consulta concluída: a NFS-e foi autorizada e sincronizada com a fatura.",
+        "rejeitada" => "Consulta concluída: o envio não gerou nota autorizada.",
+        _ => "A autoridade fiscal ainda não respondeu; a nota permanece em estado 'incerta'.",
+    };
+    Ok(Redirect::to(PATH).with("status", msg))
+}
+
+pub(super) async fn cancel_nfse(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<CancelNfseInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let provider = resolve_firm_provider(ctx.firm.id).await?;
+    nfse::cancel_authorized(
+        ctx.firm.id,
+        id,
+        &input.reason_code,
+        &input.reason_text,
+        &user,
+        provider.as_ref(),
+    )
+    .await?;
+    Ok(Redirect::to(PATH).with(
+        "status",
+        "NFS-e cancelada na autoridade fiscal. Agora você pode cancelar a fatura se desejar.",
+    ))
+}
+
+pub(super) async fn download_nfse_danfse(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let view = nfse::danfse_view_for_invoice(ctx.firm.id, id).await?;
+    let html = render_danfse_html(&view);
+    Ok(Response::new(html).with_headers([
+        ("content-type", "text/html; charset=utf-8"),
+        ("cache-control", "private, no-store"),
+        ("x-content-type-options", "nosniff"),
+    ]))
+}
+
+pub(super) async fn download_authorized_nfse_xml(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let (label, xml) = nfse::authorized_xml_for_invoice(ctx.firm.id, id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Download::new(format!("nfse-{label}.xml"), xml.into_bytes())
+        .content_type("application/xml; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
+}
+
+async fn resolve_firm_provider(firm_id: i64) -> laravel::Result<Arc<dyn NfseProvider>> {
+    let legal_form = db::query!("SELECT legal_form FROM firms WHERE id = {firm_id}")
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let settings = nfse::get_settings(firm_id).await?;
+    match settings.resolve_route(&legal_form, SAO_PAULO_PROVIDER_AVAILABLE) {
+        ProviderRoute::Resolved { provider, .. } => resolve_provider_instance(firm_id, provider)
+            .ok_or_else(|| field_error("nfse", "O provedor selecionado ainda não está disponível nesta versão.")),
+        ProviderRoute::Unsupported { reason } => Err(field_error("nfse", &reason)),
+    }
+}

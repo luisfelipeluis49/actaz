@@ -227,11 +227,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     )
     .update()
     .await?;
-    crate::services::signing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
-    crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
-    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
-    crate::services::publications::watchlist::lifecycle::pseudonymize_member_in(firm_id, user_id).await?;
-    crate::services::case_act_explanations::pseudonymize_member_in(firm_id, user_id).await?;
+    pseudonymize_service_memberships(firm_id, user_id, pseudonym).await?;
     db::query!(
         "UPDATE legal_cases
          SET sealed_monitoring_opted_in_by = CASE WHEN sealed_monitoring_opted_in_by = {user_id} THEN NULL ELSE sealed_monitoring_opted_in_by END,
@@ -248,6 +244,16 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     )
     .update()
     .await?;
+    Ok(())
+}
+
+async fn pseudonymize_service_memberships(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
+    crate::services::signing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
+    crate::services::process_monitoring::pseudonymize_member_in(firm_id, user_id).await?;
+    crate::services::court_filing::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
+    crate::services::nfse::pseudonymize_member_in(firm_id, user_id, pseudonym).await?;
+    crate::services::publications::watchlist::lifecycle::pseudonymize_member_in(firm_id, user_id).await?;
+    crate::services::case_act_explanations::pseudonymize_member_in(firm_id, user_id).await?;
     Ok(())
 }
 

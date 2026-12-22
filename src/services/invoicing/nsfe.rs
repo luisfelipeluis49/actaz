@@ -41,6 +41,7 @@ async fn record_nsfe_tx(
     audit_user_id: i64,
 ) -> laravel::Result<bool> {
     let current = locked_nsfe_row(tx, firm_id, invoice_id).await?;
+    crate::services::nfse::ensure_manual_nsfe_allowed_tx(tx, firm_id, invoice_id).await?;
     let submitted_xml = xml
         .map(str::to_owned)
         .or_else(|| current.3.as_ref().map(|value| value.as_str().to_owned()));

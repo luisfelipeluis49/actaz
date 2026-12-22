@@ -57,6 +57,7 @@ pub mod legal_authorities;
 pub mod lgpd_requests;
 pub mod mail_outbox;
 pub mod mcp;
+pub mod nfse;
 pub mod notifications;
 pub mod payments;
 pub mod portal;

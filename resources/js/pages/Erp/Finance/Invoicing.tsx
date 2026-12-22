@@ -3,12 +3,17 @@ import { useState } from 'react';
 import { IssSettingsForm } from '../../../components/finance/part-b/InvoicingForms';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
 import { type DraftCreateData, QueueSection, type Selection } from '../../../components/finance/part-b/InvoicingQueue';
+import { NfseSettingsCard } from '../../../components/finance/part-b/NfseSettingsCard';
 import type {
     DraftItem,
     ExpenseQueueItem,
+    FirmCertificateSummary,
+    FirmNfseSettings,
     Invoice,
     InvoicingCategory,
     InvoicingFilters,
+    NfseDocumentSummary,
+    ProviderRoute,
     QueueItem,
     RestrictedExpenseRow,
     RestrictedRow,
@@ -29,6 +34,7 @@ type Props = {
     categories: InvoicingCategory[];
     can_manage: boolean;
     can_add_manual: boolean;
+    is_admin: boolean;
     month: string;
     today: string;
     legal_form: string;
@@ -36,6 +42,11 @@ type Props = {
     iss_retention_bps: number;
     iss_fixo: boolean;
     filters: InvoicingFilters;
+    nfse_settings: FirmNfseSettings;
+    nfse_route: ProviderRoute;
+    nfse_cert_custody_enabled: boolean;
+    firm_certificates: FirmCertificateSummary[];
+    nfse_documents: Record<number, NfseDocumentSummary>;
 };
 
 const toggle = (id: number, checked: boolean) => (current: number[]) =>
@@ -99,6 +110,8 @@ function InvoiceList({ props }: { props: Props }) {
             legalForm={props.legal_form}
             today={props.today}
             filters={props.filters}
+            nfseEnabled={props.nfse_settings.enabled}
+            nfseDocuments={props.nfse_documents}
         />
     );
 }
@@ -111,6 +124,14 @@ export default function InvoicingPage(props: Props) {
             <div className="grid gap-6">
                 {props.can_manage && (
                     <IssSettingsForm retentionBps={props.iss_retention_bps} issFixo={props.iss_fixo} />
+                )}
+                {props.is_admin && (
+                    <NfseSettingsCard
+                        settings={props.nfse_settings}
+                        route={props.nfse_route}
+                        certCustodyEnabled={props.nfse_cert_custody_enabled}
+                        certificates={props.firm_certificates}
+                    />
                 )}
                 {props.can_manage && (
                     <QueueSection

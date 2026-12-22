@@ -25,7 +25,28 @@ pub async fn database() -> laravel::Result<()> {
     // Stagnation alerts (#31)
     seed_stagnation_rule(&firm).await?;
     intake_checklists::seed().await?;
+    seed_demo_nfse_settings(&firm).await?;
 
+    Ok(())
+}
+
+async fn seed_demo_nfse_settings(firm: &Firm) -> laravel::Result<()> {
+    if !matches!(laravel::config().app.env.as_str(), "local" | "testing") {
+        return Ok(());
+    }
+    query!(
+        "INSERT INTO firm_nfse_settings (
+            firm_id, enabled, environment, cnpj, municipality_ibge, municipality_convenio,
+            op_simp_nac, reg_ap_trib_sn, reg_esp_trib, national_service_code, dps_series,
+            created_at, updated_at
+         ) VALUES (
+            {firm.id}, FALSE, 'homologacao', '11222333000181', '3550308', 'emissor_proprio',
+            '3', '1', '0', '171401', '00001', NOW(), NOW()
+         )
+         ON CONFLICT (firm_id) DO NOTHING"
+    )
+    .statement()
+    .await?;
     Ok(())
 }
 
