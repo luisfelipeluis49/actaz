@@ -213,7 +213,7 @@ async fn insert_contact_values(
 }
 
 async fn insert_case_values(values: &mut Values, firm_id: i64, case: &LegalCase) -> laravel::Result<()> {
-    values.insert(CASE_NUMBER.to_string(), case.case_number.clone().unwrap_or_default());
+    insert_opt(values, CASE_NUMBER, case.case_number.clone());
     insert_opt(values, CASE_COURT, case.court.clone());
     insert_opt(values, CASE_AREA, case.practice_area.clone());
     insert_opt(values, CASE_OPPOSING_PARTY, case.opposing_party.clone());
