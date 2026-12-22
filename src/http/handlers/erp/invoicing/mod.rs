@@ -2,12 +2,14 @@
 use laravel::prelude::*;
 
 mod client;
+mod client_pdf;
 mod draft;
 mod helpers;
 mod items;
 mod lifecycle;
 mod list;
 use client::*;
+use client_pdf::client_pdf;
 use draft::*;
 use helpers::*;
 use items::*;
@@ -35,4 +37,5 @@ pub fn routes(route: &mut Router) {
     route.patch("/erp/financeiro/faturamento/{id}/nsfe", update_nsfe);
     route.get("/erp/financeiro/faturamento/{id}/nsfe.xml", download_nsfe_xml);
     route.get("/erp/financeiro/faturamento/{id}/cliente", client_view);
+    route.get("/erp/financeiro/faturamento/{id}/cliente.pdf", client_pdf);
 }

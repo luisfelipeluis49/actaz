@@ -1,7 +1,7 @@
 # ADR 0066: Document templates, clause library, and draft generation
 
 - **Status:** Accepted
-- **Date:** 2026-12-06
+- **Date:** 2026-12-06 (PDF output amended 2026-12-22 by [ADR 0088](0088-pdf-engine.md))
 - **Issue:** [#66](https://github.com/luisfelipeluis49/actaz/issues/66)
 - **Related:** [ADR 0027](0027-crm-proposals-and-fee-engine.md) (proposal templates, unchanged), [ADR 0028](0028-crm-intake-checklists.md) (checklists), [ADR 0047](0047-vault.md) (Vault), [ADR 0064](0064-confidentiality-and-lgpd-controls.md) (confidentiality), [ADR 0065](0065-ged-document-lifecycle-retention.md) (GED lifecycle, `rascunho`), [ADR 0019](0019-retention-and-erasure.md) (retention and erasure)
 
@@ -60,8 +60,8 @@ Unknown fields, unbalanced markers, and `{{` inside a token are rejected with 42
   another clause, and the render depth is bounded by the grammar.
 - **Single pass, values never reparsed.** Rendering writes substituted values to the output and does not parse them
   again. A client name containing `{{processo.numero}}` comes out as literal text (unit-tested).
-- **Escaping.** The output is plain text. The PDF writer escapes `( ) \`, writes non-printable bytes as octal escapes,
-  and maps characters to WinAnsi. Markup such as `<script>` is stored as text and never executed.
+- **Escaping.** The output is plain text. The page source escapes HTML, drops control and invisible characters, and shows
+  characters the font lacks as `?` ([ADR 0088](0088-pdf-engine.md)). Markup such as `<script>` is stored as text and never executed.
 
 ### 4. Merge fields and resolution (`services/document_templates/fields.rs`)
 
@@ -99,9 +99,9 @@ manual until the data exists. This is a known limitation, not a silent blank.
 ### 5. Generation (`services/document_templates/generation.rs`)
 
 - **Output format: PDF.** `vault::store_bytes` and `prepare_document` accept only PDF, JPEG, and PNG (sniffed from magic
-  bytes). A DOCX would be rejected by the Vault, so PDF is the only format that enters the Vault as-is. The PDF writer is
-  in-house: standard Helvetica and Helvetica-Bold with WinAnsi encoding, A4, no images, scripts, links, forms, embedded
-  files, or metadata. It needs no external service, so the draft carries no machine or author data.
+  bytes). A DOCX would be rejected by the Vault, so PDF is the only format that enters the Vault as-is. Drafts are
+  A4 PDF/A-2b files made in this process by `services::pdf` ([ADR 0088](0088-pdf-engine.md)), with no images, scripts,
+  links, or forms. The only metadata are the title and ActaZ as creator, so the draft carries no machine or author data.
 - **Idempotent and atomic.** `request_id` (8–64 characters, client-supplied) is the idempotency key. In one transaction the
   generation row is claimed (`INSERT … ON CONFLICT (firm_id, request_id) DO NOTHING RETURNING id`), the Vault document
   and its initial version are inserted, the document is set to `rascunho` with `draft_author_id`, and the generation row

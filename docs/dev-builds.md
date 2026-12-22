@@ -1,6 +1,6 @@
 # Dev builds and tests (Cranelift, one test binary, kache)
 
-Everything you build while developing, and everything CI builds for a pull request, uses Cranelift on the pinned nightly `nightly-2026-11-13`. LLVM (stable `1.100.1`) is used only by `release.yml` and `make release`, when a milestone is ready.
+Everything you build while developing, and everything CI builds for a pull request, uses Cranelift on the pinned nightly `nightly-2026-11-13`. LLVM (stable `1.100.1`) is used only by `release.yml` and `make release`, when a milestone is ready. The one exception is the PDF engine: `skia-bindings`, `skia-safe` and `lambda_pdf_rs` don't link when built with Cranelift, so `.cargo/cranelift.toml` builds these three with the nightly's LLVM ([ADR 0088](adr/0088-pdf-engine.md)). They build once and kache keeps them.
 
 | Where | Command | Backend |
 |---|---|---|
@@ -19,6 +19,8 @@ install -m755 kache kache-engine ~/.local/bin/ && kache doctor --probe
 ```
 
 The Makefile sets `RUSTC_WRAPPER=kache` for this project when `kache` is on the `PATH`; no `kache init` (which edits the global Cargo config) is needed.
+
+The PDF engine downloads a prebuilt Skia library on its first build and links two system libraries: `sudo apt-get install libfontconfig-dev libfreetype-dev`.
 
 PostgreSQL for tests needs a larger lock table: run once as a superuser, then restart PostgreSQL.
 

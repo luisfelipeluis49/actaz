@@ -17,10 +17,11 @@ use crate::models::{
     FirmSecurityPolicy, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LEVEL_SIGILOSO, SealedCaseView, User, VaultDocument,
 };
 use crate::services::crm_funnel::field_error;
+use crate::services::document_templates::draft_pdf;
 use crate::services::document_templates::fields::{self, FIELDS, Resolved};
 use crate::services::document_templates::grammar::{self, Context, Node, Values};
-use crate::services::document_templates::pdf;
 use crate::services::document_templates::versioning::{PinnedRef, find_template};
+use crate::services::pdf;
 use crate::services::vault::{self, NewDocument};
 
 /// Client-supplied idempotency key for one generation attempt.
@@ -263,7 +264,7 @@ pub async fn generate(
 
     let text = grammar::render(&loaded.nodes, &values, &loaded.clauses).map_err(|e| field_error("source", &e.0))?;
     let title = document_title(&loaded.template.name);
-    let bytes = pdf::render(&pdf::layout(&title, &text));
+    let bytes = pdf::render(draft_pdf::document(&title, &text)).await?;
     let draft = Draft::build(user, firm_id, &loaded, &values, title, input.request_id).await?;
     let document_id = vault::reserve_document_id().await?;
     let prepared = vault::prepare_document(firm_id, document_id, &draft.title, bytes).await?;

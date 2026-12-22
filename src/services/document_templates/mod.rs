@@ -4,12 +4,12 @@
 //! - [`fields`]: the fixed merge-field catalogue and the visibility-gated resolver.
 //! - [`versioning`]: immutable clause and template versions, publication, and revision guards.
 //! - [`generation`]: idempotent drafts that enter the Vault as `rascunho`.
-//! - [`pdf`]: the deterministic PDF writer used for drafts.
+//! - `draft_pdf`: the page layout of a draft, rendered by [`crate::services::pdf`].
 //! - [`starter`]: neutral starter clauses and templates, marked "revisar antes do uso".
 
+mod draft_pdf;
 pub mod fields;
 pub mod generation;
 pub mod grammar;
-pub mod pdf;
 pub mod starter;
 pub mod versioning;

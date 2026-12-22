@@ -2,6 +2,8 @@ use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, pu
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LEVEL_CONFIDENCIAL, LegalCase, VaultDocument};
 use app::services::document_templates::versioning::{self, TemplateInput};
+use app::services::rag::extract::extract_text;
+use app::services::vault;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::{db, storage};
@@ -137,6 +139,11 @@ async fn assert_draft_is_recorded(firm_id: i64, request: &str) -> laravel::Resul
         .await?;
     assert_eq!(stored.mime_type, "application/pdf");
     assert_eq!(stored.lifecycle_state, "rascunho");
+    let text = extract_text("application/pdf", &vault::contents(&stored).await?);
+    assert!(
+        text.is_some_and(|text| text.contains("Página 1 de ")),
+        "the draft's own text is searchable"
+    );
 
     let clause_versions = db::query!(
         "SELECT clause_version_ids FROM document_generations WHERE firm_id = {firm_id} AND request_id = {request}"

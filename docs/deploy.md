@@ -6,6 +6,7 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 - **Build command:** `npm ci && npm run build && npm run build:ssr && cargo build --release`
 - **Web server:** `./target/release/app`
+- **System libraries:** the PDF engine (ADR 0088) links `libfontconfig` and `libfreetype`. The build image needs `libfontconfig-dev` and `libfreetype-dev`; the server needs `libfontconfig1` and `libfreetype6`, or the binary does not start. Not confirmed on Laravel Cloud: check it on the first deploy.
 - **Health check route:** `GET /up` (registered in `src/app.rs`)
 - **Deploy migration command:** `./target/release/app migrate --force`
 - **Backfill contact match keys (once on the #174 deploy, before traffic):** `./target/release/app contacts:backfill-match-keys`. It is idempotent and batched per firm; run it right after `migrate --force` and before opening traffic because capture, WhatsApp, and client-portal lookups read only from `contact_match_keys` (no fallback scan).

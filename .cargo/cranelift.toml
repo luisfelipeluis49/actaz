@@ -28,6 +28,18 @@ rustflags = ["--cfg", 'polyval_backend="soft"']
 [profile.dev.package.chacha20]
 rustflags = ["--cfg", 'chacha20_backend="soft"']
 
+# The PDF engine calls Skia (C++) through link names that start with a \x01 marker. LLVM strips the
+# marker, Cranelift keeps it, and the link fails with undefined symbols. These three crates are the
+# only ones built with LLVM; they build once and kache keeps them (ADR 0088).
+[profile.dev.package.skia-bindings]
+codegen-backend = "llvm"
+
+[profile.dev.package.skia-safe]
+codegen-backend = "llvm"
+
+[profile.dev.package.lambda_pdf_rs]
+codegen-backend = "llvm"
+
 # Dependencies are optimized; only the app crate stays at opt-level 0, so an edit still rebuilds
 # just `app`. Unoptimized deps (crypto on portable backends, multipart, PDF) made a 10 MiB
 # receipt upload take over a minute; optimized it takes ~15 s. The deps build once (~6 min cold)

@@ -456,3 +456,28 @@ async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn client_pdf_needs_an_issued_invoice_of_the_firm_and_finance_access(app: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
+    let entry = approved_entry(firm.id, admin.id, case.id, 35_000).await?;
+    let draft = draft_with_internal_text(firm.id, admin.id, client.id, entry).await?;
+    let path = format!("/erp/financeiro/faturamento/{draft}/cliente.pdf");
+    app.get(&path).acting_as(&admin).await.assert_status(404);
+
+    let category = category(firm.id, "honorarios_contratuais").await?;
+    invoicing::emit(firm.id, draft, category, "2027-06-30", "2027-06-01", admin.id).await?;
+    let response = app.get(&path).acting_as(&admin).await;
+    response
+        .assert_ok()
+        .assert_header("content-type", "application/pdf")
+        .assert_header("cache-control", "private, no-store")
+        .assert_header("x-content-type-options", "nosniff")
+        .assert_download(&format!("fatura-{draft}.pdf"));
+    assert!(response.text().starts_with("%PDF-"));
+
+    let outsider = user("colaborador").await?;
+    app.get(&path).acting_as(&outsider).await.assert_status(403);
+    app.get(&path).await.assert_redirect();
+    Ok(())
+}
