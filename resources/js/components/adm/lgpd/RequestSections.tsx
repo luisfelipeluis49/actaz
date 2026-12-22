@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 
 import { lgpdText } from '../../../i18n/lgpd';
 import { Badge, Button, buttonClasses, FormField, Input, Textarea } from '../../ui';
-import { SectionCard } from '../AdmUi';
+import { Notice, SectionCard } from '../AdmUi';
 import type { LgpdContact, LgpdRequestDetail } from './types';
 
 /** Action sections of an LGPD request: identity, export, correction, consent revocation, response. */
@@ -24,9 +24,8 @@ export function VerifySection({ request }: Request) {
     const form = useForm({ expected_revision: request.revision, method: '' });
     const submit = submitTo(form, request, 'verificar-identidade');
     return (
-        <section className="rounded-card border border-border bg-warning-subtle p-5 text-warning-emphasis">
-            <h2 className="font-serif text-xl">Verificação de identidade pendente</h2>
-            <p className="mt-1 text-sm">
+        <Notice tone="warning" title="Verificação de identidade pendente" titleAs="h2">
+            <p className="mt-1">
                 Registre como a identidade do titular foi confirmada antes de liberar exportações, correções ou
                 eliminações.
             </p>
@@ -44,7 +43,7 @@ export function VerifySection({ request }: Request) {
                     Confirmar identidade
                 </Button>
             </form>
-        </section>
+        </Notice>
     );
 }
 

@@ -18,9 +18,6 @@ export const textLink =
 /** Native checkbox/radio sized for touch and themed with the primary color. */
 export const checkClass = 'ax-focus-ring size-4 shrink-0 rounded border-border-strong accent-primary';
 
-/** A section `<h2>` outside a Card (e.g. above a table). */
-export const sectionTitle = 'mb-3 text-[1.0625rem] font-semibold text-foreground';
-
 export const labelClass = 'text-sm font-medium text-foreground';
 export const mutedText = 'text-sm text-foreground-muted';
 export const errorText = 'text-sm font-medium text-danger';
@@ -40,16 +37,6 @@ export const warningOutline = cn(
     SMALL,
     'border border-warning bg-surface text-warning hover:bg-warning-subtle',
 );
-
-/** Label above a value in a definition grid. */
-export function Term({ label, children }: { label: ReactNode; children: ReactNode }) {
-    return (
-        <div>
-            <dt className="text-xs text-foreground-muted">{label}</dt>
-            <dd className="mt-0.5 text-sm text-foreground">{children}</dd>
-        </div>
-    );
-}
 
 /** Top-level counter. The number takes a tone only when it is bad or good news. */
 export function KpiCard({ label, value, tone = 'neutral' }: { label: ReactNode; value: ReactNode; tone?: NoticeTone }) {

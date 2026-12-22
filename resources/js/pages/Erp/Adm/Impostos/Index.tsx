@@ -12,7 +12,7 @@ import {
     TaxSummary,
     ViewingNotice,
 } from '../../../../components/adm/impostos/TaxReport';
-import { buttonClasses } from '../../../../components/ui';
+import { buttonClasses, EmptyState } from '../../../../components/ui';
 import { impostosPtBR as t } from '../../../../i18n/impostos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -32,32 +32,31 @@ interface Props {
     disclaimer: string;
 }
 
-function Toolbar({ month, canExport, canManage }: { month: string; canExport: boolean; canManage: boolean }) {
+function HeaderActions({ props }: { props: Props }) {
     return (
-        <div className="mb-4 flex flex-wrap items-end gap-3">
-            <MonthPicker month={month} />
-            {canExport && (
-                <a className={buttonClasses('secondary')} href={`${TAX_PAGE}/exportacao?month=${month}`}>
+        <>
+            {props.can_export && (
+                <a className={buttonClasses('secondary')} href={`${TAX_PAGE}/exportacao?month=${props.month}`}>
                     {t.exportCsv}
                 </a>
             )}
-            {canManage && (
+            {props.can_manage && (
                 <Link className={buttonClasses('secondary')} href={`${TAX_PAGE}/config`}>
                     {t.configLink}
                 </Link>
             )}
-        </div>
+        </>
     );
 }
 
 function Report({ props, shown }: { props: Props; shown: Computation }) {
     return (
         <>
-            <Toolbar month={props.month} canExport={props.can_export} canManage={props.can_manage} />
+            <MonthPicker month={props.month} />
             {props.selected && <ViewingNotice sequence={props.selected.row.sequence} month={props.month} />}
             <PeriodLine shown={shown} />
             {shown.warnings.map((warning) => (
-                <Notice key={warning} tone="warning" className="mb-2">
+                <Notice key={warning} tone="warning">
                     {t.warnings[warning] ?? warning}
                 </Notice>
             ))}
@@ -78,21 +77,22 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
 
 export default function ImpostosIndex(props: Props) {
     const shown = props.selected?.computed ?? props.computation;
+    const applicable = props.fiscal.regime !== null && shown !== null;
     return (
-        <ErpLayout firmName={props.firm.name} title={t.pageTitle}>
+        <ErpLayout
+            firmName={props.firm.name}
+            title={t.pageTitle}
+            description={t.intro}
+            actions={applicable && (props.can_export || props.can_manage) && <HeaderActions props={props} />}
+        >
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <PageFlash />
-            <Notice tone="warning" role="note" className="mb-3 font-semibold">
-                {t.disclaimer}
-            </Notice>
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
-            {props.fiscal.regime === null || shown === null ? (
-                <p className="rounded-card border border-border bg-surface px-4 py-6 text-sm text-foreground-muted">
-                    {t.notApplicable}
-                </p>
-            ) : (
-                <Report props={props} shown={shown} />
-            )}
+            <div className="space-y-6">
+                <PageFlash className="" />
+                <Notice tone="warning" role="note" className="font-semibold">
+                    {t.disclaimer}
+                </Notice>
+                {applicable ? <Report props={props} shown={shown} /> : <EmptyState title={t.notApplicable} />}
+            </div>
         </ErpLayout>
     );
 }

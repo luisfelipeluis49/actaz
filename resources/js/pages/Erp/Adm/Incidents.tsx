@@ -2,9 +2,15 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { checkClass, Notice, SectionCard } from '../../../components/adm/AdmUi';
-import { Badge, Button, FormField, Input, Select, Textarea } from '../../../components/ui';
+import FormFromButton, { FormEnd } from '../../../components/law/cases/FormFromButton';
+import { Lively } from '../../../components/motion';
+import { Badge, Button, EmptyState, FormField, Input, Select, Textarea } from '../../../components/ui';
+import { formatTimestampBR } from '../../../i18n/cases';
 import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';
+
+const severityLabel = (value: string) => (securityText.incidentSeverities as Record<string, string>)[value] ?? value;
+const statusLabel = (value: string) => (securityText.incidentStatuses as Record<string, string>)[value] ?? value;
 
 interface Incident {
     id: number;
@@ -33,7 +39,7 @@ const SEVERITY_OPTIONS = [
     { value: 'critico', label: 'Crítico' },
 ];
 
-function useIncidentForm() {
+function useIncidentForm(close: () => void) {
     const form = useForm({
         title: '',
         incident_type: 'acesso_indevido',
@@ -51,7 +57,7 @@ function useIncidentForm() {
             ...d,
             estimated_subjects_count: d.estimated_subjects_count === '' ? null : Number(d.estimated_subjects_count),
         }));
-        form.post('/adm/incidentes');
+        form.post('/adm/incidentes', { onSuccess: close });
     };
     return { form, submit };
 }
@@ -99,57 +105,71 @@ function IncidentFields({ form }: { form: IncidentForm }) {
     );
 }
 
-function NewIncidentForm() {
-    const { form, submit } = useIncidentForm();
+function IncidentFormBody({ close }: { close: () => void }) {
+    const { form, submit } = useIncidentForm(close);
     return (
-        <SectionCard title="Registrar incidente de segurança">
-            <form onSubmit={submit} className="space-y-4">
-                <IncidentFields form={form} />
-                <label className="flex items-center gap-2 text-sm text-foreground">
-                    <input
-                        type="checkbox"
-                        className={checkClass}
-                        checked={form.data.relevant_risk}
-                        onChange={(e) => form.setData('relevant_risk', e.target.checked)}
-                    />
-                    Pode acarretar risco ou dano relevante aos titulares (ativa prazo ANPD)
-                </label>
-                <FormField label="Medidas de contenção adotadas" required error={form.errors.containment_measures}>
-                    <Textarea
-                        rows={3}
-                        value={form.data.containment_measures}
-                        onChange={(e) => form.setData('containment_measures', e.target.value)}
-                    />
-                </FormField>
-                <Button type="submit" loading={form.processing}>
+        <form onSubmit={submit} className="space-y-4">
+            <IncidentFields form={form} />
+            <label className="flex items-center gap-2 text-sm text-foreground">
+                <input
+                    type="checkbox"
+                    className={checkClass}
+                    checked={form.data.relevant_risk}
+                    onChange={(e) => form.setData('relevant_risk', e.target.checked)}
+                />
+                Pode acarretar risco ou dano relevante aos titulares (ativa prazo ANPD)
+            </label>
+            <FormField label="Medidas de contenção adotadas" required error={form.errors.containment_measures}>
+                <Textarea
+                    rows={3}
+                    value={form.data.containment_measures}
+                    onChange={(e) => form.setData('containment_measures', e.target.value)}
+                />
+            </FormField>
+            <FormEnd onCancel={close}>
+                <Button type="submit" size="sm" loading={form.processing}>
                     Registrar incidente
                 </Button>
-            </form>
-        </SectionCard>
+            </FormEnd>
+        </form>
+    );
+}
+
+function IncidentItem({ incident: inc }: { incident: Incident }) {
+    return (
+        <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div>
+                <Link
+                    href={`/adm/incidentes/${inc.id}`}
+                    className="ax-focus-ring rounded-control font-medium text-foreground hover:underline"
+                >
+                    {inc.title}
+                </Link>
+                <p className="text-xs text-foreground-muted">
+                    {severityLabel(inc.severity)} · {statusLabel(inc.status)} · Detectado em{' '}
+                    {formatTimestampBR(inc.detected_at)}
+                </p>
+            </div>
+            {inc.anpd_overdue && <Badge tone="danger">Prazo ANPD vencido</Badge>}
+        </li>
     );
 }
 
 function IncidentHistory({ incidents }: { incidents: Incident[] }) {
+    if (incidents.length === 0) {
+        return (
+            <SectionCard variant="plain" title="Histórico de incidentes">
+                <EmptyState title="Nenhum incidente registrado." />
+            </SectionCard>
+        );
+    }
     return (
         <SectionCard title="Histórico de incidentes">
-            <ul className="divide-y divide-border">
+            <Lively as="ul" className="divide-y divide-border">
                 {incidents.map((inc) => (
-                    <li key={inc.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                        <div>
-                            <Link
-                                href={`/adm/incidentes/${inc.id}`}
-                                className="ax-focus-ring rounded-control font-medium text-foreground hover:underline"
-                            >
-                                {inc.title}
-                            </Link>
-                            <p className="text-xs text-foreground-muted">
-                                {inc.severity} · {inc.status} · Detectado em {inc.detected_at}
-                            </p>
-                        </div>
-                        {inc.anpd_overdue && <Badge tone="danger">Prazo ANPD vencido</Badge>}
-                    </li>
+                    <IncidentItem key={inc.id} incident={inc} />
                 ))}
-            </ul>
+            </Lively>
         </SectionCard>
     );
 }
@@ -162,14 +182,22 @@ export default function Incidents({
     anpd_deadline_text: string;
 }) {
     return (
-        <ErpLayout title={securityText.incidentsTitle}>
+        <ErpLayout
+            title={securityText.incidentsTitle}
+            description="Registro interno de incidentes com dados pessoais e do prazo de comunicação."
+        >
             <Head title={securityText.incidentsTitle} />
             <div className="space-y-6">
                 <Notice tone="warning">
                     <strong>Art. 48 LGPD:</strong> {anpd_deadline_text} Este sistema não envia comunicações
                     automaticamente à ANPD.
                 </Notice>
-                <NewIncidentForm />
+                <FormFromButton
+                    button="Novo incidente"
+                    label="Registrar incidente de segurança"
+                    variant="primary"
+                    form={(close) => <IncidentFormBody close={close} />}
+                />
                 <IncidentHistory incidents={incidents} />
             </div>
         </ErpLayout>

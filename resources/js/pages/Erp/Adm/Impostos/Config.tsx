@@ -6,12 +6,17 @@ import {
     type TaxProfile,
     type WithholdingDefaults,
 } from '../../../../components/adm/impostos/ConfigForm';
+import { EmptyState } from '../../../../components/ui';
 import { impostosPtBR as t } from '../../../../i18n/impostos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
     firm: { name: string };
-    fiscal: { regime: string | null; tax_regime: string; revenue_recognition: string };
+    fiscal: {
+        regime: string | null;
+        tax_regime: string;
+        revenue_recognition: string;
+    };
     profile: TaxProfile;
     withholding_defaults: WithholdingDefaults;
     client_types: string[];
@@ -22,7 +27,7 @@ const PAGE = '/erp/adm/impostos';
 
 function RegimeSummary({ fiscal }: { fiscal: Props['fiscal'] }) {
     return (
-        <SectionCard title={t.profile.regimeTitle} className="mb-6 text-sm">
+        <SectionCard title={t.profile.regimeTitle} className="text-sm">
             <p className="text-foreground">
                 {fiscal.regime ? t.regime[fiscal.regime] : '—'} ·{' '}
                 {t.basis[fiscal.revenue_recognition] ?? fiscal.revenue_recognition}
@@ -35,27 +40,35 @@ function RegimeSummary({ fiscal }: { fiscal: Props['fiscal'] }) {
     );
 }
 
+function BackToReport() {
+    return (
+        <Link className={textLink} href={PAGE}>
+            {t.back}
+        </Link>
+    );
+}
+
 export default function ImpostosConfig({ firm, fiscal, profile, withholding_defaults }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={t.configTitle}>
+        <ErpLayout
+            firmName={firm.name}
+            title={t.configTitle}
+            lead={<BackToReport />}
+            description="Alíquotas, vencimentos e retenções usados na estimativa mensal."
+        >
             <Head title={`${t.configTitle} — ActaZ`} />
-            <PageFlash />
-            <Notice tone="warning" role="note" className="mb-3 font-semibold">
-                {t.disclaimer}
-            </Notice>
-            <p className="mb-4">
-                <Link className={`${textLink} text-sm`} href={PAGE}>
-                    {t.back}
-                </Link>
-            </p>
-            <RegimeSummary fiscal={fiscal} />
-            {fiscal.regime === null ? (
-                <p className="rounded-card border border-border bg-surface px-4 py-6 text-sm text-foreground-muted">
-                    {t.notApplicable}
-                </p>
-            ) : (
-                <TaxConfigForm profile={profile} defaults={withholding_defaults} action={`${PAGE}/config`} />
-            )}
+            <div className="space-y-6">
+                <PageFlash className="" />
+                <Notice tone="warning" role="note" className="font-semibold">
+                    {t.disclaimer}
+                </Notice>
+                <RegimeSummary fiscal={fiscal} />
+                {fiscal.regime === null ? (
+                    <EmptyState title={t.notApplicable} />
+                ) : (
+                    <TaxConfigForm profile={profile} defaults={withholding_defaults} action={`${PAGE}/config`} />
+                )}
+            </div>
         </ErpLayout>
     );
 }

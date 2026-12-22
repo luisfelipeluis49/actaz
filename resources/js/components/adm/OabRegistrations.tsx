@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from 'react';
 
 import { labelFor, oabKindLabels } from '../../i18n/publications';
 import { Button, cn, Input, Select } from '../ui';
+import { useGuardedVisit } from './useGuardedVisit';
 
 export interface OabRegistration {
     id: number;
@@ -26,6 +27,16 @@ const linkButton = 'ax-focus-ring rounded-control text-xs font-medium underline-
 
 function RegistrationItem({ registration }: { registration: OabRegistration }) {
     const label = `OAB/${registration.state} ${registration.number}`;
+    const { submitting, run } = useGuardedVisit();
+    const url = `/adm/oab/${registration.id}`;
+    const toggle = () =>
+        run((done) => router.patch(url, { active: !registration.active }, { preserveScroll: true, ...done }));
+    const remove = () =>
+        run((done) => router.delete(url, { preserveScroll: true, ...done }), {
+            title: `Remover ${label}?`,
+            confirmLabel: 'Remover',
+            tone: 'danger',
+        });
     return (
         <li className="flex flex-wrap items-center gap-2">
             <span
@@ -34,28 +45,10 @@ function RegistrationItem({ registration }: { registration: OabRegistration }) {
                 {label}
             </span>
             <span className="text-xs text-foreground-muted">{labelFor(oabKindLabels, registration.kind)}</span>
-            <button
-                type="button"
-                className={cn(linkButton, 'text-info')}
-                onClick={() =>
-                    router.patch(
-                        `/adm/oab/${registration.id}`,
-                        { active: !registration.active },
-                        { preserveScroll: true },
-                    )
-                }
-            >
+            <button type="button" aria-disabled={submitting} className={cn(linkButton, 'text-info')} onClick={toggle}>
                 {registration.active ? 'Desativar' : 'Reativar'}
             </button>
-            <button
-                type="button"
-                className={cn(linkButton, 'text-danger')}
-                onClick={() => {
-                    if (window.confirm(`Remover ${label}?`)) {
-                        router.delete(`/adm/oab/${registration.id}`, { preserveScroll: true });
-                    }
-                }}
-            >
+            <button type="button" aria-disabled={submitting} className={cn(linkButton, 'text-danger')} onClick={remove}>
                 Remover
             </button>
         </li>
@@ -101,7 +94,12 @@ function SrLabel({ htmlFor, children }: { htmlFor: string; children: string }) {
     );
 }
 
-type FormProps = { oab: OabForm; prefix: string; memberName: string; sections: string[] };
+type FormProps = {
+    oab: OabForm;
+    prefix: string;
+    memberName: string;
+    sections: string[];
+};
 
 function AddRegistrationForm({ oab, prefix, memberName, sections }: FormProps) {
     const { form, submit } = oab;

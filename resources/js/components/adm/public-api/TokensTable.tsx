@@ -5,10 +5,10 @@ import {
     Badge,
     type BadgeTone,
     Button,
+    EmptyState,
     Table,
     TableBody,
     TableCell,
-    TableEmpty,
     TableHead,
     TableHeaderCell,
     TableRow,
@@ -46,15 +46,18 @@ export function TokensTable({ tokens, showOwner }: { tokens: TokenRow[]; showOwn
     };
     return (
         <>
-            <Table caption={t.title} captionHidden>
-                <TokenHeader />
-                <TableBody>
-                    {tokens.length === 0 && <TableEmpty colSpan={t.columns.length}>{t.empty}</TableEmpty>}
-                    {tokens.map((token) => (
-                        <TokenTableRow key={token.id} token={token} showOwner={showOwner} onAction={setPending} />
-                    ))}
-                </TableBody>
-            </Table>
+            {tokens.length === 0 ? (
+                <EmptyState title={t.empty} />
+            ) : (
+                <Table caption={t.title} captionHidden>
+                    <TokenHeader />
+                    <TableBody>
+                        {tokens.map((token) => (
+                            <TokenTableRow key={token.id} token={token} showOwner={showOwner} onAction={setPending} />
+                        ))}
+                    </TableBody>
+                </Table>
+            )}
             <TokenConfirm
                 pending={pending}
                 processing={processing}
@@ -78,7 +81,11 @@ function TokenHeader() {
     );
 }
 
-type RowProps = { token: TokenRow; showOwner: boolean; onAction: (next: Pending) => void };
+type RowProps = {
+    token: TokenRow;
+    showOwner: boolean;
+    onAction: (next: Pending) => void;
+};
 
 function TokenTableRow({ token, showOwner, onAction }: RowProps) {
     const status = tokenStatus(token);

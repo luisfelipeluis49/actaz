@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
 import { formatEpochBR, isFutureEpoch, publicApiText } from '../../../i18n/publicApi';
-import { Badge, Button } from '../../ui';
+import { Lively } from '../../motion';
+import { Badge, Button, EmptyState } from '../../ui';
 import { ConfirmDialog } from './ConfirmDialog';
 import { KeyBadges } from './TokensTable';
 import type { EventOption, WebhookRow } from './types';
@@ -33,18 +34,14 @@ function usePendingAction() {
 export function WebhooksList({ webhooks, events }: { webhooks: WebhookRow[]; events: EventOption[] }) {
     const [editing, setEditing] = useState<WebhookRow | null>(null);
     const { pending, setPending, processing, error, confirm, close } = usePendingAction();
-    if (webhooks.length === 0) {
-        return (
-            <p className="rounded-card border border-border bg-surface p-4 text-sm text-foreground-muted">{t.empty}</p>
-        );
-    }
+    if (webhooks.length === 0) return <EmptyState title={t.empty} />;
     return (
         <>
-            <ul className="space-y-3" aria-label={t.title}>
+            <Lively as="ul" className="space-y-3" aria-label={t.title}>
                 {webhooks.map((webhook) => (
                     <WebhookCard key={webhook.id} webhook={webhook} onEdit={setEditing} onAction={setPending} />
                 ))}
-            </ul>
+            </Lively>
             {editing && (
                 <WebhookEditDialog
                     key={editing.id}
@@ -64,7 +61,11 @@ export function WebhooksList({ webhooks, events }: { webhooks: WebhookRow[]; eve
     );
 }
 
-type CardProps = { webhook: WebhookRow; onEdit: (w: WebhookRow) => void; onAction: (p: Pending) => void };
+type CardProps = {
+    webhook: WebhookRow;
+    onEdit: (w: WebhookRow) => void;
+    onAction: (p: Pending) => void;
+};
 
 function WebhookCard({ webhook, onEdit, onAction }: CardProps) {
     return (

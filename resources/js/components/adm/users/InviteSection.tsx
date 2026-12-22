@@ -2,12 +2,9 @@ import { Form } from '@inertiajs/react';
 
 import {
     Button,
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
     FormField,
     Input,
+    Section,
     Select,
     Table,
     TableBody,
@@ -16,47 +13,57 @@ import {
     TableHeaderCell,
     TableRow,
 } from '../../ui';
+import FormFromButton, { FormEnd } from '../../law/cases/FormFromButton';
 import { dangerOutline } from '../AdmUi';
+import { useGuardedVisit } from '../useGuardedVisit';
 import { cancelInvite, formatDatePtBr, type MemberRow, type ProfileOption, resendInvite } from './model';
 
-/** "Convidar membro": name, e-mail and access profile. */
+function InviteFields({ profiles, errors }: { profiles: ProfileOption[]; errors: Record<string, string> }) {
+    return (
+        <div className="grid gap-4 sm:grid-cols-3">
+            <FormField id="invite-name" label="Nome" error={errors.name} required>
+                <Input name="name" type="text" />
+            </FormField>
+            <FormField id="invite-email" label="E-mail" error={errors.email} required>
+                <Input name="email" type="email" />
+            </FormField>
+            <FormField id="invite-profile" label="Perfil de acesso">
+                <Select
+                    name="profile_id"
+                    defaultValue={profiles[1]?.id ?? profiles[0]?.id}
+                    options={profiles.map((p) => ({ value: String(p.id), label: p.label_pt }))}
+                />
+            </FormField>
+        </div>
+    );
+}
+
+/** "Convidar membro": the button becomes the form with name, e-mail and access profile. */
 export function InviteForm({ profiles }: { profiles: ProfileOption[] }) {
     return (
-        <Card as="section" className="mb-6">
-            <CardHeader>
-                <CardTitle as="h2">Convidar membro</CardTitle>
-            </CardHeader>
-            <CardContent>
-                <Form method="post" action="/adm/users/convites" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <FormFromButton
+            button="Convidar membro"
+            variant="primary"
+            form={(close) => (
+                <Form method="post" action="/adm/users/convites" onSuccess={close} className="space-y-4">
                     {({ processing, errors }) => (
                         <>
-                            <FormField id="invite-name" label="Nome" error={errors.name} required>
-                                <Input name="name" type="text" />
-                            </FormField>
-                            <FormField id="invite-email" label="E-mail" error={errors.email} required>
-                                <Input name="email" type="email" />
-                            </FormField>
-                            <FormField id="invite-profile" label="Perfil de acesso">
-                                <Select
-                                    name="profile_id"
-                                    defaultValue={profiles[1]?.id ?? profiles[0]?.id}
-                                    options={profiles.map((p) => ({ value: String(p.id), label: p.label_pt }))}
-                                />
-                            </FormField>
-                            <div className="flex items-end">
-                                <Button type="submit" loading={processing} className="w-full">
+                            <InviteFields profiles={profiles} errors={errors} />
+                            <FormEnd onCancel={close}>
+                                <Button type="submit" size="sm" loading={processing}>
                                     Enviar convite
                                 </Button>
-                            </div>
+                            </FormEnd>
                         </>
                     )}
                 </Form>
-            </CardContent>
-        </Card>
+            )}
+        />
     );
 }
 
 function InviteRow({ invite }: { invite: MemberRow }) {
+    const { submitting, run } = useGuardedVisit();
     return (
         <TableRow>
             <TableCell className="font-medium">{invite.name}</TableCell>
@@ -67,10 +74,20 @@ function InviteRow({ invite }: { invite: MemberRow }) {
             </TableCell>
             <TableCell className="text-right">
                 <div className="inline-flex gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => resendInvite(invite)}>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-disabled={submitting}
+                        onClick={() => run((done) => resendInvite(invite, done))}
+                    >
                         Reenviar
                     </Button>
-                    <button type="button" onClick={() => cancelInvite(invite)} className={dangerOutline}>
+                    <button
+                        type="button"
+                        aria-disabled={submitting}
+                        onClick={() => run((done) => cancelInvite(invite, done))}
+                        className={dangerOutline}
+                    >
                         Cancelar
                     </button>
                 </div>
@@ -82,10 +99,7 @@ function InviteRow({ invite }: { invite: MemberRow }) {
 /** Invitations not yet accepted, with resend and cancel. */
 export function PendingInvites({ invites }: { invites: MemberRow[] }) {
     return (
-        <section className="mb-6" aria-labelledby="pending-invites-heading">
-            <h2 id="pending-invites-heading" className="mb-3 font-serif text-xl text-foreground">
-                Convites pendentes
-            </h2>
+        <Section title="Convites pendentes" variant="plain">
             <Table caption="Convites pendentes" captionHidden>
                 <TableHead>
                     <tr>
@@ -102,6 +116,6 @@ export function PendingInvites({ invites }: { invites: MemberRow[] }) {
                     ))}
                 </TableBody>
             </Table>
-        </section>
+        </Section>
     );
 }

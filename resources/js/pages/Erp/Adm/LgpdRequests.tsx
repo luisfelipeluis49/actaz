@@ -1,17 +1,18 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { checkClass, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { checkClass, textLink } from '../../../components/adm/AdmUi';
+import FormFromButton, { FormEnd } from '../../../components/law/cases/FormFromButton';
 import {
     Badge,
     Button,
+    EmptyState,
     FormField,
     Input,
     Select,
     Table,
     TableBody,
     TableCell,
-    TableEmpty,
     TableHead,
     TableHeaderCell,
     TableRow,
@@ -51,7 +52,7 @@ interface Props {
 const TYPE_OPTIONS = Object.entries(lgpdText.requestTypes).map(([value, label]) => ({ value, label }));
 const CHANNEL_OPTIONS = Object.entries(lgpdText.channels).map(([value, label]) => ({ value, label }));
 
-function useRequestForm(contacts: ContactOption[], today: string) {
+function useRequestForm(contacts: ContactOption[], today: string, close: () => void) {
     const form = useForm({
         contact_id: contacts[0]?.id ? String(contacts[0].id) : '',
         request_type: 'acesso',
@@ -61,7 +62,7 @@ function useRequestForm(contacts: ContactOption[], today: string) {
     });
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post('/adm/lgpd', { preserveScroll: true });
+        form.post('/adm/lgpd', { preserveScroll: true, onSuccess: close });
     };
     return { form, submit };
 }
@@ -108,28 +109,28 @@ function RequestFields({ form, contacts }: { form: RequestForm; contacts: Contac
     );
 }
 
-function NewRequestForm({ contacts, today }: { contacts: ContactOption[]; today: string }) {
-    const { form, submit } = useRequestForm(contacts, today);
+function RequestFormBody({ contacts, today, close }: { contacts: ContactOption[]; today: string; close: () => void }) {
+    const { form, submit } = useRequestForm(contacts, today, close);
     return (
-        <SectionCard title="Registrar nova solicitação">
-            <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <RequestFields form={form} contacts={contacts} />
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 sm:col-span-2 lg:col-span-4">
-                    <label className="inline-flex items-center gap-2 text-sm text-foreground">
-                        <input
-                            type="checkbox"
-                            className={checkClass}
-                            checked={form.data.simplified_immediate}
-                            onChange={(e) => form.setData('simplified_immediate', e.target.checked)}
-                        />
-                        Declaração simplificada imediata já entregue (art. 19, I)
-                    </label>
-                    <Button type="submit" loading={form.processing}>
+        <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <RequestFields form={form} contacts={contacts} />
+            <label className="inline-flex items-center gap-2 text-sm text-foreground sm:col-span-2 lg:col-span-4">
+                <input
+                    type="checkbox"
+                    className={checkClass}
+                    checked={form.data.simplified_immediate}
+                    onChange={(e) => form.setData('simplified_immediate', e.target.checked)}
+                />
+                Declaração simplificada imediata já entregue (art. 19, I)
+            </label>
+            <div className="sm:col-span-2 lg:col-span-4">
+                <FormEnd onCancel={close}>
+                    <Button type="submit" size="sm" loading={form.processing}>
                         Registrar solicitação
                     </Button>
-                </div>
-            </form>
-        </SectionCard>
+                </FormEnd>
+            </div>
+        </form>
     );
 }
 
@@ -161,6 +162,7 @@ function RequestTableRow({ req }: { req: RequestRow }) {
 const COLUMNS = ['Protocolo', 'Titular', 'Tipo', 'Canal', 'Prazo legal (15 dias)', 'Status'];
 
 function RequestsTable({ requests }: { requests: RequestRow[] }) {
+    if (requests.length === 0) return <EmptyState title="Nenhuma solicitação LGPD registrada." />;
     return (
         <Table caption={lgpdText.pageTitle} captionHidden>
             <TableHead>
@@ -172,11 +174,9 @@ function RequestsTable({ requests }: { requests: RequestRow[] }) {
                 </tr>
             </TableHead>
             <TableBody>
-                {requests.length === 0 ? (
-                    <TableEmpty colSpan={7}>Nenhuma solicitação LGPD registrada.</TableEmpty>
-                ) : (
-                    requests.map((req) => <RequestTableRow key={req.id} req={req} />)
-                )}
+                {requests.map((req) => (
+                    <RequestTableRow key={req.id} req={req} />
+                ))}
             </TableBody>
         </Table>
     );
@@ -184,11 +184,15 @@ function RequestsTable({ requests }: { requests: RequestRow[] }) {
 
 export default function LgpdRequests({ firm, requests, contacts, today }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={lgpdText.pageTitle}>
+        <ErpLayout firmName={firm.name} title={lgpdText.pageTitle} description={lgpdText.pageSubtitle}>
             <Head title={lgpdText.pageTitle} />
             <div className="space-y-6">
-                <p className="text-sm text-foreground-muted">{lgpdText.pageSubtitle}</p>
-                <NewRequestForm contacts={contacts} today={today} />
+                <FormFromButton
+                    button="Nova solicitação"
+                    label="Registrar nova solicitação"
+                    variant="primary"
+                    form={(close) => <RequestFormBody contacts={contacts} today={today} close={close} />}
+                />
                 <RequestsTable requests={requests} />
             </div>
         </ErpLayout>

@@ -2,10 +2,11 @@ import { Form } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
+import { Reveal } from '../../motion';
 import type { FontPairPreset, PalettePreset, SiteTheme } from '../../site/siteTheme';
-import { Button } from '../../ui';
+import { Button, Section } from '../../ui';
 import { labelClass, mutedText } from '../AdmUi';
-import { FieldError, formCard } from './fields';
+import { cardWidth, FieldError } from './fields';
 import { ContrastPanel, CustomColorFields, FontPairField, PaletteField, ThemePreview } from './ThemeFields';
 import { type ThemeDraft, useThemeDraft } from './useThemeDraft';
 
@@ -31,8 +32,12 @@ function ThemeForm({ props, draft }: { props: SectionProps; draft: ThemeDraft })
             {({ errors, processing }) => (
                 <>
                     <PaletteField draft={draft} presets={props.palettePresets} error={errors.palette_key} />
-                    {draft.isCustom && <CustomColorFields draft={draft} errors={errors} />}
-                    {draft.isCustom && <ContrastPanel draft={draft} />}
+                    {draft.isCustom && (
+                        <Reveal className="space-y-4">
+                            <CustomColorFields draft={draft} errors={errors} />
+                            <ContrastPanel draft={draft} />
+                        </Reveal>
+                    )}
                     <FontPairField draft={draft} presets={props.fontPairPresets} error={errors.font_pair_key} />
                     <ThemePreview preview={draft.preview} logoUrl={theme.logo_url} firmName={firmName} />
                     <input type="hidden" name="theme_revision" value={String(theme.revision)} />
@@ -130,20 +135,18 @@ export function SiteThemeSection(props: SectionProps) {
     const draft = useThemeDraft(theme, props.palettePresets, props.fontPairPresets);
     const asset = { firmId, firmName, revision: theme.revision };
     return (
-        <section className={`mt-6 space-y-5 ${formCard}`}>
-            <div>
-                <h2 className="font-serif text-xl">{t.title}</h2>
-                <p className={`mt-1 ${mutedText}`}>{t.details}</p>
-                <p className={`mt-2 ${mutedText}`}>
+        <Section title={t.title} description={t.details} className={cardWidth}>
+            <div className="space-y-5">
+                <p className={mutedText}>
                     {theme.updated_on ? `${t.confirmed} ${formatIsoDateBR(theme.updated_on)}.` : t.notConfirmed}
                 </p>
+                <ThemeForm props={props} draft={draft} />
+                <ResetForm firmId={firmId} revision={theme.revision} />
+                <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
+                    <AssetForm {...asset} kind="logo" url={theme.logo_url} />
+                    <AssetForm {...asset} kind="favicon" url={theme.favicon_url} />
+                </div>
             </div>
-            <ThemeForm props={props} draft={draft} />
-            <ResetForm firmId={firmId} revision={theme.revision} />
-            <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
-                <AssetForm {...asset} kind="logo" url={theme.logo_url} />
-                <AssetForm {...asset} kind="favicon" url={theme.favicon_url} />
-            </div>
-        </section>
+        </Section>
     );
 }
