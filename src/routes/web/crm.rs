@@ -1,9 +1,10 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{agenda, erp};
+use crate::http::handlers::{agenda, erp, record_options};
 
 pub(super) fn routes(route: &mut Router) {
     shared_agenda_tasks(route);
+    record_options::routes(route);
     crm_modules(route);
     crm_routes(route);
 }
