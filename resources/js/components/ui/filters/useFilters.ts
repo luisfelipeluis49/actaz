@@ -36,7 +36,7 @@ function useTypingPause() {
     useEffect(() => {
         const cancel = () => window.clearTimeout(timer.current);
         /* A pending search must not call back someone who is already on the way to another page.
-           Hover prefetches are asynchronous visits and take nobody anywhere. */
+           Asynchronous visits work in the background and take nobody anywhere. */
         const stopListening = router.on('before', ({ detail: { visit } }) => {
             if (!visit.async) cancel();
         });

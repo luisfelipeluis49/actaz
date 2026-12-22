@@ -117,7 +117,7 @@ function Rail({ sections, prefix, active, current, onSelect, footer, rounded }: 
                 rounded,
             )}
         >
-            <Link href="/erp" prefetch="hover" aria-label="ActaZ, início" className="ax-focus-ring rounded-lg">
+            <Link href="/erp" aria-label="ActaZ, início" className="ax-focus-ring rounded-lg">
                 <ActazMark variant="core" tone="white" width={34} />
             </Link>
             <div
@@ -149,7 +149,6 @@ function AssistantCard({ sections }: { sections: NavSection[] }) {
     return (
         <Link
             href={ASSISTANT_HREF}
-            prefetch="hover"
             className="ax-focus-ring mx-3 mb-3 flex items-center gap-3 rounded-2xl border border-border bg-background/70 p-3 transition-colors hover:border-border-strong"
         >
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-highlight text-highlight-foreground">
