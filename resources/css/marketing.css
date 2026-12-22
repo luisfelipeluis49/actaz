@@ -580,19 +580,8 @@
         }
     }
 
-    @keyframes mk-toast {
-        from {
-            transform: translateY(-14px) scale(0.96);
-            opacity: 0;
-        }
-    }
-
     .mk-rise {
         animation: mk-rise 1.1s cubic-bezier(0.2, 0.7, 0.1, 1) 0.15s both;
-    }
-
-    .mk-toast {
-        animation: mk-toast 0.6s cubic-bezier(0.2, 0.7, 0.1, 1) 1.4s both;
     }
 
     /* Scroll-in (useScrollReveal adds the classes in the browser only) and page-entry motion. */
@@ -660,7 +649,6 @@
 
     @media (prefers-reduced-motion: reduce) {
         .mk-rise,
-        .mk-toast,
         .mk-panel,
         [data-marketing='root'] main > section:first-child > .mk-wrap:first-child > * {
             animation: none;
@@ -709,6 +697,12 @@
     }
 }
 
+/* The FAQ draws its own "+": drop the ERP's global summary chevron (app.css), which also pushed
+   the question to the middle. Unlayered so it wins. */
+[data-marketing='root'] .mk-faq summary::before {
+    content: none;
+}
+
 /* Form controls sit on a tinted field with a visible border, never white on a white card.
    Unlayered on purpose: it must win over the shared ERP control utilities. */
 [data-marketing='root'] form :is(input:not([type='checkbox'], [type='hidden']), select, textarea) {
@@ -716,24 +710,18 @@
     border-color: var(--mk-field-border);
 }
 
-/* Product screens keep their desktop layout at every viewport: the stage is laid out at a fixed
-   design size and scaled to the width of its box. tan(atan2(a, b)) is the unitless ratio a / b. */
+/* Product screens are captures of the desktop ERP, sized by ProductScreen through these variables. */
 @layer components {
-    .mk-fit {
-        position: relative;
-        container-type: inline-size;
-        aspect-ratio: var(--mk-fit-w) / var(--mk-fit-h);
-        overflow: hidden;
+    /* A product screen (ProductScreen) is never wider than its pixels allow at 2x. */
+    .mk-shot {
+        max-width: var(--mk-shot-phone);
+        margin-inline: auto;
     }
 
-    .mk-fit-stage {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: calc(var(--mk-fit-w) * 1px);
-        height: calc(var(--mk-fit-h) * 1px);
-        transform-origin: 0 0;
-        scale: tan(atan2(100cqw, calc(var(--mk-fit-w) * 1px)));
+    @media (min-width: 40rem) {
+        .mk-shot {
+            max-width: var(--mk-shot);
+        }
     }
 }
 

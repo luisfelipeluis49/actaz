@@ -1,8 +1,7 @@
 /**
  * Copy of /solucoes (canvas Solucoes.dc.html): plans by firm size ("Sob consulta", no price), the
- * area tabs with their illustrations (fictitious data) and the team rows.
+ * area tabs (screens in screens.ts) and the team rows.
  */
-import type { PillTone } from './blocks';
 import type { TabDef } from './tabs';
 
 export type SizePlan = {
@@ -45,77 +44,18 @@ export const SIZE_PLANS: SizePlan[] = [
 ];
 
 export const AREA_TABS: TabDef[] = [
-    { id: 'civel', label: 'Contencioso cível', text: 'Publicações, prazos, audiências e perícias.' },
-    { id: 'trab', label: 'Trabalhista', text: 'Prazos da Justiça do Trabalho e cálculos.' },
-    { id: 'trib', label: 'Tributário', text: 'Súmulas, temas e legislação federal versionada.' },
-    { id: 'contr', label: 'Contratos e empresarial', text: 'Cláusulas, modelos, revisão e assinatura.' },
-];
-
-export const HEARINGS: {
-    day: string;
-    wd: string;
-    t: string;
-    where: string;
-    time: string;
-    mode: string;
-    tone: PillTone;
-}[] = [
+    { id: 'civel', label: 'Contencioso cível', text: 'As audiências que vêm por aí, com data, horário e processo.' },
+    { id: 'trab', label: 'Trabalhista', text: 'O que vem a seguir em cada reclamação, sem procurar em planilhas.' },
     {
-        day: '05',
-        wd: 'seg',
-        t: 'Conciliação, revisional bancária',
-        where: '3ª Vara Cível do Foro Central, TJSP',
-        time: '14h00',
-        mode: 'Virtual',
-        tone: 'info',
+        id: 'trib',
+        label: 'Tributário',
+        text: 'Cada processo fiscal com seu próximo passo, e a legislação federal para consultar.',
     },
     {
-        day: '07',
-        wd: 'qua',
-        t: 'Instrução e julgamento',
-        where: '1ª Vara de Família, TJRJ',
-        time: '10h30',
-        mode: 'Presencial',
-        tone: 'gold',
+        id: 'contr',
+        label: 'Contratos e empresarial',
+        text: 'As cláusulas do escritório, cada uma com categoria e versão.',
     },
-    {
-        day: '08',
-        wd: 'qui',
-        t: 'Perícia contábil',
-        where: 'Silva & Filhos Ltda., TRF3',
-        time: '09h00',
-        mode: 'Presencial',
-        tone: 'gold',
-    },
-    {
-        day: '09',
-        wd: 'sex',
-        t: 'Mediação, inventário',
-        where: 'CEJUSC, TJSP',
-        time: '15h00',
-        mode: 'Virtual',
-        tone: 'info',
-    },
-];
-
-export const CALC_INPUTS = [
-    { l: 'Salário mensal', v: 'R$ 4.200,00' },
-    { l: 'Admissão', v: '03/02/2023' },
-    { l: 'Desligamento', v: '15/03/2027' },
-    { l: 'Saldo do FGTS', v: 'R$ 16.128,00' },
-];
-
-export const CALC_OUTPUTS = [
-    { l: 'Saldo de salário', how: '15 dias de março', v: 'R$ 2.100,00' },
-    { l: 'Aviso prévio indenizado', how: '30 dias + 3 por ano completo = 42 dias', v: 'R$ 5.880,00' },
-    { l: 'Multa de 40% do FGTS', how: 'Sobre o saldo informado', v: 'R$ 6.451,20' },
-];
-
-export const CLAUSES: { k: string; got: string; want: string; s: string; tone: PillTone }[] = [
-    { k: 'Reajuste', got: 'IGP-M anual', want: 'IPCA anual', s: 'Divergente', tone: 'warn' },
-    { k: 'Multa rescisória', got: '30% do saldo', want: 'Até 10% do saldo', s: 'Divergente', tone: 'warn' },
-    { k: 'Foro', got: 'Comarca de São Paulo', want: 'Comarca de São Paulo', s: 'Conforme', tone: 'ok' },
-    { k: 'Vigência', got: '24 meses', want: 'Livre', s: 'Conforme', tone: 'ok' },
 ];
 
 export const TEAMS = [

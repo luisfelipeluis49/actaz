@@ -1,5 +1,6 @@
 import { DemoButton, Icon, SectionIntro, Wrap } from '../../components/marketing/blocks';
 import { CONNECTORS, MODULES } from '../../components/marketing/produtos-data';
+import ProductScreen from '../../components/marketing/ProductScreen';
 import ProductSection from '../../components/marketing/ProductSection';
 import MarketingLayout from '../../layouts/MarketingLayout';
 
@@ -60,7 +61,7 @@ function Connectors() {
                     title="Integrado aos serviços que o escritório já usa"
                     lead="Conexões ativadas pela administração do escritório, com credenciais guardadas criptografadas."
                 />
-                <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-px overflow-hidden rounded-[20px] border border-(--mk-rule-dark) bg-(--mk-rule-dark) p-0">
+                <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-px overflow-hidden rounded-[20px] border border-(--mk-rule-dark) bg-(--mk-rule-dark) p-0">
                     {CONNECTORS.map((connector) => (
                         <li key={connector.t} className="flex min-h-[170px] flex-col gap-2.5 bg-(--mk-noite) p-7.5">
                             <Icon d={connector.icon} size={28} className="text-(--mk-lime)" />
@@ -69,6 +70,11 @@ function Connectors() {
                         </li>
                     ))}
                 </ul>
+                <p className="m-0 max-w-2xl text-(--mk-muted-dark)">
+                    Para os seus próprios sistemas há API com permissões por token, webhooks assinados e um servidor MCP
+                    somente de leitura.
+                </p>
+                <ProductScreen id="integracoes" />
             </Wrap>
         </section>
     );

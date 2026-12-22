@@ -1,6 +1,5 @@
 import { CtaBand, DemoButton, FaqSection, LinkButton, Wrap } from '../../components/marketing/blocks';
 import { HOME_FAQ } from '../../components/marketing/content';
-import HeroDashboard from '../../components/marketing/HeroDashboard';
 import {
     FlowSection,
     HomeIntro,
@@ -8,6 +7,7 @@ import {
     PhotoCards,
     SecurityPanel,
 } from '../../components/marketing/HomeSections';
+import ProductScreen from '../../components/marketing/ProductScreen';
 import MarketingLayout from '../../layouts/MarketingLayout';
 
 function HomeHero() {
@@ -28,7 +28,9 @@ function HomeHero() {
                     </LinkButton>
                 </div>
             </Wrap>
-            <HeroDashboard />
+            <div className="mk-wrap relative z-[2] -mb-[min(16%,224px)]">
+                <ProductScreen id="inicio" priority captionFirst className="mk-rise" />
+            </div>
         </section>
     );
 }

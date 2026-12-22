@@ -44,12 +44,12 @@ ActaZ's own product site, which sells ActaZ to law firms. It is separate from th
 
 ### Structure
 
-The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2ZdzVpFUa9J) is the source of truth. It replaces the earlier M8 glass design. Styles live in `resources/css/marketing.css` (`--mk-*` tokens scoped to `[data-marketing='root']`); `resources/css/app.css` is untouched. Geist comes from `data-ui-app`. Photos are Unsplash originals, recorded in `THIRD_PARTY_NOTICES` and served as AVIF at two widths (800 and 1600px) with the WebP as fallback; `scripts/build-marketing-photos.sh` rebuilds them. The page background is the off-white `--mk-page`, cards use `--mk-card` and form fields `--mk-field`, so nothing is white on white. The hero dashboard and the product screens keep their desktop layout at every width (`.mk-fit` scales a fixed-size stage), because the ERP is a desktop product. The site has no login link: each firm signs in on its own address.
+The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2ZdzVpFUa9J) is the source of truth. It replaces the earlier M8 glass design. Styles live in `resources/css/marketing.css` (`--mk-*` tokens scoped to `[data-marketing='root']`); `resources/css/app.css` is untouched. Geist comes from `data-ui-app`. Photos are Unsplash originals, recorded in `THIRD_PARTY_NOTICES` and served as AVIF at two widths (800 and 1600px) with the WebP as fallback; `scripts/build-marketing-photos.sh` rebuilds them. The page background is the off-white `--mk-page`, cards use `--mk-card` and form fields `--mk-field`, so nothing is white on white. The product screens are described below. The site has no login link: each firm signs in on its own address.
 
 | Route | Inertia page | Notes |
 | --- | --- | --- |
-| `/` | `Marketing/Home` | Photo hero with dashboard mock, four-tab showcase, security band, FAQ (also `FAQPage` JSON-LD), demo CTA |
-| `/produtos` | `Marketing/Produtos` | Seven module sections with decorative mocks; anchors `#agentes`, `#cofre`, `#peticionamento`, `#juridico`, `#crm`, `#financeiro`, `#portal`, `#integracoes` |
+| `/` | `Marketing/Home` | Photo hero with the ERP's start screen, four-tab showcase, security band, FAQ (also `FAQPage` JSON-LD), demo CTA |
+| `/produtos` | `Marketing/Produtos` | Seven module sections with one ERP screen each (the portal adds its phone view), connectors with the API screen; anchors `#agentes`, `#cofre`, `#peticionamento`, `#juridico`, `#crm`, `#financeiro`, `#portal`, `#integracoes` |
 | `/solucoes` | `Marketing/Solucoes` | Size plans ("Preço sob consulta", no prices), practice-area tabs, team roles |
 | `/clientes` | `Marketing/Clientes` | Marketing host only; the tenant host keeps its own `Site/Clients` page |
 | `/seguranca` | `Marketing/Seguranca` | Isolation, sealed cases, deadlines, LGPD boundary, audit |
@@ -60,13 +60,22 @@ The approved canvas "Floresta & Lima" (https://claude.ai/artifact/Erpf6HQqMaf2Zd
 | `/contato` | `Marketing/Contato` | Demo form with LGPD consent, posts to `/contato-comercial` |
 | `/planos` | none | Permanent (301) redirect to `/solucoes`; removed from the sitemap; `og-planos.jpg` deleted |
 
+### Product screens (#431)
+
+Every product figure is a real capture of the ERP and the client portal, signed in as the fictional firm "Escritório Modelo". All data in them is invented, and each one is captioned "Dados fictícios". They replace the hand-drawn mocks, which had drifted from the product: they showed screens, figures and features that do not exist. A module with no screen gets no invented one.
+
+- **Data and component:** `components/marketing/screens.ts` holds each screen's file name, pixel size, caption and pt-BR `alt`; `ProductScreen` frames it (`<picture>`, AVIF at half and full width, WebP fallback, intrinsic size, lazy except the hero). A screen is content, so it is never `aria-hidden`, and it is never wider than half its pixels, so it stays sharp at 2x.
+- **Crops, not shrunk windows:** a whole 1440px window cannot be read in a 600px column, so each file is a crop of the part that matters, aligned to the interface's own cards. Phones (below 640px) get a narrower crop of the same subject where one exists. The layout stays the desktop one, except for the client portal and the clause library, which are captured on a phone. The hero shows the whole window. The assistant's section on `/produtos` shows the plan and then, from 640px up, the answer.
+- **Rebuilding:** `scripts/build-marketing-screens.sh <source-dir>` crops and encodes every file from the 2x JPEG captures, which are not in the repository. The script's table names each capture, its expected size and its crop box; it stops when a capture has another size. After new captures, run it and look at every output before committing: a changed layout moves the crop boxes. When a box changes size, update `screens.ts` (`tests/marketing-site.test.mjs` compares the two).
+- **Capturing:** use invented data only, with the assistant panel closed unless it is the subject, and check that no card shows an error, a raw tag or an internal document name.
+
 - **Navigation:** disclosure mega-menu (not ARIA menu roles). Esc closes and returns focus; outside pointer and focus-out close it; it closes on navigation. Below `lg` a native `<dialog>` drawer with `<details>` groups. Every menu and footer link is a real route or an existing anchor.
-- **Motion and SSR:** no `window`/`document` during render; animation respects `prefers-reduced-motion`. Product mocks are decorative (`aria-hidden`, real tables, "Dados fictícios").
+- **Motion and SSR:** no `window`/`document` during render; animation respects `prefers-reduced-motion`.
 - **Deviations from the canvas (conservative choices):**
   - Removed the placeholders: Clientes "[Condições comerciais...]" and the dashed reserved box, Empresa "[Texto sobre a equipe...]" and "[E-MAIL DE IMPRENSA]".
   - The blog (#389) replaced the Recursos page and its "Em breve" teasers. Articles are data files in `resources/js/components/marketing/blog/posts/` (one per article, typed blocks rendered by `PostBody`); to publish one, add the file, list it in `blog/index.ts` and add its slug, title and description to `src/http/handlers/marketing/blog.rs`. `tests/marketing-site.test.mjs` fails if the two lists differ. The sitemap, `llms.txt` and the Cloudflare export pick new articles up from that list. Legal citations in articles need a lawyer's review before publication.
   - Empresa "Ver vagas" and "Baixar o kit de imprensa" became "Fale com a equipe" (`/contato`). All demo CTAs go to `/contato`; "Entrar" uses `loginUrl`.
-  - Tabs render only the selected panel. Hero mocks are not scrollable regions; the sidebar and agent card are hidden on small widths. Below `lg` the hero scrim is uniform.
+  - Tabs render only the selected panel. Below `lg` the hero scrim is uniform.
   - Hero images use WebP via CSS `image-set`; `hero-themis-1440.jpg` was removed. Hero and band classes carry a solid dark `background-color` fallback so contrast is computed against the scrim.
 - **Copy rules:** claims describe shipped behaviour. No certifications, customer logos, testimonials, prices or promised legal outcomes. The footer states that ActaZ does not provide legal services.
 - **SEO:** `MarketingHead` renders the title, description, canonical, `hreflang` `pt-BR` and `x-default`, the full Open Graph and X `summary_large_image` tags, and one JSON-LD `@graph` (`Organization`, `SoftwareApplication`, `BreadcrumbList`, plus `FAQPage` on Home). The builders live in `components/marketing/seo.ts`, are pure and run unchanged under SSR. The structured data deliberately omits `offers`, `aggregateRating`, `review`, `logo` and `sameAs`, because none of those exist yet. Inertia's SSR head serializer writes `undefined` props literally, so `MarketingHead` passes only defined attributes, and the test stub enforces this. JSON-LD escapes `<` so its `<script>` cannot be closed early.

@@ -3,7 +3,8 @@ import { Link } from '@inertiajs/react';
 import { cn } from '../ui';
 import { Icon, LinkButton, Photo, Pill, SectionIntro, Wrap } from './blocks';
 import { FLOW, HOME_TABS, PHOTO_CARDS, SECURITY_CARDS } from './home-data';
-import { CrmPanel, FinPanel, IaPanel, PrazosPanel } from './HomePanels';
+import ProductScreen from './ProductScreen';
+import type { ScreenId } from './screens';
 import MarketingTabs from './tabs';
 
 export function HomeIntro() {
@@ -55,29 +56,42 @@ export function PhotoCards() {
     );
 }
 
-function ModulePanel({ id }: { id: string }) {
-    if (id === 'crm') return <CrmPanel />;
-    if (id === 'fin') return <FinPanel />;
-    if (id === 'ia') return <IaPanel />;
-    return <PrazosPanel />;
-}
+/** The screen behind each tab of HOME_TABS. */
+const TAB_SCREENS: Record<string, ScreenId> = { prazos: 'calculo', crm: 'funil', fin: 'fluxo', ia: 'plano' };
 
 export function ModulesShowcase() {
     return (
         <section aria-labelledby="home-modulos" className="mk-dark py-16 lg:py-28">
             <Wrap className="flex flex-col gap-14">
                 <h2 id="home-modulos" className="mk-h mk-h2 m-0 max-w-3xl">
-                    Veja cada módulo trabalhando
+                    Veja o ActaZ por dentro
                 </h2>
                 <MarketingTabs
                     label="Módulos do ActaZ"
                     tabs={HOME_TABS}
                     skin="dark"
-                    panel={(id) => <ModulePanel id={id} />}
-                    panelClassName="min-h-[520px] overflow-x-auto rounded-[20px] bg-(--mk-page) p-5 text-(--mk-noite) sm:p-7"
+                    panel={(id) => <ProductScreen id={TAB_SCREENS[id]} />}
+                    panelClassName="flex min-h-[520px] items-center justify-center rounded-[20px] bg-(--mk-surface) p-4 text-(--mk-noite) sm:p-7"
                 />
             </Wrap>
         </section>
+    );
+}
+
+function FlowStep({ step }: { step: (typeof FLOW)[number] }) {
+    return (
+        <li className="relative flex flex-col gap-2.5 border-t-2 border-(--mk-noite) pt-5.5 pr-4.5">
+            <span
+                aria-hidden="true"
+                className={cn('absolute -top-2 left-0 size-3.5 rounded-full border-2 border-(--mk-salvia)', step.dot)}
+            />
+            <span className="mk-mono text-sm text-(--mk-muted)">{step.when}</span>
+            <strong className="text-[19px] leading-tight font-semibold">{step.t}</strong>
+            <span className="text-[15px] text-(--mk-muted)">{step.d}</span>
+            <span className="self-start">
+                <Pill tone={step.tone}>{step.who}</Pill>
+            </span>
+        </li>
     );
 }
 
@@ -90,23 +104,9 @@ export function FlowSection() {
                     title="Uma intimação, do Diário ao comprovante"
                     lead="A IA ajuda a ler e a escrever. A data do prazo, a conferência e o protocolo ficam com regras fixas e com pessoas."
                 />
-                <ol className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(150px,1fr))] border-t-2 border-(--mk-noite) p-0">
+                <ol className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-y-10 p-0">
                     {FLOW.map((step) => (
-                        <li key={step.t} className="relative flex flex-col gap-2.5 pt-5.5 pr-4.5">
-                            <span
-                                aria-hidden="true"
-                                className={cn(
-                                    'absolute -top-2 left-0 size-3.5 rounded-full border-2 border-(--mk-salvia)',
-                                    step.dot,
-                                )}
-                            />
-                            <span className="mk-mono text-sm text-(--mk-muted)">{step.when}</span>
-                            <strong className="text-[19px] leading-tight font-semibold">{step.t}</strong>
-                            <span className="text-[15px] text-(--mk-muted)">{step.d}</span>
-                            <span className="self-start">
-                                <Pill tone={step.tone}>{step.who}</Pill>
-                            </span>
-                        </li>
+                        <FlowStep key={step.t} step={step} />
                     ))}
                 </ol>
             </Wrap>
@@ -114,11 +114,28 @@ export function FlowSection() {
     );
 }
 
+function SecurityCards() {
+    return (
+        <ul className="m-0 grid flex-[1.2_1_440px] list-none grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5 p-0">
+            {SECURITY_CARDS.map((card) => (
+                <li
+                    key={card.t}
+                    className="flex flex-col gap-2.5 rounded-2xl border border-(--mk-rule-dark-2) bg-[rgb(242_244_239/0.06)] p-5.5"
+                >
+                    <Icon d={card.icon} size={26} className="text-(--mk-lime)" />
+                    <strong className="text-[17px] font-semibold">{card.t}</strong>
+                    <span className="text-[15px] text-(--mk-muted-dark)">{card.d}</span>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 export function SecurityPanel() {
     return (
         <section aria-labelledby="home-seguranca" className="pb-20 lg:pb-36">
             <Wrap>
-                <div className="flex flex-wrap gap-14 rounded-[28px] bg-(--mk-floresta) p-[clamp(36px,6vw,80px)] text-(--mk-salvia)">
+                <div className="flex flex-wrap gap-14 rounded-[28px] bg-(--mk-floresta) p-[clamp(24px,6vw,80px)] text-(--mk-salvia)">
                     <div className="flex flex-[1_1_380px] flex-col gap-5.5">
                         <h2 id="home-seguranca" className="mk-h mk-h2-sm m-0">
                             O sigilo do cliente não é uma configuração opcional
@@ -131,22 +148,15 @@ export function SecurityPanel() {
                             LGPD, Lei 13.709/2018. Estatuto da Advocacia, Lei 8.906/1994. Segredo de justiça, Art. 189
                             do CPC.
                         </p>
-                        <LinkButton href="/seguranca" kind="outline-lime" className="self-start">
+                        <LinkButton
+                            href="/seguranca"
+                            kind="outline-lime"
+                            className="justify-center self-start text-center max-sm:self-stretch max-sm:px-4"
+                        >
                             Ver como protegemos os dados
                         </LinkButton>
                     </div>
-                    <ul className="m-0 grid flex-[1.2_1_440px] list-none grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5 p-0">
-                        {SECURITY_CARDS.map((card) => (
-                            <li
-                                key={card.t}
-                                className="flex flex-col gap-2.5 rounded-2xl border border-(--mk-rule-dark-2) bg-[rgb(242_244_239/0.06)] p-5.5"
-                            >
-                                <Icon d={card.icon} size={26} className="text-(--mk-lime)" />
-                                <strong className="text-[17px] font-semibold">{card.t}</strong>
-                                <span className="text-[15px] text-(--mk-muted-dark)">{card.d}</span>
-                            </li>
-                        ))}
-                    </ul>
+                    <SecurityCards />
                 </div>
             </Wrap>
         </section>

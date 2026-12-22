@@ -59,7 +59,11 @@ export function PostBody({ post }: { post: Post }) {
                 <Block key={index} block={block} />
             ))}
             <p className="m-0">
-                {post.closing.text} <Link href={post.closing.href}>{post.closing.linkLabel}</Link>.
+                {post.closing.text}{' '}
+                <Link href={post.closing.href} className="underline">
+                    {post.closing.linkLabel}
+                </Link>
+                .
             </p>
             <p className="m-0 mt-3 border-t border-(--mk-border-strong) pt-5 text-[15px] text-(--mk-muted)">
                 Este conteúdo é informativo e não substitui a análise do caso concreto nem a conferência das normas e do

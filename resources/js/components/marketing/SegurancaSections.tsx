@@ -1,8 +1,7 @@
 import { cn } from '../ui';
-import { CheckList, Icon, LinkButton, Photo, Pill, SectionIntro, Wrap } from './blocks';
-import { Wordmark } from './Brand';
-import { Figure } from './mock';
-import { ACCESS_LOG, AI_FLOW, CONTROLS, PILLARS } from './seguranca-data';
+import { CheckList, Icon, LinkButton, Photo, SectionIntro, Wrap } from './blocks';
+import ProductScreen from './ProductScreen';
+import { AI_FLOW, CONTROLS, PILLARS } from './seguranca-data';
 
 export function Pillars() {
     return (
@@ -25,83 +24,17 @@ export function Pillars() {
     );
 }
 
-function PostureCard({ label, value, note, bar }: { label: string; value: string; note?: string; bar?: number }) {
-    return (
-        <div className="rounded-xl border border-(--mk-border) bg-(--mk-card) px-3.5 py-3">
-            <span className="text-xs text-(--mk-muted)">{label}</span>
-            <Figure className="text-[30px]">{value}</Figure>
-            {bar !== undefined && (
-                <div className="mt-1.5 h-1.5 rounded-[3px] bg-(--mk-surface)">
-                    <div className="h-1.5 rounded-[3px] bg-[#3f6212]" style={{ width: `${bar}%` }} />
-                </div>
-            )}
-            {note && <span className="text-xs text-(--mk-muted)">{note}</span>}
-        </div>
-    );
-}
-
-function AccessLog() {
-    return (
-        <div className="overflow-hidden rounded-xl border border-(--mk-border) bg-(--mk-card) text-[13px]">
-            <div className="bg-[#f6f8f4] px-3.5 py-2.5 font-medium text-(--mk-muted)">
-                Acessos a processos sigilosos
-            </div>
-            {ACCESS_LOG.map((log) => (
-                <div
-                    key={log.who}
-                    className="grid grid-cols-[1.3fr_1.5fr] items-center gap-2.5 border-t border-(--mk-surface) px-3.5 py-2.5 sm:grid-cols-[1.3fr_1.5fr_0.8fr_auto]"
-                >
-                    <span className="font-medium">{log.who}</span>
-                    <span className="text-(--mk-muted)">{log.what}</span>
-                    <span className="mk-mono hidden text-(--mk-muted) sm:block">{log.when}</span>
-                    <span className="hidden sm:block">
-                        <Pill tone={log.tone}>{log.s}</Pill>
-                    </span>
-                </div>
-            ))}
-        </div>
-    );
-}
-
-function SecurityMock() {
-    return (
-        <div
-            aria-hidden="true"
-            className="min-w-0 flex-[1.4_1_580px] rounded-[20px] border border-(--mk-rule-dark) bg-[rgb(242_244_239/0.1)] p-2"
-        >
-            <div className="overflow-hidden rounded-[14px] bg-(--mk-page) text-(--mk-noite)">
-                <div className="flex items-center justify-between bg-(--mk-surface) px-4.5 py-3 text-[13px] text-(--mk-muted)">
-                    <span className="flex items-center gap-2.5">
-                        <Wordmark tone="light" className="text-xl text-(--mk-noite)" />
-                        Administrativo / Segurança
-                    </span>
-                    <span>Dados fictícios</span>
-                </div>
-                <div className="flex flex-col gap-3.5 p-5">
-                    <strong className="mk-h3 text-[28px]">Postura de segurança</strong>
-                    <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2.5">
-                        <PostureCard label="Dois fatores ativos" value="18 de 20" bar={90} />
-                        <PostureCard label="Sessão expira após" value="8 horas" note="Política do escritório" />
-                        <PostureCard label="Revisão de acessos" value="02/03" note="Próxima em 02/06" />
-                    </div>
-                    <AccessLog />
-                </div>
-            </div>
-        </div>
-    );
-}
-
 export function ControlsSection() {
     return (
         <section aria-labelledby="controles" className="mk-dark py-20 lg:py-32">
-            <Wrap className="flex flex-wrap items-center gap-x-18 gap-y-14">
-                <div className="flex flex-[1_1_360px] flex-col gap-5">
+            <Wrap className="flex flex-col gap-14">
+                <div className="flex max-w-3xl flex-col gap-5">
                     <h2 id="controles" className="mk-h m-0 text-[clamp(36px,4.2vw,54px)]">
                         Controles que a administração configura e audita
                     </h2>
                     <p className="m-0 text-(--mk-muted-dark)">
-                        Autenticação, sessões, perfis de acesso e acessos emergenciais ficam em uma só tela, com
-                        histórico de cada decisão.
+                        A administração configura a autenticação, os perfis e os acessos emergenciais. Em cada processo
+                        sigiloso, dá para ver quem pode abrir e quem já abriu.
                     </p>
                     <div className="text-(--mk-muted-dark)">
                         <CheckList
@@ -114,7 +47,7 @@ export function ControlsSection() {
                         />
                     </div>
                 </div>
-                <SecurityMock />
+                <ProductScreen id="sigilo" />
             </Wrap>
         </section>
     );

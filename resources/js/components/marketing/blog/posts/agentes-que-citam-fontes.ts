@@ -52,7 +52,7 @@ export const agentesQueCitamFontes: Post = {
         { kind: 'h2', id: 'actaz', text: 'Como os agentes do ActaZ trabalham' },
         {
             kind: 'p',
-            text: 'Quatro especialistas leem os dados do escritório: processo, prazos, documentos e financeiro. Cada um propõe um plano em passos, cita as fontes de cada trecho e só executa depois da aprovação. As citações que não existem nas bases oficiais são descartadas automaticamente, e o histórico da sessão fica registrado.',
+            text: 'Especialistas leem os dados do escritório, como processo, prazos, documentos e financeiro. Cada um propõe um plano em passos, cita as fontes de cada trecho e só executa depois da aprovação. As citações que não existem nas bases oficiais são descartadas automaticamente, e o histórico da sessão fica registrado.',
         },
     ],
     closing: {
