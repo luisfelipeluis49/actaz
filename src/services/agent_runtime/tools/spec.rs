@@ -30,6 +30,8 @@ pub struct ToolContext<'a> {
     pub provider: &'a dyn LlmProvider,
     pub embedding_model: &'a str,
     pub connector_transport: Option<Arc<dyn ConnectorTransport>>,
+    /// When true (MCP server, #397), sealed cases are unconditionally excluded and return uniform not-found.
+    pub unsealed_only: bool,
 }
 
 impl ToolContext<'_> {

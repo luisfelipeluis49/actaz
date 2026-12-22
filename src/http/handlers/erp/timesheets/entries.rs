@@ -75,6 +75,21 @@ pub async fn minutes_by_day(member: &FirmUser, from: Date, to: Date) -> laravel:
         .await
 }
 
+/// Same as [`minutes_by_day`], excluding sealed cases unconditionally (used by MCP, #397).
+pub async fn minutes_by_day_unsealed(member: &FirmUser, from: Date, to: Date) -> laravel::Result<Vec<(Date, i64)>> {
+    let unsealed_visible = LegalCase::query()
+        .filter(LegalCase::is_sealed.eq(false) & LegalCase::visible_to(member.user_id, member.firm_id))
+        .select_column(LegalCase::id);
+    db::table("time_entries")
+        .filter(col("firm_id").eq(member.firm_id) & col("membership_id").eq(member.id))
+        .filter(col("worked_on").between(from, to))
+        .filter(col("legal_case_id").is_in(unsealed_visible))
+        .select(("worked_on", col("minutes").sum().alias("minutes")))
+        .group_by(["worked_on"])
+        .get()
+        .await
+}
+
 /// Entries whose case the user may see; each visible case is recorded once as viewed.
 pub(super) async fn visible_entries(
     user: &User,

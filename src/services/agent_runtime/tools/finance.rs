@@ -137,8 +137,8 @@ async fn require_finance_view(ctx: &ToolContext<'_>) -> Result<(), ToolStop> {
 async fn firm_summary(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     require_finance_view(ctx).await?;
     let (from, to) = period_arg(args, DEFAULT_DAYS, MAX_DAYS)?;
-    let receivable = finance::titles(ctx.firm_id, "receber").await?;
-    let payable = finance::titles(ctx.firm_id, "pagar").await?;
+    let receivable = visible_summary_titles(ctx, finance::titles(ctx.firm_id, "receber").await?).await?;
+    let payable = visible_summary_titles(ctx, finance::titles(ctx.firm_id, "pagar").await?).await?;
 
     let ref_key = "financeiro:0";
     let result = json!({
@@ -158,6 +158,59 @@ async fn firm_summary(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         "/erp/financeiro/titulos?kind=receber".to_string(),
     );
     Ok(ToolExecutionOutput::cited(result, vec![citation]))
+}
+
+async fn visible_summary_titles(
+    ctx: &ToolContext<'_>,
+    titles: Vec<FinanceTitle>,
+) -> laravel::Result<Vec<FinanceTitle>> {
+    if !ctx.unsealed_only || titles.is_empty() {
+        return Ok(titles);
+    }
+    let refs: Vec<&FinanceTitle> = titles.iter().collect();
+    let (cases, invoice_cases) = load_title_case_visibility(ctx, &refs).await?;
+    Ok(titles
+        .into_iter()
+        .filter(|t| is_title_on_open_cases(t, &cases, &invoice_cases))
+        .collect())
+}
+
+async fn load_title_case_visibility(
+    ctx: &ToolContext<'_>,
+    titles: &[&FinanceTitle],
+) -> laravel::Result<(HashMap<i64, Option<String>>, HashMap<i64, Vec<i64>>)> {
+    let title_ids: Vec<i64> = titles.iter().map(|t| t.id).collect();
+    let invoice_cases = if ctx.unsealed_only {
+        finance::invoice_title_case_ids(ctx.firm_id, &title_ids).await?
+    } else {
+        HashMap::new()
+    };
+    let mut case_ids: Vec<i64> = titles.iter().filter_map(|t| t.legal_case_id).collect();
+    case_ids.extend(invoice_cases.values().flat_map(|ids| ids.iter().copied()));
+    case_ids.sort_unstable();
+    case_ids.dedup();
+    let cases = if case_ids.is_empty() {
+        HashMap::new()
+    } else {
+        visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?
+    };
+    Ok((cases, invoice_cases))
+}
+
+fn is_title_on_open_cases(
+    title: &FinanceTitle,
+    cases: &HashMap<i64, Option<String>>,
+    invoice_cases: &HashMap<i64, Vec<i64>>,
+) -> bool {
+    if !on_open_case(title, cases) {
+        return false;
+    }
+    let Some(linked) = invoice_cases.get(&title.id) else {
+        return true;
+    };
+    linked
+        .iter()
+        .all(|case_id| cases.get(case_id).is_some_and(Option::is_some))
 }
 
 /// Sums only: no description, client or case of a title leaves here, so titles of sealed cases may count.
@@ -200,21 +253,25 @@ async fn open_titles(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         .iter()
         .filter(|title| is_open(title) && (title.overdue || !overdue_only))
         .collect();
-    let case_ids: Vec<i64> = wanted.iter().filter_map(|title| title.legal_case_id).collect();
-    let cases = visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?;
+    let (cases, invoice_cases) = load_title_case_visibility(ctx, &wanted).await?;
     let open: Vec<&FinanceTitle> = wanted
         .iter()
         .copied()
-        .filter(|title| on_open_case(title, &cases))
+        .filter(|title| is_title_on_open_cases(title, &cases, &invoice_cases))
         .collect();
 
     let limit = limit_arg(args, TITLE_LIMIT, TITLE_LIMIT) as usize;
+    let restricted_count = if ctx.unsealed_only {
+        0
+    } else {
+        wanted.len() - open.len()
+    };
     let mut output = listed_titles(&open[..open.len().min(limit)], &cases);
     output.result = json!({
         "kind": kind,
         "total": open.len(),
         "titles": output.result,
-        "restricted_count": wanted.len() - open.len(),
+        "restricted_count": restricted_count,
         "note": "outstanding é o saldo em aberto: repita os valores como estão, sem somar. restricted_count são títulos \
                  de processos restritos, que devem ser consultados no Financeiro.",
     });

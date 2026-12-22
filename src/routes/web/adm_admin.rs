@@ -161,8 +161,9 @@ fn adm_admin_routes_6(route: &mut Router) {
 }
 
 fn adm_public_api_routes(route: &mut Router) {
-    // Public API: personal access tokens & signed outbound webhooks (#221, ADR 0078)
+    // Public API: personal access tokens, signed outbound webhooks (#221, ADR 0078), and MCP opt-in (#397, ADR 0084)
     route.get("/adm/api", adm::public_api::index);
+    route.post("/adm/api/mcp", adm::public_api::update_mcp);
     route.post("/adm/api/tokens", adm::public_api::store_token);
     route.post("/adm/api/tokens/{id}/rotate", adm::public_api::rotate_token);
     route.delete("/adm/api/tokens/{id}", adm::public_api::destroy_token);

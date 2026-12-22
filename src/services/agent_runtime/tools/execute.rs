@@ -89,6 +89,7 @@ pub async fn execute_tool_with_mode_and_connector(
         provider,
         embedding_model,
         connector_transport,
+        unsealed_only: false,
     };
     let output = match denied_by_policy(agent_type, &call.name, allow_proposals) {
         Some(denied) => denied,

@@ -52,5 +52,11 @@ async fn court_events(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         ..agenda_scope(ctx, &titles).await
     };
     let items = collect_court_events(&scope, period.0, period.1).await?;
-    Ok(agenda_output(items, &titles, period, "Audiências & Perícias"))
+    Ok(agenda_output(
+        items,
+        &titles,
+        period,
+        "Audiências & Perícias",
+        ctx.unsealed_only,
+    ))
 }

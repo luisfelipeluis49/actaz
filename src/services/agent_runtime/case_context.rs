@@ -152,9 +152,31 @@ pub async fn search_cases(
     status: Option<&str>,
     limit: u64,
 ) -> laravel::Result<Vec<CaseMatch>> {
+    search_cases_with_mode(user, firm_id, term, status, limit, true).await
+}
+
+/// Searches strictly non-sealed visible cases (used by MCP, #397): sealed cases never match, even by exact CNJ.
+pub async fn search_open_cases(
+    user: &User,
+    firm_id: i64,
+    term: &str,
+    status: Option<&str>,
+    limit: u64,
+) -> laravel::Result<Vec<CaseMatch>> {
+    search_cases_with_mode(user, firm_id, term, status, limit, false).await
+}
+
+async fn search_cases_with_mode(
+    user: &User,
+    firm_id: i64,
+    term: &str,
+    status: Option<&str>,
+    limit: u64,
+    include_sealed_cnj: bool,
+) -> laravel::Result<Vec<CaseMatch>> {
     let by_text = crate::http::handlers::law::cases::search_condition(firm_id, term)?;
     let mut matches = LegalCase::is_sealed.eq(false) & by_text;
-    if let Ok(number) = crate::support::cnj::CnjNumber::parse(term) {
+    if include_sealed_cnj && let Ok(number) = crate::support::cnj::CnjNumber::parse(term) {
         matches |= LegalCase::cnj_condition(firm_id, &number)?;
     }
     let cases = LegalCase::query()

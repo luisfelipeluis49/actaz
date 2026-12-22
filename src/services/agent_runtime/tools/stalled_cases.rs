@@ -54,7 +54,11 @@ async fn stalled_cases(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let in_open_cases = StagnationAlert::legal_case_id.is_in(open_case_ids(ctx.user, ctx.firm_id));
     let listed = open_alerts.clone().filter(in_open_cases);
     let total = listed.clone().count().await?;
-    let restricted = open_alerts.count().await?.saturating_sub(total);
+    let restricted = if ctx.unsealed_only {
+        0
+    } else {
+        open_alerts.count().await?.saturating_sub(total)
+    };
     let alerts = listed
         .order_by(StagnationAlert::days_without_movement.desc())
         .order_by(StagnationAlert::id.desc())

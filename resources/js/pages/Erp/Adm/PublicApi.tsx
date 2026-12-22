@@ -2,6 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 
 import { Notice } from '../../../components/adm/AdmUi';
 import { DeliveriesTable } from '../../../components/adm/public-api/DeliveriesTable';
+import { McpSection } from '../../../components/adm/public-api/McpSection';
 import { SecretReveal } from '../../../components/adm/public-api/SecretReveal';
 import { TokenCreateForm } from '../../../components/adm/public-api/TokenCreateForm';
 import { TokensTable } from '../../../components/adm/public-api/TokensTable';
@@ -68,7 +69,7 @@ function WebhooksSection({ props }: { props: PublicApiProps }) {
     );
 }
 
-/** /adm/api (#221): personal access tokens for every active member; outbound webhooks for administrators. */
+/** /adm/api (#221): personal access tokens and MCP status for every active member; outbound webhooks for administrators. */
 export default function PublicApi(props: PublicApiProps) {
     return (
         <ErpLayout title={t.pageTitle} description={t.intro}>
@@ -90,6 +91,7 @@ export default function PublicApi(props: PublicApiProps) {
                     label={t.reveal.webhookLabel}
                 />
                 <TokensSection props={props} />
+                <McpSection mcp={props.mcp} />
                 {props.can_manage_webhooks && <WebhooksSection props={props} />}
             </div>
         </ErpLayout>

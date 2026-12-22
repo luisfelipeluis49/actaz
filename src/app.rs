@@ -69,7 +69,7 @@ const DONT_FLASH: [&str; 31] = [
 ];
 
 /// Endpoints that receive uploads or third-party callbacks and cannot carry a CSRF token.
-const CSRF_EXEMPT: [&str; 8] = [
+const CSRF_EXEMPT: [&str; 9] = [
     "/erp/juridico/documentos",
     "/erp/juridico/prazos/*/protocolo",
     "/adm/site-identity/*/theme/logo",
@@ -78,6 +78,7 @@ const CSRF_EXEMPT: [&str; 8] = [
     "/portal/solicitacoes/*/upload",
     "/webhooks/whatsapp",
     "/webhooks/assinaturas/zapsign",
+    "/mcp",
 ];
 
 fn register_services(services: &mut Registrar) {
@@ -127,6 +128,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .routes(routes::mcp::routes)
                 .routes(routes::webhooks::routes)
                 .channels(routes::channels::routes)
                 .health("/up");

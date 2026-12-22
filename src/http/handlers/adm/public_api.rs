@@ -9,6 +9,7 @@ use crate::models::{
     FirmUser, OutboundWebhook, OutboundWebhookDelivery, OutboundWebhookPolicy, PersonalAccessToken,
     PersonalAccessTokenPolicy, User,
 };
+use crate::services::mcp;
 use crate::services::public_api::{self, available_scopes_for_permissions};
 use crate::services::webhooks_outbound::{self, AVAILABLE_EVENTS};
 
@@ -103,6 +104,19 @@ impl ValidatesRequest for UpdateWebhookInput {
     }
 }
 
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+pub struct UpdateMcpInput {
+    enabled: bool,
+    acknowledged: Option<bool>,
+}
+
+impl ValidatesRequest for UpdateMcpInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(PersonalAccessTokenPolicy::view_any, ctx.firm.id).await?;
@@ -119,6 +133,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     } else {
         (Vec::new(), Vec::new())
     };
+    let mcp = mcp::firm_mcp_prop(&ctx.firm, can_manage_webhooks).await?;
     let revealed_token: Option<String> = session.pull("revealed_token");
     let revealed_webhook_secret: Option<String> = session.pull("revealed_webhook_secret");
 
@@ -126,6 +141,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
         "Erp/Adm/PublicApi",
         props! {
             can_manage_webhooks => can_manage_webhooks,
+            mcp => mcp,
             tokens => tokens,
             available_scopes => available_scopes_for_permissions(&permissions),
             webhooks => webhooks,
@@ -138,6 +154,23 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+pub async fn update_mcp(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<UpdateMcpInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(OutboundWebhookPolicy::manage, ctx.firm.id).await?;
+
+    let updated =
+        mcp::set_firm_mcp_enabled(ctx.firm.id, user.id, input.enabled, input.acknowledged.unwrap_or(false)).await?;
+    let status = if updated.mcp_enabled {
+        "Servidor MCP ativado com sucesso."
+    } else {
+        "Servidor MCP desativado com sucesso."
+    };
+    Ok(Redirect::to(ADM_API_PATH).with("status", status))
 }
 
 pub async fn store_token(

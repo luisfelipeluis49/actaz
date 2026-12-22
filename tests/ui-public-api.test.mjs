@@ -68,9 +68,21 @@ const delivery = (id, status, extra = {}) => ({
 const MEMBER_AUTH = { user: { name: 'Bia' }, permissions: ['law.cases.view'], is_administrator: false };
 const ADMIN_AUTH = { user: { name: 'Ana' }, permissions: ['adm.users.manage'], is_administrator: true };
 
+const mcpProp = (extra = {}) => ({
+    enabled: false,
+    enabled_at: null,
+    enabled_by_name: null,
+    can_manage: false,
+    endpoint_path: '/mcp',
+    scope_key: 'mcp:read',
+    read_tool_count: 28,
+    ...extra,
+});
+
 function baseProps(extra = {}) {
     return {
         can_manage_webhooks: false,
+        mcp: mcpProp(),
         tokens: [token(1), token(2, { revoked_at: NOW - 10 }), token(3, { expires_at: NOW - DAY })],
         available_scopes: SCOPES,
         webhooks: [],
@@ -338,6 +350,96 @@ await test('webhook create rejects non-HTTPS URLs before sending', async () => {
     assert.ok(create.textContent.includes('https://'));
 });
 
+const MCP_ON = { enabled: true, enabled_at: 1_798_000_200, enabled_by_name: 'Ana Souza' };
+const mcpPage = (mcp) => adminProps({ mcp: mcpProp({ can_manage: true, ...mcp }) });
+const mcpSection = (view) => $(view.container, '[data-section="mcp"]');
+const pressLabel = (root, label) =>
+    act(() =>
+        $$(root, 'button')
+            .find((b) => b.textContent.trim() === label)
+            .click(),
+    );
+
+await test('mcp disabled: LGPD warning, acknowledgement gates enabling, single POST with both keys', async () => {
+    const view = await render(mcpPage(), ADMIN_AUTH);
+    const section = mcpSection(view);
+    const notice = $(section, '[data-mcp-lgpd]').textContent;
+    for (const phrase of ['Claude Desktop', 'redação de PII', 'mcp:read', 'art. 189 do CPC', 'identificadores']) {
+        assert.ok(notice.includes(phrase), phrase);
+    }
+    assert.ok(section.textContent.includes('Desativado'));
+    assert.ok(section.textContent.includes('POST /mcp'));
+    assert.ok(section.textContent.includes('28 ferramentas somente leitura'));
+    assert.ok(!section.textContent.includes('Ativado por'));
+    const form = $(section, '[data-form="mcp-enable"]');
+    assert.equal($(form, 'button[type="submit"]').disabled, true);
+    await act(() => form.requestSubmit());
+    assert.equal(calls().length, 0, 'not sent without acknowledgement');
+    await act(() => $(form, 'input[type="checkbox"]').click());
+    assert.equal($(form, 'button[type="submit"]').disabled, false);
+    await act(() => form.requestSubmit());
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), [['post', '/adm/api/mcp', { enabled: true, acknowledged: true }]]);
+});
+
+await test('mcp: a server acknowledgement error is announced and linked to the checkbox', async () => {
+    const view = await render(mcpPage(), ADMIN_AUTH);
+    const form = $(mcpSection(view), '[data-form="mcp-enable"]');
+    const box = $(form, 'input[type="checkbox"]');
+    await act(() => box.click());
+    await act(() => form.requestSubmit());
+    await act(() => answer('onError', { acknowledged: 'Confirme a ciência.' }));
+    const alert = $(form, '[role="alert"]');
+    assert.equal(alert.textContent, 'Confirme a ciência.');
+    assert.equal(box.getAttribute('aria-describedby'), alert.id);
+    assert.equal(box.getAttribute('aria-invalid'), 'true');
+    await act(() => box.click());
+    assert.ok(!$(form, '[role="alert"]'), 'changing the answer clears the error');
+});
+
+await test('mcp enabled: metadata shown, disabling asks first and posts once confirmed', async () => {
+    const view = await render(mcpPage(MCP_ON), ADMIN_AUTH);
+    const section = mcpSection(view);
+    for (const phrase of ['Ativo', 'Ana Souza', '23/12/2026 01:30']) {
+        assert.ok(section.textContent.includes(phrase), phrase);
+    }
+    assert.ok($(section, '[data-mcp-lgpd]'), 'the warning stays while active');
+    await pressLabel(section, 'Desativar servidor MCP');
+    assert.ok(openDialog().textContent.includes('Desativar o servidor MCP?'));
+    await pressLabel(openDialog(), 'Cancelar');
+    assert.equal(calls().length, 0, 'cancel sends nothing');
+    await pressLabel(section, 'Desativar servidor MCP');
+    await pressLabel(openDialog(), 'Desativar servidor MCP');
+    assert.deepEqual(calls(), [['post', '/adm/api/mcp', { enabled: false, acknowledged: false }]]);
+});
+
+await test('mcp: the acknowledgement is unchecked again after the state changes', async () => {
+    const view = await render(mcpPage(), ADMIN_AUTH);
+    await act(() => $(mcpSection(view), 'input[type="checkbox"]').click());
+    await view.rerender(h(PublicApi, mcpPage(MCP_ON)));
+    await view.rerender(h(PublicApi, mcpPage()));
+    assert.equal($(mcpSection(view), 'input[type="checkbox"]').checked, false);
+});
+
+await test('mcp: members see status and disclosure but no controls', async () => {
+    for (const mcp of [mcpProp(), mcpProp(MCP_ON)]) {
+        const view = await render(baseProps({ mcp }));
+        const section = mcpSection(view);
+        assert.ok($(section, '[data-mcp-lgpd]'));
+        assert.ok(section.textContent.includes('Somente administradores do escritório'));
+        assert.equal($$(section, 'button, input').length, 0);
+    }
+});
+
+await test('mcp:read scope renders in the token form and table', async () => {
+    const scope = { key: 'mcp:read', label_pt: 'Servidor MCP (somente leitura)', description_pt: 'Clientes de IA.' };
+    const view = await render(baseProps({ available_scopes: [scope], tokens: [token(1, { scopes: ['mcp:read'] })] }));
+    const form = $(view.container, '[data-form="token"]');
+    assert.ok($(form, 'input[value="mcp:read"]'));
+    assert.ok(form.textContent.includes('Servidor MCP (somente leitura)'));
+    assert.ok($(view.container, '[data-token-id="1"]').textContent.includes('mcp:read'));
+});
+
 const FILES = [
     'resources/js/pages/Erp/Adm/PublicApi.tsx',
     'resources/js/i18n/publicApi.ts',
@@ -346,6 +448,7 @@ const FILES = [
         'ChoiceGroup.tsx',
         'ConfirmDialog.tsx',
         'DeliveriesTable.tsx',
+        'McpSection.tsx',
         'SecretReveal.tsx',
         'TokenCreateForm.tsx',
         'TokensTable.tsx',
