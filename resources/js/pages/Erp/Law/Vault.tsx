@@ -1,7 +1,18 @@
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 
-import { Notice } from '../../../components/law/tools/Notice';
-import { Card, Select, buttonClasses } from '../../../components/ui';
+import { Lively } from '../../../components/motion';
+import {
+    Button,
+    buttonClasses,
+    EmptyState,
+    FilterBar,
+    FilterGroup,
+    type Filters,
+    FilterSelect,
+    Notice,
+    Section,
+    useFilters,
+} from '../../../components/ui';
 import type { DocumentRow } from '../../../components/vault/types';
 import { VaultDocumentItem, type VaultPermissions } from '../../../components/vault/VaultDocumentItem';
 import { VaultUploadForm } from '../../../components/vault/VaultUploadForm';
@@ -39,82 +50,67 @@ function VaultNotices() {
     );
 }
 
-function filterByLifecycle(value: string) {
-    router.get('/erp/juridico/documentos', value ? { lifecycle_state: value } : {}, {
-        preserveState: true,
-        replace: true,
-    });
-}
-
-function LifecycleFilter({ states, selected }: { states: string[]; selected: string | null }) {
+function LifecycleFilter({ filters, states }: { filters: Filters; states: string[] }) {
+    const options = states.map((state) => ({ value: state, label: t.lifecycleLabels[state] ?? state }));
     return (
-        <div className="flex items-center gap-2">
-            <label htmlFor="vault-filter-lifecycle" className="text-sm text-foreground">
-                {t.filterByLifecycle}
-            </label>
-            <Select
-                id="vault-filter-lifecycle"
-                value={selected ?? ''}
-                onChange={(e) => filterByLifecycle(e.target.value)}
-                placeholder={t.allStates}
-                options={states.map((st) => ({ value: st, label: t.lifecycleLabels[st] ?? st }))}
-                className="h-9"
-            />
-        </div>
+        <FilterBar label={t.filterByLifecycle} filters={filters} className="mb-4">
+            <FilterGroup>
+                <FilterSelect
+                    name="lifecycle_state"
+                    label={t.filterByLifecycle}
+                    empty={t.allStates}
+                    options={options}
+                />
+            </FilterGroup>
+        </FilterBar>
     );
 }
 
-function DocumentList(props: {
-    documents: DocumentRow[];
-    states: string[];
-    selected: string | null;
-    perms: VaultPermissions;
-}) {
+function NoDocuments({ filters }: { filters: Filters }) {
+    const clear = (
+        <Button variant="secondary" onClick={filters.clear}>
+            Limpar filtros
+        </Button>
+    );
+    return <EmptyState title={t.empty} action={filters.active && clear} />;
+}
+
+function DocumentList(props: { documents: DocumentRow[]; filters: Filters; perms: VaultPermissions }) {
+    if (props.documents.length === 0) return <NoDocuments filters={props.filters} />;
     return (
-        <Card as="section" aria-labelledby="vault-list-title" className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-                <h2 id="vault-list-title" className="font-semibold text-foreground">
-                    {t.storedDocuments}
-                </h2>
-                <LifecycleFilter states={props.states} selected={props.selected} />
-            </div>
-            {props.documents.length === 0 ? (
-                <p className="px-5 py-8 text-sm text-foreground-muted">{t.empty}</p>
-            ) : (
-                <ul className="divide-y divide-border">
-                    {props.documents.map((document) => (
-                        <VaultDocumentItem key={document.id} document={document} perms={props.perms} />
-                    ))}
-                </ul>
-            )}
-        </Card>
+        <Section title={t.storedDocuments}>
+            <Lively as="ul" className="-mx-5 -mb-5 divide-y divide-border border-t border-border">
+                {props.documents.map((document) => (
+                    <VaultDocumentItem key={document.id} document={document} perms={props.perms} />
+                ))}
+            </Lively>
+        </Section>
     );
 }
 
 export default function Vault(props: Props) {
     const { firm, can_manage, can_dispose } = props;
     const perms = { canManage: can_manage, canManageLifecycle: props.can_manage_lifecycle };
+    const filters = useFilters('/erp/juridico/documentos', { lifecycle_state: props.selected_lifecycle_state });
+    const disposal = (
+        <Link href="/adm/eliminacao-documentos" className={buttonClasses('secondary', 'md')}>
+            {t.disposalLink}
+        </Link>
+    );
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout
+            firmName={firm.name}
+            title={t.pageTitle}
+            description={t.pageDescription}
+            actions={can_dispose && disposal}
+        >
             <Head title={`${t.pageTitle} — ActaZ`} />
             <VaultNotices />
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                <p className="max-w-3xl text-sm leading-6 text-foreground-muted">{t.pageDescription}</p>
-                {can_dispose && (
-                    <Link href="/adm/eliminacao-documentos" className={buttonClasses('secondary', 'md')}>
-                        {t.disposalLink}
-                    </Link>
-                )}
-            </div>
             {can_manage && (
                 <VaultUploadForm options={{ kinds: props.kinds, cases: props.cases, contacts: props.contacts }} />
             )}
-            <DocumentList
-                documents={props.documents}
-                states={props.lifecycle_states}
-                selected={props.selected_lifecycle_state}
-                perms={perms}
-            />
+            <LifecycleFilter filters={filters} states={props.lifecycle_states} />
+            <DocumentList documents={props.documents} filters={filters} perms={perms} />
         </ErpLayout>
     );
 }

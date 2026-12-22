@@ -27,7 +27,8 @@ export const processMonitoringPtBR = {
         inactive: 'Desligado',
         failures: 'falhas seguidas',
         disable: 'Desligar',
-        confirmDisable: 'Desligar o monitoramento deste processo? Os andamentos já recebidos continuam no processo.',
+        confirmDisable: 'Desligar o monitoramento deste processo?',
+        confirmDisableDetail: 'Os andamentos já recebidos continuam no processo.',
         open: 'Abrir processo',
     },
     section: {

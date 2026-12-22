@@ -1,6 +1,7 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
-import { BackLink, Notice, SectionCard } from '../../../../components/deadlines/surface';
+import { AskAssistant } from '../../../../components/assistant/AskAssistant';
+import { linkClass, Notice, SectionCard } from '../../../../components/deadlines/surface';
 import { CourtKindBadges, ValidityBadge } from '../../../../components/law/authorities/AuthorityBits';
 import { AuthorityProvenance } from '../../../../components/law/authorities/AuthorityProvenance';
 import { AUTHORITIES_PATH } from '../../../../components/law/authorities/AuthorityFilters';
@@ -16,9 +17,19 @@ interface LegalAuthoritiesShowProps {
     revisions: AuthorityRevisionItem[];
 }
 
-function AuthorityHeader({ authority }: { authority: AuthorityDetail }) {
+/** Only the court and identifier of a published precedent, with no case or contact attached. */
+function ExplainAuthority({ authority }: { authority: AuthorityDetail }) {
+    const prompt = `Explique o alcance de ${authority.court} — ${authority.identifier} e em que situações costuma ser aplicado. Lembre de confirmar a vigência na fonte oficial antes de citar.`;
     return (
-        <header className="mb-4 space-y-2">
+        <AskAssistant prompt={prompt} context={null} size="md">
+            Explicar enunciado
+        </AskAssistant>
+    );
+}
+
+function AuthorityIdentity({ authority }: { authority: AuthorityDetail }) {
+    return (
+        <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
                 <CourtKindBadges court={authority.court} kindLabel={authority.kind_label} />
                 <ValidityBadge status={authority.validity_status} checkedAt={authority.validity_checked_at} />
@@ -28,7 +39,7 @@ function AuthorityHeader({ authority }: { authority: AuthorityDetail }) {
                     {authority.title}
                 </p>
             )}
-        </header>
+        </div>
     );
 }
 
@@ -56,10 +67,18 @@ export default function LegalAuthoritiesShow({ firm_name, authority, revisions }
     );
     const heading = `${authority.court} — ${authority.identifier}`;
     return (
-        <ErpLayout firmName={firm_name} title={heading}>
+        <ErpLayout
+            firmName={firm_name}
+            title={heading}
+            lead={
+                <Link href={AUTHORITIES_PATH} className={linkClass}>
+                    {text.show.back}
+                </Link>
+            }
+            description={<AuthorityIdentity authority={authority} />}
+            actions={<ExplainAuthority authority={authority} />}
+        >
             <Head title={`${heading} — ActaZ`} />
-            <BackLink href={AUTHORITIES_PATH}>{text.show.back}</BackLink>
-            <AuthorityHeader authority={authority} />
             {warning && (
                 <Notice tone="warning" role="alert" className="mb-6 font-medium" data-validity-warning>
                     {warning}

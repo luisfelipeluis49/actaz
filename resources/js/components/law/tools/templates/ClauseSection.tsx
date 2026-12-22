@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react';
 
 import { documentTemplatesPtBR as t } from '../../../../i18n/document-templates';
-import { Badge, Button, Card, FormField, Input, Select, Textarea } from '../../../ui';
+import { Lively } from '../../../motion';
+import { Badge, Button, Card, EmptyState, FormField, Input, Section, Select, Textarea } from '../../../ui';
 import { type ClauseRow, newItemFormClass, send } from './shared';
 
 function ClauseHeader({ clause }: { clause: ClauseRow }) {
@@ -102,17 +103,17 @@ function NewClauseForm({ categories }: { categories: string[] }) {
 
 export function ClauseSection({ clauses, categories }: { clauses: ClauseRow[]; categories: string[] }) {
     return (
-        <section aria-labelledby="clauses-title" className="mb-10">
-            <h2 id="clauses-title" className="text-lg font-semibold text-foreground">
-                {t.clausesTitle}
-            </h2>
-            <div className="mt-4 space-y-4">
-                {clauses.length === 0 && <p className="text-sm text-foreground-muted">{t.clausesEmpty}</p>}
-                {clauses.map((clause) => (
-                    <ClauseCard key={clause.id} clause={clause} />
-                ))}
-            </div>
+        <Section variant="plain" title={t.clausesTitle}>
+            {clauses.length === 0 ? (
+                <EmptyState title={t.clausesEmpty} />
+            ) : (
+                <Lively as="div" className="space-y-4">
+                    {clauses.map((clause) => (
+                        <ClauseCard key={clause.id} clause={clause} />
+                    ))}
+                </Lively>
+            )}
             <NewClauseForm categories={categories} />
-        </section>
+        </Section>
     );
 }

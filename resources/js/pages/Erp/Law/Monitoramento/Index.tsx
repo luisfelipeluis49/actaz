@@ -3,7 +3,8 @@ import type { FormEvent } from 'react';
 
 import type { MonitorView } from '../../../../components/law/CaseMovements';
 import { Notice } from '../../../../components/law/tools/Notice';
-import { Badge, Button, buttonClasses, Card, FormField, Select } from '../../../../components/ui';
+import { Lively } from '../../../../components/motion';
+import { Badge, Button, buttonClasses, Card, FormField, Select, useConfirm } from '../../../../components/ui';
 import { processMonitoringPtBR as t } from '../../../../i18n/process-monitoring';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -115,14 +116,26 @@ function EnableForm({ candidates }: { candidates: Props['candidates'] }) {
     );
 }
 
-function disable(monitor: MonitorRow) {
-    if (!window.confirm(t.list.confirmDisable)) {
-        return;
-    }
-    router.post(
-        `/erp/juridico/monitoramento/${monitor.id}/desativar`,
-        { revision: String(monitor.revision) },
-        { preserveScroll: true },
+function DisableButton({ monitor }: { monitor: MonitorRow }) {
+    const confirm = useConfirm();
+    const disable = async () => {
+        const question = {
+            title: t.list.confirmDisable,
+            description: t.list.confirmDisableDetail,
+            confirmLabel: t.list.disable,
+            tone: 'danger' as const,
+        };
+        if (!(await confirm(question))) return;
+        router.post(
+            `/erp/juridico/monitoramento/${monitor.id}/desativar`,
+            { revision: String(monitor.revision) },
+            { preserveScroll: true },
+        );
+    };
+    return (
+        <Button size="sm" variant="secondary" className="text-danger" onClick={disable}>
+            {t.list.disable}
+        </Button>
     );
 }
 
@@ -165,11 +178,7 @@ function MonitorItem({ monitor }: { monitor: MonitorRow }) {
                 >
                     {t.list.open}
                 </Link>
-                {monitor.active && (
-                    <Button size="sm" variant="secondary" className="text-danger" onClick={() => disable(monitor)}>
-                        {t.list.disable}
-                    </Button>
-                )}
+                {monitor.active && <DisableButton monitor={monitor} />}
             </div>
         </li>
     );
@@ -187,11 +196,11 @@ function MonitorList({ monitors }: { monitors: MonitorRow[] }) {
             {monitors.length === 0 ? (
                 <p className="px-4 py-6 text-sm text-foreground-muted">{t.list.empty}</p>
             ) : (
-                <ul className="divide-y divide-border">
+                <Lively as="ul" className="divide-y divide-border">
                     {monitors.map((monitor) => (
                         <MonitorItem key={monitor.id} monitor={monitor} />
                     ))}
-                </ul>
+                </Lively>
             )}
             <p className="border-t border-border px-4 py-2 text-xs text-foreground-muted">{t.list.hidden}</p>
         </Card>
@@ -219,10 +228,9 @@ function EnableCard({ candidates }: { candidates: Candidate[] }) {
 
 export default function MonitoramentoIndex({ firm, monitors, candidates, configured }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
             <PageNotices />
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
             {!configured && (
                 <Notice tone="warning" className="mb-4">
                     {t.notConfigured}

@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { vaultPtBR as t } from '../../i18n/vault';
+import { Reveal } from '../motion';
 import { Button, Card, FormField, Input, Select } from '../ui';
 import { FileInput } from '../law/tools/FileInput';
 import { xsrfToken } from './types';
@@ -141,6 +142,7 @@ export function VaultUploadForm({ options }: { options: VaultUploadOptions }) {
         event.preventDefault();
         form.post('/erp/juridico/documentos', {
             forceFormData: true,
+            preserveState: 'errors',
             headers: { 'X-XSRF-TOKEN': xsrfToken() },
             onSuccess: () => form.reset(),
         });
@@ -154,7 +156,13 @@ export function VaultUploadForm({ options }: { options: VaultUploadOptions }) {
                 </FormField>
                 <LinkFields form={form} options={options} />
                 <LifecycleFields form={form} />
-                {form.data.document_origin === 'digitalizado' && <DigitizationFields form={form} />}
+                {form.data.document_origin === 'digitalizado' && (
+                    <Reveal className="md:col-span-2">
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <DigitizationFields form={form} />
+                        </div>
+                    </Reveal>
+                )}
                 <FileFields form={form} />
                 <div className="md:col-span-2">
                     <Button type="submit" disabled={form.processing}>

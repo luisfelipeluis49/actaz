@@ -46,9 +46,8 @@ export default function Index(props: Props) {
         isAdmin: props.is_admin,
     };
     return (
-        <ErpLayout firmName={props.firm.name} title={t.pageTitle}>
+        <ErpLayout firmName={props.firm.name} title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <p className="mb-6 max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
             <FilingNotices inlineKeys={INLINE_KEYS} />
             <div className="space-y-6">
                 <SecurityNotice />

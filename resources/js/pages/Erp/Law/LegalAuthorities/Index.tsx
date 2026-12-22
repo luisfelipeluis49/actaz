@@ -54,11 +54,12 @@ function AuthorityResults({ authorities, total }: { authorities: AuthorityListIt
 
 export default function LegalAuthoritiesIndex(props: LegalAuthoritiesIndexProps) {
     return (
-        <ErpLayout firmName={props.firm_name} title={text.pageTitle}>
+        <ErpLayout
+            firmName={props.firm_name}
+            title={text.pageTitle}
+            description={<p data-authorities-subtitle>{text.subtitle}</p>}
+        >
             <Head title={text.headTitle} />
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted" data-authorities-subtitle>
-                {text.subtitle}
-            </p>
             {!props.sync_enabled && (
                 <Notice tone="neutral" role="note" className="mb-4">
                     {text.syncDisabled}
