@@ -4,7 +4,7 @@ use app::support::deadlines::{NationalCalendar, RULE_VERSION, StepKind, TriggerK
 
 #[test]
 fn rule_version_is_bumped_for_round_two() {
-    assert_eq!(RULE_VERSION, "2026-12-04.7");
+    assert_eq!(RULE_VERSION, "2026-12-22.1");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

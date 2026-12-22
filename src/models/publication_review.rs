@@ -16,10 +16,11 @@ use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::models::court::choose_unit;
 use crate::models::deadline::{calculate_or_invalid, request_for};
 use crate::models::deadline_review::supersede_pending;
 use crate::models::{Deadline, FirmUser, LegalCase, Publication, PublicationDeadline, User, record_activity};
-use crate::support::deadlines::{Calculation, DeadlineRequest, TriggerKind};
+use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, TriggerKind};
 
 /// The source cancelled the publication (`ativo = false`, `data_cancelamento` or `motivo_cancelamento`).
 pub const KIND_CANCELLED: &str = "cancelled";
@@ -160,6 +161,7 @@ impl PublicationReview {
         decision: ReviewDecision,
         trigger_date: Option<Date>,
         confirmed_fatal_deadline: Option<Date>,
+        court_ref: Option<String>,
         reason: Option<String>,
     ) -> laravel::Result<PublicationReview> {
         if !self.is_pending() {
@@ -179,7 +181,8 @@ impl PublicationReview {
                         "Confira o novo prazo fatal calculado antes de salvar.",
                     ));
                 };
-                self.recalculate(actor, trigger_date, confirmed, reason).await
+                let confirmed = (trigger_date, confirmed);
+                self.recalculate(actor, confirmed, court_ref, reason).await
             }
             ReviewDecision::Cancel => {
                 let Some(reason) = reason else {
@@ -215,13 +218,14 @@ impl PublicationReview {
     async fn recalculate(
         mut self,
         actor: &User,
-        trigger_date: Date,
-        confirmed_fatal_deadline: Date,
+        (trigger_date, confirmed_fatal_deadline): (Date, Date),
+        court_ref: Option<String>,
         reason: Option<String>,
     ) -> laravel::Result<PublicationReview> {
         let mut deadline = self.open_deadline().await?;
+        let changes = (trigger_date, court_ref.as_deref());
         let (request, calculation) =
-            confirmed_recalculation(self.firm_id, &deadline, trigger_date, confirmed_fatal_deadline).await?;
+            confirmed_recalculation(self.firm_id, &deadline, changes, confirmed_fatal_deadline).await?;
 
         let previous_fatal = deadline.fatal_deadline;
         update!(deadline {
@@ -230,6 +234,7 @@ impl PublicationReview {
                 .then_some(trigger_date)
                 .or(deadline.availability_date),
             publication_date: calculation.publication_date,
+            court_ref: request.court.code().or(deadline.court_ref.clone()),
             soft_deadline: calculation.soft_date,
             fatal_deadline: calculation.fatal_date,
             calculation: Some(serde_json::to_value(&calculation)?),
@@ -270,6 +275,7 @@ impl PublicationReview {
                 "publication_id": self.publication_id,
                 "kind": self.kind,
                 "trigger_date": trigger_date,
+                "court_ref": deadline.court_ref,
                 "previous_fatal_deadline": previous_fatal,
                 "fatal_deadline": deadline.fatal_deadline,
                 "soft_deadline": deadline.soft_deadline,
@@ -352,11 +358,22 @@ pub fn visible_deadline_ids(user_id: i64, firm_id: i64) -> Builder {
         .select_column(Deadline::id)
 }
 
-/// Recomputes the deadline with the confirmed trigger date; fails if the fatal date moved since the preview.
+/// The court a recalculation uses: the stored one, unless the lawyer chose another unit of the same court (#430).
+pub async fn recalculation_court(stored: CourtRef, chosen: Option<&str>) -> laravel::Result<CourtRef> {
+    let chosen = chosen.map(str::trim).filter(|code| !code.is_empty());
+    let Some(code) = chosen.filter(|code| stored.code().as_deref() != Some(*code)) else {
+        return Ok(stored);
+    };
+    choose_unit(&stored, code)
+        .await?
+        .ok_or_else(|| invalid("court_ref", "Escolha uma comarca ou unidade do tribunal deste prazo."))
+}
+
+/// Recomputes the deadline with the confirmed trigger date and unit; fails if the fatal date moved since the preview.
 async fn confirmed_recalculation(
     firm_id: i64,
     deadline: &Deadline,
-    trigger_date: Date,
+    (trigger_date, court_ref): (Date, Option<&str>),
     confirmed_fatal_deadline: Date,
 ) -> laravel::Result<(DeadlineRequest, Calculation)> {
     let Some(mut request) = request_for(deadline) else {
@@ -366,8 +383,9 @@ async fn confirmed_recalculation(
         ));
     };
     request.trigger_date = trigger_date;
+    request.court = recalculation_court(request.court, court_ref).await?;
 
-    // Same rule as the stored deadline; only the trigger date the lawyer confirmed changes (#24 engine)...
+    // Same rule as the stored deadline; only what the lawyer confirmed changes (#24 engine).
     let calculation = calculate_or_invalid(firm_id, &request).await?;
     if calculation.fatal_date != confirmed_fatal_deadline {
         return Err(invalid(

@@ -191,6 +191,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-04.5` | Optional alternate (portal) trigger; both dates computed, the earlier adopted (#103, F3). Deadlines without one are unchanged. |
 | `2026-12-04.6` | STF and STJ warnings: "DJ do dia", personal intimation, férias (#104). Dates unchanged; the férias days come from the court calendar. |
 | `2026-12-04.7` | Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 02/11, 08/12, 20/12–06/01) also apply at the STF (`J = 1`), per #81 round 2 H4; supersedes the STF exclusion of `2026-12-03.3` (#103/#104). Moves STF deadlines later on those days. |
+| `2026-12-22.1` | Two warnings about city holidays: no court unit was chosen while the court has unit calendars, or the chosen unit has none on file for a year of the window (#430). Dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.

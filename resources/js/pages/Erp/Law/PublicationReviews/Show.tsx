@@ -15,6 +15,7 @@ import type {
     ReviewView,
     TaskSummary,
 } from '../../../../components/deadlines/review/types';
+import type { CourtUnits } from '../../../../components/deadlines/CourtUnitField';
 import { FlashStatus, LeadLink, SectionCard } from '../../../../components/deadlines/surface';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -29,16 +30,22 @@ interface Props {
     /** #107 (G5): the date counted from a correction, shown for the lawyer to choose. */
     correction: CorrectionView | null;
     can_decide: boolean;
+    court_units: CourtUnits;
 }
 
-function DecisionCard({ review, deadline, suggested_trigger_date, can_decide }: Props) {
+function DecisionCard({ review, deadline, suggested_trigger_date, can_decide, court_units }: Props) {
     if (review.status !== 'pending') {
         return null;
     }
     return (
         <SectionCard id="decision-title" title="Decisão">
             {can_decide ? (
-                <DecisionForm review={review} deadline={deadline} suggestedTriggerDate={suggested_trigger_date} />
+                <DecisionForm
+                    review={review}
+                    deadline={deadline}
+                    suggestedTriggerDate={suggested_trigger_date}
+                    courtUnits={court_units}
+                />
             ) : (
                 <p className="text-sm text-foreground-muted">
                     Apenas quem pode gerenciar processos decide esta revisão.

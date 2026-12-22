@@ -11,11 +11,12 @@ use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::court::{UnitChoices, unit_choices};
 use crate::models::sealed_case_view::SURFACE_PUBLICATION_REVIEW;
 use crate::models::{
     Deadline, LegalCase, Publication, PublicationReview, PublicationReviewPolicy, SealedCaseView, Task, User,
 };
-use crate::support::deadlines::TriggerKind;
+use crate::support::deadlines::{CourtRef, TriggerKind};
 use crate::support::legal_notes::shown_calculation;
 
 /// A pending review as listed on the Prazos page and counted on the dashboard.
@@ -63,6 +64,7 @@ struct DeadlineView {
     completed: bool,
     cancelled: bool,
     can_recalculate: bool,
+    court_ref: Option<String>,
     calculation: Option<serde_json::Value>,
 }
 
@@ -115,6 +117,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         .map(|c| c.trigger_date)
         .or_else(|| suggested_trigger_date(&deadline, &publication));
     let can_decide = PublicationReviewPolicy::decide(&user, &review).await;
+    let court_units = court_units(&deadline).await?;
 
     Ok(inertia::render(
         "Erp/Law/PublicationReviews/Show",
@@ -128,9 +131,17 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             suggested_trigger_date => suggested_trigger_date,
             correction => correction,
             can_decide => can_decide,
+            court_units => court_units,
         },
     )
     .without_ssr())
+}
+
+/// The units of the deadline's own court, for a recalculation (#430). Nothing is filled in from the publication here:
+/// the deadline keeps what was saved unless the lawyer chooses another unit.
+async fn court_units(deadline: &Deadline) -> laravel::Result<UnitChoices> {
+    let court = deadline.court_ref.as_deref().and_then(CourtRef::parse);
+    unit_choices(&court.unwrap_or_default()).await
 }
 
 async fn open_tasks(firm_id: i64, case_id: i64) -> laravel::Result<Vec<TaskView>> {
@@ -332,6 +343,7 @@ async fn deadline_view(deadline: Deadline) -> laravel::Result<DeadlineView> {
         completed,
         cancelled,
         can_recalculate,
+        court_ref: deadline.court_ref,
         calculation: deadline.calculation.map(shown_calculation),
     })
 }
