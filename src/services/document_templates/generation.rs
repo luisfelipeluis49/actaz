@@ -125,7 +125,7 @@ pub async fn preview(
     contact_id: Option<i64>,
 ) -> laravel::Result<Preview> {
     let loaded = load(user, firm_id, template_id, legal_case_id, contact_id).await?;
-    let missing = missing_fields(&loaded, &loaded.resolved.values);
+    let missing = fields_to_type(&loaded);
     let fields = FIELDS
         .iter()
         .filter(|(name, _, _)| loaded.used_fields.contains(*name))
@@ -153,6 +153,20 @@ pub async fn preview(
         missing: missing.into_iter().collect(),
         case_visible: loaded.resolved.case.is_some(),
     })
+}
+
+/// Every field the user has to type. Typing one can show a conditional block, whose own gaps are then needed too.
+fn fields_to_type(loaded: &Loaded) -> std::collections::BTreeSet<String> {
+    let mut values = loaded.resolved.values.clone();
+    let mut needed = std::collections::BTreeSet::new();
+    loop {
+        let missing = missing_fields(loaded, &values);
+        if missing.is_empty() {
+            return needed;
+        }
+        values.extend(missing.iter().map(|field| (field.clone(), "typed".to_string())));
+        needed.extend(missing);
+    }
 }
 
 /// The fields the document needs and `values` does not have.
