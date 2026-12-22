@@ -90,6 +90,23 @@ pub(super) fn citation_of(case_id: i64, title: &str) -> ToolCitation {
     )
 }
 
+/// Appends unique `[processo:ID]` citations for open cases named in a listing tool's output.
+pub(super) fn append_case_citations(
+    citations: &mut Vec<ToolCitation>,
+    case_ids: impl IntoIterator<Item = i64>,
+    titles: &HashMap<i64, Option<String>>,
+) {
+    for case_id in case_ids {
+        let Some(Some(title)) = titles.get(&case_id) else {
+            continue;
+        };
+        let key = format!("processo:{case_id}");
+        if !citations.iter().any(|c| c.ref_key == key) {
+            citations.push(citation_of(case_id, title));
+        }
+    }
+}
+
 async fn search(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     if !can_view_cases(ctx.user, ctx.firm_id).await {
         return Err(denied_output("Permissão law.cases.view necessária para procurar processos.").into());
@@ -121,6 +138,7 @@ fn search_output(matches: Vec<CaseMatch>, clients: &HashMap<i64, String>) -> Too
                 let client = found.contact_id.and_then(|id| Some((id, clients.get(&id)?)));
                 found_cases.push(found_case_entry(&open_case, client));
                 output.citations.push(case_citation(&open_case));
+                append_contact_citation(&mut output.citations, client);
                 output.touched_case_ids.push(open_case.id);
                 output
                     .touched_sources
@@ -139,6 +157,16 @@ fn search_output(matches: Vec<CaseMatch>, clients: &HashMap<i64, String>) -> Too
 
 fn restricted_case_entry(id: i64) -> Value {
     json!({ "id": id, "restricted": true, "message": SEALED_PLACEHOLDER })
+}
+
+fn append_contact_citation(citations: &mut Vec<ToolCitation>, client: Option<(i64, &String)>) {
+    let Some((id, name)) = client else {
+        return;
+    };
+    let key = format!("contato:{id}");
+    if !citations.iter().any(|c| c.ref_key == key) {
+        citations.push(crm::contact_citation(id, name));
+    }
 }
 
 fn found_case_entry(open_case: &OpenCase, client: Option<(i64, &String)>) -> Value {

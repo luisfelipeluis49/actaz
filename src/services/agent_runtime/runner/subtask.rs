@@ -116,7 +116,7 @@ async fn attempt_steps(
         totals.steps += 1;
 
         if completion.tool_calls.is_empty() {
-            return final_outcome(env, subtask_id, completion, citations, can_escalate);
+            return final_outcome(env, completion, citations, can_escalate);
         }
         if n + 1 >= env.budgets.max_tool_steps {
             break;
@@ -176,7 +176,6 @@ fn attempt_remaining(env: &SubtaskEnv<'_>) -> Result<Duration, AttemptStop> {
 
 fn final_outcome(
     env: &SubtaskEnv<'_>,
-    subtask_id: i64,
     completion: AgentCompletion,
     citations: Vec<ToolCitation>,
     can_escalate: bool,
@@ -185,7 +184,6 @@ fn final_outcome(
         return Err(AttemptStop::escalatable(can_escalate, "Resposta vazia do provedor."));
     }
     Ok(SubtaskOutcome {
-        subtask_id,
         agent_type: env.agent_type,
         succeeded: true,
         text: completion.content,
@@ -230,7 +228,7 @@ pub(super) fn run_subtask<'a>(
 ) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>> {
     Box::pin(async move {
         if let Err(reason) = Box::pin(mark_subtask_running(&subtask)).await {
-            return failed_subtask_outcome(subtask.id, env.agent_type, reason);
+            return failed_subtask_outcome(env.agent_type, reason);
         }
         let user_prompt = subtask_user_prompt(&env, objective);
         let mut totals = StepTotals::default();
@@ -356,13 +354,12 @@ fn mark_subtask_failed(
             finished_at: Some(laravel::now().timestamp()),
         })
         .await;
-        failed_subtask_outcome(subtask.id, agent_type, reason)
+        failed_subtask_outcome(agent_type, reason)
     })
 }
 
-fn failed_subtask_outcome(subtask_id: i64, agent_type: SubagentType, reason: String) -> SubtaskOutcome {
+fn failed_subtask_outcome(agent_type: SubagentType, reason: String) -> SubtaskOutcome {
     SubtaskOutcome {
-        subtask_id,
         agent_type,
         succeeded: false,
         text: reason,

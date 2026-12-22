@@ -33,7 +33,10 @@ async fn lists_the_court_days_of_the_whole_firm(app: Application) -> laravel::Re
     assert_eq!(output.result["items"][0]["date"], "2029-03-19");
     assert_eq!(output.result["items"][0]["start_time"], "10:30");
     let kinds: Vec<&str> = output.citations.iter().map(|citation| citation.kind.as_str()).collect();
-    assert_eq!(kinds, ["audiencia", "audiencia", "pericia", "pericia"]);
+    assert_eq!(
+        kinds,
+        ["audiencia", "audiencia", "pericia", "pericia", "processo", "processo"]
+    );
 
     let of_one_case = desk.expect("ok", TOOL, json!({ "legal_case_id": theirs.id })).await?;
     assert_eq!(types(&of_one_case.result), ["audiencia", "pericia"]);

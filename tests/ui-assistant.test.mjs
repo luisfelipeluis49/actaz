@@ -16,7 +16,7 @@ import {
     unmountAll,
     until,
 } from './support/assistant.mjs';
-import { act, installDom, key } from './support/dom.mjs';
+import { act, installDom, key, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 
 installDom();
@@ -196,4 +196,49 @@ await test('reduced motion: nothing is animated', async () => {
     };
     assert.ok((await counted(false)) > 0, 'the check sees animations');
     assert.equal(await counted(true), 0);
+});
+
+await test('answer renders headings, bold, lists and citations safely without interpreting raw HTML (#418)', async () => {
+    const answer = [
+        '### Prazos da semana',
+        'Resumo com **prazo fatal** no [processo:19].',
+        '* Contestação no [processo:19] e [título:7]',
+        '- Item sem vínculo [sem fonte vinculada]',
+        '1. Conferir **petição** com <img src="x" onerror="alert(1)">',
+        '2. Protocolar antes das 18h',
+    ].join('\n');
+    const citations = [
+        { ref_key: 'processo:19', kind: 'processo', id: 19, label: 'Processo #19', href: '/erp/juridico/cases/19' },
+        {
+            ref_key: 'titulo:7',
+            kind: 'titulo',
+            id: 7,
+            label: 'Título #7',
+            href: '/erp/financeiro/titulos?kind=receber',
+        },
+    ];
+    const [one] = runsOf('answered');
+    const view = await mount(h(parts.Answer, { run: { ...one, answer, citations, fabricated_citations: [] } }));
+    try {
+        const box = view.container.querySelector('section[aria-label="Resposta"] .ax-foldable-text');
+        assert.equal(box.querySelector('h5')?.textContent, 'Prazos da semana');
+        assert.deepEqual(
+            [...box.querySelectorAll('strong')].map((el) => el.textContent),
+            ['prazo fatal', 'petição'],
+        );
+        assert.equal(box.querySelectorAll('ul > li').length, 2);
+        assert.equal(box.querySelectorAll('ol > li').length, 2);
+        assert.equal(box.querySelectorAll('img').length, 0, 'raw HTML stays literal text');
+        assert.ok(box.textContent.includes('<img src="x" onerror="alert(1)">'));
+        assert.equal(box.textContent.includes('###'), false);
+        assert.equal(box.textContent.includes('**'), false);
+        const links = [...box.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent]);
+        assert.deepEqual(links.slice(0, 3), [
+            ['/erp/juridico/cases/19', '1'],
+            ['/erp/juridico/cases/19', '1'],
+            ['/erp/financeiro/titulos?kind=receber', '2'],
+        ]);
+    } finally {
+        await view.unmount();
+    }
 });

@@ -60,7 +60,8 @@ pub(super) const TOOLS: &[ToolSpec] = &[
 async fn case_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let allowed = VaultDocumentPolicy::view(ctx.user, &ctx.firm_id).await;
     let denial = "Permissão law.vault.view necessária para listar documentos do Cofre.";
-    let case_id = cases::require_open_case(ctx, args, allowed, denial).await?.id;
+    let open_case = cases::require_open_case(ctx, args, allowed, denial).await?;
+    let case_id = open_case.id;
 
     let documents = VaultDocument::query()
         .filter(
@@ -84,6 +85,7 @@ async fn case_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         citations.push(citation);
         items.push(item);
     }
+    citations.push(cases::citation_of(open_case.id, &open_case.title));
     Ok(ToolExecutionOutput::for_case(
         json!({ "legal_case_id": case_id, "documents": items }),
         citations,
@@ -116,7 +118,8 @@ fn document_entry(document: &VaultDocument) -> (ToolCitation, Value) {
 async fn required_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let allowed = DocumentRequirementPolicy::view_any(ctx.user, ctx.firm_id).await;
     let denial = "Permissão necessária para consultar documentos exigidos do processo.";
-    let case_id = cases::require_open_case(ctx, args, allowed, denial).await?.id;
+    let open_case = cases::require_open_case(ctx, args, allowed, denial).await?;
+    let case_id = open_case.id;
 
     let requirements = DocumentRequirement::query()
         .filter(DocumentRequirement::firm_id.eq(ctx.firm_id) & DocumentRequirement::legal_case_id.eq(case_id))
@@ -139,7 +142,7 @@ async fn required_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     }
     Ok(ToolExecutionOutput::for_case(
         json!({ "legal_case_id": case_id, "requirements": items }),
-        Vec::new(),
+        vec![cases::citation_of(open_case.id, &open_case.title)],
         case_id,
     ))
 }

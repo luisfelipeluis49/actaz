@@ -97,7 +97,8 @@ async fn case_financial_summary(ctx: &ToolContext<'_>, args: &Value) -> ToolResu
         "fee_events": events,
         "expenses": expenses,
     });
-    Ok(ToolExecutionOutput::for_case(result, vec![citation], open_case.id))
+    let citations = vec![citation, cases::citation_of(open_case.id, &open_case.title)];
+    Ok(ToolExecutionOutput::for_case(result, citations, open_case.id))
 }
 
 async fn case_records(firm_id: i64, case_id: i64) -> laravel::Result<(Vec<Value>, Vec<Value>, Vec<Value>)> {
@@ -236,8 +237,26 @@ fn listed_titles(titles: &[&FinanceTitle], cases: &HashMap<i64, Option<String>>)
         output.touched_case_ids.extend(title.legal_case_id);
         output.touched_sources.extend(title.contact_id.map(crm::contact_source));
     }
+    cases::append_case_citations(
+        &mut output.citations,
+        titles.iter().filter_map(|t| t.legal_case_id),
+        cases,
+    );
+    append_title_contacts(&mut output.citations, titles);
     output.result = Value::Array(entries);
     output
+}
+
+fn append_title_contacts(citations: &mut Vec<ToolCitation>, titles: &[&FinanceTitle]) {
+    for title in titles {
+        let Some((id, name)) = title.contact_id.zip(title.contact_name.as_deref()) else {
+            continue;
+        };
+        let key = format!("contato:{id}");
+        if !citations.iter().any(|c| c.ref_key == key) {
+            citations.push(crm::contact_citation(id, name));
+        }
+    }
 }
 
 fn title_citation(title: &FinanceTitle) -> ToolCitation {
