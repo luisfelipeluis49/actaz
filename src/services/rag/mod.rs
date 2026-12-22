@@ -1,5 +1,6 @@
 pub mod chunk;
 pub mod extract;
+mod pdf_text;
 
 use std::sync::Arc;
 use std::time::Duration;

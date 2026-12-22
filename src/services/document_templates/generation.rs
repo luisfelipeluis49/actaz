@@ -1,12 +1,13 @@
 //! Draft generation from published templates (ADR 0066).
 //!
-//! Generation is deterministic and makes no external calls. The output is a PDF that enters the Vault as a `rascunho`
-//! document, with confidentiality inherited from the case. The generation row, the Vault document, and its initial
-//! version commit in one transaction, and `request_id` makes a retry return the same document.
+//! The text is deterministic and never goes to a model. The PDF renderer (ADR 0088) draws it before the transaction
+//! opens, and the file enters the Vault as a `rascunho` document, with confidentiality inherited from the case. The
+//! generation row, the Vault document, and its initial version commit in one transaction, and `request_id` makes a retry
+//! return the same document.
 
 use std::collections::BTreeMap;
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db;
 use serde::Serialize;
 
@@ -17,10 +18,11 @@ use crate::models::{
     FirmSecurityPolicy, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LEVEL_SIGILOSO, SealedCaseView, User, VaultDocument,
 };
 use crate::services::crm_funnel::field_error;
+use crate::services::document_templates::draft_pdf;
 use crate::services::document_templates::fields::{self, FIELDS, Resolved};
 use crate::services::document_templates::grammar::{self, Context, Node, Values};
-use crate::services::document_templates::pdf;
 use crate::services::document_templates::versioning::{PinnedRef, find_template};
+use crate::services::pdf::{self, PdfRenderer};
 use crate::services::vault::{self, NewDocument};
 
 /// Client-supplied idempotency key for one generation attempt.
@@ -187,6 +189,7 @@ pub struct GenerateInput<'a> {
 }
 
 const IN_PROGRESS_MESSAGE: &str = "A geração ainda está em andamento. Tente novamente.";
+const CHANGED_MESSAGE: &str = "Os dados do documento mudaram durante a geração. Confira os dados e gere novamente.";
 
 /// The merge values for a draft: resolved values plus typed ones, accepted only for fields no source resolved.
 fn merge_manual_values(loaded: &Loaded, manual_values: &BTreeMap<String, String>) -> laravel::Result<Values> {
@@ -260,6 +263,7 @@ impl Draft {
 
 /// Generates the draft, or returns the document from an earlier identical request.
 pub async fn generate(
+    renderer: &dyn PdfRenderer,
     user: &User,
     firm_id: i64,
     template_id: i64,
@@ -278,7 +282,8 @@ pub async fn generate(
 
     let text = grammar::render(&loaded.nodes, &values, &loaded.clauses).map_err(|e| field_error("source", &e.0))?;
     let title = document_title(&loaded.template.name);
-    let bytes = pdf::render(&pdf::layout(&title, &text));
+    let bytes = pdf::render(renderer, draft_pdf::document(&title, &text)).await?;
+    let loaded = load_again(user, firm_id, &input, &loaded).await?;
     let draft = Draft::build(user, firm_id, &loaded, &values, title, input.request_id).await?;
     let document_id = vault::reserve_document_id().await?;
     let prepared = vault::prepare_document(firm_id, document_id, &draft.title, bytes).await?;
@@ -294,6 +299,19 @@ pub async fn generate(
         .first()
         .await?
         .ok_or_else(|| laravel::abort(500))
+}
+
+/// Drawing waits for the network, so everything is read again before anything is stored: the draft gets the case's secrecy
+/// level of now, and is refused when the user lost access or the data on the page is out of date.
+async fn load_again(user: &User, firm_id: i64, input: &GenerateInput<'_>, drawn: &Loaded) -> laravel::Result<Loaded> {
+    if !DocumentTemplatePolicy::generate(user, &firm_id).await {
+        return Err(laravel::abort(403));
+    }
+    let now = load(user, firm_id, drawn.template.id, input.legal_case_id, input.contact_id).await?;
+    if now.version.id != drawn.version.id || now.resolved.values != drawn.resolved.values {
+        return Err(laravel::abort_with(409, CHANGED_MESSAGE));
+    }
+    Ok(now)
 }
 
 /// The claim failed: drop the uploaded object. When another request with the same key won the race, return the
@@ -447,52 +465,4 @@ pub fn inherited_level(case_level: Option<&str>, firm_default: &str) -> &'static
 fn document_title(template_name: &str) -> String {
     let title = format!("Minuta: {}", template_name.trim());
     title.chars().take(200).collect()
-}
-
-#[derive(db::FromRow)]
-struct GenerationValuesRow {
-    id: i64,
-    firm_id: i64,
-    values_encrypted: Option<Encrypted<String>>,
-}
-
-/// Re-wraps generation field values that still use a previous APP_KEY (`sealed:rotate-keys`, ADR 0066).
-pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    db::transaction(async |tx| {
-        let mut after_id = 0i64;
-        let mut rotated = 0u64;
-        loop {
-            let rows = tx
-                .query(
-                    "SELECT id, firm_id, values_encrypted FROM document_generations
-                     WHERE id > $1 AND values_encrypted IS NOT NULL ORDER BY id LIMIT 100",
-                )
-                .bind(after_id)
-                .select_as::<GenerationValuesRow>()
-                .await?;
-            let Some(last) = rows.last() else {
-                return Ok(rotated);
-            };
-            after_id = last.id;
-            for row in rows {
-                rotated += u64::from(rewrap_generation_values(tx, row).await?);
-            }
-        }
-    })
-    .await
-}
-
-async fn rewrap_generation_values(tx: &mut db::Transaction<'_>, row: GenerationValuesRow) -> laravel::Result<bool> {
-    let Some(value) = row.values_encrypted.filter(Encrypted::uses_previous_key) else {
-        return Ok(false);
-    };
-    let rewrapped = crypt::encrypt_string(value.as_str())?;
-    // Key maintenance scans every tenant. The update matches both the tenant and the row from the scan.
-    tx.query("UPDATE document_generations SET values_encrypted = $1 WHERE firm_id = $2 AND id = $3")
-        .bind(rewrapped)
-        .bind(row.firm_id)
-        .bind(row.id)
-        .update()
-        .await?;
-    Ok(true)
 }
