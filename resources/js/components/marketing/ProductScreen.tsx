@@ -26,7 +26,7 @@ function Picture({ screen, priority }: { screen: Screen; priority?: boolean }) {
                     media="(max-width: 639px)"
                     type="image/avif"
                     srcSet={srcSet(phone)}
-                    sizes="92vw"
+                    sizes={`min(92vw, ${phone.width / 2}px)`}
                     width={phone.width}
                     height={phone.height}
                 />

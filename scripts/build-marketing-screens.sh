@@ -16,6 +16,9 @@ set -euo pipefail
 SRC=${1:?usage: build-marketing-screens.sh <source-dir>}
 OUT="$(cd "$(dirname "$0")/.." && pwd)/public/images/marketing"
 QUALITY=${QUALITY:-55}
+# Pictures are built here first, so a missing capture or a failed encode leaves the committed ones alone.
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
 
 # name | capture | capture size | crop (WxH+X+Y) | AVIF quality, if not the default
 SCREENS="
@@ -62,17 +65,18 @@ check_size() { # <source> <expected size>
 build() { # <name> <capture> <capture size> <crop> [quality]
     local source="$SRC/$2.jpg" width=${4%%x*}
     check_size "$source" "$3"
-    encode "$source" "$4" $((width / 2)) "$OUT/screen-$1-$((width / 2)).avif" "${5:-}"
-    encode "$source" "$4" "$width" "$OUT/screen-$1-$width.avif" "${5:-}"
+    encode "$source" "$4" $((width / 2)) "$STAGE/screen-$1-$((width / 2)).avif" "${5:-}"
+    encode "$source" "$4" "$width" "$STAGE/screen-$1-$width.avif" "${5:-}"
     case $1 in
         *-cel) ;;
-        *) encode "$source" "$4" "$width" "$OUT/screen-$1.webp" ;;
+        *) encode "$source" "$4" "$width" "$STAGE/screen-$1.webp" ;;
     esac
 }
 
-rm -f "$OUT"/screen-*.avif "$OUT"/screen-*.webp
 while read -r name capture size crop quality; do
     [ -n "$name" ] || continue
     build "$name" "$capture" "$size" "$crop" "$quality"
 done <<<"$SCREENS"
+rm -f "$OUT"/screen-*.avif "$OUT"/screen-*.webp
+mv "$STAGE"/screen-* "$OUT"/
 du -cb "$OUT"/screen-* | tail -1
