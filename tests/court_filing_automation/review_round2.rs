@@ -336,7 +336,7 @@ async fn store_new_petition(fx: &AutoFilingFixture) -> laravel::Result<app::mode
         fx.firm.id,
         app::services::vault::NewDocument {
             title: "Petição Nova",
-            kind: "peticao",
+            kind: "petition",
             legal_case_id: Some(fx.legal_case.id),
             contact_id: None,
             uploaded_by_id: Some(fx.lawyer.id),
