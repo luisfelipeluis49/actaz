@@ -3,7 +3,13 @@ import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Button, buttonClasses, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
-import { type Invoice, type InvoicingCategory, money, type NfseDocumentSummary, type WithholdingPreview } from './invoicing-types';
+import {
+    type Invoice,
+    type InvoicingCategory,
+    money,
+    type NfseDocumentSummary,
+    type WithholdingPreview,
+} from './invoicing-types';
 import { NfseInvoicePanel } from './NfseInvoicePanel';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
@@ -281,12 +287,7 @@ export function IssuedActions({
                 <p className="text-sm text-foreground-muted">{text.receiptDocument}</p>
             ) : (
                 <>
-                    <NfseInvoicePanel
-                        invoice={invoice}
-                        doc={nfseDoc}
-                        nfseEnabled={nfseEnabled}
-                        canManage={canManage}
-                    />
+                    <NfseInvoicePanel invoice={invoice} doc={nfseDoc} nfseEnabled={nfseEnabled} canManage={canManage} />
                     <NsfeBlock invoice={invoice} hasActiveAutomated={hasActiveAutomated} />
                 </>
             )}

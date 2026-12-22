@@ -190,7 +190,8 @@ export const invoicingText = {
         certNote:
             'O e-CNPJ A1 é armazenado em tabela exclusiva com criptografia por envelope, rotação de chaves e auditoria de cada uso, nunca misturado ao e-CPF pessoal dos advogados. O ActaZ confere o formato, a correspondência da chave, o CNPJ titular e a validade; a cadeia ICP-Brasil e a revogação são verificadas pela autoridade fiscal.',
         certOptInCheck: 'Habilitar custódia criptografada de certificado e-CNPJ A1 para este escritório',
-        certOptInAck: 'Declaro ciência das regras de custódia, revogação imediata e auditoria de uso (ADR 0079 / ADR 0086).',
+        certOptInAck:
+            'Declaro ciência das regras de custódia, revogação imediata e auditoria de uso (ADR 0079 / ADR 0086).',
         saveCertOptIn: 'Salvar custódia e-CNPJ',
         certLabel: 'Rótulo do certificado',
         certFile: 'Arquivo .pfx ou .p12 (e-CNPJ A1, até 64 KB)',
@@ -204,8 +205,7 @@ export const invoicingText = {
         previewTitle: 'Prévia fiscal antes da emissão (conferência humana obrigatória)',
         previewNotice:
             'Revise todos os campos fiscais abaixo. A emissão só ocorre por confirmação manual e nunca é disparada automaticamente ou por agentes de IA.',
-        validateOnlyNotice:
-            'Atenção: em modo de teste este provedor apenas valida o envio e NÃO cria uma nota fiscal.',
+        validateOnlyNotice: 'Atenção: em modo de teste este provedor apenas valida o envio e NÃO cria uma nota fiscal.',
         validatedOnlyTitle: 'Validação em teste concluída — nenhuma nota foi emitida',
         confirmIssue: 'Confirmar e emitir NFS-e',
         confirmValidateOnly: 'Confirmar validação em teste (não cria nota)',

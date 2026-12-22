@@ -258,7 +258,15 @@ function UncertainBox({ invoiceId }: { invoiceId: number }) {
     );
 }
 
-function StatusAlerts({ doc, invoiceId, canManage }: { doc: NfseDocumentSummary; invoiceId: number; canManage: boolean }) {
+function StatusAlerts({
+    doc,
+    invoiceId,
+    canManage,
+}: {
+    doc: NfseDocumentSummary;
+    invoiceId: number;
+    canManage: boolean;
+}) {
     return (
         <>
             {doc.status === 'incerta' && canManage && <UncertainBox invoiceId={invoiceId} />}

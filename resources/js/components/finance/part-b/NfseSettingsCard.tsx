@@ -282,8 +282,19 @@ function ServiceCodeFields({ form }: { form: SettingsForm }) {
                 />
             </FormField>
             <FormField label={t.nbsLabel}>
-                <Input maxLength={9} value={form.data.nbs_code} onChange={(e) => form.setData('nbs_code', e.target.value)} />
+                <Input
+                    maxLength={9}
+                    value={form.data.nbs_code}
+                    onChange={(e) => form.setData('nbs_code', e.target.value)}
+                />
             </FormField>
+        </>
+    );
+}
+
+function IssAndSeriesFields({ form }: { form: SettingsForm }) {
+    return (
+        <>
             <FormField label={t.issRateLabel}>
                 <Input
                     type="number"
@@ -358,6 +369,7 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
                 <LocationCoreFields form={form} />
                 <RegimeFields form={form} />
                 <ServiceCodeFields form={form} />
+                <IssAndSeriesFields form={form} />
             </div>
             <EmitterConfirmChecks form={form} />
             <Button type="submit" variant="secondary" className="justify-self-start" disabled={form.processing}>
