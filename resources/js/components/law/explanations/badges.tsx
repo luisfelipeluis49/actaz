@@ -1,6 +1,7 @@
+import { Swap } from '@/components/motion';
+import { Badge, Notice } from '@/components/ui';
+
 import { explanationStatusLabel, explanationStatusTone, explanationText as t } from '../../../i18n/caseActExplanations';
-import { Badge } from '../../ui';
-import { Notice } from '../../deadlines/surface';
 import type { CaseActExplanationView } from './types';
 
 export function ExplanationStatusBadge({ explanation }: { explanation: CaseActExplanationView }) {
@@ -11,7 +12,9 @@ export function ExplanationStatusBadge({ explanation }: { explanation: CaseActEx
             data-explanation-status={explanation.status}
             title={explanation.status_label}
         >
-            {explanationStatusLabel(explanation.status, explanation.status_label)}
+            <Swap value={explanation.status}>
+                {explanationStatusLabel(explanation.status, explanation.status_label)}
+            </Swap>
         </Badge>
     );
 }

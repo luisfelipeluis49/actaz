@@ -5,36 +5,45 @@ export const explanationText = {
     section: {
         title: 'Explicações em linguagem simples para o cliente',
         subtitle:
-            'Rascunhos gerados a partir das publicações e movimentações do processo. Nada é publicado no Portal do Cliente nem enviado por WhatsApp sem a aprovação de um advogado, e toda data, valor ou número do texto é conferido com os fatos do ato.',
+            'O texto nasce de uma publicação ou movimentação do processo. Nada chega ao Portal do Cliente nem ao WhatsApp sem a aprovação de um advogado, e toda data, valor ou número é conferido com os fatos do ato.',
         listLabel: 'Explicações do processo',
         empty: 'Nenhuma explicação gerada para este processo.',
+        waiting: (drafts: number) => {
+            if (drafts === 0) return 'Nenhum rascunho à espera de revisão.';
+            return drafts === 1 ? '1 rascunho à espera de revisão.' : `${drafts} rascunhos à espera de revisão.`;
+        },
     },
     generate: {
+        open: 'Novo rascunho',
         title: 'Gerar novo rascunho',
         actLabel: 'Ato processual',
         actPlaceholder: 'Selecione um ato…',
-        actHint: 'As publicações e movimentações mais recentes vinculadas a este processo.',
+        actHint: 'As publicações e movimentações mais recentes deste processo.',
         kindLabel: 'Tipo do ato (opcional)',
         kindPlaceholder: 'Identificar automaticamente',
-        kindHint: 'Deixe em branco para que o tipo seja identificado a partir do texto do ato.',
+        kindHint: 'Em branco, o tipo vem do texto do ato.',
         submit: 'Gerar rascunho',
         submitting: 'Gerando…',
         actRequired: 'Selecione o ato que deseja explicar.',
     },
     review: {
+        open: 'Revisar e aprovar',
+        change: 'Alterar texto e canais',
+        formLabel: (act: string) => `Revisão da explicação: ${act}`,
         textLabel: 'Texto para o cliente',
-        textHint: 'Revise e ajuste o texto antes de aprovar. É exatamente isto que o cliente verá.',
+        textHint: 'É exatamente isto que o cliente vai ler.',
         publish: 'Publicar no Portal do Cliente',
-        whatsapp: 'Enviar notificação por WhatsApp (requer opt-in ativo)',
+        whatsapp: 'Avisar o cliente por WhatsApp',
+        whatsappHint: 'Passadas 24 horas da última mensagem do cliente, é preciso que ele tenha autorizado o envio.',
         approve: 'Aprovar explicação',
         approveAndSend: 'Aprovar e enviar',
         approving: 'Aprovando…',
         reject: 'Rejeitar',
         rejecting: 'Rejeitando…',
-        rejectConfirm:
-            'Rejeitar esta explicação? Ela deixará de aparecer no Portal do Cliente e não poderá ser reaberta.',
+        rejectTitle: 'Rejeitar esta explicação?',
+        rejectConfirm: 'Ela deixa de aparecer no Portal do Cliente e não pode ser reaberta.',
         textRequired: 'Informe o texto aprovado da explicação antes de confirmar.',
-        channelsLegend: 'Canais de entrega ao cliente',
+        channelsLegend: 'Como o cliente recebe',
     },
     readOnly: {
         approvedAt: 'Aprovada em',
@@ -42,6 +51,7 @@ export const explanationText = {
         sentAt: 'Enviada por WhatsApp em',
         textLabel: 'Texto aprovado',
         draftLabel: 'Rascunho gerado',
+        writtenBy: (model: string) => `Escrito por IA (${model})`,
     },
     guard: {
         rejected: (tokens: string[]) =>

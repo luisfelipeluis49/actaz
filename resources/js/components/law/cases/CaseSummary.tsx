@@ -1,6 +1,9 @@
+import type { ReactNode } from 'react';
+
+import { Avatar, cn, type Fact, Facts, Section } from '@/components/ui';
+
 import { caseInstanceLabels, casePhaseLabels, clientPoloLabels, formatIsoDateBR, labelFor } from '../../../i18n/cases';
 import { formatCurrencyBRL } from '../../../i18n/pt-BR';
-import { Detail, Section } from './DossierParts';
 
 /** The case fields shown on the dossier (`Cases/Show`). */
 export interface CaseView {
@@ -29,56 +32,96 @@ export interface CaseView {
     revision: number;
 }
 
-function CourtDetails({ legalCase: c }: { legalCase: CaseView }) {
-    return (
-        <>
-            <Detail label="Tribunal">{c.court ?? '—'}</Detail>
-            <Detail label="Vara / órgão julgador">{c.court_unit ?? '—'}</Detail>
-            <Detail label="Comarca / foro">{[c.district, c.state].filter(Boolean).join(' / ') || '—'}</Detail>
-            <Detail label="Instância">{labelFor(caseInstanceLabels, c.instance)}</Detail>
-            <Detail label="Fase">{labelFor(casePhaseLabels, c.phase)}</Detail>
-        </>
-    );
-}
-
-function Description({ text }: { text: string }) {
-    return (
-        <div className="mt-4 border-t border-border pt-4">
-            <h3 className="text-xs font-medium tracking-wider text-foreground-muted uppercase">
-                Descrição / observações
-            </h3>
-            <p className="mt-1 text-sm whitespace-pre-line text-foreground">{text}</p>
-        </div>
-    );
-}
-
 interface Props {
     legalCase: CaseView;
     areaLabels: Record<string, string>;
     responsibleName: string | null;
+    /** How the case ended, under what is known about it. */
+    children?: ReactNode;
 }
 
-/** "Resumo": court data (judicial) or subject, area, value, responsible and dates. */
-export default function CaseSummary({ legalCase: c, areaLabels, responsibleName }: Props) {
+type Group = { title: string; facts: (Fact | false)[]; columns?: 2 };
+
+/** `null` when the field is empty, so `Facts` says once, at the end, what is not known. */
+const known = (labels: Record<string, string>, value: string | null) => value && labelFor(labels, value);
+const day = (date: string | null) => date && <span className="tabular-nums">{formatIsoDateBR(date)}</span>;
+
+function courtFacts(c: CaseView): Group {
+    return {
+        title: 'Juízo',
+        facts: [
+            { label: 'Tribunal', value: c.court },
+            { label: 'Vara / órgão julgador', value: c.court_unit },
+            { label: 'Comarca / foro', value: [c.district, c.state].filter(Boolean).join(' / ') },
+            { label: 'Instância', value: known(caseInstanceLabels, c.instance) },
+            { label: 'Fase', value: known(casePhaseLabels, c.phase) },
+        ],
+        columns: 2,
+    };
+}
+
+function causeFacts(c: CaseView, areaLabels: Record<string, string>): Group {
     const judicial = c.case_type === 'judicial';
+    const value = c.cause_value_cents;
+    return {
+        title: judicial ? 'Causa' : 'Assunto',
+        facts: [
+            !judicial && { label: 'Assunto', value: c.subject },
+            { label: 'Área de atuação', value: known(areaLabels, c.practice_area) },
+            { label: 'Polo do cliente', value: known(clientPoloLabels, c.client_polo) },
+            {
+                label: judicial ? 'Valor da causa' : 'Valor envolvido',
+                value: value === null ? null : <span className="tabular-nums">{formatCurrencyBRL(value)}</span>,
+            },
+        ],
+    };
+}
+
+/** Without a closing date the case is simply still open, which is not a missing fact. */
+function officeFacts(c: CaseView, responsibleName: string | null): Group {
+    const responsible = responsibleName && (
+        <span className="flex items-center gap-2">
+            <Avatar name={responsibleName} />
+            {responsibleName}
+        </span>
+    );
+    return {
+        title: 'Escritório',
+        facts: [
+            { label: 'Responsável', value: responsible },
+            { label: 'Abertura', value: day(c.opened_on) },
+            Boolean(c.closed_on) && { label: 'Encerramento', value: day(c.closed_on) },
+        ],
+    };
+}
+
+const BLOCK = 'mt-5 border-t border-border pt-4';
+
+/** What is known about the case, in the three places people look for it. */
+export default function CaseSummary({ legalCase: c, areaLabels, responsibleName, children }: Props) {
+    const judicial = c.case_type === 'judicial';
+    const groups = [...(judicial ? [courtFacts(c)] : []), causeFacts(c, areaLabels), officeFacts(c, responsibleName)];
     return (
-        <Section title="Resumo" id="case-summary">
-            <dl className="grid gap-4 sm:grid-cols-2">
-                {judicial ? <CourtDetails legalCase={c} /> : <Detail label="Assunto">{c.subject ?? '—'}</Detail>}
-                <Detail label="Área de atuação">{labelFor(areaLabels, c.practice_area)}</Detail>
-                <Detail label="Polo do cliente">
-                    {c.client_polo ? labelFor(clientPoloLabels, c.client_polo) : 'Não informado'}
-                </Detail>
-                <Detail label={judicial ? 'Valor da causa' : 'Valor envolvido'}>
-                    <span className="tabular-nums">
-                        {c.cause_value_cents === null ? '—' : formatCurrencyBRL(c.cause_value_cents)}
-                    </span>
-                </Detail>
-                <Detail label="Responsável">{responsibleName ?? '—'}</Detail>
-                <Detail label="Abertura">{formatIsoDateBR(c.opened_on)}</Detail>
-                <Detail label="Encerramento">{formatIsoDateBR(c.closed_on)}</Detail>
-            </dl>
-            {c.description && <Description text={c.description} />}
+        <Section title={judicial ? 'Dados do processo' : 'Dados do caso'} id="case-summary">
+            <div className={cn('grid gap-x-8 gap-y-6 @2xl:grid-cols-2', judicial && '@3xl:grid-cols-4')}>
+                {groups.map(({ title, facts, columns }) => (
+                    <div key={title} className={cn('min-w-0', columns === 2 && 'col-span-full @3xl:col-span-2')}>
+                        <h3 className="mb-3 border-b border-border pb-2 text-[0.8125rem] font-semibold text-foreground">
+                            {title}
+                        </h3>
+                        <Facts items={facts} columns={columns ?? 1} />
+                    </div>
+                ))}
+            </div>
+            {c.description && (
+                <div className={BLOCK}>
+                    <h3 className="text-[0.8125rem] font-semibold text-foreground">Observações</h3>
+                    <p className="mt-1.5 max-w-[75ch] text-sm leading-relaxed whitespace-pre-line text-foreground">
+                        {c.description}
+                    </p>
+                </div>
+            )}
+            {children && <div className={BLOCK}>{children}</div>}
         </Section>
     );
 }

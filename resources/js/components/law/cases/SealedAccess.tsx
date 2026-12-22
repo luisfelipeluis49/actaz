@@ -1,33 +1,49 @@
-import { Form, router } from '@inertiajs/react';
+import { Form, router, useForm } from '@inertiajs/react';
 
-import {
-    Button,
-    FormField,
-    Select,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeaderCell,
-    TableRow,
-} from '@/components/ui';
+import { Lively, Swap } from '@/components/motion';
+import { Avatar, Badge, Button, FormField, Select, useConfirm } from '@/components/ui';
 
 import { formatTimestampBR } from '../../../i18n/cases';
 import type { Confidentiality } from '../CaseConfidentialityPanel';
-import { sectionLabelClass } from './SecrecyLifting';
+import FormFromButton, { FormEnd } from './FormFromButton';
+import PanelBlock from './PanelBlock';
 
-/** Where a sealed case was opened (`models::sealed_case_view::SURFACE_*`). */
-const VIEW_SURFACES: Record<string, string> = {
-    dossier: 'Dossiê',
-    case_edit: 'Edição do processo',
-    deadline: 'Prazo',
-    filing_proof: 'Comprovante de protocolo',
-    publication: 'Publicação',
-    publication_review: 'Revisão de publicação',
-};
+const strictQuestion = (strictSeal: boolean) =>
+    strictSeal
+        ? {
+              title: 'Desativar o sigilo estrito?',
+              description: 'Os sócios com gestão de sigilo voltam a ver este processo.',
+              confirmLabel: 'Desativar sigilo estrito',
+          }
+        : {
+              title: 'Ativar o sigilo estrito?',
+              description: 'Os sócios que não estão na lista deixam de ver este processo.',
+              confirmLabel: 'Ativar sigilo estrito',
+          };
 
-/** Strict secrecy toggle (#99): only the allow-list and the firm admins keep seeing the case. */
-export function StrictSealBox({
+function StrictToggle({ caseId, strictSeal }: { caseId: number; strictSeal: boolean }) {
+    const confirm = useConfirm();
+    const { transform, put, processing } = useForm({});
+    const toggle = async () => {
+        if (!(await confirm(strictQuestion(strictSeal)))) return;
+        transform(() => ({ strict: !strictSeal }));
+        put(`/erp/juridico/cases/${caseId}/sigilo-estrito`, { preserveScroll: true });
+    };
+    return (
+        <Button
+            variant="secondary"
+            size="sm"
+            aria-describedby="case-strict-seal-hint"
+            loading={processing}
+            onClick={toggle}
+        >
+            {strictSeal ? 'Desativar sigilo estrito' : 'Ativar sigilo estrito'}
+        </Button>
+    );
+}
+
+/** Strict secrecy (#99): only the allow-list and the firm admins keep seeing the case. */
+export function StrictSeal({
     caseId,
     strictSeal,
     canManage,
@@ -36,56 +52,66 @@ export function StrictSealBox({
     strictSeal: boolean;
     canManage: boolean;
 }) {
-    const toggle = () =>
-        router.put(`/erp/juridico/cases/${caseId}/sigilo-estrito`, { strict: !strictSeal }, { preserveScroll: true });
+    const state = (
+        <Badge tone={strictSeal ? 'warning' : 'neutral'}>
+            <Swap value={strictSeal}>{strictSeal ? 'Ativo' : 'Inativo'}</Swap>
+        </Badge>
+    );
     return (
-        <div className="mt-3 rounded-control border border-border bg-warning-subtle p-3">
-            <p id="case-strict-seal-hint" className="text-xs text-warning-emphasis">
+        <PanelBlock
+            title={<>Sigilo estrito {state}</>}
+            end={canManage && <StrictToggle caseId={caseId} strictSeal={strictSeal} />}
+        >
+            <p id="case-strict-seal-hint" className="max-w-[75ch] text-sm leading-relaxed text-foreground-muted">
                 Com o sigilo estrito, os sócios que não estão na lista deixam de ver o processo, seus prazos,
                 publicações, audiências e credenciais; os administradores continuam vendo. Para ativá-lo, você precisa
                 estar na lista de membros autorizados.
             </p>
-            {canManage ? (
-                <Button
-                    variant="secondary"
-                    size="sm"
-                    className="mt-2"
-                    aria-describedby="case-strict-seal-hint"
-                    aria-pressed={strictSeal}
-                    onClick={toggle}
-                >
-                    {strictSeal ? 'Desativar sigilo estrito' : 'Ativar sigilo estrito'}
-                </Button>
-            ) : (
-                <p className="mt-2 text-xs font-medium text-warning-emphasis">
-                    Autorize-se na lista abaixo para poder ativar o sigilo estrito.
+            {!canManage && (
+                <p className="mt-2 text-sm font-medium text-foreground">
+                    Autorize-se na lista acima para poder ativar o sigilo estrito.
                 </p>
             )}
-        </div>
+        </PanelBlock>
     );
 }
 
-type Members = Confidentiality['members'];
+type Member = Confidentiality['members'][number];
 
-/** The sealed case's allow-list (Art. 189 §1 CPC). The last member cannot be removed. */
-export function MemberList({ caseId, members, canManage }: { caseId: number; members: Members; canManage: boolean }) {
-    const remove = (userId: number) =>
-        router.delete(`/erp/juridico/cases/${caseId}/membros/${userId}`, { preserveScroll: true });
+function useRemoveMember(caseId: number, strictSeal: boolean) {
+    const confirm = useConfirm();
+    return async ({ user_id, name }: Member) => {
+        const sure = await confirm({
+            title: `Remover o acesso de ${name}?`,
+            description: strictSeal
+                ? 'Fora da lista, só os administradores continuam vendo este processo.'
+                : 'Fora da lista, só os sócios com gestão de sigilo e os administradores continuam vendo este processo.',
+            confirmLabel: 'Remover acesso',
+            tone: 'danger',
+        });
+        if (sure) router.delete(`/erp/juridico/cases/${caseId}/membros/${user_id}`, { preserveScroll: true });
+    };
+}
+
+function MemberList({ caseId, confidentiality: c }: { caseId: number; confidentiality: Confidentiality }) {
+    const remove = useRemoveMember(caseId, c.strict_seal);
+    const canRemove = c.can_manage_members && c.members.length > 1;
     return (
-        <ul className="mt-3 divide-y divide-border">
-            {members.map((member) => (
-                <li key={member.user_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                    <span>
-                        <span className="font-medium text-foreground">{member.name}</span>
-                        <span className="block text-xs text-foreground-muted">
+        <Lively aria-label="Membros autorizados" className="mb-3 divide-y divide-border">
+            {c.members.map((member) => (
+                <li key={member.user_id} className="flex items-center gap-3 py-2.5 text-sm">
+                    <Avatar name={member.name} size="md" />
+                    <div className="min-w-0 flex-1">
+                        <p className="font-medium text-foreground">{member.name}</p>
+                        <p className="text-xs text-foreground-muted tabular-nums">
                             Desde {formatTimestampBR(member.added_at)}
-                        </span>
-                    </span>
-                    {canManage && members.length > 1 && (
+                        </p>
+                    </div>
+                    {canRemove && (
                         <Button
-                            variant="secondary"
+                            variant="ghost"
                             size="sm"
-                            onClick={() => remove(member.user_id)}
+                            onClick={() => remove(member)}
                             aria-label={`Remover acesso de ${member.name}`}
                         >
                             Remover
@@ -93,71 +119,55 @@ export function MemberList({ caseId, members, canManage }: { caseId: number; mem
                     )}
                 </li>
             ))}
-        </ul>
+        </Lively>
     );
 }
 
-export function AddMemberForm({ caseId, candidates }: { caseId: number; candidates: Confidentiality['candidates'] }) {
+function AddMember({
+    caseId,
+    candidates,
+    onDone,
+}: {
+    caseId: number;
+    candidates: Confidentiality['candidates'];
+    onDone: () => void;
+}) {
+    const options = candidates.map(({ id, name }) => ({ value: String(id), label: name }));
     return (
         <Form
             action={`/erp/juridico/cases/${caseId}/membros`}
             method="post"
             options={{ preserveScroll: true }}
-            className="mt-3 flex flex-wrap items-end gap-2"
+            onSuccess={onDone}
+            className="space-y-4"
         >
             {({ errors, processing }) => (
                 <>
-                    <FormField
-                        id="case-member-user_id"
-                        label="Autorizar membro"
-                        error={errors.user_id}
-                        className="grow"
-                    >
-                        <Select
-                            name="user_id"
-                            options={candidates.map((person) => ({ value: String(person.id), label: person.name }))}
-                        />
+                    <FormField id="case-member-user_id" label="Autorizar membro" error={errors.user_id}>
+                        <Select name="user_id" options={options} />
                     </FormField>
-                    <Button type="submit" size="sm" disabled={processing}>
-                        Autorizar
-                    </Button>
+                    <FormEnd onCancel={onDone}>
+                        <Button type="submit" size="sm" loading={processing} loadingLabel="Autorizando…">
+                            Autorizar
+                        </Button>
+                    </FormEnd>
                 </>
             )}
         </Form>
     );
 }
 
-/** Who opened the sealed case, where and when (#99). */
-export function AccessLog({ views }: { views: Confidentiality['views'] }) {
+/** The sealed case's allow-list (Art. 189 §1 CPC). The last member cannot be removed. */
+export function Members({ caseId, confidentiality: c }: { caseId: number; confidentiality: Confidentiality }) {
     return (
-        <>
-            <h3 className={`mt-6 ${sectionLabelClass}`}>Registro de acessos</h3>
-            {views.length === 0 ? (
-                <p className="mt-2 text-sm text-foreground-muted">Nenhum acesso registrado.</p>
-            ) : (
-                <Table caption="Últimos acessos a este processo sigiloso" captionHidden wrapperClassName="mt-2">
-                    <TableHead>
-                        <tr>
-                            <TableHeaderCell>Quem</TableHeaderCell>
-                            <TableHeaderCell>Onde</TableHeaderCell>
-                            <TableHeaderCell>Quando</TableHeaderCell>
-                        </tr>
-                    </TableHead>
-                    <TableBody>
-                        {views.map((view, index) => (
-                            <TableRow key={`${view.viewed_at}-${index}`}>
-                                <TableCell>{view.user_name ?? '—'}</TableCell>
-                                <TableCell className="text-foreground-muted">
-                                    {VIEW_SURFACES[view.surface] ?? view.surface}
-                                </TableCell>
-                                <TableCell className="text-foreground-muted tabular-nums">
-                                    {formatTimestampBR(view.viewed_at)}
-                                </TableCell>
-                            </TableRow>
-                        ))}
-                    </TableBody>
-                </Table>
+        <PanelBlock title="Membros autorizados">
+            <MemberList caseId={caseId} confidentiality={c} />
+            {c.can_manage_members && c.candidates.length > 0 && (
+                <FormFromButton
+                    button="Autorizar pessoa"
+                    form={(close) => <AddMember caseId={caseId} candidates={c.candidates} onDone={close} />}
+                />
             )}
-        </>
+        </PanelBlock>
     );
 }
