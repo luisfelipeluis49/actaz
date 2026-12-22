@@ -21,8 +21,8 @@ use crate::models::{
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
 use crate::services::agent_runtime::{CaseAccess, effective_erp_ai_enabled, resolve_case, resolve_case_for_portal};
 use crate::services::agents::{
-    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider,
-    MessageRole, ModelTier,
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, JOB_CALL_BUDGET,
+    LlmProvider, MessageRole, ModelTier,
 };
 use crate::services::vault;
 

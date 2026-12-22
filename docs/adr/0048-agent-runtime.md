@@ -44,7 +44,7 @@ When the deployment or firm gate is off, the Assistente page renders a pt-BR "n√
 4. **Parallel Subagents & Budgets:**
    - Subtasks execute concurrently via `futures_util::future::join_all` bounded by a `tokio::sync::Semaphore` (max 4 concurrent subtasks).
    - Each subagent has a strict tool allowlist and a maximum of **8 tool steps** (`MAX_TOOL_STEPS = 8`).
-   - Each run enforces a wall-clock **time budget** (`DEFAULT_RUN_TIMEOUT = 60s`) and a shared atomic **token budget** (`DEFAULT_TOKEN_BUDGET = 100_000` tokens).
+   - Each run enforces a wall-clock **time budget** (`DEFAULT_RUN_TIMEOUT = 100s`, of which the last quarter belongs to the synthesiser; ADR 0046 has all the limits) and a shared atomic **token budget** (`DEFAULT_TOKEN_BUDGET = 100_000` tokens).
    - **Partial failure isolation:** One failed subagent marks its subtask `failed` without aborting sibling subtasks or the run; the synthesiser receives the failure notice and reports what is missing (`run.status = 'partial'`).
 5. **Synthesiser (`ModelTier::Balanced`):** Merges subtask outputs into a single pt-BR answer, instructed to cite record IDs (`[processo:ID]`, `[prazo:ID]`, `[publicacao:ID]`, `[financeiro:ID]`, `[documento:ID]`) for legal claims. Citations are extracted, linked to ERP routes where applicable, and uncited legal claims are flagged.
 

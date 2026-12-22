@@ -147,7 +147,7 @@ async fn assert_escalation_audited(firm_id: i64) -> laravel::Result<()> {
         .filter(
             AgentMessageRecord::firm_id.eq(firm_id)
                 & AgentMessageRecord::role.eq("subagent")
-                & AgentMessageRecord::finish_reason.eq("error"),
+                & AgentMessageRecord::finish_reason.eq("invalid_response"),
         )
         .first()
         .await?

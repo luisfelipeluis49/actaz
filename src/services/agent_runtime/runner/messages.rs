@@ -150,6 +150,15 @@ pub(super) fn stage_remaining(
         .ok_or_else(|| "time_budget_exceeded".to_string())
 }
 
+/// The request with the limits of a call inside a run: a second less than is left, so that the provider's own answer
+/// comes before the deadline, and output enough for the thoughts.
+pub(super) fn in_run(mut request: CompletionRequest, remaining: Duration) -> CompletionRequest {
+    let options = &mut request.options;
+    options.budget = Some(JOB_CALL_BUDGET.min(remaining.saturating_sub(Duration::from_secs(1))));
+    options.max_output_tokens = options.max_output_tokens.max(Some(CALL_OUTPUT_TOKENS));
+    request
+}
+
 pub(super) fn select_stage_decision(
     purpose: &RoutingPurpose,
     routing: &RunRoutingContext,
@@ -164,25 +173,27 @@ pub(super) fn select_stage_decision(
 }
 
 /// Calls the provider within `remaining`, records the message (or the failure) and returns the
-/// completion text; errors are run-level error codes.
+/// completion text; errors are run-level error codes. An answer cut at the output limit is an error.
 pub(super) async fn complete_stage(
     provider: &dyn LlmProvider,
     ctx: &MessageCtx<'_>,
-    request: &CompletionRequest,
+    request: CompletionRequest,
     remaining: Duration,
     tokens_used: &AtomicU64,
 ) -> Result<String, String> {
     let call_started = Instant::now();
-    let outcome = Box::pin(tokio::time::timeout(remaining, provider.complete(request))).await;
+    let request = in_run(request, remaining);
+    let outcome = Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await;
     let latency_ms = call_started.elapsed().as_millis() as i64;
     let (finish_reason, code) = match outcome {
         Ok(Ok(completion)) => {
             Box::pin(ctx.record_completion(&completion, latency_ms, tokens_used))
                 .await
                 .map_err(|_| "persistence_error".to_string())?;
-            return Ok(completion.content);
+            let whole = completion.whole().map_err(|error| error.run_error_code().to_string())?;
+            return Ok(whole.content);
         }
-        Ok(Err(_)) => ("error", "provider_error"),
+        Ok(Err(error)) => (error.word(), error.run_error_code()),
         Err(_) => ("timeout", "time_budget_exceeded"),
     };
     let _ = Box::pin(ctx.record_failure(latency_ms, finish_reason)).await;

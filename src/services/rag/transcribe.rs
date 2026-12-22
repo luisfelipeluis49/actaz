@@ -204,6 +204,9 @@ async fn transcription_tier(firm_id: i64, input_chars: usize) -> laravel::Result
     )
 }
 
+/// The job is stopped after a minute; the document is read before the call and the transcript stored after it.
+const TRANSCRIPTION_BUDGET: Duration = Duration::from_secs(45);
+
 fn transcription_request(tier: ModelTier, media_part: ContentPart) -> CompletionRequest {
     let instruction = "Transcreva ou extraia fielmente todo o texto ou fala deste arquivo em português (pt-BR).";
     let user_turn = AgentMessage {
@@ -227,7 +230,10 @@ fn transcription_request(tier: ModelTier, media_part: ContentPart) -> Completion
             AgentTurn::Message(user_turn),
         ],
         tools: Vec::new(),
-        options: CompletionOptions::default(),
+        options: CompletionOptions {
+            budget: Some(TRANSCRIPTION_BUDGET),
+            ..Default::default()
+        },
     }
 }
 

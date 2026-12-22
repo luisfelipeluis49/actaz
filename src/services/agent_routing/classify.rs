@@ -1,5 +1,8 @@
 use super::*;
 
+/// The classifier only refines the choice of the model, so a run does not wait longer for it.
+const CLASSIFIER_BUDGET: Duration = Duration::from_secs(10);
+
 /// Optional Fast structured-output classifier on user prompt text only (never case data).
 #[derive(Deserialize)]
 struct RawComplexity {
@@ -88,7 +91,9 @@ fn classifier_request(tier: ModelTier, prompt: &str, has_attachments: bool) -> C
         ],
         tools: Vec::new(),
         options: CompletionOptions {
-            max_output_tokens: Some(64),
+            // One word of JSON, but the thoughts before it count too.
+            max_output_tokens: Some(1024),
+            budget: Some(CLASSIFIER_BUDGET),
             response_mime_type: Some("application/json".to_string()),
             response_schema: Some(complexity_schema()),
             ..Default::default()
