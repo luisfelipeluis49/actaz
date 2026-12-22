@@ -1,188 +1,117 @@
-import { router } from '@inertiajs/react';
-import { useState, type DragEvent } from 'react';
+import type { CSSProperties } from 'react';
 
-import { Badge, type BadgeTone, cn } from '../ui';
-import { formatPlainDate } from './dates';
+import { Lively, SmoothHeight, Swap } from '../motion';
+import { cn } from '../ui';
+import { LANES, TaskCard } from './board/TaskCard';
+import { useCardDrag } from './board/useCardDrag';
+import { useMoves } from './board/useMoves';
 import { agendaStrings as t } from './strings';
-import type { TaskCard, TaskStatus } from './types';
-import { buttonClass } from './ui';
+import type { TaskCard as Task, TaskStatus } from './types';
 
-const COLUMNS: TaskStatus[] = ['todo', 'in_progress', 'done'];
+type Lane = { status: TaskStatus; column: number; tasks: Task[] };
 
-const PRIORITY_TONE: Record<TaskCard['priority'], BadgeTone> = {
-    low: 'neutral',
-    normal: 'info',
-    high: 'danger',
+/** Where something stands on the board. One column on a narrow window, so the place applies from `lg` up. */
+const at = (column: number, row: number) => ({ '--column': column, '--row': row }) as CSSProperties;
+const PLACED = 'lg:col-start-(--column) lg:row-start-(--row)';
+/** Titles in the first row, then rows as tall as the tallest card, so the columns stay even. */
+const GRID = 'relative grid gap-x-10 gap-y-2.5 p-3 lg:auto-rows-fr lg:grid-cols-3 lg:grid-rows-[auto]';
+
+/** The columns themselves, behind the cards: the one that would take the card warms up. */
+function Lanes({ over }: { over: TaskStatus | null }) {
+    return (
+        <div aria-hidden="true" className="absolute inset-0 hidden grid-cols-3 gap-4 lg:grid">
+            {LANES.map((status) => (
+                <div
+                    key={status}
+                    data-lane={status}
+                    className={cn(
+                        'rounded-card border transition-colors duration-300',
+                        over === status ? 'border-success/40 bg-success-subtle/60' : 'border-border bg-surface-subtle',
+                    )}
+                />
+            ))}
+        </div>
+    );
+}
+
+function LaneTitle({ lane: { status, column, tasks } }: { lane: Lane }) {
+    return (
+        <h2
+            data-lane={status}
+            style={at(column, 1)}
+            className={cn('flex items-baseline justify-between px-1 pt-1 text-sm font-semibold', PLACED)}
+        >
+            {t.statuses[status]}{' '}
+            <Swap value={tasks.length} className="font-normal text-foreground-muted tabular-nums">
+                {tasks.length}
+            </Swap>
+        </h2>
+    );
+}
+
+function EmptyLane({ lane: { status, column } }: { lane: Lane }) {
+    return (
+        <p
+            data-lane={status}
+            style={at(column, 2)}
+            className={cn(
+                'grid min-h-24 place-items-center rounded-card border border-dashed border-border-strong px-4 text-center text-[0.8125rem] text-foreground-muted',
+                PLACED,
+            )}
+        >
+            {t.board.empty[status]}
+        </p>
+    );
+}
+
+type Props = {
+    tasks: Task[];
+    today: string;
+    showArea: boolean;
+    canManage: boolean;
+    onOpen: (task: Task) => void;
 };
 
-interface Props {
-    tasks: TaskCard[];
-    canManage: boolean;
-    onEdit: (task: TaskCard) => void;
-}
+/**
+ * Tasks in three columns. All cards are children of one list, so a card that changes column is the same
+ * card on its way there. It moves by drag and drop or from its menu.
+ */
+export default function TaskBoard({ tasks, ...card }: Props) {
+    const { shown, move, last, news } = useMoves(tasks);
+    const { drag, cardProps, boardProps } = useCardDrag(move);
+    const statusOf = (task: Task) => (drag?.over && drag.task.id === task.id ? drag.over : task.status);
 
-type Move = (task: TaskCard, status: TaskStatus) => void;
-
-function TaskDetails({ task }: { task: TaskCard }) {
-    return (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-foreground-muted">
-            <dt className="sr-only">{t.filters.area}</dt>
-            <dd className="col-span-2">{t.areas[task.area]}</dd>
-            <dt>{t.board.due}:</dt>
-            <dd className="tabular-nums">{task.due_on ? formatPlainDate(task.due_on) : t.board.noDue}</dd>
-            <dt>{t.filters.assignee}:</dt>
-            <dd>{task.assignee_name ?? t.board.unassigned}</dd>
-            {task.case_title && (
-                <>
-                    <dt>{t.filters.case}:</dt>
-                    <dd>{task.case_title}</dd>
-                </>
-            )}
-        </dl>
-    );
-}
-
-function TaskActions({ task, move, onEdit }: { task: TaskCard; move: Move; onEdit: (task: TaskCard) => void }) {
-    return (
-        <div className="flex flex-wrap gap-1">
-            {COLUMNS.filter((target) => target !== task.status).map((target) => (
-                <button
-                    key={target}
-                    type="button"
-                    className={buttonClass.small}
-                    aria-label={`${t.actions.moveTo(t.statuses[target])}: ${task.title}`}
-                    onClick={() => move(task, target)}
-                >
-                    {t.actions.moveTo(t.statuses[target])}
-                </button>
-            ))}
-            <button
-                type="button"
-                className={buttonClass.small}
-                aria-label={`${t.actions.edit}: ${task.title}`}
-                onClick={() => onEdit(task)}
-            >
-                {t.actions.edit}
-            </button>
-        </div>
-    );
-}
-
-interface CardProps {
-    task: TaskCard;
-    canManage: boolean;
-    move: Move;
-    onEdit: (task: TaskCard) => void;
-}
-
-/** Kanban card: always solid. */
-function TaskBoardCard({ task, canManage, move, onEdit }: CardProps) {
-    const done = task.status === 'done';
-    return (
-        <li
-            draggable={canManage}
-            onDragStart={(event) => event.dataTransfer.setData('text/plain', String(task.id))}
-            className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3 shadow-elev-1"
-        >
-            <div className="flex items-start justify-between gap-2">
-                <h3
-                    className={cn(
-                        'text-sm font-medium',
-                        done ? 'text-foreground-muted line-through' : 'text-foreground',
-                    )}
-                >
-                    {task.title}
-                </h3>
-                <Badge tone={PRIORITY_TONE[task.priority]} className="shrink-0">
-                    {t.priorities[task.priority]}
-                </Badge>
-            </div>
-            <TaskDetails task={task} />
-            {canManage && <TaskActions task={task} move={move} onEdit={onEdit} />}
-        </li>
-    );
-}
-
-interface ColumnProps extends Omit<CardProps, 'task'> {
-    status: TaskStatus;
-    tasks: TaskCard[];
-    dragOver: boolean;
-    setDragOver: (status: TaskStatus | null) => void;
-    onDrop: (event: DragEvent<HTMLElement>, status: TaskStatus) => void;
-}
-
-function TaskColumn({ status, tasks, dragOver, setDragOver, onDrop, ...card }: ColumnProps) {
-    const headingId = `column-${status}`;
-    return (
-        <section
-            aria-labelledby={headingId}
-            onDragOver={(event) => {
-                if (card.canManage) {
-                    event.preventDefault();
-                    setDragOver(status);
-                }
-            }}
-            onDragLeave={() => setDragOver(null)}
-            onDrop={(event) => card.canManage && onDrop(event, status)}
-            className={cn(
-                'flex min-h-48 flex-col gap-3 rounded-card border bg-surface-subtle p-3',
-                dragOver ? 'border-ring ring-2 ring-ring/40' : 'border-border',
-            )}
-        >
-            <h2 id={headingId} className="flex items-center justify-between text-sm font-semibold text-foreground">
-                {t.statuses[status]}
-                <span className="rounded-pill bg-surface px-2 py-0.5 text-xs text-foreground-muted tabular-nums">
-                    {tasks.length}
-                </span>
-            </h2>
-            {tasks.length === 0 && <p className="text-xs text-foreground-muted">{t.board.empty}</p>}
-            <ul className="flex flex-col gap-2">
-                {tasks.map((task) => (
-                    <TaskBoardCard key={task.id} task={task} {...card} />
-                ))}
-            </ul>
-        </section>
-    );
-}
-
-/** Kanban board. Cards move with drag and drop or with the per-card buttons (keyboard friendly). */
-export default function TaskBoard({ tasks, canManage, onEdit }: Props) {
-    const [dragOver, setDragOver] = useState<TaskStatus | null>(null);
-
-    const move: Move = (task, status) => {
-        if (task.status === status) {
-            return;
-        }
-        router.patch(`/erp/agenda/tasks/${task.id}/status`, { status }, { preserveScroll: true, preserveState: true });
-    };
-
-    const onDrop = (event: DragEvent<HTMLElement>, status: TaskStatus) => {
-        event.preventDefault();
-        setDragOver(null);
-        const task = tasks.find((candidate) => String(candidate.id) === event.dataTransfer.getData('text/plain'));
-        if (task) {
-            move(task, status);
-        }
+    const laneOf = (status: TaskStatus, i: number) => {
+        const lane = { status, column: i + 1, tasks: shown.filter((task) => statusOf(task) === status) };
+        const cards = lane.tasks.map((task, row) => {
+            const held = drag?.task.id === task.id;
+            return (
+                <TaskCard
+                    key={task.id}
+                    data-lane={status}
+                    style={at(lane.column, row + 2)}
+                    className={cn('relative', PLACED, (held || last === task.id) && 'z-10')}
+                    task={{ ...task, status }}
+                    held={held}
+                    onMove={move}
+                    {...card}
+                    {...(card.canManage && cardProps(task))}
+                />
+            );
+        });
+        const empty = cards.length === 0 && <EmptyLane key={`empty-${status}`} lane={lane} />;
+        return [<LaneTitle key={status} lane={lane} />, empty, ...cards];
     };
 
     return (
-        <div className="flex flex-col gap-3">
-            {canManage && <p className="text-xs text-foreground-muted">{t.board.dropHint}</p>}
-            <div className="grid gap-4 lg:grid-cols-3">
-                {COLUMNS.map((status) => (
-                    <TaskColumn
-                        key={status}
-                        status={status}
-                        tasks={tasks.filter((task) => task.status === status)}
-                        dragOver={dragOver === status}
-                        setDragOver={setDragOver}
-                        onDrop={onDrop}
-                        canManage={canManage}
-                        move={move}
-                        onEdit={onEdit}
-                    />
-                ))}
-            </div>
-        </div>
+        <SmoothHeight {...boardProps} className="relative lg:min-h-[calc(100dvh-20rem)]">
+            <Lanes over={drag?.over ?? null} />
+            <Lively as="div" className={GRID}>
+                {LANES.flatMap(laneOf)}
+            </Lively>
+            <p role="status" className="sr-only">
+                {news}
+            </p>
+        </SmoothHeight>
     );
 }

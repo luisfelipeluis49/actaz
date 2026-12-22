@@ -1,134 +1,54 @@
-import { FormField, Input, Select } from '../../ui';
-import { legendClass } from '../DeadlineFields';
+import type { ReactNode } from 'react';
+
+import { Reveal, Swap } from '../../motion';
+import { FormField, Input, Notice, Section, Segmented, Select } from '../../ui';
+import { UNITS } from '../DeadlineFields';
+import { WIDE } from '../FormDialog';
 import { choiceClass, InlineError } from '../surface';
-import { type CaseOption, type CourtOption, NATURES, PORTAL_TRIGGERS, PRESETS } from './options';
+import { type CaseOption, type CourtOption, KINDS, type MemberOption, NATURES, PRESETS } from './options';
+import { RareFields } from './RareFields';
 import type { DeadlineCreateForm } from './useDeadlineCreateForm';
 
-/** Field groups of the "Novo prazo" form, each bound to the shared form hook. */
+/** The three questions of "Novo prazo", each bound to the shared form hook. */
 
 type Props = { f: DeadlineCreateForm };
 
-export function CaseAndTitleFields({ f, cases }: Props & { cases: CaseOption[] }) {
-    const { data, setData, errors } = f.form;
+function Group({ title, children }: { title: string; children: ReactNode }) {
     return (
-        <>
-            <FormField id="legal_case_id" label="Processo" error={errors.legal_case_id}>
-                <Select
-                    value={data.legal_case_id}
-                    onChange={(e) => setData('legal_case_id', e.target.value)}
-                    placeholder="Selecione…"
-                    required
-                    options={cases.map((c) => ({
-                        value: String(c.id),
-                        label: c.case_number ? `${c.case_number} — ${c.title}` : c.title,
-                    }))}
-                />
-            </FormField>
-            <FormField
-                id="preset"
-                label="Modelo (opcional)"
-                hint="Preenche tipo, natureza e duração. A memória de cálculo mostra a data original e a prorrogada."
-            >
-                <Select value={f.preset} onChange={(e) => f.choosePreset(e.target.value)} placeholder="Nenhum">
-                    {PRESETS.map((p) => (
-                        <option key={p.value} value={p.value}>
-                            {p.label}
-                        </option>
-                    ))}
-                </Select>
-            </FormField>
-            <FormField id="title" label="Título" error={errors.title}>
-                <Input value={data.title} onChange={(e) => setData('title', e.target.value)} maxLength={255} required />
-            </FormField>
-        </>
+        <Section variant="plain" title={title} className="p-5 not-first:border-t not-first:border-border sm:p-6">
+            <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">{children}</div>
+        </Section>
     );
 }
 
-export function TriggerFields({ f }: Props) {
-    const { data, setData, errors } = f.form;
+function KindField({ f }: Props) {
+    const { data, errors } = f.form;
+    const hint = KINDS.find(({ value }) => value === data.kind)?.hint;
     return (
-        <div className="grid gap-4 sm:grid-cols-2">
-            <FormField id="trigger_kind" label="Marco inicial" error={errors.trigger_kind}>
-                <Select
-                    value={data.trigger_kind}
-                    onChange={(e) => setData('trigger_kind', e.target.value)}
-                    options={f.triggers}
-                />
-            </FormField>
-            <FormField id="trigger_date" label="Data do marco inicial" error={errors.trigger_date}>
-                <Input
-                    type="date"
-                    value={data.trigger_date}
-                    onChange={(e) => setData('trigger_date', e.target.value)}
-                    required
-                />
-            </FormField>
+        <div className="flex flex-col items-start gap-1.5">
+            <span aria-hidden="true" className="text-sm font-medium">
+                Tipo de prazo
+            </span>
+            <Segmented label="Tipo de prazo" value={data.kind} options={KINDS} onChange={f.setKind} />
+            <p className="text-sm text-foreground-muted">
+                <Swap value={hint}>{hint}</Swap>
+            </p>
+            <InlineError id="kind-error" error={errors.kind} role="alert" />
         </div>
     );
 }
 
-export function StfNotice({ f }: Props) {
-    const { data, setData } = f.form;
+function PresetField({ f }: Props) {
     return (
-        <div className="space-y-2 rounded-control border border-warning bg-warning-subtle p-3 text-sm text-warning-emphasis">
-            <p id="stf-note">
-                No STF, &quot;DJ do dia&quot; é tratado como data de publicação (Res. STF 700/2020, art. 3º); confirme a
-                data de publicação na certidão do DJe.
-            </p>
-            <div className="flex items-start gap-2">
-                <input
-                    id="personal_intimation"
-                    type="checkbox"
-                    checked={data.personal_intimation}
-                    onChange={(e) => setData('personal_intimation', e.target.checked)}
-                    aria-describedby="personal_intimation-hint"
-                    className={`${choiceClass} mt-1`}
-                />
-                <div>
-                    <label htmlFor="personal_intimation" className="font-medium">
-                        Parte com prerrogativa de intimação pessoal
-                    </label>
-                    <p id="personal_intimation-hint" className="text-xs">
-                        Fazenda Pública, Ministério Público ou Defensoria (Res. STF 700/2020, art. 3º, § 2º). Só então a
-                        intimação pelo portal pode ser o marco inicial.
-                    </p>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-export function PortalFieldset({ f }: Props) {
-    const { data, setData, errors } = f.form;
-    return (
-        <fieldset className="space-y-3 rounded-control border border-border p-3">
-            <legend className="px-1 text-sm font-medium text-foreground">Mesma intimação pelo portal (opcional)</legend>
-            <p id="alternate-hint" className="text-xs text-foreground-muted">
-                Se o ato também foi intimado pelo portal do tribunal, informe aqui: as duas datas são calculadas e a
-                mais cedo é adotada (Tema 1.180 STJ × Res. CNJ 455/2022).
-            </p>
-            <div className="grid gap-4 sm:grid-cols-2">
-                <FormField
-                    id="alternate_trigger_kind"
-                    label="Tipo da intimação pelo portal"
-                    error={errors.alternate_trigger_kind}
-                >
-                    <Select
-                        value={data.alternate_trigger_kind}
-                        onChange={(e) => setData('alternate_trigger_kind', e.target.value)}
-                        placeholder="Não houve"
-                        options={PORTAL_TRIGGERS}
-                    />
-                </FormField>
-                <FormField id="alternate_trigger_date" label="Data no portal" error={errors.alternate_trigger_date}>
-                    <Input
-                        type="date"
-                        value={data.alternate_trigger_date}
-                        onChange={(e) => setData('alternate_trigger_date', e.target.value)}
-                    />
-                </FormField>
-            </div>
-        </fieldset>
+        <FormField id="preset" label="Modelo (opcional)" hint="Preenche tipo, natureza e duração.">
+            <Select
+                value={f.preset}
+                onChange={(e) => f.choosePreset(e.target.value)}
+                placeholder="Nenhum"
+                className="truncate"
+                options={PRESETS.map(({ value, label }) => ({ value, label }))}
+            />
+        </FormField>
     );
 }
 
@@ -136,7 +56,10 @@ function NatureOption({ f, nature }: Props & { nature: (typeof NATURES)[number] 
     const { data, setData } = f.form;
     const id = `substantive_nature-${nature.value}`;
     return (
-        <div className="flex items-start gap-2">
+        <label
+            htmlFor={id}
+            className="flex cursor-pointer items-start gap-3 rounded-card border border-border p-4 transition-colors duration-300 hover:border-border-strong has-checked:border-accent/50 has-checked:bg-success-subtle/40"
+        >
             <input
                 id={id}
                 type="radio"
@@ -144,56 +67,177 @@ function NatureOption({ f, nature }: Props & { nature: (typeof NATURES)[number] 
                 value={nature.value}
                 checked={data.substantive_nature === nature.value}
                 onChange={() => setData('substantive_nature', nature.value)}
+                aria-labelledby={`${id}-label`}
                 aria-describedby={`${id}-hint`}
-                className={`${choiceClass} mt-1`}
+                className={`${choiceClass} mt-0.5`}
             />
-            <div>
-                <label htmlFor={id} className="font-medium text-foreground">
+            <span className="text-sm">
+                <span id={`${id}-label`} className="font-medium">
                     {nature.label}
-                </label>
-                <p id={`${id}-hint`} className="text-xs text-foreground-muted">
+                </span>
+                <span id={`${id}-hint`} className="mt-1 block text-[0.8125rem] leading-relaxed text-foreground-muted">
                     {nature.hint}
-                </p>
-            </div>
+                </span>
+            </span>
+        </label>
+    );
+}
+
+function NatureField({ f }: Props) {
+    const error = f.form.errors.substantive_nature;
+    return (
+        <Reveal className={WIDE}>
+            <fieldset aria-describedby={error ? 'substantive_nature-error' : undefined}>
+                <legend className="mb-2 text-sm font-medium">Natureza do prazo material</legend>
+                <div className="grid gap-3">
+                    {NATURES.map((nature) => (
+                        <NatureOption key={nature.value} f={f} nature={nature} />
+                    ))}
+                </div>
+                <InlineError id="substantive_nature-error" error={error} role="alert" />
+            </fieldset>
+        </Reveal>
+    );
+}
+
+export function WhatItIs({ f, cases }: Props & { cases: CaseOption[] }) {
+    const { data, setData, errors } = f.form;
+    return (
+        <Group title="O que é">
+            <FormField id="legal_case_id" label="Processo" error={errors.legal_case_id} required className={WIDE}>
+                <Select
+                    value={data.legal_case_id}
+                    onChange={(e) => setData('legal_case_id', e.target.value)}
+                    placeholder="Selecione…"
+                    className="truncate"
+                    options={cases.map((c) => ({
+                        value: String(c.id),
+                        label: c.case_number ? `${c.case_number} — ${c.title}` : c.title,
+                    }))}
+                />
+            </FormField>
+            <FormField id="title" label="Título" error={errors.title} required className={WIDE}>
+                <Input value={data.title} onChange={(e) => setData('title', e.target.value)} maxLength={255} />
+            </FormField>
+            <KindField f={f} />
+            <PresetField f={f} />
+            {data.kind === 'substantive' && <NatureField f={f} />}
+        </Group>
+    );
+}
+
+function LengthFields({ f }: Props) {
+    const { data, setData, errors } = f.form;
+    return (
+        <div
+            className={`${WIDE} grid gap-x-4 gap-y-5 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,0.7fr)_minmax(0,1.15fr)]`}
+        >
+            <FormField id="trigger_date" label="Data do marco" error={errors.trigger_date} required>
+                <Input
+                    type="date"
+                    value={data.trigger_date}
+                    onChange={(e) => setData('trigger_date', e.target.value)}
+                />
+            </FormField>
+            <FormField id="length" label="Duração" error={errors.length} required>
+                <Input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={data.length}
+                    onChange={(e) => setData('length', e.target.value)}
+                />
+            </FormField>
+            <FormField id="unit" label="Unidade" error={errors.unit}>
+                <Select
+                    value={data.unit}
+                    onChange={(e) => setData('unit', e.target.value)}
+                    options={UNITS[data.kind]}
+                />
+            </FormField>
         </div>
     );
 }
 
-export function NatureFieldset({ f }: Props) {
-    const error = f.form.errors.substantive_nature;
+function StfNotice({ f }: Props) {
+    const { data, setData } = f.form;
     return (
-        <fieldset aria-describedby={error ? 'substantive_nature-error' : undefined}>
-            <legend className={legendClass}>Natureza do prazo material</legend>
-            <div className="mt-2 space-y-3 text-sm">
-                {NATURES.map((nature) => (
-                    <NatureOption key={nature.value} f={f} nature={nature} />
-                ))}
-            </div>
-            <InlineError id="substantive_nature-error" error={error} />
-        </fieldset>
+        <Reveal className={WIDE}>
+            <Notice tone="warning">
+                <p id="stf-note">
+                    No STF, &quot;DJ do dia&quot; é tratado como data de publicação (Res. STF 700/2020, art. 3º);
+                    confirme a data de publicação na certidão do DJe.
+                </p>
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5">
+                    <input
+                        id="personal_intimation"
+                        type="checkbox"
+                        checked={data.personal_intimation}
+                        onChange={(e) => setData('personal_intimation', e.target.checked)}
+                        aria-labelledby="personal_intimation-label"
+                        aria-describedby="personal_intimation-hint"
+                        className={`${choiceClass} mt-0.5`}
+                    />
+                    <span>
+                        <span id="personal_intimation-label" className="font-medium">
+                            Parte com prerrogativa de intimação pessoal
+                        </span>
+                        <span id="personal_intimation-hint" className="mt-0.5 block text-[0.8125rem] leading-relaxed">
+                            Fazenda Pública, Ministério Público ou Defensoria (Res. STF 700/2020, art. 3º, § 2º). Só
+                            então a intimação pelo portal pode ser o marco inicial.
+                        </span>
+                    </span>
+                </label>
+            </Notice>
+        </Reveal>
     );
 }
 
-export function CourtField({ f, courts }: Props & { courts: CourtOption[] }) {
+export function CountsFrom({ f, courts }: Props & { courts: CourtOption[] }) {
     const { data, setData, errors } = f.form;
-    const caseCourt = f.selectedCase?.court_ref;
     return (
-        <FormField
-            id="court_ref"
-            label="Tribunal"
-            error={errors.court_ref}
-            hint={
-                caseCourt
-                    ? `Sem seleção, usa o tribunal do número CNJ do processo: ${caseCourt}.`
-                    : 'O calendário forense do tribunal escolhido entra no cálculo.'
-            }
-        >
-            <Select
-                value={data.court_ref}
-                onChange={(e) => setData('court_ref', e.target.value)}
-                placeholder="Tribunal não informado"
-                options={courts.map((c) => ({ value: c.code, label: c.label }))}
-            />
-        </FormField>
+        <Group title="De onde conta">
+            <FormField id="trigger_kind" label="Marco inicial" error={errors.trigger_kind} className={WIDE}>
+                <Select
+                    value={data.trigger_kind}
+                    onChange={(e) => setData('trigger_kind', e.target.value)}
+                    className="truncate"
+                    options={f.triggers}
+                />
+            </FormField>
+            {f.stf && <StfNotice f={f} />}
+            <LengthFields f={f} />
+            <RareFields f={f} courts={courts} />
+        </Group>
+    );
+}
+
+export function WhoCares({ f, members }: Props & { members: MemberOption[] }) {
+    const { data, setData, errors } = f.form;
+    return (
+        <Group title="Quem cuida">
+            <FormField id="assignee_id" label="Responsável" error={errors.assignee_id}>
+                <Select
+                    value={data.assignee_id}
+                    onChange={(e) => setData('assignee_id', e.target.value)}
+                    placeholder="Sem responsável"
+                    options={members.map(({ id, name }) => ({ value: String(id), label: name }))}
+                />
+            </FormField>
+            <FormField
+                id="soft_offset_days"
+                label="Prazo interno"
+                error={errors.soft_offset_days}
+                hint="Dias úteis antes do prazo fatal."
+            >
+                <Input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={data.soft_offset_days}
+                    onChange={(e) => setData('soft_offset_days', e.target.value)}
+                />
+            </FormField>
+        </Group>
     );
 }

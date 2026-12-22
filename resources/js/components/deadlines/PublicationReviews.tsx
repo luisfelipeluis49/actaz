@@ -1,7 +1,9 @@
 import { Link } from '@inertiajs/react';
 
-import { buttonClasses } from '../ui';
-import { formatPlainDateBR } from './CalculationTrail';
+import { Badge, buttonClasses } from '../ui';
+import { formatPlainDateBR } from './calculation';
+import { DatedRow } from './DatedRow';
+import { AttentionIcon, DecisionSection } from './DecisionSection';
 
 /** A deadline whose source publication was cancelled or changed, awaiting a lawyer's decision (#91). */
 export interface PublicationReviewRow {
@@ -23,6 +25,7 @@ export const publicationReviewStrings = {
         cancelled: 'Publicação de origem cancelada — revisão pendente',
         changed: 'Publicação de origem alterada — revisão pendente',
     },
+    badge: { cancelled: 'Publicação cancelada', changed: 'Publicação alterada' },
     sectionTitle: 'Publicações de origem canceladas ou alteradas',
     sectionIntro:
         'A fonte cancelou ou alterou a publicação que originou estes prazos. Nada foi alterado: decida para cada prazo se ele deve ser mantido, recalculado ou cancelado.',
@@ -62,32 +65,40 @@ export function PublicationReviewWarning({
     return (
         <Link
             href={reviewPath(reviewId)}
-            className="ax-focus-ring mt-1 inline-flex items-center gap-1 rounded-control border border-danger bg-danger-subtle px-2 py-0.5 text-xs font-medium text-danger-emphasis hover:underline"
+            className="ax-focus-ring relative z-10 mt-1.5 inline-flex items-center gap-1.5 rounded-pill bg-danger-subtle px-2.5 py-0.5 text-xs font-medium text-danger-emphasis underline-offset-2 hover:underline"
         >
-            <span aria-hidden="true">⚠</span>
+            <AttentionIcon />
             {text}
         </Link>
     );
 }
 
 function ReviewItem({ review }: { review: PublicationReviewRow }) {
+    const { fatal_deadline, deadline_title, case_label, tribunal, kind } = review;
     return (
-        <li className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4 text-foreground">
-            <div>
-                <p className="font-medium">
-                    {review.deadline_title} <span className="text-foreground-muted">— {review.case_label}</span>
-                </p>
-                <p className="text-sm text-danger">{publicationReviewStrings.kind[review.kind]}</p>
-                <p className="text-xs text-foreground-muted">
-                    {review.tribunal} · Prazo fatal atual:{' '}
-                    <span className="tabular-nums">{formatPlainDateBR(review.fatal_deadline)}</span>
-                </p>
-            </div>
-            <Link href={reviewPath(review.id)} className={buttonClasses('primary', 'sm')}>
-                {publicationReviewStrings.review}
-                <span className="sr-only">: {review.deadline_title}</span>
-            </Link>
-        </li>
+        <DatedRow
+            date={{
+                day: fatal_deadline,
+                tone: 'danger',
+                label: `Prazo fatal atual: ${formatPlainDateBR(fatal_deadline)}`,
+            }}
+            name={deadline_title}
+            href={reviewPath(review.id)}
+            detail={
+                <>
+                    <span className="font-mono">{case_label}</span> · {tribunal} · Prazo fatal atual:{' '}
+                    <span className="tabular-nums">{formatPlainDateBR(fatal_deadline)}</span>
+                </>
+            }
+            end={
+                <Link href={reviewPath(review.id)} className={buttonClasses('secondary', 'sm')}>
+                    {publicationReviewStrings.review}
+                    <span className="sr-only">: {deadline_title}</span>
+                </Link>
+            }
+        >
+            <Badge tone={kind === 'cancelled' ? 'danger' : 'warning'}>{publicationReviewStrings.badge[kind]}</Badge>
+        </DatedRow>
     );
 }
 
@@ -98,19 +109,15 @@ export default function PublicationReviews({ reviews }: { reviews: PublicationRe
     }
 
     return (
-        <section
-            aria-labelledby="publication-reviews-title"
-            className="mb-6 rounded-card border border-danger bg-danger-subtle p-5"
+        <DecisionSection
+            tone="danger"
+            title={publicationReviewStrings.sectionTitle}
+            count={reviews.length}
+            intro={publicationReviewStrings.sectionIntro}
         >
-            <h2 id="publication-reviews-title" className="text-base font-semibold text-danger-emphasis">
-                {publicationReviewStrings.sectionTitle} ({reviews.length})
-            </h2>
-            <p className="mt-1 text-sm text-danger-emphasis">{publicationReviewStrings.sectionIntro}</p>
-            <ul className="mt-4 space-y-3">
-                {reviews.map((review) => (
-                    <ReviewItem key={review.id} review={review} />
-                ))}
-            </ul>
-        </section>
+            {reviews.map((review) => (
+                <ReviewItem key={review.id} review={review} />
+            ))}
+        </DecisionSection>
     );
 }
