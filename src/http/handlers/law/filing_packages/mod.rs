@@ -10,7 +10,7 @@ use crate::models::filing_package::{
 };
 use crate::models::{FilingPackage, Firm, LegalCase, User};
 use crate::services::court_filing::checklist::profile_for_code;
-use crate::services::court_filing::{CLOUD_A3_AVAILABLE, runnable_channels_for};
+use crate::services::court_filing::{CLOUD_A3_AVAILABLE, ChannelCapabilitySource, runnable_channels_with_caps};
 
 mod read;
 mod write;
@@ -209,10 +209,11 @@ pub(super) struct BotFilingView {
 pub(super) async fn load_bot_filing(
     firm: &Firm,
     user_id: i64,
-    court_code: &str,
-    court_system: &str,
+    package: &FilingPackage,
+    caps: &dyn ChannelCapabilitySource,
 ) -> laravel::Result<BotFilingView> {
-    let availability = runnable_channels_for(court_code, court_system, firm, user_id).await?;
+    let availability =
+        runnable_channels_with_caps(&package.court_code, &package.court_system, firm, user_id, caps).await?;
     let actor_credentials = availability
         .runnable_credentials
         .into_iter()

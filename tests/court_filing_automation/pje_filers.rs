@@ -68,7 +68,14 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
     assert_eq!(transport_ok.recorded_calls()[0].auth_kind, "a1_pfx");
 
     let pkg2 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Rate Limit").await?;
-    assert_handoff(&fx, &pkg2, &filer_ok, "court_rate_limited").await?;
+    let rate_out = submit_filing(&pkg2, &fx.legal_case, &fx.lawyer, pkg2.revision, None, &filer_ok).await?;
+    assert!(matches!(
+        rate_out,
+        SubmitOutcome::Failed { ref error_code, ref package, .. }
+            if error_code == "court_rate_limited"
+                && package.status == "confirmed"
+                && !package.handoff_requires_court_check
+    ));
 
     let pkg3 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Block").await?;
     let filer_block = PjeMniCourtFiler::new(

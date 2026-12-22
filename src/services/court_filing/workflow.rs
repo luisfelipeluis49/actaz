@@ -17,7 +17,8 @@ use super::workflow_helpers::{
     reject_submitting, reject_terminal, resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
-pub use super::workflow_submit::{SubmitOutcome, submit_filing};
+use super::workflow_recovery::has_unresolved_case_handoff_tx;
+pub use super::workflow_submit::{SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_timeout};
 
 pub struct CreatePackageInput {
     pub title: String,
@@ -252,6 +253,7 @@ async fn confirm_package_tx(
     reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
     ensure_confirmable(&locked)?;
+    ensure_no_unresolved_case_handoff(tx, &locked).await?;
     let cnj_digits = parse_package_cnj_digits(&locked)?;
     let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
     let manifest = compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &attachments);
@@ -273,6 +275,16 @@ async fn confirm_package_tx(
     .update()
     .await?;
     Ok((manifest, require_double))
+}
+
+async fn ensure_no_unresolved_case_handoff(tx: &mut Transaction<'_>, locked: &FilingPackage) -> laravel::Result<()> {
+    if has_unresolved_case_handoff_tx(tx, locked.firm_id, locked.legal_case_id, locked.id).await? {
+        return Err(invalid(
+            "handoff",
+            "Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal (inclusive cancelado). Registre a conferência no tribunal antes de confirmar este pacote.",
+        ));
+    }
+    Ok(())
 }
 
 pub async fn double_check_package(

@@ -10,6 +10,7 @@ import {
     canRecordManualReceipt,
     type FilingAccess,
     isReviewer,
+    isTerminal,
     readyForManualReceipt,
 } from './workflow';
 
@@ -134,7 +135,7 @@ function FiledRecord({ pkg }: { pkg: PackageDetail }) {
 }
 
 function Pending({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (pkg.status === 'handoff_required' && pkg.protocol_number) {
+    if (!isTerminal(pkg.status) && pkg.protocol_number) {
         return (
             <Notice tone="warning" data-filing="handoff-protocol">
                 {t.receipt.savedProtocolNotice(pkg.protocol_number)}
@@ -147,10 +148,12 @@ function Pending({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) 
     return null;
 }
 
-function receiptDescription(status: string): string | undefined {
-    if (status === 'filed') return undefined;
-    if (status === 'handoff_required') return t.receipt.handoffDescription;
-    if (status === 'submitting') return t.receipt.submittingDescription;
+function receiptDescription(pkg: PackageDetail): string | undefined {
+    if (pkg.status === 'filed') return undefined;
+    if (pkg.status === 'submitting') return t.receipt.submittingDescription;
+    if (pkg.status === 'handoff_required' || pkg.handoff_requires_court_check || pkg.case_unresolved_handoff) {
+        return t.receipt.handoffDescription;
+    }
     return t.receipt.description;
 }
 
@@ -161,7 +164,7 @@ export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; acce
         <SectionCard
             id="filing-receipt"
             title={t.receipt.title}
-            description={receiptDescription(pkg.status)}
+            description={receiptDescription(pkg)}
             className="space-y-4"
         >
             {pkg.status === 'filed' ? <FiledRecord pkg={pkg} /> : <Pending pkg={pkg} access={access} />}

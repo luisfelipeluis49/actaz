@@ -28,9 +28,9 @@ pub mod workflow_recovery;
 mod workflow_submit;
 
 pub use availability::{
-    CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, PJE_BROWSER_IMPLEMENTED, PJE_MNI_IMPLEMENTED,
-    ensure_channel_runnable, ensure_credential_runnable, evaluate_availability, is_pje_court_system,
-    runnable_channels_for,
+    CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, ChannelCapabilitySource, PJE_BROWSER_IMPLEMENTED,
+    PJE_MNI_IMPLEMENTED, RuntimeChannelCapabilities, ensure_channel_runnable, ensure_credential_runnable,
+    evaluate_availability, is_pje_court_system, runnable_channels_for, runnable_channels_with_caps,
 };
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
@@ -48,10 +48,14 @@ pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, sh
 pub use reseal::reseal_for_case;
 pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
-    AttachDocumentInput, CreatePackageInput, SubmitOutcome, attach_document, cancel_package, confirm_package,
-    create_package, double_check_package, remove_attachment, run_preflight, submit_filing,
+    AttachDocumentInput, CreatePackageInput, SUBMIT_TIMEOUT_SECS, SubmitOutcome, attach_document, cancel_package,
+    confirm_package, create_package, double_check_package, remove_attachment, run_preflight, submit_filing,
+    submit_filing_with_timeout,
 };
-pub use workflow_recovery::{STALE_SUBMITTING_MINUTES, record_handoff_court_check, recover_stale_submitting_packages};
+pub use workflow_recovery::{
+    STALE_SUBMITTING_MINUTES, UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,
+    recover_stale_submitting_packages,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

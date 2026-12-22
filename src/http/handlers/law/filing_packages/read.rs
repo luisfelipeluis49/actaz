@@ -17,6 +17,7 @@ use crate::models::{
     VaultDocument,
 };
 use crate::services::court_filing::checklist::profile_for_code;
+use crate::services::court_filing::{ChannelCapabilitySource, UnresolvedCaseHandoff, find_unresolved_case_handoff};
 use crate::services::vault;
 
 use super::{
@@ -62,6 +63,7 @@ struct PackageAuditFields {
     court_checked_by_user_id: Option<i64>,
     court_checked_by_name: Option<String>,
     court_checked_at: Option<Timestamp>,
+    case_unresolved_handoff: Option<UnresolvedCaseHandoff>,
     revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -190,7 +192,11 @@ async fn load_filtered_packages(
         .await
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, Params(package_id): Params<i64>) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(package_id): Params<i64>,
+    caps: Inject<dyn ChannelCapabilitySource>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::view, &package).await?;
@@ -204,7 +210,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(package_id): 
     let can_double_check =
         FilingPackagePolicy::double_check(&user, &package).await && package.confirmed_by_user_id != Some(user.id);
     let detail = build_detail_view(&package, &legal_case, &attempts).await?;
-    let bot_filing = load_bot_filing(&ctx.firm, user.id, &package.court_code, &package.court_system).await?;
+    let bot_filing = load_bot_filing(&ctx.firm, user.id, &package, caps.as_ref()).await?;
 
     Ok(inertia::render(
         "Erp/Law/FilingPackages/Show",
@@ -257,6 +263,7 @@ async fn build_detail_view(
     legal_case: &LegalCase,
     attempts: &[AttemptView],
 ) -> laravel::Result<PackageDetailView> {
+    let case_unresolved_handoff = find_unresolved_case_handoff(pkg.firm_id, legal_case.id, pkg.id).await?;
     let ids = [
         pkg.created_by_user_id,
         pkg.confirmed_by_user_id,
@@ -268,13 +275,14 @@ async fn build_detail_view(
     .flatten()
     .chain(attempts.iter().filter_map(|a| a.actor_user_id));
     let names = load_user_names(ids).await?;
-    assemble_detail_view(pkg, legal_case, &names)
+    assemble_detail_view(pkg, legal_case, &names, case_unresolved_handoff)
 }
 
 fn assemble_detail_view(
     pkg: &FilingPackage,
     legal_case: &LegalCase,
     names: &HashMap<i64, String>,
+    case_unresolved_handoff: Option<UnresolvedCaseHandoff>,
 ) -> laravel::Result<PackageDetailView> {
     let meta = pkg.resolved_metadata()?;
     let profile = profile_for_code(&pkg.court_code);
@@ -298,11 +306,15 @@ fn assemble_detail_view(
         status_label: status_label(&pkg.status),
         preflight_passed: pkg.preflight_passed,
         preflight_report: pkg.preflight_report.clone(),
-        audit: build_audit_fields(pkg, names),
+        audit: build_audit_fields(pkg, names, case_unresolved_handoff),
     })
 }
 
-fn build_audit_fields(pkg: &FilingPackage, names: &HashMap<i64, String>) -> PackageAuditFields {
+fn build_audit_fields(
+    pkg: &FilingPackage,
+    names: &HashMap<i64, String>,
+    case_unresolved_handoff: Option<UnresolvedCaseHandoff>,
+) -> PackageAuditFields {
     let lookup = |id: Option<i64>| id.and_then(|u| names.get(&u).cloned());
     PackageAuditFields {
         created_by_user_id: pkg.created_by_user_id,
@@ -326,6 +338,7 @@ fn build_audit_fields(pkg: &FilingPackage, names: &HashMap<i64, String>) -> Pack
         court_checked_by_user_id: pkg.court_checked_by_user_id,
         court_checked_by_name: lookup(pkg.court_checked_by_user_id),
         court_checked_at: pkg.court_checked_at,
+        case_unresolved_handoff,
         revision: pkg.revision,
         created_at: pkg.created_at,
         updated_at: pkg.updated_at,

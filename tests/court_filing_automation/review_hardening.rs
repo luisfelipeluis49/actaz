@@ -151,7 +151,7 @@ async fn record_court_check_via_http(
 #[laravel::test]
 async fn empty_protocol_and_invalid_timestamp_hand_off_never_file(_app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
-    assert_stub_handoff(
+    let empty_pkg = assert_stub_handoff(
         &fx,
         "Pacote Sem Protocolo",
         "   ",
@@ -159,14 +159,18 @@ async fn empty_protocol_and_invalid_timestamp_hand_off_never_file(_app: Applicat
         "missing_protocol_number",
     )
     .await?;
-    assert_stub_handoff(
+    assert_eq!(empty_pkg.protocol_number_text(), None);
+
+    let future_pkg = assert_stub_handoff(
         &fx,
         "Pacote Data Futura",
         "MNI-2026-FUTURO",
         laravel::now().timestamp() + 10.minutes(),
         "invalid_court_timestamp",
     )
-    .await
+    .await?;
+    assert_eq!(future_pkg.protocol_number_text().as_deref(), Some("MNI-2026-FUTURO"));
+    Ok(())
 }
 
 async fn assert_stub_handoff(
@@ -175,7 +179,7 @@ async fn assert_stub_handoff(
     protocol: &str,
     filed_at: laravel::time::Timestamp,
     expected_code: &str,
-) -> laravel::Result<()> {
+) -> laravel::Result<FilingPackage> {
     let pkg = prepare_confirmed_package(fx, &fx.lawyer, title).await?;
     let filer = StubResultFiler {
         result: FilingSubmissionResult {
@@ -187,13 +191,15 @@ async fn assert_stub_handoff(
             evidence_screenshots: Vec::new(),
         },
     };
-    let out = submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?;
-    assert!(matches!(
-        out,
-        SubmitOutcome::HandoffRequired { ref error_code, ref package, .. }
-            if error_code == expected_code && package.status == "handoff_required"
-    ));
-    Ok(())
+    let SubmitOutcome::HandoffRequired {
+        error_code, package, ..
+    } = submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?
+    else {
+        panic!("expected HandoffRequired({expected_code})");
+    };
+    assert_eq!(error_code, expected_code);
+    assert_eq!(package.status, "handoff_required");
+    Ok(package)
 }
 
 #[laravel::test]
@@ -245,7 +251,24 @@ async fn assert_encrypted_protocol_visible_and_recordable(
     show.assert_status(200);
     assert!(show.text().contains(expected_protocol));
 
-    // Lawyer can record the manual receipt directly from `handoff_required` without re-confirming.
+    // Refuses declaring "não consta" when a protocol number was already returned by the court.
+    app.post(format!(
+        "/erp/juridico/peticionamento/{}/confirmar-conferencia-tribunal",
+        package.id
+    ))
+    .acting_as(&fx.lawyer)
+    .json(json!({ "revision": package.revision, "confirmed_absent": true }))
+    .await
+    .assert_status(422);
+
+    record_manual_receipt_directly(fx, package, expected_protocol).await
+}
+
+async fn record_manual_receipt_directly(
+    fx: &super::AutoFilingFixture,
+    package: &FilingPackage,
+    expected_protocol: &str,
+) -> laravel::Result<()> {
     let manual = ManualReceiptInput {
         protocol_number: expected_protocol.to_string(),
         filed_at: laravel::now().timestamp(),

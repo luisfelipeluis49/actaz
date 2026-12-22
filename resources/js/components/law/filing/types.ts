@@ -71,6 +71,12 @@ export interface PreflightReport {
     items?: PreflightItem[];
 }
 
+export interface UnresolvedCaseHandoff {
+    package_id: number;
+    status: string;
+    protocol_number: string | null;
+}
+
 export interface PackageDetail {
     id: number;
     legal_case_id: number;
@@ -112,6 +118,7 @@ export interface PackageDetail {
     court_checked_by_user_id?: number | null;
     court_checked_by_name?: string | null;
     court_checked_at?: string | null;
+    case_unresolved_handoff?: UnresolvedCaseHandoff | null;
     revision: number;
     created_at: string;
     updated_at: string;

@@ -169,6 +169,10 @@ const bot = {
         'O envio está em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
     courtCheckBlocked:
         'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre abaixo que o protocolo não consta nos autos para liberar novo envio automático.',
+    protocolAlreadyReturned: (protocol: string) =>
+        `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`,
+    caseUnresolvedHandoff:
+        'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal: confira no tribunal antes de protocolar de novo.',
     courtCheckLabel: 'Confirmo que conferi os autos no portal do tribunal e o protocolo não consta',
     courtCheckRequired: 'Marque a confirmação de que conferiu no tribunal antes de registrar.',
     courtCheckSubmit: 'Registrar conferência no tribunal',

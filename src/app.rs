@@ -15,6 +15,7 @@ use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
+use crate::services::court_filing::{ChannelCapabilitySource, RuntimeChannelCapabilities};
 use crate::services::pdf::{PdfRenderer, PdfService};
 use crate::services::public_api::PublicApiRateLimitOverride;
 use crate::services::webhooks_outbound::{
@@ -116,6 +117,7 @@ fn register_services(services: &mut Registrar) {
     services.instance_as(webhook_transport);
     services.instance(WebhookTransportOverride::default());
     services.instance(PublicApiRateLimitOverride::default());
+    services.instance_as(Arc::new(RuntimeChannelCapabilities) as Arc<dyn ChannelCapabilitySource>);
     register_pdf_renderer(services, testing);
     warn_production_misconfiguration(services.config());
 }
