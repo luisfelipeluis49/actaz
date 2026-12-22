@@ -26,6 +26,7 @@ pub mod calendar_refresh;
 pub mod case_act_explanations;
 pub mod case_expenses;
 pub mod case_fees;
+pub mod certificates;
 pub mod channel_capture;
 pub mod client_funds;
 pub mod connectors;
