@@ -432,7 +432,7 @@ async fn create_in_progress_deadline(firm_id: i64, case_id: i64) -> laravel::Res
         title: "Prazo PJe MNI".to_string(),
         soft_deadline: civil::date(2026, 12, 26),
         fatal_deadline: civil::date(2026, 12, 28),
-        workflow_status: Some(WorkflowStatus::InProgress.as_str().to_string()),
+        workflow_status: Some(WorkflowStatus::InProgress),
     })
     .await
 }

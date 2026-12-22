@@ -113,8 +113,7 @@ async fn prepare_filing_request(
     db::transaction(async |tx| {
         prepare_filing_request_tx(
             tx,
-            package.firm_id,
-            package.id,
+            package,
             case_is_sealed,
             actor,
             expected_revision,
@@ -128,15 +127,14 @@ async fn prepare_filing_request(
 
 async fn prepare_filing_request_tx(
     tx: &mut Transaction<'_>,
-    firm_id: i64,
-    package_id: i64,
+    package: &FilingPackage,
     case_is_sealed: bool,
     actor: &User,
     expected_revision: i64,
     channel: &'static str,
     manual_receipt: Option<ManualReceiptInput>,
 ) -> laravel::Result<ClaimedSubmission> {
-    let locked = lock_package(tx, firm_id, package_id).await?;
+    let locked = lock_package(tx, package.firm_id, package.id).await?;
     reject_terminal(&locked)?;
     reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
