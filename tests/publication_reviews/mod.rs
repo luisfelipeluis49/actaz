@@ -157,6 +157,7 @@ async fn previewed_fatal(app: &Application, actor: &User, review: &PublicationRe
     fatal.into_inner()
 }
 
+mod court_unit;
 mod flagging_and_decisions;
 mod views_and_corrections;
 
