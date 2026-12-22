@@ -91,6 +91,10 @@ jobs:
                   manifest-key: cranelift
                   save-cache: ${{ github.event_name != 'pull_request' }}
 
+            # Tests check XML signatures with a second implementation (tests/certificates.rs).
+            - name: Install the XML library used by tests
+              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-lxml
+
             - name: Test
               run: cargo --config .cargo/cranelift.toml test
 
