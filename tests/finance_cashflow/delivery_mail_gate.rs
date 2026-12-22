@@ -5,13 +5,17 @@ use super::{contact, setup};
 use app::jobs::{DeliverCollectionOutbox, DeliverMailOutbox, SweepCollectionReminders};
 use app::mail::OutboxPlainMail;
 use app::models::{Firm, User};
-use app::services::finance_collection;
 use app::services::whatsapp::NoNetworkWhatsappTransport;
-use laravel::db::query;
+use app::services::{finance_collection, mail_outbox};
+use laravel::db::{self, query};
 use laravel::mail;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
+
+#[allow(dead_code)]
+#[path = "../../database/migrations/2026_12_22_004800_collection_outbox_delivery.rs"]
+mod delivery_migration;
 
 /// Point 7, 6 & 9: mail gate verifies current contact email and 48h business-day age;
 /// bad row in one firm does not block another firm; mail + collection outbox mark sent together.
@@ -103,4 +107,150 @@ async fn seed_other_firm_auto_send(admin_id: i64) -> laravel::Result<i64> {
     .await?;
     finance_collection::set_auto_send(firm_b.id, true, admin_id).await?;
     Ok(firm_b.id)
+}
+
+/// Point 5: mail_outbox claim token prevents stale double-send for all mail and isolates bad rows in a batch.
+#[laravel::test]
+async fn mail_outbox_claim_token_prevents_stale_double_send_and_isolates_bad_row(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, _, _, _) = setup().await?;
+    let mailer = mail::fake();
+    app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
+    let bad_id = enqueue_plain_mail(firm.id, "bad@example.test", "Bad").await?;
+    let good_id = enqueue_plain_mail(firm.id, "good@example.test", "Good").await?;
+    query!("UPDATE mail_outbox SET recipient_email_encrypted = 'not-ciphertext' WHERE firm_id = {firm.id} AND id = {bad_id}")
+        .update()
+        .await?;
+    let report = mail_outbox::deliver_batch(10).await?;
+    assert_eq!((report.sent, report.retried), (1, 1));
+    mailer.assert_sent_times::<OutboxPlainMail>(1);
+    let good_status = query!("SELECT status FROM mail_outbox WHERE firm_id = {firm.id} AND id = {good_id}")
+        .scalar::<String>()
+        .await?;
+    assert_eq!(good_status.as_deref(), Some("sent"));
+    assert_mail_stale_claim_cannot_send_twice(&app, firm.id, &mailer).await
+}
+
+async fn enqueue_plain_mail(firm_id: i64, to: &str, subject: &str) -> laravel::Result<i64> {
+    Ok(mail_outbox::enqueue(mail_outbox::NewOutboxMail {
+        firm_id,
+        recipient_user_id: None,
+        recipient_email: to.to_string(),
+        subject: subject.to_string(),
+        text_body: "Corpo de teste".to_string(),
+        category: mail_outbox::CATEGORY_NOTIFICATION.to_string(),
+        dedupe_key: None,
+    })
+    .await?
+    .expect("enqueued"))
+}
+
+async fn assert_mail_stale_claim_cannot_send_twice(
+    app: &Application,
+    firm_id: i64,
+    mailer: &laravel::mail::MailFake,
+) -> laravel::Result<()> {
+    let id = enqueue_plain_mail(firm_id, "stale@example.test", "Stale").await?;
+    let w1_rows = mail_outbox::claim_rows(laravel::now().timestamp(), 10).await?;
+    let w1_row = w1_rows.into_iter().find(|r| r.id == id).expect("worker 1 claimed");
+    app.travel(15.minutes());
+    let r2 = mail_outbox::deliver_batch(10).await?;
+    assert_eq!(r2.sent, 1);
+    let mut r1 = mail_outbox::DeliveryReport::default();
+    mail_outbox::deliver_one(&w1_row, &mut r1).await?;
+    assert_eq!(r1.sent, 0);
+    mailer.assert_sent_times::<OutboxPlainMail>(2);
+    Ok(())
+}
+
+/// Point 7c & 8: failure between `mail_outbox` and `collection_outbox` rolls back both atomically;
+/// migration cleanup deactivates legacy `whatsapp` reminders with `offset_days > 0` and no outbox row.
+#[laravel::test]
+async fn outbox_sent_failure_rolls_back_both_tables_and_migration_deactivates_legacy_wa(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _, _) = setup().await?;
+    let _mailer = mail::fake();
+    app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
+    finance_collection::set_auto_send(firm.id, true, admin.id).await?;
+    let cid = contact(firm.id, "Cli Tx Atomic", true, true).await?;
+    let tid = seed_email_title(firm.id, &admin, "2027-03-10", cid, &[0]).await?;
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    app.job(DeliverCollectionOutbox::default()).await.assert_succeeded();
+    install_fail_on_enviado_trigger().await?;
+    let mail_row = mail_outbox::claim_rows(laravel::now().timestamp(), 10)
+        .await?
+        .pop()
+        .expect("claimed");
+    let mut report = mail_outbox::DeliveryReport::default();
+    assert!(mail_outbox::deliver_one(&mail_row, &mut report).await.is_err());
+    drop_fail_on_enviado_trigger().await?;
+    assert_state(firm.id, tid, "enfileirado", None).await?;
+    let mail_status = query!("SELECT status FROM mail_outbox WHERE firm_id = {firm.id} AND id = {mail_row.id}")
+        .scalar::<String>()
+        .await?;
+    assert_eq!(mail_status.as_deref(), Some("processing"));
+    assert_migration_deactivates_legacy_overdue_whatsapp(firm.id, tid).await
+}
+
+async fn install_fail_on_enviado_trigger() -> laravel::Result<()> {
+    query!(
+        "CREATE OR REPLACE FUNCTION test_fail_collection_enviado() RETURNS trigger AS $$
+         BEGIN
+             IF NEW.status = 'enviado' THEN RAISE EXCEPTION 'simulated failure between outbox tables'; END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql"
+    )
+    .statement()
+    .await?;
+    query!(
+        "CREATE TRIGGER trg_test_fail_collection_enviado
+         BEFORE UPDATE ON collection_outbox
+         FOR EACH ROW EXECUTE FUNCTION test_fail_collection_enviado()"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+async fn drop_fail_on_enviado_trigger() -> laravel::Result<()> {
+    query!("DROP TRIGGER IF EXISTS trg_test_fail_collection_enviado ON collection_outbox")
+        .statement()
+        .await?;
+    query!("DROP FUNCTION IF EXISTS test_fail_collection_enviado()")
+        .statement()
+        .await?;
+    Ok(())
+}
+
+async fn assert_migration_deactivates_legacy_overdue_whatsapp(firm_id: i64, tid: i64) -> laravel::Result<()> {
+    let legacy_wa_id = query!(
+        "INSERT INTO collection_reminders(firm_id, title_id, offset_days, channel, timezone, scheduled_at, status, active)
+         VALUES({firm_id}, {tid}, 3, 'whatsapp', 'America/Sao_Paulo', now(), 'agendada', true)
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    let keep_due_wa_id = query!(
+        "INSERT INTO collection_reminders(firm_id, title_id, offset_days, channel, timezone, scheduled_at, status, active)
+         VALUES({firm_id}, {tid}, 0, 'whatsapp', 'America/Sao_Paulo', now(), 'agendada', true)
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    db::transaction(async |tx| delivery_migration::deactivate_legacy_overdue_whatsapp_reminders(tx).await).await?;
+    let legacy_active =
+        query!("SELECT active FROM collection_reminders WHERE firm_id = {firm_id} AND id = {legacy_wa_id}")
+            .scalar::<bool>()
+            .await?;
+    let due_active =
+        query!("SELECT active FROM collection_reminders WHERE firm_id = {firm_id} AND id = {keep_due_wa_id}")
+            .scalar::<bool>()
+            .await?;
+    assert_eq!((legacy_active, due_active), (Some(false), Some(true)));
+    Ok(())
 }

@@ -174,21 +174,34 @@ struct LinkedMailCheck {
     contact_timezone: Option<String>,
 }
 
-/// Re-checks the receivable, contact address, age limit, and firm switch right before `mail_outbox` sends.
+/// Re-checks claim ownership, receivable, contact address, age limit, and firm switch right before `mail_outbox` sends.
 pub async fn verify_collection_mail_for_delivery(
     firm_id: i64,
     mail_outbox_id: i64,
+    mail_claim_token: &str,
     queued_recipient_email: &str,
 ) -> laravel::Result<CollectionMailGate> {
     let now = laravel::now().timestamp();
     db::transaction(async |tx| {
         let Some(row) = load_linked_mail_tx(tx, firm_id, mail_outbox_id).await? else {
-            cancel_mail_processing_tx(tx, firm_id, mail_outbox_id, now).await?;
+            cancel_mail_processing_tx(tx, firm_id, mail_outbox_id, mail_claim_token, now).await?;
             return Ok(CollectionMailGate::Cancelled);
         };
+        if !mail_claim_owned_tx(tx, firm_id, mail_outbox_id, mail_claim_token).await? {
+            return Ok(CollectionMailGate::Cancelled);
+        }
         let tz = effective_timezone(row.contact_timezone.as_deref().or(Some(&row.reminder_timezone)));
         if let Some(reason) = mail_invalidation_reason(&row, queued_recipient_email, tz, now)? {
-            cancel_mail_and_outbox_tx(tx, firm_id, mail_outbox_id, row.outbox_id, reason, now).await?;
+            cancel_mail_and_outbox_tx(
+                tx,
+                firm_id,
+                mail_outbox_id,
+                mail_claim_token,
+                row.outbox_id,
+                reason,
+                now,
+            )
+            .await?;
             return Ok(CollectionMailGate::Cancelled);
         }
         let local = local_time(now, tz)?;
@@ -199,6 +212,28 @@ pub async fn verify_collection_mail_for_delivery(
         Ok(CollectionMailGate::Proceed)
     })
     .await
+}
+
+async fn mail_claim_owned_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    mail_outbox_id: i64,
+    claim_token: &str,
+) -> laravel::Result<bool> {
+    let owned = tx
+        .query(
+            "SELECT EXISTS(
+                SELECT 1 FROM mail_outbox
+                WHERE firm_id = $1 AND id = $2 AND status = 'processing' AND claim_token = $3
+            )",
+        )
+        .bind(firm_id)
+        .bind(mail_outbox_id)
+        .bind(claim_token)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    Ok(owned)
 }
 
 async fn load_linked_mail_tx(
@@ -289,6 +324,7 @@ async fn cancel_mail_and_outbox_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     mail_outbox_id: i64,
+    mail_claim_token: &str,
     outbox_id: i64,
     reason: &str,
     now: Timestamp,
@@ -306,7 +342,7 @@ async fn cancel_mail_and_outbox_tx(
         .update()
         .await?;
     }
-    cancel_mail_processing_tx(tx, firm_id, mail_outbox_id, now).await?;
+    cancel_mail_processing_tx(tx, firm_id, mail_outbox_id, mail_claim_token, now).await?;
     Ok(())
 }
 
@@ -314,15 +350,18 @@ async fn cancel_mail_processing_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     mail_outbox_id: i64,
+    mail_claim_token: &str,
     now: Timestamp,
 ) -> laravel::Result<()> {
     tx.query(
         "UPDATE mail_outbox
-         SET status = 'cancelled', updated_at = $3
-         WHERE firm_id = $1 AND id = $2 AND status IN ('pending', 'processing')",
+         SET status = 'cancelled', claim_token = NULL, updated_at = $4
+         WHERE firm_id = $1 AND id = $2
+           AND (status = 'pending' OR (status = 'processing' AND claim_token = $3))",
     )
     .bind(firm_id)
     .bind(mail_outbox_id)
+    .bind(mail_claim_token)
     .bind(now)
     .update()
     .await?;

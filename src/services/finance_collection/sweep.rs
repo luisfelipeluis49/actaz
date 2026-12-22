@@ -4,7 +4,7 @@ use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use laravel::time::{Timestamp, ToSpan};
 
-use super::delivery::cancel_closed_titles_outbox;
+use super::delivery::{cancel_closed_titles_outbox, has_existing_delivery_for_offset_tx};
 use super::reminders::{SweepReport, TitleContact, lock_firm_tx};
 use super::window::{effective_timezone, is_backlog_expired};
 
@@ -82,6 +82,9 @@ async fn queue_reminder_tx(tx: &mut Transaction<'_>, reminder: &ReminderDue, now
     {
         return Ok(false);
     }
+    if deactivate_if_already_sent_tx(tx, reminder, &row).await? {
+        return Ok(false);
+    }
     let Some(contact_id) = row
         .contact
         .contact_id
@@ -107,10 +110,36 @@ async fn queue_reminder_tx(tx: &mut Transaction<'_>, reminder: &ReminderDue, now
     Ok(inserted && !expired)
 }
 
+async fn deactivate_if_already_sent_tx(
+    tx: &mut Transaction<'_>,
+    reminder: &ReminderDue,
+    row: &DueReminderRow,
+) -> laravel::Result<bool> {
+    let already_sent = has_existing_delivery_for_offset_tx(
+        tx,
+        reminder.firm_id,
+        row.title_id,
+        &row.channel,
+        row.offset_days,
+        row.due_on,
+        None,
+    )
+    .await?;
+    if already_sent {
+        tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND id=$2")
+            .bind(reminder.firm_id)
+            .bind(reminder.id)
+            .update()
+            .await?;
+    }
+    Ok(already_sent)
+}
+
 /// A due reminder joined to its title and the title's client contact.
 struct DueReminderRow {
     title_id: i64,
     title_status: String,
+    due_on: Date,
     channel: String,
     offset_days: i16,
     scheduled_at: Timestamp,
@@ -123,6 +152,7 @@ struct DueReminderRow {
 struct RawDueReminder {
     title_id: i64,
     title_status: String,
+    due_on: Date,
     channel: String,
     offset_days: i16,
     scheduled_at: Timestamp,
@@ -141,7 +171,7 @@ async fn load_due_reminder_tx(
 ) -> laravel::Result<Option<DueReminderRow>> {
     let loaded = tx
         .query(
-            "SELECT t.id AS title_id, t.status AS title_status, r.channel, r.offset_days,
+            "SELECT t.id AS title_id, t.status AS title_status, t.due_on, r.channel, r.offset_days,
                     r.scheduled_at, r.timezone AS reminder_timezone,
                     l.contact_id, c.contact_type, c.email, c.phone, c.timezone AS contact_timezone
                 FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
@@ -156,6 +186,7 @@ async fn load_due_reminder_tx(
     Ok(loaded.map(|r| DueReminderRow {
         title_id: r.title_id,
         title_status: r.title_status,
+        due_on: r.due_on,
         channel: r.channel,
         offset_days: r.offset_days,
         scheduled_at: r.scheduled_at,

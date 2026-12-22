@@ -1,9 +1,48 @@
 //! Claim-guarded `collection_outbox` state transitions and per-row error isolation (#437).
 
 use laravel::db::{self, FromRow, Transaction};
+use laravel::time::civil::Date;
 use laravel::time::{Timestamp, ToSpan};
 
 use super::{ClaimedOutbox, CollectionDeliveryReport};
+
+/// True when the same firm, title, channel, offset, and due date already has a reminder that was sent,
+/// enqueued, left unconfirmed, or started dispatch (`dispatched_at IS NOT NULL`).
+pub(in crate::services::finance_collection) async fn has_existing_delivery_for_offset_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    channel: &str,
+    offset_days: i16,
+    due_on: Date,
+    exclude_outbox_id: Option<i64>,
+) -> laravel::Result<bool> {
+    let exists = tx
+        .query(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM collection_outbox o
+                JOIN collection_reminders r ON r.firm_id = o.firm_id AND r.id = o.reminder_id
+                WHERE o.firm_id = $1
+                  AND o.title_id = $2
+                  AND o.channel = $3
+                  AND r.offset_days = $4
+                  AND o.snapshot_due_on = $5
+                  AND ($6::bigint IS NULL OR o.id <> $6)
+                  AND (o.status IN ('enviado', 'enfileirado', 'nao_confirmado') OR o.dispatched_at IS NOT NULL)
+            )",
+        )
+        .bind(firm_id)
+        .bind(title_id)
+        .bind(channel)
+        .bind(offset_days)
+        .bind(due_on)
+        .bind(exclude_outbox_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    Ok(exists)
+}
 
 enum RowErrorOutcome {
     Retried,

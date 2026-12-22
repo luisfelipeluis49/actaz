@@ -17,16 +17,16 @@ use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
 
-type HookFn = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
+pub(super) type HookFn = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
-struct HookedWhatsappTransport {
+pub(super) struct HookedWhatsappTransport {
     responses: Mutex<VecDeque<Result<TransportResponse, WhatsappError>>>,
     calls: Mutex<Vec<Value>>,
     on_post: Option<HookFn>,
 }
 
 impl HookedWhatsappTransport {
-    fn new(responses: Vec<Result<TransportResponse, WhatsappError>>, on_post: Option<HookFn>) -> Self {
+    pub(super) fn new(responses: Vec<Result<TransportResponse, WhatsappError>>, on_post: Option<HookFn>) -> Self {
         Self {
             responses: Mutex::new(responses.into_iter().collect()),
             calls: Mutex::new(Vec::new()),
@@ -34,7 +34,7 @@ impl HookedWhatsappTransport {
         }
     }
 
-    fn call_count(&self) -> usize {
+    pub(super) fn call_count(&self) -> usize {
         self.calls.lock().unwrap().len()
     }
 }
@@ -81,7 +81,7 @@ pub(super) fn meta_cfg() -> WhatsappConfig {
     }
 }
 
-fn meta_ok(wamid: &str) -> Result<TransportResponse, WhatsappError> {
+pub(super) fn meta_ok(wamid: &str) -> Result<TransportResponse, WhatsappError> {
     Ok(TransportResponse {
         status: 200,
         content_type: Some("application/json".to_string()),
@@ -90,7 +90,7 @@ fn meta_ok(wamid: &str) -> Result<TransportResponse, WhatsappError> {
     })
 }
 
-fn meta_status(status: u16, code: i64) -> Result<TransportResponse, WhatsappError> {
+pub(super) fn meta_status(status: u16, code: i64) -> Result<TransportResponse, WhatsappError> {
     Ok(TransportResponse {
         status,
         content_type: Some("application/json".to_string()),
@@ -131,6 +131,9 @@ pub(super) async fn seed_wa_ready(
 }
 
 async fn seed_opted_in_thread(firm_id: i64, cid: i64, phone: &str, admin_id: i64) -> laravel::Result<i64> {
+    query!("UPDATE contacts SET phone = {phone} WHERE firm_id = {firm_id} AND id = {cid}")
+        .update()
+        .await?;
     let thread = create!(WhatsappThread {
         firm_id,
         contact_id: Some(cid),
@@ -361,18 +364,40 @@ async fn cancel_before_429_meta_5xx_unconfirmed_and_enviado_before_bookkeeping(
 }
 
 async fn assert_cancel_then_429_stays_cancelled(app: &Application, firm_id: i64, admin: &User) -> laravel::Result<()> {
-    let (tid, _) = seed_wa_ready(firm_id, admin, "Cli Cancel 429", "2027-03-10", "+5511999997002").await?;
+    // Pre-dispatch cancel (`dispatched_at IS NULL`) cancels immediately and stale worker claim cannot revert it.
+    let (tid_pre, _) = seed_wa_ready(firm_id, admin, "Cli Cancel Pre", "2027-03-10", "+5511999997002").await?;
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    let claim = finance_collection::claim_next_row(laravel::now().timestamp())
+        .await?
+        .expect("claimed");
+    finance::cancel_title(firm_id, tid_pre, "Cancelado antes do HTTP", admin.id).await?;
+    let mut r_stale = finance_collection::CollectionDeliveryReport::default();
+    let t_none = Arc::new(HookedWhatsappTransport::new(vec![meta_status(429, 130429)], None));
+    finance_collection::process_claimed_row(
+        &claim,
+        laravel::now().timestamp(),
+        &meta_cfg(),
+        t_none.clone(),
+        &mut r_stale,
+    )
+    .await;
+    assert_eq!((r_stale.retried, t_none.call_count()), (0, 0));
+    assert_state(firm_id, tid_pre, "cancelado", Some("titulo_cancelado")).await?;
+    // Post-dispatch cancel (`dispatched_at IS NOT NULL`) + 429 cancels on next tick without resending.
+    let (tid_post, _) = seed_wa_ready(firm_id, admin, "Cli Cancel 429", "2027-03-10", "+5511999997012").await?;
     app.job(SweepCollectionReminders).await.assert_succeeded();
     let admin_id = admin.id;
     let hook: HookFn = Arc::new(move || {
         Box::pin(async move {
-            let _ = finance::cancel_title(firm_id, tid, "Cancelado durante HTTP", admin_id).await;
+            let _ = finance::cancel_title(firm_id, tid_post, "Cancelado durante HTTP", admin_id).await;
         })
     });
     let transport = Arc::new(HookedWhatsappTransport::new(vec![meta_status(429, 130429)], Some(hook)));
-    let report = finance_collection::deliver_batch(10, &meta_cfg(), transport).await?;
-    assert_eq!(report.retried, 0);
-    assert_state(firm_id, tid, "cancelado", Some("titulo_cancelado")).await
+    finance_collection::deliver_batch(10, &meta_cfg(), transport.clone()).await?;
+    app.travel(5.minutes());
+    finance_collection::deliver_batch(10, &meta_cfg(), transport.clone()).await?;
+    assert_eq!(transport.call_count(), 1);
+    assert_state(firm_id, tid_post, "cancelado", Some("titulo_cancelado")).await
 }
 
 async fn assert_meta_5xx_is_unconfirmed_not_retried(

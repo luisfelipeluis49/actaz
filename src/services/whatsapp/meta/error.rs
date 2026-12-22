@@ -44,6 +44,11 @@ pub struct WhatsappError {
 
 impl WhatsappError {
     pub fn from_graph_error(status: u16, code: Option<i64>, message: String) -> Self {
+        if (500..=599).contains(&status) {
+            return Self {
+                kind: WhatsappErrorKind::ApiError { status, code, message },
+            };
+        }
         let kind = match code {
             Some(130429) => WhatsappErrorKind::RateLimited {
                 code: 130429,

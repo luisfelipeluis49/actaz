@@ -3,7 +3,7 @@
 mod delivery;
 mod rotation;
 
-pub use delivery::{DeliveryReport, deliver_batch};
+pub use delivery::{ClaimedRow, DeliveryReport, claim_rows, deliver_batch, deliver_one};
 pub use rotation::rotate_encrypted_fields;
 
 use laravel::crypt;

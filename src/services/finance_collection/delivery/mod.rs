@@ -12,6 +12,7 @@ pub use cancel::{
 pub use email::{
     CollectionMailGate, mark_email_outbox_failed_tx, mark_email_outbox_sent_tx, verify_collection_mail_for_delivery,
 };
+pub(super) use state::has_existing_delivery_for_offset_tx;
 use state::{
     handle_row_error, mark_cancelled_claimed_tx, mark_failed_claimed_tx, release_to_pending_claimed_tx,
     retry_backoff_seconds,
@@ -214,28 +215,38 @@ async fn expire_old_backlog(now: Timestamp) -> laravel::Result<u64> {
 
 async fn recover_stale_claims(now: Timestamp) -> laravel::Result<u64> {
     let stale_cutoff = now - STALE_PROCESSING_SECONDS.seconds();
-    let unconfirmed = db::query!(
-        "UPDATE collection_outbox
-         SET status = 'nao_confirmado',
-             failure_reason = 'whatsapp_nao_confirmado',
-             claimed_at = NULL,
-             claim_token = NULL,
-             updated_at = {now}
-         WHERE status = 'processando'
-           AND channel = 'whatsapp'
-           AND dispatched_at IS NOT NULL
-           AND claimed_at <= {stale_cutoff}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE collection_outbox
-         SET status = 'pendente', claimed_at = NULL, claim_token = NULL, updated_at = {now}
-         WHERE status = 'processando' AND claimed_at <= {stale_cutoff}"
-    )
-    .update()
-    .await?;
-    Ok(unconfirmed)
+    db::transaction(async |tx| {
+        let unconfirmed = tx
+            .query(
+                "UPDATE collection_outbox
+                 SET status = 'nao_confirmado',
+                     failure_reason = 'whatsapp_nao_confirmado',
+                     claimed_at = NULL,
+                     claim_token = NULL,
+                     updated_at = $1
+                 WHERE status = 'processando'
+                   AND channel = 'whatsapp'
+                   AND dispatched_at IS NOT NULL
+                   AND claimed_at <= $2",
+            )
+            .bind(now)
+            .bind(stale_cutoff)
+            .update()
+            .await?;
+        tx.query(
+            "UPDATE collection_outbox
+             SET status = 'pendente', claimed_at = NULL, claim_token = NULL, updated_at = $1
+             WHERE status = 'processando'
+               AND claimed_at <= $2
+               AND (channel <> 'whatsapp' OR dispatched_at IS NULL)",
+        )
+        .bind(now)
+        .bind(stale_cutoff)
+        .update()
+        .await?;
+        Ok(unconfirmed)
+    })
+    .await
 }
 
 #[derive(FromRow)]
@@ -297,11 +308,37 @@ pub(super) async fn load_and_validate_tx(
         release_to_pending_claimed_tx(tx, claimed, next_at, now).await?;
         return Ok(PrecheckOutcome::Deferred);
     }
-    if has_sent_today_tx(tx, claimed.firm_id, snap.title_id, &snap.channel, claimed.id, &tz, now).await? {
-        mark_cancelled_claimed_tx(tx, claimed, "limite_diario", now).await?;
+    if let Some(reason) = duplicate_or_cap_reason_tx(tx, claimed, &snap, &tz, now).await? {
+        mark_cancelled_claimed_tx(tx, claimed, reason, now).await?;
         return Ok(PrecheckOutcome::Cancelled);
     }
     Ok(PrecheckOutcome::Ready(to_validated(claimed, snap, &tz)))
+}
+
+async fn duplicate_or_cap_reason_tx(
+    tx: &mut Transaction<'_>,
+    claimed: &ClaimedOutbox,
+    snap: &LockedSnapshot,
+    tz: &str,
+    now: Timestamp,
+) -> laravel::Result<Option<&'static str>> {
+    if has_existing_delivery_for_offset_tx(
+        tx,
+        claimed.firm_id,
+        snap.title_id,
+        &snap.channel,
+        snap.offset_days,
+        snap.due_on,
+        Some(claimed.id),
+    )
+    .await?
+    {
+        return Ok(Some("ja_enviado"));
+    }
+    if has_sent_today_tx(tx, claimed.firm_id, snap.title_id, &snap.channel, claimed.id, tz, now).await? {
+        return Ok(Some("limite_diario"));
+    }
+    Ok(None)
 }
 
 async fn lock_snapshot_tx(

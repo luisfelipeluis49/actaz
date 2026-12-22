@@ -6,6 +6,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     alter_firms(tx).await?;
     alter_mail_outbox(tx).await?;
     alter_collection_outbox(tx).await?;
+    deactivate_legacy_overdue_whatsapp_reminders(tx).await?;
     Ok(())
 }
 
@@ -17,6 +18,9 @@ async fn alter_firms(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 }
 
 async fn alter_mail_outbox(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    tx.query("ALTER TABLE mail_outbox ADD COLUMN claim_token TEXT NULL")
+        .statement()
+        .await?;
     tx.query("ALTER TABLE mail_outbox DROP CONSTRAINT IF EXISTS mail_outbox_status_check")
         .statement()
         .await?;
@@ -69,5 +73,22 @@ async fn alter_collection_outbox(tx: &mut Transaction<'_>) -> laravel::Result<()
     ] {
         tx.query(sql).statement().await?;
     }
+    Ok(())
+}
+
+pub async fn deactivate_legacy_overdue_whatsapp_reminders(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE collection_reminders r
+         SET active = false
+         WHERE r.channel = 'whatsapp'
+           AND r.offset_days > 0
+           AND r.active = true
+           AND NOT EXISTS (
+               SELECT 1 FROM collection_outbox o
+               WHERE o.firm_id = r.firm_id AND o.reminder_id = r.id
+           )",
+    )
+    .statement()
+    .await?;
     Ok(())
 }

@@ -11,6 +11,7 @@ use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::services::channel_capture;
 use crate::services::whatsapp::meta::{MetaWhatsappClient, WhatsappError, WhatsappErrorKind};
 use crate::services::whatsapp::templates::{TEMPLATE_LANGUAGE_PT_BR, validate_template_send};
+use crate::services::whatsapp::webhook::normalize_whatsapp_phone;
 use crate::services::whatsapp::{WhatsappTransport, retention};
 
 use super::super::window::{is_within_send_window, local_time, next_window_timestamp};
@@ -24,6 +25,7 @@ pub const DUE_DATE_UTILITY_TEMPLATE: &str = "lembrete_vencimento_fatura";
 struct WhatsappDispatchPlan {
     claimed: ClaimedOutbox,
     title_id: i64,
+    contact_id: i64,
     thread_id: i64,
     to_phone: String,
     due_date_br: String,
@@ -165,13 +167,18 @@ async fn load_opted_in_thread_tx(
     tx: &mut Transaction<'_>,
     row: &ValidatedRow,
 ) -> laravel::Result<Result<OptedInThread, &'static str>> {
-    if row.contact_phone.as_deref().is_none_or(|p| p.trim().is_empty()) {
+    let Some(contact_phone) = row
+        .contact_phone
+        .as_deref()
+        .map(normalize_whatsapp_phone)
+        .filter(|p| !p.is_empty())
+    else {
         return Ok(Err("contato_sem_canal"));
-    }
+    };
     if channel_capture::is_whatsapp_opted_out_tx(tx, row.firm_id, row.contact_id).await? {
         return Ok(Err("whatsapp_opt_out"));
     }
-    let thread = tx
+    let threads = tx
         .query(
             "SELECT id, phone_encrypted
              FROM whatsapp_threads
@@ -179,16 +186,21 @@ async fn load_opted_in_thread_tx(
                AND contact_id = $2
                AND opted_in_at IS NOT NULL
                AND (opted_out_at IS NULL OR opted_in_at > opted_out_at)
-             ORDER BY opted_in_at DESC, last_message_at DESC NULLS LAST, id DESC
-             LIMIT 1",
+             ORDER BY opted_in_at DESC, last_message_at DESC NULLS LAST, id DESC",
         )
         .bind(row.firm_id)
         .bind(row.contact_id)
-        .select_one_as::<OptedInThread>()
+        .select_as::<OptedInThread>()
         .await?;
-    match thread {
-        Some(t) if !t.phone_encrypted.as_str().trim().is_empty() => Ok(Ok(t)),
-        _ => Ok(Err("whatsapp_sem_opt_in")),
+    if threads.is_empty() {
+        return Ok(Err("whatsapp_sem_opt_in"));
+    }
+    match threads
+        .into_iter()
+        .find(|t| normalize_whatsapp_phone(t.phone_encrypted.as_str()) == contact_phone)
+    {
+        Some(thread) => Ok(Ok(thread)),
+        None => Ok(Err("destinatario_alterado")),
     }
 }
 
@@ -250,6 +262,7 @@ fn build_dispatch_plan(
     WhatsappDispatchPlan {
         claimed,
         title_id: row.title_id,
+        contact_id: row.contact_id,
         thread_id: thread.id,
         to_phone: thread.phone_encrypted.as_str().trim().to_string(),
         due_date_br,
@@ -319,6 +332,12 @@ async fn record_sent(
     .update()
     .await?;
     if updated == 0 {
+        tracing::warn!(
+            firm_id = plan.claimed.firm_id,
+            outbox_id = plan.claimed.id,
+            title_id = plan.title_id,
+            "collection outbox row not updated after accepted WhatsApp send"
+        );
         return Ok(false);
     }
     record_sent_bookkeeping(plan, wamid, sanitized_params, now).await;
@@ -331,15 +350,24 @@ async fn record_sent_bookkeeping(
     sanitized_params: &[String],
     now: Timestamp,
 ) {
-    if retention::record_system_template_sent(
-        plan.claimed.firm_id,
-        plan.thread_id,
-        wamid,
-        DUE_DATE_UTILITY_TEMPLATE,
-        sanitized_params,
+    let contact_active = db::query!(
+        "SELECT EXISTS(SELECT 1 FROM contacts WHERE firm_id = {plan.claimed.firm_id} AND id = {plan.contact_id} AND anonymized_at IS NULL)"
     )
+    .scalar::<bool>()
     .await
-    .is_err()
+    .ok()
+    .flatten()
+    .unwrap_or(false);
+    if contact_active
+        && retention::record_system_template_sent(
+            plan.claimed.firm_id,
+            plan.thread_id,
+            wamid,
+            DUE_DATE_UTILITY_TEMPLATE,
+            sanitized_params,
+        )
+        .await
+        .is_err()
     {
         tracing::warn!(
             firm_id = plan.claimed.firm_id,
@@ -371,6 +399,12 @@ async fn record_unconfirmed(plan: &WhatsappDispatchPlan, now: Timestamp) -> lara
     .update()
     .await?;
     if updated == 0 {
+        tracing::warn!(
+            firm_id = plan.claimed.firm_id,
+            outbox_id = plan.claimed.id,
+            title_id = plan.title_id,
+            "collection outbox row not updated for unconfirmed WhatsApp send"
+        );
         return Ok(false);
     }
     let meta = json!({"outbox_id": plan.claimed.id, "channel": "whatsapp"});

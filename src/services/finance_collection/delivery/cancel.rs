@@ -19,7 +19,8 @@ pub async fn cancel_title_outbox_tx(
                  claimed_at = NULL,
                  claim_token = NULL,
                  updated_at = $4
-             WHERE firm_id = $1 AND title_id = $2 AND status IN ('pendente', 'processando', 'enfileirado')
+             WHERE firm_id = $1 AND title_id = $2
+               AND (status IN ('pendente', 'enfileirado') OR (status = 'processando' AND dispatched_at IS NULL))
              RETURNING mail_outbox_id",
         )
         .bind(firm_id)
@@ -48,7 +49,8 @@ pub async fn cancel_contact_outbox_on_merge_tx(
                  claimed_at = NULL,
                  claim_token = NULL,
                  updated_at = $3
-             WHERE firm_id = $1 AND contact_id = $2 AND status IN ('pendente', 'processando', 'enfileirado')
+             WHERE firm_id = $1 AND contact_id = $2
+               AND (status IN ('pendente', 'enfileirado') OR (status = 'processando' AND dispatched_at IS NULL))
              RETURNING mail_outbox_id",
         )
         .bind(firm_id)
@@ -74,7 +76,7 @@ pub async fn cancel_contact_outbox_on_erasure(firm_id: i64, contact_id: i64) -> 
              claim_token = NULL,
              updated_at = {now}
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-           AND status IN ('pendente', 'processando', 'enfileirado')"
+           AND (status IN ('pendente', 'enfileirado') OR (status = 'processando' AND dispatched_at IS NULL))"
     )
     .update()
     .await?;
@@ -113,7 +115,8 @@ pub async fn cancel_closed_titles_outbox() -> laravel::Result<u64> {
                  FROM finance_titles t
                  WHERE o.firm_id = t.firm_id AND o.title_id = t.id
                    AND t.status IN ('quitado', 'cancelado')
-                   AND o.status IN ('pendente', 'processando', 'enfileirado')
+                   AND (o.status IN ('pendente', 'enfileirado')
+                        OR (o.status = 'processando' AND o.dispatched_at IS NULL))
                  RETURNING o.firm_id, o.mail_outbox_id",
             )
             .bind(now)
@@ -152,7 +155,7 @@ pub(super) async fn cancel_single_mail_tx(
 ) -> laravel::Result<()> {
     tx.query(
         "UPDATE mail_outbox
-         SET status = 'cancelled', updated_at = $3
+         SET status = 'cancelled', claim_token = NULL, updated_at = $3
          WHERE firm_id = $1 AND id = $2 AND status = 'pending'",
     )
     .bind(firm_id)

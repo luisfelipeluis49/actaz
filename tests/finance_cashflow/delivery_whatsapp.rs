@@ -110,6 +110,9 @@ async fn create_thread_with_opt_in(
     phone: &str,
     opted_in: bool,
 ) -> laravel::Result<i64> {
+    query!("UPDATE contacts SET phone = {phone} WHERE firm_id = {firm_id} AND id = {contact_id}")
+        .update()
+        .await?;
     let thread = create!(WhatsappThread {
         firm_id,
         contact_id: Some(contact_id),
