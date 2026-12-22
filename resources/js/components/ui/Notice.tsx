@@ -40,6 +40,8 @@ function Mark({ tone }: { tone: Exclude<NoticeTone, 'neutral'> }) {
 export type NoticeProps = Omit<HTMLAttributes<HTMLDivElement>, 'title'> & {
     tone?: NoticeTone;
     title?: ReactNode;
+    /** Makes the title a heading, for a notice that is a part of the page. */
+    titleAs?: 'p' | 'h2' | 'h3';
     /** What the reader can do about it: a link or a button. */
     action?: ReactNode;
 };
@@ -48,7 +50,15 @@ export type NoticeProps = Omit<HTMLAttributes<HTMLDivElement>, 'title'> & {
  * Message in the page: the result of an action, a warning, a rule to keep in mind. The words carry
  * the meaning; tone and mark only reinforce it. `role`: "status" for results, "alert" for errors.
  */
-export function Notice({ tone = 'neutral', title, action, className, children, ...rest }: NoticeProps) {
+export function Notice({
+    tone = 'neutral',
+    title,
+    titleAs: Title = 'p',
+    action,
+    className,
+    children,
+    ...rest
+}: NoticeProps) {
     return (
         <div
             {...rest}
@@ -56,7 +66,7 @@ export function Notice({ tone = 'neutral', title, action, className, children, .
         >
             {tone !== 'neutral' && <Mark tone={tone} />}
             <div className="min-w-0 flex-1">
-                {title && <p className="font-semibold">{title}</p>}
+                {title && <Title className="font-semibold">{title}</Title>}
                 {children}
             </div>
             {action && <div className="shrink-0">{action}</div>}

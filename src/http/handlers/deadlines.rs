@@ -1,3 +1,5 @@
+mod urgency;
+
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -5,22 +7,20 @@ use laravel::time::civil;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 
-use crate::http::middleware::resolve_firm::FirmContext;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+pub use urgency::{Urgency, UrgencyScale};
 
+use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::court_options;
-use crate::models::deadline::{NewDeadline, court_calendar, court_for, create_deadline_for_case};
+use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
 use crate::models::deadline_review::{DeadlineReview, proposal_calculation};
 use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
 use crate::support::deadlines::{
-    AlternateTrigger, Calculation, CourtCalendar, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit,
-    STF_SEGMENT, SubstantiveNature, TriggerKind, add_business_days,
+    AlternateTrigger, Calculation, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, STF_SEGMENT,
+    SubstantiveNature, TriggerKind,
 };
 
 const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
-const UPCOMING_BUSINESS_DAYS: u32 = 5;
 /// Case statuses that no longer accept new deadlines in the form (#23: active, suspended, closed, archived).
 const CLOSED_CASE_STATUSES: [&str; 2] = ["closed", "archived"];
 
@@ -87,7 +87,7 @@ struct DeadlineRow {
     assignee_name: Option<String>,
     soft_deadline: civil::Date,
     fatal_deadline: civil::Date,
-    urgency: &'static str,
+    urgency: Urgency,
     calculation: Option<serde_json::Value>,
     workflow_status: WorkflowStatus,
 }
@@ -108,12 +108,7 @@ pub struct MemberOption {
 }
 
 async fn open_deadlines(user: &User, firm_id: i64, filters: &DeadlineFilters) -> laravel::Result<Vec<Deadline>> {
-    let mut query = Deadline::query().filter(
-        Deadline::firm_id.eq(firm_id)
-            & Deadline::completed_at.is_null()
-            & Deadline::cancelled_at.is_null()
-            & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, firm_id)),
-    );
+    let mut query = Deadline::query().filter(Deadline::open_visible_to(user.id, firm_id));
     if let Some(assignee_id) = filters.assignee_id {
         query = query.filter(Deadline::assignee_id.eq(assignee_id));
     }
@@ -135,8 +130,7 @@ fn deadline_row(
     deadline: Deadline,
     case: Option<&CaseOption>,
     members: &[MemberOption],
-    today: civil::Date,
-    horizon: civil::Date,
+    urgency: Urgency,
 ) -> DeadlineRow {
     DeadlineRow {
         workflow_status: deadline.workflow(),
@@ -152,7 +146,7 @@ fn deadline_row(
             .map(|m| m.name.clone()),
         soft_deadline: deadline.soft_deadline,
         fatal_deadline: deadline.fatal_deadline,
-        urgency: urgency(deadline.fatal_deadline, today, horizon),
+        urgency,
         calculation: deadline.calculation,
     }
 }
@@ -165,22 +159,12 @@ async fn deadline_rows(
     members: &[MemberOption],
     today: civil::Date,
 ) -> laravel::Result<Vec<DeadlineRow>> {
-    let mut calendars: HashMap<Option<String>, CourtCalendar> = HashMap::new();
+    let mut scale = UrgencyScale::new(firm_id, today);
     let mut rows = Vec::with_capacity(deadlines.len());
     for deadline in deadlines {
         let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
-        let court = deadline
-            .court_ref
-            .as_deref()
-            .and_then(CourtRef::parse)
-            .unwrap_or_default();
-        let calendar = match calendars.entry(deadline.court_ref.clone()) {
-            Entry::Occupied(found) => found.into_mut(),
-            Entry::Vacant(slot) => slot.insert(court_calendar(firm_id, &court, today).await?),
-        };
-        let horizon = add_business_days(calendar, &court, today, UPCOMING_BUSINESS_DAYS).unwrap_or(today);
-
-        rows.push(deadline_row(deadline, case, members, today, horizon));
+        let urgency = scale.rate(&deadline).await?;
+        rows.push(deadline_row(deadline, case, members, urgency));
     }
     Ok(rows)
 }
@@ -472,16 +456,4 @@ async fn review_rows(firm_id: i64, cases: &[CaseOption]) -> laravel::Result<Vec<
         });
     }
     Ok(rows)
-}
-
-fn urgency(fatal: civil::Date, today: civil::Date, horizon: civil::Date) -> &'static str {
-    if fatal < today {
-        "overdue"
-    } else if fatal == today {
-        "today"
-    } else if fatal <= horizon {
-        "upcoming"
-    } else {
-        "later"
-    }
 }

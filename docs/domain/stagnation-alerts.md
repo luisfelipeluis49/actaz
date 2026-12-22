@@ -4,7 +4,7 @@
 > - Models: `src/models/stagnation_rule.rs` and `src/models/stagnation_alert.rs`.
 > - Movement and the daily sweep: `src/services/stagnation.rs`. Job: `src/jobs/detect_stagnation.rs`. Schedule: `src/console/mod.rs`.
 > - Handlers: `src/http/handlers/law/{stagnation_alerts,stagnation_alert_dismissals,stagnation_rules}.rs`. Dashboard prop: `stagnation_alerts::dashboard_summary`.
-> - UI: `resources/js/pages/Erp/Law/Stagnation/{Index,Rules}.tsx`, `resources/js/components/stagnation/`, `resources/js/components/dashboard/StagnationAlertsWidget.tsx`, strings in `resources/js/i18n/stagnation.ts`.
+> - UI: `resources/js/pages/Erp/Law/Stagnation/{Index,Rules}.tsx`, `resources/js/components/stagnation/`, `resources/js/components/dashboard/HomeStalled.tsx`, strings in `resources/js/i18n/stagnation.ts`.
 >
 > - Statutory periods (#106): date rules in `src/services/stall_periods.rs`; case fields and the dossier section in `src/http/handlers/law/case_stall_periods.rs`; UI `resources/js/components/stagnation/CaseStallPeriods.tsx`.
 >
@@ -91,14 +91,14 @@ So a dismissal without a date lasts until the case moves; with a date, the alert
 ## 4. Where alerts show
 
 - **Jurídico > Processos parados** (`GET /erp/juridico/processos-parados`): filters `scope` (`mine`, the default: alerts whose responsible lawyer is the user; `all`: every alert the user may see), `status` (`open`, the default, or `dismissed`) and `practice_area`. Sorted by days without movement, longest first; 25 per page.
-- **Dashboard widget** (`/erp`, prop `stagnation_alerts`): the number of the user's open alerts (as responsible lawyer) and the five longest. `null` when the user lacks `law.cases.view`, so the dashboard never fails over it.
+- **Início** (`/erp`, prop `stagnation_alerts`, [home.md](home.md)): the number of the user's open alerts (as responsible lawyer) and the five longest. `null` when the user lacks `law.cases.view`, so the dashboard never fails over it.
 - **Notifications (#101):** opening an alert notifies the responsible lawyer in-app and (per user preferences) via the encrypted e-mail outbox, redacting sealed cases to `"Processo sigiloso"`.
 
 ## 5. Permissions and visibility
 
 | Action | Needs |
 | --- | --- |
-| View the page and the widget | `law.cases.view` (`StagnationAlertPolicy::view_any`) |
+| View the page and the list on Início | `law.cases.view` (`StagnationAlertPolicy::view_any`) |
 | Dismiss | `law.cases.view` and (`law.cases.manage` or being the alert's responsible lawyer) (`StagnationAlertPolicy::dismiss`) |
 | Manage thresholds | `law.stagnation.manage` (`StagnationRulePolicy`) |
 
@@ -179,7 +179,7 @@ Lei 14.195, de 26/08/2021, published in the DOU on 27/08/2021, rewrote CPC Art. 
 
 ### 9.5 Where they show
 
-- **Processos parados** list and the dashboard widget: one row per alert, with the kind's label and the pt-BR message (`resources/js/i18n/stagnation.ts`, `stagnationAlertMessage`). Visibility as in §5: alerts on sealed cases outside the user's allow-list are never listed.
+- **Processos parados** list and Início: one row per alert, with the kind's label and the pt-BR message (`resources/js/i18n/stagnation.ts`, `stagnationAlertMessage`). Visibility as in §5: alerts on sealed cases outside the user's allow-list are never listed.
 - **Case page** (judicial cases), "Prazos legais de paralisação": the fields, the computed dates (330-day alert, end of suspension, prescription), the regime notes, and the case's open alerts (needs `law.cases.view`). The form needs `law.cases.manage`.
 
 ### 9.6 TODO(legal)

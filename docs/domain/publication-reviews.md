@@ -89,11 +89,11 @@ status "Cancelado"; the publication page marks them "(cancelado)".
   review.
 - **Review page** (`/erp/juridico/prazos/revisoes-publicacao/{id}`): the deadline, the publication's current state,
   the case's open tasks and the decision form.
-- **Dashboard:** "Prazos para revisar" counts the pending reviews of deadlines **assigned to the user** and lists the
+- **Início** ([home.md](home.md)): "Prazos para revisar" counts the pending reviews of deadlines **assigned to the user** and lists the
   first five.
 
 **Notification.** Opening or updating a review notifies the deadline assignee (or case lead / firm admin fallback)
-in-app and, according to their preferences, via the encrypted e-mail outbox (#101), alongside the dashboard widget
+in-app and, according to their preferences, via the encrypted e-mail outbox (#101), alongside Início
 and the Prazos section. Sealed cases are always redacted to `"Processo sigiloso"`.
 
 **Tasks.** Tasks have no link to a publication or a deadline (only to a case), and #27 never creates tasks from
@@ -104,7 +104,7 @@ changed automatically.
 
 | Action | Permission |
 | --- | --- |
-| See reviews (Prazos, review page, dashboard) | `law.cases.view`, plus case visibility |
+| See reviews (Prazos, review page, Início) | `law.cases.view`, plus case visibility |
 | Preview and decide | `law.cases.manage`, plus case visibility |
 
 ## 7. Decisions G4 and G5 (#107; #81 round 2)

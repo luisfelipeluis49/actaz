@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { type ReactNode, useId } from 'react';
 
 import { cn } from './cn';
@@ -19,17 +20,31 @@ export type SectionProps = {
     children?: ReactNode;
 };
 
+type HeaderProps = Pick<SectionProps, 'title' | 'description' | 'actions' | 'as'> & { headingId: string };
+
+function SectionHeader({ title, description, actions, as: Heading = 'h2', headingId }: HeaderProps) {
+    return (
+        <div
+            className={cn(
+                'mb-4 flex flex-wrap justify-between gap-x-4 gap-y-2',
+                description ? 'items-start' : 'items-center',
+            )}
+        >
+            <div className="min-w-0">
+                <Heading id={headingId} className="text-[1.0625rem] leading-snug font-semibold text-foreground">
+                    {title}
+                </Heading>
+                {description && (
+                    <div className="mt-1 max-w-2xl text-sm leading-relaxed text-foreground-muted">{description}</div>
+                )}
+            </div>
+            {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+    );
+}
+
 /** A titled part of a screen, named by its heading for assistive technology. */
-export function Section({
-    title,
-    description,
-    actions,
-    variant = 'card',
-    as: Heading = 'h2',
-    id,
-    className,
-    children,
-}: SectionProps) {
+export function Section({ variant = 'card', id, className, children, ...header }: SectionProps) {
     const ownId = useId();
     const headingId = id ?? ownId;
     const card = variant === 'card' && 'rounded-card border border-border bg-surface p-5 text-foreground shadow-elev-1';
@@ -39,20 +54,20 @@ export function Section({
             data-surface={variant === 'card' ? 'solid' : undefined}
             className={cn('min-w-0', card, className)}
         >
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                <div className="min-w-0">
-                    <Heading id={headingId} className="text-[1.0625rem] leading-snug font-semibold text-foreground">
-                        {title}
-                    </Heading>
-                    {description && (
-                        <div className="mt-1 max-w-2xl text-sm leading-relaxed text-foreground-muted">
-                            {description}
-                        </div>
-                    )}
-                </div>
-                {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
-            </div>
+            <SectionHeader {...header} headingId={headingId} />
             {children}
         </section>
+    );
+}
+
+/** The quiet "Ver todos" on a section's title row: the screen that has the rest. */
+export function SectionLink({ href, children }: { href: string; children: ReactNode }) {
+    return (
+        <Link
+            href={href}
+            className="ax-focus-ring rounded-control text-[0.8125rem] leading-6 font-medium text-accent underline decoration-transparent underline-offset-4 transition-colors hover:decoration-current"
+        >
+            {children}
+        </Link>
     );
 }

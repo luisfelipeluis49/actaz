@@ -1,5 +1,5 @@
 use laravel::auth::Authenticated;
-use laravel::db::query;
+use laravel::db::{col, query};
 use laravel::inertia::{Page, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
@@ -13,7 +13,7 @@ use super::support::{
 use super::{CaseOption, EntryRow, INDEX};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_TIMESHEET;
-use crate::models::{LegalCase, SealedCaseView, User};
+use crate::models::{FirmUser, LegalCase, SealedCaseView, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::timesheets;
 
@@ -50,8 +50,29 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 /// Logging and viewing timesheets both require their permissions.
 async fn require_entry_access(user: &User, firm_id: i64) -> laravel::Result<()> {
-    require_permission(user, firm_id, "timesheet.log").await?;
-    require_permission(user, firm_id, "law.cases.view").await
+    match can_access_entries(user, firm_id).await? {
+        true => Ok(()),
+        false => Err(laravel::abort(403)),
+    }
+}
+
+/// Whether the user may open their own timesheet (`/erp/horas`).
+pub async fn can_access_entries(user: &User, firm_id: i64) -> laravel::Result<bool> {
+    Ok(FirmUser::user_has_permission(user.id, firm_id, "timesheet.log").await?
+        && FirmUser::user_has_permission(user.id, firm_id, "law.cases.view").await?)
+}
+
+/// The minutes a member logged on each day from `from` to `to`, on cases the user may see, as on their timesheet.
+/// Days without entries are left out.
+pub async fn minutes_by_day(member: &FirmUser, from: Date, to: Date) -> laravel::Result<Vec<(Date, i64)>> {
+    db::table("time_entries")
+        .filter(col("firm_id").eq(member.firm_id) & col("membership_id").eq(member.id))
+        .filter(col("worked_on").between(from, to))
+        .filter(col("legal_case_id").is_in(LegalCase::visible_ids(member.user_id, member.firm_id)))
+        .select(("worked_on", col("minutes").sum().alias("minutes")))
+        .group_by(["worked_on"])
+        .get()
+        .await
 }
 
 /// Entries whose case the user may see; each visible case is recorded once as viewed.
