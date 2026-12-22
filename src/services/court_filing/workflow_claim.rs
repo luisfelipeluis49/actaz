@@ -1,0 +1,228 @@
+//! Atomic claim & confirmation verification helpers for `workflow_submit` (#212, #436).
+
+use laravel::db::{self, Transaction};
+use laravel::time::{Timestamp, ToSpan};
+
+use crate::models::deadline_workflow::invalid;
+use crate::models::filing_package::{STATUS_CONFIRMED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING};
+use crate::models::{FilingPackage, FilingPackageAttachment, User};
+use crate::services::court_filing::checklist::{PreflightAttachmentInput, compute_manifest_sha256};
+use crate::services::court_filing::workflow_helpers::{
+    check_revision, load_attachment_rows, lock_package, parse_package_cnj_digits, reject_submitting, reject_terminal,
+};
+use crate::services::court_filing::{FilingAttachmentSpec, FilingRequest, ManualReceiptInput};
+
+pub(super) struct ClaimedSubmission {
+    pub request: FilingRequest,
+    pub claimed_revision: i64,
+    pub previous_status: String,
+    pub channel: &'static str,
+}
+
+pub(super) fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
+    if filed_at > laravel::now().timestamp() + 1.minute() {
+        return Err(invalid(
+            "filed_at",
+            "A data e hora do protocolo não podem estar no futuro.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_protocol_number(raw: &str) -> laravel::Result<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 120 {
+        return Err(invalid(
+            "protocol_number",
+            "Informe um número de protocolo válido (até 120 caracteres).",
+        ));
+    }
+    Ok(trimmed)
+}
+
+pub(super) async fn prepare_filing_request(
+    package: &FilingPackage,
+    case_is_sealed: bool,
+    actor: &User,
+    expected_revision: i64,
+    channel: &'static str,
+    manual_receipt: Option<ManualReceiptInput>,
+) -> laravel::Result<ClaimedSubmission> {
+    db::transaction(async |tx| {
+        prepare_filing_request_tx(
+            tx,
+            package,
+            case_is_sealed,
+            actor,
+            expected_revision,
+            channel,
+            manual_receipt,
+        )
+        .await
+    })
+    .await
+}
+
+async fn prepare_filing_request_tx(
+    tx: &mut Transaction<'_>,
+    package: &FilingPackage,
+    case_is_sealed: bool,
+    actor: &User,
+    expected_revision: i64,
+    channel: &'static str,
+    manual_receipt: Option<ManualReceiptInput>,
+) -> laravel::Result<ClaimedSubmission> {
+    let locked = lock_package(tx, package.firm_id, package.id).await?;
+    reject_terminal(&locked)?;
+    reject_submitting(&locked)?;
+    check_revision(&locked, expected_revision)?;
+    let (confirmed_by, confirmation_sha) = verify_confirmation(&locked, actor, channel == "manual")?;
+    let cnj_digits = parse_package_cnj_digits(&locked)?;
+    let rows = load_attachment_rows(tx, locked.firm_id, locked.id).await?;
+    verify_manifest_unchanged(&locked, &cnj_digits, &rows, &confirmation_sha)?;
+    let previous_status = locked.status.clone();
+    let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
+    let request = build_filing_request(
+        locked,
+        case_is_sealed,
+        cnj_digits,
+        confirmed_by,
+        confirmation_sha,
+        rows,
+        manual_receipt,
+    );
+    Ok(ClaimedSubmission {
+        request,
+        claimed_revision,
+        previous_status,
+        channel,
+    })
+}
+
+fn verify_manifest_unchanged(
+    locked: &FilingPackage,
+    cnj_digits: &str,
+    rows: &[FilingPackageAttachment],
+    confirmation_sha: &str,
+) -> laravel::Result<()> {
+    let preflight: Vec<PreflightAttachmentInput> = rows
+        .iter()
+        .map(|row| PreflightAttachmentInput {
+            position: row.position,
+            role: row.role.clone(),
+            mime_type: row.mime_type.clone(),
+            size_bytes: row.size_bytes,
+            document_sha256: row.document_sha256.clone(),
+        })
+        .collect();
+    if compute_manifest_sha256(cnj_digits, &locked.court_code, &locked.petition_kind, &preflight) != confirmation_sha {
+        return Err(invalid(
+            "confirmation",
+            "O pacote foi alterado após a confirmação. Execute nova conferência e confirme novamente.",
+        ));
+    }
+    Ok(())
+}
+
+async fn claim_submitting_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+    current_revision: i64,
+) -> laravel::Result<i64> {
+    tx.query(
+        "UPDATE filing_packages
+         SET status = $1, revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = $2 AND id = $3",
+    )
+    .bind(STATUS_SUBMITTING)
+    .bind(firm_id)
+    .bind(package_id)
+    .update()
+    .await?;
+    Ok(current_revision + 1)
+}
+
+fn build_filing_request(
+    locked: FilingPackage,
+    case_is_sealed: bool,
+    cnj_digits: String,
+    confirmed_by_user_id: i64,
+    confirmation_sha256: String,
+    attachments: Vec<FilingPackageAttachment>,
+    manual_receipt: Option<ManualReceiptInput>,
+) -> FilingRequest {
+    let specs = attachments
+        .into_iter()
+        .map(|a| FilingAttachmentSpec {
+            vault_document_id: a.vault_document_id,
+            position: a.position,
+            role: a.role,
+            label: a.resolved_label(),
+            is_sealed: a.sealed_label_encrypted.is_some(),
+            document_sha256: a.document_sha256,
+            size_bytes: a.size_bytes,
+            mime_type: a.mime_type,
+        })
+        .collect();
+    FilingRequest {
+        firm_id: locked.firm_id,
+        package_id: locked.id,
+        case_is_sealed,
+        cnj_digits,
+        court_code: locked.court_code,
+        court_system: locked.court_system,
+        petition_kind: locked.petition_kind,
+        confirmation_sha256,
+        confirmed_by_user_id,
+        attachments: specs,
+        manual_receipt,
+    }
+}
+
+fn verify_confirmation(package: &FilingPackage, actor: &User, is_manual: bool) -> laravel::Result<(i64, String)> {
+    let (Some(confirmed_by), Some(sha)) = (package.confirmed_by_user_id, package.confirmation_sha256.clone()) else {
+        return Err(invalid(
+            "confirmation",
+            "Confirme o pacote de peticionamento antes de protocolar.",
+        ));
+    };
+    if !is_manual && package.handoff_requires_court_check {
+        return Err(invalid(
+            "handoff",
+            "Houve tentativa anterior sem confirmação conclusiva. Registre que você conferiu no tribunal e não encontrou o protocolo antes de enviar automaticamente de novo.",
+        ));
+    }
+    let valid_status = if is_manual {
+        matches!(package.status.as_str(), STATUS_CONFIRMED | STATUS_HANDOFF_REQUIRED)
+    } else {
+        package.status == STATUS_CONFIRMED
+    };
+    if !valid_status {
+        return Err(invalid(
+            "confirmation",
+            "Confirme o pacote de peticionamento antes de protocolar.",
+        ));
+    }
+    verify_double_check(package, confirmed_by, actor.id)?;
+    Ok((confirmed_by, sha))
+}
+
+fn verify_double_check(package: &FilingPackage, confirmed_by: i64, actor_id: i64) -> laravel::Result<()> {
+    if !package.double_check_required {
+        return Ok(());
+    }
+    let Some(reviewer_id) = package.double_checked_by_user_id else {
+        return Err(invalid(
+            "double_check",
+            "Este pacote exige dupla checagem por outro advogado antes do protocolo.",
+        ));
+    };
+    if reviewer_id == confirmed_by || reviewer_id == actor_id {
+        return Err(laravel::abort_with(
+            403,
+            "Segregação de funções: a dupla checagem deve ser feita por outra pessoa.",
+        ));
+    }
+    Ok(())
+}

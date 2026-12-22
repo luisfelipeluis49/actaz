@@ -162,6 +162,11 @@ export const filingText = {
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
+        courtCheckedBy: 'Conferência no tribunal por',
+        courtCheckedAt: 'Conferido em',
+        caseUnresolvedHandoff:
+            'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal. Confira no tribunal antes de protocolar de novo e regularize o pacote anterior antes de confirmar.',
+        openUnresolvedPackage: 'Abrir pacote pendente',
     },
     doubleCheck: {
         title: 'Conferência em 2ª pessoa',
@@ -208,6 +213,7 @@ export const filingText = {
         receipt: 'Comprovante (SHA-256)',
         empty: 'Nenhuma tentativa de protocolo registrada.',
         manual: 'Manual (portal do tribunal)',
+        system: 'Recuperação automática (sistema)',
     },
     cancel: {
         open: 'Cancelar pacote',
@@ -299,6 +305,7 @@ export function mimeLabel(mime: string): string {
 
 export function channelLabel(channel: string): string {
     if (channel === 'manual') return filingText.attempts.manual;
+    if (channel === 'system') return filingText.attempts.system;
     if (channel === 'pje_mni') return 'PJe MNI 2.2.2';
     return channel;
 }

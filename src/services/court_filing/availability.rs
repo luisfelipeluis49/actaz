@@ -52,6 +52,22 @@ impl ChannelCapabilities {
     }
 }
 
+/// Injectable source of runtime channel capabilities so HTTP tests can exercise the
+/// credential gate without relaxing production defaults.
+pub trait ChannelCapabilitySource: Send + Sync {
+    fn capabilities(&self, court_code: &str, firm: &Firm) -> ChannelCapabilities;
+}
+
+/// Production capability source reading runtime switches, implementation flags, and verified endpoints.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RuntimeChannelCapabilities;
+
+impl ChannelCapabilitySource for RuntimeChannelCapabilities {
+    fn capabilities(&self, court_code: &str, firm: &Firm) -> ChannelCapabilities {
+        ChannelCapabilities::for_runtime(court_code, firm)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ChannelAvailability {
     pub channels: Vec<&'static str>,
@@ -70,8 +86,19 @@ pub async fn runnable_channels_for(
     firm: &Firm,
     user_id: i64,
 ) -> laravel::Result<ChannelAvailability> {
+    runnable_channels_with_caps(court_code, court_system, firm, user_id, &RuntimeChannelCapabilities).await
+}
+
+/// Evaluates channel availability using an injected `ChannelCapabilitySource`.
+pub async fn runnable_channels_with_caps(
+    court_code: &str,
+    court_system: &str,
+    firm: &Firm,
+    user_id: i64,
+    source: &dyn ChannelCapabilitySource,
+) -> laravel::Result<ChannelAvailability> {
     let active = credentials::list_active_for_actor(firm.id, user_id).await?;
-    let caps = ChannelCapabilities::for_runtime(court_code, firm);
+    let caps = source.capabilities(court_code, firm);
     Ok(evaluate_availability(
         court_system,
         &caps,

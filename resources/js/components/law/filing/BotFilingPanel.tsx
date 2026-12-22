@@ -6,7 +6,7 @@ import { FILING_BASE } from '../../../i18n/filingPackages';
 import { Badge, Button, FormField, Select } from '../../ui';
 import { choiceClass, InlineError, Notice, SectionCard } from '../../deadlines/surface';
 import type { ActorCredentialOption, BotFilingView, PackageDetail } from './types';
-import { canFile, type FilingAccess, isConfirmer, isTerminal, readyForReceipt } from './workflow';
+import { canFile, type FilingAccess, isConfirmer, readyForReceipt } from './workflow';
 
 const t = credentialsText.bot;
 
@@ -137,21 +137,44 @@ function CredentialList({ credentials }: { credentials: ActorCredentialOption[] 
 type PanelProps = { pkg: PackageDetail; access: FilingAccess; bot?: BotFilingView | null };
 
 function Gate({ pkg, access, bot, channels }: PanelProps & { bot: BotFilingView; channels: string[] }) {
-    if (pkg.handoff_requires_court_check) {
-        return (
-            <div className="space-y-3" data-filing="bot-court-check-gate">
-                <Notice tone="warning">{t.courtCheckBlocked}</Notice>
-                {access.canManage && <CourtCheckForm pkg={pkg} />}
-            </div>
-        );
-    }
     if (!readyForReceipt(pkg)) return <Notice tone="info">{t.notReady}</Notice>;
     if (!isConfirmer(pkg, access)) return <Notice tone="info">{t.notConfirmer}</Notice>;
     if (!canFile(pkg, access)) return null;
     return <BotForm pkg={pkg} bot={bot} channels={channels} />;
 }
 
-function InFlightOrHandoff({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
+function handoffNoticeText(pkg: PackageDetail): string {
+    if (pkg.protocol_number) return t.protocolAlreadyReturned(pkg.protocol_number);
+    if (pkg.case_unresolved_handoff) return t.caseUnresolvedHandoff;
+    return t.handoffDescription;
+}
+
+function CourtCheckGateCard({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
+    const canClearAbsent = Boolean(pkg.handoff_requires_court_check) && !pkg.protocol_number && access.canManage;
+    return (
+        <SectionCard id="filing-bot" title={t.handoffTitle} className="space-y-4">
+            <Notice tone="warning" data-filing="bot-handoff">
+                {handoffNoticeText(pkg)}
+            </Notice>
+            {canClearAbsent && <CourtCheckForm pkg={pkg} />}
+        </SectionCard>
+    );
+}
+
+function hasPendingCourtCheck(pkg: PackageDetail): boolean {
+    return (
+        pkg.status === 'handoff_required' ||
+        Boolean(pkg.handoff_requires_court_check) ||
+        Boolean(pkg.case_unresolved_handoff)
+    );
+}
+
+/** Offers automatic filing only for channels that can really run; blocks re-filing cues whenever court check is pending. */
+export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
+    if (!bot || pkg.status === 'filed') return null;
+    if (pkg.status === 'cancelled') {
+        return pkg.handoff_requires_court_check ? <CourtCheckGateCard pkg={pkg} access={access} /> : null;
+    }
     if (pkg.status === 'submitting') {
         return (
             <SectionCard id="filing-bot" title={t.submittingTitle}>
@@ -161,22 +184,7 @@ function InFlightOrHandoff({ pkg, access }: { pkg: PackageDetail; access: Filing
             </SectionCard>
         );
     }
-    return (
-        <SectionCard id="filing-bot" title={t.handoffTitle} className="space-y-4">
-            <Notice tone="warning" data-filing="bot-handoff">
-                {t.handoffDescription}
-            </Notice>
-            {pkg.handoff_requires_court_check && access.canManage && <CourtCheckForm pkg={pkg} />}
-        </SectionCard>
-    );
-}
-
-/** Offers automatic filing only for channels that can really run; warns against resending on handoff/submitting. */
-export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
-    if (!bot || isTerminal(pkg.status)) return null;
-    if (pkg.status === 'submitting' || pkg.status === 'handoff_required') {
-        return <InFlightOrHandoff pkg={pkg} access={access} />;
-    }
+    if (hasPendingCourtCheck(pkg)) return <CourtCheckGateCard pkg={pkg} access={access} />;
     const channels = runnableChannels(bot);
     if (channels.length === 0 || bot.actor_credentials.length === 0) {
         return (

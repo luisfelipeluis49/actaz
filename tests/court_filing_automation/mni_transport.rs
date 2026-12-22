@@ -232,7 +232,13 @@ async fn prepare_multi_doc_package(
     png3: &[u8],
 ) -> laravel::Result<FilingPackage> {
     let d1 = store_doc(fx, "Petição Inicial — Ação nº 1º/2026", "petition", pdf1).await?;
-    let d2 = store_doc(fx, "Procuração \"Ad Judicia\" & Substabelecimento", "procuracao", pdf2).await?;
+    let d2 = store_doc(
+        fx,
+        "Procuração \"Ad Judicia\" & Substabelecimento",
+        "power_of_attorney",
+        pdf2,
+    )
+    .await?;
     let d3 = store_doc(fx, "Comprovante <cópia> residência", "evidence", png3).await?;
     let pkg = create_deadline_package(fx, deadline_id).await?;
     for (doc_id, role) in [(d1.id, "petition"), (d2.id, "procuracao"), (d3.id, "evidence")] {

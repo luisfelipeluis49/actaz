@@ -23,7 +23,10 @@ pub(super) struct FiledRecord<'a> {
 const MAX_SCREENSHOT_BYTES: usize = 5 * 1024 * 1024;
 const SCREENSHOT_MIMES: [&str; 2] = ["image/png", "image/jpeg"];
 
-pub(super) async fn store_receipt(
+/// Stores the protocol receipt (as a `FilingProof` or standalone Vault document) and evidence
+/// screenshots WITHOUT mutating the linked deadline's workflow status. The deadline advances
+/// only after `finalize_filed_tx` commits the `FilingPackage` as `filed` (#436).
+pub(super) async fn store_receipt_files(
     firm_id: i64,
     deadline_id: Option<i64>,
     legal_case: &LegalCase,
@@ -36,7 +39,7 @@ pub(super) async fn store_receipt(
             .first()
             .await?;
         if let Some(deadline) = deadline {
-            Box::pin(store_deadline_receipt(deadline, legal_case, actor, result)).await?
+            Box::pin(store_deadline_proof_only(deadline, legal_case, actor, result)).await?
         } else {
             store_standalone_receipt(legal_case, actor, result).await?
         }
@@ -51,6 +54,35 @@ pub(super) async fn store_receipt(
     ))
     .await?;
     Ok(ids)
+}
+
+/// Advances the linked `InProgress` deadline to `Filed` ONLY after the filing package itself
+/// has committed in `STATUS_FILED`.
+pub(super) async fn advance_linked_deadline_after_filed(
+    firm_id: i64,
+    deadline_id: Option<i64>,
+    legal_case: &LegalCase,
+    actor: &User,
+    filing_proof_id: Option<i64>,
+    filed_at: Timestamp,
+) -> laravel::Result<()> {
+    let (Some(dl_id), Some(proof_id)) = (deadline_id, filing_proof_id) else {
+        return Ok(());
+    };
+    let Some(deadline) = Deadline::query()
+        .filter(Deadline::id.eq(dl_id) & Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(legal_case.id))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    if deadline.cancelled_at.is_none() && deadline.workflow() == WorkflowStatus::InProgress {
+        Box::pin(deadline_workflow::mark_filed_with_proof(
+            deadline, legal_case, actor, proof_id, filed_at,
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn store_standalone_receipt(
@@ -111,7 +143,7 @@ async fn store_evidence_screenshots(
     Ok(())
 }
 
-async fn store_deadline_receipt(
+async fn store_deadline_proof_only(
     deadline: Deadline,
     legal_case: &LegalCase,
     actor: &User,
@@ -122,13 +154,7 @@ async fn store_deadline_receipt(
         protocol_number: result.protocol_number.clone(),
         filed_at: result.filed_at,
     };
-    let proof = if deadline.cancelled_at.is_none() && deadline.workflow() == WorkflowStatus::InProgress {
-        Box::pin(deadline_workflow::file(deadline, legal_case, actor, new_proof))
-            .await?
-            .proof
-    } else {
-        Box::pin(FilingProof::store(&deadline, legal_case, actor, new_proof)).await?
-    };
+    let proof = Box::pin(FilingProof::store(&deadline, legal_case, actor, new_proof)).await?;
     let vault_doc = vault::by_filing_proof(legal_case.firm_id, proof.id).await?;
     Ok((Some(proof.id), vault_doc.map(|d| d.id)))
 }

@@ -293,22 +293,41 @@ await test('bot panel: unavailable channels explain assisted filing in plain tex
     assert.equal(Boolean($('[data-filing="bot-form"]')), false);
     await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(42, { kind: 'a1_pfx' })] }) });
     assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Disponível depois da confirmação/);
-    await renderShow({ ...READY, status: 'handoff_required' }, { bot_filing: bot });
-    assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i);
-    assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
-    assert.ok(Boolean($('[data-filing="receipt-form"]')), 'receipt form stays available directly on handoff');
     await renderShow({ ...READY, status: 'submitting' }, { bot_filing: bot });
     assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i);
     assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
     assert.equal(Boolean($('[data-filing="receipt-form"]')), false);
-    await renderShow({ ...READY, status: 'handoff_required', protocol_number: 'MNI-SAVED-999' }, { bot_filing: bot });
-    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-SAVED-999/);
+    await renderShow(READY);
+    assert.equal(Boolean($('section[aria-labelledby="filing-bot"]')), false);
+});
+
+await test('court-check flag blocks re-filing cues with NO channels across confirmed, draft, and handoff_required', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+    for (const status of ['confirmed', 'draft', 'handoff_required']) {
+        await renderShow({ ...READY, status, handoff_requires_court_check: true }, { bot_filing: noChannels });
+        assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i, status);
+        assert.doesNotMatch(document.body.textContent, /protocole a petição/i, status);
+        assert.equal(Boolean($('[data-filing="bot-form"]')), false, status);
+        assert.ok(Boolean($('[data-filing="court-check-form"]')), `court check form on ${status}`);
+        if (status !== 'draft') {
+            assert.ok(Boolean($('[data-filing="receipt-form"]')), `receipt form on ${status}`);
+        }
+    }
+    for (const status of ['confirmed', 'draft', 'handoff_required']) {
+        await renderShow(
+            { ...READY, status, handoff_requires_court_check: true, protocol_number: 'MNI-SAVED-999' },
+            { bot_filing: noChannels },
+        );
+        assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-SAVED-999/, status);
+        assert.equal(Boolean($('[data-filing="court-check-form"]')), false, status);
+        assert.doesNotMatch(document.body.textContent, /protocole a petição/i, status);
+    }
     assert.equal($('[data-filing="receipt-form"] [name="protocol_number"]').value, 'MNI-SAVED-999');
-    await renderShow(
-        { ...READY, handoff_requires_court_check: true },
-        { bot_filing: botFiling({ available_channels: ['pje_mni'] }) },
-    );
-    assert.equal(Boolean($('[data-filing="bot-form"]')), false);
+});
+
+await test('court-check clearance on cancelled package, case-level handoff block, audit display, and system channel label', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+    await renderShow({ ...READY, status: 'cancelled', handoff_requires_court_check: true }, { bot_filing: noChannels });
     const checkForm = $('[data-filing="court-check-form"]');
     assert.ok(Boolean(checkForm));
     await act(() => checkForm.querySelector('[name="confirmed_absent"]').click());
@@ -320,8 +339,45 @@ await test('bot panel: unavailable channels explain assisted filing in plain tex
             { revision: 4, confirmed_absent: true },
         ],
     ]);
-    await renderShow(READY);
-    assert.equal(Boolean($('section[aria-labelledby="filing-bot"]')), false);
+
+    await renderShow(
+        {
+            ...READY,
+            status: 'ready_for_confirmation',
+            confirmed_at: null,
+            case_unresolved_handoff: { package_id: 99, status: 'cancelled', protocol_number: null },
+        },
+        { bot_filing: noChannels },
+    );
+    assert.ok(Boolean($('[data-filing="case-unresolved-handoff"]')));
+    assert.equal(Boolean($('[data-filing="confirm-form"]')), false);
+    assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
+
+    await renderShow(
+        {
+            ...READY,
+            court_checked_by_user_id: ME,
+            court_checked_by_name: 'Ana Souza',
+            court_checked_at: '2026-12-22T18:30:00Z',
+        },
+        {
+            bot_filing: noChannels,
+            attempts: [
+                {
+                    id: 7,
+                    filer_channel: 'system',
+                    actor_user_id: null,
+                    actor_name: null,
+                    status: 'handoff_required',
+                    error_code: 'submitting_stalled_timeout',
+                    receipt_sha256: null,
+                    created_at: '2026-12-22T18:10:00Z',
+                },
+            ],
+        },
+    );
+    assert.match(text('[data-filing="court-check-record"]') ?? '', /Ana Souza.*22\/12\/2026 15:30/);
+    assert.match(text('[data-attempt-id="7"]') ?? '', /Recuperação automática \(sistema\)/);
 });
 
 await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {

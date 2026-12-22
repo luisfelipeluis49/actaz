@@ -55,34 +55,41 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
     let _a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
 
     let transport_ok = Arc::new(FakeMniTransport::accept(sample_mni_response("MNI-A1-002", false)));
-    let filer_ok = PjeMniCourtFiler::new(
-        fx.lawyer.id,
-        None,
-        transport_ok.clone(),
-        Arc::new(FakeCloudA3Signer::succeeding()),
-        limiter(1),
-    )
-    .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
-    .with_test_endpoint(MOCK_MNI_URL);
+    let filer_ok = make_mni_filer(fx.lawyer.id, transport_ok.clone(), 1);
     let pkg1 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote A1").await?;
     let out1 = submit_filing(&pkg1, &fx.legal_case, &fx.lawyer, pkg1.revision, None, &filer_ok).await?;
     assert!(matches!(out1, SubmitOutcome::Filed { .. }));
     assert_eq!(transport_ok.recorded_calls()[0].auth_kind, "a1_pfx");
 
     let pkg2 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Rate Limit").await?;
-    assert_handoff(&fx, &pkg2, &filer_ok, "court_rate_limited").await?;
+    let rate_out = submit_filing(&pkg2, &fx.legal_case, &fx.lawyer, pkg2.revision, None, &filer_ok).await?;
+    assert!(matches!(
+        rate_out,
+        SubmitOutcome::Failed { ref error_code, ref package, .. }
+            if error_code == "court_rate_limited"
+                && package.status == "confirmed"
+                && !package.handoff_requires_court_check
+    ));
 
     let pkg3 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Block").await?;
-    let filer_block = PjeMniCourtFiler::new(
+    let filer_block = make_mni_filer(
         fx.lawyer.id,
-        None,
         Arc::new(FakeMniTransport::fail(MniTransportError::CaptchaOrBlock)),
+        5,
+    );
+    assert_handoff(&fx, &pkg3, &filer_block, "captcha_or_block").await
+}
+
+fn make_mni_filer(user_id: i64, transport: Arc<FakeMniTransport>, capacity: u32) -> PjeMniCourtFiler {
+    PjeMniCourtFiler::new(
+        user_id,
+        None,
+        transport,
         Arc::new(FakeCloudA3Signer::succeeding()),
-        limiter(5),
+        limiter(capacity),
     )
     .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
-    .with_test_endpoint(MOCK_MNI_URL);
-    assert_handoff(&fx, &pkg3, &filer_block, "captcha_or_block").await
+    .with_test_endpoint(MOCK_MNI_URL)
 }
 
 #[laravel::test]

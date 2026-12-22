@@ -13,11 +13,11 @@ use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{FilingPackage, FilingPackagePolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
-    AttachDocumentInput, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, LiveMniTransport, ManualCourtFiler,
-    ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document, cancel_package, confirm_package,
-    create_package, double_check_package, ensure_channel_runnable, ensure_credential_runnable,
-    record_handoff_court_check, remove_attachment, run_preflight, runnable_channels_for, shared_rate_limiter,
-    submit_filing,
+    AttachDocumentInput, ChannelCapabilitySource, CourtFiler, CreatePackageInput, DisabledCloudA3Signer,
+    LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document,
+    cancel_package, confirm_package, create_package, double_check_package, ensure_channel_runnable,
+    ensure_credential_runnable, record_handoff_court_check, remove_attachment, run_preflight,
+    runnable_channels_with_caps, shared_rate_limiter, submit_filing,
 };
 
 #[laravel::input]
@@ -228,24 +228,25 @@ pub async fn submit_bot(
     Authenticated(user): Authenticated<User>,
     Params(package_id): Params<i64>,
     Valid(input): Valid<SubmitBotInput>,
+    caps: Inject<dyn ChannelCapabilitySource>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
-    let availability = runnable_channels_for(&package.court_code, &package.court_system, &ctx.firm, user.id).await?;
+    let availability = runnable_channels_with_caps(
+        &package.court_code,
+        &package.court_system,
+        &ctx.firm,
+        user.id,
+        caps.as_ref(),
+    )
+    .await?;
     let _channel = ensure_channel_runnable(&availability, input.channel.trim())?;
-    if package.handoff_requires_court_check {
-        return Err(invalid(
-            "handoff",
-            "Houve tentativa anterior sem confirmação conclusiva. Registre que você conferiu no tribunal e não encontrou o protocolo antes de enviar automaticamente de novo.",
-        ));
-    }
-    enforce_signer_ownership(&package, &user)?;
+    enforce_bot_preconditions(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
     ensure_credential_runnable(&availability, &credential)?;
     let filer = build_mni_filer(user.id, credential.id);
-
     let outcome = Box::pin(submit_filing(
         &package,
         &legal_case,
@@ -259,7 +260,13 @@ pub async fn submit_bot(
     Ok(submit_redirect(package_id, &outcome))
 }
 
-fn enforce_signer_ownership(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
+fn enforce_bot_preconditions(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
+    if package.handoff_requires_court_check {
+        return Err(invalid(
+            "handoff",
+            "Houve tentativa anterior sem confirmação conclusiva. Registre que você conferiu no tribunal e não encontrou o protocolo antes de enviar automaticamente de novo.",
+        ));
+    }
     if package.confirmed_by_user_id != Some(actor.id) {
         return Err(laravel::abort_with(
             403,
