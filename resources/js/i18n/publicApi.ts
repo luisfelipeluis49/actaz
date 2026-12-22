@@ -49,6 +49,41 @@ export const publicApiText = {
         revokeBody: 'O token será revogado imediatamente e não poderá ser reativado. Esta ação não pode ser desfeita.',
     },
     tokenStatus: { active: 'Ativo', expired: 'Expirado', revoked: 'Revogado' },
+    mcp: {
+        title: 'Servidor MCP (Model Context Protocol)',
+        description:
+            'Permite que clientes de IA externos consultem dados do escritório pelas ferramentas de leitura do assistente.',
+        statusOn: 'Ativo',
+        statusOff: 'Desativado',
+        endpoint: 'Endpoint',
+        endpointValue: (path: string) => `POST ${path}`,
+        scope: 'Escopo exigido no token de acesso pessoal',
+        tools: 'Ferramentas disponíveis',
+        toolCount: (count: number) => `${count} ferramentas somente leitura`,
+        enabledBy: 'Ativado por',
+        enabledAt: 'Ativado em',
+        lgpdTitle: 'Atenção à LGPD: os dados saem do ActaZ',
+        lgpdRisk: (scope: string) =>
+            `Com o servidor ativo, clientes de IA externos (por exemplo, Claude Desktop ou Cursor) podem consultar dados do escritório usando tokens de acesso pessoal com o escopo ${scope}. Esses clientes enviam o resultado das consultas ao próprio provedor de IA, fora do filtro de dados pessoais (redação de PII) do ActaZ.`,
+        safeguardsTitle: 'Salvaguardas',
+        safeguards: [
+            'Somente leitura: nada é criado, alterado ou excluído.',
+            'Valem as permissões atuais de quem é dono do token.',
+            'Processos em segredo de justiça (art. 189 do CPC) nunca são expostos.',
+            'Credenciais, certificados, usuários e configurações de segurança nunca são expostos.',
+            'O registro de auditoria guarda apenas identificadores, nunca o conteúdo consultado.',
+        ],
+        acknowledge:
+            'Declaro ciência de que o escritório, como controlador dos dados (LGPD), é responsável pelos dados enviados a clientes de IA externos.',
+        enable: 'Ativar servidor MCP',
+        enabling: 'Ativando servidor MCP',
+        disable: 'Desativar servidor MCP',
+        disabling: 'Desativando servidor MCP',
+        disableTitle: 'Desativar o servidor MCP?',
+        disableBody:
+            'Os clientes de IA externos perdem o acesso imediatamente. Os tokens não são revogados e você pode ativar o servidor novamente.',
+        adminOnly: 'Somente administradores do escritório podem ativar ou desativar o servidor MCP.',
+    },
     webhooks: {
         title: 'Webhooks de saída',
         description:

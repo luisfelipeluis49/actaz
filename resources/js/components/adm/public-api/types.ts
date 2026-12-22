@@ -53,8 +53,19 @@ export interface DeliveryRow {
     created_at: number;
 }
 
+export interface McpServerProp {
+    enabled: boolean;
+    enabled_at: number | null;
+    enabled_by_name: string | null;
+    can_manage: boolean;
+    endpoint_path: string;
+    scope_key: string;
+    read_tool_count: number;
+}
+
 export interface PublicApiProps {
     can_manage_webhooks: boolean;
+    mcp: McpServerProp;
     tokens: TokenRow[];
     available_scopes: ScopeOption[];
     webhooks: WebhookRow[];
