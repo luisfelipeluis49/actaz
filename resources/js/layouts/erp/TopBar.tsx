@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 
+import { AssistantPill, hasAssistant } from '../../components/assistant';
 import { GlassButton } from '../../components/liquid-glass';
 import {
     GlassDropdownMenu,
@@ -7,7 +8,7 @@ import {
     GlassDropdownMenuItem,
     GlassDropdownMenuTrigger,
 } from '../../components/liquid-glass/glass-dropdown-menu';
-import { useCommandShortcut } from '../../components/ui';
+import { cn, useCommandShortcut } from '../../components/ui';
 import type { InAppNotification } from '../../i18n/notifications';
 import { Breadcrumb } from './Breadcrumb';
 import { ShellIcon } from './icons';
@@ -107,25 +108,35 @@ function NewMenu({ links }: { links: ReturnType<typeof availableQuickLinks> }) {
     );
 }
 
+const BAR =
+    'sticky top-0 z-30 flex h-16 min-w-0 items-center gap-2 border-b border-border/70 px-3 sm:gap-3 sm:px-6 lg:grid lg:gap-6 lg:px-8 print:hidden';
+
+/** The search is centred between two equal sides. */
+const PLAIN =
+    'lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,35rem)_minmax(0,1fr)]';
+
+/** The right side keeps room for the longest words of the assistant's pill, so the search never moves. */
+const WITH_ASSISTANT =
+    'lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_minmax(0,20rem)_24rem] min-[90rem]:grid-cols-[minmax(0,1fr)_minmax(0,25rem)_24rem] min-[110rem]:grid-cols-[minmax(0,1fr)_minmax(0,35rem)_minmax(24rem,1fr)]';
+
 /**
  * Top bar (one 40 px row over a blurred page tint, so what scrolls under it never reads through):
- * where you are on the left, the search trigger centred whatever the trail's length, then the
- * bell and the primary "Novo" menu. Below `lg` the Menu button replaces the trail.
+ * where you are on the left, the search trigger in the middle, then the assistant, the bell and the
+ * primary "Novo" menu. Below `lg` the Menu button replaces the trail.
  */
 export function TopBar({ notifications, unreadCount, ...actions }: TopBarProps) {
     const { url, sections } = useShellProps();
     const crumbs = crumbsOf(placeOf(sections, currentPathOf(url)));
+    const assisted = hasAssistant(sections);
     return (
-        <header
-            data-shell="topbar"
-            className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-2 border-b border-border/70 px-3 sm:gap-3 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_minmax(0,1fr)] lg:gap-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,35rem)_minmax(0,1fr)] print:hidden"
-        >
+        <header data-shell="topbar" className={cn(BAR, assisted ? WITH_ASSISTANT : PLAIN)}>
             <MenuButton {...actions} />
-            <Breadcrumb crumbs={crumbs} className="hidden lg:block" />
+            <Breadcrumb crumbs={crumbs} className={cn('hidden', assisted ? 'xl:block' : 'lg:block')} />
             <div className="min-w-0 flex-1 max-sm:flex-none">
                 <SearchButton onOpenSearch={actions.onOpenSearch} />
             </div>
             <div className="flex shrink-0 items-center justify-end gap-2 max-sm:ml-auto sm:gap-3">
+                <AssistantPill />
                 <NotificationBell notifications={notifications} unreadCount={unreadCount} />
                 <NewMenu links={availableQuickLinks(sections)} />
             </div>

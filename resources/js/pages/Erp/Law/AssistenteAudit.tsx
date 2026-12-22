@@ -1,8 +1,9 @@
 import { Head, Link } from '@inertiajs/react';
 
+import { conversationName } from '../../../components/assistant';
 import type { RunAuditView } from '../../../components/assistente/audit-types';
 import { AuditRunCard } from '../../../components/assistente/AuditRunCard';
-import { Notice } from '../../../components/law/tools/Notice';
+import { buttonClasses, Notice } from '../../../components/ui';
 import { assistenteText as text } from '../../../i18n/assistente';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -19,42 +20,48 @@ interface Props {
     runs: RunAuditView[];
 }
 
-export default function AssistenteAudit({ firm_name, is_owner, session, runs }: Props) {
-    const pageTitle = session.title
-        ? `${text.auditPageTitle} — ${session.title}`
-        : `${text.auditPageTitle} #${session.id}`;
-
+function LinkedCase({ id }: { id: number }) {
     return (
-        <ErpLayout firmName={firm_name} title={pageTitle}>
-            <Head title={pageTitle} />
-            <div className="max-w-5xl space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Link
-                        href={is_owner ? `/erp/juridico/agentes/${session.id}` : '/erp/juridico/agentes'}
-                        className="text-sm font-medium text-info-emphasis hover:underline"
-                    >
-                        ← {is_owner ? text.backToSession : text.backToList}
+        <Link
+            href={`/erp/juridico/cases/${id}`}
+            className="ax-focus-ring rounded-sm font-medium text-foreground underline decoration-foreground/25 underline-offset-3 transition-colors duration-150 hover:decoration-foreground"
+        >
+            {text.linkedCase}
+            {id}
+        </Link>
+    );
+}
+
+export default function AssistenteAudit({ firm_name, is_owner, session, runs }: Props) {
+    const name = session.title ? conversationName(session.title) : `${text.sessionLabel}${session.id}`;
+    return (
+        <ErpLayout
+            firmName={firm_name}
+            title={text.auditPageTitle}
+            description={
+                <span className="ax-dotted-line">
+                    <span>{name}</span>
+                    {session.legal_case_id !== null && <LinkedCase id={session.legal_case_id} />}
+                </span>
+            }
+            actions={
+                is_owner && (
+                    <Link href={`/erp/juridico/agentes/${session.id}`} className={buttonClasses('secondary')}>
+                        {text.backToSession}
                     </Link>
-                    {session.legal_case_id !== null && (
-                        <Link
-                            href={`/erp/juridico/cases/${session.legal_case_id}`}
-                            className="text-sm font-medium text-foreground underline"
-                        >
-                            {text.linkedCase}
-                            {session.legal_case_id}
-                        </Link>
-                    )}
-                </div>
+                )
+            }
+        >
+            <Head title={`${text.auditPageTitle} — ${name}`} />
+            <div className="space-y-6">
                 {!is_owner && (
                     <Notice tone="info" role="note">
                         {text.auditAccessNotice}
                     </Notice>
                 )}
-                <div className="space-y-6">
-                    {runs.map((run) => (
-                        <AuditRunCard key={run.id} sessionId={session.id} run={run} />
-                    ))}
-                </div>
+                {runs.map((run) => (
+                    <AuditRunCard key={run.id} sessionId={session.id} run={run} />
+                ))}
             </div>
         </ErpLayout>
     );

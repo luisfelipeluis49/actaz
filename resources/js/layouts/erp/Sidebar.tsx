@@ -1,11 +1,12 @@
 import { Link } from '@inertiajs/react';
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
+import { hasAssistant, useOpenAssistant } from '../../components/assistant';
 import { ActazMark } from '../../components/brand/ActazMark';
 import { Pop, Swap, Thumb, type ThumbTrail } from '../../components/motion';
 import { cn } from '../../components/ui';
 import { AccountMenu, type ShellUser } from './AccountMenu';
-import { flattenNavItems, type NavSection } from './nav';
+import type { NavSection } from './nav';
 import { NavIcon } from './NavIcons';
 import { currentPathOf, type NavCounts, NavList } from './NavList';
 import { placeOf } from './place';
@@ -142,13 +143,23 @@ function Rail({ sections, prefix, active, current, onSelect, footer, rounded }: 
     );
 }
 
-/** Bottom card: a shortcut to the legal assistant, when the user may use it. */
-function AssistantCard({ sections }: { sections: NavSection[] }) {
-    const allowed = sections.some((s) => flattenNavItems(s.items).some((link) => link.href === ASSISTANT_HREF));
-    if (!allowed) return null;
+/** A plain click; with a modifier or another button the browser opens the link where it was asked to. */
+const isPlainClick = (event: MouseEvent) =>
+    event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+/** Bottom card, for users with the assistant: opens it over the page, and is still a link to its own. */
+function AssistantCard({ onOpen }: { onOpen?: () => void }) {
+    const openAssistant = useOpenAssistant();
+    const open = (event: MouseEvent) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        openAssistant(event.currentTarget as HTMLElement);
+        onOpen?.();
+    };
     return (
         <Link
             href={ASSISTANT_HREF}
+            onClick={open}
             className="ax-focus-ring mx-3 mb-3 flex items-center gap-3 rounded-2xl border border-border bg-background/70 p-3 transition-colors hover:border-border-strong"
         >
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-highlight text-highlight-foreground">
@@ -197,7 +208,7 @@ function Panel({
                 idPrefix={prefix}
                 className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:var(--ax-border-strong)_transparent]"
             />
-            <AssistantCard sections={sections} />
+            {hasAssistant(sections) && <AssistantCard onOpen={onNavigate} />}
             <p className="flex items-center gap-2 border-t border-border px-5 py-3 text-xs text-foreground-muted">
                 <NavIcon name="building" className="size-4 shrink-0" />
                 <span className="truncate">{firmName}</span>

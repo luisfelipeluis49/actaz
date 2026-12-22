@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useMemo } from 'react';
 
+import { useAssistantCommand } from '../../components/assistant';
 import { CommandMenu, useTheme } from '../../components/ui';
 import { buildCommandGroups } from './commands';
 import type { NavSection } from './nav';
@@ -10,7 +11,10 @@ const searchBar = () => document.querySelector<HTMLElement>('[data-shell="search
 
 type Props = { sections: NavSection[]; open: boolean; onOpenChange: (open: boolean) => void };
 
-/** Command-shortcut search over the same permission-filtered links as the sidebar, plus quick actions. */
+/**
+ * Command-shortcut search over the same permission-filtered links as the sidebar, plus quick actions.
+ * Its last line hands what was typed to the assistant.
+ */
 export function ErpCommandMenu({ sections, open, onOpenChange }: Props) {
     const { resolvedTheme, setPreference } = useTheme();
     const groups = useMemo(
@@ -25,6 +29,7 @@ export function ErpCommandMenu({ sections, open, onOpenChange }: Props) {
     return (
         <CommandMenu
             groups={groups}
+            always={useAssistantCommand()}
             open={open}
             onOpenChange={onOpenChange}
             origin={searchBar}

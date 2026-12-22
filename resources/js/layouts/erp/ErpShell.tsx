@@ -1,6 +1,7 @@
 import { Head, usePage } from '@inertiajs/react';
 import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 
+import { AssistantDock, AssistantProvider } from '../../components/assistant';
 import { enterScreen, soften } from '../../components/motion';
 import { ConfirmProvider, ThemeProvider, ToastProvider } from '../../components/ui';
 import { ErpCommandMenu } from './ErpCommandMenu';
@@ -60,7 +61,7 @@ function Chrome({ firmName, children }: { firmName: string; children: ReactNode 
     const [searchOpen, setSearchOpen] = useState(false);
     const counts = { '/erp/notificacoes': unreadCount };
     return (
-        <>
+        <AssistantProvider sections={sections}>
             <SkipLink />
             <div data-shell="backdrop" className="flex min-h-dvh min-w-0">
                 <DesktopSidebar {...{ firmName, sections, user, counts }} currentUrl={url} />
@@ -73,7 +74,10 @@ function Chrome({ firmName, children }: { firmName: string; children: ReactNode 
                         notifications={notifications}
                         unreadCount={unreadCount}
                     />
-                    <Main>{children}</Main>
+                    <div className="flex min-w-0 flex-1">
+                        <Main>{children}</Main>
+                        <AssistantDock />
+                    </div>
                 </div>
             </div>
             <MobileDrawer
@@ -83,7 +87,7 @@ function Chrome({ firmName, children }: { firmName: string; children: ReactNode 
                 currentUrl={url}
             />
             <ErpCommandMenu sections={sections} open={searchOpen} onOpenChange={setSearchOpen} />
-        </>
+        </AssistantProvider>
     );
 }
 

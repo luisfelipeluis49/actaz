@@ -3,19 +3,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { bundle } from './support/bundle.mjs';
 import { installDom, mount } from './support/dom.mjs';
+import { bundleAssistant, start, unmountAll } from './support/assistant.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 
 installDom();
 const React = await import('react');
-const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
-const { DraftLintHints } = await bundle(
-    'resources/js/components/assistente/DraftLintHints.tsx',
-    'ui-draft-lint-hints',
-    alias,
-);
-const { RunCard } = await bundle('resources/js/components/assistente/RunCard.tsx', 'ui-draft-lint-run', alias);
+const parts = await bundleAssistant('ui-draft-lint');
+const { ActionList, Answer, DraftLintHints } = parts;
 const h = React.createElement;
 
 const DRAFT = 'Claro! Segue a minuta.\n\n**Importante:** o prazo é de 15 dias úteis.\n  Espaços   preservados.';
@@ -87,7 +82,17 @@ async function render(element) {
     return mount(element);
 }
 
-const renderRun = (extra) => render(h(RunCard, { sessionId: 3, run: run(extra), agentTypes: [] }));
+/** What an unfolded card shows of a run's result: its answer, then the actions to decide. */
+async function renderRun(extra) {
+    await unmountAll();
+    const shown = run(extra);
+    const views = () => [
+        shown.answer && h(Answer, { key: 'answer', run: shown }),
+        h(ActionList, { key: 'actions', run: shown }),
+    ];
+    return start(parts, views, { url: '/erp/juridico/agentes/3' });
+}
+
 const panels = (root = document) => [...root.querySelectorAll('[data-draft-lint]')];
 const buttonLabels = () => [...document.querySelectorAll('button')].map((b) => b.textContent.trim());
 
@@ -173,3 +178,5 @@ await test('redacted save_vault_draft proposal renders neither draft preview nor
     assert.equal(Boolean(document.querySelector('[data-vault-draft-content]')), false);
     assert.doesNotMatch(document.body.textContent, /Ver texto da minuta|Checklist de revisão editorial/);
 });
+
+await unmountAll();
