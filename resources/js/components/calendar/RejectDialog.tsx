@@ -7,25 +7,32 @@ import type { CalendarEntryRow } from './types';
 function useReject(suggestion: CalendarEntryRow, onDone: () => void) {
     const [reason, setReason] = useState('');
     const [error, setError] = useState<string | undefined>(undefined);
+    const [submitting, setSubmitting] = useState(false);
     const reject = () => {
+        if (submitting) return;
+        setSubmitting(true);
         router.post(
             `/erp/juridico/calendario/sugestoes/${suggestion.id}/rejeicao`,
             { reason: reason.trim() === '' ? null : reason },
-            { onSuccess: onDone, onError: (errors) => setError(errors.reason ?? 'Não foi possível rejeitar.') },
+            {
+                onSuccess: onDone,
+                onError: (errors) => setError(errors.reason ?? 'Não foi possível rejeitar.'),
+                onFinish: () => setSubmitting(false),
+            },
         );
     };
-    return { reason, setReason, error, reject };
+    return { reason, setReason, error, submitting, reject };
 }
 
 /** Confirms rejecting a calendar suggestion; the reason is optional. */
 export function RejectDialog({ suggestion, onClose }: { suggestion: CalendarEntryRow; onClose: () => void }) {
-    const { reason, setReason, error, reject } = useReject(suggestion, onClose);
+    const { reason, setReason, error, submitting, reject } = useReject(suggestion, onClose);
     const footer = (
         <>
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancelar
             </Button>
-            <Button variant="danger" onClick={reject}>
+            <Button variant="danger" onClick={reject} loading={submitting}>
                 Rejeitar sugestão
             </Button>
         </>

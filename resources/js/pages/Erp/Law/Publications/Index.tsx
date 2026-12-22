@@ -120,7 +120,7 @@ function StatusCell({ row }: { row: PublicationRow }) {
 
 function PublicationRowView({ row }: { row: PublicationRow }) {
     return (
-        <TableRow className={row.is_new ? 'bg-info-subtle' : undefined}>
+        <TableRow className={row.is_new ? 'bg-info-subtle hover:bg-info-subtle!' : undefined}>
             <TableCell className="whitespace-nowrap tabular-nums">
                 <Link href={`/erp/juridico/publicacoes/${row.id}`} className={linkClass}>
                     {formatPlainDateBR(row.availability_date)}

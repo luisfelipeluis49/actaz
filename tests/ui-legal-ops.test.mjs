@@ -16,6 +16,7 @@ const Hearings = await load('resources/js/pages/Erp/Law/Hearings/Index.tsx', 'he
 const Rules = await load('resources/js/pages/Erp/Law/Stagnation/Rules.tsx', 'rules');
 const Suggestions = await load('resources/js/pages/Erp/Law/Calendar/Suggestions.tsx', 'suggestions');
 const Vencimentos = await load('resources/js/pages/Erp/Law/Vencimentos/Index.tsx', 'vencimentos');
+const Calendar = await load('resources/js/pages/Erp/Law/Calendar/Index.tsx', 'calendar');
 const Fees = await load('resources/js/pages/Erp/Law/Cases/Fees.tsx', 'fees');
 
 const firm = { id: 1, name: 'Souza Advogados' };
@@ -193,4 +194,50 @@ await test('deleting a hearing asks first and keeps the same request', async () 
     await act(() => button('Excluir').click());
     await act(() => button('Excluir', confirmation()).click());
     assert.deepEqual(calls(), [['delete', '/erp/juridico/audiencias/5']]);
+});
+
+const options = () => globalThis.__INERTIA_POST_OPTIONS__;
+const dialogIsOpen = () => Boolean(document.querySelector('dialog[open] textarea'));
+
+await test('a rejection in flight is not sent twice; an error keeps the dialog, success closes it', async () => {
+    const view = await render(Suggestions, { suggestions: [SUGGESTION], can_manage: true });
+    await act(() => button('Rejeitar', view.container).click());
+    const send = () => act(() => button('Rejeitar sugestão').click());
+    await send();
+    await send();
+    assert.equal(calls().length, 1);
+    assert.equal(button('Cancelar', document.querySelector('dialog[open]')).disabled, true);
+
+    await act(() => {
+        options().onError({ reason: 'Use no máximo 1000 caracteres.' });
+        options().onFinish();
+    });
+    assert.match(document.querySelector('dialog[open]').textContent, /no máximo 1000/);
+
+    await send();
+    assert.equal(calls().length, 2);
+    await act(() => {
+        options().onSuccess();
+        options().onFinish();
+    });
+    assert.equal(dialogIsOpen(), false);
+});
+
+const ENTRY = { ...SUGGESTION, revision: 1, is_global: false, status: 'active', change_reason: null };
+
+await test('revoking keeps page state only on errors and is not sent twice', async () => {
+    const view = await render(Calendar, {
+        entries: [ENTRY],
+        courts: [],
+        filters: { court_id: null, year: 2026 },
+        pending_suggestions: 0,
+        can_manage: true,
+    });
+    await act(() => button('Revogar', view.container).click());
+    await change(document.querySelector('dialog[open] textarea'), 'Ato revogado');
+    const send = () => act(() => button('Revogar entrada').click());
+    await send();
+    await send();
+    assert.deepEqual(calls(), [['post', '/erp/juridico/calendario/3/revogacao']]);
+    assert.equal(options().preserveState, 'errors');
 });
