@@ -23,7 +23,7 @@ pub use custody::{
     EnrollFirmCertInput, FirmCertificateSummary, MAX_FIRM_PFX_BYTES, active_certificate_summary, enroll_firm_ecnpj,
     list_firm_certificates, revoke_firm_certificate, set_firm_cert_custody,
 };
-pub use danfse::{DanfseView, build_danfse_pdf_document, render_danfse_html};
+pub use danfse::{DanfseView, build_danfse_pdf_document};
 pub use errors::{PlainRejection, explain_rejection};
 pub use fake::FakeNfseProvider;
 pub use issuance::{cancel_authorized, issue_for_invoice, reconcile_uncertain};

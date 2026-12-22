@@ -70,11 +70,6 @@ pub fn build_danfse_pdf_document(view: &DanfseView) -> Document {
     }
 }
 
-/// Returns the escaped DANFSe HTML fragment built for `src/services/pdf` (useful for unit tests).
-pub fn render_danfse_html(view: &DanfseView) -> String {
-    build_danfse_pdf_document(view).body.into_string()
-}
-
 fn verification_url(view: &DanfseView) -> String {
     let host = match view.environment {
         NfseEnvironment::Homologacao => "https://www.producaorestrita.nfse.gov.br",

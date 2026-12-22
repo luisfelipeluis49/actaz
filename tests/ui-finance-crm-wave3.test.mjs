@@ -66,13 +66,14 @@ for (const [path, props] of HEADERS) {
     headerPages.push([path, await load(path, path.replace('/', '-').toLowerCase()), props]);
 }
 
-function invoicingProps() {
+function invoicingProps(overrides = {}) {
     const lists = ['queue', 'expense_queue', 'restricted', 'restricted_expenses', 'invoices', 'categories'];
     return {
         ...Object.fromEntries(lists.map((name) => [name, []])),
         drafts: {},
         can_manage: true,
         can_add_manual: true,
+        is_admin: true,
         month: '2026-12-01',
         today: '2026-12-22',
         legal_form: 'sociedade',
@@ -80,6 +81,34 @@ function invoicingProps() {
         iss_retention_bps: 0,
         iss_fixo: false,
         filters: { status: null, client_id: null, month: null },
+        nfse_settings: {
+            firm_id: 1,
+            enabled: false,
+            environment: 'homologacao',
+            production_confirmed_at: null,
+            cnpj: null,
+            municipal_registration: null,
+            municipality_ibge: null,
+            municipality_convenio: 'desconhecido',
+            formerly_simples_migrated: false,
+            op_simp_nac: null,
+            reg_ap_trib_sn: null,
+            reg_esp_trib: '0',
+            national_service_code: null,
+            municipal_service_code: null,
+            nbs_code: null,
+            iss_rate_bps: null,
+            dps_series: null,
+            next_dps_number: 1,
+        },
+        nfse_route: {
+            kind: 'unsupported',
+            reason: 'Informe o código IBGE e o regime tributário nas configurações de NFS-e.',
+        },
+        nfse_cert_custody_enabled: false,
+        firm_certificates: [],
+        nfse_documents: {},
+        ...overrides,
     };
 }
 
@@ -338,4 +367,49 @@ await test('the invoice filters have a submit button, so Enter applies the clien
     await change(bar.querySelector('input[name="client_id"]'), '12');
     await act(() => submit.click());
     assert.deepEqual(calls(), [['get', '/erp/financeiro/faturamento', { client_id: '12' }]]);
+});
+
+const EMITTED_INVOICE = {
+    id: 42,
+    invoice_number: '2026-0042',
+    client_contact_id: 7,
+    client_name: 'Cliente Modelo',
+    client_is_company: true,
+    competence_month: '2026-12-01',
+    status: 'emitida',
+    public_body_payer: false,
+    issued_on: '2026-12-22',
+    due_on: '2026-12-30',
+    gross_cents: '100000',
+    expense_cents: '0',
+    irrf_cents: '0',
+    csrf_cents: '0',
+    iss_cents: '0',
+    net_cents: '100000',
+    nsfe_number: null,
+    nsfe_issued_on: null,
+    nsfe_has_xml: false,
+    receivable_title_id: 10,
+    expense_receivable_title_id: null,
+    receivable_status: 'aberto',
+    expense_receivable_status: null,
+};
+
+await test('invoicing page shows NFS-e preview button only when NFS-e is enabled', async () => {
+    const base = invoicingProps({ invoices: [EMITTED_INVOICE] });
+    const offView = await render(Invoicing(), base);
+    assert.equal(button('Prévia e emissão de NFS-e', offView.container), undefined);
+    assert.match(offView.container.textContent, /Desativada/);
+    await offView.unmount();
+
+    const onView = await render(
+        Invoicing(),
+        invoicingProps({
+            invoices: [EMITTED_INVOICE],
+            nfse_settings: { ...base.nfse_settings, enabled: true },
+        }),
+    );
+    assert.ok(button('Prévia e emissão de NFS-e', onView.container));
+    assert.match(onView.container.textContent, /Ativa · Homologação/);
+    await onView.unmount();
 });

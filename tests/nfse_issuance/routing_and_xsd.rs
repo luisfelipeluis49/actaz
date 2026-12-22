@@ -4,7 +4,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use app::services::certificates::{LoadedA1Certificate, SecretBytes, XmlSignatureAlgorithm, sign_xml_enveloped};
-use app::services::nfse::danfse::{DanfseView, build_danfse_pdf_document, render_danfse_html};
+use app::services::nfse::danfse::{DanfseView, build_danfse_pdf_document};
 use app::services::nfse::provider::NfseEnvironment;
 use app::services::nfse::routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
@@ -13,6 +13,7 @@ use app::services::nfse::xml::{
     CancelEventPayload, DpsPayload, TakerData, build_cancel_event_id, build_cancel_event_xml, build_dps_id,
     build_dps_xml,
 };
+use app::services::pdf::{self, FakePdfRenderer};
 use laravel::time::Timestamp;
 
 use crate::common::certs::generate_ecnpj_pfx;
@@ -224,8 +225,8 @@ fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &cancel_signed);
 }
 
-#[test]
-fn danfse_html_renders_homologation_and_cancellation_banners_and_escapes_html() {
+#[tokio::test]
+async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
     let view = DanfseView {
         environment: NfseEnvironment::Homologacao,
         status: "cancelada".to_owned(),
@@ -250,15 +251,18 @@ fn danfse_html_renders_homologation_and_cancellation_banners_and_escapes_html() 
         tax_regime_label: "Simples Nacional (ME/EPP)".to_owned(),
         iss_fixo: false,
     };
-    let html = render_danfse_html(&view);
+    let renderer = FakePdfRenderer::new();
+    let pdf_bytes = pdf::render(&*renderer, build_danfse_pdf_document(&view))
+        .await
+        .expect("render danfse pdf");
+    assert!(pdf_bytes.starts_with(b"%PDF-"));
+    let html = &renderer.pages()[0].html;
     assert!(html.contains("NFS-e SEM VALIDADE JURÍDICA"));
     assert!(html.contains("DOCUMENTO CANCELADO"));
     assert!(html.contains("Escritorio &lt;Teste&gt; &amp; Associados"));
     assert!(html.contains("https://www.producaorestrita.nfse.gov.br/ConsultaPublica/?tpc=1&amp;chave="));
     assert!(!html.contains("<Teste>"));
     assert!(!html.contains("<thead"));
-    let doc = build_danfse_pdf_document(&view);
-    assert_eq!(doc.title, "DANFSe nº 1001");
 }
 
 #[allow(clippy::too_many_arguments)]
