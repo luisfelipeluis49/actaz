@@ -237,6 +237,44 @@ await test('page changes: only a visit that brings another screen dissolves', ()
     assert.equal(answered.skipped, true, 'a dialog that closes with its answer folds into its button instead');
 });
 
+/** Layout as the browser tells it: `offsetTop` counts from the page, or from a part of it that is still moving. */
+function installOffsets() {
+    const layout = { moving: true };
+    const offset = (get) => ({ get, configurable: true });
+    Object.defineProperties(window.HTMLElement.prototype, {
+        offsetLeft: offset(() => 0),
+        offsetTop: offset(function top() {
+            const order = this.tagName === 'LI' ? [...this.parentElement.children].indexOf(this) : 0;
+            return (layout.moving ? 60 : 560) + order * 40;
+        }),
+        offsetParent: offset(() => document.body),
+    });
+    return layout;
+}
+
+await test('a list: a new row arrives, and what stays does not travel because the page had been moving', async () => {
+    const film = installMovingDom();
+    const layout = installOffsets();
+    const list = (...ids) => h(motion.Lively, null, ...ids.map((id) => h('li', { key: id, id }, id)));
+    const { rerender } = await mount(list('b'));
+    layout.moving = false;
+    await rerender(list('b', 'c'));
+    await flush();
+    assert.deepEqual(
+        film.running.map(({ target }) => target.id),
+        ['c'],
+    );
+    film.running.length = 0;
+    await rerender(list('a', 'b', 'c'));
+    await flush();
+    const moved = film.running.map(({ target, frames }) => [target.id, frames[0].transform]);
+    assert.deepEqual(moved, [
+        ['a', 'translateY(-10px) scale(0.985)'],
+        ['b', 'translate(0px, -40px)'],
+        ['c', 'translate(0px, -40px)'],
+    ]);
+});
+
 /** The kit listens to Inertia's announcements on the document it starts with. */
 async function onThisPage(piece) {
     return import(`../node_modules/.cache/ui-tests/${piece}/index.mjs?page=${Math.random()}`);
@@ -299,6 +337,21 @@ await test('page changes: the new screen builds itself while the old one is stil
         running.every(({ options }) => options.delay < dissolve),
         'no part waits for the old screen to be gone',
     );
+});
+
+await test('words that change in place: the old ones leave at the width they had', async () => {
+    const film = installMovingDom();
+    const says = (text) => h(motion.Swap, { value: text }, text);
+    const { container, rerender } = await mount(says('Além de 2 já vencidos'));
+    await rerender(says('qua., 23/12: 1 prazo'));
+    const [before, now] = container.firstElementChild.children;
+    assert.equal(now.textContent, 'qua., 23/12: 1 prazo');
+    assert.equal(before.textContent, 'Além de 2 já vencidos');
+    assert.deepEqual([before.inert, Boolean(now.inert)], [true, false], 'the old words are only for the eye');
+    const { width, maxWidth } = before.style;
+    assert.deepEqual({ width, maxWidth }, { width: '100px', maxWidth: 'none' }, 'a narrower successor cannot wrap it');
+    await film.finish();
+    assert.equal(container.textContent, 'qua., 23/12: 1 prazo');
 });
 
 await test('a screen that stays: changed words fade into the new ones, controls and drawings do not', async () => {

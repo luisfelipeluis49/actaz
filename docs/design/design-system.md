@@ -103,7 +103,7 @@ Liquid glass is the material of **controls and of the frame around the page**, n
 </ErpLayout>
 ```
 
-- `ErpLayout` prints the only `h1` and the page gutter. No page adds a title, a `<main>` or a `max-w-*` container of its own.
+- `ErpLayout` prints the only `h1` and the page gutter. `lead` is one quiet line above the title (the day, on Início). No page adds a title, a `<main>` or a `max-w-*` container of its own.
 - `actions` holds at most one primary button, on the right of the secondary ones. Everything else goes in the screen or in a menu.
 - Sections have an `h2` through `Section`. A table is already a card: use `Section variant="plain"` around it.
 - An empty list shows `EmptyState` with the next step, never a table with only a header.
@@ -118,9 +118,9 @@ Import from `components/ui`. Copy is pt-BR. Every control has a visible focus ri
 | Component | API | Notes |
 | --- | --- | --- |
 | `Button`, `buttonClasses()` | `variant` `primary`·`secondary`·`ghost`·`danger`; `size` `sm`·`md`·`lg`; `loading`, `leadingIcon` | One primary per view. While `loading` it keeps focus and blocks clicks. A changing label swaps by itself |
-| `Section` | `title`, `description`, `actions`, `variant` `card`·`plain`, `as` | Named by its heading |
-| `Stat` | `label`, `value`, `hint`, `tone`, `href`, children (small chart) | Solid. The whole tile is the link |
-| `Notice` | `tone`, `title`, `action`, `role` | `role="status"` for results, `"alert"` for errors |
+| `Section`, `SectionLink` | `title`, `description`, `actions`, `variant` `card`·`plain`, `as`; `href` | Named by its heading. The link is the quiet "Ver todos" of its title row |
+| `Stat` | `label`, `value`, `hint`, `tone`, `href`, children (small chart), `details` | Solid. The whole tile is the link. `details` says in words what the chart shows, for assistive technology |
+| `Notice` | `tone`, `title`, `titleAs`, `action`, `role` | `role="status"` for results, `"alert"` for errors. `titleAs="h2"` when it is a part of the page |
 | `EmptyState` | `title`, `icon`, `action`, children | |
 | `useFilters`, `FilterBar`, `FilterGroup`, `FilterSearch`, `FilterSelect`, `FilterDate`, `FilterToggle` | `useFilters(url, filters, { defaults, fixed })`; `FilterBar label filters summary end` | Filters live in the address and apply as they change: there is no "Filtrar" button. `summary` is the announced result count |
 | `Segmented`, `SegmentedLinks` | `label`, `options`/`items`, `value`/`current` | Two to five choices, all in sight. Links when each choice has its own address |

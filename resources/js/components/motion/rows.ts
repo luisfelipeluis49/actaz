@@ -15,10 +15,21 @@ const STEP_MS = 24;
 /** Beyond this many changes the list was replaced, not edited: a calm cross-fade reads better. */
 const EDIT_LIMIT = 12;
 
-/** Layout position inside the list: independent of scrolling and of running movement. */
-function placeOf(row: HTMLElement): Place {
+/**
+ * Layout position inside the list, whatever scrolls. Measured from the list itself: what `offsetTop` counts from is
+ * another element while the page around the list is still moving into place.
+ */
+function placeOf(row: HTMLElement, list: HTMLElement): Place {
+    const within = row.offsetParent === list;
+    const [left, top] = within ? [list.clientLeft, list.clientTop] : [-list.offsetLeft, -list.offsetTop];
     const cells = row.tagName === 'TR' ? Array.from(row.children, (cell) => (cell as HTMLElement).offsetWidth) : [];
-    return { left: row.offsetLeft, top: row.offsetTop, width: row.offsetWidth, height: row.offsetHeight, cells };
+    return {
+        left: row.offsetLeft + left,
+        top: row.offsetTop + top,
+        width: row.offsetWidth,
+        height: row.offsetHeight,
+        cells,
+    };
 }
 
 const isRow = (node: Node): node is HTMLElement => node.nodeType === 1 && !(node as Element).hasAttribute('inert');
@@ -26,7 +37,7 @@ const isRow = (node: Node): node is HTMLElement => node.nodeType === 1 && !(node
 /** How far a row is from its layout position right now, when a movement is interrupted. */
 function drift(row: HTMLElement) {
     const { transform } = getComputedStyle(row);
-    const matrix = transform === 'none' ? null : new DOMMatrix(transform);
+    const matrix = !transform || transform === 'none' ? null : new DOMMatrix(transform);
     return { x: matrix?.m41 ?? 0, y: matrix?.m42 ?? 0 };
 }
 
@@ -59,10 +70,8 @@ function housed(copy: HTMLElement, { cells, width }: Place): HTMLElement {
 
 /** Where the rows' layout positions start from, on screen. */
 function originOf(list: HTMLElement) {
-    const positioned = getComputedStyle(list).position !== 'static';
-    const parent = (positioned ? list : list.offsetParent) ?? document.body;
-    const { left, top } = parent.getBoundingClientRect();
-    return { left: left + parent.clientLeft - parent.scrollLeft, top: top + parent.clientTop - parent.scrollTop };
+    const { left, top } = list.getBoundingClientRect();
+    return { left: left - list.scrollLeft, top: top - list.scrollTop };
 }
 
 function leave(row: HTMLElement, place: Place, list: HTMLElement, layer: HTMLElement): Animation {
@@ -102,7 +111,7 @@ function animateChanges(list: HTMLElement, before: Map<HTMLElement, Place>, afte
 /** Makes the rows of a list move. Returns how to stop. */
 export function enliven(list: HTMLElement): () => void {
     const measure = () =>
-        new Map((Array.from(list.children).filter(isRow) as HTMLElement[]).map((r) => [r, placeOf(r)]));
+        new Map((Array.from(list.children).filter(isRow) as HTMLElement[]).map((r) => [r, placeOf(r, list)]));
     let places = measure();
     const rows = new MutationObserver(() => {
         const next = measure();

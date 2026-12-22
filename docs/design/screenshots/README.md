@@ -27,3 +27,13 @@ Captured from the demo database (fictional records) on 2026-12-21 at 1440 × 900
 | [dark.jpg](erp-movement/dark.jpg) | The same two screens in the dark theme |
 | [button-to-form.jpg](erp-movement/button-to-form.jpg) | "Nova tarefa" becomes its form |
 | [row-to-page.jpg](erp-movement/row-to-page.jpg) | A case in the list becomes its page |
+
+## Início (#392)
+
+Captured from the demo database (fictional records) on 2026-12-21 at 1440 px wide. The strip stops the movement at the time written above each frame.
+
+| Picture | Shows |
+| --- | --- |
+| [before-after.jpg](erp-home/before-after.jpg) | Início, before and after |
+| [dark.jpg](erp-home/dark.jpg) | The same page in the dark theme |
+| [agenda.jpg](erp-home/agenda.jpg) | The agenda going from today to the next seven days |

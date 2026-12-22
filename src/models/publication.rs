@@ -98,6 +98,11 @@ impl Publication {
     pub fn is_pending(&self) -> bool {
         PENDING_STATUSES.contains(&self.status.as_str())
     }
+
+    /// "Nova": waiting for triage and never opened.
+    pub fn is_new(&self) -> bool {
+        self.seen_at.is_none() && self.is_pending()
+    }
 }
 
 /// What a sealed case's publication hides: the text, the source payload, the CNJ number, and the source's link and

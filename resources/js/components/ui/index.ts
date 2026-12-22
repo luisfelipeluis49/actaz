@@ -36,7 +36,7 @@ export {
 export { Menu, type MenuItem, type MenuProps } from './Menu';
 export { Notice, type NoticeProps, type NoticeTone } from './Notice';
 export { Popover, type PopoverProps } from './Popover';
-export { Section, type SectionProps } from './Section';
+export { Section, SectionLink, type SectionProps } from './Section';
 export { Segmented, SegmentedLinks, type SegmentedOption } from './Segmented';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export { Stat, type StatProps, type StatTone } from './Stat';
