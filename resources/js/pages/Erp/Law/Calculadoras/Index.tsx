@@ -56,9 +56,8 @@ export default function CalculadorasIndex({ firm, tab, result }: Props) {
     const [active, setActive] = useState<Tab>(initial);
     const errorMessages = errors ? Object.values(errors) : [];
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+        <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">{t.intro}</p>
             <Notice tone="warning" className="mb-4">
                 {t.legalPending}
             </Notice>

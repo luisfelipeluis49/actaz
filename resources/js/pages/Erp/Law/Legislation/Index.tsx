@@ -49,11 +49,12 @@ function NormResults({ norms, total }: { norms: NormListItem[]; total: number })
 
 export default function LegislationIndex(props: LegislationIndexProps) {
     return (
-        <ErpLayout firmName={props.firm_name} title={text.pageTitle}>
+        <ErpLayout
+            firmName={props.firm_name}
+            title={text.pageTitle}
+            description={<p data-legislation-subtitle>{text.subtitle}</p>}
+        >
             <Head title={text.headTitle} />
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted" data-legislation-subtitle>
-                {text.subtitle}
-            </p>
             {!props.sync_enabled && (
                 <Notice tone="neutral" role="note" className="mb-4" data-sync-disabled>
                     {text.syncDisabled}

@@ -42,7 +42,8 @@ export const documentTemplatesPtBR = {
     save: 'Salvar',
     restrictedLabel: 'Restrito a gestores (apenas quem gerencia modelos pode gerar)',
     stale: 'Este item foi atualizado em outra aba. Recarregue a página.',
-    confirmUnpublish: 'Despublicar este modelo? O histórico de versões e publicações é mantido.',
+    confirmUnpublish: 'Despublicar este modelo?',
+    confirmUnpublishDetail: 'O histórico de versões e publicações é mantido.',
     categoryLabels: {
         honorarios: 'Honorários',
         confidencialidade: 'Confidencialidade',

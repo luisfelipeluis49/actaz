@@ -49,27 +49,48 @@ function useAccess(props: Props): FilingAccess {
     };
 }
 
-function PackageHeader({ pkg, editable }: { pkg: PackageDetail; editable: boolean }) {
+function PackageIdentity({ pkg }: { pkg: PackageDetail }) {
     return (
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                    <FilingStatusBadge status={pkg.status} label={pkg.status_label} />
-                    <CourtBadge label={pkg.court_label} code={pkg.court_code} system={pkg.court_system} />
-                    {pkg.case_is_sealed && <Badge tone="warning">{t.sealed}</Badge>}
-                </div>
-                <p className="text-sm text-foreground-muted">
-                    <Link href={`/erp/juridico/cases/${pkg.legal_case_id}`} className={linkClass}>
-                        {pkg.case_title}
-                    </Link>{' '}
-                    · <span className="font-mono tabular-nums">{pkg.cnj_number}</span> · {pkg.petition_kind_label}
-                </p>
+        <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+                <FilingStatusBadge status={pkg.status} label={pkg.status_label} />
+                <CourtBadge label={pkg.court_label} code={pkg.court_code} system={pkg.court_system} />
+                {pkg.case_is_sealed && <Badge tone="warning">{t.sealed}</Badge>}
             </div>
-            <div className="flex flex-wrap gap-2">
-                <Link href={FILING_BASE} className={linkClass}>
-                    {t.backToList}
-                </Link>
-                {editable && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
+            <p>
+                <Link href={`/erp/juridico/cases/${pkg.legal_case_id}`} className={linkClass}>
+                    {pkg.case_title}
+                </Link>{' '}
+                · <span className="font-mono tabular-nums">{pkg.cnj_number}</span> · {pkg.petition_kind_label}
+            </p>
+        </div>
+    );
+}
+
+function Panels(props: Props & { access: FilingAccess; editable: boolean }) {
+    const { package: pkg, access, editable } = props;
+    return (
+        <div className="grid gap-6 lg:grid-cols-2">
+            <div className="space-y-6">
+                <CourtPreflightPanel
+                    pkg={pkg}
+                    profile={props.court_profile}
+                    deadline={props.linked_deadline}
+                    editable={editable}
+                />
+                <AttachmentsPanel
+                    packageId={pkg.id}
+                    attachments={props.attachments}
+                    documents={props.available_documents}
+                    roles={props.attachment_roles}
+                    editable={editable}
+                    confirmed={Boolean(pkg.confirmed_at)}
+                />
+            </div>
+            <div className="space-y-6">
+                <ConfirmationPanel pkg={pkg} access={access} />
+                <BotFilingPanel pkg={pkg} access={access} bot={props.bot_filing} />
+                <ReceiptPanel pkg={pkg} access={access} />
             </div>
         </div>
     );
@@ -81,34 +102,21 @@ export default function Show(props: Props) {
     const access = useAccess(props);
     const editable = isEditable(pkg, access);
     return (
-        <ErpLayout firmName={firm.name} title={pkg.title}>
+        <ErpLayout
+            firmName={firm.name}
+            title={pkg.title}
+            lead={
+                <Link href={FILING_BASE} className={linkClass}>
+                    {t.backToList}
+                </Link>
+            }
+            description={<PackageIdentity pkg={pkg} />}
+            actions={editable && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
+        >
             <Head title={`${pkg.title} — ActaZ`} />
             <FilingNotices />
-            <PackageHeader pkg={pkg} editable={editable} />
             <WorkflowSteps pkg={pkg} />
-            <div className="grid gap-6 lg:grid-cols-2">
-                <div className="space-y-6">
-                    <CourtPreflightPanel
-                        pkg={pkg}
-                        profile={props.court_profile}
-                        deadline={props.linked_deadline}
-                        editable={editable}
-                    />
-                    <AttachmentsPanel
-                        packageId={pkg.id}
-                        attachments={props.attachments}
-                        documents={props.available_documents}
-                        roles={props.attachment_roles}
-                        editable={editable}
-                        confirmed={Boolean(pkg.confirmed_at)}
-                    />
-                </div>
-                <div className="space-y-6">
-                    <ConfirmationPanel pkg={pkg} access={access} />
-                    <BotFilingPanel pkg={pkg} access={access} bot={props.bot_filing} />
-                    <ReceiptPanel pkg={pkg} access={access} />
-                </div>
-            </div>
+            <Panels {...props} access={access} editable={editable} />
             <div className="mt-6">
                 <AttemptsPanel attempts={props.attempts} />
             </div>

@@ -2,7 +2,7 @@ import { Form, router } from '@inertiajs/react';
 
 import { formatTimestampBR } from '../../i18n/cases';
 import { SectionCard } from '../deadlines/surface';
-import { Button, FormField, Input, Select } from '../ui';
+import { Button, FormField, Input, Select, useConfirm } from '../ui';
 
 /** A client company's API credentials, monitoring switch and company data (#82). */
 
@@ -66,12 +66,22 @@ function CredentialForm({ base, present }: { base: string; present: boolean }) {
     );
 }
 
-function revokeCredentials(base: string) {
-    if (window.confirm('Revogar as credenciais? Elas serão apagadas e o monitoramento será desligado.')) {
-        router.delete(`${base}/credenciais`, {
-            preserveScroll: true,
-        });
-    }
+function RevokeCredentials({ base }: { base: string }) {
+    const confirm = useConfirm();
+    const revoke = async () => {
+        const question = {
+            title: 'Revogar as credenciais?',
+            description: 'Elas serão apagadas e o monitoramento será desligado.',
+            confirmLabel: 'Revogar credenciais',
+            tone: 'danger' as const,
+        };
+        if (await confirm(question)) router.delete(`${base}/credenciais`, { preserveScroll: true });
+    };
+    return (
+        <Button variant="danger" onClick={revoke}>
+            Revogar credenciais
+        </Button>
+    );
 }
 
 function CredentialActions({ base }: { base: string }) {
@@ -83,9 +93,7 @@ function CredentialActions({ base }: { base: string }) {
             >
                 Testar conexão
             </Button>
-            <Button variant="danger" onClick={() => revokeCredentials(base)}>
-                Revogar credenciais
-            </Button>
+            <RevokeCredentials base={base} />
         </div>
     );
 }

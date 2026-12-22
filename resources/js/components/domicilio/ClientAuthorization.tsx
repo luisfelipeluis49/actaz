@@ -2,7 +2,8 @@ import { Form, router } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../i18n/cases';
 import { SectionCard } from '../deadlines/surface';
-import { Button, FormField, Input, Select } from '../ui';
+import { Lively } from '../motion';
+import { Button, FormField, Input, Select, useConfirm } from '../ui';
 
 /** A client company's authorization checklist (J1) and its Domicílio representatives (#82). */
 
@@ -147,12 +148,18 @@ export function ChecklistSection({
     );
 }
 
-function removeRepresentative(base: string, representative: Representative) {
-    if (window.confirm(`Remover ${representative.name} dos representantes?`)) {
-        router.delete(`${base}/representantes/${representative.id}`, {
-            preserveScroll: true,
-        });
-    }
+function RemoveRepresentative({ base, representative }: { base: string; representative: Representative }) {
+    const confirm = useConfirm();
+    const remove = async () => {
+        const title = `Remover ${representative.name} dos representantes?`;
+        if (!(await confirm({ title, confirmLabel: 'Remover representante', tone: 'danger' }))) return;
+        router.delete(`${base}/representantes/${representative.id}`, { preserveScroll: true });
+    };
+    return (
+        <Button size="sm" variant="secondary" onClick={remove}>
+            Remover
+        </Button>
+    );
 }
 
 function RepresentativeList({
@@ -168,21 +175,17 @@ function RepresentativeList({
         return <p className="mb-4 text-sm text-foreground-muted">Nenhum representante.</p>;
     }
     return (
-        <ul className="mb-4 divide-y divide-border text-sm text-foreground">
+        <Lively as="ul" className="mb-4 divide-y divide-border text-sm text-foreground">
             {representatives.map((r) => (
                 <li key={r.id} className="flex items-center justify-between gap-2 py-2">
                     <span>
                         {r.name} · CPF {r.cpf}
                         {!r.active && ' · inativo'}
                     </span>
-                    {canManage && (
-                        <Button size="sm" variant="secondary" onClick={() => removeRepresentative(base, r)}>
-                            Remover
-                        </Button>
-                    )}
+                    {canManage && <RemoveRepresentative base={base} representative={r} />}
                 </li>
             ))}
-        </ul>
+        </Lively>
     );
 }
 

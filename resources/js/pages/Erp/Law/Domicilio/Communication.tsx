@@ -1,6 +1,6 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 
-import { BackLink } from '../../../../components/deadlines/surface';
+import { linkClass } from '../../../../components/deadlines/surface';
 import {
     AlertBanner,
     type CommunicationDetails,
@@ -32,11 +32,17 @@ export default function DomicilioCommunication(props: Props) {
     const { firm, communication: c, client, details, content, deadline, can_work } = props;
     const errors = usePage<{ errors: Record<string, string> }>().props.errors ?? {};
     return (
-        <ErpLayout firmName={firm.name} title={`${c.type_label} — ${client.legal_name}`}>
+        <ErpLayout
+            firmName={firm.name}
+            title={`${c.type_label} — ${client.legal_name}`}
+            lead={
+                <Link href={`/erp/juridico/domicilio/${client.id}`} className={linkClass}>
+                    ← {client.legal_name}
+                </Link>
+            }
+        >
             <Head title={`${c.type_label} — Domicílio — ActaZ`} />
             <Toast />
-            <BackLink href={`/erp/juridico/domicilio/${client.id}`}>← {client.legal_name}</BackLink>
-
             <AlertBanner c={c} canWork={can_work} taskError={errors.task} />
             <DetailsSection c={c} client={client} details={details} deadline={deadline} />
             {content && <DocumentsSection content={content} />}

@@ -15,6 +15,7 @@ import {
     TableHead,
     TableHeaderCell,
     TableRow,
+    useConfirm,
 } from '../../ui';
 import { SectionCard } from '../../deadlines/surface';
 import type { AttachmentView, AvailableDocument, OptionItem } from './types';
@@ -28,9 +29,23 @@ const COLUMNS = [
     t.attachments.mime,
 ];
 
-function remove(packageId: number, attachment: AttachmentView) {
-    if (!window.confirm(t.attachments.removeConfirm)) return;
-    router.delete(`/erp/juridico/peticionamento/${packageId}/anexos/${attachment.id}`, { preserveScroll: true });
+function RemoveButton({ packageId, row, labelId }: { packageId: number; row: AttachmentView; labelId: string }) {
+    const confirm = useConfirm();
+    const remove = async () => {
+        const question = {
+            title: t.attachments.removeConfirm,
+            description: t.attachments.removeConfirmDetail,
+            confirmLabel: t.attachments.remove,
+            tone: 'danger' as const,
+        };
+        if (!(await confirm(question))) return;
+        router.delete(`/erp/juridico/peticionamento/${packageId}/anexos/${row.id}`, { preserveScroll: true });
+    };
+    return (
+        <Button type="button" size="sm" variant="ghost" aria-describedby={labelId} onClick={remove}>
+            {t.attachments.remove}
+        </Button>
+    );
 }
 
 function AttachmentRow({ packageId, row, editable }: { packageId: number; row: AttachmentView; editable: boolean }) {
@@ -49,15 +64,7 @@ function AttachmentRow({ packageId, row, editable }: { packageId: number; row: A
             <TableCell>{mimeLabel(row.mime_type)}</TableCell>
             {editable && (
                 <TableCell>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        aria-describedby={labelId}
-                        onClick={() => remove(packageId, row)}
-                    >
-                        {t.attachments.remove}
-                    </Button>
+                    <RemoveButton packageId={packageId} row={row} labelId={labelId} />
                 </TableCell>
             )}
         </TableRow>

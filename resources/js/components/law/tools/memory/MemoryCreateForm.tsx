@@ -2,7 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { memoryPtBR as t } from '../../../../i18n/memory';
-import { Button, Card, FormField, Input, Select, Textarea } from '../../../ui';
+import { Button, FormField, Input, Section, Select, Textarea } from '../../../ui';
 import { scopeOptions } from './types';
 
 function useCreateMemory() {
@@ -32,8 +32,7 @@ function ContentField({ value, onChange }: { value: string; onChange: (value: st
 export function MemoryCreateForm() {
     const { form, submit } = useCreateMemory();
     return (
-        <Card as="section" className="mb-8 p-5">
-            <h2 className="mb-4 text-base font-semibold text-foreground">{t.addTitle}</h2>
+        <Section title={t.addTitle}>
             <form onSubmit={submit} className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-3">
                     <FormField id="memory-title" label={t.titleLabel} className="sm:col-span-2">
@@ -58,6 +57,6 @@ export function MemoryCreateForm() {
                     {form.processing ? t.saving : t.save}
                 </Button>
             </form>
-        </Card>
+        </Section>
     );
 }

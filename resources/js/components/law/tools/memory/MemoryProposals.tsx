@@ -2,7 +2,8 @@ import { router } from '@inertiajs/react';
 
 import { formatTimestampBR } from '../../../../i18n/cases';
 import { memoryPtBR as t } from '../../../../i18n/memory';
-import { Badge, Button, Card } from '../../../ui';
+import { Lively } from '../../../motion';
+import { Badge, Button, Section } from '../../../ui';
 import { type MemoryRow, scopeLabel } from './types';
 
 function ProposalItem({ item }: { item: MemoryRow }) {
@@ -42,17 +43,16 @@ function ProposalItem({ item }: { item: MemoryRow }) {
 
 export function MemoryProposals({ proposals }: { proposals: MemoryRow[] }) {
     return (
-        <Card as="section" className="mb-8 p-5">
-            <h2 className="mb-4 text-base font-semibold text-foreground">{t.proposalsTitle}</h2>
+        <Section title={t.proposalsTitle}>
             {proposals.length === 0 ? (
                 <p className="text-sm text-foreground-muted">{t.proposalsEmpty}</p>
             ) : (
-                <ul className="divide-y divide-border">
+                <Lively as="ul" className="divide-y divide-border">
                     {proposals.map((item) => (
                         <ProposalItem key={item.id} item={item} />
                     ))}
-                </ul>
+                </Lively>
             )}
-        </Card>
+        </Section>
     );
 }

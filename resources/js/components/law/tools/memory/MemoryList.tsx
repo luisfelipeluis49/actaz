@@ -3,7 +3,8 @@ import { type FormEvent, useState } from 'react';
 
 import { formatTimestampBR } from '../../../../i18n/cases';
 import { memoryPtBR as t } from '../../../../i18n/memory';
-import { Badge, Button, Card, Input, Select, Textarea } from '../../../ui';
+import { Lively } from '../../../motion';
+import { Badge, Button, Input, Section, Select, Textarea, useConfirm } from '../../../ui';
 import { type MemoryRow, scopeLabel, scopeOptions } from './types';
 
 function useEditMemory(item: MemoryRow, onDone: () => void) {
@@ -55,10 +56,17 @@ function EditMemoryForm({ item, onDone }: { item: MemoryRow; onDone: () => void 
     );
 }
 
-function removeEntry(row: MemoryRow) {
-    if (window.confirm(t.removeConfirm(row.title))) {
-        router.delete(`/erp/juridico/memoria/${row.id}`);
-    }
+function RemoveEntry({ item }: { item: MemoryRow }) {
+    const confirm = useConfirm();
+    const remove = async () => {
+        const question = { title: t.removeConfirm(item.title), confirmLabel: t.remove, tone: 'danger' as const };
+        if (await confirm(question)) router.delete(`/erp/juridico/memoria/${item.id}`);
+    };
+    return (
+        <Button size="sm" variant="secondary" className="text-danger" onClick={remove}>
+            {t.remove}
+        </Button>
+    );
 }
 
 function MemoryView({ item, onEdit }: { item: MemoryRow; onEdit: () => void }) {
@@ -77,9 +85,7 @@ function MemoryView({ item, onEdit }: { item: MemoryRow; onEdit: () => void }) {
                     <Button size="sm" variant="secondary" onClick={onEdit}>
                         {t.edit}
                     </Button>
-                    <Button size="sm" variant="secondary" className="text-danger" onClick={() => removeEntry(item)}>
-                        {t.remove}
-                    </Button>
+                    <RemoveEntry item={item} />
                 </div>
             )}
         </div>
@@ -89,12 +95,11 @@ function MemoryView({ item, onEdit }: { item: MemoryRow; onEdit: () => void }) {
 export function MemoryList({ memories }: { memories: MemoryRow[] }) {
     const [editingId, setEditingId] = useState<number | null>(null);
     return (
-        <Card as="section" className="p-5">
-            <h2 className="mb-4 text-base font-semibold text-foreground">{t.approvedTitle}</h2>
+        <Section title={t.approvedTitle}>
             {memories.length === 0 ? (
                 <p className="text-sm text-foreground-muted">{t.approvedEmpty}</p>
             ) : (
-                <ul className="divide-y divide-border">
+                <Lively as="ul" className="divide-y divide-border">
                     {memories.map((item) => (
                         <li key={item.id} className="py-4 first:pt-0 last:pb-0">
                             {editingId === item.id ? (
@@ -104,8 +109,8 @@ export function MemoryList({ memories }: { memories: MemoryRow[] }) {
                             )}
                         </li>
                     ))}
-                </ul>
+                </Lively>
             )}
-        </Card>
+        </Section>
     );
 }

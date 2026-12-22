@@ -125,17 +125,16 @@ await test('index: lists packages with court, kind, status, pre-check, double ch
     assert.equal(document.getElementById(open.getAttribute('aria-describedby'))?.textContent ?? null, 'Pacote 2');
 });
 
-await test('index: empty state, and filters navigate on submit only', async () => {
+await test('index: empty state, and filters apply as they change', async () => {
     await renderIndex({ filters: { status: 'confirmed', case_id: 11 } });
     assert.match(document.body.textContent, /Nenhum pacote de peticionamento encontrado/);
     const status = $('select[name="status"]');
     assert.equal(status.value, 'confirmed');
     assert.equal($('select[name="case_id"]').value, '11');
     await act(() => setValue(status, 'filed'));
-    assert.deepEqual(calls(), [], 'changing a select does not navigate');
-    await act(() => buttonByText('Filtrar').click());
-    assert.deepEqual(calls(), [['visit', '/erp/juridico/peticionamento?status=filed&case_id=11']]);
-    assert.equal(text('form[aria-label="Filtrar pacotes"] a[href="/erp/juridico/peticionamento"]'), 'Limpar filtros');
+    assert.deepEqual(calls(), [['get', '/erp/juridico/peticionamento', { status: 'filed', case_id: '11' }]]);
+    await act(() => $('button[aria-label="Limpar filtros"]').click());
+    assert.deepEqual(calls()[1], ['get', '/erp/juridico/peticionamento', {}]);
     assert.ok(
         Boolean($('nav a[href="/erp/juridico/peticionamento"]')),
         'sidebar shows Peticionamento with law.cases.view',
@@ -196,6 +195,7 @@ await test('show draft: steps, court profile, attachments, attach form and pre-c
     assert.match(row, /0123456789ab/);
     assert.match(row, /1 MB/);
     await act(() => buttonByText('Remover').click());
+    await act(() => buttonByText('Remover', $('dialog[open]')).click());
     await act(() => buttonByText('Executar pré-checagem').click());
     assert.deepEqual(calls(), [
         ['delete', '/erp/juridico/peticionamento/5/anexos/31'],

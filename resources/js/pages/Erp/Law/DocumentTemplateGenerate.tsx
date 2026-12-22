@@ -1,6 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
+import { linkClass } from '../../../components/deadlines/surface';
 import { Notice } from '../../../components/law/tools/Notice';
 import { xsrfToken } from '../../../components/law/tools/templates/shared';
 import {
@@ -61,23 +62,22 @@ function useGenerate(props: Props) {
     return { manual, setManual, busy, submit };
 }
 
-function PageHeader({ props }: { props: Props }) {
+function BackToTemplates() {
     return (
-        <header className="mb-6">
-            <p className="text-sm text-foreground-muted">
-                <Link href="/erp/juridico/modelos" className="ax-focus-ring rounded-control underline">
-                    {t.generate.back}
-                </Link>
-            </p>
-            <h1 className="mt-2 font-serif text-2xl text-foreground">{props.template_name}</h1>
-            <p className="mt-1 text-sm text-foreground-muted">
+        <Link href="/erp/juridico/modelos" className={linkClass}>
+            {t.generate.back}
+        </Link>
+    );
+}
+
+function Description({ props }: { props: Props }) {
+    return (
+        <>
+            <p>
                 {t.generate.description} Versão {props.version_number}.
             </p>
-            {!props.case_visible && props.legal_case_id !== null && (
-                <p className="mt-2 text-sm text-warning-emphasis">{t.generate.caseHidden}</p>
-            )}
-            <p className="mt-1 text-xs text-foreground-muted">{t.generate.sealedNote}</p>
-        </header>
+            <p className="mt-1 text-xs">{t.generate.sealedNote}</p>
+        </>
     );
 }
 
@@ -132,9 +132,18 @@ export default function DocumentTemplateGenerate(props: Props) {
     const { errors: pageErrors } = usePage<{ errors?: Record<string, string> }>().props;
     const { manual, setManual, busy, submit } = useGenerate(props);
     return (
-        <ErpLayout firmName={props.firm.name} title={t.generate.title}>
+        <ErpLayout
+            firmName={props.firm.name}
+            title={props.template_name}
+            lead={<BackToTemplates />}
+            description={<Description props={props} />}
+        >
             <Head title={`${t.generate.title} — ActaZ`} />
-            <PageHeader props={props} />
+            {!props.case_visible && props.legal_case_id !== null && (
+                <Notice tone="warning" className="mb-4">
+                    {t.generate.caseHidden}
+                </Notice>
+            )}
             {pageErrors &&
                 Object.values(pageErrors).map((message) => (
                     <Notice key={message} tone="danger" role="alert" className="mb-4">

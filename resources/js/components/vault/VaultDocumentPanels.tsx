@@ -9,12 +9,16 @@ import { type DocumentRow, xsrfToken } from './types';
 export function VaultTransitionBar({ document }: { document: DocumentRow }) {
     const [reason, setReason] = useState('');
     const transition = (toState: string) => {
-        router.post(`/erp/juridico/documentos/${document.id}/ciclo`, {
-            to_state: toState,
-            expected_revision: document.revision,
-            reason: reason || null,
-            outside_platform_signed: toState === 'assinado',
-        });
+        router.post(
+            `/erp/juridico/documentos/${document.id}/ciclo`,
+            {
+                to_state: toState,
+                expected_revision: document.revision,
+                reason: reason || null,
+                outside_platform_signed: toState === 'assinado',
+            },
+            { preserveState: 'errors' },
+        );
     };
     return (
         <div className="flex flex-wrap items-center gap-2 rounded-control bg-surface-subtle p-3">
@@ -48,6 +52,7 @@ export function VaultVersionUpload({ document }: { document: DocumentRow }) {
         }
         router.post(`/erp/juridico/documentos/${document.id}/versoes`, data, {
             forceFormData: true,
+            preserveState: 'errors',
             headers: { 'X-XSRF-TOKEN': xsrfToken() },
         });
     };
@@ -75,9 +80,11 @@ export function VaultVersionUpload({ document }: { document: DocumentRow }) {
 
 export function VaultVersionHistory({ document, canManage }: { document: DocumentRow; canManage: boolean }) {
     const restore = (versionId: number) =>
-        router.post(`/erp/juridico/documentos/${document.id}/versoes/${versionId}/restaurar`, {
-            expected_revision: document.revision,
-        });
+        router.post(
+            `/erp/juridico/documentos/${document.id}/versoes/${versionId}/restaurar`,
+            { expected_revision: document.revision },
+            { preserveState: 'errors' },
+        );
     return (
         <details className="text-xs text-foreground-muted">
             <summary className="ax-focus-ring cursor-pointer rounded-control font-medium text-foreground">

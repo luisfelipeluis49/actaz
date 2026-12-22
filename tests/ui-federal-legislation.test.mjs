@@ -351,9 +351,8 @@ await test('index: filter submits a GET with non-empty values; clear resets', as
     assert.equal($('input[name="q"]')?.value ?? null, 'CPC');
     await act(() => $('form[role="search"]').requestSubmit());
     assert.deepEqual(calls(), [['get', '/erp/juridico/legislacao', { q: 'CPC', norm_type: 'lei' }]]);
-    const clear = $$('button').find((b) => b.textContent.trim() === 'Limpar');
-    await act(() => clear.click());
-    assert.deepEqual(calls()[1], ['get', '/erp/juridico/legislacao', undefined]);
+    await act(() => $('button[aria-label="Limpar filtros"]').click());
+    assert.deepEqual(calls()[1], ['get', '/erp/juridico/legislacao', {}]);
 });
 
 await test('index: empty state and sync-disabled notice', async () => {
