@@ -12,10 +12,10 @@ use crate::models::filing_package::{
     STATUS_SUBMITTING,
 };
 use crate::models::{FilingAttempt, FilingPackage, LegalCase, User};
-use crate::services::court_filing::checklist::compute_manifest_sha256;
+use crate::services::court_filing::checklist::{PreflightAttachmentInput, compute_manifest_sha256};
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, load_preflight_attachments, lock_package, log_package_event, parse_package_cnj_digits,
-    reject_submitting, reject_terminal,
+    check_revision, load_attachment_rows, lock_package, log_package_event, parse_package_cnj_digits, reject_submitting,
+    reject_terminal,
 };
 use crate::services::court_filing::workflow_receipt::{FiledRecord, finalize_filed_tx, insert_attempt, store_receipt};
 use crate::services::court_filing::{
@@ -52,7 +52,8 @@ pub async fn submit_filing(
     if let Some(ref receipt) = manual_receipt {
         validate_filed_at(receipt.filed_at)?;
     }
-    let (request, claimed_revision) = prepare_filing_request(package, actor, expected_revision, manual_receipt).await?;
+    let (request, claimed_revision) =
+        prepare_filing_request(package, legal_case.is_sealed, actor, expected_revision, manual_receipt).await?;
 
     match filer.submit(&request).await {
         Ok(result) => {
@@ -82,6 +83,7 @@ fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
 
 async fn prepare_filing_request(
     package: &FilingPackage,
+    case_is_sealed: bool,
     actor: &User,
     expected_revision: i64,
     manual_receipt: Option<ManualReceiptInput>,
@@ -91,6 +93,7 @@ async fn prepare_filing_request(
             tx,
             package.firm_id,
             package.id,
+            case_is_sealed,
             actor,
             expected_revision,
             manual_receipt,
@@ -104,6 +107,7 @@ async fn prepare_filing_request_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     package_id: i64,
+    case_is_sealed: bool,
     actor: &User,
     expected_revision: i64,
     manual_receipt: Option<ManualReceiptInput>,
@@ -114,9 +118,9 @@ async fn prepare_filing_request_tx(
     check_revision(&locked, expected_revision)?;
     let (confirmed_by, confirmation_sha) = verify_confirmation(&locked, actor)?;
     let cnj_digits = parse_package_cnj_digits(&locked)?;
-    let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
-    if compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &attachments) != confirmation_sha
-    {
+    let rows = load_attachment_rows(tx, locked.firm_id, locked.id).await?;
+    let preflight = to_preflight_inputs(&rows);
+    if compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &preflight) != confirmation_sha {
         return Err(invalid(
             "confirmation",
             "O pacote foi alterado após a confirmação. Execute nova conferência e confirme novamente.",
@@ -125,13 +129,26 @@ async fn prepare_filing_request_tx(
     let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
     let request = build_filing_request(
         locked,
+        case_is_sealed,
         cnj_digits,
         confirmed_by,
         confirmation_sha,
-        attachments,
+        rows,
         manual_receipt,
     );
     Ok((request, claimed_revision))
+}
+
+fn to_preflight_inputs(rows: &[crate::models::FilingPackageAttachment]) -> Vec<PreflightAttachmentInput> {
+    rows.iter()
+        .map(|row| PreflightAttachmentInput {
+            position: row.position,
+            role: row.role.clone(),
+            mime_type: row.mime_type.clone(),
+            size_bytes: row.size_bytes,
+            document_sha256: row.document_sha256.clone(),
+        })
+        .collect()
 }
 
 async fn claim_submitting_tx(
@@ -155,25 +172,34 @@ async fn claim_submitting_tx(
 
 fn build_filing_request(
     locked: FilingPackage,
+    case_is_sealed: bool,
     cnj_digits: String,
     confirmed_by_user_id: i64,
     confirmation_sha256: String,
-    attachments: Vec<crate::services::court_filing::checklist::PreflightAttachmentInput>,
+    attachments: Vec<crate::models::FilingPackageAttachment>,
     manual_receipt: Option<ManualReceiptInput>,
 ) -> FilingRequest {
     let specs = attachments
         .into_iter()
-        .map(|a| FilingAttachmentSpec {
-            position: a.position,
-            role: a.role,
-            document_sha256: a.document_sha256,
-            size_bytes: a.size_bytes,
-            mime_type: a.mime_type,
+        .map(|a| {
+            let label = a.resolved_label();
+            let is_sealed = a.sealed_label_encrypted.is_some();
+            FilingAttachmentSpec {
+                vault_document_id: a.vault_document_id,
+                position: a.position,
+                role: a.role,
+                label,
+                is_sealed,
+                document_sha256: a.document_sha256,
+                size_bytes: a.size_bytes,
+                mime_type: a.mime_type,
+            }
         })
         .collect();
     FilingRequest {
         firm_id: locked.firm_id,
         package_id: locked.id,
+        case_is_sealed,
         cnj_digits,
         court_code: locked.court_code,
         court_system: locked.court_system,

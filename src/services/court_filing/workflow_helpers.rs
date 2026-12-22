@@ -95,16 +95,7 @@ pub(super) async fn load_preflight_attachments(
     firm_id: i64,
     package_id: i64,
 ) -> laravel::Result<Vec<PreflightAttachmentInput>> {
-    let rows = tx
-        .query(
-            "SELECT * FROM filing_package_attachments
-             WHERE firm_id = $1 AND filing_package_id = $2
-             ORDER BY position ASC, id ASC",
-        )
-        .bind(firm_id)
-        .bind(package_id)
-        .select_as::<FilingPackageAttachment>()
-        .await?;
+    let rows = load_attachment_rows(tx, firm_id, package_id).await?;
     Ok(rows
         .into_iter()
         .map(|row| PreflightAttachmentInput {
@@ -115,6 +106,22 @@ pub(super) async fn load_preflight_attachments(
             document_sha256: row.document_sha256,
         })
         .collect())
+}
+
+pub(super) async fn load_attachment_rows(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+) -> laravel::Result<Vec<FilingPackageAttachment>> {
+    tx.query(
+        "SELECT * FROM filing_package_attachments
+         WHERE firm_id = $1 AND filing_package_id = $2
+         ORDER BY position ASC, id ASC",
+    )
+    .bind(firm_id)
+    .bind(package_id)
+    .select_as::<FilingPackageAttachment>()
+    .await
 }
 
 pub(super) async fn log_package_event(

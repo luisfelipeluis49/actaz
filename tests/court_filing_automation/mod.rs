@@ -8,6 +8,7 @@ use laravel::model::create;
 
 use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
 
+mod mni_transport;
 mod pje_filers;
 mod revocation_and_lifecycle;
 mod vault_and_opt_in;

@@ -16,6 +16,11 @@ pub mod cloud_a3;
 pub mod credentials;
 pub mod fake;
 pub mod manual;
+pub mod mni_cert;
+pub mod mni_endpoints;
+pub mod mni_schema;
+pub mod mni_transport;
+pub mod mni_vault;
 pub mod pje_browser;
 pub mod pje_mni;
 pub mod rate_limiter;
@@ -34,14 +39,26 @@ pub use availability::{
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
 pub use manual::ManualCourtFiler;
+pub use mni_cert::{
+    DetachedDocumentSignature, FakeMniCertificateProvider, IcpBrasilA1CertificateProvider, MniCertificateProvider,
+    SignedA1Batch,
+};
+pub use mni_endpoints::{
+    MniEndpointEntry, PJE_MNI_ENDPOINTS, all_mni_endpoints, is_allowlisted_endpoint, mni_endpoint_entry,
+    mni_endpoint_for_court, verified_mni_endpoint_for_court,
+};
+pub use mni_schema::{
+    MNI_SOAP_ACTION, MniDocumentPayload, MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
+    parse_entregar_manifestacao_reply, parse_mni_datetime, tpu_document_code,
+};
+pub use mni_transport::{LiveMniTransport, MAX_MNI_RESPONSE_BYTES};
 pub use pje_browser::{
     BrowserAuthMaterial, BrowserFilingError, BrowserFilingInput, BrowserFilingOutcome, BrowserFilingRunner,
     FakeBrowserFilingRunner, LiveBrowserFilingRunner, PJE_BROWSER_CHANNEL, PjeBrowserCourtFiler, pje_rpa_enabled,
 };
 pub use pje_mni::{
-    FakeMniTransport, LiveMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
-    PjeMniCourtFiler, build_mni_manifestacao_soap, mni_endpoint_for_court, pje_mni_enabled,
-    verified_mni_endpoint_for_court,
+    FakeMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL, PjeMniCourtFiler,
+    RecordedMniCall, map_transport_error, pje_mni_enabled,
 };
 pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, shared_rate_limiter};
 pub use reseal::reseal_for_case;
@@ -55,8 +72,11 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Clone, Debug)]
 pub struct FilingAttachmentSpec {
+    pub vault_document_id: i64,
     pub position: i32,
     pub role: String,
+    pub label: String,
+    pub is_sealed: bool,
     pub document_sha256: String,
     pub size_bytes: i64,
     pub mime_type: String,
@@ -73,6 +93,7 @@ pub struct ManualReceiptInput {
 pub struct FilingRequest {
     pub firm_id: i64,
     pub package_id: i64,
+    pub case_is_sealed: bool,
     pub cnj_digits: String,
     pub court_code: String,
     pub court_system: String,

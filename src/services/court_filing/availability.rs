@@ -14,8 +14,9 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::filing_credential::{KIND_A1_PFX, KIND_CLOUD_A3};
 use crate::models::{FilingCredential, Firm};
 use crate::services::court_filing::credentials;
+use crate::services::court_filing::mni_endpoints::verified_mni_endpoint_for_court;
 use crate::services::court_filing::pje_browser::PJE_BROWSER_CHANNEL;
-use crate::services::court_filing::pje_mni::{PJE_MNI_CHANNEL, pje_mni_enabled, verified_mni_endpoint_for_court};
+use crate::services::court_filing::pje_mni::{PJE_MNI_CHANNEL, pje_mni_enabled};
 
 /// Cloud A3 (`signHash` via BirdID/VIDaaS/SafeID) is not available yet: requires a provider account.
 pub const CLOUD_A3_AVAILABLE: bool = false;
@@ -23,8 +24,10 @@ pub const CLOUD_A3_AVAILABLE: bool = false;
 /// Controlled browser RPA (`pje_browser`) has no runner implementation and is never offered.
 pub const PJE_BROWSER_IMPLEMENTED: bool = false;
 
-/// Live PJe MNI 2.2.2 HTTP transport is still a stub in PR 1 (wired in PR 2).
-pub const PJE_MNI_IMPLEMENTED: bool = false;
+/// MNI 2.2.2 SOAP serializer, Vault byte loader, HTTPS transport, and shared ICP-Brasil A1
+/// certificate mTLS + CMS signer (`services::certificates`) are implemented (#436).
+/// Courts remain off by default until each endpoint is verified & homologated (`mni_endpoints`).
+pub const PJE_MNI_IMPLEMENTED: bool = true;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChannelCapabilities {
