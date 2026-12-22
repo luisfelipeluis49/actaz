@@ -198,7 +198,7 @@ async fn propose_interaction(ctx: &ToolContext<'_>, args: &Value) -> ToolResult 
         channel: channel.to_string(),
         direction: direction.to_string(),
         occurred_at: format!("{date}T{}", time.strftime("%H:%M")),
-        summary: required_arg(args, "summary", "Informe em summary o resumo da interação.")?,
+        summary: plain_arg(args, "summary").ok_or_else(|| error_output("Informe em summary o resumo da interação."))?,
     };
     payload.check(ctx.user, ctx.firm_id).await.map_err(propose::refusal)?;
 

@@ -13,7 +13,8 @@ const ORCHESTRATOR_PROMPT: &str = "Você é o orquestrador do Assistente jurídi
         Escreva cada objetivo curto, concreto e em português, para o próprio usuário ler, sem nomes de tipos nem de \
         ferramentas, como \"Listar os prazos dos próximos 7 dias\". O agente recebe somente o objetivo: inclua nele os \
         nomes, números, datas e horários da solicitação e mantenha expressões como \"amanhã\" ou \"sexta\" como foram \
-        escritas. \
+        escritas. O processo e o contato vinculados já vão junto com o objetivo: chame-os de \"este processo\" e \
+        \"este contato\", sem escrever o número de ID. \
         Responda exclusivamente em JSON válido no formato {\"subtasks\":[{\"agent_type\":\"...\",\"objective\":\"...\"}]}.";
 
 #[inline(never)]

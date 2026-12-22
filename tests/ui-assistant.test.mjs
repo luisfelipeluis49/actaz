@@ -198,6 +198,23 @@ await test('reduced motion: nothing is animated', async () => {
     assert.equal(await counted(true), 0);
 });
 
+await test('an answer never shows the backticks a model puts around sources and words (#432)', async () => {
+    const answer =
+        'O prazo está `em andamento` `[processo:19]` e vence em **`02/02/2027`** `prazo fatal [processo:19]`` .';
+    const citations = [
+        { ref_key: 'processo:19', kind: 'processo', id: 19, label: 'Processo #19', href: '/erp/juridico/cases/19' },
+    ];
+    const [one] = runsOf('answered');
+    const view = await mount(h(parts.Answer, { run: { ...one, answer, citations, fabricated_citations: [] } }));
+    try {
+        const box = view.container.querySelector('section[aria-label="Resposta"] .ax-foldable-text');
+        assert.equal(box.textContent, 'O prazo está em andamento 1 e vence em 02/02/2027 prazo fatal 1 .');
+        assert.equal(box.querySelectorAll('a[href="/erp/juridico/cases/19"]').length, 2);
+    } finally {
+        await view.unmount();
+    }
+});
+
 await test('answer renders headings, bold, lists and citations safely without interpreting raw HTML (#418)', async () => {
     const answer = [
         '### Prazos da semana',

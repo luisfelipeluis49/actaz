@@ -150,7 +150,7 @@ export const filingText = {
     confirmation: {
         title: 'Confirmação humana',
         description:
-            'Agentes e o sistema apenas preparam o pacote: o protocolo só segue com a sua confirmação expressa (AGENTS.md §5.6).',
+            'Agentes e o sistema apenas preparam o pacote: o protocolo só segue com a sua confirmação expressa.',
         acknowledge:
             'Declaro que revisei a petição, os anexos, o número CNJ e o tribunal de destino e autorizo este protocolo',
         requireDouble: 'Exigir conferência em 2ª pessoa',
@@ -217,6 +217,21 @@ export const filingText = {
         caption: 'Pacotes de peticionamento do processo',
     },
 };
+
+/** Court systems as lawyers know them; the server sends the codes (`court_filing/checklist.rs`). */
+const courtSystemLabels: Record<string, string> = {
+    pje: 'PJe',
+    esaj: 'e-SAJ',
+    eproc: 'eproc',
+    projudi: 'Projudi',
+    stf: 'Portal STF',
+    stj: 'Portal STJ',
+    other: 'Portal do Tribunal',
+};
+
+export function courtSystemLabel(system: string): string {
+    return courtSystemLabels[system] ?? system;
+}
 
 export function statusLabel(status: string, fallback?: string): string {
     return fallback || filingStatusLabels[status] || status;

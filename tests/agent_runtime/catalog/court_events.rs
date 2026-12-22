@@ -4,7 +4,7 @@ use super::agenda::seed_court_days;
 use super::{Desk, WEDNESDAY, assert_not_disclosed, listed_and_restricted, sealed_case, setup_firm_and_admin};
 use crate::common::members::member_with_permissions;
 use crate::common::parse::instant;
-use app::models::{Firm, LegalCase};
+use app::models::{Firm, Hearing, LegalCase};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -44,6 +44,34 @@ async fn lists_the_court_days_of_the_whole_firm(app: Application) -> laravel::Re
     let only_mine = desk.expect("ok", TOOL, json!({ "only_mine": true })).await?;
     assert_eq!(types(&only_mine.result), ["audiencia", "pericia"]);
     assert_eq!(only_mine.result["items"][0]["case_title"], "Ação de despejo");
+    Ok(())
+}
+
+/// A question about one case must not say "none scheduled" because the hearing is more than a month away (#432).
+#[laravel::test]
+async fn a_single_case_is_searched_a_year_ahead(app: Application) -> laravel::Result<()> {
+    app.travel_to(instant(WEDNESDAY));
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    let case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
+    create!(Hearing::factory() {
+        firm_id: firm.id,
+        legal_case_id: case.id,
+        starts_at: instant("2029-05-11T14:00:00Z"),
+    })
+    .await?;
+    let desk = Desk::open(&firm, &admin).await?;
+
+    let of_the_firm = desk.expect("ok", TOOL, json!({})).await?;
+    assert_eq!(types(&of_the_firm.result), Vec::<&str>::new());
+    assert_eq!(of_the_firm.result["to"], "2029-04-13");
+    let of_the_case = desk.expect("ok", TOOL, json!({ "legal_case_id": case.id })).await?;
+    assert_eq!(types(&of_the_case.result), ["audiencia"]);
+    assert_eq!(of_the_case.result["to"], "2030-03-14");
+
+    let two_years = json!({ "legal_case_id": case.id, "from": "2029-03-14", "to": "2031-03-14" });
+    desk.expect("ok", TOOL, two_years).await?;
+    let too_long = json!({ "legal_case_id": case.id, "from": "2029-03-14", "to": "2031-03-15" });
+    desk.expect("error", TOOL, too_long).await?;
     Ok(())
 }
 

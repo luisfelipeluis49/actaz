@@ -104,7 +104,8 @@ type AnswerTextProps = {
 
 /** The answer as it was written, with headings, bold, lists and each source as a number that opens it. */
 export function AnswerText({ ref, answer, citations, className }: AnswerTextProps) {
-    const blocks = parseAnswerBlocks(answer);
+    // Answers are prose, not code: the backticks a model puts around sources and words are never shown.
+    const blocks = parseAnswerBlocks(answer.replaceAll('`', ''));
     return (
         <div ref={ref} className={cn('space-y-2 break-words text-foreground', className)}>
             {blocks.map((block, i) => (
