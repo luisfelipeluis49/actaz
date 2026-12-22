@@ -74,6 +74,10 @@ async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact>
         .ok_or_else(|| field_error("contact_id", "Contato não encontrado no escritório."))
 }
 
+pub(super) fn case_redirect(case_id: i64) -> Redirect {
+    Redirect::to(format!("/erp/juridico/cases/{case_id}"))
+}
+
 async fn record_created(
     firm_id: i64,
     user_id: i64,
@@ -84,7 +88,7 @@ async fn record_created(
         Some(firm_id),
         Some(user_id),
         "document_requirement.created",
-        Some("legal_case"),
+        Some("LegalCase"),
         Some(legal_case.id),
         serde_json::json!({ "requirement_id": req.id }),
     )
@@ -103,13 +107,12 @@ pub(super) async fn store(
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
 
-    let label_encrypted = crypt::encrypt_string(&label)?;
     let req = create!(DocumentRequirement {
         firm_id: ctx.firm.id,
         legal_case_id: legal_case.id,
         contact_id: contact.id,
         vault_document_id: None::<i64>,
-        label_encrypted: label_encrypted,
+        label_encrypted: label,
         expected_kind: expected_kind,
         max_age_days: max_age_days,
         status: "pendente".to_string(),
@@ -123,7 +126,7 @@ pub(super) async fn store(
 
     record_created(ctx.firm.id, user.id, &legal_case, &req).await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }
 
 pub(super) async fn update_requirement(
@@ -138,16 +141,15 @@ pub(super) async fn update_requirement(
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
 
-    let label_encrypted = crypt::encrypt_string(&label)?;
     update!(req {
-        label_encrypted: label_encrypted,
+        label_encrypted: label,
         expected_kind: expected_kind,
         max_age_days: max_age_days,
         contact_id: contact.id,
     })
     .await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }
 
 pub(super) async fn destroy(
@@ -172,5 +174,5 @@ pub(super) async fn destroy(
     })
     .await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))
+    Ok(case_redirect(case_id))
 }
