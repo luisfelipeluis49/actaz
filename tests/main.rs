@@ -4,6 +4,7 @@
 /// Helpers shared by several test modules, compiled once.
 mod common {
     pub mod agents;
+    pub mod certs;
     pub mod crm;
     pub mod dates;
     pub mod finance;
@@ -23,6 +24,7 @@ mod assisted_filing;
 mod caderno_reconciliation;
 mod calculators;
 mod case_act_explanations;
+mod certificates;
 mod channel_capture;
 mod client_portal;
 mod column_encryption_binding;
