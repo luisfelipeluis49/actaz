@@ -80,6 +80,17 @@ function setValue(element, value) {
     element.dispatchEvent(new window.Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
 
+/** The forms are built from their buttons (#395). */
+const unfold = (label, root) => act(() => buttonByText(label, root).click());
+const generateForm = async () => {
+    await unfold('Novo rascunho');
+    return $('form[aria-label="Gerar novo rascunho"]');
+};
+const reviewFormOf = async (id, label = 'Revisar e aprovar') => {
+    await unfold(label, item(id));
+    return $(`[data-review-form="${id}"]`);
+};
+
 async function submit(form) {
     await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
 }
@@ -100,13 +111,13 @@ await test('strict_seal hides the section (defence in depth) and fallback server
 
     await renderSection({ explanations: [explanation(8)] });
     globalThis.__INERTIA_ERRORS__ = { error: 'Falha inesperada ao gerar rascunho.' };
-    const genForm = $('form[aria-label="Gerar novo rascunho"]');
+    const genForm = await generateForm();
     await act(() => setValue($('select[name="act"]', genForm), 'publication:12'));
     await submit(genForm);
     assert.equal(text('[role="alert"]', genForm), 'Falha inesperada ao gerar rascunho.');
 
     globalThis.__INERTIA_ERRORS__ = { general: 'Conflito genérico no servidor.' };
-    const reviewForm = $('[data-review-form="8"]');
+    const reviewForm = await reviewFormOf(8);
     await submit(reviewForm);
     assert.equal(text('[role="alert"]', reviewForm), 'Conflito genérico no servidor.');
 });
@@ -115,8 +126,8 @@ await test('hidden when there is nothing to show; read-only viewers get no gener
     await renderSection({ explainableActs: [] });
     assert.equal(Boolean($('#case-act-explanations')), false);
     await renderSection({ canManage: false, explanations: [explanation(1)] });
-    assert.equal(Boolean($('form[aria-label="Gerar novo rascunho"]')), false);
-    assert.equal(Boolean($('[data-review-form]')), false);
+    assert.equal(Boolean(buttonByText('Novo rascunho')), false);
+    assert.equal(Boolean(buttonByText('Revisar e aprovar')), false);
     assert.match(text('[data-explanation-id="1"]'), /Rascunho 1/);
 });
 
@@ -125,7 +136,7 @@ await test('open case: header, subtitle and the generate form posts the chosen a
     assert.equal(text('#case-act-explanations'), 'Explicações em linguagem simples para o cliente');
     assert.match(document.body.textContent, /aprovação de um advogado/);
     assert.match(document.body.textContent, /Nenhuma explicação gerada/);
-    const form = $('form[aria-label="Gerar novo rascunho"]');
+    const form = await generateForm();
     const options = [...$('select[name="act"]', form).options].map((o) => o.textContent);
     assert.match(options[1], /^Publicação · 01\/03\/2026 — Intimação/);
     assert.match(options[2], /^Movimentação · 27\/02\/2026 — Conclusos para despacho$/);
@@ -146,12 +157,13 @@ await test('open case: header, subtitle and the generate form posts the chosen a
             { source_kind: 'process_movement', source_id: 34, act_kind: 'despacho' },
         ],
     ]);
+    assert.equal(Boolean($('form[aria-label="Gerar novo rascunho"]')), false, 'saved: a button again');
 });
 
 await test('generate form surfaces server validation errors inline', async () => {
     await renderSection();
     globalThis.__INERTIA_ERRORS__ = { source_id: 'O ato informado não pertence a este processo.' };
-    const form = $('form[aria-label="Gerar novo rascunho"]');
+    const form = await generateForm();
     await act(() => setValue($('select[name="act"]', form), 'publication:12'));
     await submit(form);
     assert.deepEqual(calls()[0][2], { source_kind: 'publication', source_id: 12, act_kind: null });
@@ -191,7 +203,7 @@ await test('approve posts the edited text, channels and the fresh revision', asy
             explainableActs: ACTS,
         }),
     );
-    const form = $('[data-review-form="5"]');
+    const form = await reviewFormOf(5);
     const textarea = $('textarea[name="approved_text"]', form);
     assert.equal(textarea.value, 'Rascunho 5: o réu foi citado.');
     assert.equal($('input[name="publish_to_portal"]', form).checked, true);
@@ -222,7 +234,7 @@ await test('approve refuses an empty text and shows server conflicts inline', as
             explanation(5, { approved_text: 'Texto já aprovado', status: 'approved', portal_visible: true }),
         ],
     });
-    const form = $('[data-review-form="5"]');
+    const form = await reviewFormOf(5, 'Alterar texto e canais');
     assert.equal($('textarea[name="approved_text"]', form).value, 'Texto já aprovado');
     await act(() => setValue($('textarea[name="approved_text"]', form), '   '));
     await submit(form);
@@ -238,8 +250,13 @@ await test('approve refuses an empty text and shows server conflicts inline', as
     );
 });
 
-await test('reject posts only the fresh revision', async () => {
+await test('reject asks first and posts only the fresh revision', async () => {
     await renderSection({ explanations: [explanation(9, { revision: 4 })] });
+    await reviewFormOf(9);
+    window.confirm = () => false;
+    await act(() => buttonByText('Rejeitar', item(9)).click());
+    assert.deepEqual(calls(), [], 'answered no: nothing posted');
+    window.confirm = () => true;
     await act(() => buttonByText('Rejeitar', item(9)).click());
     assert.deepEqual(calls(), [['post', '/erp/juridico/cases/7/explicacoes/9/rejeitar', { revision: 4 }]]);
 });
@@ -265,8 +282,8 @@ await test('sent and rejected explanations are read-only with their timestamps a
         ],
     });
     for (const id of [1, 2]) {
+        assert.equal(item(id).querySelectorAll('button').length, 0);
         assert.equal(Boolean($('[data-review-form]', item(id))), false);
-        assert.equal(Boolean(buttonByText('Rejeitar', item(id))), false);
         assert.equal(Boolean($('textarea', item(id))), false);
     }
     assert.equal(text('[data-explanation-status]', item(1)), 'Enviada');

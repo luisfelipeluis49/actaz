@@ -49,7 +49,7 @@ export const processMonitoringPtBR = {
     sealed: {
         title: 'Segredo de justiça — Monitoramento externo',
         explanation:
-            'Este processo tramita em segredo de justiça (Art. 189 do CPC). Com a autorização, o provedor de monitoramento recebe apenas o número CNJ do processo, nunca partes, títulos ou documentos (ADR 0073).',
+            'Este processo tramita em segredo de justiça (Art. 189 do CPC). Com a autorização, o provedor de monitoramento recebe apenas o número CNJ do processo, nunca partes, títulos ou documentos.',
         notAuthorized: 'Monitoramento externo não autorizado',
         authorized: 'Monitoramento externo autorizado',
         revokedAt: 'Autorização anterior revogada em',

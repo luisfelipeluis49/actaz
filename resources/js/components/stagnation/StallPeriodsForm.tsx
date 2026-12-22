@@ -1,9 +1,11 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { Reveal } from '@/components/motion';
 import { Button, FormField, Input, Select } from '@/components/ui';
 
 import { stagnationStrings } from '../../i18n/stagnation';
+import { FormEnd } from '../law/cases/FormFromButton';
 import type { StallPeriodsSection } from './CaseStallPeriods';
 
 const t = stagnationStrings.stall;
@@ -33,9 +35,10 @@ function payload(current: StallForm) {
     };
 }
 
+/** Only an enforcement (execução) has a suspension and an intercurrent prescription to count. */
 function EnforcementFields({ data, errors, setField, today }: FieldsProps) {
     return (
-        <>
+        <Reveal className="grid gap-4 @2xl:grid-cols-2">
             <FormField
                 id="unsuccessful_attempt_known_on"
                 label={t.milestone}
@@ -64,7 +67,7 @@ function EnforcementFields({ data, errors, setField, today }: FieldsProps) {
                     onChange={(e) => setField('prescription_years', e.target.value)}
                 />
             </FormField>
-        </>
+        </Reveal>
     );
 }
 
@@ -72,61 +75,76 @@ function StallFields(fields: FieldsProps) {
     const { data, errors, setField, today } = fields;
     return (
         <>
-            <FormField id="enforcement_kind" label={t.enforcementKind} error={errors.enforcement_kind}>
-                <Select value={data.enforcement_kind} onChange={(e) => setField('enforcement_kind', e.target.value)}>
-                    <option value="">{t.enforcementNone}</option>
-                    {Object.entries(t.enforcementKinds).map(([value, label]) => (
-                        <option key={value} value={value}>
-                            {label}
-                        </option>
-                    ))}
-                </Select>
-            </FormField>
+            <div className="grid gap-4 @2xl:grid-cols-2">
+                <FormField id="enforcement_kind" label={t.enforcementKind} error={errors.enforcement_kind}>
+                    <Select
+                        value={data.enforcement_kind}
+                        onChange={(e) => setField('enforcement_kind', e.target.value)}
+                    >
+                        <option value="">{t.enforcementNone}</option>
+                        {Object.entries(t.enforcementKinds).map(([value, label]) => (
+                            <option key={value} value={value}>
+                                {label}
+                            </option>
+                        ))}
+                    </Select>
+                </FormField>
+                <FormField
+                    id="plaintiff_pending_since"
+                    label={t.pendingSince}
+                    hint={t.pendingSinceHint}
+                    error={errors.plaintiff_pending_since}
+                >
+                    <Input
+                        type="date"
+                        max={today}
+                        value={data.plaintiff_pending_since}
+                        onChange={(e) => setField('plaintiff_pending_since', e.target.value)}
+                    />
+                </FormField>
+            </div>
             {data.enforcement_kind !== '' && <EnforcementFields {...fields} />}
-            <FormField
-                id="plaintiff_pending_since"
-                label={t.pendingSince}
-                hint={t.pendingSinceHint}
-                error={errors.plaintiff_pending_since}
-            >
-                <Input
-                    type="date"
-                    max={today}
-                    value={data.plaintiff_pending_since}
-                    onChange={(e) => setField('plaintiff_pending_since', e.target.value)}
-                />
-            </FormField>
         </>
     );
 }
 
-/** Enforcement milestone, prescription years and "pending on the plaintiff since" for the case (#106). */
-export default function StallPeriodsForm({ caseId, section }: { caseId: number; section: StallPeriodsSection }) {
+type FormProps = { caseId: number; section: StallPeriodsSection; onDone: () => void };
+
+function useStallForm({ caseId, section, onDone }: FormProps) {
     const form = useForm<StallForm>({
         enforcement_kind: section.enforcement_kind ?? '',
         unsuccessful_attempt_known_on: section.unsuccessful_attempt_known_on ?? '',
         prescription_years: section.prescription_years?.toString() ?? '',
         plaintiff_pending_since: section.plaintiff_pending_since ?? '',
     });
-    const { data, setData, errors, processing } = form;
-
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.transform(payload);
-        form.put(`/erp/juridico/cases/${caseId}/prazos-legais-paralisacao`, { preserveScroll: true });
+        form.put(`/erp/juridico/cases/${caseId}/prazos-legais-paralisacao`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
+    return { form, submit };
+}
 
+/** Enforcement milestone, prescription years and "pending on the plaintiff since" for the case (#106). */
+export default function StallPeriodsForm(props: FormProps) {
+    const { form, submit } = useStallForm(props);
+    const { data, setData, errors, processing } = form;
     return (
-        <form onSubmit={submit} className="space-y-4" noValidate>
+        <form onSubmit={submit} className="@container space-y-4" noValidate>
             <StallFields
                 data={data}
                 errors={errors}
                 setField={(field, value) => setData(field, value)}
-                today={section.today}
+                today={props.section.today}
             />
-            <Button type="submit" disabled={processing}>
-                {t.save}
-            </Button>
+            <FormEnd onCancel={props.onDone}>
+                <Button type="submit" size="sm" loading={processing} loadingLabel="Salvando…">
+                    {t.save}
+                </Button>
+            </FormEnd>
         </form>
     );
 }
