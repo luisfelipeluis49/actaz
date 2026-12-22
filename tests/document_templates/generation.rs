@@ -151,7 +151,7 @@ async fn assert_draft_is_recorded(firm_id: i64, request: &str) -> laravel::Resul
     Ok(())
 }
 
-/// A sealed case's data is never resolved: a placeholder without a typed value blocks the draft.
+/// A sealed case's data is never resolved: a placeholder blocks the draft until the user types its value.
 async fn assert_sealed_case_needs_typed_value(app: &Application, f: &Fixture, contact_id: i64) -> laravel::Result<()> {
     let firm_id = f.firm.id;
     let mut sealed = create!(LegalCase::factory() {
@@ -176,16 +176,17 @@ async fn assert_sealed_case_needs_typed_value(app: &Application, f: &Fixture, co
     )
     .await?;
 
-    app.post(format!("/erp/juridico/modelos/{numbered}/gerar"))
-        .acting_as(&f.admin)
-        .json(json!({ "request_id": "req-sigiloso-0001", "legal_case_id": sealed_id, "contact_id": contact_id }))
-        .await
-        .assert_status(422);
-    assert_eq!(
-        all_drafts_for_case(firm_id, sealed_id).await?,
-        0,
-        "no draft without the typed value"
-    );
+    let typed = r#"{"processo.numero":"1001234-56.2026.8.26.0100"}"#;
+    for (request_id, values, status, drafts) in
+        [("req-sigiloso-0001", "", 422, 0), ("req-sigiloso-0002", typed, 302, 1)]
+    {
+        app.post(format!("/erp/juridico/modelos/{numbered}/gerar"))
+            .acting_as(&f.admin)
+            .json(json!({ "request_id": request_id, "legal_case_id": sealed_id, "contact_id": contact_id, "values_json": values }))
+            .await
+            .assert_status(status);
+        assert_eq!(all_drafts_for_case(firm_id, sealed_id).await?, drafts, "{request_id}");
+    }
     Ok(())
 }
 
