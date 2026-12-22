@@ -210,6 +210,38 @@ fn invalid_hours_and_tasks(case_id: i64, long: &dyn Fn(usize) -> String) -> Vec<
     hours.into_iter().chain(tasks).collect()
 }
 
+/// The results a model reads name their sources as `[kind:id]`; copied into a record, that is noise.
+#[laravel::test]
+async fn citation_tokens_stay_out_of_what_a_proposal_records(app: Application) -> laravel::Result<()> {
+    app.travel_to(instant(WEDNESDAY));
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    let (case, client) = case_and_client(firm.id).await?;
+    let desk = Desk::open(&firm, &admin).await?;
+
+    let reminder = json!({
+        "title": format!("Ligar para a Marina [contato:{}] sobre a réplica", client.id),
+        "description": format!("[processo:{}] Levar o [anexo 2] e o prazo [prazo:3].", case.id),
+    });
+    let task = payload(&desk.propose("propose_case_task", reminder).await?);
+    assert_eq!(task["title"], "Ligar para a Marina sobre a réplica");
+    assert_eq!(task["description"], "Levar o [anexo 2] e o prazo.");
+
+    let interaction = json!({
+        "contact_id": client.id,
+        "channel": "ligacao",
+        "summary": format!("Confirmou o envio [contato:{}]", client.id),
+    });
+    let logged = payload(&desk.propose("propose_interaction", interaction).await?);
+    assert_eq!(logged["summary"], "Confirmou o envio");
+
+    let hours = json!({ "legal_case_id": case.id, "minutes": 90, "description": "Réplica [processo:1][prazo:2]" });
+    assert_eq!(
+        payload(&desk.propose("propose_time_entry", hours).await?)["description"],
+        "Réplica"
+    );
+    Ok(())
+}
+
 #[laravel::test]
 async fn what_the_module_would_refuse_is_never_proposed(app: Application) -> laravel::Result<()> {
     app.travel_to(instant(WEDNESDAY));

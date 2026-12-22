@@ -64,10 +64,12 @@ async fn the_closing_answer_knows_what_the_user_decided(_: Application) -> larav
         assert!(input.contains(line), "{line} is missing from:\n{input}");
     }
     assert!(!input.contains("Proposta de outra execução"));
-    assert!(
-        rules.contains("Nunca peça confirmação ou aprovação no texto"),
-        "{rules}"
-    );
+    for rule in [
+        "Nunca peça confirmação no texto",
+        "não fale em decisão, aprovação ou cartão",
+    ] {
+        assert!(rules.contains(rule), "{rule} is missing from:\n{rules}");
+    }
     Ok(())
 }
 

@@ -44,7 +44,8 @@ mod templates;
 mod timesheets;
 
 use args::{
-    bool_arg, check_period, choice_arg, date_arg, int_arg, limit_arg, period_arg, required_arg, str_arg, time_arg,
+    bool_arg, check_period, choice_arg, date_arg, int_arg, limit_arg, period_arg, plain_arg, required_arg, str_arg,
+    time_arg,
 };
 pub use execute::{execute_tool, execute_tool_with_mode, execute_tool_with_mode_and_connector};
 pub use output::{ToolCitation, ToolExecutionOutput};

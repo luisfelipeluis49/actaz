@@ -122,5 +122,5 @@ pub(super) fn payload_json<T: Serialize>(payload: &T) -> String {
 
 /// A required title of at most 255 bytes, as the tables behind the proposals store it.
 pub(super) fn title_arg(args: &Value) -> Option<String> {
-    str_arg(args, "title").filter(|title| title.len() <= 255)
+    plain_arg(args, "title").filter(|title| title.len() <= 255)
 }

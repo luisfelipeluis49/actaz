@@ -36,6 +36,27 @@ fn cited_tokens(answer: &str) -> Vec<String> {
     tokens
 }
 
+/// `text` without its `[kind:id]` tokens: they link an answer to its sources and mean nothing in a stored record.
+pub(in crate::services::agent_runtime) fn without_citation_tokens(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let Some(length) = rest[open..].find(']') else {
+            break;
+        };
+        let close = open + length;
+        let is_token = canonicalize_citation_token(&rest[open + 1..close]).is_some();
+        plain.push_str(if is_token {
+            rest[..open].trim_end_matches(' ')
+        } else {
+            &rest[..=close]
+        });
+        rest = &rest[close + 1..];
+    }
+    plain.push_str(rest);
+    plain.trim().to_string()
+}
+
 /// What a source key may start with: every kind of record the tools cite.
 const PREFIXES: [&str; 21] = [
     "processo",

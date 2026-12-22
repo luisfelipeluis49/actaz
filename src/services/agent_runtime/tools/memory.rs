@@ -34,8 +34,8 @@ fn schema() -> Value {
 async fn propose_memory(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let case_id = ctx.case_id(args);
     let run = propose::proposing_run(ctx, case_id).await?.run;
-    let title = str_arg(args, "title").filter(|title| title.len() <= 160);
-    let content = str_arg(args, "content").filter(|content| content.len() <= 4000);
+    let title = plain_arg(args, "title").filter(|title| title.len() <= 160);
+    let content = plain_arg(args, "content").filter(|content| content.len() <= 4000);
     let (Some(title), Some(content)) = (title, content) else {
         return Err(error_output("Informe título (até 160 caracteres) e conteúdo (até 4000 caracteres).").into());
     };

@@ -115,7 +115,8 @@ async fn propose_entry(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         legal_case_id: case_id,
         worked_on: worked_on.to_string(),
         minutes: int_arg(args, "minutes").ok_or_else(|| error_output("Informe a duração em minutos (minutes)."))?,
-        description: required_arg(args, "description", "Informe a atividade realizada (description).")?,
+        description: plain_arg(args, "description")
+            .ok_or_else(|| error_output("Informe a atividade realizada (description)."))?,
         billable: bool_arg(args, "billable", true),
     };
     let checked = payload.checked_entry(ctx.user, ctx.firm_id).await;

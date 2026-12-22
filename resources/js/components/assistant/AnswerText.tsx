@@ -7,10 +7,8 @@ import { cn } from '../ui/cn';
 import { type AnswerBlock, normalizeMarker, parseAnswerBlocks } from './answerMarkdown';
 
 /** "[processo:12]" names a source the agents read; "[sem fonte vinculada]" says there is none. */
-const MARKER = /`*(\[(?:[a-z_áéíóúâêôãõç]+\s*:\s*[^\]\s]+|sem fonte vinculada)\])`*/i;
+const MARKER = /(\[(?:[a-z_áéíóúâêôãõç]+\s*:\s*[^\]\s]+|sem fonte vinculada)\])/i;
 const BOLD = /(\*\*[^*]+\*\*)/;
-/** Answers are prose, not code: the backticks a model puts around a word are dropped. */
-const CODE = /`+([^`\n]+)`+/g;
 const UNLINKED = '[sem fonte vinculada]';
 
 function Source({ citation, position }: { citation: CitationItem; position: number }) {
@@ -44,7 +42,7 @@ function InlineCitations({ text: value, citations }: { text: string; citations: 
         <>
             {value.split(MARKER).map((words, i) => (
                 <Fragment key={i}>
-                    {i % 2 === 0 ? words.replace(CODE, '$1') : <CitationPart words={words} citations={citations} />}
+                    {i % 2 === 0 ? words : <CitationPart words={words} citations={citations} />}
                 </Fragment>
             ))}
         </>
@@ -106,7 +104,8 @@ type AnswerTextProps = {
 
 /** The answer as it was written, with headings, bold, lists and each source as a number that opens it. */
 export function AnswerText({ ref, answer, citations, className }: AnswerTextProps) {
-    const blocks = parseAnswerBlocks(answer);
+    // Answers are prose, not code: the backticks a model puts around sources and words are never shown.
+    const blocks = parseAnswerBlocks(answer.replaceAll('`', ''));
     return (
         <div ref={ref} className={cn('space-y-2 break-words text-foreground', className)}>
             {blocks.map((block, i) => (

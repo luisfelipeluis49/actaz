@@ -5,6 +5,7 @@ use laravel::time::civil::{Date, Time};
 
 use super::*;
 use crate::http::handlers::agenda::local_today;
+use crate::services::agent_runtime::runner::without_citation_tokens;
 
 pub(super) fn str_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key)
@@ -12,6 +13,13 @@ pub(super) fn str_arg(args: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+/// Text that a proposal records, without the citation tokens a model copies from the results it read.
+pub(super) fn plain_arg(args: &Value, key: &str) -> Option<String> {
+    str_arg(args, key)
+        .map(|value| without_citation_tokens(&value))
+        .filter(|value| !value.is_empty())
 }
 
 /// A required text, or `message` when it is missing.
