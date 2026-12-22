@@ -1,8 +1,10 @@
+import { Form } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { Card } from '@/components/ui';
+import { Button, Notice, Section } from '@/components/ui';
 
 import { formatFinanceCents } from '../../../../i18n/finance-money';
+import FormFromButton, { FormEnd } from '../FormFromButton';
 
 /** Large touch targets for the fee forms (≥ 48px). */
 export const bigControl = 'h-12! text-base!';
@@ -46,13 +48,9 @@ export function FeeSection({
     children: ReactNode;
 }) {
     return (
-        <Card as="section" aria-labelledby={id} className="p-5">
-            <h2 id={id} className={`font-serif text-xl text-foreground ${intro ? 'mb-2' : 'mb-4'}`}>
-                {title}
-            </h2>
-            {intro && <p className="mb-4 text-sm text-foreground-muted">{intro}</p>}
+        <Section id={id} title={title} description={intro}>
             {children}
-        </Card>
+        </Section>
     );
 }
 
@@ -62,9 +60,9 @@ export function FormTitle({ children }: { children: ReactNode }) {
 
 export function WarningNote({ children }: { children: ReactNode }) {
     return (
-        <div className="w-full rounded-control border border-border bg-warning-subtle p-3 text-sm text-warning-emphasis">
+        <Notice tone="warning" className="w-full">
             {children}
-        </div>
+        </Notice>
     );
 }
 
@@ -77,4 +75,38 @@ export function ConfirmCheckbox({ name, children }: { name: string; children: Re
     );
 }
 
-export const formGridClass = 'grid gap-4 border-t border-border pt-5 sm:grid-cols-2';
+export const formGridClass = 'grid gap-4 sm:grid-cols-2';
+
+type NewRecordProps = { title: string; action: string; submit: string; children: ReactNode };
+
+function NewRecordFields({ title, action, submit, children, close }: NewRecordProps & { close: () => void }) {
+    return (
+        <Form action={action} method="post" onSuccess={close} className={formGridClass}>
+            {({ errors, processing }) => (
+                <>
+                    <FormTitle>{title}</FormTitle>
+                    {children}
+                    <FormErrors errors={errors} />
+                    <div className="sm:col-span-2">
+                        <FormEnd onCancel={close}>
+                            <Button type="submit" size="sm" disabled={processing}>
+                                {submit}
+                            </Button>
+                        </FormEnd>
+                    </div>
+                </>
+            )}
+        </Form>
+    );
+}
+
+/** A button that becomes the form for a new fee record. A refused form stays open with what was typed. */
+export function NewRecordForm(props: NewRecordProps) {
+    return (
+        <FormFromButton
+            button={props.title}
+            className="mt-5"
+            form={(close) => <NewRecordFields {...props} close={close} />}
+        />
+    );
+}

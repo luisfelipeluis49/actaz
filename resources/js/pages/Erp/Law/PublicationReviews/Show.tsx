@@ -15,7 +15,7 @@ import type {
     ReviewView,
     TaskSummary,
 } from '../../../../components/deadlines/review/types';
-import { BackLink, FlashStatus, SectionCard } from '../../../../components/deadlines/surface';
+import { FlashStatus, LeadLink, SectionCard } from '../../../../components/deadlines/surface';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -51,9 +51,12 @@ function DecisionCard({ review, deadline, suggested_trigger_date, can_decide }: 
 export default function PublicationReviewShow(props: Props) {
     const { firm, review, deadline, publication, legal_case, tasks, correction } = props;
     return (
-        <ErpLayout firmName={firm.name} title="Revisão de prazo">
+        <ErpLayout
+            firmName={firm.name}
+            title="Revisão de prazo"
+            lead={<LeadLink href="/erp/juridico/prazos">← Voltar para Prazos</LeadLink>}
+        >
             <Head title="Revisão de prazo — ActaZ" />
-            <BackLink href="/erp/juridico/prazos">← Voltar para Prazos</BackLink>
             <FlashStatus />
             <ReviewBanner review={review} />
 

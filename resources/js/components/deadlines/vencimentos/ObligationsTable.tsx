@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { formatDueDateBR, vencimentosStrings as t } from '../../../i18n/vencimentos';
-import { Button, Select, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../../ui';
+import { Button, Section, Select, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../../ui';
 import { RowActions } from './RowActions';
 import type { Member, ObligationRow } from './types';
 
@@ -86,10 +86,7 @@ export function ObligationGroup({
     members: Member[];
 }) {
     return (
-        <section aria-labelledby={`group-${group}`} className="mb-6">
-            <h2 id={`group-${group}`} className="mb-2 text-sm font-semibold text-foreground">
-                {t.groups[group]} ({items.length})
-            </h2>
+        <Section id={`group-${group}`} title={`${t.groups[group]} (${items.length})`} variant="plain">
             <Table caption={t.groups[group]} captionHidden>
                 <TableHead>
                     <tr>
@@ -108,6 +105,6 @@ export function ObligationGroup({
                     ))}
                 </TableBody>
             </Table>
-        </section>
+        </Section>
     );
 }

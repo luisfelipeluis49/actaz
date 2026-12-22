@@ -2,7 +2,11 @@ import { Head, usePage } from '@inertiajs/react';
 
 import { FlashStatus } from '../../../../components/deadlines/surface';
 import { CreateObligationForm } from '../../../../components/deadlines/vencimentos/CreateObligationForm';
-import { ObligationFilterBar } from '../../../../components/deadlines/vencimentos/ObligationFilters';
+import {
+    exportHrefOf,
+    ObligationFilterBar,
+    useObligationFilters,
+} from '../../../../components/deadlines/vencimentos/ObligationFilters';
 import { ObligationGroup } from '../../../../components/deadlines/vencimentos/ObligationsTable';
 import type {
     CaseOption,
@@ -11,6 +15,7 @@ import type {
     ObligationFilters,
     ObligationRow,
 } from '../../../../components/deadlines/vencimentos/types';
+import { buttonClasses, EmptyState, Notice } from '../../../../components/ui';
 import { vencimentosStrings as t } from '../../../../i18n/vencimentos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -33,46 +38,45 @@ function Groups({ rows, members }: { rows: ObligationRow[]; members: Member[] })
     const grouped = GROUP_ORDER.map((group) => ({ group, items: rows.filter((row) => row.group === group) })).filter(
         (section) => section.items.length > 0,
     );
-    if (grouped.length === 0) {
-        return (
-            <p className="rounded-card border border-border bg-surface p-6 text-center text-sm text-foreground-muted">
-                {t.empty}
-            </p>
-        );
-    }
+    if (grouped.length === 0) return <EmptyState title={t.empty} />;
     return grouped.map((section) => (
         <ObligationGroup key={section.group} group={section.group} items={section.items} members={members} />
     ));
 }
 
-export default function VencimentosIndex({
-    firm,
-    rows,
-    total,
-    truncated,
-    filters,
-    kinds,
-    members,
-    cases,
-    can_manage,
-}: Props) {
+function PageErrors() {
     const { errors } = usePage<{ errors?: Record<string, string> }>().props;
+    if (!errors || Object.keys(errors).length === 0) return null;
     return (
-        <ErpLayout firmName={firm.name} title={t.title}>
+        <Notice tone="danger" role="alert">
+            {Object.values(errors).join(' ')}
+        </Notice>
+    );
+}
+
+export default function VencimentosIndex(props: Props) {
+    const { firm, rows, total, truncated, kinds, members, cases, can_manage } = props;
+    const filters = useObligationFilters(props.filters);
+    return (
+        <ErpLayout
+            firmName={firm.name}
+            title={t.title}
+            description={t.intro}
+            actions={
+                <a href={exportHrefOf(filters)} className={buttonClasses('secondary')}>
+                    {t.exportCsv}
+                </a>
+            }
+        >
             <Head title={`${t.title} — ActaZ`} />
-            <FlashStatus />
-            <ObligationFilterBar filters={filters} kinds={kinds} members={members} cases={cases} />
-
-            {can_manage && <CreateObligationForm kinds={kinds} members={members} cases={cases} />}
-
-            {truncated && <p className="mb-3 text-sm text-warning">{t.truncated(rows.length, total)}</p>}
-
-            <Groups rows={rows} members={members} />
-            {errors && Object.keys(errors).length > 0 && (
-                <p role="alert" className="mb-3 text-sm font-medium text-danger">
-                    {Object.values(errors).join(' ')}
-                </p>
-            )}
+            <div className="space-y-6">
+                <FlashStatus className="" />
+                <PageErrors />
+                <ObligationFilterBar filters={filters} kinds={kinds} members={members} cases={cases} />
+                {can_manage && <CreateObligationForm kinds={kinds} members={members} cases={cases} />}
+                {truncated && <Notice tone="warning">{t.truncated(rows.length, total)}</Notice>}
+                <Groups rows={rows} members={members} />
+            </div>
         </ErpLayout>
     );
 }

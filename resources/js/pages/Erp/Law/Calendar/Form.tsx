@@ -14,8 +14,9 @@ import {
     bindText,
     useEntryForm,
 } from '../../../../components/calendar/useEntryForm';
-import { Notice } from '../../../../components/law/tools/Notice';
-import { Button, Card, FormField, Input, Textarea } from '../../../../components/ui';
+import { LeadLink } from '../../../../components/deadlines/surface';
+import { Reveal } from '../../../../components/motion';
+import { Button, Card, FormField, Input, Notice, Section, Textarea } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -85,8 +86,16 @@ function EntryFormCard({ mode, entry, courts }: Pick<Props, 'mode' | 'entry' | '
                 <TypeFields form={form} />
                 <ScopeFields form={form} courts={courts} />
                 <DateFields form={form} intraday={intraday} />
-                {form.data.entry_type === 'holiday' && <CivilHolidayField form={form} />}
-                {outage && <OutageFieldset form={form} outageExtends={outageExtends} />}
+                {form.data.entry_type === 'holiday' && (
+                    <Reveal>
+                        <CivilHolidayField form={form} />
+                    </Reveal>
+                )}
+                {outage && (
+                    <Reveal>
+                        <OutageFieldset form={form} outageExtends={outageExtends} />
+                    </Reveal>
+                )}
                 <SourceFields form={form} />
                 {mode === 'edit' && <ChangeReasonField form={form} />}
                 <FormFooter mode={mode} processing={form.processing} />
@@ -97,10 +106,7 @@ function EntryFormCard({ mode, entry, courts }: Pick<Props, 'mode' | 'entry' | '
 
 function RevisionHistory({ history }: { history: CalendarEntryRow[] }) {
     return (
-        <Card as="section" aria-labelledby="history-title" className="p-6">
-            <h2 id="history-title" className="mb-4 text-base font-semibold text-foreground">
-                Revisões
-            </h2>
+        <Section id="history-title" title="Revisões" className="self-start">
             <ol className="space-y-3 text-sm">
                 {history.map((revision) => (
                     <li key={revision.id} className="border-b border-border pb-3 last:border-0">
@@ -116,13 +122,21 @@ function RevisionHistory({ history }: { history: CalendarEntryRow[] }) {
                     </li>
                 ))}
             </ol>
-        </Card>
+        </Section>
+    );
+}
+
+function BackToList({ mode }: { mode: EntryFormMode }) {
+    return mode === 'approve' ? (
+        <LeadLink href="/erp/juridico/calendario/sugestoes">‹ Voltar às sugestões</LeadLink>
+    ) : (
+        <LeadLink href="/erp/juridico/calendario">‹ Voltar ao calendário</LeadLink>
     );
 }
 
 export default function CalendarForm({ firm, mode, entry, history, courts }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={TITLES[mode]}>
+        <ErpLayout firmName={firm.name} title={TITLES[mode]} lead={<BackToList mode={mode} />}>
             <Head title={`${TITLES[mode]} — ActaZ`} />
             <div className="grid gap-8 lg:grid-cols-3">
                 <EntryFormCard mode={mode} entry={entry} courts={courts} />

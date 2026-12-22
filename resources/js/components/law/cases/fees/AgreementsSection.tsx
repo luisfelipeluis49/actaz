@@ -1,7 +1,4 @@
-import { Form } from '@inertiajs/react';
-
 import {
-    Button,
     Input,
     Select,
     Table,
@@ -14,7 +11,7 @@ import {
 } from '@/components/ui';
 
 import { type Agreement, datePt, kinds } from './types';
-import { bigControl, FeeLabel, FeeSection, FormErrors, formGridClass, FormTitle, Money } from './ui';
+import { bigControl, FeeLabel, FeeSection, Money, NewRecordForm } from './ui';
 
 function agreementValue(agreement: Agreement) {
     if (agreement.amount_cents) return <Money cents={agreement.amount_cents} />;
@@ -118,23 +115,14 @@ function ContractFields() {
 
 function NewAgreementForm({ caseId }: { caseId: number }) {
     return (
-        <Form
+        <NewRecordForm
+            title="Nova versão do acordo"
             action={`/erp/juridico/cases/${caseId}/honorarios/acordos`}
-            method="post"
-            className={`mt-6 ${formGridClass}`}
+            submit="Salvar nova versão"
         >
-            {({ errors, processing }) => (
-                <>
-                    <FormTitle>Nova versão do acordo</FormTitle>
-                    <AmountFields />
-                    <ContractFields />
-                    <FormErrors errors={errors} />
-                    <Button type="submit" size="lg" disabled={processing}>
-                        Salvar nova versão
-                    </Button>
-                </>
-            )}
-        </Form>
+            <AmountFields />
+            <ContractFields />
+        </NewRecordForm>
     );
 }
 

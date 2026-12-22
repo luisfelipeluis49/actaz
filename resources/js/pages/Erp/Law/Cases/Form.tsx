@@ -1,7 +1,10 @@
 import { Form, Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
-import { Button, buttonClasses } from '@/components/ui';
+import { Reveal } from '@/components/motion';
+import { Button, buttonClasses, Notice } from '@/components/ui';
+
+import { LeadLink } from '../../../../components/deadlines/surface';
 
 import type { CaseView } from '../../../../components/law/cases/CaseFormFields';
 import {
@@ -24,12 +27,9 @@ interface Props {
 
 function ErrorSummary() {
     return (
-        <div
-            role="alert"
-            className="rounded-card border border-border bg-danger-subtle px-4 py-3 text-sm text-danger-emphasis"
-        >
+        <Notice tone="danger" role="alert">
             Revise os campos destacados antes de salvar.
-        </div>
+        </Notice>
     );
 }
 
@@ -67,7 +67,11 @@ function CaseFormBody({ legal_case, errors, processing, caseType, onCaseType, ..
                 practiceAreas={props.practice_areas}
                 members={props.members}
             />
-            {judicial && <CourtSection {...section} />}
+            {judicial && (
+                <Reveal>
+                    <CourtSection {...section} />
+                </Reveal>
+            )}
             <PartiesSection {...section} judicial={judicial} clients={props.clients} clientPolos={props.client_polos} />
             {props.can_manage_sealed && <SealedSection sealed={legal_case?.is_sealed ?? false} />}
             <FormActions processing={processing} cancelHref={props.cancelHref} />
@@ -83,7 +87,11 @@ export default function CaseForm({ firm, ...props }: Props) {
     const cancelHref = editing ? `/erp/juridico/cases/${legal_case.id}` : '/erp/juridico/processos';
 
     return (
-        <ErpLayout firmName={firm.name} title={title}>
+        <ErpLayout
+            firmName={firm.name}
+            title={title}
+            lead={<LeadLink href={cancelHref}>{editing ? '‹ Voltar ao processo' : '‹ Voltar aos processos'}</LeadLink>}
+        >
             <Head title={`${title} — ActaZ`} />
             <Form
                 action={editing ? `/erp/juridico/cases/${legal_case.id}` : '/erp/juridico/processos'}

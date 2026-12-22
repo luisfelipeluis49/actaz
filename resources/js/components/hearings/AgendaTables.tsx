@@ -1,7 +1,17 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { Button, Card, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
+import {
+    Button,
+    EmptyState,
+    Section,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeaderCell,
+    TableRow,
+} from '@/components/ui';
 
 import { formatPlainDate } from '../agenda/dates';
 import { textLinkClass } from '../law/cases/links';
@@ -29,19 +39,15 @@ interface CardProps {
     title: string;
     empty: string;
     isEmpty: boolean;
-    className?: string;
     children: ReactNode;
 }
 
-/** A solid card holding one agenda table (or its empty text). */
-function TableCard({ id, title, empty, isEmpty, className, children }: CardProps) {
+/** A titled agenda table, or its empty state. The table is already a card. */
+function TableSection({ id, title, empty, isEmpty, children }: CardProps) {
     return (
-        <Card as="section" aria-labelledby={id} className={`p-6 ${className ?? ''}`}>
-            <h2 id={id} className="mb-4 font-serif text-xl text-foreground">
-                {title}
-            </h2>
-            {isEmpty ? <p className="text-sm text-foreground-muted">{empty}</p> : children}
-        </Card>
+        <Section id={id} title={title} variant="plain">
+            {isEmpty ? <EmptyState title={empty} /> : children}
+        </Section>
     );
 }
 
@@ -102,12 +108,11 @@ export function HearingsTable({
     onEdit?: (hearing: HearingView) => void;
 }) {
     return (
-        <TableCard
+        <TableSection
             id="hearings-title"
             title={t.hearings}
             empty={t.noHearingsInPeriod}
             isEmpty={hearings.length === 0}
-            className="mb-6"
         >
             <Table caption={t.hearings} captionHidden>
                 <TableHead>
@@ -127,7 +132,7 @@ export function HearingsTable({
                     ))}
                 </TableBody>
             </Table>
-        </TableCard>
+        </TableSection>
     );
 }
 
@@ -190,7 +195,7 @@ export function ExaminationsTable({
     onEdit?: (examination: ExaminationView) => void;
 }) {
     return (
-        <TableCard
+        <TableSection
             id="examinations-title"
             title={t.examinations}
             empty={t.noExaminationsInPeriod}
@@ -214,6 +219,6 @@ export function ExaminationsTable({
                     ))}
                 </TableBody>
             </Table>
-        </TableCard>
+        </TableSection>
     );
 }

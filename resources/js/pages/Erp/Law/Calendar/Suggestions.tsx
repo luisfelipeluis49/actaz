@@ -1,13 +1,16 @@
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
 
+import { Lively } from '../../../../components/motion';
+import { RejectDialog } from '../../../../components/calendar/RejectDialog';
 import {
     APPLIES_TO_LABEL,
     type CalendarEntryRow,
     ENTRY_TYPE_LABEL,
     formatPeriod,
 } from '../../../../components/calendar/types';
-import { Notice } from '../../../../components/law/tools/Notice';
-import { Button, buttonClasses, Card } from '../../../../components/ui';
+import { FlashStatus, LeadLink } from '../../../../components/deadlines/surface';
+import { Button, buttonClasses, Card, EmptyState } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -20,15 +23,6 @@ const ORIGIN: Record<string, string> = {
     tjsp_json: 'Importado do TJSP',
     seed: 'Dado de referência não confirmado',
 };
-
-function reject(suggestion: CalendarEntryRow) {
-    const reason = window.prompt(`Rejeitar "${suggestion.title}"? Informe o motivo (opcional):`);
-    if (reason !== null) {
-        router.post(`/erp/juridico/calendario/sugestoes/${suggestion.id}/rejeicao`, {
-            reason: reason.trim() === '' ? null : reason,
-        });
-    }
-}
 
 function SuggestionSummary({ s }: { s: CalendarEntryRow }) {
     return (
@@ -59,7 +53,9 @@ function SuggestionSummary({ s }: { s: CalendarEntryRow }) {
     );
 }
 
-function SuggestionItem({ s, canManage }: { s: CalendarEntryRow; canManage: boolean }) {
+type ItemProps = { s: CalendarEntryRow; canManage: boolean; onReject: (s: CalendarEntryRow) => void };
+
+function SuggestionItem({ s, canManage, onReject }: ItemProps) {
     return (
         <Card as="article" className="flex flex-wrap items-start gap-4 p-4">
             <SuggestionSummary s={s} />
@@ -72,7 +68,7 @@ function SuggestionItem({ s, canManage }: { s: CalendarEntryRow; canManage: bool
                         Conferir e aprovar
                         <span className="sr-only"> {s.title}</span>
                     </Link>
-                    <Button size="sm" variant="secondary" onClick={() => reject(s)}>
+                    <Button size="sm" variant="secondary" onClick={() => onReject(s)}>
                         Rejeitar<span className="sr-only"> {s.title}</span>
                     </Button>
                 </div>
@@ -82,40 +78,30 @@ function SuggestionItem({ s, canManage }: { s: CalendarEntryRow; canManage: bool
 }
 
 export default function CalendarSuggestions({ firm, suggestions, can_manage }: Props) {
-    const { status } = usePage<{ status?: string }>().props;
+    const [rejecting, setRejecting] = useState<CalendarEntryRow | null>(null);
     return (
-        <ErpLayout firmName={firm.name} title="Sugestões do calendário forense">
+        <ErpLayout
+            firmName={firm.name}
+            title="Sugestões do calendário forense"
+            lead={<LeadLink href="/erp/juridico/calendario">‹ Voltar ao calendário</LeadLink>}
+            description="Sugestões nunca entram no cálculo de prazos. Ao aprovar, você confere a fonte, ajusta o alcance e a entrada passa a valer apenas para o seu escritório."
+        >
             <Head title="Sugestões do calendário — ActaZ" />
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-4">
-                    {status}
-                </Notice>
-            )}
-            <div className="mb-6 flex flex-wrap items-center gap-4">
-                <p className="max-w-3xl text-sm text-foreground-muted">
-                    Sugestões nunca entram no cálculo de prazos. Ao aprovar, você confere a fonte, ajusta o alcance e a
-                    entrada passa a valer apenas para o seu escritório.
-                </p>
-                <Link
-                    href="/erp/juridico/calendario"
-                    className="ax-focus-ring ml-auto rounded-control text-sm font-medium text-info-emphasis hover:underline"
-                >
-                    Voltar ao calendário
-                </Link>
+            <div className="space-y-6">
+                <FlashStatus className="" />
+                {suggestions.length === 0 ? (
+                    <EmptyState title="Nenhuma sugestão pendente." />
+                ) : (
+                    <Lively as="ul" className="space-y-3">
+                        {suggestions.map((s) => (
+                            <li key={s.id}>
+                                <SuggestionItem s={s} canManage={can_manage} onReject={setRejecting} />
+                            </li>
+                        ))}
+                    </Lively>
+                )}
             </div>
-            {suggestions.length === 0 ? (
-                <div className="rounded-card border border-dashed border-border-strong bg-surface px-6 py-12 text-center text-sm text-foreground-muted">
-                    Nenhuma sugestão pendente.
-                </div>
-            ) : (
-                <ul className="space-y-3">
-                    {suggestions.map((s) => (
-                        <li key={s.id}>
-                            <SuggestionItem s={s} canManage={can_manage} />
-                        </li>
-                    ))}
-                </ul>
-            )}
+            {rejecting && <RejectDialog suggestion={rejecting} onClose={() => setRejecting(null)} />}
         </ErpLayout>
     );
 }

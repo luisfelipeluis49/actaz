@@ -13,12 +13,13 @@ import {
     Badge,
     buttonClasses,
     cn,
+    EmptyState,
     Table,
     TableBody,
     TableCell,
-    TableEmpty,
     TableHead,
     TableHeaderCell,
+    TableRow,
 } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -56,7 +57,7 @@ const COLUMNS = ['Disponibilização', 'Publicação', 'Tribunal / órgão', 'Pr
 
 function FilterPills({ counts, current }: { counts: Props['counts']; current: string }) {
     return (
-        <nav aria-label="Filtros de publicações" className="mb-4 flex flex-wrap gap-2">
+        <nav aria-label="Filtros de publicações" className="flex flex-wrap gap-2">
             {counts.map(({ key, count }) => {
                 const active = current === key;
                 return (
@@ -119,7 +120,7 @@ function StatusCell({ row }: { row: PublicationRow }) {
 
 function PublicationRowView({ row }: { row: PublicationRow }) {
     return (
-        <tr className={row.is_new ? 'bg-info-subtle' : 'bg-surface hover:bg-surface-subtle'}>
+        <TableRow className={row.is_new ? 'bg-info-subtle' : undefined}>
             <TableCell className="whitespace-nowrap tabular-nums">
                 <Link href={`/erp/juridico/publicacoes/${row.id}`} className={linkClass}>
                     {formatPlainDateBR(row.availability_date)}
@@ -140,11 +141,12 @@ function PublicationRowView({ row }: { row: PublicationRow }) {
             <CaseCell row={row} />
             <TableCell>{row.communication_type ?? '—'}</TableCell>
             <StatusCell row={row} />
-        </tr>
+        </TableRow>
     );
 }
 
 function PublicationsTable({ publications, status }: { publications: Props['publications']; status: string }) {
+    if (publications.data.length === 0) return <EmptyState title="Nenhuma publicação neste filtro." />;
     return (
         <Table
             caption={`Publicações — ${labelFor(publicationFilterLabels, status)} (${publications.total})`}
@@ -158,9 +160,6 @@ function PublicationsTable({ publications, status }: { publications: Props['publ
                 </tr>
             </TableHead>
             <TableBody>
-                {publications.data.length === 0 && (
-                    <TableEmpty colSpan={COLUMNS.length}>Nenhuma publicação neste filtro.</TableEmpty>
-                )}
                 {publications.data.map((row) => (
                     <PublicationRowView key={row.id} row={row} />
                 ))}
@@ -169,38 +168,39 @@ function PublicationsTable({ publications, status }: { publications: Props['publ
     );
 }
 
+function HeaderActions({ canAudit }: { canAudit: boolean }) {
+    return (
+        <>
+            {canAudit && (
+                <Link href="/erp/juridico/reconciliacao-cadernos" className={buttonClasses('secondary')}>
+                    Auditoria da reconciliação dos cadernos do DJEN
+                </Link>
+            )}
+            <Link
+                href="/erp/juridico/publicacoes/monitoramento-nomes"
+                className={buttonClasses('secondary')}
+                data-watchlist-link
+            >
+                Monitoramento por nome e termos
+            </Link>
+        </>
+    );
+}
+
 export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals, can_audit }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title="Publicações">
+        <ErpLayout
+            firmName={firm.name}
+            title="Publicações"
+            description="Intimações capturadas do DJEN para os processos do escritório e para as inscrições na OAB dos seus advogados. Guardamos apenas o que corresponde ao escritório. A data de publicação é calculada pelo motor de prazos (Art. 224, §2º, CPC)."
+            actions={<HeaderActions canAudit={can_audit} />}
+        >
             <Head title="Publicações — ActaZ" />
-            <FlashStatus />
-
-            <StaleTribunals tribunals={stale_tribunals} className="mb-6" />
-            <nav aria-label="Ferramentas de publicações" className="mb-4 flex flex-wrap gap-2">
-                {can_audit && (
-                    <Link href="/erp/juridico/reconciliacao-cadernos" className={buttonClasses('secondary', 'sm')}>
-                        Auditoria da reconciliação dos cadernos do DJEN
-                    </Link>
-                )}
-                <Link
-                    href="/erp/juridico/publicacoes/monitoramento-nomes"
-                    className={buttonClasses('secondary', 'sm')}
-                    data-watchlist-link
-                >
-                    Monitoramento por nome e termos
-                </Link>
-            </nav>
-
-            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">
-                Intimações capturadas do DJEN para os processos do escritório e para as inscrições na OAB dos seus
-                advogados. Guardamos apenas o que corresponde ao escritório. A data de publicação é calculada pelo motor
-                de prazos (Art. 224, §2º, CPC).
-            </p>
-
-            <FilterPills counts={counts} current={filters.status} />
-            <PublicationsTable publications={publications} status={filters.status} />
-
-            <div className="mt-4">
+            <div className="space-y-6">
+                <FlashStatus className="" />
+                <StaleTribunals tribunals={stale_tribunals} />
+                <FilterPills counts={counts} current={filters.status} />
+                <PublicationsTable publications={publications} status={filters.status} />
                 <Pagination links={publications.links} />
             </div>
         </ErpLayout>

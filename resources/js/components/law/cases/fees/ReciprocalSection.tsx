@@ -1,19 +1,7 @@
-import { Form } from '@inertiajs/react';
-
-import {
-    Button,
-    Input,
-    Select,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeaderCell,
-    TableRow,
-} from '@/components/ui';
+import { Input, Select, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
 
 import { datePt, type FeeEvent, type Member, type Reciprocal } from './types';
-import { bigControl, FeeLabel, FeeSection, FormErrors, formGridClass, FormTitle, Money } from './ui';
+import { bigControl, FeeLabel, FeeSection, Money, NewRecordForm } from './ui';
 
 function ReciprocalTable({ items, events }: { items: Reciprocal[]; events: FeeEvent[] }) {
     const eventAmount = (eventId: number) =>
@@ -81,35 +69,26 @@ function AmountFields() {
 
 function ReciprocalForm({ caseId, members }: { caseId: number; members: Member[] }) {
     return (
-        <Form
+        <NewRecordForm
+            title="Registrar os dois itens"
             action={`/erp/juridico/cases/${caseId}/honorarios/sucumbencia-reciproca`}
-            method="post"
-            className={`mt-5 ${formGridClass}`}
+            submit="Registrar sem compensar"
         >
-            {({ errors, processing }) => (
-                <>
-                    <FormTitle>Registrar os dois itens</FormTitle>
-                    <AmountFields />
-                    <FeeLabel text="Referência da evidência" wide>
-                        <Input name="evidence_reference" maxLength={120} className={bigControl} />
-                    </FeeLabel>
-                    <FeeLabel text="Advogado responsável pela sucumbência" wide>
-                        <Select name="responsible_membership_id" className={bigControl} defaultValue="">
-                            <option value="">Responsável indicado no processo</option>
-                            {members.map((member) => (
-                                <option key={member.id} value={member.id}>
-                                    {member.name} · {member.vinculo}
-                                </option>
-                            ))}
-                        </Select>
-                    </FeeLabel>
-                    <FormErrors errors={errors} />
-                    <Button type="submit" size="lg" disabled={processing}>
-                        Registrar sem compensar
-                    </Button>
-                </>
-            )}
-        </Form>
+            <AmountFields />
+            <FeeLabel text="Referência da evidência" wide>
+                <Input name="evidence_reference" maxLength={120} className={bigControl} />
+            </FeeLabel>
+            <FeeLabel text="Advogado responsável pela sucumbência" wide>
+                <Select name="responsible_membership_id" className={bigControl} defaultValue="">
+                    <option value="">Responsável indicado no processo</option>
+                    {members.map((member) => (
+                        <option key={member.id} value={member.id}>
+                            {member.name} · {member.vinculo}
+                        </option>
+                    ))}
+                </Select>
+            </FeeLabel>
+        </NewRecordForm>
     );
 }
 
