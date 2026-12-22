@@ -1,28 +1,33 @@
 //! Pure-Rust PKCS#12 (`.pfx`/`.p12`) loader for ICP-Brasil A1 certificates (#439, #436).
 //!
-//! Validates X.509 v3 shape, owner CPF/CNPJ, private-key-to-leaf-SPKI match, and validity dates.
-//! Chain trust and revocation are checked by the receiving tax authority or court portal.
-//! Callers on an async runtime should use `LoadedA1Certificate::open_async` so PBKDF2/key
-//! parsing runs on Tokio's blocking pool.
+//! Validates readable KDF algorithms and iteration budgets before deriving keys, enforces a
+//! 64 KiB file cap and a 1-at-a-time per-process semaphore on `open_async`, verifies private-key
+//! to leaf-SPKI match, X.509 v3 shape, owner CPF/CNPJ, and validity dates. Chain trust and
+//! revocation are checked by the receiving tax authority or court portal.
 
 use std::fmt;
 
 use laravel::time::Timestamp;
+use p12_keystore::Pkcs12Archive;
 use p12_keystore::error::Error as P12Error;
-use p12_keystore::{KeyStore, Pkcs12Archive, Pkcs12ImportPolicy};
 use pkcs8::{DecodePrivateKey, EncodePublicKey};
 use rsa::PrivateKey as RsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::signature::{SignatureEncoding, Signer};
 use sha1::Sha1;
 use sha2::Sha256;
+use tokio::sync::Semaphore;
 
 use super::error::CertificateError;
 use super::icp_brasil::{CertificateInfo, extract_spki_der, is_ca_certificate, parse_icp_brasil_certificate};
+use super::pfx_guard::validate_before_kdf;
 use super::secret::SecretBytes;
 
 /// Maximum accepted `.pfx`/`.p12` input size (64 KiB) to bound PBKDF2/ASN.1 CPU work.
 pub const MAX_PFX_BYTES: usize = 64 * 1024;
+
+/// Serializes PKCS#12 openings to one at a time per process so concurrent uploads cannot stack KDF CPU/memory.
+static PFX_OPEN_GATE: Semaphore = Semaphore::const_new(1);
 
 /// Unlocked ICP-Brasil A1 certificate ready for mTLS identity construction and signing.
 ///
@@ -43,29 +48,31 @@ impl fmt::Debug for LoadedA1Certificate {
 }
 
 impl LoadedA1Certificate {
-    /// Opens an A1 `.pfx`/`.p12` archive on Tokio's blocking thread pool so PBKDF2 does not stall workers.
+    /// Opens an A1 `.pfx`/`.p12` archive on Tokio's blocking pool, serialized one at a time per process.
     pub async fn open_async(
         pfx_bytes: SecretBytes,
         password: SecretBytes,
         now: Timestamp,
     ) -> Result<Self, CertificateError> {
+        let _permit = PFX_OPEN_GATE
+            .acquire()
+            .await
+            .map_err(|_| CertificateError::MalformedPfx)?;
         tokio::task::spawn_blocking(move || {
             let pin = password.as_str().map_err(|_| CertificateError::WrongPassword)?;
-            Self::open(pfx_bytes.as_slice(), pin, now)
+            Self::open_sync(pfx_bytes.as_slice(), pin, now)
         })
         .await
         .map_err(|_| CertificateError::MalformedPfx)?
     }
 
-    /// Opens an A1 `.pfx`/`.p12` archive, validates key-cert match, ICP-Brasil shape, and validity at `now`.
-    pub fn open(pfx_bytes: &[u8], password: &str, now: Timestamp) -> Result<Self, CertificateError> {
+    fn open_sync(pfx_bytes: &[u8], password: &str, now: Timestamp) -> Result<Self, CertificateError> {
         let loaded = Self::open_ignoring_validity(pfx_bytes, password)?;
         loaded.info.check_validity(now)?;
         Ok(loaded)
     }
 
-    /// Opens an A1 `.pfx`/`.p12` archive and validates key-cert match and ICP-Brasil shape without checking timestamps.
-    pub fn open_ignoring_validity(pfx_bytes: &[u8], password: &str) -> Result<Self, CertificateError> {
+    fn open_ignoring_validity(pfx_bytes: &[u8], password: &str) -> Result<Self, CertificateError> {
         if pfx_bytes.is_empty() {
             return Err(CertificateError::MalformedPfx);
         }
@@ -74,6 +81,7 @@ impl LoadedA1Certificate {
                 max_bytes: MAX_PFX_BYTES,
             });
         }
+        validate_before_kdf(pfx_bytes)?;
         let extracted = extract_key_and_chain(pfx_bytes, password)?;
         verify_rsa_key_matches_leaf(&extracted.key_der, &extracted.leaf_der)?;
         let info = parse_icp_brasil_certificate(extracted.leaf_der, extracted.chain_der)?;
@@ -131,15 +139,8 @@ struct ExtractedKeyChain {
     chain_der: Vec<Vec<u8>>,
 }
 
+/// Decodes the PKCS#12 archive once (no fallback re-decode) and pairs the private key with its matching leaf cert.
 fn extract_key_and_chain(pfx_bytes: &[u8], password: &str) -> Result<ExtractedKeyChain, CertificateError> {
-    let keystore = KeyStore::from_pkcs12(pfx_bytes, password, Pkcs12ImportPolicy::Strict).map_err(map_p12_error)?;
-    if let Some((_, chain)) = keystore.private_key_chain() {
-        return split_chain(SecretBytes::from_slice(chain.key().as_der()), chain.certs());
-    }
-    extract_from_unlinked_archive(pfx_bytes, password)
-}
-
-fn extract_from_unlinked_archive(pfx_bytes: &[u8], password: &str) -> Result<ExtractedKeyChain, CertificateError> {
     let archive = Pkcs12Archive::from_pkcs12(pfx_bytes, password).map_err(map_p12_error)?;
     let key_bag = archive
         .keys
@@ -166,20 +167,6 @@ fn extract_from_unlinked_archive(pfx_bytes: &[u8], password: &str) -> Result<Ext
         key_der,
         leaf_der,
         chain_der: certs,
-    })
-}
-
-fn split_chain(
-    key_der: SecretBytes,
-    certs: &[p12_keystore::Certificate],
-) -> Result<ExtractedKeyChain, CertificateError> {
-    let mut iter = certs.iter();
-    let leaf_der = iter.next().ok_or(CertificateError::MissingKeyPair)?.as_der().to_vec();
-    let chain_der: Vec<Vec<u8>> = iter.map(|c| c.as_der().to_vec()).collect();
-    Ok(ExtractedKeyChain {
-        key_der,
-        leaf_der,
-        chain_der,
     })
 }
 

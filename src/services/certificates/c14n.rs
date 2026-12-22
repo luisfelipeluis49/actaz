@@ -9,17 +9,15 @@ use super::error::CertificateError;
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
-/// Canonicalizes an element identified by `Id` (or the root element when `target_id` is empty).
-/// When `enveloped` is true, excludes only a direct-child XMLDSig `<Signature>` of the target,
-/// preserving any `<Signature>` inside deeper already-signed child elements.
+/// Canonicalizes an element identified by an unnamespaced `Id`/`ID`/`id` (or root when `target_id` is empty).
+/// When `enveloped` is true, excludes only a direct-child XMLDSig `<Signature>` whose `<Reference URI>`
+/// matches the target's URI, preserving any sibling or deeper `<Signature>` elements.
 pub fn canonicalize_element(xml: &str, target_id: &str, enveloped: bool) -> Result<String, CertificateError> {
-    let doc = Document::parse(xml).map_err(|err| CertificateError::XmlParseFailed(err.to_string()))?;
+    let doc = parse_xml_safe(xml)?;
     let target = find_unique_target_element(&doc, target_id)?;
     let exclude = if enveloped {
-        target
-            .children()
-            .rfind(|c| c.is_element() && is_xmldsig_signature(*c))
-            .map(|c| c.id())
+        let expected_uri = expected_reference_uri(target_id);
+        find_direct_signature_for_uri(target, &expected_uri).map(|n| n.id())
     } else {
         None
     };
@@ -31,6 +29,17 @@ pub fn canonicalize_fragment(xml: &str) -> Result<String, CertificateError> {
     canonicalize_element(xml, "", false)
 }
 
+/// Parses XML returning only the line/column position on error (never raw XML text or Ids).
+pub(crate) fn parse_xml_safe(xml: &str) -> Result<Document<'_>, CertificateError> {
+    Document::parse(xml).map_err(|err| {
+        let pos = err.pos();
+        CertificateError::XmlParseFailed {
+            line: pos.row,
+            col: pos.col,
+        }
+    })
+}
+
 /// Canonicalizes a single parsed `Node` in its full ancestor document context (inheriting ancestor
 /// namespaces and `xml:*` attributes per W3C C14N 1.0 §2.4), optionally excluding `exclude_node`.
 pub(crate) fn canonicalize_node(node: Node<'_, '_>, exclude_node: Option<NodeId>) -> String {
@@ -40,29 +49,72 @@ pub(crate) fn canonicalize_node(node: Node<'_, '_>, exclude_node: Option<NodeId>
     out
 }
 
-/// Validates `target_id` characters and finds the unique matching element across `Id`/`ID`/`id`.
+/// Validates `target_id` characters and finds the unique matching element across unnamespaced `Id`/`ID`/`id`.
+/// For whole-document signing (`target_id.is_empty()`), refuses processing instructions outside the root element.
 pub(crate) fn find_unique_target_element<'a, 'input>(
     doc: &'a Document<'input>,
     target_id: &str,
 ) -> Result<Node<'a, 'input>, CertificateError> {
     if target_id.is_empty() {
+        if doc.root().children().any(|n| n.node_type() == NodeType::PI) {
+            return Err(CertificateError::UnsupportedXmlStructure);
+        }
         return Ok(doc.root_element());
     }
     validate_xml_id(target_id)?;
-    let mut matches = doc
-        .descendants()
-        .filter(|node| node.is_element() && element_has_id(*node, target_id));
-    let first = matches
-        .next()
-        .ok_or_else(|| CertificateError::XmlElementNotFound(target_id.to_owned()))?;
-    if matches.next().is_some() {
-        return Err(CertificateError::DuplicateXmlId(target_id.to_owned()));
+    let mut found: Option<Node<'a, 'input>> = None;
+    let mut total_matches = 0usize;
+    for node in doc.descendants().filter(Node::is_element) {
+        let count = count_unnamespaced_id_matches(node, target_id);
+        if count > 0 {
+            total_matches += count;
+            if found.is_none() {
+                found = Some(node);
+            }
+        }
     }
-    Ok(first)
+    match total_matches {
+        0 => Err(CertificateError::XmlElementNotFound),
+        1 => Ok(found.expect("single match")),
+        _ => Err(CertificateError::DuplicateXmlId),
+    }
+}
+
+pub(crate) fn expected_reference_uri(target_id: &str) -> String {
+    if target_id.is_empty() {
+        String::new()
+    } else {
+        format!("#{target_id}")
+    }
 }
 
 pub(crate) fn is_xmldsig_signature(node: Node<'_, '_>) -> bool {
     node.tag_name().name() == "Signature" && node.tag_name().namespace() == Some(XMLDSIG_NS)
+}
+
+/// Returns a direct-child XMLDSig `<Signature>` of `parent` whose `<Reference URI>` equals `expected_uri`.
+pub(crate) fn find_direct_signature_for_uri<'a, 'input>(
+    parent: Node<'a, 'input>,
+    expected_uri: &str,
+) -> Option<Node<'a, 'input>> {
+    parent
+        .children()
+        .rfind(|c| c.is_element() && is_xmldsig_signature(*c) && signature_targets_uri(*c, expected_uri))
+}
+
+fn signature_targets_uri(sig: Node<'_, '_>, expected_uri: &str) -> bool {
+    let Some(signed_info) = sig.children().find(|n| {
+        n.is_element() && n.tag_name().name() == "SignedInfo" && n.tag_name().namespace() == Some(XMLDSIG_NS)
+    }) else {
+        return false;
+    };
+    signed_info.children().any(|n| {
+        n.is_element()
+            && n.tag_name().name() == "Reference"
+            && n.tag_name().namespace() == Some(XMLDSIG_NS)
+            && n.attributes()
+                .any(|a| a.namespace().is_none() && a.name() == "URI" && a.value() == expected_uri)
+    })
 }
 
 fn validate_xml_id(target_id: &str) -> Result<(), CertificateError> {
@@ -73,15 +125,17 @@ fn validate_xml_id(target_id: &str) -> Result<(), CertificateError> {
     let valid_start = first.is_ascii_alphabetic() || first == '_';
     let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
     if !valid_start || !valid_rest {
-        return Err(CertificateError::InvalidXmlId(target_id.to_owned()));
+        return Err(CertificateError::InvalidXmlId);
     }
     Ok(())
 }
 
-fn element_has_id(node: Node<'_, '_>, target_id: &str) -> bool {
-    node.attribute("Id") == Some(target_id)
-        || node.attribute("ID") == Some(target_id)
-        || node.attribute("id") == Some(target_id)
+fn count_unnamespaced_id_matches(node: Node<'_, '_>, target_id: &str) -> usize {
+    node.attributes()
+        .filter(|attr| {
+            attr.namespace().is_none() && matches!(attr.name(), "Id" | "ID" | "id") && attr.value() == target_id
+        })
+        .count()
 }
 
 fn write_element(

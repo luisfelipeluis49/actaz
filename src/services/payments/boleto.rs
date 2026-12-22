@@ -87,7 +87,7 @@ pub async fn save_payer_document(
 fn valid_brazilian_document(kind: &str, digits: &str) -> bool {
     match kind {
         "cpf" => valid_cpf(digits),
-        "cnpj" => valid_cnpj(digits),
+        "cnpj" => crate::support::br_documents::valid_cnpj(digits),
         _ => false,
     }
 }
@@ -105,39 +105,4 @@ fn valid_cpf(digits: &str) -> bool {
     let second = (0..10).map(|index| numbers[index] * (11 - index as i32)).sum::<i32>() % 11;
     let second = if second < 2 { 0 } else { 11 - second };
     numbers[9] == first && numbers[10] == second
-}
-
-fn valid_cnpj(digits: &str) -> bool {
-    if digits.len() != 14 {
-        return false;
-    }
-    let bytes = digits.as_bytes();
-    if !bytes[..12].iter().all(u8::is_ascii_alphanumeric) || !bytes[12..].iter().all(u8::is_ascii_digit) {
-        return false;
-    }
-    if bytes.iter().all(|byte| byte == &bytes[0]) {
-        return false;
-    }
-    let (Some(first), Some(second)) = (cnpj_check_digit(&bytes[..12]), cnpj_check_digit(&bytes[..13])) else {
-        return false;
-    };
-    bytes[12] == b'0' + first && bytes[13] == b'0' + second
-}
-
-fn cnpj_check_digit(body: &[u8]) -> Option<u8> {
-    let weights: &[i32] = match body.len() {
-        12 => &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
-        13 => &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
-        _ => return None,
-    };
-    let sum = body.iter().zip(weights).try_fold(0_i32, |sum, (byte, weight)| {
-        let value = match byte {
-            b'0'..=b'9' => i32::from(*byte - b'0'),
-            b'A'..=b'Z' => i32::from(*byte - b'0'),
-            _ => return None,
-        };
-        sum.checked_add(value * weight)
-    })?;
-    let remainder = sum % 11;
-    Some(if remainder < 2 { 0 } else { (11 - remainder) as u8 })
 }

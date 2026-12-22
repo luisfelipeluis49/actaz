@@ -222,8 +222,7 @@ fn extract_icp_brasil_tax_id(cert: &Certificate) -> Result<IcpBrasilTaxId, Certi
 
 fn decode_cnpj_other_name(any: &der::Any) -> Option<String> {
     let raw = decode_other_name_text(any)?;
-    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-    (digits.len() == 14).then_some(digits)
+    crate::support::br_documents::parse_cnpj(&raw)
 }
 
 fn decode_cpf_other_name(any: &der::Any) -> Option<String> {
