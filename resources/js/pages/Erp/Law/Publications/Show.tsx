@@ -51,7 +51,7 @@ function CancelledNotice({ publication }: { publication: PublicationView }) {
 function MainColumn(props: Props) {
     const { publication, linked_case, members, suggested_user, can_create_deadline, court_units } = props;
     return (
-        <div className="space-y-6 lg:col-span-2">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
             <DetailsCard publication={publication} />
             <TextCard publication={publication} />
             {can_create_deadline && linked_case && !publication.cancelled && (

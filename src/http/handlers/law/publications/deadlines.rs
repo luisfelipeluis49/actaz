@@ -207,7 +207,7 @@ pub async fn court_choices(
     let suggested = match publication.court_unit.as_deref() {
         Some(organ) => unit_named(&court, organ).await?.map(|code| SuggestedUnit {
             code,
-            organ: organ.to_string(),
+            organ: organ.trim().to_string(),
         }),
         None => None,
     };

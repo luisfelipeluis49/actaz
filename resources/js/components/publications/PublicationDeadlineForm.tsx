@@ -181,7 +181,7 @@ export function PublicationDeadlineForm({
     return (
         <SectionCard id="new-deadline-title" title="Gerar prazo a partir desta publicação">
             <div className="grid gap-6 xl:grid-cols-2">
-                <form onSubmit={d.submit} noValidate className="space-y-4">
+                <form onSubmit={d.submit} noValidate className="min-w-0 space-y-4">
                     <p className="text-sm text-foreground-muted">
                         Marco inicial: disponibilização no DJEN em{' '}
                         <strong className="text-foreground">{formatPlainDateBR(publication.availability_date)}</strong>.

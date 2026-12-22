@@ -170,8 +170,8 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> larav
         None => Vec::new(),
     };
     // Asked of the resolved chain, not of `court.unit`: an unknown unit resolves to none and applies no city day.
-    let gap = match &court_row {
-        Some(row) => unit_gap(firm_id, row.id, units.first().copied()).await?,
+    let coverage = match &court_row {
+        Some(row) => unit_coverage(firm_id, row.id, units.first().copied()).await?,
         None => None,
     };
 
@@ -192,7 +192,7 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> larav
     Ok(
         CourtCalendar::new(applied.iter().map(local_entry).collect(), covered_years)
             .with_records_specific(records_specific.iter().map(local_entry).collect())
-            .with_unit_gap(gap),
+            .with_unit_coverage(coverage),
     )
 }
 
@@ -211,22 +211,21 @@ fn applicable_scopes(court: &CourtRef, court_row: Option<&Court>, units: Vec<i64
     scopes
 }
 
-/// No unit while the court has unit calendars, or a chosen unit with none of its own. A parent's days are not the
-/// chosen unit's: a subseção without entries would otherwise pass as covered by its seção.
-async fn unit_gap(firm_id: i64, court_id: i64, chosen: Option<i64>) -> laravel::Result<Option<UnitGap>> {
-    let mut query = CalendarEntry::query()
+/// What the firm can see of the court's unit calendars. Only entries that are applied count, so one limited to
+/// electronic or physical records covers nothing. A parent's days are not the chosen unit's: a subseção without entries
+/// would otherwise pass as covered by its seção.
+async fn unit_coverage(firm_id: i64, court_id: i64, chosen: Option<i64>) -> laravel::Result<Option<UnitCoverage>> {
+    let applied = CalendarEntry::query()
         .filter(CalendarEntry::is_current.eq(true) & CalendarEntry::status.eq(CalendarEntryStatus::Active))
         .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(firm_id))
+        .filter(CalendarEntry::applies_to.eq(AppliesTo::All))
         .filter(CalendarEntry::scope.eq(CalendarScope::Unit) & CalendarEntry::court_id.eq(court_id));
-    if let Some(unit_id) = chosen {
-        query = query.filter(CalendarEntry::court_unit_id.eq(unit_id));
-    }
-    let covered = query.count().await? > 0;
-    Ok(match (chosen, covered) {
-        (None, true) => Some(UnitGap::NotChosen),
-        (Some(_), false) => Some(UnitGap::NoCalendar),
-        _ => None,
-    })
+    let Some(unit_id) = chosen else {
+        return Ok((applied.count().await? > 0).then_some(UnitCoverage::NotChosen));
+    };
+    let own = applied.filter(CalendarEntry::court_unit_id.eq(unit_id)).get().await?;
+    let years = own.iter().flat_map(|e| e.starts_on.year()..=e.ends_on.year()).collect();
+    Ok(Some(UnitCoverage::Chosen { years }))
 }
 
 /// Years the court's calendar has been loaded for; a court without a row has none.

@@ -25,7 +25,7 @@ pub use calendar::{
     is_in_recess,
 };
 pub use court_calendar::{
-    CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry, OutageDetails, UnitGap,
+    CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry, OutageDetails, UnitCoverage,
 };
 pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 
@@ -41,7 +41,8 @@ pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 /// protracted (#103, I5); `.4` backward counting from a hearing (#103, F4); `.5` the same act via DJEN and a portal,
 /// the earlier date wins (#103, F3); `.6` STF and STJ warnings: férias, "DJ do dia", personal intimation (#104);
 /// `.7` Lei 5.010/1966 Art. 62 days also at the STF (#81 round 2, H4).
-pub const RULE_VERSION: &str = "2026-12-04.7";
+/// `2026-12-22.1` warns when no court unit was chosen, or it has no holidays on file for a year used (#430).
+pub const RULE_VERSION: &str = "2026-12-22.1";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;

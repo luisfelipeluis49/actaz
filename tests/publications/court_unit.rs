@@ -113,6 +113,52 @@ async fn a_unit_without_its_own_calendar_says_so(app: Application) -> laravel::R
     Ok(())
 }
 
+/// The São Paulo federal subseção (`jfsp-01`) has its 2026 anniversary on file, but 2027's is only a suggestion. A
+/// deadline that ends in 2026 is covered; one that reaches 2027 says that year is not.
+#[laravel::test]
+async fn a_holiday_of_another_year_does_not_cover_the_calculation(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let sao_paulo = format!("4.03/{}", unit("jfsp-01").await?.id);
+
+    let calculation = &preview(&app, &w, &sao_paulo, 3).await["calculation"];
+    assert_eq!(calculation["fatal_date"], "2026-12-16");
+    assert!(!has_warning(calculation, EMPTY_UNIT));
+
+    let calculation = &preview(&app, &w, &sao_paulo, 9).await["calculation"];
+    let warnings = calculation["warnings"].as_array().expect("warnings");
+    let missing = warnings.iter().find(|warning| warning["code"] == EMPTY_UNIT);
+    let message = missing.expect("2027 is missing")["message"].as_str().unwrap();
+    assert!(message.contains("para 2027:"), "{message}");
+
+    Ok(())
+}
+
+/// Entries limited to electronic or physical records are not applied, so they cover nothing.
+#[laravel::test]
+async fn a_holiday_that_is_not_applied_does_not_cover_the_unit(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let unit = tjrj_unit().await?;
+    for year in [2026, 2027] {
+        create!(CalendarEntry::factory() {
+            firm_id: Some(w.firm_a.id),
+            scope: CalendarScope::Unit,
+            court_id: Some(unit.court_id),
+            court_unit_id: Some(unit.id),
+            applies_to: AppliesTo::Electronic,
+            starts_on: date(year, 6, 29),
+            ends_on: date(year, 6, 29),
+        })
+        .await?;
+    }
+
+    let chosen = &preview(&app, &w, &format!("8.19/{}", unit.id), 9).await["calculation"];
+    assert!(has_warning(chosen, EMPTY_UNIT));
+    let bare = &preview(&app, &w, "8.19", 9).await["calculation"];
+    assert!(!has_warning(bare, NO_UNIT));
+
+    Ok(())
+}
+
 /// Counting back from a hearing, a missing holiday makes the date later than the real one: the warning says so.
 #[laravel::test]
 async fn counting_backwards_the_warning_says_the_date_may_be_late(app: Application) -> laravel::Result<()> {
@@ -246,17 +292,19 @@ async fn a_unit_of_another_court_is_rejected(app: Application) -> laravel::Resul
     Ok(())
 }
 
-/// A unit holiday of one firm on TJRJ (8.19), which has no global unit calendar.
-async fn firm_unit_holiday(firm_id: i64, unit: &CourtUnit) -> laravel::Result<()> {
-    create!(CalendarEntry::factory() {
-        firm_id: Some(firm_id),
-        scope: CalendarScope::Unit,
-        court_id: Some(unit.court_id),
-        court_unit_id: Some(unit.id),
-        starts_on: date(2027, 1, 20),
-        ends_on: date(2027, 1, 20),
-    })
-    .await?;
+/// A unit holiday of one firm, in both years of the window, on TJRJ (8.19), which has no global unit calendar.
+async fn firm_unit_holidays(firm_id: i64, unit: &CourtUnit) -> laravel::Result<()> {
+    for day in [date(2026, 6, 29), date(2027, 1, 20)] {
+        create!(CalendarEntry::factory() {
+            firm_id: Some(firm_id),
+            scope: CalendarScope::Unit,
+            court_id: Some(unit.court_id),
+            court_unit_id: Some(unit.id),
+            starts_on: day,
+            ends_on: day,
+        })
+        .await?;
+    }
     Ok(())
 }
 
@@ -291,7 +339,7 @@ async fn another_firms_data_is_never_seen(app: Application) -> laravel::Result<(
 
     let unit = tjrj_unit().await?;
     let chosen = format!("8.19/{}", unit.id);
-    firm_unit_holiday(w.case_b.firm_id, &unit).await?;
+    firm_unit_holidays(w.case_b.firm_id, &unit).await?;
     let ours = &preview(&app, &w, "8.19", 9).await["calculation"];
     assert!(!has_warning(ours, NO_UNIT), "another firm's unit calendar");
     assert!(has_warning(
@@ -299,7 +347,7 @@ async fn another_firms_data_is_never_seen(app: Application) -> laravel::Result<(
         EMPTY_UNIT
     ));
 
-    firm_unit_holiday(w.firm_a.id, &unit).await?;
+    firm_unit_holidays(w.firm_a.id, &unit).await?;
     assert!(has_warning(&preview(&app, &w, "8.19", 9).await["calculation"], NO_UNIT));
     assert!(!has_warning(
         &preview(&app, &w, &chosen, 9).await["calculation"],
