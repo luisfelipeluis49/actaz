@@ -170,16 +170,15 @@ const indexProps = (filters = {}, rows = [row(1, 'ativo'), row(2, null)]) => ({
 
 await test('case list: polo filter reflects the query and submits client_polo', async () => {
     await render(CaseIndex, indexProps({ client_polo: 'passivo' }));
-    const select = document.getElementById('client_polo');
+    const select = document.querySelector('form[role="search"] select[name="client_polo"]');
     assert.ok(select, 'polo filter select');
-    assert.equal(document.querySelector('label[for="client_polo"]').textContent.trim(), 'Polo do cliente');
+    assert.match(select.closest('label').textContent, /^Polo do cliente/);
     assert.equal(select.value, 'passivo');
     assert.deepEqual(
         options(select).map(([value]) => value),
         ['', ...POLOS],
     );
     await act(() => setValue(select, 'terceiro'));
-    await act(() => document.querySelector('form[role="search"]').requestSubmit());
     const [method, url, query] = calls().at(-1);
     assert.equal(method, 'get');
     assert.equal(url, '/erp/juridico/processos');

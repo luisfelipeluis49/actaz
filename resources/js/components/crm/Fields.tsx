@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { buttonClasses } from '../ui';
+import { buttonClasses, cn } from '../ui';
+import { controlBase } from '../ui/Input';
 
-export const crmField =
-    'ax-focus-ring w-full rounded-control border border-border-strong bg-surface px-3 py-2 text-sm text-foreground placeholder:text-foreground-muted disabled:cursor-not-allowed disabled:bg-surface-subtle aria-invalid:border-danger';
+export const crmField = cn(controlBase, 'min-h-10 py-2 disabled:bg-surface-subtle');
 export const crmButton = buttonClasses('primary', 'md', 'aria-disabled:opacity-55');
 
 export function CrmField({

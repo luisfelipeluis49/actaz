@@ -10,6 +10,7 @@ installDom();
 const React = await import('react');
 const motion = await bundle('resources/js/components/motion/index.ts', 'ui-motion');
 const { visitOptions } = await bundle('resources/js/components/motion/pageTurn.ts', 'ui-motion-page');
+const { soften } = await bundle('resources/js/components/motion/soften.ts', 'ui-motion-soften');
 const ui = await bundle('resources/js/components/ui/index.ts', 'ui-motion-ui');
 const h = React.createElement;
 
@@ -183,6 +184,15 @@ await test('useConfirm: outside the shell the browser asks', async () => {
     assert.deepEqual(answers, [true]);
 });
 
+/** What the browser hands to a visit that may dissolve the screen. */
+const transition = () => ({
+    skipped: false,
+    finished: new Promise(() => {}),
+    skipTransition() {
+        this.skipped = true;
+    },
+});
+
 await test('page changes: only a visit that brings another screen dissolves', () => {
     installMovingDom();
     assert.deepEqual(visitOptions('/erp', {}), {}, 'the public site is left alone');
@@ -191,13 +201,6 @@ await test('page changes: only a visit that brings another screen dissolves', ()
         assert.deepEqual(visitOptions('/erp', quiet), {}, JSON.stringify(quiet));
     }
     const { viewTransition } = visitOptions('/erp', { only: [], except: [], async: false, prefetch: false });
-    const transition = () => ({
-        skipped: false,
-        finished: new Promise(() => {}),
-        skipTransition() {
-            this.skipped = true;
-        },
-    });
     const turning = transition();
     viewTransition(turning);
     assert.equal(turning.skipped, false);
@@ -206,4 +209,71 @@ await test('page changes: only a visit that brings another screen dissolves', ()
     const answered = transition();
     viewTransition(answered);
     assert.equal(answered.skipped, true, 'a dialog that closes with its answer folds into its button instead');
+});
+
+/** The kit listens to Inertia's announcements on the document it starts with. */
+async function onThisPage(piece) {
+    return import(`../node_modules/.cache/ui-tests/${piece}/index.mjs?page=${Math.random()}`);
+}
+
+await test('page changes: the same screen with new data stays; another one still dissolves', async () => {
+    installMovingDom();
+    const page = await onThisPage('ui-motion-page');
+    document.body.innerHTML = '<div data-ui-app><main><div><h1>Processos</h1></div></main></div>';
+    const announce = (component) =>
+        document.dispatchEvent(new window.CustomEvent('inertia:beforeUpdate', { detail: { page: { component } } }));
+    const visit = (component, options) => {
+        const given = transition();
+        const { viewTransition } = page.visitOptions('/erp', options);
+        announce(component);
+        viewTransition(given);
+        return given.skipped;
+    };
+    page.enterScreen(document.querySelector('main'), 'Erp/Law/Cases/Index');
+    assert.equal(visit('Erp/Law/Cases/Index', { preserveState: true }), true, 'a filter moves the rows, not the page');
+    assert.equal(visit('Erp/Law/Cases/Show', { preserveState: true }), false);
+    assert.equal(visit('Erp/Law/Cases/Index', { preserveState: false }), false, 'a new visit starts afresh');
+});
+
+const LIVE_SCREEN = `<div><header><h1>Processos</h1><p id="total">12 casos</p></header>
+    <div id="column"><section id="first"><p id="name">Ação</p><select id="polo"><option>Ativo</option></select>
+    <svg><text id="mark">a</text></svg></section><section id="second"></section></div></div>`;
+
+async function liveScreen() {
+    const film = installMovingDom();
+    window.Element.prototype.getAnimations = () => [];
+    document.body.innerHTML = `<main>${LIVE_SCREEN}</main>`;
+    const stop = soften(document.querySelector('main'));
+    const after = async (change) => {
+        film.running.length = 0;
+        change();
+        await flush();
+        return film.running.map((animation) => animation.target.id);
+    };
+    return { after, stop, byId: (id) => document.getElementById(id) };
+}
+
+await test('a screen that stays: changed words fade into the new ones, controls and drawings do not', async () => {
+    const { after, stop, byId } = await liveScreen();
+    assert.deepEqual(await after(() => (byId('total').firstChild.data = '3 casos')), ['total']);
+    assert.deepEqual(await after(() => (byId('total').firstChild.data = '2 casos')), [], 'a counter stays quiet');
+    const quiet = () => {
+        byId('polo').firstElementChild.firstChild.data = 'Passivo';
+        byId('mark').firstChild.data = 'b';
+    };
+    assert.deepEqual(await after(quiet), []);
+    stop();
+    assert.deepEqual(await after(() => (byId('name').firstChild.data = 'Outra')), [], 'stops with the page');
+});
+
+await test('a screen that stays: a part that joins moves in; a wholesale change is one calm fade', async () => {
+    const { after, byId } = await liveScreen();
+    const notice = Object.assign(document.createElement('p'), { id: 'notice', textContent: 'Caso salvo.' });
+    const moved = await after(() => byId('first').prepend(notice));
+    assert.ok(moved.includes('notice'), 'the notice opens its own room');
+    const replaceAll = () => {
+        for (let row = 0; row < 60; row++) byId('second').append(document.createElement('p'));
+    };
+    const film = await after(replaceAll);
+    assert.equal(film.length, 1, 'not sixty movements at once');
 });

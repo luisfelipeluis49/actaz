@@ -69,17 +69,15 @@ function PeekButton({ row, selected, onSelect }: Omit<RowProps, 'areaLabels'>) {
 function TitleCell({ row, selected }: { row: CaseRow; selected: boolean }) {
     return (
         <TableCell className={cn(selected && 'shadow-[inset_3px_0_0_var(--color-highlight)]')}>
-            <Link
-                href={`/erp/juridico/cases/${row.id}`}
-                className="ax-focus-ring rounded-control font-medium text-foreground underline-offset-2 hover:underline"
-            >
-                {row.title}
-            </Link>
-            {row.is_sealed && (
-                <span className="ml-2">
-                    <SealedBadge />
-                </span>
-            )}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <Link
+                    href={`/erp/juridico/cases/${row.id}`}
+                    className="ax-focus-ring rounded-control font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                    {row.title}
+                </Link>
+                {row.is_sealed && <SealedBadge />}
+            </div>
             <p className="mt-0.5 text-xs text-foreground-muted">{secondLine(row)}</p>
         </TableCell>
     );

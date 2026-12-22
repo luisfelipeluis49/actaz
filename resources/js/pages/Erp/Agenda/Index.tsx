@@ -1,8 +1,8 @@
-import { Head, router, usePage } from '@inertiajs/react';
-import { useState, type FormEvent } from 'react';
+import { Head, router } from '@inertiajs/react';
+import { useState } from 'react';
 
-import { AgendaFilterForm, initialDraft } from '../../../components/agenda/AgendaFilterForm';
-import { AgendaToolbar } from '../../../components/agenda/AgendaToolbar';
+import { AgendaFilterBar, useAgendaFilters } from '../../../components/agenda/AgendaFilterBar';
+import { AgendaActions, AgendaViewSwitcher } from '../../../components/agenda/AgendaToolbar';
 
 import AppointmentDialog from '../../../components/agenda/AppointmentDialog';
 import { ListView, WeekView } from '../../../components/agenda/AgendaViews';
@@ -21,6 +21,7 @@ import type {
     TaskCard,
 } from '../../../components/agenda/types';
 import { buttonClass } from '../../../components/agenda/ui';
+import { FlashStatus } from '../../../components/deadlines/surface';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
@@ -142,46 +143,14 @@ function AgendaDialogs({ props, dialog, setDialog }: { props: Props; dialog: Dia
     return null;
 }
 
-function StatusNotice() {
-    const { status } = usePage<{ status?: string }>().props;
-    if (typeof status !== 'string' || !status) {
-        return null;
-    }
-    return (
-        <div
-            role="status"
-            className="rounded-card border border-success bg-success-subtle px-4 py-3 text-sm text-success-emphasis"
-        >
-            {status}
-        </div>
-    );
-}
-
-function useAgendaNavigation(props: Props) {
-    const { filters, route_area } = props;
+function useAgendaNavigation({ filters, route_area }: Props) {
     const path = AREA_PATHS[route_area];
-    const [draft, setDraft] = useState(() => initialDraft(filters));
-    const visit = (query: Query) => router.get(path, query, { preserveScroll: true });
-
-    const applyFilters = (e: FormEvent) => {
-        e.preventDefault();
-        visit(
-            queryFor(filters, route_area, {
-                area: draft.area,
-                assignee: draft.assignee || null,
-                from: draft.from || null,
-                to: draft.to || null,
-                legal_case_id: draft.legal_case_id || null,
-            }),
-        );
-    };
-
+    const visit = (query: Query) => router.get(path, query, { preserveScroll: true, preserveState: true });
     const viewHref = (view: AgendaView) => {
         const search = new URLSearchParams(queryFor(filters, route_area, { view })).toString();
         return search ? `${path}?${search}` : path;
     };
-
-    return { path, draft, setDraft, visit, applyFilters, viewHref };
+    return { filters: useAgendaFilters(path, route_area, filters), visit, viewHref };
 }
 
 function AgendaContent({ props, visit, setDialog }: PeriodProps) {
@@ -201,24 +170,22 @@ export default function AgendaIndex(props: Props) {
     const { firm, filters, members, cases, current_user_id, permissions } = props;
     const nav = useAgendaNavigation(props);
     const [dialog, setDialog] = useState<Dialog>(null);
+    const actions = (
+        <AgendaActions
+            canManage={permissions.can_manage}
+            onNewAppointment={() => setDialog({ type: 'appointment', appointment: null })}
+            onNewTask={() => setDialog({ type: 'task', task: null })}
+        />
+    );
 
     return (
-        <ErpLayout firmName={firm.name} title={t.title}>
+        <ErpLayout firmName={firm.name} title={t.title} actions={actions}>
             <Head title={`${t.title} — ActaZ`} />
-            <div className="flex flex-col gap-6">
-                <StatusNotice />
-                <AgendaToolbar
-                    currentView={filters.view}
-                    viewHref={nav.viewHref}
-                    canManage={permissions.can_manage}
-                    onNewAppointment={() => setDialog({ type: 'appointment', appointment: null })}
-                    onNewTask={() => setDialog({ type: 'task', task: null })}
-                />
-                <AgendaFilterForm
-                    draft={nav.draft}
-                    setDraft={nav.setDraft}
-                    onSubmit={nav.applyFilters}
-                    clearHref={nav.path}
+            <div className="space-y-4">
+                <FlashStatus className="" />
+                <AgendaViewSwitcher currentView={filters.view} viewHref={nav.viewHref} />
+                <AgendaFilterBar
+                    filters={nav.filters}
                     members={members}
                     cases={cases}
                     currentUserId={current_user_id}

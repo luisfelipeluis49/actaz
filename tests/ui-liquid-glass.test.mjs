@@ -79,6 +79,14 @@ await test('nothing imports the retired home-grown WebGL glass (lib/liquid-glass
     assert.doesNotMatch(css, /ax-glass-canvas/);
 });
 
+await test("the kit's own style declares the order of the layers before it uses one", () => {
+    // React places it ahead of app.css: naming `components` first would make every pill lose to the reset.
+    const kit = readFileSync(`${root}resources/js/components/liquid-glass/glass-layer.tsx`, 'utf8');
+    const style = kit.slice(kit.indexOf('export const GLASS_CSS'));
+    const order = style.indexOf('@layer properties,theme,base,components,utilities;');
+    assert.ok(order > 0 && order < style.indexOf('@layer components{'));
+});
+
 await test('THIRD_PARTY_NOTICES records the vendored kit and its MIT license', () => {
     const notices = readFileSync(`${root}THIRD_PARTY_NOTICES`, 'utf8');
     assert.ok(notices.includes('bilalgursen/liquid-glass'));

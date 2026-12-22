@@ -13,11 +13,31 @@ export function useFilterBar(): Filters {
     return filters;
 }
 
-function ClearButton({ onClick }: { onClick: () => void }) {
+function ClearButton({ onClear }: { onClear: () => void }) {
     return (
         <Pop>
-            <button type="button" onClick={onClick} className={buttonClasses('ghost', 'md', 'text-foreground-muted')}>
-                Limpar filtros
+            <button
+                type="button"
+                onClick={(event) => {
+                    /* The button leaves with the filters, so the focus goes to the first field. */
+                    event.currentTarget.form?.querySelector<HTMLElement>('input, select')?.focus();
+                    onClear();
+                }}
+                aria-label="Limpar filtros"
+                title="Limpar filtros"
+                className={buttonClasses('ghost', 'md', 'w-10 !px-0 text-foreground-muted hover:text-foreground')}
+            >
+                <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="size-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                >
+                    <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
             </button>
         </Pop>
     );
@@ -51,7 +71,7 @@ export function FilterBar({ label, filters, summary, end, className, children }:
             className={cn('flex flex-wrap items-center gap-2 print:hidden', className)}
         >
             <FiltersContext.Provider value={filters}>{children}</FiltersContext.Provider>
-            {filters.active && <ClearButton onClick={filters.clear} />}
+            {filters.active && <ClearButton onClear={filters.clear} />}
             {(summary || end) && (
                 <div className="ml-auto flex items-center gap-4">
                     {summary && (
