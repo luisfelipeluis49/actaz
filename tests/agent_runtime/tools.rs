@@ -67,7 +67,7 @@ async fn assert_every_tool_outcome(ctx: &ToolCtx<'_>, case_id: i64, outcome: &st
 }
 
 /// Creates a user whose profile holds only `agentes.usar`.
-async fn agent_only_user(firm_id: i64, profile_name: &str) -> laravel::Result<User> {
+pub(super) async fn agent_only_user(firm_id: i64, profile_name: &str) -> laravel::Result<User> {
     let agent_only_profile = create!(Profile::factory() {
         name: profile_name.to_string(),
     })

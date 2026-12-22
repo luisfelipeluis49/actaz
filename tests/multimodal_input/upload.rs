@@ -224,6 +224,7 @@ async fn assert_json_empty_attachments_accepted(app: &Application, admin: &User)
             "routing_mode": "automatico",
             "attachments": [],
         }))
+        .header("x-inertia", "true")
         .await
         .assert_status(302);
 
@@ -240,6 +241,7 @@ async fn assert_json_empty_attachments_accepted(app: &Application, admin: &User)
             "routing_mode": "automatico",
             "attachments": [],
         }))
+        .header("x-inertia", "true")
         .await
         .assert_status(302);
     Ok(())

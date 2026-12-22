@@ -176,27 +176,27 @@ fn render(firm: &Firm, tab: &str, result: Option<CalcOutput>) -> laravel::Result
     .with_header("cache-control", "private, no-store"))
 }
 
-fn money(field: &'static str, value: &str) -> laravel::Result<i64> {
+pub fn money(field: &'static str, value: &str) -> laravel::Result<i64> {
     let cents =
         parse_brl_cents(value).ok_or_else(|| field_error(field, "Informe um valor em reais, como 1.234,56."))?;
     calculators::check_amount(field, cents).map_err(calc_error)
 }
 
-fn optional_money(field: &'static str, value: &str) -> laravel::Result<i64> {
+pub fn optional_money(field: &'static str, value: &str) -> laravel::Result<i64> {
     if value.trim().is_empty() {
         return Ok(0);
     }
     money(field, value)
 }
 
-fn date(field: &'static str, value: &str) -> laravel::Result<Date> {
+pub fn date(field: &'static str, value: &str) -> laravel::Result<Date> {
     value
         .trim()
         .parse::<Date>()
         .map_err(|_| field_error(field, "Informe uma data válida."))
 }
 
-fn percent(field: &'static str, value: &str) -> laravel::Result<Ratio> {
+pub fn percent(field: &'static str, value: &str) -> laravel::Result<Ratio> {
     Ratio::parse_percent(value)
         .ok_or_else(|| field_error(field, "Informe um percentual com até quatro casas, como 1,5."))
 }
@@ -223,7 +223,7 @@ fn parse_indices(value: &str) -> laravel::Result<Vec<MonthlyIndex>> {
 }
 
 /// Maps a calculator failure to the pt-BR message for its field. The field names match the form inputs.
-fn calc_error(error: CalcError) -> laravel::Error {
+pub fn calc_error(error: CalcError) -> laravel::Error {
     let message = match (error.field, error.reason) {
         (_, "order") => "A data final deve ser igual ou posterior à data inicial.",
         (_, "period") => "O período é longo demais para este cálculo.",

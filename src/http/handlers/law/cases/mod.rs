@@ -40,6 +40,7 @@ mod views;
 mod write;
 use attributes::*;
 use helpers::*;
+pub(crate) use helpers::{contact_names, search_condition};
 pub use input::*;
 pub use read::*;
 use views::*;

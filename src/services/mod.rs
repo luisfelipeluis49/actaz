@@ -1,4 +1,7 @@
 pub mod agent_routing;
+pub mod agent_run_access;
+pub mod agent_run_control;
+pub mod agent_run_creation;
 pub mod agent_runtime;
 pub mod agents;
 pub mod pii_redaction;

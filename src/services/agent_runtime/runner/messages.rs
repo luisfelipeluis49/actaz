@@ -62,8 +62,23 @@ impl MessageCtx<'_> {
         Box::pin(self.insert(body)).await
     }
 
+    /// Stores the message, without what it says when the run's contact was erased while the model answered.
     #[inline(never)]
-    async fn insert(&self, body: MessageBody) -> laravel::Result<()> {
+    async fn insert(&self, mut body: MessageBody) -> laravel::Result<()> {
+        let run = self.run;
+        let mut attachments_json = self.attachments_json.clone();
+        db::transaction(async |tx| {
+            let erased = agent_run_control::erased_placeholder(tx, run.firm_id, run.id, run.contact_id).await?;
+            if let Some(placeholder) = erased {
+                body.content = placeholder;
+                attachments_json = None;
+            }
+            self.insert_row(body, attachments_json).await
+        })
+        .await
+    }
+
+    async fn insert_row(&self, body: MessageBody, attachments_json: Option<String>) -> laravel::Result<()> {
         let (run, decision) = (self.run, self.decision);
         create!(AgentMessageRecord {
             firm_id: run.firm_id,
@@ -89,7 +104,7 @@ impl MessageCtx<'_> {
             total_tokens: body.total_tokens,
             latency_ms: Some(body.latency_ms),
             request_id: body.request_id,
-            attachments_json: self.attachments_json.clone(),
+            attachments_json: attachments_json,
             created_at: laravel::now().timestamp(),
         })
         .await?;
@@ -163,6 +178,16 @@ pub(super) fn select_stage_decision(
         .map_err(|blocked| blocked.error_code().to_string())
 }
 
+/// Keeps a stage from calling the model for a run that was stopped or timed out. Its error code is never stored:
+/// failing a run needs it to be still running.
+pub(super) async fn ensure_stage_active(run: &AgentRun) -> Result<(), String> {
+    match is_running(run).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("stopped".to_string()),
+        Err(_) => Err("persistence_error".to_string()),
+    }
+}
+
 /// Calls the provider within `remaining`, records the message (or the failure) and returns the
 /// completion text; errors are run-level error codes.
 pub(super) async fn complete_stage(
@@ -172,6 +197,7 @@ pub(super) async fn complete_stage(
     remaining: Duration,
     tokens_used: &AtomicU64,
 ) -> Result<String, String> {
+    Box::pin(ensure_stage_active(ctx.run)).await?;
     let call_started = Instant::now();
     let outcome = Box::pin(tokio::time::timeout(remaining, provider.complete(request))).await;
     let latency_ms = call_started.elapsed().as_millis() as i64;

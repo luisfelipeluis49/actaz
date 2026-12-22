@@ -1,5 +1,29 @@
 use super::*;
 
+/// The run while it is still `running`. Every write that parks or ends a run goes through it, so a late result never
+/// overwrites a run that was stopped or timed out meanwhile (ADR 0083).
+fn while_running(run: &AgentRun) -> db::Builder<AgentRun> {
+    AgentRun::query()
+        .filter(AgentRun::firm_id.eq(run.firm_id) & AgentRun::id.eq(run.id) & AgentRun::status.eq(RUN_STATUS_RUNNING))
+}
+
+/// Whether the run may go on; asked before every model call, tool call and stage.
+pub(super) async fn is_running(run: &AgentRun) -> laravel::Result<bool> {
+    while_running(run).exists().await
+}
+
+/// Locks the run for this transaction; `false` when it was stopped or timed out meanwhile.
+async fn lock_while_running(tx: &mut db::Transaction<'_>, run: &AgentRun) -> laravel::Result<bool> {
+    let locked = tx
+        .query("SELECT id FROM agent_runs WHERE firm_id = $1 AND id = $2 AND status = $3 FOR UPDATE")
+        .bind(run.firm_id)
+        .bind(run.id)
+        .bind(RUN_STATUS_RUNNING)
+        .scalar::<i64>()
+        .await?;
+    Ok(locked.is_some())
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_and_orchestrate<'a>(
@@ -35,7 +59,10 @@ pub(super) fn prepare_and_orchestrate<'a>(
         let Some(prepared) = prepared else {
             return Ok(None);
         };
-        let subtasks = create_subtasks(run, prepared.subtasks).await?;
+        let Some(subtasks) = Box::pin(create_subtasks(run, prepared.subtasks)).await? else {
+            run.refresh().await?;
+            return Ok(None);
+        };
         Ok(Some((attachments, subtasks, prepared.allow_proposals)))
     })
 }
@@ -55,22 +82,33 @@ async fn attachments_or_fail(
     }
 }
 
-async fn create_subtasks(run: &AgentRun, plan: Vec<SubtaskPlan>) -> laravel::Result<Vec<(AgentSubtask, SubtaskPlan)>> {
-    let mut subtasks = Vec::with_capacity(plan.len());
-    for item in plan {
-        let subtask = create!(AgentSubtask {
-            firm_id: run.firm_id,
-            run_id: run.id,
-            agent_type: item.agent_type.as_str().to_string(),
-            status: SUBTASK_STATUS_QUEUED.to_string(),
-            objective_encrypted: item.objective.clone(),
-            steps_used: 0,
-            tokens_used: 0,
-        })
-        .await?;
-        subtasks.push((subtask, item));
-    }
-    Ok(subtasks)
+/// Creates the planned subtasks, or none when the run was stopped meanwhile. The run stays locked while they are
+/// created, so a stop either comes first or finds them all to close.
+async fn create_subtasks(
+    run: &AgentRun,
+    plan: Vec<SubtaskPlan>,
+) -> laravel::Result<Option<Vec<(AgentSubtask, SubtaskPlan)>>> {
+    db::transaction(async |tx| {
+        if !lock_while_running(tx, run).await? {
+            return Ok(None);
+        }
+        let mut subtasks = Vec::with_capacity(plan.len());
+        for item in plan {
+            let subtask = create!(AgentSubtask {
+                firm_id: run.firm_id,
+                run_id: run.id,
+                agent_type: item.agent_type.as_str().to_string(),
+                status: SUBTASK_STATUS_QUEUED.to_string(),
+                objective_encrypted: item.objective.clone(),
+                steps_used: 0,
+                tokens_used: 0,
+            })
+            .await?;
+            subtasks.push((subtask, item));
+        }
+        Ok(Some(subtasks))
+    })
+    .await
 }
 
 #[inline(never)]
@@ -231,34 +269,49 @@ async fn persist_new_plan(
     tokens_used: &AtomicU64,
 ) -> laravel::Result<Option<PreparedPlan>> {
     let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
-    let next_revision = run.plan_revision + 1;
+    let auto_approved = run.workflow_key.is_none() && firm_auto_run_read_only(run.firm_id).await?;
+    let total_tokens = tokens_used.load(Ordering::Relaxed) as i64;
 
-    record_planned_revision(run, &plan_json, next_revision).await?;
-
-    if run.workflow_key.is_some() || !firm_auto_run_read_only(run.firm_id).await? {
-        update!(run {
-            status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
-            plan_json_encrypted: Some(plan_json),
-            plan_revision: next_revision,
-            tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
-        })
-        .await?;
+    let stored = Box::pin(store_plan(run, plan_json, auto_approved, total_tokens)).await?;
+    run.refresh().await?;
+    if !stored || !auto_approved {
         return Ok(None);
     }
-
-    let approved_at = laravel::now().timestamp();
-    update!(run {
-        plan_json_encrypted: Some(plan_json),
-        plan_revision: next_revision,
-        plan_approved_by_id: Some(run.user_id),
-        plan_approved_at: Some(approved_at),
-        plan_auto_approved: true,
-    })
-    .await?;
     Ok(Some(PreparedPlan {
         subtasks: plan,
         allow_proposals: false,
     }))
+}
+
+/// Records the plan and its revision together; `false` when the run was stopped meanwhile.
+async fn store_plan(run: &AgentRun, plan_json: String, auto_approved: bool, tokens: i64) -> laravel::Result<bool> {
+    let next_revision = run.plan_revision + 1;
+    db::transaction(async |tx| {
+        if !lock_while_running(tx, run).await? {
+            return Ok(false);
+        }
+        record_planned_revision(run, &plan_json, next_revision).await?;
+        if auto_approved {
+            update!(while_running(run) {
+                plan_json_encrypted: Some(plan_json),
+                plan_revision: next_revision,
+                plan_approved_by_id: Some(run.user_id),
+                plan_approved_at: Some(laravel::now().timestamp()),
+                plan_auto_approved: true,
+            })
+            .await?;
+        } else {
+            update!(while_running(run) {
+                status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
+                plan_json_encrypted: Some(plan_json),
+                plan_revision: next_revision,
+                tokens_used: tokens,
+            })
+            .await?;
+        }
+        Ok(true)
+    })
+    .await
 }
 
 #[inline(never)]
@@ -292,7 +345,7 @@ async fn persist_run_completion(
     citations_json: String,
     tokens_used: i64,
 ) -> laravel::Result<()> {
-    update!(run {
+    update!(while_running(run) {
         status: final_status.to_string(),
         answer_encrypted: Some(synthesis),
         citations_json_encrypted: Some(citations_json),
@@ -300,18 +353,18 @@ async fn persist_run_completion(
         finished_at: Some(laravel::now().timestamp()),
     })
     .await?;
-    Ok(())
+    run.refresh().await
 }
 
 async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<()> {
-    update!(run {
+    update!(while_running(run) {
         status: RUN_STATUS_FAILED.to_string(),
         error_code: Some(error_code.to_string()),
         tokens_used: total_tokens as i64,
         finished_at: Some(laravel::now().timestamp()),
     })
     .await?;
-    Ok(())
+    run.refresh().await
 }
 
 async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
@@ -323,12 +376,6 @@ async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
 
 #[inline(never)]
 async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<AgentRun> {
-    update!(run {
-        status: RUN_STATUS_FAILED.to_string(),
-        error_code: Some(error_code.to_string()),
-        tokens_used: total_tokens as i64,
-        finished_at: Some(laravel::now().timestamp()),
-    })
-    .await?;
+    mark_run_failed(&mut run, error_code, total_tokens).await?;
     Ok(run)
 }

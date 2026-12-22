@@ -22,31 +22,42 @@ use crate::models::agent_runtime::{
     AUDIT_AGENTS_PERMISSION, RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_CANCELLED, RUN_STATUS_QUEUED,
 };
 use crate::models::{
-    AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentRunAttachment, AgentSession,
-    AgentSessionPolicy, AgentSubtask, FirmUser, LegalCase, LegalCasePolicy, User, record_activity,
+    AgentPlanRevision, AgentProposal, AgentRun, AgentRunAttachment, AgentSession, AgentSessionPolicy, AgentSubtask,
+    Contact, ContactPolicy, FirmUser, LegalCase, LegalCasePolicy, User, record_activity,
 };
 use crate::services::agent_routing::{
     self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose, UserRoutingMode,
 };
+use crate::services::agent_run_creation::{CreatedRun, NewRequest, NewSession, continue_session, start_session};
 use crate::services::agent_runtime::{
-    DEFAULT_TOKEN_BUDGET, LegalWorkflowKey, LegalWorkflowSpec, MAX_SUBTASKS, StoredCitations, SubagentType,
-    SubtaskPlan, effective_erp_ai_enabled, legal_workflow_catalog, list_visible_cases_for_picker, proposals,
-    run_has_inaccessible_case, workflow_spec_from_opt,
+    LegalWorkflowKey, LegalWorkflowSpec, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan,
+    effective_erp_ai_enabled, legal_workflow_catalog, list_visible_cases_for_picker, proposals, workflow_spec_from_opt,
 };
 use crate::services::connectors::ConnectorTransport;
-use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
+use crate::services::vault::{self, MAX_DOCUMENT_BYTES};
 
 use super::secure_upload::{self, SecureFile, SecureMultipartRequest};
 
+mod client;
 mod helpers;
+mod panel;
 mod plan;
+mod proposal_decisions;
+mod record_links;
+mod run_rows;
+mod run_view;
 mod runs;
 mod sessions;
+mod stop;
 
+use client::Client;
 use helpers::*;
+pub use panel::*;
 pub use plan::*;
+pub use proposal_decisions::*;
 pub use runs::*;
 pub use sessions::*;
+pub use stop::*;
 
 const BASE_PATH: &str = "/erp/juridico/agentes";
 

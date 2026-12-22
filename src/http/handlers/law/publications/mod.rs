@@ -134,11 +134,10 @@ pub async fn index(
     user.authorize(PublicationPolicy::view_any, ctx.firm.id).await?;
 
     let cases = visible_cases(user.id, ctx.firm.id).await?;
-    let case_ids: Vec<i64> = cases.iter().map(|c| c.id).collect();
 
-    let counts = filter_counts(ctx.firm.id, &case_ids).await?;
+    let counts = filter_counts(user.id, ctx.firm.id).await?;
     let page = Publication::query()
-        .filter(scope(ctx.firm.id, &case_ids, &filters.status))
+        .filter(scope(user.id, ctx.firm.id, &filters.status))
         .order_by(Publication::availability_date.desc())
         .order_by(Publication::id.desc())
         .paginate(PER_PAGE)
@@ -167,11 +166,11 @@ pub async fn index(
     .without_ssr())
 }
 
-async fn filter_counts(firm_id: i64, case_ids: &[i64]) -> laravel::Result<Vec<FilterCount>> {
+async fn filter_counts(user_id: i64, firm_id: i64) -> laravel::Result<Vec<FilterCount>> {
     let mut counts = Vec::with_capacity(FILTERS.len());
     for key in FILTERS {
         let count = Publication::query()
-            .filter(scope(firm_id, case_ids, key))
+            .filter(scope(user_id, firm_id, key))
             .count()
             .await?;
         counts.push(FilterCount { key, count });
@@ -319,10 +318,11 @@ pub fn show_path(id: i64) -> String {
     format!("/erp/juridico/publicacoes/{id}")
 }
 
-/// Firm scope, visible cases only, then the inbox filter.
-fn scope(firm_id: i64, visible_case_ids: &[i64], filter: &str) -> laravel::db::Condition {
+/// Firm scope, cases visible to the user only, then the inbox filter (one of [`FILTERS`]). Início uses it too (#392).
+pub fn scope(user_id: i64, firm_id: i64, filter: &str) -> laravel::db::Condition {
     let mut condition = Publication::firm_id.eq(firm_id)
-        & (Publication::legal_case_id.is_null() | Publication::legal_case_id.is_in(visible_case_ids));
+        & (Publication::legal_case_id.is_null()
+            | Publication::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)));
 
     match filter {
         "pending" => condition &= Publication::status.is_in(PENDING_STATUSES.iter().copied()),

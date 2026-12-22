@@ -292,11 +292,12 @@ async fn partial_anonymize_contact_in(
     let now = laravel::now().timestamp();
 
     scrub_portal_access_in(tx, firm_id, contact_id, now).await?;
+    scrub_assistant_reads_in(tx, firm_id, contact_id).await?;
     channel_capture::scrub_for_contact_in(tx, firm_id, contact_id).await?;
     channel_capture::mirror_whatsapp_opt_out_tx(tx, firm_id, contact_id, "staff", Some(actor_user_id), now).await?;
     revoke_marketing_consents_in(tx, firm_id, contact_id, actor_user_id, now).await?;
 
-    // Electronic signatures (#67, ADR 0068), watchlists (#217), and case-act explanations (#220).
+    // Electronic signatures (#67, ADR 0068), watchlists (#217), case-act explanations (#220) and assistant runs (#393).
     scrub_law_contact_records_in(tx, firm_id, contact_id).await?;
 
     // Expiration and obligation alerts (#68, ADR 0067): the titles, notes and event reasons of this contact's
@@ -322,10 +323,30 @@ async fn partial_anonymize_contact_in(
     Ok(())
 }
 
+/// Assistant runs that read or proposed something about the contact (#393).
+async fn scrub_assistant_reads_in(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let source = crate::models::agent_runtime::SOURCE_CONTACT;
+    Box::pin(crate::services::agent_runtime::scrub_runs_for_source_in(
+        tx,
+        firm_id,
+        source,
+        contact_id,
+        "[removido]",
+    ))
+    .await
+}
+
 async fn scrub_law_contact_records_in(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     crate::services::signing::scrub_contact_in(tx, firm_id, contact_id).await?;
     crate::services::publications::watchlist::lifecycle::erase_for_contact_in(tx, firm_id, contact_id).await?;
     crate::services::case_act_explanations::scrub_for_contact_in(tx, firm_id, contact_id).await?;
+    Box::pin(crate::services::agent_runtime::scrub_runs_for_contact_in(
+        tx,
+        firm_id,
+        contact_id,
+        "[removido]",
+    ))
+    .await?;
     Ok(())
 }
 

@@ -79,6 +79,16 @@ pub struct DeadlineItem {
 }
 
 impl AgendaItem {
+    pub fn legal_case_id(&self) -> Option<i64> {
+        match self {
+            AgendaItem::Appointment(item) => item.legal_case_id,
+            AgendaItem::Task(item) => item.legal_case_id,
+            AgendaItem::Deadline(item) => Some(item.legal_case_id),
+            AgendaItem::Hearing(item) => Some(item.legal_case_id),
+            AgendaItem::ExpertExamination(item) => Some(item.legal_case_id),
+        }
+    }
+
     fn sort_key(&self) -> (civil::Date, u8, String) {
         match self {
             AgendaItem::Deadline(item) => (item.date, 0, String::new()),
@@ -100,11 +110,22 @@ pub async fn collect(scope: &AgendaScope, start: civil::Date, end: civil::Date) 
     items.extend(collect_appointments(scope, start, end).await?);
     items.extend(collect_task_due_dates(scope, start, end).await?);
     items.extend(collect_deadline_dates(scope, start, end).await?);
-    items.extend(collect_hearings(scope, start, end).await?);
-    items.extend(collect_expert_examination_dates(scope, start, end).await?);
+    items.extend(collect_court_events(scope, start, end).await?);
 
     items.sort_by_key(AgendaItem::sort_key);
 
+    Ok(items)
+}
+
+/// Only the hearings and expert examinations, sorted by date.
+pub async fn collect_court_events(
+    scope: &AgendaScope,
+    start: civil::Date,
+    end: civil::Date,
+) -> laravel::Result<Vec<AgendaItem>> {
+    let mut items = collect_hearings(scope, start, end).await?;
+    items.extend(collect_expert_examination_dates(scope, start, end).await?);
+    items.sort_by_key(AgendaItem::sort_key);
     Ok(items)
 }
 

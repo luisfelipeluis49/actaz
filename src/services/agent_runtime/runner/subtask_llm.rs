@@ -46,11 +46,12 @@ pub(super) fn call_subtask_llm<'a>(
     can_escalate: bool,
 ) -> Pin<Box<dyn Future<Output = Result<AgentCompletion, SubtaskLlmFailure>> + Send + 'a>> {
     Box::pin(async move {
+        let options = step_options(run, &tools, run_tokens_used);
         let request = CompletionRequest {
             tier: decision.tier,
             turns,
             tools,
-            options: Default::default(),
+            options,
         };
         let ctx = subagent_ctx(run, subtask_id, purpose_str, decision);
         let call_started = Instant::now();
@@ -67,6 +68,27 @@ pub(super) fn call_subtask_llm<'a>(
         let _ = Box::pin(ctx.record_failure(latency_ms, finish_reason)).await;
         Err(failure)
     })
+}
+
+/// How much a step may write. The provider's own default cuts a document draft in the middle, so a step that may propose
+/// one gets more room, as far as the run's token budget goes.
+fn step_options(
+    run: &AgentRun,
+    tools: &[crate::services::agents::ToolDefinition],
+    run_tokens_used: &AtomicU64,
+) -> CompletionOptions {
+    const PROVIDER_DEFAULT: u64 = 1024;
+    const DRAFT: u64 = 4096;
+
+    if !tools.iter().any(|tool| tool.name == "propose_vault_draft") {
+        return CompletionOptions::default();
+    }
+    let budget = u64::try_from(run.token_budget).unwrap_or_default();
+    let left = budget.saturating_sub(run_tokens_used.load(Ordering::Relaxed));
+    CompletionOptions {
+        max_output_tokens: u32::try_from(left.clamp(PROVIDER_DEFAULT, DRAFT)).ok(),
+        ..CompletionOptions::default()
+    }
 }
 
 fn subagent_ctx<'a>(
@@ -100,6 +122,7 @@ pub(super) fn run_tool_calls<'a>(
                 turns.push(tool_limit_turn(call));
                 continue;
             }
+            Box::pin(ensure_run_active(env)).await?;
             let output = Box::pin(execute_one_tool(env, subtask_id, &embedding_model, call))
                 .await
                 .map_err(|err| format!("Erro na ferramenta {}: {err}", call.name))?;
@@ -120,6 +143,7 @@ async fn execute_one_tool(
         env.user,
         env.run.firm_id,
         env.run.id,
+        env.run.contact_id,
         subtask_id,
         env.agent_type,
         env.linked_case_id,

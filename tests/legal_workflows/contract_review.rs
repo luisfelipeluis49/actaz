@@ -150,6 +150,7 @@ async fn revisao_contratual_executes_redacts_cpf_and_flags_fabricated_clause(app
             "prompt": format!("Revise o contrato do cliente CPF {raw_cpf} frente ao playbook."),
             "workflow_key": "revisao_contratual"
         }))
+        .header("x-inertia", "true")
         .acting_as(&admin)
         .await
         .assert_redirect();

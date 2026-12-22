@@ -70,6 +70,9 @@ pub use index_rag_source::IndexRagSource;
 mod run_agent_session;
 
 pub use run_agent_session::RunAgentSession;
+mod sweep_stalled_agent_runs;
+
+pub use sweep_stalled_agent_runs::SweepStalledAgentRuns;
 mod transcribe_vault_document;
 
 pub use transcribe_vault_document::TranscribeVaultDocument;

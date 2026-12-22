@@ -1,4 +1,5 @@
 use laravel::auth::policy;
+use laravel::db::Condition;
 use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Dates, Timestamp, ToSpan, civil};
 use laravel::validation::InvalidInput;
@@ -308,6 +309,14 @@ async fn alternate_recalculation(
 }
 
 impl Deadline {
+    /// The firm's open deadlines on cases this user may see (sealed cases, #28): the Prazos page and Início (#392).
+    pub fn open_visible_to(user_id: i64, firm_id: i64) -> Condition {
+        Deadline::firm_id.eq(firm_id)
+            & Deadline::completed_at.is_null()
+            & Deadline::cancelled_at.is_null()
+            & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id))
+    }
+
     /// Marks the deadline cumprido and logs `deadline.completed` (#24). Since #29 only the double-check
     /// (`deadline_workflow::approve`) calls it from the UI; kept for other modules and tests.
     pub async fn mark_completed(mut self, actor: &User) -> laravel::Result<Deadline> {

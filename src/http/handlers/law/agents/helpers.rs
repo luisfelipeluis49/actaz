@@ -49,13 +49,48 @@ pub(super) fn validate_prompt(raw: &str, required_msg: &str) -> laravel::Result<
     Ok(trimmed.to_string())
 }
 
-pub(super) fn parse_optional_case_id(raw: Option<&str>) -> laravel::Result<Option<i64>> {
+pub(super) fn parse_optional_id(raw: Option<&str>, field: &str, message: &str) -> laravel::Result<Option<i64>> {
     let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    val.parse::<i64>()
-        .map(Some)
-        .map_err(|_| invalid_field("legal_case_id", "Processo inválido."))
+    val.parse::<i64>().map(Some).map_err(|_| invalid_field(field, message))
+}
+
+/// 404 unless the contact belongs to the firm, still has its data and the user may see contacts.
+pub(super) async fn ensure_contact_visible(user: &User, firm_id: i64, contact_id: Option<i64>) -> laravel::Result<()> {
+    let Some(contact_id) = contact_id else {
+        return Ok(());
+    };
+    let contact = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id) & Contact::anonymized_at.is_null())
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if !ContactPolicy::view(user, &contact).await {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}
+
+pub(super) fn session_page(session_id: i64) -> Redirect {
+    Redirect::to(format!("{BASE_PATH}/{session_id}"))
+}
+
+/// Resolves the firm and the caller's own session, checking the policy.
+pub(super) async fn owned_session(user: &User, session_id: i64) -> laravel::Result<(FirmContext, AgentSession)> {
+    let ctx = FirmContext::resolve_for_user(user).await?;
+    let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
+    user.authorize(AgentSessionPolicy::view, &session).await?;
+    Ok((ctx, session))
+}
+
+/// One of the user's own runs; 404 for any other run.
+pub(super) async fn find_own_run(firm_id: i64, user_id: i64, run_id: i64) -> laravel::Result<AgentRun> {
+    AgentRun::query()
+        .filter(AgentRun::id.eq(run_id) & AgentRun::firm_id.eq(firm_id) & AgentRun::user_id.eq(user_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
 }
 
 #[inline(never)]
@@ -84,43 +119,6 @@ pub(super) async fn cleanup_prepared_objects(prepared: &[vault::PreparedDocument
             let _ = disk.delete(&doc.storage_path).await;
         }
     }
-}
-
-#[inline(never)]
-pub(super) async fn insert_run_attachments(
-    tx: &mut db::Transaction<'_>,
-    firm_id: i64,
-    user_id: i64,
-    session_id: i64,
-    run_id: i64,
-    legal_case_id: Option<i64>,
-    prepared_docs: &[vault::PreparedDocument],
-) -> laravel::Result<Vec<i64>> {
-    let mut doc_ids = Vec::with_capacity(prepared_docs.len());
-    let doc_input = NewDocument {
-        title: "Anexo do Assistente",
-        kind: "other",
-        legal_case_id,
-        contact_id: None,
-        uploaded_by_id: Some(user_id),
-        retention_obligation: false,
-        source_filing_proof_id: None,
-        record_upload: true,
-    };
-    for prepared in prepared_docs {
-        let doc_id = vault::insert_prepared(tx, prepared, &doc_input, None).await?;
-        create!(AgentRunAttachment {
-            firm_id,
-            session_id,
-            run_id,
-            vault_document_id: doc_id,
-            mime_type: prepared.mime_type.clone(),
-            size_bytes: prepared.size_bytes,
-        })
-        .await?;
-        doc_ids.push(doc_id);
-    }
-    Ok(doc_ids)
 }
 
 pub(super) async fn dispatch_run_or_mark_failed(firm_id: i64, user_id: i64, run_id: i64) -> laravel::Result<()> {
@@ -193,63 +191,6 @@ pub(super) async fn parse_run_request(
     })
 }
 
-/// Where and for whom a new run is created.
-pub(super) struct NewRun<'a> {
-    pub firm_id: i64,
-    pub user_id: i64,
-    pub session_id: i64,
-    pub legal_case_id: Option<i64>,
-    pub prompt: String,
-    pub routing_mode: UserRoutingMode,
-    pub workflow_key: Option<String>,
-    pub prompt_version: Option<String>,
-    pub prepared_docs: &'a [vault::PreparedDocument],
-}
-
-async fn create_run(new: &NewRun<'_>) -> laravel::Result<AgentRun> {
-    create!(AgentRun {
-        firm_id: new.firm_id,
-        session_id: new.session_id,
-        user_id: new.user_id,
-        legal_case_id: new.legal_case_id,
-        status: RUN_STATUS_QUEUED.to_string(),
-        prompt_encrypted: new.prompt.clone(),
-        routing_mode: new.routing_mode.as_str().to_string(),
-        workflow_key: new.workflow_key.clone(),
-        prompt_version: new.prompt_version.clone(),
-        token_budget: DEFAULT_TOKEN_BUDGET as i64,
-        tokens_used: 0,
-    })
-    .await
-}
-
-/// Inserts the queued run, its attachments and the user message; returns the run and document ids.
-#[inline(never)]
-pub(super) async fn insert_run(tx: &mut db::Transaction<'_>, new: NewRun<'_>) -> laravel::Result<(i64, Vec<i64>)> {
-    let run = create_run(&new).await?;
-    let doc_ids = Box::pin(insert_run_attachments(
-        tx,
-        new.firm_id,
-        new.user_id,
-        new.session_id,
-        run.id,
-        new.legal_case_id,
-        new.prepared_docs,
-    ))
-    .await?;
-    create!(AgentMessageRecord {
-        firm_id: new.firm_id,
-        session_id: new.session_id,
-        run_id: run.id,
-        subtask_id: None,
-        role: "user".to_string(),
-        content_encrypted: new.prompt,
-        created_at: laravel::now().timestamp(),
-    })
-    .await?;
-    Ok((run.id, doc_ids))
-}
-
 /// Checks the attachments against the linked case, then stores them ready for the transaction.
 pub(super) async fn prepare_attachments(
     firm_id: i64,
@@ -260,21 +201,21 @@ pub(super) async fn prepare_attachments(
     Box::pin(prepare_run_attachments(firm_id, files)).await
 }
 
-/// Cleans up prepared objects when the transaction failed, otherwise queues RAG indexing.
-pub(super) async fn finish_run_transaction<T>(
+/// Removes the stored files when the run was not created, otherwise queues their indexing.
+pub(super) async fn finish_run_creation(
     firm_id: i64,
     prepared_docs: &[vault::PreparedDocument],
-    tx_result: laravel::Result<(T, Vec<i64>)>,
-) -> laravel::Result<T> {
-    let (created, doc_ids) = match tx_result {
-        Ok(ids) => ids,
+    created: laravel::Result<CreatedRun>,
+) -> laravel::Result<CreatedRun> {
+    let created = match created {
+        Ok(created) => created,
         Err(err) => {
             cleanup_prepared_objects(prepared_docs).await;
             return Err(err);
         }
     };
-    for doc_id in doc_ids {
-        Box::pin(vault::dispatch_rag_index(firm_id, doc_id)).await;
+    for document_id in &created.document_ids {
+        Box::pin(vault::dispatch_rag_index(firm_id, *document_id)).await;
     }
     Ok(created)
 }

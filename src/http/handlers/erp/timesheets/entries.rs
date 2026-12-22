@@ -1,5 +1,5 @@
 use laravel::auth::Authenticated;
-use laravel::db::query;
+use laravel::db::{col, query};
 use laravel::inertia::{Page, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
@@ -13,7 +13,7 @@ use super::support::{
 use super::{CaseOption, EntryRow, INDEX};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_TIMESHEET;
-use crate::models::{LegalCase, SealedCaseView, User};
+use crate::models::{FirmUser, LegalCase, SealedCaseView, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::timesheets;
 
@@ -50,8 +50,29 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 /// Logging and viewing timesheets both require their permissions.
 async fn require_entry_access(user: &User, firm_id: i64) -> laravel::Result<()> {
-    require_permission(user, firm_id, "timesheet.log").await?;
-    require_permission(user, firm_id, "law.cases.view").await
+    match can_access_entries(user, firm_id).await? {
+        true => Ok(()),
+        false => Err(laravel::abort(403)),
+    }
+}
+
+/// Whether the user may open their own timesheet (`/erp/horas`).
+pub async fn can_access_entries(user: &User, firm_id: i64) -> laravel::Result<bool> {
+    Ok(FirmUser::user_has_permission(user.id, firm_id, "timesheet.log").await?
+        && FirmUser::user_has_permission(user.id, firm_id, "law.cases.view").await?)
+}
+
+/// The minutes a member logged on each day from `from` to `to`, on cases the user may see, as on their timesheet.
+/// Days without entries are left out.
+pub async fn minutes_by_day(member: &FirmUser, from: Date, to: Date) -> laravel::Result<Vec<(Date, i64)>> {
+    db::table("time_entries")
+        .filter(col("firm_id").eq(member.firm_id) & col("membership_id").eq(member.id))
+        .filter(col("worked_on").between(from, to))
+        .filter(col("legal_case_id").is_in(LegalCase::visible_ids(member.user_id, member.firm_id)))
+        .select(("worked_on", col("minutes").sum().alias("minutes")))
+        .group_by(["worked_on"])
+        .get()
+        .await
 }
 
 /// Entries whose case the user may see; each visible case is recorded once as viewed.
@@ -115,38 +136,85 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     require_entry_access(&user, ctx.firm.id).await?;
     let payload: EntryPayload = request.parse()?;
     let case_id = entry_case_id(&user, ctx.firm.id, payload.legal_case_id.as_ref()).await?;
-    let worked_on = parse_date(raw_text(payload.worked_on.as_ref()), "worked_on")?;
-    let minutes = parse_minutes(raw_text(payload.duration.as_ref()))?;
-    let description = parse_description(raw_text(payload.description.as_ref()))?;
-    let billable = parse_billable(payload.billable.as_ref(), true)?;
-    let membership_id = membership_id(&user, ctx.firm.id).await?;
-    let encrypted = timesheets::encrypt_description(&description)?;
+    let entry = NewEntry::parse(
+        case_id,
+        raw_text(payload.worked_on.as_ref()),
+        raw_text(payload.duration.as_ref()),
+        raw_text(payload.description.as_ref()),
+        payload.billable.as_ref(),
+    )?;
     let firm_id = ctx.firm.id;
-    db::transaction(async |_| {
-        // The trigger takes the same transaction advisory lock and is the final concurrency guard.
-        lock_member_day(firm_id, membership_id, &worked_on).await?;
-        let current: i64 = query!(
-            "SELECT COALESCE(SUM(minutes), 0) FROM time_entries
-             WHERE firm_id = {firm_id} AND membership_id = {membership_id} AND worked_on = {worked_on}"
-        )
-        .scalar()
-        .await?
-        .unwrap_or_default();
-        if current + i64::from(minutes) > 1440 {
-            return Err(field_error("duration", "O total diário não pode ultrapassar 24 horas."));
-        }
-        let id = query!(
-            "INSERT INTO time_entries (firm_id, membership_id, legal_case_id, worked_on, minutes, description, billable)
-             VALUES ({firm_id}, {membership_id}, {case_id}, {worked_on}, {minutes}, {encrypted}, {billable}) RETURNING id"
-        )
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-        log_activity(firm_id, user.id, "time_entry.created", id, "rascunho").await?;
-        Ok(())
-    })
-    .await?;
+    db::transaction(async |_| create_entry(&user, firm_id, &entry).await).await?;
     Ok(Redirect::to(INDEX))
+}
+
+/// A new entry whose fields passed the form's rules. Whoever builds one checks the case first.
+pub struct NewEntry {
+    pub legal_case_id: i64,
+    pub worked_on: Date,
+    pub minutes: i32,
+    pub description: String,
+    pub billable: bool,
+}
+
+impl NewEntry {
+    /// Reads the fields as the form sends them: an ISO date and a duration in minutes, "1h30" or "1:30".
+    pub fn parse(
+        legal_case_id: i64,
+        worked_on: Option<&str>,
+        duration: Option<&str>,
+        description: Option<&str>,
+        billable: Option<&Value>,
+    ) -> laravel::Result<Self> {
+        Ok(Self {
+            legal_case_id,
+            worked_on: parse_date(worked_on, "worked_on")?,
+            minutes: parse_minutes(duration)?,
+            description: parse_description(description)?,
+            billable: parse_billable(billable, true)?,
+        })
+    }
+}
+
+/// The rules beyond the fields: the user may log hours and the day still has room for the entry. The assistant asks
+/// this before it proposes one (#393), so nobody approves an entry that would be refused.
+pub async fn check_new(user: &User, firm_id: i64, entry: &NewEntry) -> laravel::Result<()> {
+    require_entry_access(user, firm_id).await?;
+    let membership_id = membership_id(user, firm_id).await?;
+    check_day_total(firm_id, membership_id, entry).await
+}
+
+/// Logs the entry as `user`'s draft and returns its id. Runs in the caller's transaction.
+pub async fn create_entry(user: &User, firm_id: i64, entry: &NewEntry) -> laravel::Result<i64> {
+    let membership_id = membership_id(user, firm_id).await?;
+    let encrypted = timesheets::encrypt_description(&entry.description)?;
+    // The trigger takes the same transaction advisory lock and is the final concurrency guard.
+    lock_member_day(firm_id, membership_id, &entry.worked_on).await?;
+    check_day_total(firm_id, membership_id, entry).await?;
+    let id = query!(
+        "INSERT INTO time_entries (firm_id, membership_id, legal_case_id, worked_on, minutes, description, billable)
+         VALUES ({firm_id}, {membership_id}, {entry.legal_case_id}, {entry.worked_on}, {entry.minutes}, {encrypted},
+                 {entry.billable}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))?;
+    log_activity(firm_id, user.id, "time_entry.created", id, "rascunho").await?;
+    Ok(id)
+}
+
+async fn check_day_total(firm_id: i64, membership_id: i64, entry: &NewEntry) -> laravel::Result<()> {
+    let current: i64 = query!(
+        "SELECT COALESCE(SUM(minutes), 0) FROM time_entries
+         WHERE firm_id = {firm_id} AND membership_id = {membership_id} AND worked_on = {entry.worked_on}"
+    )
+    .scalar()
+    .await?
+    .unwrap_or_default();
+    if current + i64::from(entry.minutes) > 1440 {
+        return Err(field_error("duration", "O total diário não pode ultrapassar 24 horas."));
+    }
+    Ok(())
 }
 
 pub async fn update(

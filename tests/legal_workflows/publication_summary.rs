@@ -65,6 +65,7 @@ async fn submit_and_approve_summary(
             "workflow_key": "resumo_publicacoes",
             "legal_case_id": case_id.to_string()
         }))
+        .header("x-inertia", "true")
         .acting_as(admin)
         .await
         .assert_redirect();

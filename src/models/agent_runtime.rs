@@ -20,6 +20,13 @@ pub const PROPOSAL_KIND_CREATE_TASK: &str = "create_task";
 pub const PROPOSAL_KIND_SAVE_VAULT_DRAFT: &str = "save_vault_draft";
 pub const PROPOSAL_KIND_PROPOSE_MEMORY: &str = "propose_memory";
 pub const PROPOSAL_KIND_IMPORT_EXTERNAL_FILE: &str = "importar_arquivo_externo";
+pub const PROPOSAL_KIND_CREATE_APPOINTMENT: &str = "create_appointment";
+pub const PROPOSAL_KIND_REGISTER_INTERACTION: &str = "register_interaction";
+pub const PROPOSAL_KIND_LOG_TIME_ENTRY: &str = "log_time_entry";
+
+/// The one source type of a tool call that is not indexed for the search (`rag_chunk`): a contact the tool returned.
+/// Contact erasure and contact merge follow it to the runs that read the contact (#393).
+pub const SOURCE_CONTACT: &str = "contact";
 
 pub const PROPOSAL_STATUS_PENDING: &str = "pending";
 pub const PROPOSAL_STATUS_APPROVED: &str = "approved";
@@ -36,6 +43,7 @@ pub struct AgentSession {
     pub firm_id: i64,
     pub user_id: i64,
     pub legal_case_id: Option<i64>,
+    pub contact_id: Option<i64>,
     #[serde(skip)]
     pub title_encrypted: Encrypted<String>,
     pub created_at: Timestamp,
@@ -107,6 +115,7 @@ pub struct AgentRun {
     pub session_id: i64,
     pub user_id: i64,
     pub legal_case_id: Option<i64>,
+    pub contact_id: Option<i64>,
     pub status: String,
     #[serde(skip)]
     pub prompt_encrypted: Encrypted<String>,

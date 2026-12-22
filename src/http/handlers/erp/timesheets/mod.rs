@@ -10,9 +10,11 @@ mod report;
 mod support;
 
 pub use approvals::{approvals, approve, reopen};
-pub use entries::{destroy, index, store, submit, update};
+pub use entries::{can_access_entries, destroy, index, minutes_by_day, store, submit, update};
 pub use rates::{billing_config, rates, save_billing_config, save_rate_band, update_member_rate};
 pub use report::{ReportFilters, report, report_csv};
+
+pub use entries::{NewEntry, check_new, create_entry};
 
 const INDEX: &str = "/erp/horas";
 

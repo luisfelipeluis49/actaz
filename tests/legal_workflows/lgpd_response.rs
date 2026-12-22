@@ -163,6 +163,7 @@ async fn resposta_lgpd_enforces_permission_firm_isolation_and_citations(app: App
             "prompt": "Minutar resposta para solicitação LGPD em análise",
             "workflow_key": "resposta_lgpd"
         }))
+        .header("x-inertia", "true")
         .acting_as(&admin)
         .await
         .assert_redirect();

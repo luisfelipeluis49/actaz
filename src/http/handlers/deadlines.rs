@@ -108,12 +108,7 @@ pub struct MemberOption {
 }
 
 async fn open_deadlines(user: &User, firm_id: i64, filters: &DeadlineFilters) -> laravel::Result<Vec<Deadline>> {
-    let mut query = Deadline::query().filter(
-        Deadline::firm_id.eq(firm_id)
-            & Deadline::completed_at.is_null()
-            & Deadline::cancelled_at.is_null()
-            & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, firm_id)),
-    );
+    let mut query = Deadline::query().filter(Deadline::open_visible_to(user.id, firm_id));
     if let Some(assignee_id) = filters.assignee_id {
         query = query.filter(Deadline::assignee_id.eq(assignee_id));
     }

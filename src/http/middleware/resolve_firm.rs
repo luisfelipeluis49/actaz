@@ -23,6 +23,17 @@ impl FirmContext {
 
         Ok(Self { firm, membership })
     }
+
+    /// The user's active membership in this firm, for work that already knows its firm (a job, the assistant): the
+    /// user's first active firm may be another one by then.
+    pub async fn resolve_in_firm(user: &User, firm_id: i64) -> laravel::Result<Self> {
+        let Some(membership) = Box::pin(FirmUser::active_in_firm(user.id, firm_id)).await? else {
+            return Err(laravel::abort(403));
+        };
+        let firm = Box::pin(Firm::find_or_fail(firm_id)).await?;
+
+        Ok(Self { firm, membership })
+    }
 }
 
 pub fn is_marketing_request(request: &Request) -> bool {
