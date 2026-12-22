@@ -56,7 +56,7 @@ export const prazosProcessuaisIa: Post = {
         },
         {
             kind: 'p',
-            text: 'No exemplo do topo desta página, a publicação é de 8 de março de 2027, uma segunda-feira. A contagem começa no dia 9. A sexta-feira, 26 de março, é feriado e não entra. O 15º dia útil cai em 30 de março. Quem abre o prazo vê essa lista de dias, e a controladoria confere antes do protocolo.',
+            text: 'No exemplo do topo desta página, a publicação é de 8 de março de 2027, uma segunda-feira. A contagem começa no dia 9. A sexta-feira, 26 de março, é feriado e não entra. O 15º dia útil cai em 30 de março. No TJSP, que também fecha na quinta-feira, cairia em 31 de março. Quem abre o prazo vê essa lista de dias, e a controladoria confere antes do protocolo.',
         },
         { kind: 'h2', id: 'papel', text: 'Onde a IA ajuda' },
         {
