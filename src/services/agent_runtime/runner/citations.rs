@@ -28,27 +28,42 @@ pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<Str
     fabricated
 }
 
+/// What a source key may start with: every kind of record the tools cite.
+const PREFIXES: [&str; 21] = [
+    "processo",
+    "prazo",
+    "publicacao",
+    "financeiro",
+    "documento",
+    "memoria",
+    "autoridade",
+    "norma",
+    "artigo",
+    "clausula",
+    "lgpd",
+    "contato",
+    "compromisso",
+    "tarefa",
+    "audiencia",
+    "pericia",
+    "titulo",
+    "vencimento",
+    "funil",
+    "horas",
+    "calculadora",
+];
+
 fn canonicalize_citation_token(raw: &str) -> Option<String> {
-    const PREFIXES: [&str; 11] = [
-        "processo",
-        "prazo",
-        "publicacao",
-        "financeiro",
-        "documento",
-        "memoria",
-        "autoridade",
-        "norma",
-        "artigo",
-        "clausula",
-        "lgpd",
-    ];
     let trimmed = raw.trim();
     let (prefix_raw, id_raw) = trimmed.split_once(':')?;
     let lower = prefix_raw.trim().to_lowercase();
-    let prefix = if lower == "cláusula" {
-        "clausula"
-    } else {
-        lower.as_str()
+    // Source keys have no accents, but a model may put them back.
+    let prefix = match lower.as_str() {
+        "cláusula" => "clausula",
+        "audiência" => "audiencia",
+        "perícia" => "pericia",
+        "título" => "titulo",
+        plain => plain,
     };
     if !PREFIXES.contains(&prefix) {
         return None;

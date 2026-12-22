@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
+
+import { Unfold } from '@/components/motion';
+import { Button, DateBlock } from '@/components/ui';
 
 import { formatIsoDateBR, formatTimestampBR } from '../../../i18n/cases';
 import { explanationText, sourceKindLabel } from '../../../i18n/caseActExplanations';
-import { Badge } from '../../ui';
 import { DeliveryBadges, ExplanationStatusBadge, GuardBadge, GuardNotice } from './badges';
 import ExplanationReviewForm from './ExplanationReviewForm';
 import { type CaseActExplanationView, isEditableExplanation } from './types';
@@ -12,57 +14,84 @@ const r = explanationText.readOnly;
 function Stamp({ label, value }: { label: string; value: string | null }) {
     if (!value) return null;
     return (
-        <p className="text-xs text-foreground-muted">
+        <li>
             {label} <span className="tabular-nums">{formatTimestampBR(value)}</span>
-        </p>
+        </li>
     );
 }
 
-function ReadOnlyText({ label, children }: { label: string; children: ReactNode }) {
+/** The text as it stands, and what was done with it. */
+function ItemText({ explanation }: { explanation: CaseActExplanationView }) {
+    const { approved_text, draft_text, model_name } = explanation;
     return (
         <div className="mt-3">
-            <p className="text-xs font-medium tracking-wider text-foreground-muted uppercase">{label}</p>
-            <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-foreground">{children}</p>
+            <h4 className="text-[0.8125rem] text-foreground-muted">{approved_text ? r.textLabel : r.draftLabel}</h4>
+            <p className="mt-0.5 max-w-[75ch] text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                {approved_text ?? draft_text}
+            </p>
+            <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-foreground-muted empty:hidden">
+                <Stamp label={r.approvedAt} value={explanation.approved_at} />
+                <Stamp label={r.sentAt} value={explanation.whatsapp_sent_at} />
+                <Stamp label={r.rejectedAt} value={explanation.rejected_at} />
+                {model_name && <li>{r.writtenBy(model_name)}</li>}
+            </ul>
         </div>
     );
 }
 
-/** Final states (`sent`, `rejected`), or a viewer without edit rights: text and timestamps only. */
-function ReadOnlyBody({ explanation }: { explanation: CaseActExplanationView }) {
-    const approved = explanation.approved_text;
-    return (
-        <>
-            <ReadOnlyText label={approved ? r.textLabel : r.draftLabel}>
-                {approved ?? explanation.draft_text}
-            </ReadOnlyText>
-            <div className="mt-2 space-y-0.5">
-                <Stamp label={r.approvedAt} value={explanation.approved_at} />
-                <Stamp label={r.sentAt} value={explanation.whatsapp_sent_at} />
-                <Stamp label={r.rejectedAt} value={explanation.rejected_at} />
-            </div>
-        </>
-    );
-}
-
 function ItemHeader({ explanation }: { explanation: CaseActExplanationView }) {
-    const date = explanation.act_date ? formatIsoDateBR(explanation.act_date) : explanationText.meta.noDate;
+    const { act_date, act_kind_label, source_kind } = explanation;
     return (
-        <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-                <h3 className="font-medium text-foreground">{explanation.act_kind_label}</h3>
-                <p className="text-xs text-foreground-muted">
-                    {sourceKindLabel(explanation.source_kind)} ·{' '}
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+            {act_date && (
+                <span aria-hidden="true">
+                    <DateBlock date={act_date} />
+                </span>
+            )}
+            <div className="min-w-0 flex-1 basis-48">
+                <h3 className="text-sm font-semibold text-foreground">{act_kind_label}</h3>
+                <p className="mt-0.5 text-xs text-foreground-muted">
+                    {sourceKindLabel(source_kind)} ·{' '}
                     <span className="tabular-nums" data-act-date>
-                        {date}
+                        {act_date ? formatIsoDateBR(act_date) : explanationText.meta.noDate}
                     </span>
                 </p>
             </div>
             <div className="flex flex-wrap gap-1.5">
-                <ExplanationStatusBadge explanation={explanation} />
                 <GuardBadge explanation={explanation} />
                 <DeliveryBadges explanation={explanation} />
-                {explanation.model_name && <Badge tone="neutral">{explanation.model_name}</Badge>}
+                <ExplanationStatusBadge explanation={explanation} />
             </div>
+        </div>
+    );
+}
+
+/** The button that turns into the lawyer's review of the text. */
+function Review({ caseId, explanation }: { caseId: number; explanation: CaseActExplanationView }): ReactNode {
+    const [open, setOpen] = useState(false);
+    const { open: review, change } = explanationText.review;
+    return (
+        <div className="mt-3">
+            <Unfold
+                label={explanationText.review.formLabel(explanation.act_kind_label)}
+                open={open}
+                onOpenChange={setOpen}
+                className="rounded-card border border-border bg-surface shadow-elev-1"
+                trigger={(props) => (
+                    <Button {...props} variant="secondary" size="sm">
+                        {explanation.status === 'draft' ? review : change}
+                    </Button>
+                )}
+            >
+                {(close) => (
+                    <ExplanationReviewForm
+                        key={explanation.revision}
+                        caseId={caseId}
+                        explanation={explanation}
+                        onDone={close}
+                    />
+                )}
+            </Unfold>
         </div>
     );
 }
@@ -76,16 +105,12 @@ export default function ExplanationItem({
     explanation: CaseActExplanationView;
     canManage: boolean;
 }) {
-    const editable = canManage && isEditableExplanation(explanation);
     return (
-        <li data-explanation-id={explanation.id} className="py-4 first:pt-0 last:pb-0">
+        <li data-explanation-id={explanation.id} className="py-5 first:pt-0 last:pb-0">
             <ItemHeader explanation={explanation} />
             <GuardNotice explanation={explanation} />
-            {editable ? (
-                <ExplanationReviewForm caseId={caseId} explanation={explanation} />
-            ) : (
-                <ReadOnlyBody explanation={explanation} />
-            )}
+            <ItemText explanation={explanation} />
+            {canManage && isEditableExplanation(explanation) && <Review caseId={caseId} explanation={explanation} />}
         </li>
     );
 }

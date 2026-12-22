@@ -1,7 +1,9 @@
 /** Shared building blocks for the Finance (part A) screens (#209 · B4a). Tokens only, no raw palette. */
 import type { ReactNode } from 'react';
 
-import { buttonClasses, Card, cn, TableHead, TableHeaderCell } from '../../ui';
+import { buttonClasses, cn, Stat, TableHead, TableHeaderCell } from '../../ui';
+
+export { Notice } from '../../ui';
 
 /** Secondary navigation/action link styled as a button. */
 export const linkButton = buttonClasses('secondary', 'md');
@@ -36,49 +38,9 @@ export function PageHeader({ eyebrow, title, children, nav, navLabel }: PageHead
     );
 }
 
-/** Top-level KPI summary card (glass is allowed here, §4). */
-export function KpiCard({
-    label,
-    value,
-    as: Heading = 'h2',
-}: {
-    label: ReactNode;
-    value: ReactNode;
-    as?: 'h2' | 'h3';
-}) {
-    return (
-        <Card as="article" surface="glass" className="p-5">
-            <Heading className="text-sm font-medium text-foreground-muted">{label}</Heading>
-            <p className="mt-2 font-serif text-2xl text-foreground tabular-nums">{value}</p>
-        </Card>
-    );
-}
-
-type NoticeTone = 'warning' | 'success' | 'danger' | 'info';
-const NOTICE_TONES: Record<NoticeTone, string> = {
-    warning: 'border-warning bg-warning-subtle text-warning-emphasis',
-    success: 'border-success bg-success-subtle text-success-emphasis',
-    danger: 'border-danger bg-danger-subtle text-danger-emphasis',
-    info: 'border-info bg-info-subtle text-info-emphasis',
-};
-
-/** Solid inline notice (banner, flash message, legal note). */
-export function Notice({
-    tone,
-    role,
-    className,
-    children,
-}: {
-    tone: NoticeTone;
-    role?: 'status' | 'note' | 'alert';
-    className?: string;
-    children: ReactNode;
-}) {
-    return (
-        <div role={role} className={cn('rounded-card border p-4 text-sm', NOTICE_TONES[tone], className)}>
-            {children}
-        </div>
-    );
+/** Top-level number of a finance screen. */
+export function KpiCard({ as = 'h2', ...rest }: { label: ReactNode; value: ReactNode; as?: 'h2' | 'h3' }) {
+    return <Stat as={as} {...rest} />;
 }
 
 /** Inline validation message. */

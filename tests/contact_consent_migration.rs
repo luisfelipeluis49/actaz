@@ -149,6 +149,9 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE sucumbencia_split_agreements",
     "DROP TRIGGER case_fee_title_cancel_guard ON finance_titles",
     "DROP FUNCTION case_fee_title_cancel_guard()",
+    // Assistant sessions and runs may carry a contact as context (#393).
+    "ALTER TABLE agent_runs DROP COLUMN contact_id",
+    "ALTER TABLE agent_sessions DROP COLUMN contact_id",
     "DROP INDEX contacts_firm_recent",
     "ALTER TABLE contacts DROP CONSTRAINT contacts_firm_id_id_key, DROP COLUMN legal_basis,
                 ALTER COLUMN subject TYPE VARCHAR(255)",

@@ -22,6 +22,36 @@ function gapAround(element: Element, axis: Axis): number {
     return Number.parseFloat(getComputedStyle(parent)[SIDES[axis].gap]) || 0;
 }
 
+const FLOWS = ['block', 'flex', 'grid', 'flow-root', 'list-item'];
+/** What these hold is followed by their own height; opening room inside would move it twice. */
+export const FOLLOWED = '[data-morph], [data-follows]';
+/** Room opens sideways only for controls and chips; a taller part would wrap its text again in every frame. */
+const ROW_HEIGHT = 56;
+
+/** How an element stands among its neighbours: down a column, along a row, or neither. */
+function standingOf(element: HTMLElement): Axis | null {
+    const { display, position } = getComputedStyle(element);
+    if (!FLOWS.includes(display) || position === 'absolute' || position === 'fixed') return null;
+    const parent = getComputedStyle(element.parentElement as HTMLElement);
+    if (['block', 'flow-root', 'list-item'].includes(parent.display)) return 'block';
+    if (!parent.display.endsWith('flex')) return null;
+    return parent.flexDirection.startsWith('column') ? 'block' : 'inline';
+}
+
+/** The way an element's whole room can open or close, if it can. */
+export function axisOf(element: HTMLElement): Axis | null {
+    const axis = standingOf(element);
+    if (axis === 'inline') return element.getBoundingClientRect().height > ROW_HEIGHT ? null : axis;
+    return element.closest(FOLLOWED) ? null : axis;
+}
+
+/** The side along which an element can grow from the size of the one it replaces. */
+export function sideOf(element: HTMLElement): 'height' | 'width' | null {
+    const axis = standingOf(element);
+    if (!axis || element.closest(FOLLOWED)) return null;
+    return axis === 'inline' && element.getBoundingClientRect().height <= ROW_HEIGHT ? 'width' : 'height';
+}
+
 /** An element with no room of its own, and the same element as it stands. */
 function roomFrames(element: HTMLElement, axis: Axis): Keyframe[] {
     const style = getComputedStyle(element);
@@ -47,6 +77,11 @@ export function makeRoom(element: HTMLElement, axis: Axis = 'block'): void {
     element.animate(roomFrames(element, axis), TEMPO.move);
 }
 
+/** Closes the room of a copy that stands where something was, and takes it away. */
+export function foldAway(copy: HTMLElement, axis: Axis = 'block', frames = roomFrames(copy, axis).reverse()): void {
+    whenDone([copy.animate(frames, { ...TEMPO.fold, fill: 'forwards' })], () => copy.remove());
+}
+
 /** Closes the room of an element that is about to go. Call it while the element is still in place. */
 export function closeRoom(element: HTMLElement, axis: Axis = 'block'): void {
     if (!canAnimate() || !element.isConnected || element.offsetHeight === 0) return;
@@ -54,7 +89,7 @@ export function closeRoom(element: HTMLElement, axis: Axis = 'block'): void {
     const { copy, restore } = copyOf(element);
     element.before(copy);
     restore();
-    whenDone([copy.animate(frames, { ...TEMPO.fold, fill: 'forwards' })], () => copy.remove());
+    foldAway(copy, axis, frames);
 }
 
 /** A change smaller than this is part of a movement that is already running. */
@@ -66,6 +101,7 @@ const JUMP_PX = 10;
  */
 export function followHeight(frame: HTMLElement, content: HTMLElement): () => void {
     if (typeof ResizeObserver === 'undefined') return () => undefined;
+    frame.dataset.follows = '';
     let height = content.offsetHeight;
     let running: Animation | null = null;
     const observer = new ResizeObserver(() => {

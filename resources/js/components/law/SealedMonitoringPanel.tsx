@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { Badge, Button } from '@/components/ui';
+import { Badge, Button, Facts } from '@/components/ui';
 
 import { processMonitoringPtBR } from '../../i18n/process-monitoring';
 import { AuthorizeDialog, RevokeDialog } from './SealedMonitoringDialogs';
@@ -23,26 +23,22 @@ type Open = 'autorizar' | 'revogar' | null;
 
 function AuditDetails({ sealed }: { sealed: SealedMonitoringView }) {
     return (
-        <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]">
-            {sealed.opted_in_by_name && (
-                <>
-                    <dt className="text-foreground-muted">{t.authorizedBy}</dt>
-                    <dd className="text-foreground">{sealed.opted_in_by_name}</dd>
-                </>
-            )}
-            {sealed.opted_in_at && (
-                <>
-                    <dt className="text-foreground-muted">{t.authorizedAt}</dt>
-                    <dd className="text-foreground tabular-nums">{sealed.opted_in_at}</dd>
-                </>
-            )}
-            {sealed.reason && (
-                <>
-                    <dt className="text-foreground-muted">{t.reason}</dt>
-                    <dd className="whitespace-pre-line text-foreground">{sealed.reason}</dd>
-                </>
-            )}
-        </dl>
+        <Facts
+            className="mt-3"
+            missing={false}
+            items={[
+                { label: t.authorizedBy, value: sealed.opted_in_by_name },
+                {
+                    label: t.authorizedAt,
+                    value: sealed.opted_in_at && <span className="tabular-nums">{sealed.opted_in_at}</span>,
+                },
+                {
+                    label: t.reason,
+                    value: sealed.reason && <span className="whitespace-pre-line">{sealed.reason}</span>,
+                    wide: true,
+                },
+            ]}
+        />
     );
 }
 
@@ -55,7 +51,7 @@ function NotAuthorizedDetails({ sealed, onOpen }: { sealed: SealedMonitoringView
                 </p>
             )}
             {sealed.can_manage_opt_in ? (
-                <Button className="mt-3" variant="secondary" onClick={() => onOpen('autorizar')}>
+                <Button className="mt-3" variant="secondary" size="sm" onClick={() => onOpen('autorizar')}>
                     {t.authorize}
                 </Button>
             ) : (
@@ -72,7 +68,7 @@ function AuthorizedDetails({ sealed, onOpen }: { sealed: SealedMonitoringView; o
         <>
             <AuditDetails sealed={sealed} />
             {sealed.can_manage_opt_in && (
-                <Button className="mt-3 text-danger" variant="secondary" onClick={() => onOpen('revogar')}>
+                <Button className="mt-3 text-danger!" variant="secondary" size="sm" onClick={() => onOpen('revogar')}>
                     {t.revoke}
                 </Button>
             )}
@@ -91,7 +87,7 @@ export default function SealedMonitoringPanel({ caseId, sealed }: { caseId: numb
         <section
             aria-labelledby="sealed-monitoring-title"
             data-sealed-monitoring="panel"
-            className="mb-4 rounded-control border border-warning/40 bg-warning-subtle p-4"
+            className="mb-5 rounded-card border border-border bg-surface-subtle p-4"
         >
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 id="sealed-monitoring-title" className="text-sm font-semibold text-foreground">
@@ -101,7 +97,7 @@ export default function SealedMonitoringPanel({ caseId, sealed }: { caseId: numb
                     {sealed.opted_in ? t.authorized : t.notAuthorized}
                 </Badge>
             </div>
-            <p className="mt-2 text-sm text-foreground">{t.explanation}</p>
+            <p className="mt-1.5 max-w-[75ch] text-sm leading-relaxed text-foreground-muted">{t.explanation}</p>
             {sealed.opted_in ? (
                 <AuthorizedDetails sealed={sealed} onOpen={setOpen} />
             ) : (

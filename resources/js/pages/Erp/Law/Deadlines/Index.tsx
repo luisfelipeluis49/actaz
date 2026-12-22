@@ -1,114 +1,126 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
-import { type DeadlineRow, DeadlinesTable } from '../../../../components/deadlines/DeadlinesTable';
+import { DeadlineList, type DeadlineRow, deadlinesInWords } from '../../../../components/deadlines/DeadlineList';
 import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
 import PublicationReviews, { type PublicationReviewRow } from '../../../../components/deadlines/PublicationReviews';
-import { EmptyState, FlashStatus } from '../../../../components/deadlines/surface';
-import { buttonClasses, FormField, Select } from '../../../../components/ui';
+import { FlashStatus } from '../../../../components/deadlines/surface';
+import {
+    Button,
+    buttonClasses,
+    EmptyState,
+    FilterBar,
+    FilterGroup,
+    type Filters,
+    FilterSelect,
+    useFilters,
+} from '../../../../components/ui';
 import { WORKFLOW_STATUSES, workflowStatusLabels, type WorkflowStatus } from '../../../../i18n/deadlineWorkflow';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
-interface Option {
+interface CaseOption {
     id: number;
-    title?: string;
-    name?: string;
-    case_number?: string | null;
+    title: string;
+    case_number: string | null;
 }
-
-type Filters = {
-    assignee_id: number | null;
-    legal_case_id: number | null;
-    workflow_status: WorkflowStatus | null;
-};
 
 interface Props {
     firm: { id: number; name: string };
     deadlines: DeadlineRow[];
-    cases: Option[];
-    members: Option[];
-    filters: Filters;
+    cases: CaseOption[];
+    members: { id: number; name: string }[];
+    filters: {
+        assignee_id: number | null;
+        legal_case_id: number | null;
+        workflow_status: WorkflowStatus | null;
+    };
     today: string;
     can_manage: boolean;
     reviews: DeadlineReviewRow[];
     publication_reviews: PublicationReviewRow[];
 }
 
-function applyFilter(filters: Filters, key: keyof Filters, value: string) {
-    const parsed = value === '' ? null : key === 'workflow_status' ? value : Number(value);
-    const next = { ...filters, [key]: parsed };
-    const query = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null)) as Record<
-        string,
-        number | string
-    >;
-    router.get('/erp/juridico/prazos', query, {
-        preserveState: true,
-        replace: true,
-    });
-}
-
-const WORKFLOW_OPTIONS = WORKFLOW_STATUSES.filter((s) => s !== 'completed').map((s) => ({
-    value: s,
-    label: workflowStatusLabels[s],
+const STEPS = WORKFLOW_STATUSES.filter((status) => status !== 'completed').map((status) => ({
+    value: status,
+    label: workflowStatusLabels[status],
 }));
 
-function FilterBar({ cases, members, filters, today, can_manage }: Props) {
-    const onChange = (key: keyof Filters) => (e: { target: { value: string } }) =>
-        applyFilter(filters, key, e.target.value);
+function DeadlineFilters({
+    filters,
+    cases,
+    members,
+    today,
+}: Pick<Props, 'cases' | 'members' | 'today'> & { filters: Filters }) {
+    const people = members.map(({ id, name }) => ({ value: String(id), label: name }));
+    const caseOptions = cases.map(({ id, title, case_number }) => ({
+        value: String(id),
+        label: case_number ? `${case_number} — ${title}` : title,
+    }));
     return (
-        <div className="mb-6 flex flex-wrap items-end gap-4">
-            <FormField id="filter-assignee" label="Responsável">
-                <Select value={filters.assignee_id ?? ''} onChange={onChange('assignee_id')} placeholder="Todos">
-                    {members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                            {m.name}
-                        </option>
-                    ))}
-                </Select>
-            </FormField>
-            <FormField id="filter-case" label="Processo" className="max-w-xs">
-                <Select value={filters.legal_case_id ?? ''} onChange={onChange('legal_case_id')} placeholder="Todos">
-                    {cases.map((c) => (
-                        <option key={c.id} value={c.id}>
-                            {c.case_number ? `${c.case_number} — ${c.title}` : c.title}
-                        </option>
-                    ))}
-                </Select>
-            </FormField>
-            <FormField id="filter-workflow" label="Etapa">
-                <Select
-                    value={filters.workflow_status ?? ''}
-                    onChange={onChange('workflow_status')}
-                    placeholder="Todas"
-                    options={WORKFLOW_OPTIONS}
-                />
-            </FormField>
-            <p className="pb-2 text-sm text-foreground-muted">Hoje: {formatPlainDateBR(today)}</p>
-            {can_manage && (
-                <Link href="/erp/juridico/prazos/novo" className={buttonClasses('primary', 'md', 'ml-auto')}>
-                    Novo prazo
-                </Link>
-            )}
-        </div>
+        <FilterBar
+            label="Filtrar prazos"
+            filters={filters}
+            end={<p className="text-sm text-foreground-muted tabular-nums">Hoje: {formatPlainDateBR(today)}</p>}
+        >
+            <FilterGroup>
+                <FilterSelect name="assignee_id" label="Responsável" empty="Todos" options={people} />
+                <FilterSelect name="legal_case_id" label="Processo" empty="Todos" options={caseOptions} />
+                <FilterSelect name="workflow_status" label="Etapa" empty="Todas" options={STEPS} />
+            </FilterGroup>
+        </FilterBar>
+    );
+}
+
+function NewDeadline({ label = 'Novo prazo' }: { label?: string }) {
+    return (
+        <Link href="/erp/juridico/prazos/novo" className={buttonClasses('primary')}>
+            {label}
+        </Link>
+    );
+}
+
+function NoDeadlines({ filters, canManage }: { filters: Filters; canManage: boolean }) {
+    if (filters.active) {
+        return (
+            <EmptyState
+                title="Nenhum prazo em aberto com estes filtros."
+                action={
+                    <Button variant="secondary" onClick={filters.clear}>
+                        Limpar filtros
+                    </Button>
+                }
+            />
+        );
+    }
+    return (
+        <EmptyState title="Nenhum prazo em aberto." action={canManage && <NewDeadline label="Cadastrar prazo" />}>
+            Os prazos dos processos aparecem aqui, do mais próximo ao mais distante.
+        </EmptyState>
     );
 }
 
 export default function DeadlinesIndex(props: Props) {
-    const { firm, deadlines, can_manage, reviews, publication_reviews } = props;
+    const { firm, deadlines, cases, members, today, can_manage, reviews, publication_reviews } = props;
+    const filters = useFilters('/erp/juridico/prazos', props.filters);
     return (
-        <ErpLayout firmName={firm.name} title="Prazos">
+        <ErpLayout
+            firmName={firm.name}
+            title="Prazos"
+            description={<p role="status">{deadlinesInWords(deadlines)}</p>}
+            actions={can_manage && <NewDeadline />}
+        >
             <Head title="Prazos — ActaZ" />
-            <FlashStatus />
-
-            <PendingReviews reviews={reviews} canManage={can_manage} />
-            <PublicationReviews reviews={publication_reviews} />
-            <FilterBar {...props} />
-
-            {deadlines.length === 0 ? (
-                <EmptyState>Nenhum prazo em aberto.</EmptyState>
-            ) : (
-                <DeadlinesTable deadlines={deadlines} reviews={publication_reviews} />
-            )}
+            <div className="space-y-5">
+                <FlashStatus className="" />
+                <PendingReviews reviews={reviews} canManage={can_manage} />
+                <PublicationReviews reviews={publication_reviews} />
+                <DeadlineFilters filters={filters} cases={cases} members={members} today={today} />
+                {deadlines.length === 0 ? (
+                    <NoDeadlines filters={filters} canManage={can_manage} />
+                ) : (
+                    <DeadlineList deadlines={deadlines} reviews={publication_reviews} />
+                )}
+            </div>
         </ErpLayout>
     );
 }

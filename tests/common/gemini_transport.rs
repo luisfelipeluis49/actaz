@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use app::services::agents::gemini::{
     GeminiTransport, GeminiTransportFuture, ProviderHttpRequest, ProviderHttpResponse,
 };
+use app::services::publications::rate_limiter::{Clock, FakeClock};
 use laravel::Application;
 use laravel::http::client::reqwest::header::HeaderMap;
 use serde_json::Value;
@@ -43,6 +44,11 @@ impl GeminiTransport for FakeGeminiTransport {
                 .pop_front()
                 .expect("unexpected Gemini request: no fake response was registered"))
         })
+    }
+
+    /// The pauses between attempts take no time.
+    fn clock(&self) -> Arc<dyn Clock> {
+        Arc::new(FakeClock::default())
     }
 }
 

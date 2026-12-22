@@ -4,6 +4,7 @@
 //! firm-gated, tenant-isolated, sealed-case-safe parallel agent orchestration.
 
 pub mod case_context;
+pub mod clock;
 pub mod proposals;
 pub mod registry;
 pub mod rotation;
@@ -14,10 +15,13 @@ pub mod workflows;
 pub use case_context::{
     CaseAccess, CasePickerItem, PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest,
     PortalVisibleMovement, SEALED_PLACEHOLDER, list_visible_cases_for_picker, load_portal_visible_cases_for_contact,
-    resolve_case, resolve_case_for_portal, run_has_inaccessible_case,
+    resolve_case, resolve_case_for_portal,
 };
 pub use registry::SubagentType;
-pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case, scrub_runs_for_source, scrub_runs_for_source_in};
+pub use rotation::{
+    rotate_encrypted_fields, scrub_runs_for_case, scrub_runs_for_contact, scrub_runs_for_contact_in,
+    scrub_runs_for_source, scrub_runs_for_source_in,
+};
 pub use runner::{
     DEFAULT_RUN_TIMEOUT, DEFAULT_TOKEN_BUDGET, MAX_CONCURRENT_SUBAGENTS, MAX_SUBTASKS, MAX_TOOL_STEPS, RuntimeBudgets,
     StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets, execute_run_with_connector,

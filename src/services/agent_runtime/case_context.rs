@@ -4,14 +4,11 @@
 //! (`is_sealed = true`) never expose their text, linked deadlines, publications,
 //! financial records, or vault documents to the LLM or stored agent transcripts.
 
-use std::collections::{HashMap, HashSet};
-
 use laravel::auth::Authorizable;
 use serde::Serialize;
 
 use crate::models::{
-    AgentToolCallCase, Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, PortalAccess, Publication, User,
-    expected_kind_label_pt,
+    Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, PortalAccess, Publication, User, expected_kind_label_pt,
 };
 
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
@@ -54,53 +51,35 @@ pub struct CasePickerItem {
     pub is_sealed: bool,
 }
 
-pub async fn can_view_cases(user: &User, firm_id: i64) -> bool {
-    LegalCasePolicy::view_any(user, firm_id).await
-}
-
-/// Returns `true` if any case linked to or touched by a run (`session_case_id`, `run_case_id`,
-/// `agent_tool_call_cases`, or `proposal_case_ids`) is no longer `CaseAccess::Open` for `user`.
-pub async fn run_has_inaccessible_case(
-    user: &User,
-    firm_id: i64,
-    session_case_id: Option<i64>,
-    run_case_id: Option<i64>,
-    run_id: i64,
-    proposal_case_ids: &[i64],
-    cache: &mut HashMap<i64, bool>,
-) -> laravel::Result<bool> {
-    let touched_cases = AgentToolCallCase::query()
-        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run_id))
-        .get()
-        .await?;
-
-    let linked_case_ids: HashSet<i64> = session_case_id
-        .into_iter()
-        .chain(run_case_id)
-        .chain(touched_cases.iter().map(|tc| tc.legal_case_id))
-        .chain(proposal_case_ids.iter().copied())
-        .collect();
-
-    for cid in linked_case_ids {
-        if !case_open_cached(user, firm_id, cid, cache).await? {
-            return Ok(true);
+impl CasePickerItem {
+    /// Only for a case the user may see. A sealed one gets the placeholder label.
+    pub(crate) fn new(legal_case: &LegalCase) -> Self {
+        if legal_case.is_sealed {
+            return Self::restricted(legal_case.id);
+        }
+        let text = legal_case.text();
+        let label = match text.case_number {
+            Some(number) if !number.trim().is_empty() => format!("{} ({number})", text.title),
+            _ => text.title,
+        };
+        Self {
+            id: legal_case.id,
+            label,
+            is_sealed: false,
         }
     }
-    Ok(false)
+
+    pub(crate) fn restricted(case_id: i64) -> Self {
+        Self {
+            id: case_id,
+            label: format!("{SEALED_PLACEHOLDER} (#{case_id})"),
+            is_sealed: true,
+        }
+    }
 }
 
-async fn case_open_cached(
-    user: &User,
-    firm_id: i64,
-    case_id: i64,
-    cache: &mut HashMap<i64, bool>,
-) -> laravel::Result<bool> {
-    if let Some(&cached) = cache.get(&case_id) {
-        return Ok(cached);
-    }
-    let ok = matches!(resolve_case(user, firm_id, case_id).await?, CaseAccess::Open(_));
-    cache.insert(case_id, ok);
-    Ok(ok)
+pub async fn can_view_cases(user: &User, firm_id: i64) -> bool {
+    LegalCasePolicy::view_any(user, firm_id).await
 }
 
 /// Resolves a case for `user` in `firm_id` through `LegalCase::visible_to` and `LegalCasePolicy::view`.
@@ -153,6 +132,90 @@ fn open_case(legal_case: LegalCase) -> CaseAccess {
         opened_on: legal_case.opened_on.map(|d| d.to_string()),
         closed_on: legal_case.closed_on.map(|d| d.to_string()),
     }))
+}
+
+/// A case found by [`search_cases`]. `contact_id` (the client) is set only for an open case.
+pub struct CaseMatch {
+    pub access: CaseAccess,
+    pub contact_id: Option<i64>,
+}
+
+/// Visible cases that match `term` by the case list's own search rule (title, number, subject, client), newest change
+/// first. The caller checks `law.cases.view`.
+///
+/// A sealed case matches only by its exact CNJ number. Found by a title or a client's name, even a bare "restricted"
+/// would tell the model that this person has a sealed case (AGENTS.md §5.3).
+pub async fn search_cases(
+    user: &User,
+    firm_id: i64,
+    term: &str,
+    status: Option<&str>,
+    limit: u64,
+) -> laravel::Result<Vec<CaseMatch>> {
+    let by_text = crate::http::handlers::law::cases::search_condition(firm_id, term)?;
+    let mut matches = LegalCase::is_sealed.eq(false) & by_text;
+    if let Ok(number) = crate::support::cnj::CnjNumber::parse(term) {
+        matches |= LegalCase::cnj_condition(firm_id, &number)?;
+    }
+    let cases = LegalCase::query()
+        .filter(LegalCase::visible_to(user.id, firm_id))
+        .filter(matches)
+        .filter(status.map(|status| LegalCase::status.eq(status)))
+        .order_by(LegalCase::updated_at.desc())
+        .order_by(LegalCase::id.desc())
+        .limit(limit)
+        .get()
+        .await?;
+    Ok(cases.into_iter().map(case_match).collect())
+}
+
+fn case_match(legal_case: LegalCase) -> CaseMatch {
+    if legal_case.is_sealed {
+        return CaseMatch {
+            access: CaseAccess::Sealed { id: legal_case.id },
+            contact_id: None,
+        };
+    }
+    CaseMatch {
+        contact_id: legal_case.contact_id,
+        access: open_case(legal_case),
+    }
+}
+
+#[derive(laravel::db::FromRow)]
+struct CaseTitleRow {
+    id: i64,
+    title: String,
+    is_sealed: bool,
+}
+
+/// The cases `user` may see among `case_ids` (all of the firm's when `None`), each with its title, or `None` when the
+/// case is sealed: nothing of a sealed case is read.
+///
+/// An id has a title here exactly when [`resolve_case`] answers `Open` for it. Lists record only those as touched, so a
+/// list never makes its own run inaccessible to the person who asked for it.
+pub async fn visible_case_titles(
+    user: &User,
+    firm_id: i64,
+    case_ids: Option<&[i64]>,
+) -> laravel::Result<std::collections::HashMap<i64, Option<String>>> {
+    let rows = laravel::db::table("legal_cases")
+        .select(["id", "title", "is_sealed"])
+        .filter(LegalCase::disclosure_visibility(user.id, firm_id))
+        .filter(case_ids.map(|ids| LegalCase::id.is_in(ids)))
+        .get::<CaseTitleRow>()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id, (!row.is_sealed).then_some(row.title)))
+        .collect())
+}
+
+/// The ids of the cases [`resolve_case`] answers `Open` for, as a subquery for lists over many cases.
+pub fn open_case_ids(user: &User, firm_id: i64) -> laravel::db::Builder {
+    LegalCase::query()
+        .filter(LegalCase::disclosure_visibility(user.id, firm_id) & LegalCase::is_sealed.eq(false))
+        .select_column(LegalCase::id)
 }
 
 /// Resolves a case for a portal-originated operation without a staff `User`.
@@ -382,27 +445,5 @@ pub async fn list_visible_cases_for_picker(user: &User, firm_id: i64) -> laravel
         .get()
         .await?;
 
-    Ok(cases
-        .into_iter()
-        .map(|legal_case| {
-            if legal_case.is_sealed {
-                CasePickerItem {
-                    id: legal_case.id,
-                    label: format!("{SEALED_PLACEHOLDER} (#{})", legal_case.id),
-                    is_sealed: true,
-                }
-            } else {
-                let text = legal_case.text();
-                let label = match text.case_number {
-                    Some(number) if !number.trim().is_empty() => format!("{} ({number})", text.title),
-                    _ => text.title,
-                };
-                CasePickerItem {
-                    id: legal_case.id,
-                    label,
-                    is_sealed: false,
-                }
-            }
-        })
-        .collect())
+    Ok(cases.iter().map(CasePickerItem::new).collect())
 }

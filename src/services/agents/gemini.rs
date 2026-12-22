@@ -12,9 +12,10 @@ use laravel::http::client::reqwest::redirect::Policy;
 use serde_json::{Value, json};
 
 use super::{
-    AgentCompletion, AgentTurn, CompletionRequest, ContentPart, Embedding, EmbeddingPurpose, EmbeddingRequest,
-    LlmError, LlmProvider, MessageRole, ModelTier, ProviderContinuation, TokenUsage, ToolCall,
+    AgentCompletion, AgentTurn, Attempts, CompletionRequest, ContentPart, Embedding, EmbeddingPurpose,
+    EmbeddingRequest, LlmError, LlmProvider, MessageRole, ModelTier, ProviderContinuation, TokenUsage, ToolCall,
 };
+use crate::services::publications::rate_limiter::{Clock, FakeClock, SystemClock};
 
 pub const INTERACTIONS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
 pub const DEFAULT_EMBEDDING_MODEL: &str = "gemini-embedding-001";
@@ -67,6 +68,12 @@ pub enum TransportError {
 /// Narrow transport seam keeps provider tests offline and makes request redaction observable.
 pub trait GeminiTransport: Send + Sync {
     fn send<'a>(&'a self, request: ProviderHttpRequest) -> GeminiTransportFuture<'a>;
+
+    /// The clock of the attempts and the pauses between them. A transport without a network returns a fake one, so
+    /// that nobody waits.
+    fn clock(&self) -> Arc<dyn Clock> {
+        Arc::new(SystemClock::default())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -121,6 +128,10 @@ impl GeminiTransport for NoNetworkGeminiTransport {
     fn send<'a>(&'a self, _request: ProviderHttpRequest) -> GeminiTransportFuture<'a> {
         Box::pin(async { Err(TransportError::Network) })
     }
+
+    fn clock(&self) -> Arc<dyn Clock> {
+        Arc::new(FakeClock::default())
+    }
 }
 
 #[derive(Clone)]
@@ -129,6 +140,7 @@ pub struct GeminiProvider {
     tier_models: [String; 3],
     fallback_models: Vec<String>,
     embedding_model: String,
+    clock: Arc<dyn Clock>,
     transport: Arc<dyn GeminiTransport>,
 }
 
@@ -147,6 +159,7 @@ impl GeminiProvider {
             tier_models,
             fallback_models,
             embedding_model: embedding_model.into(),
+            clock: transport.clock(),
             transport,
         }
     }
@@ -188,16 +201,13 @@ impl GeminiProvider {
         })
     }
 
-    async fn send(
-        &self,
-        request: ProviderHttpRequest,
-        expires_at: tokio::time::Instant,
-    ) -> Result<ProviderHttpResponse, LlmError> {
-        let remaining = expires_at.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
+    /// One attempt, within the request's own timeout.
+    async fn send(&self, request: ProviderHttpRequest) -> Result<ProviderHttpResponse, LlmError> {
+        let time = request.timeout;
+        if time.is_zero() {
             return Err(LlmError::CallBudgetExceeded);
         }
-        match tokio::time::timeout(remaining, self.transport.send(request)).await {
+        match tokio::time::timeout(time, self.transport.send(request)).await {
             Ok(Ok(response)) => Ok(response),
             Ok(Err(TransportError::Timeout)) | Err(_) => Err(LlmError::Timeout),
             Ok(Err(TransportError::Network)) => Err(LlmError::Transport),
@@ -208,7 +218,7 @@ impl GeminiProvider {
         &self,
         model: &str,
         request: &CompletionRequest,
-        expires_at: tokio::time::Instant,
+        time: Duration,
     ) -> Result<AgentCompletion, LlmError> {
         let (input, system_instruction) = interaction_input(&request.turns)?;
         let thinking_level = request.options.thinking_level.as_deref().unwrap_or(match request.tier {
@@ -255,9 +265,8 @@ impl GeminiProvider {
             );
         }
 
-        let remaining = expires_at.saturating_duration_since(tokio::time::Instant::now());
-        let request = self.request(INTERACTIONS_URL.to_string(), body, remaining)?;
-        let response = self.send(request, expires_at).await?;
+        let request = self.request(INTERACTIONS_URL.to_string(), body, time)?;
+        let response = self.send(request).await?;
         if !(200..300).contains(&response.status) {
             return Err(classify_provider_error(&response));
         }
@@ -267,7 +276,8 @@ impl GeminiProvider {
             .and_then(|header| header.to_str().ok())
             .map(str::to_owned);
         let payload: Value = serde_json::from_slice(&response.body).map_err(|_| LlmError::InvalidResponse)?;
-        parse_completion(payload, response_id, model)
+        let cut = payload.get("status").and_then(Value::as_str) == Some(super::CUT_STATUS);
+        parse_completion(payload, response_id, model).map_err(|error| if cut { LlmError::Incomplete } else { error })
     }
 
     async fn complete_models(&self, request: &CompletionRequest) -> Result<AgentCompletion, LlmError> {
@@ -279,24 +289,32 @@ impl GeminiProvider {
             Some(model) => vec![model],
             None => self.model_candidates(request.tier),
         };
-        let expires_at = tokio::time::Instant::now() + super::PROVIDER_CALL_BUDGET;
-        let mut last_error = None;
-        for model in models {
-            match self.interaction(&model, request, expires_at).await {
+        let budget = request.options.budget.unwrap_or(super::PROVIDER_CALL_BUDGET);
+        let mut attempts = Attempts::new(self.clock.as_ref(), models, budget);
+        loop {
+            match self.interaction(attempts.model(), request, attempts.time()).await {
                 Ok(completion) => {
                     validate_tool_call_batch(&completion.tool_calls, &request.tools)?;
                     return Ok(completion);
                 }
-                Err(error) if error.may_fallback() && tokio::time::Instant::now() < expires_at => {
-                    last_error = Some(error);
-                }
-                Err(error) => return Err(error),
+                Err(error) => attempts.after(error).await?,
             }
         }
-        Err(last_error.unwrap_or(LlmError::CallBudgetExceeded))
     }
 
-    async fn embed_request(&self, request: &EmbeddingRequest) -> Result<Embedding, LlmError> {
+    /// Embeddings get the attempts but no other model: its vectors would not be comparable.
+    async fn embed_with_attempts(&self, request: &EmbeddingRequest) -> Result<Embedding, LlmError> {
+        let models = vec![self.embedding_model.clone()];
+        let mut attempts = Attempts::new(self.clock.as_ref(), models, super::PROVIDER_CALL_BUDGET);
+        loop {
+            match self.embed_request(request, attempts.time()).await {
+                Ok(embedding) => return Ok(embedding),
+                Err(error) => attempts.after(error).await?,
+            }
+        }
+    }
+
+    async fn embed_request(&self, request: &EmbeddingRequest, time: Duration) -> Result<Embedding, LlmError> {
         if self.api_key.trim().is_empty() {
             return Err(LlmError::NotConfigured);
         }
@@ -314,9 +332,8 @@ impl GeminiProvider {
             "taskType": task_type,
             "outputDimensionality": request.output_dimensions,
         });
-        let expires_at = tokio::time::Instant::now() + super::PROVIDER_CALL_BUDGET;
-        let http_request = self.request(url, body, super::PROVIDER_CALL_BUDGET)?;
-        let response = self.send(http_request, expires_at).await?;
+        let http_request = self.request(url, body, time)?;
+        let response = self.send(http_request).await?;
         if !(200..300).contains(&response.status) {
             return Err(classify_provider_error(&response));
         }
@@ -355,7 +372,7 @@ impl LlmProvider for GeminiProvider {
     }
 
     fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> super::BoxFuture<'a, Result<Embedding, LlmError>> {
-        Box::pin(async move { self.embed_request(request).await })
+        Box::pin(async move { self.embed_with_attempts(request).await })
     }
 }
 

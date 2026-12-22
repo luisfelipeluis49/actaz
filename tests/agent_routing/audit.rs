@@ -68,7 +68,7 @@ async fn failed_orchestrator_and_classifier_calls_are_audited(app: Application) 
         .filter(
             AgentMessageRecord::firm_id.eq(firm.id)
                 & AgentMessageRecord::role.eq("orchestrator")
-                & AgentMessageRecord::finish_reason.eq("error"),
+                & AgentMessageRecord::finish_reason.eq("unavailable"),
         )
         .first()
         .await?;

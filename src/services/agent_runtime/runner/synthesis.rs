@@ -49,7 +49,7 @@ pub(super) fn run_synthesiser<'a>(
             decision: &decision,
             attachments_json: attachments.audit_json.clone(),
         };
-        complete_stage(provider, &ctx, &request, remaining, tokens_used).await
+        complete_stage(provider, &ctx, request, remaining, tokens_used).await
     })
 }
 

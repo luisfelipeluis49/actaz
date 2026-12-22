@@ -35,6 +35,16 @@ function followContent(dialog: HTMLDialogElement) {
     return content ? followHeight(dialog, content) : () => undefined;
 }
 
+const FIELDS = ':is(input:not([type="hidden"]), select, textarea):not(:disabled)';
+
+/** A form starts at its first field, not at the "×" above it. */
+function focusInside(dialog: HTMLElement) {
+    const chosen = dialog.querySelector<HTMLElement>('[data-autofocus]');
+    const field = chosen ?? dialog.querySelector<HTMLElement>(`[data-morph-scroll] ${FIELDS}`);
+    if (field) field.focus();
+    else focusFirst(dialog);
+}
+
 /**
  * Opens the dialog out of the control that was pressed (or `origin`), moves the focus in and gives
  * it back on close. Its content folds back through `ModalContent`.
@@ -46,8 +56,10 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, open: boolean
         const dialog = ref.current;
         if (!dialog || !open) return undefined;
         restoreRef.current = document.activeElement as HTMLElement | null;
+        /* The mark of its last fold hides it: a hidden dialog cannot take the focus. */
+        delete dialog.dataset.leaving;
         if (!dialog.open) dialog.showModal?.();
-        focusFirst(dialog);
+        focusInside(dialog);
         grow(dialog, { from: originRef.current?.() });
         const stop = followContent(dialog);
         return () => {

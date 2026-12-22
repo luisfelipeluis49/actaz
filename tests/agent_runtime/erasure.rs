@@ -59,7 +59,7 @@ async fn seed_done_subtask(
 }
 
 /// The `processo` agent reads the case summary, which links the run to the case.
-async fn read_case_summary(
+pub(super) async fn read_case_summary(
     admin: &User,
     (firm_id, run_id, subtask_id): (i64, i64, i64),
     case_id: i64,

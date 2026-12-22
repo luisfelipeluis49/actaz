@@ -29,6 +29,29 @@ export type Filters = {
 
 const asText = (value: FilterValue) => (value === null || value === undefined || value === false ? '' : String(value));
 
+/** Runs what was typed once the typing pauses, unless the person is already leaving the page. */
+function useTypingPause() {
+    const timer = useRef<number | undefined>(undefined);
+    const forget = () => window.clearTimeout(timer.current);
+    useEffect(() => {
+        const cancel = () => window.clearTimeout(timer.current);
+        /* A pending search must not call back someone who is already on the way to another page.
+           Asynchronous visits work in the background and take nobody anywhere. */
+        const stopListening = router.on('before', ({ detail: { visit } }) => {
+            if (!visit.async) cancel();
+        });
+        return () => {
+            cancel();
+            stopListening();
+        };
+    }, []);
+    const wait = (run: () => void) => {
+        forget();
+        timer.current = window.setTimeout(run, TYPING_MS);
+    };
+    return { wait, forget };
+}
+
 /**
  * State of a list's filters, kept in the address so a filtered list can be shared and survives a
  * reload. The page stays mounted: rows arrive and leave where they are (docs/design/design-system.md).
@@ -41,12 +64,11 @@ export function useFilters(
     const start = () => Object.fromEntries(Object.entries(current).map(([name, value]) => [name, asText(value)]));
     const [values, setValues] = useState<FilterValues>(start);
     const latest = useRef(values);
-    const typing = useRef<number | undefined>(undefined);
-    useEffect(() => () => window.clearTimeout(typing.current), []);
+    const typing = useTypingPause();
 
     const isSet = (name: string, value: string) => value !== '' && value !== defaults[name];
     const visit = () => {
-        window.clearTimeout(typing.current);
+        typing.forget();
         const chosen = Object.entries(latest.current).filter(([name, value]) => isSet(name, value));
         const options = { preserveState: true, preserveScroll: true, replace: true } as const;
         router.get(url, { ...Object.fromEntries(chosen), ...fixed }, options);
@@ -61,8 +83,7 @@ export function useFilters(
     };
     const type = (name: string, value: string) => {
         keep({ ...latest.current, [name]: value });
-        window.clearTimeout(typing.current);
-        typing.current = window.setTimeout(visit, TYPING_MS);
+        typing.wait(visit);
     };
     const clear = () => {
         keep(Object.fromEntries(Object.keys(latest.current).map((name) => [name, defaults[name] ?? ''])));

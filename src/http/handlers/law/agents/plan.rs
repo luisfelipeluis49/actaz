@@ -38,24 +38,18 @@ pub async fn update_plan(
     Authenticated(user): Authenticated<User>,
     Params((session_id, run_id)): Params<(i64, i64)>,
     legal_workflows_cfg: Section<LegalWorkflows>,
+    client: Client,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     Box::pin(update_plan_inner(
         user,
         session_id,
         run_id,
         legal_workflows_cfg.enabled,
+        client,
         request,
     ))
     .await
-}
-
-/// Resolves the firm and the caller's own session, checking the policy.
-async fn owned_session(user: &User, session_id: i64) -> laravel::Result<(FirmContext, AgentSession)> {
-    let ctx = FirmContext::resolve_for_user(user).await?;
-    let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
-    user.authorize(AgentSessionPolicy::view, &session).await?;
-    Ok((ctx, session))
 }
 
 async fn lock_run(
@@ -180,12 +174,15 @@ async fn update_plan_inner(
     session_id: i64,
     run_id: i64,
     workflows_enabled: bool,
+    client: Client,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let (ctx, session) = owned_session(&user, session_id).await?;
     let input: UpdatePlanInput = request.validate().await?;
-    save_edited_plan(ctx.firm.id, user.id, session.id, run_id, input, workflows_enabled).await?;
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano atualizado."))
+    let firm_id = ctx.firm.id;
+    save_edited_plan(firm_id, user.id, session.id, run_id, input, workflows_enabled).await?;
+    let page = session_page(session.id).with("status", "Plano atualizado.");
+    client.answer_run(&user, firm_id, run_id, StatusCode::OK, page).await
 }
 
 async fn save_edited_plan(
@@ -229,14 +226,16 @@ pub async fn approve_plan(
     Params((session_id, run_id)): Params<(i64, i64)>,
     gemini: Section<Gemini>,
     legal_workflows_cfg: Section<LegalWorkflows>,
+    client: Client,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     Box::pin(approve_plan_inner(
         user,
         session_id,
         run_id,
         gemini,
         legal_workflows_cfg.enabled,
+        client,
         request,
     ))
     .await
@@ -248,8 +247,9 @@ async fn approve_plan_inner(
     run_id: i64,
     gemini: Section<Gemini>,
     workflows_enabled: bool,
+    client: Client,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let (ctx, session) = owned_session(&user, session_id).await?;
     if !effective_erp_ai_enabled(&gemini, Some(&ctx.firm)) {
         return Err(invalid_field(
@@ -272,7 +272,8 @@ async fn approve_plan_inner(
 
     Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
 
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano aprovado e enviado para execução."))
+    let page = session_page(session.id).with("status", "Plano aprovado e enviado para execução.");
+    client.answer_run(&user, firm_id, run_id, StatusCode::OK, page).await
 }
 
 async fn approve_run(
@@ -336,13 +337,17 @@ fn executable_plan_json(run: &AgentRun, workflows_enabled: bool) -> laravel::Res
 pub async fn cancel_plan(
     Authenticated(user): Authenticated<User>,
     Params((session_id, run_id)): Params<(i64, i64)>,
+    client: Client,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let (ctx, session) = owned_session(&user, session_id).await?;
     let input: PlanDecisionInput = request.validate().await?;
     cancel_run(ctx.firm.id, user.id, session.id, run_id, input.plan_revision).await?;
 
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano cancelado."))
+    let page = session_page(session.id).with("status", "Plano cancelado.");
+    client
+        .answer_run(&user, ctx.firm.id, run_id, StatusCode::OK, page)
+        .await
 }
 
 const CANCEL_MESSAGES: [&str; 2] = [
@@ -392,55 +397,4 @@ async fn cancel_run(
         Ok(())
     })
     .await
-}
-
-pub async fn approve_proposal(
-    Authenticated(user): Authenticated<User>,
-    Params((session_id, proposal_id)): Params<(i64, i64)>,
-    connector_transport: Inject<dyn ConnectorTransport>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
-    user.authorize(AgentSessionPolicy::view, &session).await?;
-
-    let proposal = AgentProposal::query()
-        .filter(
-            AgentProposal::firm_id.eq(ctx.firm.id)
-                & AgentProposal::session_id.eq(session.id)
-                & AgentProposal::id.eq(proposal_id),
-        )
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-
-    Box::pin(proposals::approve_proposal_with_connector(
-        &user,
-        ctx.firm.id,
-        proposal.id,
-        Some(connector_transport.into()),
-    ))
-    .await?;
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Proposta aprovada e executada."))
-}
-
-pub async fn reject_proposal(
-    Authenticated(user): Authenticated<User>,
-    Params((session_id, proposal_id)): Params<(i64, i64)>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
-    user.authorize(AgentSessionPolicy::view, &session).await?;
-
-    let proposal = AgentProposal::query()
-        .filter(
-            AgentProposal::firm_id.eq(ctx.firm.id)
-                & AgentProposal::session_id.eq(session.id)
-                & AgentProposal::id.eq(proposal_id),
-        )
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-
-    proposals::reject_proposal(&user, ctx.firm.id, proposal.id).await?;
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Proposta rejeitada."))
 }

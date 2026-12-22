@@ -1,21 +1,32 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import type { ReactNode } from 'react';
 
-import { buttonClasses } from '@/components/ui';
+import { buttonClasses, cn } from '@/components/ui';
 
-import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
+import type { CourtEventsSection } from '../../../../components/hearings/types';
+import AccessLog from '../../../../components/law/cases/AccessLog';
+import CaseActivity, { type ActivityRow } from '../../../../components/law/cases/CaseActivity';
+import {
+    CaseActions,
+    CaseIdentity,
+    newDeadlinePath,
+    useCanAddDeadline,
+} from '../../../../components/law/cases/CaseHeader';
+import CaseParties, { type CaseClient, ClientName } from '../../../../components/law/cases/CaseParties';
+import CaseParts, { type CasePart } from '../../../../components/law/cases/CaseParts';
 import CaseSummary, { type CaseView } from '../../../../components/law/cases/CaseSummary';
 import CaseTabs from '../../../../components/law/cases/CaseTabs';
 import {
-    ActivitySection,
-    type ActivityRow,
     type DeadlineRow,
     DeadlinesSection,
+    isOpenDeadline,
+    isOpenTask,
     type TaskRow,
     TasksSection,
 } from '../../../../components/law/cases/CaseWork';
-import { Detail, Section } from '../../../../components/law/cases/DossierParts';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
+import FlashToast from '../../../../components/law/cases/FlashToast';
+import NextSteps from '../../../../components/law/cases/NextSteps';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
 import CaseDocumentRequirements, {
     type CaseContactOption,
@@ -23,7 +34,7 @@ import CaseDocumentRequirements, {
     type DocumentRequirementView,
     type ExpectedKindOption,
 } from '../../../../components/law/CaseDocumentRequirements';
-import CaseMovements from '../../../../components/law/CaseMovements';
+import CaseMovements, { type ProcessMonitoringSection } from '../../../../components/law/CaseMovements';
 import CaseOutcomePanel from '../../../../components/law/CaseOutcomePanel';
 import CasePortalPanel, { type PortalPublicationRow } from '../../../../components/law/CasePortalPanel';
 import CaseActExplanationsSection, {
@@ -34,7 +45,6 @@ import CaseFilingPackagesSection from '../../../../components/law/filing/CaseFil
 import type { DossierPackageSummary } from '../../../../components/law/filing/types';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
-import { caseTypeLabels, labelFor } from '../../../../i18n/cases';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -50,12 +60,7 @@ interface Props {
     case_vault_documents: CaseVaultOption[];
     practice_areas: { value: string; label: string }[];
     legal_case: CaseView;
-    client: {
-        id: number;
-        name: string;
-        email: string | null;
-        phone: string | null;
-    } | null;
+    client: CaseClient | null;
     responsible: { id: number; name: string } | null;
     deadlines: DeadlineRow[];
     tasks: TaskRow[];
@@ -70,62 +75,77 @@ interface Props {
     explainable_acts?: ExplainableActView[];
 }
 
-function CaseHeader({ legalCase: c, canManage }: { legalCase: CaseView; canManage: boolean }) {
+const isJudicial = ({ legal_case }: Props) => legal_case.case_type === 'judicial';
+
+/** Two matters next to each other where there is room, unless one of them has a list to show. */
+function SideBySide({ stacked = false, children }: { stacked?: boolean; children: ReactNode }) {
     return (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3 text-sm text-foreground-muted">
-                <CaseStatusBadge status={c.status} />
-                <span>{labelFor(caseTypeLabels, c.case_type)}</span>
-                {c.case_type === 'judicial' && (
-                    <span className="font-mono tabular-nums">{c.case_number ?? 'Sem número CNJ'}</span>
-                )}
-            </div>
-            <div className="flex gap-2">
-                <Link href="/erp/juridico/processos" className={buttonClasses('secondary')}>
-                    Voltar à lista
-                </Link>
-                {canManage && (
-                    <Link href={`/erp/juridico/cases/${c.id}/editar`} className={buttonClasses('primary')}>
-                        Editar
-                    </Link>
-                )}
-            </div>
+        <div
+            className={cn(
+                'grid items-start gap-6 empty:hidden',
+                !stacked && '@3xl:grid-cols-2 @3xl:[&>*:only-child]:col-span-full',
+            )}
+        >
+            {children}
         </div>
     );
 }
 
-function PartiesSection({ client, opposingParty }: { client: Props['client']; opposingParty: string | null }) {
+/** What happens next leads; then what is known about the case, and how it ended. */
+function Overview({ courtEvents, ...props }: Props & { courtEvents?: CourtEventsSection }) {
+    const { legal_case: c, deadlines, practice_areas, responsible } = props;
+    const canAddDeadline = useCanAddDeadline(c.status);
     return (
-        <Section title="Cliente e partes" id="case-parties">
-            <dl className="space-y-4">
-                <Detail label="Cliente">
-                    {client ? (
-                        <>
-                            <span className="font-medium">{client.name}</span>
-                            {client.email && <span className="block text-foreground-muted">{client.email}</span>}
-                            {client.phone && <span className="block text-foreground-muted">{client.phone}</span>}
-                        </>
-                    ) : (
-                        'Não vinculado'
-                    )}
-                </Detail>
-                <Detail label="Parte contrária">{opposingParty ?? '—'}</Detail>
-            </dl>
-        </Section>
+        <>
+            <NextSteps
+                deadlines={deadlines}
+                tasks={props.tasks}
+                courtDates={courtEvents ?? { hearings: [], examinations: [] }}
+                action={
+                    canAddDeadline && (
+                        <Link href={newDeadlinePath} className={buttonClasses('secondary', 'sm')}>
+                            Cadastrar prazo
+                        </Link>
+                    )
+                }
+            />
+            <StfLawyersNote caseNumber={c.case_number} />
+            <CaseSummary
+                legalCase={c}
+                areaLabels={Object.fromEntries(practice_areas.map(({ value, label }) => [value, label]))}
+                responsibleName={responsible?.name ?? null}
+            >
+                <CaseOutcomePanel caseId={c.id} legalCase={c} canManage={props.can_manage} />
+            </CaseSummary>
+        </>
     );
 }
 
-/** Main column: summary, deadlines, tasks and the case-linked modules (#29, #30, #70, #71, #106). */
-function MainColumn(props: Props) {
-    const { legal_case: c } = props;
-    const judicial = c.case_type === 'judicial';
-    const areaLabels = Object.fromEntries(props.practice_areas.map((area) => [area.value, area.label]));
+/** What happened: at the court, what the client was told about it, and in the office (#70, #106, #220). */
+function History(props: Props) {
+    const { legal_case: c, confidentiality } = props;
     return (
-        <div className="space-y-6 lg:col-span-2">
-            <CaseSummary legalCase={c} areaLabels={areaLabels} responsibleName={props.responsible?.name ?? null} />
-            <DeadlinesSection deadlines={props.deadlines} />
-            <TasksSection tasks={props.tasks} />
-            <StfLawyersNote caseNumber={c.case_number} />
+        <>
+            {isJudicial(props) && <CaseMovements caseId={c.id} />}
+            <SideBySide stacked={Boolean(props.act_explanations?.length)}>
+                <CaseActExplanationsSection
+                    caseId={c.id}
+                    isSealed={confidentiality.is_sealed || confidentiality.strict_seal}
+                    canManage={props.can_manage}
+                    explanations={props.act_explanations}
+                    explainableActs={props.explainable_acts}
+                />
+                {isJudicial(props) && <CaseStallPeriods caseId={c.id} />}
+            </SideBySide>
+            <CaseActivity activity={props.activity} />
+        </>
+    );
+}
+
+function Documents(props: Props) {
+    const { legal_case: c, filing_packages: packages = [] } = props;
+    return (
+        <SideBySide stacked={props.document_requirements.length > 0}>
             <CaseDocumentRequirements
                 caseId={c.id}
                 canValidate={props.can_validate_documents}
@@ -133,65 +153,135 @@ function MainColumn(props: Props) {
                 expectedKinds={props.document_expected_kinds}
                 requirements={props.document_requirements}
                 contacts={props.case_contacts}
+                clientId={props.client?.id}
                 vaultDocuments={props.case_vault_documents}
             />
-            {(judicial || (props.filing_packages?.length ?? 0) > 0) && (
-                <CaseFilingPackagesSection caseId={c.id} packages={props.filing_packages ?? []} />
+            {(isJudicial(props) || packages.length > 0) && (
+                <CaseFilingPackagesSection caseId={c.id} packages={packages} />
             )}
-            <CaseCourtEvents caseId={c.id} />
-            {judicial && <CaseMovements caseId={c.id} />}
-            <CaseActExplanationsSection
-                caseId={c.id}
-                isSealed={props.confidentiality.is_sealed || props.confidentiality.strict_seal}
-                canManage={props.can_manage}
-                explanations={props.act_explanations}
-                explainableActs={props.explainable_acts}
-            />
-            {judicial && <CaseStallPeriods caseId={c.id} />}
-            <CaseOutcomePanel caseId={c.id} legalCase={c} canManage={props.can_manage} />
-        </div>
+        </SideBySide>
     );
 }
 
-/** Side column: confidentiality, client portal, parties and the activity log. */
-function SideColumn(props: Props) {
+/** What the client sees, and who may see the case. Secrecy leads when the case is sealed. */
+function PortalAndSecrecy(props: Props) {
     const { legal_case: c, confidentiality } = props;
-    return (
-        <div className="space-y-6">
-            <CaseConfidentialityPanel caseId={c.id} confidentiality={confidentiality} />
-            <CasePortalPanel
-                caseId={c.id}
-                isSealed={confidentiality.is_sealed}
-                canManagePortal={props.can_manage_portal}
-                portalEnabled={props.portal_enabled}
-                portalStatusSummary={props.portal_status_summary}
-                deadlines={props.deadlines}
-                publications={props.portal_publications}
-                requirements={props.document_requirements}
-            />
-            <PartiesSection client={props.client} opposingParty={c.opposing_party} />
-            <ActivitySection activity={props.activity} />
-        </div>
+    const portal = (
+        <CasePortalPanel
+            caseId={c.id}
+            isSealed={confidentiality.is_sealed}
+            canManagePortal={props.can_manage_portal}
+            portalEnabled={props.portal_enabled}
+            portalStatusSummary={props.portal_status_summary}
+            deadlines={props.deadlines}
+            publications={props.portal_publications}
+            requirements={props.document_requirements}
+        />
     );
+    const secrecy = <CaseConfidentialityPanel caseId={c.id} confidentiality={confidentiality} />;
+    if (!confidentiality.is_sealed) {
+        return (
+            <SideBySide stacked={props.portal_enabled}>
+                {portal}
+                {secrecy}
+            </SideBySide>
+        );
+    }
+    return (
+        <SideBySide>
+            {secrecy}
+            <div className="min-w-0 space-y-6">
+                {portal}
+                <AccessLog views={confidentiality.views} />
+            </div>
+        </SideBySide>
+    );
+}
+
+function workPart({ deadlines, tasks }: Props): CasePart {
+    return {
+        id: 'prazos',
+        label: 'Prazos e tarefas',
+        count: deadlines.filter(isOpenDeadline).length + tasks.filter(isOpenTask).length,
+        content: (
+            <SideBySide>
+                <DeadlinesSection deadlines={deadlines} />
+                <TasksSection tasks={tasks} />
+            </SideBySide>
+        ),
+    };
+}
+
+function courtPart({ legal_case }: Props): CasePart {
+    return {
+        id: 'audiencias',
+        label: 'Audiências',
+        content: (
+            <SideBySide>
+                <CaseCourtEvents caseId={legal_case.id} />
+            </SideBySide>
+        ),
+    };
+}
+
+/** The parts of the case, in the order people look for them. The row of names comes from the same list. */
+function usePartsOf(props: Props): CasePart[] {
+    const { legal_case: c } = props;
+    const { court_events, process_monitoring } = usePage<{
+        court_events?: CourtEventsSection;
+        process_monitoring?: ProcessMonitoringSection;
+    }>().props;
+    return [
+        { id: 'resumo', label: 'Resumo', content: <Overview {...props} courtEvents={court_events} /> },
+        {
+            id: 'andamentos',
+            label: isJudicial(props) ? 'Andamentos' : 'Histórico',
+            count: process_monitoring?.monitor?.new_count,
+            content: <History {...props} />,
+        },
+        workPart(props),
+        ...(court_events ? [courtPart(props)] : []),
+        { id: 'documentos', label: 'Documentos', content: <Documents {...props} /> },
+        {
+            id: 'partes',
+            label: 'Partes',
+            content: <CaseParties client={props.client} opposingParty={c.opposing_party} polo={c.client_polo} />,
+        },
+        { id: 'portal', label: 'Portal e sigilo', content: <PortalAndSecrecy {...props} /> },
+    ];
 }
 
 export default function Show(props: Props) {
-    const { firm, legal_case, can_manage, can_log_expenses, can_view_fees } = props;
+    const { firm, legal_case: c, client, confidentiality } = props;
+    const parts = usePartsOf(props);
     return (
-        <ErpLayout firmName={firm.name} title={legal_case.title}>
-            <Head title={`${legal_case.title} — ActaZ`} />
-            <FlashStatus />
-            <CaseHeader legalCase={legal_case} canManage={can_manage} />
+        <ErpLayout
+            firmName={firm.name}
+            title={c.title}
+            description={
+                <CaseIdentity
+                    legalCase={c}
+                    sealed={confidentiality.is_sealed}
+                    client={
+                        client && (
+                            <span>
+                                Cliente: <ClientName client={client} />
+                            </span>
+                        )
+                    }
+                />
+            }
+            actions={<CaseActions legalCase={c} canManage={props.can_manage} confidentiality={confidentiality} />}
+        >
+            <Head title={`${c.title} — ActaZ`} />
+            <FlashToast />
             <CaseTabs
-                caseId={legal_case.id}
+                caseId={c.id}
                 current="processo"
-                showExpenses={can_log_expenses}
-                showFees={can_view_fees}
+                showExpenses={props.can_log_expenses}
+                showFees={props.can_view_fees}
             />
-            <div className="grid gap-6 lg:grid-cols-3">
-                <MainColumn {...props} />
-                <SideColumn {...props} />
-            </div>
+            <CaseParts label="Partes do processo" parts={parts} />
         </ErpLayout>
     );
 }

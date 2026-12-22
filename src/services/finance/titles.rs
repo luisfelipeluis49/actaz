@@ -1,5 +1,6 @@
 use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
+use laravel::time::civil::Date;
 use serde::Serialize;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -158,6 +159,37 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
     .select_as::<StoredFinanceTitle>()
     .await?;
     rows.into_iter().map(to_finance_title).collect()
+}
+
+/// What clients still owe on open titles, net of settlements that were not reversed.
+#[derive(Debug, PartialEq, Eq, FromRow)]
+pub struct OpenReceivables {
+    /// Falling due from `today` to `until`.
+    pub due_cents: i64,
+    pub due_count: i64,
+    /// Due before `today`, whatever the age.
+    pub overdue_cents: i64,
+}
+
+/// The firm's open receivables, with the same rules as [`titles`]: outstanding is the amount minus active
+/// settlements, and overdue starts the day after the due date. One aggregate; no description is decrypted.
+pub async fn open_receivables(firm_id: i64, today: Date, until: Date) -> laravel::Result<OpenReceivables> {
+    db::query!(
+        "SELECT COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on >= {today}), 0)::bigint AS due_cents,
+                count(*) FILTER (WHERE o.due_on >= {today}) AS due_count,
+                COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on < {today}), 0)::bigint AS overdue_cents
+         FROM (
+             SELECT t.due_on, t.amount_cents - COALESCE((
+                 SELECT sum(s.principal_cents) FROM finance_title_settlements s
+                 WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL
+             ), 0) AS outstanding_cents
+             FROM finance_titles t
+             WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on <= {until}
+         ) o"
+    )
+    .select_one_as::<OpenReceivables>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
 }
 
 /// Converts a stored title to its response shape; the description is decrypted and the outstanding amount computed.

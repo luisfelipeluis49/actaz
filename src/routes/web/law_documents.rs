@@ -1,5 +1,4 @@
 use laravel::auth::Authenticated;
-use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 use crate::http::handlers::{erp, law};
@@ -14,9 +13,6 @@ pub(super) fn routes(route: &mut Router) {
     statutory_stall_periods(route);
     publication_operations(route);
     law_documents_routes_2(route);
-    law_documents_routes_3(route);
-    law_documents_routes_4(route);
-    law_documents_routes_5(route);
 }
 
 fn publications(route: &mut Router) {
@@ -157,52 +153,4 @@ fn law_documents_routes_2(route: &mut Router) {
         )
         .await
     });
-    route.get("/erp/juridico/agentes", law::agents::index);
-    route
-        .post("/erp/juridico/agentes", law::agents::store)
-        .middleware(LimitUploads::megabytes(18))
-        .middleware(crate::http::middleware::secure_upload_csrf);
-}
-
-fn law_documents_routes_3(route: &mut Router) {
-    route.get("/erp/juridico/agentes/{id}", law::agents::show);
-    route
-        .post("/erp/juridico/agentes/{id}/runs", law::agents::store_run)
-        .middleware(LimitUploads::megabytes(18))
-        .middleware(crate::http::middleware::secure_upload_csrf);
-    route.get("/erp/juridico/agentes/{id}/auditoria", law::agent_audits::show);
-    route.get(
-        "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.json",
-        law::agent_audits::export_json,
-    );
-    route.get(
-        "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.csv",
-        law::agent_audits::export_csv,
-    );
-}
-
-fn law_documents_routes_4(route: &mut Router) {
-    route.put(
-        "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan",
-        law::agents::update_plan,
-    );
-    route.post(
-        "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/aprovar",
-        law::agents::approve_plan,
-    );
-    route.post(
-        "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/cancelar",
-        law::agents::cancel_plan,
-    );
-    route.post(
-        "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/aprovar",
-        law::agents::approve_proposal,
-    );
-}
-
-fn law_documents_routes_5(route: &mut Router) {
-    route.post(
-        "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/rejeitar",
-        law::agents::reject_proposal,
-    );
 }

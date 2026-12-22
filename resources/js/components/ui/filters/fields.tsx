@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
 
 import { canAnimate, px, TEMPO } from '../../motion/tempo';
 import { cn } from '../cn';
@@ -22,31 +22,24 @@ function useSmoothWidth(ref: RefObject<HTMLElement | null>, value: string) {
     }, [ref, value]);
 }
 
-/** One choice inside a `FilterGroup`: its name, then what is chosen. */
+/** One choice inside a `FilterGroup`: its name and, once chosen, the choice. */
 function Segment({ name, label, children }: { name: string; label: string; children: ReactNode }) {
     const { values, isActive } = useFilterBar();
     const ref = useRef<HTMLLabelElement>(null);
     useSmoothWidth(ref, values[name] ?? '');
-    /* The whole segment opens the list, not only the words of the choice. */
-    const open = (event: MouseEvent<HTMLLabelElement>) => {
-        const field = event.currentTarget.querySelector<HTMLSelectElement | HTMLInputElement>('select, input');
-        if (!field || event.target === field) return;
-        event.preventDefault();
-        field.focus();
-        field.showPicker?.();
-    };
+    const active = isActive(name);
     return (
         <label
             ref={ref}
-            onClick={open}
-            data-active={isActive(name) || undefined}
             className={cn(
-                'relative flex h-10 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-[1.25rem] pr-3 pl-4 text-sm whitespace-nowrap transition-colors hover:bg-foreground/5 data-active:bg-primary/8',
+                'relative flex h-10 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-[1.25rem] pr-3 pl-4 text-sm whitespace-nowrap transition-colors hover:bg-foreground/5',
                 HAIRLINE,
                 RING,
             )}
         >
-            <span className="text-foreground-muted">{label}</span>
+            <span className={cn('transition-colors', active ? 'text-foreground-muted' : 'text-foreground')}>
+                {label}
+            </span>
             {children}
         </label>
     );
@@ -74,24 +67,32 @@ const BARE = 'min-w-0 border-0 bg-transparent p-0 text-sm text-foreground outlin
 export type FilterSelectProps = {
     name: string;
     label: string;
-    /** Name of "no filter": "Todas", "Qualquer". Leave out when a default is one of the options. */
+    /** Name of "no filter" in the list: "Todas", "Qualquer". Leave out when a default is one of the options. */
     empty?: string;
     options: SelectOption[];
 };
 
+/**
+ * The platform's select, laid invisibly over the whole segment: the segment is the field, the list
+ * opens under it, and keyboard and typeahead stay the browser's.
+ */
 export function FilterSelect({ name, label, empty, options }: FilterSelectProps) {
     const { values, set, isActive } = useFilterBar();
+    const value = values[name] ?? '';
+    const chosen = options.find((option) => option.value === value);
     return (
         <Segment name={name} label={label}>
+            {chosen && (isActive(name) || empty === undefined) && (
+                <span aria-hidden="true" className="max-w-48 truncate font-semibold text-foreground">
+                    {chosen.label}
+                </span>
+            )}
+            <Chevron />
             <select
                 name={name}
-                value={values[name] ?? ''}
+                value={value}
                 onChange={(event) => set(name, event.target.value)}
-                className={cn(
-                    BARE,
-                    '[field-sizing:content] h-10 max-w-48 cursor-pointer appearance-none text-ellipsis',
-                    isActive(name) && 'font-semibold',
-                )}
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
             >
                 {empty !== undefined && <option value="">{empty}</option>}
                 {options.map((option) => (
@@ -100,7 +101,6 @@ export function FilterSelect({ name, label, empty, options }: FilterSelectProps)
                     </option>
                 ))}
             </select>
-            <Chevron />
         </Segment>
     );
 }
@@ -148,12 +148,13 @@ export function FilterToggle({ name, label, value = 'true' }: { name: string; la
     );
 }
 
+/** The search of a list: takes the room the choices leave, up to a comfortable width. */
 export function FilterSearch({ name, label, placeholder }: { name: string; label: string; placeholder: string }) {
     const { values, type } = useFilterBar();
     return (
         <label
             className={cn(
-                'ax-pill-clear flex h-10 w-full min-w-0 items-center gap-2.5 rounded-pill px-3.5 text-foreground-muted sm:w-72',
+                'ax-pill-clear flex h-10 max-w-72 min-w-0 flex-1 basis-44 items-center gap-2.5 rounded-pill px-3.5 text-foreground-muted',
                 RING,
             )}
         >

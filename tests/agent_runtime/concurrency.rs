@@ -60,6 +60,7 @@ async fn start_plan_run(
 ) -> laravel::Result<(AgentSession, AgentRun)> {
     app.post("/erp/juridico/agentes")
         .json(json!({ "prompt": "Propor tarefa única", "legal_case_id": case_id }))
+        .header("x-inertia", "true")
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -84,6 +85,7 @@ async fn approve_plan(app: &Application, admin: &User, session: &AgentSession, r
         session.id, run.id
     ))
     .json(json!({ "plan_revision": 1 }))
+    .header("x-inertia", "true")
     .acting_as(admin)
     .await
     .assert_redirect();

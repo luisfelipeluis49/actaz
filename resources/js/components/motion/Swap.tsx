@@ -24,7 +24,9 @@ function SwapItem({ children }: { children: ReactNode }) {
             const box = item?.parentElement;
             if (!item || !box || !canAnimate()) return;
             const { copy } = copyOf(item);
-            Object.assign(copy.style, { position: 'absolute', left: '0', top: '0', width: px(item.offsetWidth) });
+            /* At the width it had: inside a narrower successor its words would wrap on their way out. */
+            const asItWas = { width: px(item.offsetWidth), maxWidth: 'none' };
+            Object.assign(copy.style, { position: 'absolute', left: '0', top: '0', ...asItWas });
             box.append(copy);
             const leaving = copy.animate([HERE, ABOVE], { ...FADE_OUT, duration: 170, fill: 'forwards' });
             whenDone([leaving], () => copy.remove());

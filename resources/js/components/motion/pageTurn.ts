@@ -3,7 +3,7 @@
  * itself part by part; a link that names its page travels into the page's title. The browser's view
  * transitions do the dissolve, so the shell stays live and usable all along.
  */
-import { cascade } from './cascade';
+import { cascade, PAGE_FIRST_MS } from './cascade';
 import { recentPress } from './press';
 import { canAnimate } from './tempo';
 
@@ -81,5 +81,5 @@ export function enterScreen(screen: HTMLElement, component: string): void {
     shown = component;
     const title = screen.querySelector<HTMLElement>('h1');
     if (titleTravels && title) title.style.setProperty('view-transition-name', TITLE);
-    cascade(screen.firstElementChild ?? screen);
+    cascade(screen.firstElementChild ?? screen, PAGE_FIRST_MS);
 }

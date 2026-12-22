@@ -133,42 +133,68 @@ pub async fn store(
     request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let firm_id = ctx.firm.id;
-    find_contact(firm_id, contact_id).await?;
-    let supervised = ctx.membership.supervision_kind.is_some();
-    if !supervised {
-        user.authorize(ContactInteractionPolicy::create, firm_id).await?;
-    }
-    let legal_access = can_perform_legal_triage(&ctx).await?;
-    let target = InteractionTarget {
-        user: &user,
-        request: &request,
-        firm_id,
-        contact_id,
-        supervised,
-    };
+    let target = InteractionTarget::authorize(&user, &ctx, contact_id).await?;
     db::transaction(async |tx| {
-        // Serialize entries and corrections with the consent disposition for this contact.
-        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(contact_id)
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        record_interaction(&target, legal_access).await
+        lock_contact(tx, target.firm_id, contact_id).await?;
+        record_interaction(&target, &request).await
     })
     .await?;
 
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
 }
 
-/// Who is recording an interaction on which contact, shared by the steps of [`store`].
+/// Serializes entries and corrections with the consent disposition and the erasure of this contact.
+pub async fn lock_contact(tx: &mut db::Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(())
+}
+
+/// Every rule a new entry must pass, beyond the form's own field rules, when it corrects nothing and is linked to no
+/// opportunity. The assistant asks it before proposing one (#393), so nobody approves an entry that would be refused.
+pub async fn check_new(
+    user: &User,
+    firm_id: i64,
+    contact_id: i64,
+    input: StoreInteractionInput,
+) -> laravel::Result<()> {
+    let ctx = FirmContext::resolve_in_firm(user, firm_id).await?;
+    let target = InteractionTarget::authorize(user, &ctx, contact_id).await?;
+    target.new_entry(input).await?;
+    Ok(())
+}
+
+/// Checks and records such an entry as `user` and returns its id. Runs in a transaction that holds [`lock_contact`].
+pub async fn create_for(
+    user: &User,
+    firm_id: i64,
+    contact_id: i64,
+    input: StoreInteractionInput,
+) -> laravel::Result<i64> {
+    let ctx = FirmContext::resolve_in_firm(user, firm_id).await?;
+    let target = InteractionTarget::authorize(user, &ctx, contact_id).await?;
+    let entry = target.new_entry(input).await?;
+    log_interaction(&target, entry, None).await
+}
+
+/// Who is recording an interaction on which contact, and what they may record.
 struct InteractionTarget<'a> {
     user: &'a User,
-    request: &'a Request,
     firm_id: i64,
     contact_id: i64,
     supervised: bool,
+    legal_access: bool,
+}
+
+/// An entry that passed every rule, ready to be stored.
+struct CheckedInteraction {
+    fields: InteractionFields,
+    occurred_at: Timestamp,
+    summary: String,
 }
 
 /// The stored shape of a new entry: copied from the original when correcting, else from the form.
@@ -179,7 +205,25 @@ struct InteractionFields {
     opportunity_id: Option<i64>,
 }
 
-impl InteractionTarget<'_> {
+impl<'a> InteractionTarget<'a> {
+    /// The contact must be the firm's (404) and the user must manage contacts. A supervised user is limited to the
+    /// opportunities they assist instead ([`InteractionTarget::authorize_assist`]), and there sees every kind of entry.
+    async fn authorize(user: &'a User, ctx: &FirmContext, contact_id: i64) -> laravel::Result<Self> {
+        let firm_id = ctx.firm.id;
+        find_contact(firm_id, contact_id).await?;
+        let supervised = ctx.membership.supervision_kind.is_some();
+        if !supervised {
+            user.authorize(ContactInteractionPolicy::create, firm_id).await?;
+        }
+        Ok(Self {
+            user,
+            firm_id,
+            contact_id,
+            supervised,
+            legal_access: supervised || can_perform_legal_triage(ctx).await?,
+        })
+    }
+
     /// The contact must really be linked to the opportunity (404 otherwise).
     async fn check_opportunity(&self, id: i64) -> laravel::Result<()> {
         Opportunity::query()
@@ -194,7 +238,7 @@ impl InteractionTarget<'_> {
     }
 
     /// The entry being corrected; without legal access only administrative entries are visible.
-    async fn load_original(&self, id: i64, legal_access: bool) -> laravel::Result<InteractionCategory> {
+    async fn load_original(&self, id: i64) -> laravel::Result<InteractionCategory> {
         let mut original = db::table("contact_interactions")
             .select(["id", "kind", "direction", "administrative", "opportunity_id"])
             .filter(
@@ -202,7 +246,7 @@ impl InteractionTarget<'_> {
                     & ContactInteraction::contact_id.eq(self.contact_id)
                     & ContactInteraction::id.eq(id),
             );
-        if !legal_access && !self.supervised {
+        if !self.legal_access {
             original = original.filter(ContactInteraction::administrative.eq(true));
         }
         original
@@ -217,6 +261,9 @@ impl InteractionTarget<'_> {
         original: Option<&InteractionCategory>,
         linked: Option<i64>,
     ) -> laravel::Result<()> {
+        if !self.supervised {
+            return Ok(());
+        }
         let id = match original {
             Some(original) => original.opportunity_id,
             None => linked,
@@ -231,16 +278,40 @@ impl InteractionTarget<'_> {
         self.user.authorize(OpportunityPolicy::assist, &opportunity).await
     }
 
+    /// A new entry with the same rules as the contact page's form.
+    async fn new_entry(&self, input: StoreInteractionInput) -> laravel::Result<CheckedInteraction> {
+        self.authorize_assist(None, None).await?;
+        self.check(None, input, None).await
+    }
+
+    async fn check(
+        &self,
+        original: Option<InteractionCategory>,
+        input: StoreInteractionInput,
+        linked_opportunity: Option<i64>,
+    ) -> laravel::Result<CheckedInteraction> {
+        let occurred_at = parse_occurred_at(&input.occurred_at)?;
+        let summary = input.summary.trim().to_owned();
+        if summary.is_empty() {
+            return Err(field_error("summary", "Informe o resumo da interação."));
+        }
+        let fields = self.resolve_fields(original, input, linked_opportunity).await?;
+        Ok(CheckedInteraction {
+            fields,
+            occurred_at,
+            summary,
+        })
+    }
+
     /// A correction copies the original and may only happen once; a new entry comes from the form.
     async fn resolve_fields(
         &self,
         original: Option<InteractionCategory>,
         input: StoreInteractionInput,
-        legal_access: bool,
         linked_opportunity: Option<i64>,
     ) -> laravel::Result<InteractionFields> {
         let Some(original) = original else {
-            return fields_from_form(input, legal_access, linked_opportunity);
+            return fields_from_form(input, self.legal_access, linked_opportunity);
         };
         let already_corrected = ContactInteraction::query()
             .filter(
@@ -304,43 +375,36 @@ fn parse_occurred_at(value: &str) -> laravel::Result<Timestamp> {
 }
 
 /// Runs inside the contact-locked transaction of [`store`].
-async fn record_interaction(target: &InteractionTarget<'_>, mut legal_access: bool) -> laravel::Result<()> {
+async fn record_interaction(target: &InteractionTarget<'_>, request: &Request) -> laravel::Result<()> {
     let InteractionTargets {
         corrects_interaction_id,
         opportunity_id: linked_opportunity,
-    } = target.request.parse()?;
+    } = request.parse()?;
     if let Some(id) = linked_opportunity {
         target.check_opportunity(id).await?;
     }
     let original = match corrects_interaction_id {
-        Some(id) => Some(target.load_original(id, legal_access).await?),
+        Some(id) => Some(target.load_original(id).await?),
         None => None,
     };
-    if target.supervised {
-        target.authorize_assist(original.as_ref(), linked_opportunity).await?;
-        legal_access = true;
-    }
+    target.authorize_assist(original.as_ref(), linked_opportunity).await?;
 
-    let input: StoreInteractionInput = target.request.validate().await?;
-    let occurred_at = parse_occurred_at(&input.occurred_at)?;
-    let summary = input.summary.trim().to_owned();
-    if summary.is_empty() {
-        return Err(field_error("summary", "Informe o resumo da interação."));
-    }
-    let fields = target
-        .resolve_fields(original, input, legal_access, linked_opportunity)
-        .await?;
-
-    log_interaction(target, fields, occurred_at, summary, corrects_interaction_id).await
+    let input: StoreInteractionInput = request.validate().await?;
+    let entry = target.check(original, input, linked_opportunity).await?;
+    log_interaction(target, entry, corrects_interaction_id).await?;
+    Ok(())
 }
 
 async fn log_interaction(
     target: &InteractionTarget<'_>,
-    fields: InteractionFields,
-    occurred_at: Timestamp,
-    summary: String,
+    entry: CheckedInteraction,
     corrects_interaction_id: Option<i64>,
-) -> laravel::Result<()> {
+) -> laravel::Result<i64> {
+    let CheckedInteraction {
+        fields,
+        occurred_at,
+        summary,
+    } = entry;
     let interaction = create!(ContactInteraction {
         firm_id: target.firm_id,
         contact_id: target.contact_id,
@@ -364,8 +428,10 @@ async fn log_interaction(
         opportunity_id: interaction.opportunity_id,
     }
     .dispatch()
-    .await
+    .await?;
+    Ok(interaction.id)
 }
+
 #[derive(db::FromRow)]
 struct InteractionCategory {
     id: i64,

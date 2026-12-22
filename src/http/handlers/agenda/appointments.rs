@@ -95,13 +95,26 @@ pub async fn store(
     Valid(form): Valid<AppointmentForm>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(AppointmentPolicy::create, ctx.firm.id).await?;
-    let (starts_at, ends_at) = form.period()?;
-    ensure_member(ctx.firm.id, form.responsible_user_id, "responsible_user_id").await?;
-    ensure_linkable_case(&user, ctx.firm.id, form.legal_case_id).await?;
+    create_for(&user, ctx.firm.id, form).await?;
 
+    Ok(Redirect::back().with("status", "Compromisso criado."))
+}
+
+/// Every rule a new appointment must pass, beyond the form's own field rules; returns its period in UTC. The assistant
+/// asks it before proposing one (#393), so nobody approves an appointment that would then be refused.
+pub async fn check_new(user: &User, firm_id: i64, form: &AppointmentForm) -> laravel::Result<(Timestamp, Timestamp)> {
+    user.authorize(AppointmentPolicy::create, firm_id).await?;
+    let period = form.period()?;
+    ensure_member(firm_id, form.responsible_user_id, "responsible_user_id").await?;
+    ensure_linkable_case(user, firm_id, form.legal_case_id).await?;
+    Ok(period)
+}
+
+/// Checks and creates an appointment as `user`, with its audit entry.
+pub async fn create_for(user: &User, firm_id: i64, form: AppointmentForm) -> laravel::Result<Appointment> {
+    let (starts_at, ends_at) = check_new(user, firm_id, &form).await?;
     let appointment = create!(Appointment {
-        firm_id: ctx.firm.id,
+        firm_id,
         legal_case_id: form.legal_case_id,
         responsible_user_id: form.responsible_user_id,
         created_by_id: Some(user.id),
@@ -115,9 +128,8 @@ pub async fn store(
     })
     .await?;
 
-    log_appointment(ctx.firm.id, user.id, "appointment.created", &appointment).await?;
-
-    Ok(Redirect::back().with("status", "Compromisso criado."))
+    log_appointment(firm_id, user.id, "appointment.created", &appointment).await?;
+    Ok(appointment)
 }
 
 pub async fn update(

@@ -38,7 +38,7 @@ function Count({ value, current }: { value: number; current: boolean }) {
     return (
         <span
             className={cn(
-                'relative ml-auto shrink-0 rounded-md px-1.5 font-mono text-xs tabular-nums transition-colors',
+                'relative z-1 ml-auto shrink-0 rounded-md px-1.5 font-mono text-xs tabular-nums transition-colors',
                 current ? 'bg-highlight text-highlight-foreground' : 'text-foreground-muted',
             )}
         >
@@ -52,7 +52,6 @@ function NavLink({ item, active, trail, count = 0, onNavigate, nested }: LinkPro
     return (
         <Link
             href={item.href ?? '#'}
-            prefetch="hover"
             onClick={onNavigate}
             aria-current={current ? (active.exact ? 'page' : 'true') : undefined}
             className={cn(
@@ -64,8 +63,8 @@ function NavLink({ item, active, trail, count = 0, onNavigate, nested }: LinkPro
             )}
         >
             {current && <Thumb trail={trail} className={MARK} />}
-            {item.icon && !nested && <NavIcon name={item.icon} className="relative size-[18px] shrink-0" />}
-            <span className="relative min-w-0 flex-1 truncate">{item.label}</span>
+            {item.icon && !nested && <NavIcon name={item.icon} className="relative z-1 size-[18px] shrink-0" />}
+            <span className="relative z-1 min-w-0 flex-1 truncate">{item.label}</span>
             <Count value={count} current={current} />
         </Link>
     );

@@ -90,7 +90,7 @@ function RailTab({ section, prefix, selected, holdsPage, trail, onSelect }: TabP
             )}
         >
             {selected && <Thumb trail={trail} className="absolute inset-0 rounded-xl bg-rail-foreground/14" />}
-            <NavIcon name={section.icon} className="relative size-5" />
+            <NavIcon name={section.icon} className="relative z-1 size-5" />
             {holdsPage && !selected && (
                 <Pop className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-highlight">{null}</Pop>
             )}
@@ -118,7 +118,7 @@ function Rail({ sections, prefix, active, current, onSelect, footer, rounded }: 
                 rounded,
             )}
         >
-            <Link href="/erp" prefetch="hover" aria-label="ActaZ, início" className="ax-focus-ring rounded-lg">
+            <Link href="/erp" aria-label="ActaZ, início" className="ax-focus-ring rounded-lg">
                 <ActazMark variant="core" tone="white" width={34} />
             </Link>
             <div

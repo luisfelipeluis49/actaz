@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 mod audit;
+mod provider_failures;
 mod rules;
 mod runtime;
 mod structural_guard;
@@ -135,6 +136,7 @@ async fn post_agent_session(app: &Application, user: &User, body: serde_json::Va
         app.post("/erp/juridico/agentes")
             .acting_as(user)
             .json(body)
+            .header("x-inertia", "true")
             .into_future(),
     )
     .await

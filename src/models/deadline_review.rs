@@ -1,4 +1,5 @@
 use laravel::auth::policy;
+use laravel::db::Condition;
 use laravel::model::{create, model, update};
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::InvalidInput;
@@ -7,6 +8,7 @@ use serde_json::json;
 use crate::models::calendar_entry::{CalendarEntry, CalendarEntryStatus, CalendarScope};
 use crate::models::court::Court;
 use crate::models::deadline::{Deadline, request_for};
+use crate::models::publication_review::visible_deadline_ids;
 use crate::models::{FirmUser, User, record_activity};
 use crate::support::deadlines::{Calculation, CourtRef, format_date_br};
 
@@ -58,22 +60,28 @@ impl DeadlineReviewPolicy {
 }
 
 impl DeadlineReview {
-    /// The firm's review with this id, or 404 so other firms' reviews are never revealed.
-    pub async fn find_for_firm(firm_id: i64, id: i64) -> laravel::Result<DeadlineReview> {
+    /// The firm's review if its deadline's case is visible to the user (sealed cases, #28), otherwise 404.
+    pub async fn find_visible(user_id: i64, firm_id: i64, id: i64) -> laravel::Result<DeadlineReview> {
         DeadlineReview::query()
-            .filter(DeadlineReview::id.eq(id) & DeadlineReview::firm_id.eq(firm_id))
+            .filter(DeadlineReview::id.eq(id) & Self::visible_to(user_id, firm_id))
             .first()
             .await?
             .ok_or_else(|| laravel::abort(404))
     }
 
-    pub async fn pending_for_firm(firm_id: i64) -> laravel::Result<Vec<DeadlineReview>> {
+    /// Pending reviews of deadlines on cases the user may see, earliest proposed date first. A deadline met or
+    /// cancelled in the meantime keeps its review here until someone dismisses it.
+    pub async fn pending_visible(user_id: i64, firm_id: i64) -> laravel::Result<Vec<DeadlineReview>> {
         DeadlineReview::query()
-            .filter(DeadlineReview::firm_id.eq(firm_id) & DeadlineReview::status.eq(REVIEW_PENDING))
+            .filter(DeadlineReview::status.eq(REVIEW_PENDING) & Self::visible_to(user_id, firm_id))
             .order_by(DeadlineReview::proposed_fatal_deadline.asc())
             .order_by(DeadlineReview::id.asc())
             .get()
             .await
+    }
+
+    fn visible_to(user_id: i64, firm_id: i64) -> Condition {
+        DeadlineReview::firm_id.eq(firm_id) & DeadlineReview::deadline_id.is_in(visible_deadline_ids(user_id, firm_id))
     }
 
     /// Applies the proposal to the deadline, with the new trail, and logs it.

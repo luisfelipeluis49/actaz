@@ -1,20 +1,16 @@
-import { Form, Link } from '@inertiajs/react';
-import { ProposalDocument, type DocumentProps } from '../../../../components/crm/ProposalDocument';
-import {
-    Errors,
-    FeeResult,
-    buttonClass,
-    linkClass,
-    panelClass,
-    primaryClass,
-    proposalPath,
-    type Assessment,
-    type Opportunity,
-} from '../../../../components/crm/ProposalFields';
-import { proposalText as text } from '../../../../i18n/proposals';
-import ErpLayout from '../../../../layouts/ErpLayout';
+import { Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
 
-type Audit = { review: { assessment: Assessment }; confirmation: { codes: string[] } };
+import type { DocumentProps } from '../../../../components/crm/proposals/document-rows';
+import { IssuedActions } from '../../../../components/crm/proposals/IssuedActions';
+import { type Audit, IssuedAside, type IssuedStatus } from '../../../../components/crm/proposals/IssuedAside';
+import { IssuedDocument } from '../../../../components/crm/proposals/IssuedDocument';
+import { numberOf, type Opportunity, proposalPath } from '../../../../components/crm/proposals/types';
+import { Reveal } from '../../../../components/motion';
+import { Notice } from '../../../../components/ui';
+import { issuedText as text, proposalListText, proposalText } from '../../../../i18n/proposals';
+import { formatDateBR } from '../../../../i18n/pt-BR';
+import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props extends DocumentProps {
     firm: { name: string };
@@ -24,83 +20,56 @@ interface Props extends DocumentProps {
     can_revise: boolean;
 }
 
-type Action = { path: string; label: string; primary?: boolean };
-
-function availableActions(props: Props): Action[] {
-    const decide =
-        props.can_manage && props.proposal.status === 'sent'
-            ? [
-                  { path: 'aceitar', label: text.accept, primary: true },
-                  { path: 'recusar', label: text.reject },
-              ]
-            : [];
-    return [...decide, ...(props.can_revise ? [{ path: 'revisar', label: text.revise }] : [])];
-}
-
-function ActionForms({ href, actions }: { href: string; actions: Action[] }) {
+function Story({ proposal, opportunity }: Pick<Props, 'proposal' | 'opportunity'>) {
+    const on = (date: string | null) => (date ? formatDateBR(date) : '');
+    const dates = { sent: on(proposal.sent_on), valid: on(proposal.valid_until), resolved: on(proposal.resolved_on) };
     return (
-        <div className="flex flex-wrap items-start gap-3">
-            {actions.map((action) => (
-                <Form
-                    key={action.path}
-                    action={`${href}/${action.path}`}
-                    method="post"
-                    aria-label={action.label}
-                    errorBag={action.path}
-                >
-                    {({ errors, processing }) => (
-                        <>
-                            <button
-                                className={action.primary ? primaryClass : buttonClass}
-                                type="submit"
-                                disabled={processing}
-                            >
-                                {action.label}
-                            </button>
-                            <Errors errors={errors} />
-                        </>
-                    )}
-                </Form>
-            ))}
-        </div>
+        <p>
+            {text.story(proposal.version, proposal.status as IssuedStatus, dates)}
+            <Link
+                href={proposalPath(opportunity.id)}
+                className="ax-focus-ring rounded-sm font-medium text-foreground underline underline-offset-2"
+            >
+                {opportunity.title}
+            </Link>
+        </p>
     );
 }
 
-function AuditPanel({ audit }: { audit: Audit }) {
+export default function Show({ firm, opportunity, audit, can_manage, can_revise, ...document }: Props) {
+    const { proposal } = document;
+    const [refusal, setRefusal] = useState('');
+    const number = numberOf(proposal);
+    const title = proposalListText.numbered(number);
     return (
-        <section className={panelClass}>
-            <h2 className="font-serif text-xl leading-tight text-foreground">{text.audit}</h2>
-            <FeeResult assessment={audit.review.assessment}>
-                {(finding) =>
-                    audit.confirmation.codes.includes(finding.code) ? (
-                        <p className="text-sm">✓ {text.confirmed}</p>
-                    ) : null
-                }
-            </FeeResult>
-        </section>
-    );
-}
-
-export default function Show(props: Props) {
-    const base = proposalPath(props.opportunity.id);
-    const href = `${base}/${props.proposal.id}`;
-    const actions = availableActions(props);
-    return (
-        <ErpLayout compact firmName={props.firm.name} title={text.proposal}>
-            <div className="mx-auto max-w-4xl space-y-4">
-                <nav aria-label={text.title} className="flex flex-wrap justify-between gap-3">
-                    <Link className={linkClass} href={base}>
-                        {text.back}
-                    </Link>
-                    <Link className={linkClass} href={`${href}/imprimir`}>
-                        {text.printView}
-                    </Link>
-                </nav>
-                <div className={panelClass}>
-                    <ProposalDocument {...props} />
+        <ErpLayout
+            firmName={firm.name}
+            title={title}
+            description={<Story proposal={proposal} opportunity={opportunity} />}
+            actions={
+                <IssuedActions
+                    number={number}
+                    href={`${proposalPath(opportunity.id)}/${proposal.id}`}
+                    canAnswer={can_manage && proposal.status === 'sent'}
+                    canRevise={can_revise}
+                    onRefused={setRefusal}
+                />
+            }
+        >
+            <Head title={title} />
+            <div className="space-y-4">
+                {refusal && (
+                    <Reveal>
+                        <Notice tone="danger" role="alert">
+                            {refusal}
+                        </Notice>
+                    </Reveal>
+                )}
+                {proposal.status === 'accepted' && <Notice tone="success">{proposalText.contract}</Notice>}
+                <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                    <IssuedDocument {...document} />
+                    <IssuedAside proposal={proposal} audit={audit} />
                 </div>
-                {!!actions.length && <ActionForms href={href} actions={actions} />}
-                {props.audit && <AuditPanel audit={props.audit} />}
             </div>
         </ErpLayout>
     );

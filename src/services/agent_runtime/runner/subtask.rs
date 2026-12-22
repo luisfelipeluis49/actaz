@@ -1,5 +1,7 @@
 use super::*;
 
+const RUN_INTERRUPTED: &str = "Execução interrompida.";
+
 /// Everything one subagent run needs besides its own subtask row and routing context.
 pub(super) struct SubtaskEnv<'a> {
     pub(super) provider: &'a dyn LlmProvider,
@@ -137,6 +139,7 @@ async fn next_completion(
     tools: &[crate::services::agents::ToolDefinition],
 ) -> Result<AgentCompletion, AttemptStop> {
     let remaining = attempt_remaining(env)?;
+    Box::pin(ensure_run_active(env)).await.map_err(AttemptStop::fatal)?;
     let llm = call_subtask_llm(
         env.provider,
         env.run,
@@ -153,13 +156,22 @@ async fn next_completion(
         .map_err(|f| AttemptStop::escalatable(f.should_escalate, &f.reason))
 }
 
+/// Ends the attempt, without a retry, once the run was stopped or timed out.
+pub(super) async fn ensure_run_active(env: &SubtaskEnv<'_>) -> Result<(), String> {
+    match is_running(env.run).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(RUN_INTERRUPTED.to_string()),
+        Err(err) => Err(format!("Erro interno: {err}")),
+    }
+}
+
 fn attempt_remaining(env: &SubtaskEnv<'_>) -> Result<Duration, AttemptStop> {
     if env.run_tokens_used.load(Ordering::Relaxed) >= env.budgets.token_budget {
         return Err(AttemptStop::fatal("Orçamento de tokens excedido."));
     }
     env.deadline
         .checked_duration_since(Instant::now())
-        .ok_or_else(|| AttemptStop::fatal("Tempo limite excedido."))
+        .ok_or_else(|| AttemptStop::fatal(OUT_OF_TIME))
 }
 
 fn final_outcome(
@@ -212,29 +224,44 @@ async fn run_tools_until_deadline(
 #[inline(never)]
 pub(super) fn run_subtask<'a>(
     env: SubtaskEnv<'a>,
-    mut subtask: AgentSubtask,
+    subtask: AgentSubtask,
     objective: &'a str,
     routing: &'a RunRoutingContext,
 ) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>> {
     Box::pin(async move {
-        if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
-            return failed_subtask_outcome(subtask.id, env.agent_type, format!("Erro interno: {err}"));
+        if let Err(reason) = Box::pin(mark_subtask_running(&subtask)).await {
+            return failed_subtask_outcome(subtask.id, env.agent_type, reason);
         }
-        let user_prompt = match env.linked_case_id {
-            Some(id) => format!("Processo vinculado (legal_case_id): {id}\nObjetivo: {objective}"),
-            None => objective.to_string(),
-        };
+        let user_prompt = subtask_user_prompt(&env, objective);
         let mut totals = StepTotals::default();
         let attempts = run_attempts(&env, subtask.id, &user_prompt, routing, &mut totals);
         match Box::pin(attempts).await {
             Ok(outcome) => {
                 let (steps, tokens) = (totals.steps, totals.tokens as i64);
-                Box::pin(mark_subtask_done(&mut subtask, outcome.text.clone(), steps, tokens)).await;
+                Box::pin(mark_subtask_done(&subtask, outcome.text.clone(), steps, tokens)).await;
                 outcome
             }
             Err(reason) => mark_subtask_failed(subtask, env.agent_type, &reason, totals.steps, totals.tokens).await,
         }
     })
+}
+
+/// The objective, after the ids of the case and the contact the run is linked to.
+fn subtask_user_prompt(env: &SubtaskEnv<'_>, objective: &str) -> String {
+    let context: String = [
+        env.linked_case_id
+            .map(|id| format!("Processo vinculado (legal_case_id): {id}\n")),
+        env.run
+            .contact_id
+            .map(|id| format!("Contato vinculado (contact_id): {id}\n")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if context.is_empty() {
+        return objective.to_string();
+    }
+    format!("{context}Objetivo: {objective}")
 }
 
 /// Runs the first attempt and, when it asks for it, one retry on a stronger tier. `Err` carries the
@@ -276,19 +303,32 @@ async fn run_attempts(
     Err(last_failure_reason)
 }
 
-#[inline(never)]
-async fn mark_subtask_running(subtask: &mut AgentSubtask) -> laravel::Result<()> {
-    update!(subtask {
-        status: SUBTASK_STATUS_RUNNING.to_string(),
-        started_at: Some(laravel::now().timestamp()),
-    })
-    .await?;
-    Ok(())
+/// The subtask while nobody closed it: stopping a run also closes its open subtasks.
+fn while_open(subtask: &AgentSubtask) -> db::Builder<AgentSubtask> {
+    AgentSubtask::query().filter(
+        AgentSubtask::firm_id.eq(subtask.firm_id)
+            & AgentSubtask::id.eq(subtask.id)
+            & AgentSubtask::status.is_in([SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING]),
+    )
 }
 
 #[inline(never)]
-async fn mark_subtask_done(subtask: &mut AgentSubtask, output: String, steps_used: i32, subtask_tokens: i64) {
-    let _ = update!(subtask {
+async fn mark_subtask_running(subtask: &AgentSubtask) -> Result<(), String> {
+    let claimed = update!(while_open(subtask) {
+        status: SUBTASK_STATUS_RUNNING.to_string(),
+        started_at: Some(laravel::now().timestamp()),
+    })
+    .await;
+    match claimed {
+        Ok(0) => Err(RUN_INTERRUPTED.to_string()),
+        Ok(_) => Ok(()),
+        Err(err) => Err(format!("Erro interno: {err}")),
+    }
+}
+
+#[inline(never)]
+async fn mark_subtask_done(subtask: &AgentSubtask, output: String, steps_used: i32, subtask_tokens: i64) {
+    let _ = update!(while_open(subtask) {
         status: SUBTASK_STATUS_DONE.to_string(),
         output_encrypted: Some(output),
         steps_used: steps_used,
@@ -300,7 +340,7 @@ async fn mark_subtask_done(subtask: &mut AgentSubtask, output: String, steps_use
 
 #[inline(never)]
 fn mark_subtask_failed(
-    mut subtask: AgentSubtask,
+    subtask: AgentSubtask,
     agent_type: SubagentType,
     reason: &str,
     steps_used: i32,
@@ -308,7 +348,7 @@ fn mark_subtask_failed(
 ) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send>> {
     let reason = reason.to_string();
     Box::pin(async move {
-        let _ = update!(subtask {
+        let _ = update!(while_open(&subtask) {
             status: SUBTASK_STATUS_FAILED.to_string(),
             error_message: Some(reason.clone()),
             steps_used: steps_used,

@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { cn, focusFirst } from '../ui/cn';
 import { grow, land, type Lifted, lift } from './surface';
@@ -101,6 +101,8 @@ export function Unfold({
     const box = useRef<HTMLDivElement>(null);
     const leaving = useRef<Leaving>(null);
     useLanding(box, leaving, open);
+    /* Gone while open (another page, a removed row): there is no control to land in, so no copy stays. */
+    useEffect(() => () => leaving.current?.lifted?.layer.remove(), []);
     return (
         <div ref={box}>
             {open ? (

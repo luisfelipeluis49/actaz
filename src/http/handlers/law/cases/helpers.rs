@@ -41,7 +41,7 @@ pub(super) async fn render_form(
 
 /// Text search on the plain columns. A sealed case's text is ciphertext, so it matches only through the exact
 /// CNJ number's blind index (and its client's name).
-pub(super) fn search_condition(firm_id: i64, term: &str) -> laravel::Result<laravel::db::Condition> {
+pub(crate) fn search_condition(firm_id: i64, term: &str) -> laravel::Result<laravel::db::Condition> {
     let matching_clients = Contact::query()
         .filter(Contact::firm_id.eq(firm_id) & Contact::name.contains(term))
         .select_column(Contact::id);
@@ -73,7 +73,7 @@ pub(super) async fn firm_members(firm_id: i64) -> laravel::Result<Vec<PersonSumm
         .collect())
 }
 
-pub(super) async fn contact_names(
+pub(crate) async fn contact_names(
     firm_id: i64,
     ids: impl Iterator<Item = i64>,
 ) -> laravel::Result<HashMap<i64, String>> {

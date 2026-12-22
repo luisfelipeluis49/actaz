@@ -1,5 +1,7 @@
 // Minimal @inertiajs/react stand-in for layout tests: usePage reads globalThis.__INERTIA_PAGE__,
-// router calls are recorded in globalThis.__INERTIA_CALLS__, Head renders nothing.
+// router calls are recorded in globalThis.__INERTIA_CALLS__ (the options of the last `get` in
+// __INERTIA_OPTIONS__), Head renders nothing. As in the real
+// router, `on` listens to `inertia:<name>` events on the document, which a test can dispatch.
 import { createElement, useRef, useState } from 'react';
 
 export function setPage(page) {
@@ -11,8 +13,18 @@ export function usePage() {
     return globalThis.__INERTIA_PAGE__;
 }
 
+export function on(name, listener) {
+    const { document } = globalThis;
+    document.addEventListener(`inertia:${name}`, listener);
+    return () => document.removeEventListener(`inertia:${name}`, listener);
+}
+
 export const router = {
-    get: (url, data) => globalThis.__INERTIA_CALLS__.push(['get', url, data]),
+    on,
+    get: (url, data, options) => {
+        globalThis.__INERTIA_CALLS__.push(['get', url, data]);
+        globalThis.__INERTIA_OPTIONS__ = options;
+    },
     post: (url) => globalThis.__INERTIA_CALLS__.push(['post', url]),
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
     delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),

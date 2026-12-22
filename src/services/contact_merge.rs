@@ -31,6 +31,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         let mut moved = Map::new();
         move_crm_records(tx, ids, &mut moved).await?;
         move_watchlist_records(tx, ids, &mut moved).await?;
+        link_assistant_reads(tx, ids).await?;
         move_portal_and_capture(tx, ids, &mut moved).await?;
         move_finance_records(tx, ids, &mut moved).await?;
         move_funds_and_billing(tx, ids, &mut moved).await?;
@@ -245,6 +246,18 @@ async fn move_crm_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved)
     move_rows!(tx, ids, moved, "whatsapp_threads", "whatsapp_threads");
     move_rows!(tx, ids, moved, "whatsapp_messages", "whatsapp_messages");
     move_rows!(tx, ids, moved, "data_subject_requests", "data_subject_requests");
+    move_assistant_records(tx, ids).await
+}
+
+/// Assistant runs and sessions about the source (#393, ADR 0083), in the lock order of `crm_retention::hold_contact`.
+async fn move_assistant_records(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    for sql in [
+        "UPDATE agent_runs SET contact_id = $3 WHERE firm_id = $1 AND id IN (
+             SELECT id FROM agent_runs WHERE firm_id = $1 AND contact_id = $2 ORDER BY id FOR NO KEY UPDATE)",
+        "UPDATE agent_sessions SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+    ] {
+        run_update(tx, ids, sql).await?;
+    }
     Ok(())
 }
 
@@ -257,6 +270,25 @@ async fn move_watchlist_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut 
     )
     .await?;
     moved.insert("publication_watchlists".into(), json!(count));
+    Ok(())
+}
+
+/// The assistant's calls that read the source also count as reads of the target (#393), so erasing the target later
+/// reaches them. The table is append-only: the old link stays and points to nobody.
+async fn link_assistant_reads(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO agent_tool_call_sources
+             (firm_id, tool_call_id, run_id, source_type, source_id, legal_case_id, created_at)
+         SELECT firm_id, tool_call_id, run_id, source_type, $3, legal_case_id, created_at
+         FROM agent_tool_call_sources
+         WHERE firm_id = $1 AND source_type = 'contact' AND source_id = $2
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(ids.firm_id)
+    .bind(ids.source_id)
+    .bind(ids.target_id)
+    .insert()
+    .await?;
     Ok(())
 }
 

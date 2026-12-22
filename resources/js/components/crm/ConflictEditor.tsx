@@ -1,177 +1,216 @@
+import { useState } from 'react';
+
 import { conflictText as text } from '../../i18n/crm';
-import { Button } from '../ui';
-import { CrmField, crmButton, crmField } from './Fields';
-import { ConflictResults } from './OpportunityConflicts';
-import { type ConflictEditorModel, useConflictEditor } from './useConflictEditor';
+import { Lively, Unfold } from '../motion';
+import { Badge, Button, Dialog, FormField, Input, Notice, Textarea } from '../ui';
+import { CrmIcon } from './icons';
+import { type ConflictBlock, ConflictResults } from './ConflictResults';
+import { type ConflictEditorModel, type Party, type Report, useConflictEditor } from './useConflictEditor';
 
 type Model = { editor: ConflictEditorModel };
 
-function PartyList({ editor }: Model) {
-    const { state, busy } = editor;
-    if (!state) return null;
-    if (!state.parties.length) return <p className="text-foreground-muted">{text.emptyParties}</p>;
+function PartyRow({ editor, party }: Model & { party: Party }) {
     return (
-        <ul className="space-y-2">
-            {state.parties.map((party) => (
-                <li key={party.id} className="flex flex-wrap items-baseline justify-between gap-x-2">
-                    <span>
-                        {party.name}
-                        {party.has_document && (
-                            <span className="block text-xs text-foreground-muted">{text.documentSaved}</span>
-                        )}
-                    </span>
-                    {state.editable && (
-                        <button
-                            type="button"
-                            className="ax-focus-ring min-h-8 rounded-sm text-foreground underline underline-offset-2 disabled:opacity-55"
-                            aria-label={text.remove(party.name)}
-                            disabled={busy}
-                            onClick={() => editor.act('delete', `${editor.partyPath}/${party.id}`)}
-                        >
-                            {text.remove(party.name)}
-                        </button>
-                    )}
-                </li>
-            ))}
-        </ul>
+        <li className="flex min-h-11 items-center justify-between gap-3 py-1.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+                {party.name}
+                {party.has_document && <Badge>{text.documentSaved}</Badge>}
+            </span>
+            {editor.state?.editable && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-8 !px-0 text-foreground-muted"
+                    aria-label={text.remove(party.name)}
+                    title={text.remove(party.name)}
+                    disabled={editor.busy}
+                    onClick={() => editor.act('delete', `${editor.partyPath}/${party.id}`)}
+                >
+                    <CrmIcon name="remove" />
+                </Button>
+            )}
+        </li>
     );
 }
 
-function AddPartyForm({ editor }: Model) {
-    const { add, prefix } = editor;
-    const nameId = `${prefix}-name`;
-    const documentId = `${prefix}-document`;
+function PartyList({ editor }: Model) {
+    const parties = editor.state?.parties ?? [];
+    if (parties.length === 0) return <p className="text-foreground-muted">{text.emptyParties}</p>;
     return (
-        <form className="space-y-2" onSubmit={editor.addParty}>
-            <CrmField id={nameId} label={text.name} error={add.errors.party_name}>
-                <input
-                    id={nameId}
-                    className={crmField}
-                    value={add.data.party_name}
-                    onChange={(e) => add.setData('party_name', e.target.value)}
-                    required
-                    maxLength={255}
-                    aria-invalid={Boolean(add.errors.party_name)}
-                    aria-describedby={add.errors.party_name ? `${nameId}-error` : undefined}
-                />
-            </CrmField>
-            <CrmField id={documentId} label={text.document} error={add.errors.document}>
-                <input
-                    id={documentId}
-                    className={crmField}
-                    value={add.data.document}
-                    onChange={(e) => add.setData('document', e.target.value)}
-                    maxLength={24}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    aria-invalid={Boolean(add.errors.document)}
-                    aria-describedby={add.errors.document ? `${documentId}-error` : undefined}
-                />
-            </CrmField>
-            <div className="flex flex-wrap gap-2">
-                <button type="submit" className={crmButton} disabled={editor.busy}>
+        <Lively className="divide-y divide-border">
+            {parties.map((party) => (
+                <PartyRow key={party.id} editor={editor} party={party} />
+            ))}
+        </Lively>
+    );
+}
+
+function AddPartyForm({ editor, close }: Model & { close: () => void }) {
+    const { add, prefix, busy } = editor;
+    return (
+        <form className="space-y-4" onSubmit={(event) => editor.addParty(event, close)}>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <FormField id={`${prefix}-name`} label={text.name} error={add.errors.party_name} required>
+                    <Input
+                        value={add.data.party_name}
+                        onChange={(event) => add.setData('party_name', event.target.value)}
+                        maxLength={255}
+                    />
+                </FormField>
+                <FormField id={`${prefix}-document`} label={text.document} error={add.errors.document}>
+                    <Input
+                        value={add.data.document}
+                        onChange={(event) => add.setData('document', event.target.value)}
+                        maxLength={24}
+                        inputMode="numeric"
+                        autoComplete="off"
+                    />
+                </FormField>
+            </div>
+            <div className="flex justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={close}>
+                    {text.cancel}
+                </Button>
+                <Button type="submit" size="sm" disabled={busy}>
                     {text.add}
-                </button>
+                </Button>
             </div>
         </form>
     );
 }
 
-function JustificationField({ editor }: Model) {
-    const { release, prefix } = editor;
-    const id = `${prefix}-justification`;
-    const describedBy = [`${prefix}-help`, release.errors.justification && `${id}-error`].filter(Boolean).join(' ');
+function AddParty({ editor }: Model) {
     return (
-        <CrmField id={id} label={text.justification} error={release.errors.justification}>
-            <p id={`${prefix}-help`} className="text-sm text-foreground-muted">
-                {text.justificationHelp}
-            </p>
-            <textarea
-                ref={editor.justificationField}
-                id={id}
-                className={crmField}
-                value={release.data.justification}
-                onChange={(e) => release.setData('justification', e.target.value)}
-                minLength={20}
-                maxLength={2000}
-                rows={4}
-                required
-                aria-invalid={Boolean(release.errors.justification)}
-                aria-describedby={describedBy}
-            />
-        </CrmField>
-    );
-}
-
-/** Native modal: opened synchronously so focus lands on the justification; Escape is blocked while saving. */
-function ClearanceDialog({ editor }: Model) {
-    const { release, prefix, dialog, busy } = editor;
-    return (
-        <dialog
-            ref={dialog}
-            aria-labelledby={`${prefix}-release-title`}
-            className="m-auto w-[calc(100%-2rem)] max-w-md overflow-auto overscroll-contain rounded-panel border border-border bg-surface p-5 text-foreground shadow-elev-3 backdrop:overflow-hidden backdrop:bg-black/60"
-            onCancel={(event) => {
-                if (release.processing) event.preventDefault();
-            }}
-            onClose={() => release.resetAndClearErrors()}
+        <Unfold
+            label={text.addParty}
+            className="rounded-card border border-border bg-surface-subtle"
+            trigger={(props) => (
+                <Button {...props} variant="secondary" size="sm" leadingIcon={<CrmIcon name="plus" />}>
+                    {text.addParty}
+                </Button>
+            )}
         >
-            <h1 id={`${prefix}-release-title`} className="mb-4 font-serif text-2xl leading-tight text-foreground">
-                {text.release}
-            </h1>
-            <form className="space-y-3" onSubmit={editor.submitClearance}>
-                <JustificationField editor={editor} />
-                {editor.clearanceError && (
-                    <p role="alert" className="font-medium text-danger">
-                        {editor.clearanceError}
-                    </p>
-                )}
-                <div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="ghost" disabled={busy} onClick={() => dialog.current?.close()}>
-                        {text.cancel}
-                    </Button>
-                    <button type="submit" className={crmButton} disabled={busy}>
-                        {text.saveClearance}
-                    </button>
-                </div>
-            </form>
-        </dialog>
+            {(close) => <AddPartyForm editor={editor} close={close} />}
+        </Unfold>
     );
 }
 
-function EditorBody({ editor }: Model) {
-    const { state, busy } = editor;
-    if (!state) return null;
-    const report = state.report;
+function ClearanceForm({ editor, id }: Model & { id: string }) {
+    const { release, clearanceError } = editor;
+    return (
+        <form id={id} className="space-y-4" onSubmit={editor.submitClearance}>
+            <FormField
+                id={`${id}-justification`}
+                label={text.justification}
+                hint={text.justificationHelp}
+                error={release.errors.justification}
+                required
+            >
+                <Textarea
+                    ref={editor.justificationField}
+                    value={release.data.justification}
+                    onChange={(event) => release.setData('justification', event.target.value)}
+                    minLength={20}
+                    maxLength={2000}
+                />
+            </FormField>
+            {clearanceError && (
+                <Notice tone="danger" role="alert">
+                    {clearanceError}
+                </Notice>
+            )}
+        </form>
+    );
+}
+
+/** Stays open while it saves: neither Escape nor a click outside loses the justification. */
+function Clearance({ editor, report }: Model & { report: Report }) {
+    const [open, setOpen] = useState(false);
+    const { release, prefix } = editor;
+    const id = `${prefix}-release`;
+    const close = () => {
+        if (release.processing) return;
+        setOpen(false);
+        release.resetAndClearErrors();
+    };
+    const start = () => {
+        editor.startClearance(report.snapshot, () => setOpen(false));
+        setOpen(true);
+    };
+    const footer = (
+        <>
+            <Button variant="secondary" onClick={close}>
+                {text.cancel}
+            </Button>
+            <Button type="submit" form={id} loading={release.processing}>
+                {text.saveClearance}
+            </Button>
+        </>
+    );
     return (
         <>
-            <PartyList editor={editor} />
-            {state.editable && <AddPartyForm editor={editor} />}
-            <button type="button" className={crmButton} ref={editor.checkButton} disabled={busy} onClick={editor.check}>
-                {text.check}
-            </button>
-            {report && <ConflictResults report={report} />}
-            {report?.unresolved && report.can_clear && (
-                <button type="button" className={crmButton} disabled={busy} onClick={editor.openClearance}>
-                    {text.release}
-                </button>
-            )}
+            <Button size="sm" variant="secondary" disabled={editor.busy} onClick={start}>
+                {text.release}
+            </Button>
+            <Dialog open={open} onClose={close} closeOnBackdrop={false} title={text.release} footer={footer}>
+                <ClearanceForm editor={editor} id={id} />
+            </Dialog>
         </>
     );
 }
 
-export function ConflictEditor({ opportunityId, onChecked }: { opportunityId: number; onChecked?: () => void }) {
-    const editor = useConflictEditor(opportunityId, onChecked);
+function CheckButton({ editor }: Model) {
+    if (!editor.state) return null;
     return (
-        <div ref={editor.load} className="space-y-3 pt-2 text-sm text-foreground">
+        <Button variant="secondary" size="sm" ref={editor.checkButton} loading={editor.checking} onClick={editor.check}>
+            {text.check}
+        </Button>
+    );
+}
+
+type EditorProps = {
+    opportunityId: number;
+    /** Why the server has just refused to win the opportunity; it stands until the next check. */
+    refused?: ConflictBlock | null;
+    onChecked?: () => void;
+};
+
+function CheckResult({ editor, refused }: Model & Pick<EditorProps, 'refused'>) {
+    const report = refused ?? editor.state?.report;
+    if (!report) return null;
+    const clearance = report.unresolved && report.can_clear && <Clearance editor={editor} report={report} />;
+    return (
+        <div tabIndex={-1} data-autofocus={refused ? '' : undefined} className="outline-none">
+            <ConflictResults report={report} message={refused?.message} action={clearance || undefined} />
+        </div>
+    );
+}
+
+/** The opposing parties of one opportunity, the check for conflicts of interest and its clearance. */
+export function ConflictEditor({ opportunityId, refused, onChecked }: EditorProps) {
+    const editor = useConflictEditor(opportunityId, onChecked);
+    const heading = `${editor.prefix}-title`;
+    return (
+        <section ref={editor.load} aria-labelledby={heading} className="space-y-3 text-sm text-foreground">
+            <div className="flex min-h-8 items-center justify-between gap-3">
+                <h3 id={heading} className="font-semibold">
+                    {text.details}
+                </h3>
+                <CheckButton editor={editor} />
+            </div>
             {editor.error && (
-                <p role="alert" className="font-medium text-danger">
+                <Notice tone="danger" role="alert">
                     {editor.error}
+                </Notice>
+            )}
+            {!editor.state && !editor.error && (
+                <p role="status" className="text-foreground-muted">
+                    {text.loading}
                 </p>
             )}
-            {!editor.state && !editor.error && <p role="status">{text.loading}</p>}
-            <EditorBody editor={editor} />
-            <ClearanceDialog editor={editor} />
-        </div>
+            {editor.state && <PartyList editor={editor} />}
+            {editor.state?.editable && <AddParty editor={editor} />}
+            <CheckResult editor={editor} refused={refused} />
+        </section>
     );
 }

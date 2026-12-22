@@ -1,5 +1,6 @@
 // App shells (#208, #95): ErpLayout and PortalLayout on the design-system primitives.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
@@ -186,6 +187,17 @@ function renderPortal(props, flash) {
     setPage({ url: '/portal', props: { flash } });
     return mount(h(PortalLayout, { title: 'Meus processos', firmName: 'Souza Advogados', ...props }, 'Conteúdo'));
 }
+
+/* Some pages record who saw a sealed case when they are requested, so one loaded early is a false record (#402). */
+await test('ErpLayout: a page is requested when someone opens it, never when they point at its link', () => {
+    const root = new URL('../resources/js/', import.meta.url);
+    const loadsEarly = readdirSync(root, { recursive: true }).filter(
+        (path) =>
+            /\.tsx?$/.test(path) &&
+            /\sprefetch[=\s/>]|\.prefetch\(|usePrefetch/.test(readFileSync(new URL(path, root), 'utf8')),
+    );
+    assert.deepEqual(loadsEarly, []);
+});
 
 await test('PortalLayout: flash banner, links, logout forms, glass header and solid main', async () => {
     const view = await renderPortal({ authenticated: true, contactName: 'Maria Cliente' }, { status: 'Dados salvos.' });

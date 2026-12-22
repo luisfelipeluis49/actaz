@@ -1,6 +1,6 @@
 import { checklistKinds, checklistText as text, funnelText, practiceAreas } from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
-import type { TemplateItem } from './IntakeChecklists';
+import type { TemplateItem } from './contact/IntakeChecklists';
 import {
     type ChecklistTemplateFormModel,
     type DraftItem,

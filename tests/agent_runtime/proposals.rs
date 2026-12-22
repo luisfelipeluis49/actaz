@@ -11,7 +11,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 /// A user holding `agentes.usar` + `law.cases.view` but WITHOUT `agenda.manage`, `law.vault.manage`, `law.memory.manage`.
-async fn limited_proposer(firm_id: i64) -> laravel::Result<User> {
+pub(super) async fn limited_proposer(firm_id: i64) -> laravel::Result<User> {
     let limited_profile = create!(Profile {
         name: "Agentes Sem Escrita".to_string(),
         label_pt: "Agentes Sem Escrita".to_string(),
@@ -101,7 +101,7 @@ async fn call_proposal_tool(
 }
 
 /// Every proposal tool call must be accepted (`ok`); permission is only checked on approval.
-async fn propose_all(
+pub(super) async fn propose_all(
     user: &User,
     ids: (i64, i64, i64),
     case_id: i64,
@@ -119,7 +119,7 @@ async fn propose_all(
     Ok(())
 }
 
-fn admin_proposal_specs(case_id: i64) -> Vec<(&'static str, serde_json::Value)> {
+pub(super) fn admin_proposal_specs(case_id: i64) -> Vec<(&'static str, serde_json::Value)> {
     vec![
         (
             "propose_case_task",
@@ -167,7 +167,7 @@ fn limited_proposal_specs(case_id: i64) -> Vec<(&'static str, serde_json::Value)
     ]
 }
 
-async fn proposals_of_run(run_id: i64) -> laravel::Result<Vec<AgentProposal>> {
+pub(super) async fn proposals_of_run(run_id: i64) -> laravel::Result<Vec<AgentProposal>> {
     AgentProposal::query()
         .filter(AgentProposal::run_id.eq(run_id))
         .order_by(AgentProposal::id.asc())
@@ -185,6 +185,7 @@ async fn post_proposal_action(
         "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/{action}"
     ))
     .json(json!({}))
+    .header("x-inertia", "true")
     .acting_as(actor)
     .await
 }

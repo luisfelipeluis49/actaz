@@ -1,6 +1,6 @@
 /** What an action will do, in short lines: every field we know by its name, never the raw data. */
 import { assistantText as text } from '../../i18n/assistente';
-import { interactionDirections, interactionKinds } from '../../i18n/crm';
+import { interactionDirections, interactionKinds } from '../../i18n/crm-contact';
 import { vaultPtBR } from '../../i18n/vault';
 import type { AgentProposal, AgentRun } from './types';
 

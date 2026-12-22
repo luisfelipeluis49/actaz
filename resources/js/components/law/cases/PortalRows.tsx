@@ -1,147 +1,233 @@
-import { router } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
-import { Button, Input, Textarea } from '@/components/ui';
+import { Badge, Button, DateBlock, FormField, Input, Notice, Textarea } from '@/components/ui';
 
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { portalStrings } from '../../../i18n/portal';
-import type { PortalPublicationRow, PortalRequirementRow } from '../CasePortalPanel';
+import type { PortalDeadlineRow, PortalPublicationRow, PortalRequirementRow } from '../CasePortalPanel';
+import CheckLine from './CheckLine';
+import DateRow from './DateRow';
+import FormFromButton, { FormEnd } from './FormFromButton';
 
-/** Native checkbox in the token palette. */
-export const checkboxClass = 'ax-focus-ring size-4 rounded border-border-strong accent-primary';
+const t = portalStrings.erp;
 
-const itemClass = 'space-y-2 rounded-control border border-border bg-surface p-3 text-xs';
-const compactControl = 'h-auto! px-2.5! py-1.5! text-xs!';
+const VisibleBadge = () => <Badge tone="success">Visível ao cliente</Badge>;
 
-function usePublicationPortal(caseId: number, pub: PortalPublicationRow) {
-    const [visible, setVisible] = useState(pub.portal_visible);
-    const [summary, setSummary] = useState(pub.portal_summary ?? '');
+/** One deadline of the case, shown to or hidden from the client. */
+export function DeadlinePortalRowItem({ caseId, deadline }: { caseId: number; deadline: PortalDeadlineRow }) {
+    const { id, title, fatal_deadline, portal_visible } = deadline;
     const [saving, setSaving] = useState(false);
-    const save = (e: FormEvent) => {
-        e.preventDefault();
-        setSaving(true);
+    const toggle = () =>
         router.put(
-            `/erp/juridico/cases/${caseId}/publicacoes/${pub.id}/portal`,
-            { portal_visible: visible, portal_summary: summary },
-            { preserveScroll: true, onFinish: () => setSaving(false) },
+            `/erp/juridico/cases/${caseId}/prazos/${id}/portal`,
+            { portal_visible: !portal_visible },
+            { preserveScroll: true, onStart: () => setSaving(true), onFinish: () => setSaving(false) },
         );
+    return (
+        <DateRow
+            date={fatal_deadline}
+            title={title}
+            detail={<span className="tabular-nums">Fatal {formatIsoDateBR(fatal_deadline)}</span>}
+            end={
+                <>
+                    {portal_visible && <VisibleBadge />}
+                    <Button variant="secondary" size="sm" onClick={toggle} loading={saving} loadingLabel="Salvando…">
+                        {portal_visible ? t.hideFromPortal : t.showInPortal}
+                    </Button>
+                </>
+            }
+        />
+    );
+}
+
+function PublicationForm({ caseId, pub, onDone }: { caseId: number; pub: PortalPublicationRow; onDone: () => void }) {
+    const form = useForm({ portal_visible: pub.portal_visible, portal_summary: pub.portal_summary ?? '' });
+    const { data, setData, errors, processing } = form;
+    const save = (event: FormEvent) => {
+        event.preventDefault();
+        form.put(`/erp/juridico/cases/${caseId}/publicacoes/${pub.id}/portal`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
-    return { visible, setVisible, summary, setSummary, saving, save };
+    return (
+        <form onSubmit={save} className="space-y-4">
+            <FormField
+                label="Resumo para o cliente"
+                hint="Sem o resumo, o andamento não pode ser mostrado."
+                error={errors.portal_summary ?? errors.portal_visible}
+            >
+                <Textarea
+                    rows={3}
+                    maxLength={2000}
+                    value={data.portal_summary}
+                    onChange={(event) => setData('portal_summary', event.target.value)}
+                />
+            </FormField>
+            <CheckLine checked={data.portal_visible} onChange={(value) => setData('portal_visible', value)}>
+                {t.showInPortal}
+            </CheckLine>
+            <FormEnd onCancel={onDone}>
+                <Button type="submit" size="sm" loading={processing} loadingLabel="Salvando…">
+                    {t.saveMovement}
+                </Button>
+            </FormEnd>
+        </form>
+    );
 }
 
 /** Visibility and client-facing summary of one publication on the client portal. */
 export function PublicationPortalRowItem({ caseId, pub }: { caseId: number; pub: PortalPublicationRow }) {
-    const { visible, setVisible, summary, setSummary, saving, save } = usePublicationPortal(caseId, pub);
-
+    const { availability_date, document_type, portal_visible, portal_summary } = pub;
     return (
-        <li className={itemClass}>
-            <div className="font-medium text-foreground tabular-nums">
-                {formatIsoDateBR(pub.availability_date)}
-                {pub.document_type ? ` · ${pub.document_type}` : ''}
-            </div>
-            <form onSubmit={save} className="space-y-2">
-                <label className="flex items-center gap-2 text-foreground">
-                    <input
-                        type="checkbox"
-                        checked={visible}
-                        onChange={(e) => setVisible(e.target.checked)}
-                        className={checkboxClass}
-                    />
-                    {portalStrings.erp.showInPortal}
-                </label>
-                <Textarea
-                    rows={2}
-                    maxLength={2000}
-                    value={summary}
-                    onChange={(e) => setSummary(e.target.value)}
-                    placeholder={portalStrings.erp.movementSummaryPlaceholder}
-                    className={`min-h-0! ${compactControl}`}
-                />
-                <Button type="submit" variant="secondary" size="sm" disabled={saving}>
-                    {portalStrings.erp.saveMovement}
-                </Button>
-            </form>
+        <li className="py-3">
+            <FormFromButton
+                button={portal_summary ? 'Alterar resumo' : 'Escrever resumo'}
+                label={`Resumo do andamento de ${formatIsoDateBR(availability_date)}`}
+                form={(close) => <PublicationForm caseId={caseId} pub={pub} onDone={close} />}
+            >
+                <div className="flex items-start gap-3.5">
+                    <span aria-hidden="true">
+                        <DateBlock date={availability_date} />
+                    </span>
+                    <div className="min-w-0">
+                        <p className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
+                            {document_type ?? 'Publicação'}
+                            {portal_visible && <VisibleBadge />}
+                        </p>
+                        <p className="mt-0.5 text-xs tabular-nums">
+                            Disponibilizada em {formatIsoDateBR(availability_date)}
+                        </p>
+                        {portal_summary && (
+                            <p className="mt-1.5 max-w-[75ch] leading-relaxed whitespace-pre-line text-foreground">
+                                {portal_summary}
+                            </p>
+                        )}
+                    </div>
+                </div>
+            </FormFromButton>
         </li>
     );
 }
 
-function useRequirementPortal(caseId: number, req: PortalRequirementRow) {
-    const [requested, setRequested] = useState(Boolean(req.portal_requested));
-    const [instruction, setInstruction] = useState(req.portal_instruction ?? '');
-    const [dueOn, setDueOn] = useState(req.portal_due_on ?? '');
-    const [clientMessage, setClientMessage] = useState(req.portal_client_message ?? '');
-    const [saving, setSaving] = useState(false);
+type RequestData = {
+    portal_requested: boolean;
+    portal_instruction: string;
+    portal_due_on: string;
+    portal_client_message: string;
+};
 
-    const save = (e: FormEvent) => {
-        e.preventDefault();
-        setSaving(true);
-        router.put(
-            `/erp/juridico/processos/${caseId}/documentos-exigidos/${req.id}/portal`,
-            {
-                portal_requested: requested,
-                portal_instruction: instruction || null,
-                portal_due_on: dueOn || null,
-                portal_client_message: clientMessage || null,
-            },
-            { preserveScroll: true, onFinish: () => setSaving(false) },
-        );
+function useRequestForm(caseId: number, req: PortalRequirementRow, onDone: () => void) {
+    const form = useForm<RequestData>({
+        portal_requested: Boolean(req.portal_requested),
+        portal_instruction: req.portal_instruction ?? '',
+        portal_due_on: req.portal_due_on ?? '',
+        portal_client_message: req.portal_client_message ?? '',
+    });
+    const save = (event: FormEvent) => {
+        event.preventDefault();
+        form.transform((data) => ({
+            portal_requested: data.portal_requested,
+            portal_instruction: data.portal_instruction || null,
+            portal_due_on: data.portal_due_on || null,
+            portal_client_message: data.portal_client_message || null,
+        }));
+        form.put(`/erp/juridico/processos/${caseId}/documentos-exigidos/${req.id}/portal`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
-    const values = { requested, instruction, dueOn, clientMessage, saving };
-    return { values, set: { setRequested, setInstruction, setDueOn, setClientMessage }, save };
+    return { form, save };
 }
 
-type RequirementPortal = ReturnType<typeof useRequirementPortal>;
-
-function DueAndMessage({ values: v, set }: Pick<RequirementPortal, 'values' | 'set'>) {
+function RequestFields({ form }: Pick<ReturnType<typeof useRequestForm>, 'form'>) {
+    const { data, setData, errors } = form;
     return (
-        <div className="flex flex-wrap gap-2">
-            <Input
-                type="date"
-                aria-label={portalStrings.erp.dueOnLabel}
-                value={v.dueOn}
-                onChange={(e) => set.setDueOn(e.target.value)}
-                className={`w-auto! ${compactControl}`}
-            />
-            <Input
-                maxLength={1000}
-                value={v.clientMessage}
-                onChange={(e) => set.setClientMessage(e.target.value)}
-                placeholder={portalStrings.erp.clientMessagePlaceholder}
-                className={`w-auto! min-w-[240px] flex-1 ${compactControl}`}
-            />
+        <div className="grid gap-4 @2xl:grid-cols-[1fr_12rem]">
+            <FormField
+                label="O que o cliente precisa enviar"
+                hint="Por exemplo: frente e verso, em PDF ou foto legível."
+                error={errors.portal_instruction}
+            >
+                <Input
+                    maxLength={1000}
+                    value={data.portal_instruction}
+                    onChange={(event) => setData('portal_instruction', event.target.value)}
+                />
+            </FormField>
+            <FormField label="Até quando (opcional)" error={errors.portal_due_on}>
+                <Input
+                    type="date"
+                    value={data.portal_due_on}
+                    onChange={(event) => setData('portal_due_on', event.target.value)}
+                />
+            </FormField>
+            <FormField
+                label="Se o documento precisar de ajuste (opcional)"
+                hint="O cliente lê isto quando o documento enviado é recusado ou precisa de atenção."
+                error={errors.portal_client_message}
+                className="col-span-full"
+            >
+                <Input
+                    maxLength={1000}
+                    value={data.portal_client_message}
+                    onChange={(event) => setData('portal_client_message', event.target.value)}
+                />
+            </FormField>
         </div>
+    );
+}
+
+function RequestForm({ caseId, req, onDone }: { caseId: number; req: PortalRequirementRow; onDone: () => void }) {
+    const { form, save } = useRequestForm(caseId, req, onDone);
+    const { data, setData, errors, processing } = form;
+    return (
+        <form onSubmit={save} className="@container space-y-4">
+            <CheckLine
+                checked={data.portal_requested}
+                onChange={(value) => setData('portal_requested', value)}
+                hint="Quem tem acesso ao portal recebe um e-mail assim que o pedido é feito."
+            >
+                {t.requestFromClient}
+            </CheckLine>
+            {errors.portal_requested && (
+                <Notice tone="danger" role="alert">
+                    {errors.portal_requested}
+                </Notice>
+            )}
+            <RequestFields form={form} />
+            <FormEnd onCancel={onDone}>
+                <Button type="submit" size="sm" loading={processing} loadingLabel="Salvando…">
+                    {t.saveRequest}
+                </Button>
+            </FormEnd>
+        </form>
     );
 }
 
 /** Asks the client, through the portal, for one required document (#29). */
 export function RequirementPortalRowItem({ caseId, req }: { caseId: number; req: PortalRequirementRow }) {
-    const { values: v, set, save } = useRequirementPortal(caseId, req);
-
+    const { label, portal_requested, portal_due_on, portal_instruction } = req;
     return (
-        <li className={itemClass}>
-            <div className="font-medium text-foreground">{req.label}</div>
-            <form onSubmit={save} className="space-y-2">
-                <label className="flex items-center gap-2 text-foreground">
-                    <input
-                        type="checkbox"
-                        checked={v.requested}
-                        onChange={(e) => set.setRequested(e.target.checked)}
-                        className={checkboxClass}
-                    />
-                    {portalStrings.erp.requestFromClient}
-                </label>
-                <Input
-                    maxLength={1000}
-                    value={v.instruction}
-                    onChange={(e) => set.setInstruction(e.target.value)}
-                    placeholder={portalStrings.erp.instructionPlaceholder}
-                    className={compactControl}
-                />
-                <DueAndMessage values={v} set={set} />
-                <Button type="submit" variant="secondary" size="sm" disabled={v.saving}>
-                    {portalStrings.erp.saveRequest}
-                </Button>
-            </form>
+        <li className="py-3">
+            <FormFromButton
+                button={portal_requested ? 'Alterar pedido' : 'Pedir ao cliente'}
+                label={`Pedido ao cliente: ${label}`}
+                form={(close) => <RequestForm caseId={caseId} req={req} onDone={close} />}
+            >
+                <p className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
+                    {label}
+                    {portal_requested && <Badge tone="info">Pedido ao cliente</Badge>}
+                </p>
+                {portal_requested && (portal_due_on || portal_instruction) && (
+                    <p className="mt-0.5 text-xs">
+                        {[portal_due_on && `Até ${formatIsoDateBR(portal_due_on)}`, portal_instruction]
+                            .filter(Boolean)
+                            .join(' · ')}
+                    </p>
+                )}
+            </FormFromButton>
         </li>
     );
 }

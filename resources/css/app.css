@@ -476,6 +476,18 @@
     inset: 0;
 }
 
+/* The same for content that turns into other content where it stands: part of the surface it is in, so what covers
+   that surface covers the copies too. */
+.ax-echo-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+
 /* A surface that has handed itself to a copy: it stays in the document until React closes it. */
 [data-leaving],
 [data-leaving]::backdrop {
@@ -513,6 +525,33 @@
     to {
         opacity: 0;
     }
+}
+
+@keyframes ax-rise {
+    from {
+        transform: scaleY(0);
+    }
+}
+
+@keyframes ax-widen {
+    from {
+        transform: scaleX(0);
+    }
+}
+
+/* Small charts (#392) grow out of their baseline, and follow their numbers when these change. */
+.ax-bar {
+    transform-origin: 50% 100%;
+    animation: ax-rise var(--ax-duration-move) var(--ax-ease-move) backwards;
+    transition:
+        height var(--ax-duration-move) var(--ax-ease-move),
+        opacity var(--ax-duration-fast) ease-out;
+}
+
+.ax-share {
+    transform-origin: 0% 50%;
+    animation: ax-widen var(--ax-duration-move) var(--ax-ease-move) 120ms backwards;
+    transition: opacity var(--ax-duration-fast) ease-out;
 }
 
 [data-ui-app] dialog::backdrop {
@@ -818,6 +857,71 @@
             0 8px 18px -10px rgb(var(--ax-shadow-color) / 0.7);
     }
 
+    /* The assistant's card on Início (#392): the brand's light on forest. While someone writes to it the
+       light comes closer to the field. */
+    .ax-lit {
+        --ax-ring: var(--ax-highlight);
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        background-color: var(--ax-rail);
+        color: var(--ax-rail-foreground);
+    }
+
+    .ax-lit::before,
+    .ax-lit::after {
+        content: '';
+        position: absolute;
+        z-index: -1;
+        inset: 0;
+        transition: transform 640ms var(--ax-ease-move);
+    }
+
+    .ax-lit::before {
+        background-image: radial-gradient(80% 90% at 100% 0%, rgb(69 216 130 / 0.45), transparent 60%);
+        transform-origin: 100% 0%;
+    }
+
+    .ax-lit::after {
+        background-image: radial-gradient(70% 80% at 0% 100%, rgb(198 240 92 / 0.5), transparent 60%);
+        transform-origin: 0% 100%;
+    }
+
+    .ax-lit:focus-within::before {
+        transform: scale(0.84);
+    }
+
+    .ax-lit:focus-within::after {
+        transform: scale(1.3, 1.12);
+    }
+
+    /* Dark glass in plain CSS: a rim of light above, depth below. */
+    .ax-lit-field,
+    .ax-lit-chip {
+        background-color: rgb(6 30 25 / 0.66);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.16),
+            inset 0 0 0 1px rgb(255 255 255 / 0.1);
+        transition:
+            background-color var(--ax-duration-base) var(--ax-ease-standard),
+            box-shadow var(--ax-duration-base) var(--ax-ease-standard);
+    }
+
+    .ax-lit-field input::placeholder {
+        color: rgb(230 239 224 / 0.76);
+    }
+
+    .ax-lit-field:has(input:focus-visible) {
+        background-color: rgb(6 30 25 / 0.8);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.16),
+            inset 0 0 0 2px var(--ax-highlight);
+    }
+
+    .ax-lit-chip:hover {
+        background-color: rgb(6 30 25 / 0.86);
+    }
+
     :is(.ax-pill-tinted, .ax-pill-clear, .ax-pill-danger):hover:not(:disabled) {
         filter: brightness(1.04);
     }
@@ -886,6 +990,7 @@
     .ax-glass,
     .ax-motion {
         transition-duration: 0ms !important;
+        animation-delay: 0ms !important;
         animation-duration: 0ms !important;
         animation-iteration-count: 1 !important;
         scroll-behavior: auto !important;

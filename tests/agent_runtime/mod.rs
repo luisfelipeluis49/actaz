@@ -14,14 +14,25 @@ use std::sync::Mutex;
 
 mod access;
 mod audit;
+mod catalog;
 mod citations;
 mod concurrency;
+mod contact_context;
 mod erasure;
+mod interruption;
+mod json_answers;
+mod late_results;
+mod panel;
 mod plan;
 mod proposals;
+mod record_links;
 mod rotation;
+mod run_access;
+mod run_control;
+mod run_creation;
 mod runs;
 mod sealed;
+mod seed;
 mod structural_guard;
 mod tools;
 

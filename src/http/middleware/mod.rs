@@ -19,6 +19,15 @@ pub use public_api_auth::require_public_api_token;
 pub use signature_webhook_throttle::throttle_signature_webhook;
 pub use whatsapp_webhook_throttle::throttle_whatsapp_webhook;
 
+/// Keeps every answer of the routes out of caches, refusals and redirects included. The framework sets no
+/// `Cache-Control` on an error.
+#[middleware]
+pub async fn private_no_store(request: Request, next: Next) -> Response {
+    next.run(request)
+        .await
+        .with_header("cache-control", "private, no-store")
+}
+
 #[middleware]
 pub async fn portal_security_headers(request: Request, next: Next) -> Response {
     let response = next.run(request).await;

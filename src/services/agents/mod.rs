@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::services::publications::rate_limiter::Clock;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentMessage {
     pub role: MessageRole,
@@ -86,12 +88,15 @@ pub enum AgentTurn {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CompletionOptions {
+    /// The most the model may write, its thoughts included: a limit they use up brings back a cut or empty answer.
     pub max_output_tokens: Option<u32>,
     pub temperature: Option<f32>,
     pub thinking_level: Option<String>,
     /// Provider-specific structured output mode, e.g. `application/json` plus a JSON schema.
     pub response_mime_type: Option<String>,
     pub response_schema: Option<serde_json::Value>,
+    /// What the request may take, all attempts and models together; 25 s when unset (ADR 0046).
+    pub budget: Option<Duration>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -123,6 +128,22 @@ pub struct AgentCompletion {
     pub usage: Option<TokenUsage>,
     pub request_id: Option<String>,
     pub continuation: Option<ProviderContinuation>,
+}
+
+impl AgentCompletion {
+    /// Whether the model stopped at its output limit, so that the text or the tool calls may miss their end.
+    pub fn is_cut(&self) -> bool {
+        self.finish_reason.as_deref() == Some(CUT_STATUS)
+    }
+
+    /// The completion for a caller that cannot use a cut one.
+    pub fn whole(self) -> Result<Self, LlmError> {
+        if self.is_cut() {
+            Err(LlmError::Incomplete)
+        } else {
+            Ok(self)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +178,8 @@ pub enum LlmError {
     InvalidToolCalls,
     #[error("LLM provider returned an invalid response")]
     InvalidResponse,
+    #[error("LLM provider stopped at the output limit before a usable answer")]
+    Incomplete,
     #[error("LLM provider transport failed")]
     Transport,
     #[error("LLM continuation does not match this provider and model")]
@@ -171,8 +194,42 @@ impl LlmError {
     pub(crate) fn may_fallback(&self) -> bool {
         matches!(
             self,
-            Self::ModelUnavailable | Self::RateLimited { .. } | Self::Timeout | Self::Transport | Self::InvalidResponse
+            Self::ModelUnavailable
+                | Self::RateLimited { .. }
+                | Self::Timeout
+                | Self::Transport
+                | Self::InvalidResponse
+                | Self::Incomplete
         )
+    }
+
+    /// The word stored with a failed call (`agent_messages.finish_reason`): the kind of error, never the provider's
+    /// message.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Transport => "unavailable",
+            Self::Timeout | Self::CallBudgetExceeded => "timeout",
+            Self::RateLimited { .. } => "rate_limited",
+            Self::QuotaExhausted { .. } => "quota",
+            Self::NotConfigured | Self::Authentication | Self::BillingRequired => "account",
+            Self::ModelUnavailable => "model_unavailable",
+            Self::RequestInvalid | Self::UnsupportedContentType | Self::ContinuationMismatch => "refused",
+            Self::InvalidToolCalls | Self::InvalidResponse | Self::InvalidEmbedding => "invalid_response",
+            Self::Incomplete => CUT_STATUS,
+        }
+    }
+
+    /// The error code of a run that ended with this error. It decides what the person is told: try again in a few
+    /// minutes, tell the administrator, or neither.
+    pub fn run_error_code(&self) -> &'static str {
+        match self {
+            Self::Transport | Self::Timeout | Self::RateLimited { .. } => "provider_unavailable",
+            Self::NotConfigured | Self::Authentication | Self::BillingRequired | Self::QuotaExhausted { .. } => {
+                "provider_account"
+            }
+            Self::CallBudgetExceeded => "time_budget_exceeded",
+            _ => "provider_error",
+        }
     }
 }
 
@@ -281,5 +338,115 @@ impl LlmProvider for FakeLlmProvider {
     }
 }
 
-/// A common wall-clock budget covers every configured chat-model fallback attempt.
+/// The status of an interaction that stopped at its output limit.
+const CUT_STATUS: &str = "incomplete";
+
+/// What a request may take by default, all attempts and models together: somebody waits for the page (ADR 0046).
 pub(crate) const PROVIDER_CALL_BUDGET: Duration = Duration::from_secs(25);
+/// The same for a request from a job of two minutes: nobody waits for a page.
+pub(crate) const JOB_CALL_BUDGET: Duration = Duration::from_secs(60);
+
+/// How often one model is asked when the error may pass by itself.
+const ATTEMPTS_PER_MODEL: u32 = 3;
+/// A longer `Retry-After` is not worth the wait.
+const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// Plans the attempts of one request: which model is asked next, for how long, and when to give up (ADR 0046).
+pub(crate) struct Attempts<'a> {
+    clock: &'a dyn Clock,
+    models: Vec<String>,
+    current: usize,
+    /// Attempts the current model already failed.
+    failed: u32,
+    ends_at: Duration,
+    /// The longest one attempt may take while others can still follow: 40 % of the budget.
+    share: Duration,
+    /// The other 60 %, all that is left once an attempt hung.
+    rest: Duration,
+}
+
+impl<'a> Attempts<'a> {
+    /// `models` in the order they are asked, at least one.
+    pub(crate) fn new(clock: &'a dyn Clock, models: Vec<String>, budget: Duration) -> Self {
+        let share = budget * 2 / 5;
+        Self {
+            clock,
+            models,
+            current: 0,
+            failed: 0,
+            ends_at: clock.now() + budget,
+            share,
+            rest: budget - share,
+        }
+    }
+
+    pub(crate) fn model(&self) -> &str {
+        &self.models[self.current]
+    }
+
+    /// How long the next attempt may take: its share while others can still follow, then all the time left.
+    pub(crate) fn time(&self) -> Duration {
+        let left = self.left();
+        let may_retry = self.failed + 1 < ATTEMPTS_PER_MODEL && left > self.rest;
+        if self.has_next_model() || may_retry {
+            self.share.min(left)
+        } else {
+            left
+        }
+    }
+
+    /// Prepares the attempt that follows `error`, after a pause when the same model is asked again. Gives the error
+    /// back when none can follow: it does not pass by itself, or the attempts, the models or the time ran out.
+    pub(crate) async fn after(&mut self, error: LlmError) -> Result<(), LlmError> {
+        self.failed += 1;
+        if let Some(pause) = self.pause_before_retry(&error) {
+            self.clock.sleep(pause).await;
+            return Ok(());
+        }
+        if error.may_fallback() && self.has_next_model() && !self.left().is_zero() {
+            self.current += 1;
+            self.failed = 0;
+            return Ok(());
+        }
+        Err(error)
+    }
+
+    /// The pause before the same model is asked again. `None` when it should not be: the error does not pass by itself,
+    /// or the attempts or the time ran out. A model that hung is not asked again while another one can answer.
+    fn pause_before_retry(&self, error: &LlmError) -> Option<Duration> {
+        let asked = match error {
+            LlmError::Transport | LlmError::Timeout => Duration::ZERO,
+            LlmError::RateLimited { retry_after_secs } => Duration::from_secs(retry_after_secs.unwrap_or_default()),
+            _ => return None,
+        };
+        if self.failed >= ATTEMPTS_PER_MODEL || asked > LONGEST_RETRY_AFTER {
+            return None;
+        }
+        let pause = with_jitter(asked.max(backoff(self.failed)));
+        let needed = if self.has_next_model() {
+            self.rest
+        } else {
+            self.share / 2
+        };
+        (self.left() >= pause + needed).then_some(pause)
+    }
+
+    fn has_next_model(&self) -> bool {
+        self.current + 1 < self.models.len()
+    }
+
+    fn left(&self) -> Duration {
+        self.ends_at.saturating_sub(self.clock.now())
+    }
+}
+
+/// 1 s after the first failure of a model, then twice as long each time.
+fn backoff(failed: u32) -> Duration {
+    Duration::from_secs(1 << failed.saturating_sub(1))
+}
+
+/// Up to a quarter more, so that requests that failed together do not come back together.
+fn with_jitter(pause: Duration) -> Duration {
+    let random = (uuid::Uuid::new_v4().as_u128() % 1_000) as u32;
+    pause + pause * random / 4_000
+}

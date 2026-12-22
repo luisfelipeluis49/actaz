@@ -48,11 +48,11 @@ An explicit `UserRoutingMode` (`rapido`, `equilibrado`, `raciocinio_profundo`) o
 
 ### 3. Escalation Rules
 
-In `agent_runtime::runner::run_subtask`, if a subtask at tier `T` returns an unusable provider response (`LlmError::InvalidResponse`, `LlmError::InvalidToolCalls`, or empty content with no tool calls) or hits `max_tool_steps` without producing an answer, the runner retries **at most once** (`retry_count = 1`) at the next tier up (`Fast -> Balanced -> Reasoning`), resetting turns to the initial `[system, user]` pair. Escalation never exceeds `firm_settings.max_tier` and never repeats if the previous attempt was already at the cap.
+In `agent_runtime::runner::run_subtask`, if a subtask at tier `T` returns an unusable provider response (`LlmError::InvalidResponse`, `LlmError::InvalidToolCalls`, an answer cut at the output limit, or empty content with no tool calls) or hits `max_tool_steps` without producing an answer, the runner retries **at most once** (`retry_count = 1`) at the next tier up (`Fast -> Balanced -> Reasoning`), resetting turns to the initial `[system, user]` pair. Escalation never exceeds `firm_settings.max_tier` and never repeats if the previous attempt was already at the cap.
 
 ### 4. Relation to ADR 0046 Provider Fallbacks
 
-Rate-limit (`429`) and `model_not_found` fallbacks across `GEMINI_CHAT_MODELS` remain inside `GeminiProvider` (ADR 0046). The runtime compares `completion.model` against the configured primary model for the chosen tier and records `fallback_used = true` on `agent_messages` when a fallback model served the request.
+Repeated attempts and the fallback to another model remain inside `GeminiProvider` (ADR 0046). By default the Fast model follows the Balanced and the Reasoning one; `GEMINI_CHAT_MODELS` replaces it. The runtime compares `completion.model` against the configured primary model for the chosen tier and records `fallback_used = true` on `agent_messages` when a fallback model served the request.
 
 ### 5. Firm Limits, Monthly Usage Accounting, and Optional Classifier
 
@@ -69,7 +69,7 @@ Rate-limit (`429`) and `model_not_found` fallbacks across `GEMINI_CHAT_MODELS` r
 ### 6. Audit Fields (`2026_12_06_000710_add_agent_model_routing`)
 
 - `agent_runs.routing_mode` records the user-selected mode (`automatico`, `rapido`, `equilibrado`, `raciocinio_profundo`).
-- `agent_messages` gains `requested_tier`, `routing_purpose`, `routing_reason_code`, `routing_capped`, `routing_degraded`, `routing_escalated`, and `fallback_used`. Failed and timed-out LLM calls (`classify_prompt`, `run_orchestrator`, `call_subtask_llm`, `run_synthesiser`, including failed first attempts before escalation) also insert an `agent_messages` row with empty content, `finish_reason = 'error' | 'timeout'`, `latency_ms`, and the full `RoutingDecision` metadata.
+- `agent_messages` gains `requested_tier`, `routing_purpose`, `routing_reason_code`, `routing_capped`, `routing_degraded`, `routing_escalated`, and `fallback_used`. Failed and timed-out LLM calls (`classify_prompt`, `run_orchestrator`, `call_subtask_llm`, `run_synthesiser`, including failed first attempts before escalation) also insert an `agent_messages` row with empty content, the word of the error as `finish_reason` (ADR 0046), `latency_ms`, and the full `RoutingDecision` metadata.
 - `ai_usage_events` (`firm_id`, `purpose`, `tier`, `model`, `total_tokens`, `created_at`) records append-only token accounting for provider calls outside the agent runtime (`transcricao`, `validacao_documento`).
 - `AssistenteAudit` and the JSON/CSV exports in `agent_audits.rs` expose these fields with pt-BR labels.
 

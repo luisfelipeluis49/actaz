@@ -1,15 +1,32 @@
 /** Inert, anonymous copies: what the eye still sees while React's tree is already in its final state. */
 
 /** Drops what would make a copy count as the real thing: ids, field names, live-region roles, glass hosts. */
-const IDENTITY = ['id', 'name', 'for', 'role', 'aria-live', 'aria-labelledby', 'aria-describedby', 'autofocus'];
+const IDENTITY = [
+    'id',
+    'name',
+    'for',
+    'role',
+    'aria-live',
+    'aria-labelledby',
+    'aria-describedby',
+    'autofocus',
+    'popover',
+];
 const GLASS = ['data-glass-host', 'data-glass-ready', 'data-glass-popup'];
 
-function anonymize(copy: HTMLElement) {
-    for (const element of [copy, ...copy.querySelectorAll('*')]) {
+/** Only for the eye. The attribute too: drawings have no `inert` property. */
+function makeInert(element: HTMLElement) {
+    element.setAttribute('aria-hidden', 'true');
+    element.setAttribute('inert', '');
+    element.inert = true;
+}
+
+export function anonymize(copy: HTMLElement): void {
+    for (const element of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) {
         for (const name of [...IDENTITY, ...GLASS]) element.removeAttribute(name);
+        element.style?.removeProperty('view-transition-name');
     }
-    copy.setAttribute('aria-hidden', 'true');
-    copy.inert = true;
+    makeInert(copy);
 }
 
 /** What a clone does not carry over by itself: the choice in a select and scroll offsets. */
@@ -50,6 +67,7 @@ export function copyOf(source: HTMLElement): { copy: HTMLElement; restore: () =>
 
 /** The look of a control stretched over a surface that grows out of it, or lands in it. */
 export function ghostOf(control: HTMLElement): HTMLElement {
+    copied.add(control);
     const ghost = control.cloneNode(true) as HTMLElement;
     anonymize(ghost);
     ghost.querySelectorAll('canvas').forEach((canvas) => canvas.remove());
@@ -57,15 +75,41 @@ export function ghostOf(control: HTMLElement): HTMLElement {
     return ghost;
 }
 
-/** A layer over everything, dialogs included, for copies on their way out. */
-export function exitLayer(): HTMLElement {
+function inertLayer(className: string): HTMLElement {
     const layer = document.createElement('div');
-    layer.className = 'ax-exit-layer';
+    layer.className = className;
+    makeInert(layer);
+    return layer;
+}
+
+/** A layer over everything, dialogs included, for copies of surfaces on their way out. */
+export function exitLayer(): HTMLElement {
+    const layer = inertLayer('ax-exit-layer');
     layer.dataset.uiApp = '';
-    layer.setAttribute('aria-hidden', 'true');
     layer.setAttribute('popover', 'manual');
-    layer.inert = true;
     document.body.append(layer);
     layer.showPopover?.();
     return layer;
+}
+
+/**
+ * The layer for copies of what an element's own surface showed. It is part of that surface, so the shell, panels and
+ * dialogs in front of the element stay in front of its copies too. `box` holds it closer: what cuts the box cuts them.
+ */
+export function layerOver(element: Element, box?: HTMLElement | null): HTMLElement {
+    const surface = box ?? element.closest<HTMLElement>('dialog, [popover], [data-soft]');
+    if (!surface) return exitLayer();
+    const current = surface.querySelector<HTMLElement>(':scope > .ax-echo-layer');
+    if (current) return current;
+    const layer = inertLayer('ax-echo-layer');
+    if (box) layer.style.position = 'relative';
+    surface.append(layer);
+    return layer;
+}
+
+/** Takes a copy away, and its layer with the last one. */
+export function discard(copy: HTMLElement): void {
+    const layer = copy.parentElement;
+    copy.remove();
+    if (layer?.childElementCount === 0) layer.remove();
 }

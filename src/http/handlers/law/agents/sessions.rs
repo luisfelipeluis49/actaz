@@ -57,8 +57,9 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     gemini: Section<Gemini>,
     legal_workflows_cfg: Section<LegalWorkflows>,
+    client: Client,
     request: SecureMultipartRequest,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(AgentSessionPolicy::create, ctx.firm.id).await?;
 
@@ -71,13 +72,16 @@ pub async fn store(
 
     let firm_id = ctx.firm.id;
     let workflows_enabled = legal_workflows_cfg.enabled;
-    let (session_id, run_id) =
-        Box::pin(prepare_and_create_session(&user, &ctx.firm, workflows_enabled, request)).await?;
+    let created = Box::pin(prepare_and_create_session(&user, &ctx.firm, workflows_enabled, request)).await?;
     drop(ctx);
 
+    let run_id = created.run_id;
     Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
 
-    Ok(Redirect::to(format!("{BASE_PATH}/{session_id}")))
+    let page = session_page(created.session_id);
+    client
+        .answer_run(&user, firm_id, run_id, StatusCode::CREATED, page)
+        .await
 }
 
 fn session_item(s: AgentSession) -> Value {
@@ -142,7 +146,7 @@ async fn prepare_and_create_session(
     firm: &crate::models::Firm,
     legal_workflows_enabled: bool,
     request: SecureMultipartRequest,
-) -> laravel::Result<(i64, i64)> {
+) -> laravel::Result<CreatedRun> {
     let firm_id = firm.id;
     let req = Box::pin(parse_run_request(
         firm,
@@ -150,60 +154,31 @@ async fn prepare_and_create_session(
         "Descreva a tarefa ou pergunta para o Assistente.",
     ))
     .await?;
-    let legal_case_id = parse_optional_case_id(req.upload.fields.get("legal_case_id").map(String::as_str))?;
-    let workflow_spec = resolve_workflow_spec(
-        req.upload.fields.get("workflow_key").map(String::as_str),
-        legal_workflows_enabled,
-        legal_case_id,
-    )?;
-    let linked_case = find_linked_case(user, firm_id, legal_case_id).await?;
-    let prepared_docs = prepare_attachments(firm_id, req.upload.files, linked_case.as_ref()).await?;
-    let created = create_session_and_run(
-        user,
+    let field = |name: &str| req.upload.fields.get(name).map(String::as_str);
+    let new_session = NewSession {
         firm_id,
-        legal_case_id,
-        (req.prompt, req.routing_mode),
-        workflow_spec,
-        &prepared_docs,
-    )
-    .await?;
-    record_workflow_started(firm_id, user.id, created.1, workflow_spec).await?;
+        user_id: user.id,
+        legal_case_id: parse_optional_id(field("legal_case_id"), "legal_case_id", "Processo inválido.")?,
+        contact_id: parse_optional_id(field("contact_id"), "contact_id", "Contato inválido.")?,
+    };
+    let workflow = resolve_workflow_spec(
+        field("workflow_key"),
+        legal_workflows_enabled,
+        new_session.legal_case_id,
+    )?;
+    let linked_case = find_linked_case(user, firm_id, new_session.legal_case_id).await?;
+    ensure_contact_visible(user, firm_id, new_session.contact_id).await?;
+    let files = prepare_attachments(firm_id, req.upload.files, linked_case.as_ref()).await?;
+    let new_request = NewRequest {
+        prompt: req.prompt,
+        routing_mode: req.routing_mode,
+        workflow,
+        files: &files,
+    };
+    let created = start_session(new_session, new_request).await;
+    let created = finish_run_creation(firm_id, &files, created).await?;
+    record_workflow_started(firm_id, user.id, created.run_id, workflow).await?;
     Ok(created)
-}
-
-async fn create_session_and_run(
-    user: &User,
-    firm_id: i64,
-    legal_case_id: Option<i64>,
-    (prompt, routing_mode): (String, UserRoutingMode),
-    workflow_spec: Option<&'static LegalWorkflowSpec>,
-    prepared_docs: &[vault::PreparedDocument],
-) -> laravel::Result<(i64, i64)> {
-    let title_preview: String = prompt.chars().take(80).collect();
-    let tx_result = db::transaction(async |tx| {
-        let session = create!(AgentSession {
-            firm_id: firm_id,
-            user_id: user.id,
-            legal_case_id: legal_case_id,
-            title_encrypted: title_preview,
-        })
-        .await?;
-        let new_run = NewRun {
-            firm_id,
-            user_id: user.id,
-            session_id: session.id,
-            legal_case_id,
-            prompt,
-            routing_mode,
-            workflow_key: workflow_spec.map(|s| s.key.to_string()),
-            prompt_version: workflow_spec.map(|s| s.prompt_version.to_string()),
-            prepared_docs,
-        };
-        let (run_id, doc_ids) = insert_run(tx, new_run).await?;
-        Ok(((session.id, run_id), doc_ids))
-    })
-    .await;
-    finish_run_transaction(firm_id, prepared_docs, tx_result).await
 }
 
 async fn record_workflow_started(

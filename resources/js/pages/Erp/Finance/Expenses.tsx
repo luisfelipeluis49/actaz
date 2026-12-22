@@ -1,99 +1,128 @@
-import { Head, Link, usePage } from '@inertiajs/react';
-import { useMemo } from 'react';
-import ErpLayout from '../../../layouts/ErpLayout';
-import { Notice, PageHeader } from '../../../components/finance/part-a/shared';
-import { CreateExpenseForm } from '../../../components/finance/part-a/expenses/CreateExpenseForm';
-import { ExpenseList } from '../../../components/finance/part-a/expenses/ExpenseList';
+import { Head, usePage } from '@inertiajs/react';
+import { useState } from 'react';
+
+import { ExpenseDialogs, type OpenExpenseTask } from '../../../components/finance/part-a/expenses/ExpenseDialogs';
 import {
-    eligibleForReimbursement,
-    ReimbursementRequestSection,
-} from '../../../components/finance/part-a/expenses/ReimbursementRequest';
-import type { Account, Category, Expense } from '../../../components/finance/part-a/expenses/types';
+    ExpensesFilterBar,
+    expensesSummary,
+    useExpenseFilters,
+} from '../../../components/finance/part-a/expenses/ExpensesHead';
+import { ExpensesTable } from '../../../components/finance/part-a/expenses/ExpensesTable';
+import { EXPENSES_URL, type ExpensesPage, isChargeable } from '../../../components/finance/part-a/expenses/types';
+import { ReceiptIcon } from '../../../components/finance/part-b/icons';
+import { Pager } from '../../../components/finance/part-b/Pager';
+import { useFinanceAccess } from '../../../components/finance/part-b/permissions';
+import CaseTabs from '../../../components/law/cases/CaseTabs';
+import { Button, EmptyState, type Filters, Menu } from '../../../components/ui';
+import ErpLayout from '../../../layouts/ErpLayout';
 
-type Props = {
-    firm: { name: string };
-    expenses: Expense[];
-    page: number;
-    per_page: number;
-    total: number;
-    total_cents: string;
-    accounts: Account[];
-    categories: Category[];
-    case_id: number | null;
-    contact_id: number | null;
-    can_manage: boolean;
-    can_log: boolean;
-    is_case_context: boolean;
-};
-
-const navLink = 'ax-focus-ring rounded-control text-foreground underline underline-offset-4';
-
-function ExpensesHeader({ isCaseContext }: { isCaseContext: boolean }) {
+function NoExpenses({ filters, onCreate }: { filters: Filters; onCreate?: () => void }) {
+    if (filters.active) {
+        return (
+            <EmptyState
+                icon={<ReceiptIcon />}
+                title="Nenhuma despesa com estes filtros"
+                action={
+                    <Button variant="secondary" onClick={filters.clear}>
+                        Limpar filtros
+                    </Button>
+                }
+            />
+        );
+    }
     return (
-        <PageHeader
-            eyebrow="Financeiro"
-            title="Despesas"
-            navLabel="Navegação financeira"
-            nav={
-                <div className="flex flex-wrap gap-2 text-sm">
-                    <Link className={navLink} href="/erp/financeiro">
-                        Visão financeira
-                    </Link>
-                    <Link className={navLink} href="/erp/financeiro/titulos?kind=receber">
-                        Contas a receber
-                    </Link>
-                </div>
-            }
+        <EmptyState
+            icon={<ReceiptIcon />}
+            title="Nenhuma despesa registrada"
+            action={onCreate && <Button onClick={onCreate}>Registrar despesa</Button>}
         >
-            {isCaseContext && <p className="text-sm text-foreground-muted">Despesas vinculadas a este processo.</p>}
-        </PageHeader>
+            Custas, certidões e deslocamentos ficam aqui até o reembolso.
+        </EmptyState>
     );
 }
 
-function listProps(props: Props) {
-    return {
-        expenses: props.expenses,
-        accounts: props.accounts,
-        categories: props.categories,
-        currentPage: props.page,
-        perPage: props.per_page,
-        filteredTotal: props.total,
-        totalCents: props.total_cents,
-        contactId: props.contact_id,
-        canManage: props.can_manage,
-        canLog: props.can_log,
-        isCaseContext: props.is_case_context,
+function Pages({ page, filters }: { page: ExpensesPage; filters: Filters }) {
+    const { page: current, per_page: size, total } = page;
+    const address = (to: number) => {
+        const chosen = Object.entries(filters.values).filter(([, value]) => value !== '');
+        return `${EXPENSES_URL}?${new URLSearchParams([...chosen, ['page', String(to)]])}`;
     };
+    return (
+        <Pager
+            label="Páginas de despesas"
+            page={current}
+            lastPage={Math.ceil(total / size)}
+            href={address}
+            summary={`${(current - 1) * size + 1} a ${Math.min(current * size, total)} de ${total}`}
+        />
+    );
 }
 
-export default function Expenses(props: Props) {
-    const { firm, expenses, accounts, categories, can_manage, can_log, is_case_context } = props;
-    const page = usePage<{ flash?: { status?: string } }>();
-    const filteredEligible = useMemo(() => eligibleForReimbursement(expenses), [expenses]);
+type ActionsProps = { page: ExpensesPage; onTask: (task: OpenExpenseTask) => void };
+
+function Actions({ page, onTask }: ActionsProps) {
+    const charge = page.can_manage && page.expenses.some(isChargeable);
     return (
-        <ErpLayout firmName={firm.name} title="Despesas de processos">
-            <Head title="Despesas de processos" />
-            <main className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:px-8">
-                <ExpensesHeader isCaseContext={is_case_context} />
-                {page.props.flash?.status && (
-                    <Notice tone="success" role="status">
-                        {page.props.flash.status}
-                    </Notice>
-                )}
-                {can_log && (
-                    <CreateExpenseForm
-                        accounts={accounts}
-                        categories={categories}
-                        caseId={props.case_id}
-                        canManage={can_manage}
-                        isCaseContext={is_case_context}
-                    />
-                )}
-                {can_manage && filteredEligible.length > 0 && (
-                    <ReimbursementRequestSection eligible={filteredEligible} />
-                )}
-                <ExpenseList {...listProps(props)} />
-            </main>
+        <>
+            {charge && (
+                <Menu
+                    label="Mais ações"
+                    trigger={<Button variant="secondary">Mais</Button>}
+                    items={[{ label: 'Cobrar despesas do cliente', onSelect: () => onTask({ task: 'charge' }) }]}
+                />
+            )}
+            {page.can_log && <Button onClick={() => onTask({ task: 'new' })}>Registrar despesa</Button>}
+        </>
+    );
+}
+
+type ListProps = { page: ExpensesPage; filters: Filters; ofCase: number | null; onTask: ActionsProps['onTask'] };
+
+function List({ page, filters, ofCase, onTask }: ListProps) {
+    const { expenses, accounts, can_manage: canManage, can_log: canLog } = page;
+    if (expenses.length === 0) {
+        return <NoExpenses filters={filters} onCreate={canLog ? () => onTask({ task: 'new' }) : undefined} />;
+    }
+    return (
+        <>
+            <ExpensesTable
+                {...{ expenses, accounts, canManage, canLog }}
+                showCase={ofCase === null}
+                onTask={(task, { id }) => onTask({ task, id })}
+            />
+            <Pages page={page} filters={filters} />
+        </>
+    );
+}
+
+export default function Expenses(page: ExpensesPage) {
+    const [open, setOpen] = useState<OpenExpenseTask>(null);
+    const { canView } = useFinanceAccess();
+    const filters = useExpenseFilters();
+    /* The same list, inside the case it is about: there the case is not a choice. */
+    const ofCase = usePage().url.startsWith('/erp/juridico/cases/') ? page.case_id : null;
+    const title = ofCase === null ? 'Despesas de processos' : 'Despesas do processo';
+    const elsewhere = ofCase === null && (filters.active || page.page > 1);
+    return (
+        <ErpLayout
+            firmName={page.firm.name}
+            title={title}
+            description={expensesSummary(page, ofCase !== null)}
+            actions={<Actions page={page} onTask={setOpen} />}
+        >
+            <Head title={`${title} · ActaZ`} />
+            {ofCase !== null && <CaseTabs caseId={ofCase} current="despesas" showExpenses showFees={canView} />}
+            <div className="space-y-6">
+                {ofCase === null && <ExpensesFilterBar filters={filters} page={page} />}
+                <List page={page} filters={filters} ofCase={ofCase} onTask={setOpen} />
+            </div>
+            <ExpenseDialogs
+                open={open}
+                page={page}
+                caseId={ofCase}
+                onClose={() => setOpen(null)}
+                showNew={elsewhere ? filters.clear : undefined}
+            />
         </ErpLayout>
     );
 }

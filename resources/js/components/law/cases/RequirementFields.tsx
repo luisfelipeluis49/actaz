@@ -19,46 +19,45 @@ interface Props {
     /** Prefix for the control ids (`doc-req` for the new requirement). */
     idPrefix: string;
     data: RequirementData;
+    errors: Partial<Record<keyof RequirementData, string>>;
     setField: (field: keyof RequirementData, value: string) => void;
     expectedKinds: ExpectedKindOption[];
     contacts: CaseContactOption[];
-    /** Placeholders are shown on the "new requirement" form only. */
-    placeholders?: boolean;
 }
 
 /** Label, expected kind, maximum age and holder of a required document (add and edit forms). */
-export default function RequirementFields({ idPrefix, data, setField, expectedKinds, contacts, placeholders }: Props) {
+export default function RequirementFields({ idPrefix, data, errors, setField, expectedKinds, contacts }: Props) {
     return (
-        <div className="grid gap-3 sm:grid-cols-2">
-            <FormField id={`${idPrefix}-label`} label={t.labelField} className="sm:col-span-2">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+            <FormField id={`${idPrefix}-label`} label={t.labelField} error={errors.label}>
                 <Input
                     required
-                    placeholder={placeholders ? t.labelPlaceholder : undefined}
+                    placeholder={t.labelPlaceholder}
                     value={data.label}
                     onChange={(e) => setField('label', e.target.value)}
                 />
             </FormField>
-            <FormField id={`${idPrefix}-kind`} label={t.kindField}>
+            <FormField id={`${idPrefix}-kind`} label={t.kindField} error={errors.expected_kind}>
                 <Select
                     value={data.expected_kind}
                     onChange={(e) => setField('expected_kind', e.target.value)}
                     options={expectedKinds}
                 />
             </FormField>
-            <FormField id={`${idPrefix}-age`} label={t.maxAgeField}>
-                <Input
-                    type="number"
-                    min={1}
-                    placeholder={placeholders ? t.maxAgePlaceholder : undefined}
-                    value={data.max_age_days}
-                    onChange={(e) => setField('max_age_days', e.target.value)}
-                />
-            </FormField>
-            <FormField id={`${idPrefix}-contact`} label={t.contactField} className="sm:col-span-2">
+            <FormField id={`${idPrefix}-contact`} label={t.contactField} error={errors.contact_id}>
                 <Select
                     value={data.contact_id}
                     onChange={(e) => setField('contact_id', e.target.value)}
                     options={contacts.map((c) => ({ value: String(c.id), label: c.name }))}
+                />
+            </FormField>
+            <FormField id={`${idPrefix}-age`} label={t.maxAgeField} error={errors.max_age_days}>
+                <Input
+                    type="number"
+                    min={1}
+                    placeholder={t.maxAgePlaceholder}
+                    value={data.max_age_days}
+                    onChange={(e) => setField('max_age_days', e.target.value)}
                 />
             </FormField>
         </div>

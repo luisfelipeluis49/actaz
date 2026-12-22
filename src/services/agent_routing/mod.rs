@@ -3,7 +3,7 @@
 //! Kept outside `src/services/agents/` and strictly data-agnostic: accepts only coarse
 //! routing features, firm settings, and firm-scoped monthly token usage.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use laravel::db;
 use laravel::model::create;

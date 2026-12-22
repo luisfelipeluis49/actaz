@@ -1,5 +1,6 @@
 mod adm_admin;
 mod crm;
+mod law_agents;
 mod law_cases;
 mod law_documents;
 mod law_secrecy;
@@ -10,13 +11,14 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{adm, auth, erp, invites, marketing, portal, site};
 use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake};
-use crate::http::middleware::{portal_security_headers, require_portal_session, secure_upload_csrf};
+use crate::http::middleware::{portal_security_headers, private_no_store, require_portal_session, secure_upload_csrf};
 
 pub fn routes(route: &mut Router) {
     marketing_routes(route);
     site_routes(route);
     portal_routes(route);
     account_routes(route);
+    assistant_routes(route);
     route.fallback(async || laravel::abort(404));
 }
 
@@ -159,4 +161,11 @@ fn account_routes(route: &mut Router) {
         law_secrecy::routes(route);
         adm_admin::routes(route);
     });
+}
+
+/// The header comes before the login check, so a 401 carries it as well (ADR 0083).
+fn assistant_routes(route: &mut Router) {
+    route
+        .middleware((private_no_store, Authenticate))
+        .group(law_agents::routes);
 }

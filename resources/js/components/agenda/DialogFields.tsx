@@ -1,8 +1,9 @@
-import { Button, FormField, Select } from '../ui';
+import { useConfirm, Button, FormField, Select } from '../ui';
+import { WIDE } from '../deadlines/FormDialog';
 import { agendaStrings as t } from './strings';
 import type { Area, CaseOption, MemberOption } from './types';
 
-/** Shared fields and the action row of the task and appointment dialogs (#209). */
+/** Fields and the way out shared by the task and appointment dialogs (#209). */
 
 interface SelectFieldProps<T extends string> {
     id: string;
@@ -14,7 +15,7 @@ interface SelectFieldProps<T extends string> {
 
 export function AreaField({ id, label, value, error, onChange }: SelectFieldProps<Area>) {
     return (
-        <FormField id={id} label={label} error={error}>
+        <FormField id={id} label={label} error={error} required>
             <Select value={value} onChange={(e) => onChange(e.target.value as Area)}>
                 {(Object.keys(t.areas) as Area[]).map((area) => (
                     <option key={area} value={area}>
@@ -43,8 +44,8 @@ export function MemberField({ members, ...props }: SelectFieldProps<string> & { 
 
 export function CaseField({ cases, ...props }: SelectFieldProps<string> & { cases: CaseOption[] }) {
     return (
-        <FormField id={props.id} label={props.label} error={props.error}>
-            <Select value={props.value} onChange={(e) => props.onChange(e.target.value)}>
+        <FormField id={props.id} label={props.label} error={props.error} className={WIDE}>
+            <Select value={props.value} onChange={(e) => props.onChange(e.target.value)} className="truncate">
                 <option value="">{t.task.noCase}</option>
                 {cases.map((legalCase) => (
                     <option key={legalCase.id} value={legalCase.id}>
@@ -56,31 +57,21 @@ export function CaseField({ cases, ...props }: SelectFieldProps<string> & { case
     );
 }
 
-interface ActionsProps {
-    onDelete?: () => void;
-    onCancel: () => void;
-    processing: boolean;
-}
-
-/** Excluir on the left (only when editing), Cancelar and Salvar on the right. Lives inside the form. */
-export function DialogActions({ onDelete, onCancel, processing }: ActionsProps) {
+/** Asks first, on top of the form, and leaves the form as it was when the answer is no. */
+export function DeleteButton({ label, question, onDelete }: { label: string; question: string; onDelete: () => void }) {
+    const confirm = useConfirm();
+    const ask = async () => {
+        const answer = {
+            title: question,
+            description: t.task.cannotUndo,
+            confirmLabel: label,
+            tone: 'danger',
+        } as const;
+        if (await confirm(answer)) onDelete();
+    };
     return (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
-            <div>
-                {onDelete && (
-                    <Button variant="danger" onClick={onDelete}>
-                        {t.actions.delete}
-                    </Button>
-                )}
-            </div>
-            <div className="flex gap-2">
-                <Button variant="secondary" onClick={onCancel}>
-                    {t.actions.cancel}
-                </Button>
-                <Button type="submit" disabled={processing}>
-                    {t.actions.save}
-                </Button>
-            </div>
-        </div>
+        <Button variant="ghost" onClick={ask} className="!text-danger-emphasis">
+            {label}
+        </Button>
     );
 }

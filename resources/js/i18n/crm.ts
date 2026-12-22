@@ -40,6 +40,19 @@ export const crm = {
         'O assunto, a descrição e os resumos das interações são mantidos quando o contato tem uma oportunidade ganha ou um processo vinculado. Nos demais casos, esses dados são apagados.',
 };
 
+export const triageText = {
+    what: 'O lead entra no funil e na lista de entradas.',
+    person: 'Quem procurou o escritório',
+    request: 'O que a pessoa precisa',
+    area: 'Área do assunto',
+    unknownArea: 'Não sei / outro',
+    sensitive:
+        'Evite registrar dados sensíveis desnecessários, como informações de saúde, biometria ou antecedentes criminais.',
+    readAloud: 'Leia ou apresente cada autorização à pessoa e registre somente as que ela conceder.',
+    channel: 'Canal da autorização',
+    cancel: 'Cancelar',
+};
+
 export const contactTypes: Record<string, string> = {
     lead: 'Lead',
     client: 'Cliente',
@@ -73,50 +86,6 @@ export const websiteIntakeOptions = {
     consent_text_version: consentText.version,
 };
 
-export const interactionKinds = {
-    ligacao: 'Ligação',
-    email: 'E-mail',
-    reuniao: 'Reunião',
-    whatsapp: 'WhatsApp',
-    nota: 'Nota',
-    agendamento: 'Agendamento',
-    documentos: 'Documentos',
-};
-
-export const interactionDirections = {
-    entrada: 'Entrada',
-    saida: 'Saída',
-    interna: 'Interna',
-};
-
-export const interactionText = {
-    timeline: 'Histórico de interações',
-    empty: 'Nenhuma interação nesta página.',
-    add: 'Registrar interação',
-    correct: 'Corrigir',
-    correction: 'Correção',
-    corrected: 'Corrigido',
-    saveCorrection: 'Registrar correção',
-    cancelCorrection: 'Cancelar correção',
-    correctionHelp: 'A correção gera um novo registro. O original permanece no histórico.',
-    when: 'Data e hora da interação (horário de Brasília)',
-    direction: 'Direção',
-    summary: 'Resumo',
-    required: 'Preencha os campos obrigatórios.',
-    privacy: 'Registre somente o necessário. Omita dados sensíveis e detalhes de processos em segredo de justiça.',
-    administrative: 'Registre apenas agendamentos, coleta de documentos ou contatos de saída para marcar um horário.',
-    scheduling: 'Contato de saída para agendamento (opcional)',
-    selectKind: 'Selecione um tipo',
-    selectDirection: 'Selecione a direção',
-    restricted: 'Registro restrito',
-    cleared: 'Resumo removido após revogação da autorização.',
-    saved: 'Interação registrada.',
-    correctionSaved: 'Correção registrada.',
-    pagination: 'Páginas do histórico de interações',
-    previous: 'Interações mais recentes',
-    next: 'Interações mais antigas',
-};
-
 export const practiceAreas = {
     civel: 'Cível',
     trabalhista: 'Trabalhista',
@@ -139,8 +108,21 @@ export const lossReasons = {
     outro: 'Outro',
 };
 
+const listOf = new Intl.ListFormat('pt-BR', { type: 'conjunction' });
+
 export const funnelText = {
     title: 'Funil de atendimento',
+    /** The line under the title: what is open and what waits for someone. */
+    summary: (open: number, due: number, pending: number) =>
+        `${listOf.format(
+            [
+                open === 0 ? 'Nenhuma oportunidade em andamento' : `${open} em andamento`,
+                due > 0 && `${due} com follow-up pendente`,
+                pending > 0 && `${pending} com itens de checklist a receber`,
+            ].filter((part) => part !== false),
+        )}.`,
+    more: 'Mais',
+    moreLabel: 'Mais opções do funil',
     opportunity: 'Oportunidade',
     opportunities: 'Oportunidades',
     noOpportunities: 'Nenhuma oportunidade.',
@@ -155,20 +137,26 @@ export const funnelText = {
     allAreas: 'Todas as áreas',
     board: 'Quadro de oportunidades',
     filters: 'Filtrar oportunidades',
+    search: 'Buscar oportunidade',
+    searchHint: 'Título ou contato',
+    results: (count: number) => (count === 1 ? '1 oportunidade' : `${count} oportunidades`),
     noCards: 'Nenhuma oportunidade nesta etapa.',
-    moveTo: 'Mover para…',
-    move: 'Mover',
-    moving: 'Movendo…',
+    cardActions: (title: string) => `Ações de ${title}`,
+    moveToStage: (stage: string, asks: boolean) => `Mover para ${stage}${asks ? '…' : ''}`,
     moved: (title: string, stage: string) => `“${title}” foi movida para ${stage}.`,
-    drag: 'Arrastar oportunidade',
-    age: (days: number) => (days === 0 ? 'Criada hoje' : days === 1 ? 'Há 1 dia' : `Há ${days} dias`),
+    openContact: 'Abrir contato',
+    openProposals: 'Ver propostas',
+    created: 'Criação',
+    age: (days: number) => (days === 0 ? 'Hoje' : days === 1 ? 'Há 1 dia' : `Há ${days} dias`),
     markLost: 'Registrar perda',
     lossReason: 'Motivo da perda',
     selectReason: 'Selecione um motivo',
-    save: 'Salvar',
+    createOpportunity: 'Criar oportunidade',
+    saveOpportunity: 'Salvar oportunidade',
     cancel: 'Cancelar',
     saved: 'Oportunidade salva.',
     stageSettings: 'Configurar etapas',
+    stageSettingsHint: 'Cada alteração é salva na hora e vale para todo o escritório.',
     stageName: 'Nome da etapa',
     newStage: 'Nova etapa',
     addStage: 'Adicionar etapa',
@@ -176,15 +164,17 @@ export const funnelText = {
     later: 'Mover etapa para depois',
     removeStage: 'Remover etapa',
     rename: 'Renomear',
-    lawyerOnly: 'Somente advogados podem mover oportunidades para esta etapa ou a partir dela.',
-    recentOutcomes: (days: number) => `Exibe os últimos ${days} dias.`,
-    olderOutcomes: (count: number) =>
-        count === 1 ? '1 oportunidade mais antiga não exibida.' : `${count} oportunidades mais antigas não exibidas.`,
+    lawyerOnly: 'Só advogados',
+    lawyerOnlyHint: 'Só advogados movem oportunidades para as etapas marcadas ou a partir delas.',
+    outcome: { won: 'Ganho', lost: 'Perda' },
+    unfoldStage: (stage: string) => `Abrir ${stage}`,
+    foldStage: (stage: string) => `Recolher ${stage}`,
+    recentOutcomes: (days: number, older: number) => {
+        const shown = `Últimos ${days} dias.`;
+        if (older === 0) return shown;
+        return `${shown} ${older === 1 ? '1 mais antiga não aparece.' : `${older} mais antigas não aparecem.`}`;
+    },
     stageSaved: 'Etapas atualizadas.',
-    noLinkedOpportunity: 'Sem vínculo',
-    interactionOpportunity: 'Oportunidade (opcional)',
-    interactionOpportunityRequired: 'Oportunidade em que você atua',
-    linkedOpportunity: 'Oportunidade',
     stage: 'Etapa',
     status: 'Situação',
     viewBoard: 'Abrir funil de atendimento',
@@ -202,35 +192,53 @@ export const opportunityStatuses = {
 export const followUpText = {
     title: 'Follow-ups pendentes',
     section: 'Follow-ups',
-    intro: 'Lembretes internos para retomar o contato com leads que pediram atendimento e ainda não responderam. Nada é enviado automaticamente ao lead.',
+    intro: 'Lembretes internos: nada é enviado ao lead.',
     guidance:
-        'Ao entrar em contato, use linguagem informativa, sem insistência, e ofereça uma forma clara de o lead pedir para não ser mais procurado. Se ele responder, registre a resposta como interação de entrada; se desistir, marque a oportunidade como perdida (desistência). Os dois cancelam todos os follow-ups restantes de uma vez.',
+        'Use linguagem informativa, sem insistência, e ofereça uma forma clara de a pessoa pedir para não ser mais procurada. Se ela responder, registre a resposta como interação de entrada; se desistir, marque a oportunidade como perdida (desistência). Os dois cancelam os follow-ups restantes.',
+    openSummary: (open: number, late: number, today: number) => {
+        if (open === 0) return 'Nenhum em aberto.';
+        const parts = [
+            late > 0 && `${late} ${late === 1 ? 'atrasado' : 'atrasados'}`,
+            today > 0 && `${today} para hoje`,
+        ];
+        const details = listOf.format(parts.filter((part) => part !== false));
+        return `${open} em aberto${details ? `: ${details}` : ''}.`;
+    },
+    endedSummary: (count: number) => (count === 1 ? '1 nesta lista.' : `${count} nesta lista.`),
+    openList: 'Em aberto',
+    doneList: 'Concluídos',
+    cancelledList: 'Cancelados',
+    late: 'Atrasados',
+    today: 'Hoje',
+    nextDays: 'Próximos dias',
+    ended: 'Encerrados',
     sequence: (n: number) => `${n}º de 3`,
-    dueOn: 'Data',
-    contact: 'Contato',
-    opportunity: 'Oportunidade',
-    responsible: 'Responsável',
-    status: 'Situação',
-    actions: 'Ações',
-    none: 'Nenhum follow-up.',
+    noneTitle: 'Nenhum follow-up nesta lista',
+    noneHint: 'Os lembretes para retomar o contato com quem ainda não respondeu aparecem aqui.',
     noneForUser: 'Nenhum follow-up para você nesta lista.',
+    noneOpen: 'Nenhum follow-up em aberto.',
     done: 'Concluir',
     doneAndLog: 'Concluir e registrar interação',
     cancel: 'Cancelar follow-up',
-    cancelConfirm: 'Cancelar este follow-up? Ele não volta a aparecer.',
+    cancelTitle: 'Cancelar este follow-up?',
+    cancelHint: 'Ele não volta a aparecer.',
+    keep: 'Manter',
+    moreActions: 'Mais ações',
+    cancelledFor: (reason: string) => `Cancelado: ${reason}`,
     doneBy: (name: string, date: string) => `Concluído por ${name} em ${date}`,
+    showEnded: (count: number) => (count === 1 ? 'Ver 1 encerrado' : `Ver ${count} encerrados`),
+    hideEnded: 'Ocultar encerrados',
     viewOnly: 'Somente o advogado responsável ou um administrador pode concluir ou cancelar.',
     filters: 'Filtrar follow-ups',
-    filter: 'Filtrar',
     statusFilter: 'Situação',
     responsibleFilter: 'Responsável',
-    next: (date: string) => `Follow-up: ${date}`,
     dueBadge: 'Follow-up pendente',
-    results: 'Resultados',
+    nextLabel: 'Próximo follow-up',
     completedNotice: (label: string) => `Follow-up concluído (${label}).`,
     cancelledNotice: (label: string) => `Follow-up cancelado (${label}).`,
-    openPage: 'Ver todos os follow-ups pendentes',
-    administrators: 'Administradores (sem responsável)',
+    everyone: 'Todos',
+    administrators: 'Com os administradores',
+    noResponsible: 'Sem responsável',
 };
 
 export const followUpStatuses = {
@@ -238,14 +246,6 @@ export const followUpStatuses = {
     due: 'Pendente',
     done: 'Concluído',
     cancelled: 'Cancelado',
-};
-
-export const followUpStatusFilters = {
-    open: 'Agendados e pendentes',
-    due: 'Pendentes',
-    pending: 'Agendados',
-    done: 'Concluídos',
-    cancelled: 'Cancelados',
 };
 
 export const followUpCancelReasons = {
@@ -257,7 +257,6 @@ export const followUpCancelReasons = {
 };
 
 export const followUpResponsibleFilters = {
-    all: 'Todos',
     mine_or_unassigned: 'Meus e sem responsável',
     mine: 'Meus',
     unassigned: 'Sem responsável',
@@ -271,6 +270,7 @@ export const conflictText = {
     document: 'CPF ou CNPJ (opcional)',
     documentSaved: 'Documento registrado',
     add: 'Adicionar parte',
+    addParty: 'Adicionar parte contrária',
     remove: (name: string) => `Remover ${name}`,
     check: 'Verificar conflitos',
     review: 'Revise as possíveis correspondências antes de marcar a oportunidade como ganha.',
@@ -316,22 +316,28 @@ export const checklistText = {
     checklists: 'Checklists de entrada',
     noChecklists: 'Nenhum checklist aplicado.',
     noTemplates: 'Nenhum modelo disponível.',
-    selectTemplate: 'Selecione um modelo',
     apply: 'Aplicar modelo',
     applied: 'Checklist aplicado.',
     progress: (received: number, total: number) => `${received} de ${total} recebidos`,
     waived: (count: number) => `${count} ${count === 1 ? 'dispensado' : 'dispensados'}`,
     requiredPending: (count: number) =>
         count === 1 ? '1 item obrigatório pendente' : `${count} itens obrigatórios pendentes`,
+    pendingBadge: (count: number) => (count === 1 ? '1 pendência' : `${count} pendências`),
+    open: 'Abrir checklist',
     winWarning: 'Oportunidade ganha com itens obrigatórios pendentes',
     required: 'Obrigatório',
     optional: 'Opcional',
     status: 'Status',
     updateStatus: 'Atualizar status',
+    receive: 'Marcar recebido',
+    backToPending: 'Voltar para pendente',
+    waive: 'Dispensar',
+    waiveItem: 'Dispensar item',
+    waivedFor: (reason: string) => `Dispensado: ${reason}`,
+    cancel: 'Cancelar',
     reason: 'Motivo da dispensa',
     reasonHelp: 'Descreva o motivo em até 160 caracteres. Não inclua dados pessoais.',
     updatedBy: (name: string) => `Último registro por ${name}`,
-    statusSaved: 'Status salvo.',
     newTemplate: 'Novo modelo',
     templateName: 'Nome do modelo',
     anyArea: 'Todas as áreas',
@@ -380,19 +386,6 @@ export const retentionText = {
     no_reply: 'Eliminação por falta de retorno',
     client_closed: 'Anonimização após encerramento',
     anonymized: 'Dados pessoais anonimizados',
-};
-
-export const contactMergeText = {
-    open: 'Mesclar com outro contato',
-    searchLabel: 'Nome, e-mail ou telefone do contato de destino',
-    search: 'Buscar',
-    searching: 'Buscando…',
-    empty: 'Nenhum contato encontrado.',
-    failed: 'Não foi possível buscar os contatos. Tente novamente.',
-    choose: 'Selecione o contato de destino',
-    confirm: 'Confirmar mesclagem',
-    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado.',
-    cancel: 'Cancelar',
 };
 
 export const chatbotOptionalPhone = 'Telefone (opcional)';

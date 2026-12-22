@@ -4,7 +4,9 @@
  */
 import { type RefObject, useEffect } from 'react';
 
-import { copyOf, exitLayer, hasLeft } from './copies';
+import { copyOf, discard, hasLeft, layerOver } from './copies';
+import { clipFor } from './echo';
+import { FOLLOWED } from './flow';
 import { canAnimate, FADE_IN, FADE_OUT, px, TEMPO, whenDone } from './tempo';
 
 type Place = { left: number; top: number; width: number; height: number; cells: number[] };
@@ -12,13 +14,24 @@ type Place = { left: number; top: number; width: number; height: number; cells: 
 /** Rows that arrive together come in one after another, up to this many. */
 const STAGGERED = 8;
 const STEP_MS = 24;
-/** Beyond this many changes the list was replaced, not edited: a calm cross-fade reads better. */
+/** Beyond this many changes the list was replaced, not edited: the old rows fade into the new ones where they stand. */
 const EDIT_LIMIT = 12;
 
-/** Layout position inside the list: independent of scrolling and of running movement. */
-function placeOf(row: HTMLElement): Place {
+/**
+ * Layout position inside the list, whatever scrolls. Measured from the list itself: what `offsetTop` counts from is
+ * another element while the page around the list is still moving into place.
+ */
+function placeOf(row: HTMLElement, list: HTMLElement): Place {
+    const within = row.offsetParent === list;
+    const [left, top] = within ? [list.clientLeft, list.clientTop] : [-list.offsetLeft, -list.offsetTop];
     const cells = row.tagName === 'TR' ? Array.from(row.children, (cell) => (cell as HTMLElement).offsetWidth) : [];
-    return { left: row.offsetLeft, top: row.offsetTop, width: row.offsetWidth, height: row.offsetHeight, cells };
+    return {
+        left: row.offsetLeft + left,
+        top: row.offsetTop + top,
+        width: row.offsetWidth,
+        height: row.offsetHeight,
+        cells,
+    };
 }
 
 const isRow = (node: Node): node is HTMLElement => node.nodeType === 1 && !(node as Element).hasAttribute('inert');
@@ -26,7 +39,7 @@ const isRow = (node: Node): node is HTMLElement => node.nodeType === 1 && !(node
 /** How far a row is from its layout position right now, when a movement is interrupted. */
 function drift(row: HTMLElement) {
     const { transform } = getComputedStyle(row);
-    const matrix = transform === 'none' ? null : new DOMMatrix(transform);
+    const matrix = !transform || transform === 'none' ? null : new DOMMatrix(transform);
     return { x: matrix?.m41 ?? 0, y: matrix?.m42 ?? 0 };
 }
 
@@ -59,26 +72,64 @@ function housed(copy: HTMLElement, { cells, width }: Place): HTMLElement {
 
 /** Where the rows' layout positions start from, on screen. */
 function originOf(list: HTMLElement) {
-    const positioned = getComputedStyle(list).position !== 'static';
-    const parent = (positioned ? list : list.offsetParent) ?? document.body;
-    const { left, top } = parent.getBoundingClientRect();
-    return { left: left + parent.clientLeft - parent.scrollLeft, top: top + parent.clientTop - parent.scrollTop };
+    const { left, top } = list.getBoundingClientRect();
+    return { left: left - list.scrollLeft, top: top - list.scrollTop };
 }
 
-function leave(row: HTMLElement, place: Place, list: HTMLElement, layer: HTMLElement): Animation {
+const headingsOf = (list: HTMLElement) => list.closest('table')?.querySelector<HTMLElement>('thead tr');
+
+/** Where each column of a table starts. */
+const columnsOf = (list: HTMLElement) =>
+    Array.from(headingsOf(list)?.children ?? [], (cell) => (cell as HTMLElement).offsetLeft);
+
+/** Other rows give the columns other widths: the headings and the rows that stay slide to their new places together. */
+function slideColumns(rows: HTMLElement[], before: number[], after: number[]) {
+    const shifts = after.map((left, i) => (before[i] ?? left) - left);
+    if (rows.length > EDIT_LIMIT || shifts.every((shift) => Math.abs(shift) < 1)) return;
+    for (const cells of rows.map((row) => Array.from(row.children)).filter((all) => all.length === shifts.length)) {
+        cells.forEach((cell, i) => {
+            cell.animate([{ transform: `translateX(${px(shifts[i])})` }, { transform: 'none' }], TEMPO.move);
+        });
+    }
+}
+
+/** What closes and opens with a list: the box around its table, or the list itself. */
+function frameOf(list: HTMLElement): HTMLElement {
+    const box = list.closest('table')?.parentElement;
+    return box && box.childElementCount === 1 ? box : list;
+}
+
+/** The frame goes from its old height to the new one, so what follows the list slides instead of jumping. */
+function resize(frame: HTMLElement, from: number): Animation | null {
+    const to = frame.offsetHeight;
+    if (Math.abs(to - from) < 1 || from === 0 || frame.closest(FOLLOWED)) return null;
+    return frame.animate(
+        [from, to].map((value) => ({ height: px(value), overflowY: 'clip' })),
+        TEMPO.move,
+    );
+}
+
+/** A copy of a row fades out where the row stood, if it was in sight. */
+function leave(row: HTMLElement, place: Place, list: HTMLElement, layer: HTMLElement, calm: boolean) {
     const origin = originOf(list);
+    const [left, top] = [origin.left + place.left, origin.top + place.top];
+    const clipPath = clipFor(list, { left, top, right: left + place.width, bottom: top + place.height });
+    if (clipPath === null) return;
+    const home = layer.getBoundingClientRect();
     const box = housed(copyOf(row).copy, place);
     box.className += ` ${list.closest('table')?.className ?? ''}`;
     Object.assign(box.style, {
-        position: 'fixed',
-        left: px(origin.left + place.left),
-        top: px(origin.top + place.top),
+        position: 'absolute',
+        left: px(left - home.left),
+        top: px(top - home.top),
         width: px(place.width),
         margin: '0',
+        clipPath,
     });
     layer.append(box);
-    const away = { opacity: 0, transform: 'translateX(10px) scale(0.985)' };
-    return box.animate([{ opacity: 1, transform: 'none' }, away], { ...FADE_OUT, duration: 200, fill: 'forwards' });
+    const away = calm ? { opacity: 0 } : { opacity: 0, transform: 'translateX(10px) scale(0.985)' };
+    const steps = [{ opacity: 1, transform: 'none' }, away];
+    whenDone([box.animate(steps, { ...FADE_OUT, duration: 200, fill: 'forwards' })], () => discard(box));
 }
 
 /** The page is in the middle of a page transition, which already moves everything in it. */
@@ -93,23 +144,45 @@ function animateChanges(list: HTMLElement, before: Map<HTMLElement, Place>, afte
         const old = before.get(row);
         if (old) travel(row, old, place);
     }
-    if (calm || removed.length === 0) return;
-    const layer = exitLayer();
-    const leaving = removed.map((row) => leave(row, before.get(row) as Place, list, layer));
-    whenDone(leaving, () => layer.remove());
+    if (removed.length === 0) return;
+    /* Inside the box of a table the copies are cut by it as it closes. */
+    const layer = layerOver(list, list.closest('table')?.parentElement);
+    for (const row of removed) leave(row, before.get(row) as Place, list, layer, calm);
+    if (layer.childElementCount === 0) layer.remove();
 }
 
-/** Makes the rows of a list move. Returns how to stop. */
-export function enliven(list: HTMLElement): () => void {
+/**
+ * Makes the rows of a list move. Returns how to stop. A list that is a card or a table closes and opens with its rows;
+ * the column of a page (`framed: false`) has no frame to see.
+ */
+export function enliven(list: HTMLElement, { framed = true } = {}): () => void {
+    const frame = frameOf(list);
     const measure = () =>
-        new Map((Array.from(list.children).filter(isRow) as HTMLElement[]).map((r) => [r, placeOf(r)]));
+        new Map((Array.from(list.children).filter(isRow) as HTMLElement[]).map((r) => [r, placeOf(r, list)]));
     let places = measure();
+    let columns = columnsOf(list);
+    let height = frame.offsetHeight;
+    let resizing: Animation | null = null;
     const rows = new MutationObserver(() => {
-        const next = measure();
-        if (canAnimate() && !inTransition()) animateChanges(list, places, next);
-        places = next;
+        const from = resizing ? frame.offsetHeight : height;
+        resizing?.cancel();
+        const [next, nextColumns] = [measure(), columnsOf(list)];
+        height = frame.offsetHeight;
+        if (canAnimate() && !inTransition()) {
+            resizing = framed ? resize(frame, from) : null;
+            const kept = [headingsOf(list), ...next.keys()].filter((row) => row && (places.has(row) || !next.has(row)));
+            slideColumns(kept as HTMLElement[], columns, nextColumns);
+            animateChanges(list, places, next);
+        }
+        [places, columns] = [next, nextColumns];
+        const current = resizing;
+        if (current) whenDone([current], () => (resizing = resizing === current ? null : resizing));
     });
-    const size = new ResizeObserver(() => (places = measure()));
+    const size = new ResizeObserver(() => {
+        if (resizing) return;
+        [places, columns] = [measure(), columnsOf(list)];
+        height = frame.offsetHeight;
+    });
     list.dataset.lively = '';
     rows.observe(list, { childList: true });
     size.observe(list);

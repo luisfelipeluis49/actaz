@@ -1,47 +1,86 @@
 import { Head, usePage } from '@inertiajs/react';
 
-import AgendaCard from '../../components/dashboard/AgendaCard';
-import AssistantCard from '../../components/dashboard/AssistantCard';
-import DashboardHeader from '../../components/dashboard/DashboardHeader';
-import KpiTiles, { buildKpis } from '../../components/dashboard/KpiTiles';
-import { PendingReviewsCard, type PublicationOpsProp } from '../../components/dashboard/PublicationOpsWidget';
-import StagnationAlertsWidget, { type StagnationSummary } from '../../components/dashboard/StagnationAlertsWidget';
+import { AskCard } from '../../components/dashboard/AskCard';
+import { HomeAgenda } from '../../components/dashboard/HomeAgenda';
+import { HomeDeadlines } from '../../components/dashboard/HomeDeadlines';
+import { HomePublications } from '../../components/dashboard/HomePublications';
+import { HomeReviews, type PublicationOps } from '../../components/dashboard/HomeReviews';
+import { HomeStalled, type StagnationSummary } from '../../components/dashboard/HomeStalled';
+import { KpiRow } from '../../components/dashboard/KpiRow';
+import type {
+    AgendaSpan,
+    HomeAgendaItem,
+    HomeDeadline,
+    HomePublication,
+    Kpis,
+    Today,
+} from '../../components/dashboard/types';
 import StaleTribunals from '../../components/publications/StaleTribunals';
-import ErpLayout from '../../layouts/ErpLayout';
+import { cn, EmptyState } from '../../components/ui';
+import { dateLine, greeting, inicioText } from '../../i18n/inicio';
 import type { ErpPageProps } from '../../layouts/erp/useShell';
+import ErpLayout from '../../layouts/ErpLayout';
 
-interface FirmProp {
-    id: number;
-    name: string;
-    slug: string;
-}
-
-interface DashboardProps {
-    firm: FirmProp;
-    /** #31: `null` without `law.cases.view`. */
+type DashboardProps = {
+    firm: { id: number; name: string; slug: string };
+    today: Today;
+    kpis: Kpis;
+    deadlines: HomeDeadline[] | null;
+    publications: HomePublication[] | null;
+    agenda: HomeAgendaItem[] | null;
+    agenda_span: AgendaSpan;
+    /** The last day `agenda` covers. */
+    agenda_until: string;
     stagnation_alerts: StagnationSummary | null;
-    /** #90, #91: `null` when there is nothing to show. */
-    publication_ops: PublicationOpsProp | null;
+    publication_ops: PublicationOps | null;
+};
+
+function usePermission() {
+    const { auth } = usePage<ErpPageProps>().props;
+    return (name: string) => Boolean(auth?.is_administrator) || Boolean(auth?.permissions?.includes(name));
 }
 
-export default function Dashboard({ firm, stagnation_alerts, publication_ops }: DashboardProps) {
-    const { auth } = usePage<ErpPageProps>().props;
-    const canUseAssistant = Boolean(auth?.is_administrator) || Boolean(auth?.permissions?.includes('agentes.usar'));
-
+/** Deadlines beside what arrived and who can help; one column when only one side has something to show. */
+function Lists({ deadlines, publications, today }: DashboardProps) {
+    const may = usePermission();
+    const canAsk = may('agentes.usar');
+    const aside = canAsk || publications !== null;
     return (
-        <ErpLayout firmName={firm.name} title="Início">
-            <Head title="Início — ActaZ" />
-            <DashboardHeader userName={auth?.user?.name} firmName={firm.name} />
-            <KpiTiles kpis={buildKpis(stagnation_alerts, publication_ops)} />
-            <div className="grid gap-6 lg:grid-cols-3">
-                <div className="space-y-6 lg:col-span-2">
-                    {publication_ops && <PendingReviewsCard data={publication_ops} />}
-                    <StagnationAlertsWidget summary={stagnation_alerts} />
-                    {publication_ops && <StaleTribunals tribunals={publication_ops.stale_tribunals} />}
+        <div className={cn('grid gap-4', deadlines && aside && 'xl:grid-cols-[3fr_2fr]')}>
+            {deadlines && (
+                <HomeDeadlines deadlines={deadlines} today={today.date} canCreate={may('law.cases.manage')} />
+            )}
+            {aside && (
+                <div className="flex min-w-0 flex-col gap-4">
+                    {canAsk && <AskCard />}
+                    {publications && <HomePublications publications={publications} />}
                 </div>
-                <div className="space-y-6">
-                    {canUseAssistant && <AssistantCard />}
-                    <AgendaCard />
+            )}
+        </div>
+    );
+}
+
+const seesNothing = ({ kpis, deadlines, publications, agenda }: DashboardProps) =>
+    [...Object.values(kpis), deadlines, publications, agenda].every((block) => block === null);
+
+/** Where the day starts: what is due, what arrived, what is next and who can help (#392). */
+export default function Dashboard(props: DashboardProps) {
+    const { firm, today, kpis, agenda, agenda_span, agenda_until, stagnation_alerts, publication_ops } = props;
+    const may = usePermission();
+    return (
+        <ErpLayout firmName={firm.name} title={greeting(today)} lead={dateLine(today)}>
+            <Head title="Início — ActaZ" />
+            <div className="grid gap-6">
+                <KpiRow kpis={kpis} today={today.date} />
+                {publication_ops && <StaleTribunals tribunals={publication_ops.stale_tribunals} />}
+                <Lists {...props} />
+                {!may('agentes.usar') && seesNothing(props) && (
+                    <EmptyState title={inicioText.nothing.title}>{inicioText.nothing.body}</EmptyState>
+                )}
+                {agenda && <HomeAgenda items={agenda} span={agenda_span} from={today.date} until={agenda_until} />}
+                <div className="grid gap-4 empty:hidden xl:grid-cols-2">
+                    {publication_ops && <HomeReviews ops={publication_ops} />}
+                    {stagnation_alerts && <HomeStalled summary={stagnation_alerts} />}
                 </div>
             </div>
         </ErpLayout>

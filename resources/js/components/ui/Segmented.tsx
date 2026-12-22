@@ -16,7 +16,7 @@ function Content({ current, trail, children }: { current: boolean; trail: ThumbT
     return (
         <>
             {current && <Thumb trail={trail} className="ax-pill-clear absolute inset-0 rounded-pill" />}
-            <span className="relative inline-flex items-center gap-2">{children}</span>
+            <span className="relative z-1 inline-flex items-center gap-2">{children}</span>
         </>
     );
 }
