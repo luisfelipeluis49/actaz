@@ -7,6 +7,7 @@ use laravel::http::middleware::PreventRequestForgery;
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
+use crate::config::services::Pdf;
 use crate::http::middleware::resolve_firm::redirect_marketing_www;
 use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, ensure_active_membership};
 use crate::models::User;
@@ -14,6 +15,7 @@ use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
+use crate::services::pdf::{PdfRenderer, PdfService};
 use crate::services::public_api::PublicApiRateLimitOverride;
 use crate::services::webhooks_outbound::{
     NoNetworkWebhookTransport, ReqwestWebhookTransport, WebhookTransport, WebhookTransportOverride,
@@ -114,7 +116,17 @@ fn register_services(services: &mut Registrar) {
     services.instance_as(webhook_transport);
     services.instance(WebhookTransportOverride::default());
     services.instance(PublicApiRateLimitOverride::default());
+    register_pdf_renderer(services, testing);
     warn_production_misconfiguration(services.config());
+}
+
+fn register_pdf_renderer(services: &mut Registrar, testing: bool) {
+    let service = if testing {
+        PdfService::disabled()
+    } else {
+        PdfService::new(services.config().section::<Pdf>())
+    };
+    services.instance_as(Arc::new(service) as Arc<dyn PdfRenderer>);
 }
 
 pub fn configure() -> ApplicationBuilder {

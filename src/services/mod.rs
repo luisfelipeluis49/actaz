@@ -59,6 +59,7 @@ pub mod mail_outbox;
 pub mod mcp;
 pub mod notifications;
 pub mod payments;
+pub mod pdf;
 pub mod portal;
 pub mod public_api;
 pub mod rag;

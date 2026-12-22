@@ -40,8 +40,24 @@ async fn cross_firm_contact_entry_invoice_item_and_category_ids_are_not_resolvab
     Ok(())
 }
 
+#[laravel::test]
+async fn an_issued_invoice_of_another_firm_has_no_client_document(app: Application) -> laravel::Result<()> {
+    let (_, admin, ..) = setup().await?;
+    let foreign = seed_foreign_invoice(&admin).await?;
+    let (firm, draft) = (foreign.firm, foreign.draft);
+    invoicing::emit(firm, draft, foreign.category, "2027-03-30", "2027-03-01", admin.id).await?;
+    for document in ["cliente", "cliente.pdf"] {
+        app.get(format!("/erp/financeiro/faturamento/{draft}/{document}"))
+            .acting_as(&admin)
+            .await
+            .assert_status(404);
+    }
+    Ok(())
+}
+
 /// A draft invoice in another firm where the administrator also has a membership.
 struct ForeignInvoice {
+    firm: i64,
     client: i64,
     entry: i64,
     draft: i64,
@@ -63,6 +79,7 @@ async fn seed_foreign_invoice(admin: &User) -> laravel::Result<ForeignInvoice> {
         .unwrap();
     let category = category(other_firm.id, "honorarios_contratuais").await?;
     Ok(ForeignInvoice {
+        firm: other_firm.id,
         client: other_client.id,
         entry,
         draft,

@@ -1,4 +1,6 @@
 import { Head } from '@inertiajs/react';
+
+import { buttonClasses } from '../../../components/ui';
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { invoicingText as text } from '../../../i18n/invoicing';
 
@@ -32,7 +34,7 @@ type Item = {
     amount_cents: string | null;
     case_label: string | null;
     masked: boolean;
-    band_code: string | null;
+    band: string | null;
     rate_cents: string | null;
     member_name?: string | null;
 };
@@ -108,7 +110,7 @@ function ItemRow({ item }: { item: Item }) {
             <td className={td}>{item.case_label ?? '—'}</td>
             <td className={`${td} print-hide`}>{item.masked ? '—' : (item.member_name ?? '—')}</td>
             <td className={`${td} tabular-nums`}>
-                {item.band_code ?? '—'}
+                {item.band ?? '—'}
                 {item.rate_cents ? ` · ${money(item.rate_cents)}/h` : ''}
             </td>
             <td className={`${td} text-right tabular-nums`}>
@@ -197,6 +199,14 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
                     {text.invoiceCanceled}
                 </div>
             )}
+            <p className="print-hide mb-4">
+                <a
+                    className={buttonClasses('secondary')}
+                    href={`/erp/financeiro/faturamento/${invoice.id}/cliente.pdf`}
+                >
+                    {text.downloadPdf}
+                </a>
+            </p>
             <InvoiceHeader invoice={invoice} documentLabel={documentLabel} />
             <InvoiceNotices invoice={invoice} />
             <section aria-labelledby="services-title">
