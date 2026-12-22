@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use super::document::Document;
 use super::reader::{Reader, Value};
 
-const MAX_TABLE_VALUES: usize = 800_000;
+const MAX_TABLE_VALUES: usize = 400_000;
+/// Codes have one or two bytes.
+const MAX_CODE: u32 = 0xFFFF;
 /// One code stands for a letter or a short ligature; longer targets are cut.
 const MAX_UNITS_PER_CODE: usize = 16;
 /// Width of a glyph the font does not describe, in font-size units.
@@ -31,8 +33,8 @@ pub struct Font {
 impl Font {
     pub fn load(document: &Document<'_>, font: &Value) -> Self {
         let two_bytes = document.entry(font, b"Subtype").is_name(b"Type0");
-        let to_unicode = font
-            .get(b"ToUnicode")
+        let to_unicode = document
+            .lookup(font, b"ToUnicode")
             .and_then(|table| document.stream(table))
             .map(|(_, data)| unicode_table(document, &data));
         let mut loaded = Self {
@@ -80,11 +82,8 @@ impl Font {
         };
         let scale = self.scale(document, font);
         let first = document.entry(font, b"FirstChar").index().unwrap_or(0) as u32;
-        for (code, width) in (first..).zip(widths.iter().take(256)) {
-            let width = document.resolve(width).number().unwrap_or(0.0);
-            self.widths.insert(code, width * scale);
-        }
-        self.has_widths = true;
+        let widths = widths.iter().map(|w| document.resolve(w).number().unwrap_or(0.0));
+        self.has_widths = self.add_widths(document, (first..=0xFF).zip(widths), scale);
     }
 
     /// Widths are thousandths of the font size, except in Type 3 fonts, which bring their own matrix.
@@ -107,22 +106,39 @@ impl Font {
         let Value::Array(runs) = document.entry(&descendant, b"W") else {
             return;
         };
+        if document.spend(runs.len()).is_none() {
+            return;
+        }
         let mut items = runs.iter().map(|item| document.resolve(item));
         while let (Some(first), Some(next)) = (items.next().and_then(|v| v.index()), items.next()) {
-            let widths: Vec<f64> = match (&next, next.index()) {
-                (Value::Array(widths), _) => widths.iter().map(|w| w.number().unwrap_or(0.0)).collect(),
+            let codes = first as u32..=MAX_CODE;
+            let added = match (&next, next.index()) {
+                (Value::Array(widths), _) => {
+                    let widths = widths.iter().map(|w| w.number().unwrap_or(0.0));
+                    self.add_widths(document, codes.zip(widths), 0.001)
+                }
                 (_, Some(last)) => {
                     let width = items.next().and_then(|v| v.number()).unwrap_or(0.0);
-                    vec![width; last.saturating_sub(first).min(0xFFFF) + 1]
+                    let count = (last + 1).saturating_sub(first);
+                    self.add_widths(document, codes.take(count).map(|code| (code, width)), 0.001)
                 }
                 _ => return,
             };
-            if !document.reserve_font_entries(widths.len()) {
+            if !added {
                 return;
             }
-            self.widths
-                .extend((first as u32..).zip(widths.iter().map(|w| w * 0.001)));
         }
+    }
+
+    /// False when the file declared too many font entries.
+    fn add_widths(&mut self, document: &Document<'_>, widths: impl Iterator<Item = (u32, f64)>, scale: f64) -> bool {
+        for (code, width) in widths {
+            if !document.reserve_font_entries(1) {
+                return false;
+            }
+            self.widths.insert(code, width * scale);
+        }
+        true
     }
 }
 
@@ -136,7 +152,7 @@ fn unicode_table(document: &Document<'_>, data: &[u8]) -> HashMap<u32, String> {
             pending.push(value);
             continue;
         };
-        match word.as_slice() {
+        match word.as_ref() {
             b"endbfchar" => pending
                 .as_chunks::<2>()
                 .0
@@ -173,11 +189,11 @@ fn add_range(document: &Document<'_>, table: &mut HashMap<u32, String>, range: &
     }
     match target {
         Value::Array(texts) => {
-            for (code, text) in (first..=last).zip(texts) {
+            for (code, text) in (first..=last).zip(texts.iter()) {
                 add_char(
                     document,
                     table,
-                    &[Value::Text(code.to_be_bytes().to_vec()), text.clone()],
+                    &[Value::Text(code.to_be_bytes()[..].into()), text.clone()],
                 );
             }
         }

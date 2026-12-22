@@ -185,6 +185,6 @@ mod tests {
             style: "",
             body,
         };
-        assert!(render(document).await.is_err());
+        assert_eq!(render(document).await.unwrap_err().status(), 422);
     }
 }

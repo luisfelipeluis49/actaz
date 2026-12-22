@@ -101,7 +101,8 @@ manual until the data exists. This is a known limitation, not a silent blank.
 - **Output format: PDF.** `vault::store_bytes` and `prepare_document` accept only PDF, JPEG, and PNG (sniffed from magic
   bytes). A DOCX would be rejected by the Vault, so PDF is the only format that enters the Vault as-is. Drafts are
   A4 PDF/A-2b files made in this process by `services::pdf` ([ADR 0088](0088-pdf-engine.md)), with no images, scripts,
-  links, or forms. The only metadata are the title and ActaZ as creator, so the draft carries no machine or author data.
+  links, or forms. The metadata are the title, ActaZ as creator, the engine's name, and the time, so the draft carries no
+  machine or author data.
 - **Idempotent and atomic.** `request_id` (8–64 characters, client-supplied) is the idempotency key. In one transaction the
   generation row is claimed (`INSERT … ON CONFLICT (firm_id, request_id) DO NOTHING RETURNING id`), the Vault document
   and its initial version are inserted, the document is set to `rascunho` with `draft_author_id`, and the generation row

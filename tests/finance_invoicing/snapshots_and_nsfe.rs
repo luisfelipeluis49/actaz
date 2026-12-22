@@ -70,6 +70,7 @@ async fn assert_client_document_uses_snapshots(app: &Application, admin: &User, 
     let client_page = client_response.assert_inertia();
     assert!(client_page.page().encrypt_history);
     assert_eq!(client_page.prop("items.0.case_label").unwrap(), "CN-SNAPSHOT-45");
+    assert_eq!(client_page.prop("items.0.band").unwrap(), "Associado pleno");
     assert_eq!(client_page.prop("items.0.worked_on").unwrap(), "2027-02-01");
     assert_eq!(client_page.prop("items.0.minutes").unwrap(), 60);
     assert_eq!(client_page.prop("invoice.total_minutes").unwrap(), 60);

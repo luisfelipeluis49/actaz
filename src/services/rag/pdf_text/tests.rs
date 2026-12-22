@@ -3,7 +3,7 @@ use std::io::Write;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 
-use super::{PdfText, read};
+use super::{PdfText, read, read_within};
 
 /// Builds a PDF from its objects, numbered from 1; object 1 is the catalogue.
 fn pdf(objects: &[Vec<u8>]) -> Vec<u8> {
@@ -172,7 +172,13 @@ fn damaged_files_never_panic() {
     }
 }
 
-/// A short file that declares a full table in one line, for many fonts, must not exhaust memory.
+#[test]
+fn encrypted_files_are_left_for_transcription() {
+    let file = b"%PDF-1.5\n1 0 obj\n<< /Type /XRef /Root 2 0 R /Encrypt 3 0 R >>\nendobj\n";
+    assert_eq!(read(file), PdfText::Unreadable);
+}
+
+/// One short line declares a full table; repeating it must not exhaust memory.
 #[test]
 fn declared_sizes_are_bounded() {
     let table = "1 beginbfrange <0000> <FFFF> <0000> endbfrange ".repeat(500);
@@ -181,4 +187,75 @@ fn declared_sizes_are_bounded() {
     objects[1] = stream("", table.as_bytes());
     let file = page("", glyph_font(), "BT /F1 10 Tf <00610062> Tj ET", &objects);
     assert_eq!(text(&file), "ab");
+}
+
+/// Seven full tables fit in the limit for the whole file, so the ninth font has no text.
+#[test]
+fn font_tables_share_one_limit() {
+    let codes = |font| match font {
+        1 => "0061".repeat(40),
+        9 => "007A".to_string(),
+        _ => String::new(),
+    };
+    let shown = (1..=9).map(|font| format!("/F{font} 10 Tf <{}> Tj ", codes(font)));
+    let content = format!("BT {} ET", shown.collect::<String>());
+    let fonts = (1..=9)
+        .map(|font| format!("/F{font} {} 0 R ", font + 5))
+        .collect::<String>();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Kids [3 0 R] /Resources << /Font << {fonts} >> >> >>").into(),
+        b"<< /Type /Page /Contents 4 0 R >>".to_vec(),
+        stream("", content.as_bytes()),
+        stream("", b"1 beginbfrange <0000> <FFFF> <0000> endbfrange"),
+    ];
+    objects.extend((1..=9).map(|_| b"<< /Subtype /Type0 /ToUnicode 5 0 R >>".to_vec()));
+    assert_eq!(text(&pdf(&objects)), "a".repeat(40));
+}
+
+/// Reading stops at an operator with more operands than any real one has.
+#[test]
+fn operands_are_bounded() {
+    let file = |names: usize| {
+        let content = format!("{} n BT /F1 10 Tf (a) Tj ET", "/".repeat(names));
+        read(&page("", plain_font(), &content, &[]))
+    };
+    assert_eq!(file(10), PdfText::Text("a\n".to_string()));
+    assert_eq!(file(100_001), PdfText::Unreadable);
+}
+
+#[test]
+fn font_codes_past_the_last_one_are_ignored() {
+    let simple = b"<< /Subtype /TrueType /FirstChar 4294967295 /Widths [500 500] >>".to_vec();
+    assert_eq!(text(&page("", simple, "BT /F1 10 Tf (a) Tj ET", &[])), "a");
+    let mut objects = glyph_objects();
+    objects[0] = b"<< /W [4294967295 [500 500] 4294967295 4294967295 500] >>".to_vec();
+    assert_eq!(
+        text(&page("", glyph_font(), "BT /F1 10 Tf <0001> Tj ET", &objects)),
+        "a"
+    );
+}
+
+/// Without the limits, each of these small files keeps the reader busy for minutes or hours.
+#[test]
+fn repeated_searches_are_bounded() {
+    let mut headerless = b"%PDF-1.4\n1 0 obj\n".to_vec();
+    headerless.extend(b"stream\nendstream ".repeat(200_000));
+    assert_eq!(read(&headerless), PdfText::NoPages);
+
+    let draw = |extra: &[Vec<u8>]| {
+        let content = "/X1 Do ".repeat(20_000);
+        read_within(
+            &page("/XObject << /X1 6 0 R >>", plain_font(), &content, extra),
+            10_000_000,
+        )
+    };
+    let mut endless = b"<< /Subtype /Form >>\nstream\n".to_vec();
+    endless.extend(b"x".repeat(1_000_000));
+    assert_eq!(draw(&[endless]), PdfText::Unreadable);
+
+    let form = b"<< /Subtype /Form /Length 7 0 R >>\nstream\nq Q q\nendstream".to_vec();
+    let mut length = b"5 ".to_vec();
+    length.extend(b"1".repeat(1_000_000));
+    assert_eq!(draw(&[form, length]), PdfText::Unreadable);
 }

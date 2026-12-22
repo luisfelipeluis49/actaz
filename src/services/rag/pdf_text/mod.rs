@@ -4,8 +4,8 @@
 //! codes back into text. This reader follows pages, fonts, and positions, so words come back whole and accented.
 //!
 //! Uploads are untrusted. Nothing here panics or recurses without a limit, and the work per file is bounded: bytes
-//! parsed and inflated, font table entries, pages, operators, nesting, and output. A small file that points many times
-//! at one large object spends the same budget as a large file.
+//! parsed, searched, and inflated, dictionary lookups, font table entries, pages, operators and their operands, nesting,
+//! and output. A small file that points many times at one large object spends the same budget as a large file.
 
 mod content;
 mod document;
@@ -15,7 +15,7 @@ mod reader;
 mod tests;
 
 use content::TextRun;
-use document::Document;
+use document::{Document, MAX_WORK};
 use reader::Value;
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,13 +27,17 @@ const MAX_TREE_DEPTH: usize = 32;
 pub enum PdfText {
     /// The file has no page tree this reader understands.
     NoPages,
-    /// There are pages, but no text, or most glyph codes have no Unicode value.
+    /// The file is encrypted, or has pages but no text, or most glyph codes have no Unicode value.
     Unreadable,
     Text(String),
 }
 
 pub fn read(bytes: &[u8]) -> PdfText {
-    let document = Document::open(bytes);
+    read_within(bytes, MAX_WORK)
+}
+
+fn read_within(bytes: &[u8], max_work: usize) -> PdfText {
+    let document = Document::open(bytes, max_work);
     let mut pages = Pages {
         document: &document,
         text: TextRun::new(&document),
@@ -44,6 +48,7 @@ pub fn read(bytes: &[u8]) -> PdfText {
         pages.walk(&document.entry(&root, b"Pages"), &Value::Null, MAX_TREE_DEPTH);
     }
     match (pages.read, pages.text.finish()) {
+        (0, _) if document.is_encrypted() => PdfText::Unreadable,
         (0, _) => PdfText::NoPages,
         (_, Some(text)) => PdfText::Text(normalize(&text)),
         (_, None) => PdfText::Unreadable,
@@ -68,8 +73,8 @@ impl Pages<'_, '_> {
         let own = self.document.entry(node, b"Resources");
         let resources = if matches!(own, Value::Dict(_)) { &own } else { inherited };
         if let Value::Array(kids) = self.document.entry(node, b"Kids") {
-            for kid in kids {
-                self.walk(&self.document.resolve(&kid), resources, depth - 1);
+            for kid in kids.iter() {
+                self.walk(&self.document.resolve(kid), resources, depth - 1);
             }
         } else {
             self.read += 1;
@@ -79,11 +84,11 @@ impl Pages<'_, '_> {
 
     /// `/Contents` is one stream or a list of them; the references are kept, not the data.
     fn contents(&self, page: &Value) -> Vec<Value> {
-        let Some(reference) = page.get(b"Contents") else {
+        let Some(reference) = self.document.lookup(page, b"Contents") else {
             return Vec::new();
         };
         match self.document.resolve(reference) {
-            Value::Array(parts) => parts,
+            Value::Array(parts) => parts.to_vec(),
             _ => vec![reference.clone()],
         }
     }

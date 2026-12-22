@@ -9,15 +9,18 @@ use flate2::read::ZlibDecoder;
 use super::reader::{Reader, Value, is_space};
 
 const MAX_STREAM: usize = 16 * 1024 * 1024;
-/// Bytes parsed, read, and inflated for one file, counting repeats.
-const MAX_WORK: usize = 256 * 1024 * 1024;
+/// Work allowed for one file: bytes parsed, searched, read, and inflated, and dictionary entries looked through,
+/// counting repeats.
+pub const MAX_WORK: usize = 256 * 1024 * 1024;
 /// Object streams stay in memory while the file is read.
 const MAX_PACKED: usize = 64 * 1024 * 1024;
 /// Entries of all font tables together. One short line can declare 65,536 of them.
-const MAX_FONT_ENTRIES: usize = 2_000_000;
+const MAX_FONT_ENTRIES: usize = 500_000;
 const MAX_OBJECTS: usize = 300_000;
 const MAX_VALUES_PER_OBJECT: usize = 200_000;
 const MAX_REFERENCE_HOPS: usize = 8;
+/// Line breaks between a stream's data and its `endstream`.
+const MAX_STREAM_TAIL: usize = 32;
 
 /// Where an object starts: in the file, or inside an inflated object stream.
 #[derive(Clone, Copy)]
@@ -29,18 +32,20 @@ struct Place {
 pub struct Document<'a> {
     bytes: &'a [u8],
     packed: Vec<Vec<u8>>,
+    packed_left: usize,
     index: HashMap<u32, Place>,
     work_left: Cell<usize>,
     font_entries_left: Cell<usize>,
 }
 
 impl<'a> Document<'a> {
-    pub fn open(bytes: &'a [u8]) -> Self {
+    pub fn open(bytes: &'a [u8], max_work: usize) -> Self {
         let mut document = Self {
             bytes,
             packed: Vec::new(),
+            packed_left: MAX_PACKED,
             index: HashMap::new(),
-            work_left: Cell::new(MAX_WORK),
+            work_left: Cell::new(max_work),
             font_entries_left: Cell::new(MAX_FONT_ENTRIES),
         };
         let object_streams = document.index_file();
@@ -67,7 +72,8 @@ impl<'a> Document<'a> {
                     .extend(current.filter(|(_, start)| *start == pos + 3).map(in_file));
                 pos += 3;
             } else if is_stream_start(self.bytes, pos) {
-                let packed = current.filter(|(_, start)| contains(&self.bytes[*start..pos], b"/ObjStm"));
+                let owner = current.take();
+                let packed = owner.filter(|(_, start)| find(&self.bytes[*start..pos], b"/ObjStm").is_some());
                 object_streams.extend(packed.map(|(id, _)| id));
                 pos += find(rest, b"endstream").map_or(rest.len(), |end| end + 9);
             } else {
@@ -82,13 +88,15 @@ impl<'a> Document<'a> {
         let Some((dict, data)) = self.stream(&Value::Ref(id)) else {
             return;
         };
-        if self.packed.iter().map(Vec::len).sum::<usize>() + data.len() > MAX_PACKED {
+        let Some(packed_left) = self.packed_left.checked_sub(data.len()) else {
             return;
-        }
+        };
+        self.packed_left = packed_left;
         let count = self.entry(&dict, b"N").index().unwrap_or(0).min(MAX_OBJECTS);
         let first = self.entry(&dict, b"First").index().unwrap_or(0);
         let mut header = Reader::new(&data, 0, count * 2);
-        for _ in 0..count {
+        let room = MAX_OBJECTS.saturating_sub(self.index.len() + unpacked.len());
+        for _ in 0..count.min(room) {
             let pair = (header.value(), header.value());
             let (Some(Some(id)), Some(Some(offset))) = (pair.0.map(|v| v.index()), pair.1.map(|v| v.index())) else {
                 break;
@@ -100,6 +108,11 @@ impl<'a> Document<'a> {
             unpacked.insert(id as u32, place);
         }
         self.packed.push(data);
+    }
+
+    /// Encrypted files keep their dictionaries readable, but not their contents.
+    pub fn is_encrypted(&self) -> bool {
+        find(self.bytes, b"/Encrypt").is_some()
     }
 
     /// The document catalogue, from the last `/Root` in a trailer or cross-reference stream.
@@ -134,9 +147,15 @@ impl<'a> Document<'a> {
         Value::Null
     }
 
+    /// The value of `key` as written, which may be a reference.
+    pub fn lookup<'v>(&self, dict: &'v Value, key: &[u8]) -> Option<&'v Value> {
+        self.spend(dict.entries())?;
+        dict.get(key)
+    }
+
     /// The resolved value of `key`; `Null` when it is missing.
     pub fn entry(&self, dict: &Value, key: &[u8]) -> Value {
-        dict.get(key).map_or(Value::Null, |value| self.resolve(value))
+        self.lookup(dict, key).map_or(Value::Null, |value| self.resolve(value))
     }
 
     /// The dictionary and decoded data of a stream object. Only plain and Flate streams are read.
@@ -157,7 +176,7 @@ impl<'a> Document<'a> {
         self.spend(raw.len())?;
         let data = match filter {
             Value::Null => raw[..raw.len().min(MAX_STREAM)].to_vec(),
-            Value::Name(name) if name == b"FlateDecode" || name == b"Fl" => self.inflate(raw)?,
+            name if name.is_name(b"FlateDecode") || name.is_name(b"Fl") => self.inflate(raw)?,
             _ => return None,
         };
         Some((dict, data))
@@ -174,12 +193,15 @@ impl<'a> Document<'a> {
         if let Some((data, after)) = declared
             && after
                 .iter()
+                .take(MAX_STREAM_TAIL)
                 .position(|b| !is_space(*b))
                 .is_some_and(|at| after[at..].starts_with(b"endstream"))
         {
             return Some(data);
         }
-        find(rest, b"endstream").map(|length| &rest[..length])
+        let length = find(rest, b"endstream");
+        self.spend(length.unwrap_or(rest.len()))?;
+        rest.get(..length?)
     }
 
     /// Inflates within the limits. A damaged stream keeps what came before the damage.
@@ -192,8 +214,8 @@ impl<'a> Document<'a> {
     }
 
     /// Counts work against the file's budget; `None` once it is used up, and from then on.
-    fn spend(&self, bytes: usize) -> Option<()> {
-        let left = self.work_left.get().checked_sub(bytes);
+    pub fn spend(&self, work: usize) -> Option<()> {
+        let left = self.work_left.get().checked_sub(work);
         self.work_left.set(left.unwrap_or(0));
         left.filter(|left| *left > 0).map(|_| ())
     }
@@ -227,10 +249,6 @@ fn is_stream_start(bytes: &[u8], pos: usize) -> bool {
     bytes[pos..].starts_with(b"stream")
         && matches!(bytes.get(pos + 6), Some(b'\r' | b'\n'))
         && !bytes[..pos].ends_with(b"end")
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    find(haystack, needle).is_some()
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {

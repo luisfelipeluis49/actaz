@@ -1,25 +1,41 @@
 //! Reads PDF tokens: the same syntax serves objects, `ToUnicode` tables, and page contents.
 
-const MAX_DEPTH: usize = 24;
+use std::rc::Rc;
 
+const MAX_DEPTH: usize = 24;
+/// Room for the ` 0 R` after an object number.
+const MAX_REFERENCE_TAIL: usize = 32;
+
+/// Copies share their contents, so copying a large value costs nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
     Number(f64),
-    Name(Vec<u8>),
-    Text(Vec<u8>),
-    Array(Vec<Value>),
-    Dict(Vec<(Vec<u8>, Value)>),
+    Name(Rc<[u8]>),
+    Text(Rc<[u8]>),
+    Array(Rc<Vec<Value>>),
+    Dict(Rc<Vec<(Rc<[u8]>, Value)>>),
     Ref(u32),
     /// An operator or keyword, such as `Tj` or `endbfchar`.
-    Word(Vec<u8>),
+    Word(Rc<[u8]>),
 }
 
 impl Value {
     pub fn get(&self, key: &[u8]) -> Option<&Value> {
         match self {
-            Value::Dict(entries) => entries.iter().find(|(name, _)| name == key).map(|(_, value)| value),
+            Value::Dict(entries) => entries
+                .iter()
+                .find(|(name, _)| name.as_ref() == key)
+                .map(|(_, value)| value),
             _ => None,
+        }
+    }
+
+    /// How many entries `get` may look through.
+    pub fn entries(&self) -> usize {
+        match self {
+            Value::Dict(entries) => entries.len(),
+            _ => 0,
         }
     }
 
@@ -38,7 +54,7 @@ impl Value {
     }
 
     pub fn is_name(&self, name: &[u8]) -> bool {
-        matches!(self, Value::Name(own) if own == name)
+        matches!(self, Value::Name(own) if own.as_ref() == name)
     }
 }
 
@@ -62,6 +78,11 @@ impl<'a> Reader<'a> {
         self.pos
     }
 
+    /// Allows this many values from here on.
+    pub fn renew(&mut self, max_values: usize) {
+        self.values_left = max_values;
+    }
+
     /// The next value; `None` at the end of the data or when a limit is reached.
     pub fn value(&mut self) -> Option<Value> {
         self.nested(MAX_DEPTH)
@@ -72,14 +93,14 @@ impl<'a> Reader<'a> {
         self.values_left = self.values_left.checked_sub(1)?;
         let depth = depth.checked_sub(1)?;
         match self.peek()? {
-            b'/' => Some(Value::Name(self.name())),
-            b'(' => Some(Value::Text(self.literal())),
+            b'/' => Some(Value::Name(self.name().into())),
+            b'(' => Some(Value::Text(self.literal().into())),
             b'<' if self.rest().starts_with(b"<<") => self.dict(depth),
-            b'<' => Some(Value::Text(self.hex())),
+            b'<' => Some(Value::Text(self.hex().into())),
             b'[' => self.array(depth),
             stray @ (b']' | b'>' | b')' | b'{' | b'}') => {
                 self.pos += 1;
-                Some(Value::Word(vec![stray]))
+                Some(Value::Word([stray].into()))
             }
             _ => Some(self.word()),
         }
@@ -189,7 +210,7 @@ impl<'a> Reader<'a> {
     fn hex(&mut self) -> Vec<u8> {
         self.pos += 1;
         let mut digits: Vec<u8> = self.skip_while(|b| b != b'>').to_vec();
-        self.pos += 1;
+        self.pos = (self.pos + 1).min(self.bytes.len());
         digits.retain(u8::is_ascii_hexdigit);
         if digits.len() % 2 == 1 {
             digits.push(b'0');
@@ -204,7 +225,7 @@ impl<'a> Reader<'a> {
             self.skip_space();
             if self.peek()? == b']' {
                 self.pos += 1;
-                return Some(Value::Array(items));
+                return Some(Value::Array(items.into()));
             }
             items.push(self.nested(depth)?);
         }
@@ -217,7 +238,7 @@ impl<'a> Reader<'a> {
             self.skip_space();
             if self.rest().starts_with(b">>") {
                 self.pos += 2;
-                return Some(Value::Dict(entries));
+                return Some(Value::Dict(entries.into()));
             }
             if let Value::Name(key) = self.nested(depth)? {
                 entries.push((key, self.nested(depth)?));
@@ -231,22 +252,23 @@ impl<'a> Reader<'a> {
         match number.and_then(|text| text.parse::<f64>().ok()) {
             Some(number) => self.reference(number).unwrap_or(Value::Number(number)),
             None if word == b"null" => Value::Null,
-            None => Value::Word(word.to_vec()),
+            None => Value::Word(word.into()),
         }
     }
 
-    /// `12 0 R`: the first number was read; looks ahead for the generation and the `R`.
+    /// `12 0 R`: the first number was read; looks a few bytes ahead for the generation and the `R`.
     fn reference(&mut self, number: f64) -> Option<Value> {
         let id = Value::Number(number).index()?;
-        let start = self.pos;
-        self.skip_space();
-        let generation = self.skip_while(|b| b.is_ascii_digit());
-        self.skip_space();
-        if !generation.is_empty() && self.skip_while(is_regular) == b"R" {
-            return Some(Value::Ref(id as u32));
+        let rest = self.rest();
+        let mut ahead = Reader::new(&rest[..rest.len().min(MAX_REFERENCE_TAIL)], 0, 0);
+        ahead.skip_space();
+        let generation = ahead.skip_while(|b| b.is_ascii_digit());
+        ahead.skip_space();
+        if generation.is_empty() || ahead.skip_while(is_regular) != b"R" {
+            return None;
         }
-        self.pos = start;
-        None
+        self.pos += ahead.pos;
+        Some(Value::Ref(id as u32))
     }
 
     /// Skips the raw bytes of an inline image, up to its `EI`.

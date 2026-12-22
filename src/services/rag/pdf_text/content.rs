@@ -8,7 +8,8 @@ use super::font::Font;
 use super::reader::{Reader, Value};
 
 const MAX_OPERATORS: usize = 5_000_000;
-const MAX_VALUES: usize = 20_000_000;
+/// Values before one operator. The longest real ones are `TJ` arrays, with a few thousand.
+const MAX_OPERANDS: usize = 100_000;
 const MAX_FORM_DEPTH: usize = 6;
 const MAX_SAVED_STATES: usize = 256;
 const MAX_TEXT: usize = 16 * 1024 * 1024;
@@ -79,7 +80,7 @@ struct Names<'r> {
     fonts: Value,
     /// Pictures and forms.
     objects: Value,
-    loaded: HashMap<Vec<u8>, Option<Rc<Font>>>,
+    loaded: HashMap<Rc<[u8]>, Option<Rc<Font>>>,
 }
 
 pub struct TextRun<'d, 'a> {
@@ -158,20 +159,25 @@ impl<'d, 'a> TextRun<'d, 'a> {
             objects: self.document.entry(resources, b"XObject"),
             loaded: HashMap::new(),
         };
-        let mut reader = Reader::new(data, 0, MAX_VALUES);
+        let mut reader = Reader::new(data, 0, MAX_OPERANDS);
         let mut operands: Vec<Value> = Vec::new();
         while let Some(value) = reader.value() {
             let Value::Word(operator) = &value else {
                 operands.push(value);
                 continue;
             };
-            match operator.as_slice() {
+            match operator.as_ref() {
                 b"ID" => reader.skip_inline_image(),
-                b"Do" => self.draw(&operands, &names, depth),
+                // A form runs inside this call, so nothing else may stay in memory meanwhile.
+                b"Do" => {
+                    let name = std::mem::take(&mut operands).into_iter().next();
+                    self.draw(name.as_ref(), &names, depth);
+                }
                 b"Tf" => self.set_font(&operands, &mut names),
                 other => self.operate(other, &operands),
             }
             operands.clear();
+            reader.renew(MAX_OPERANDS);
             self.operators_left = self.operators_left.saturating_sub(1);
             if self.operators_left == 0 || self.out.len() >= MAX_TEXT {
                 return;
@@ -232,7 +238,7 @@ impl<'d, 'a> TextRun<'d, 'a> {
         };
         self.state.size = size.number().unwrap_or(0.0);
         if !names.loaded.contains_key(name) {
-            let font = names.fonts.get(name).map(|font| self.font(font));
+            let font = self.document.lookup(&names.fonts, name).map(|font| self.font(font));
             names.loaded.insert(name.clone(), font);
         }
         self.state.font = names.loaded.get(name).cloned().flatten();
@@ -252,11 +258,11 @@ impl<'d, 'a> TextRun<'d, 'a> {
     }
 
     /// `Do`: draws a picture, which only counts for its size, or runs a form.
-    fn draw(&mut self, operands: &[Value], names: &Names<'_>, depth: usize) {
-        let Some(Value::Name(name)) = operands.first() else {
+    fn draw(&mut self, name: Option<&Value>, names: &Names<'_>, depth: usize) {
+        let Some(Value::Name(name)) = name else {
             return;
         };
-        let Some(reference) = names.objects.get(name) else {
+        let Some(reference) = self.document.lookup(&names.objects, name) else {
             return;
         };
         let kind = self.document.entry(&self.document.resolve(reference), b"Subtype");

@@ -139,10 +139,11 @@ async fn assert_draft_is_recorded(firm_id: i64, request: &str) -> laravel::Resul
         .await?;
     assert_eq!(stored.mime_type, "application/pdf");
     assert_eq!(stored.lifecycle_state, "rascunho");
-    let text = extract_text("application/pdf", &vault::contents(&stored).await?);
+    let text = extract_text("application/pdf", &vault::contents(&stored).await?).expect("the draft is searchable");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        text.is_some_and(|text| text.contains("Página 1 de ")),
-        "the draft's own text is searchable"
+        text.contains("Cliente: Maria Teste, CPF 12345678901. Honorários de R$ 1.500,00."),
+        "{text}"
     );
 
     let clause_versions = db::query!(
