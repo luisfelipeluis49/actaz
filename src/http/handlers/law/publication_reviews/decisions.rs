@@ -15,6 +15,9 @@ pub struct ReviewDecisionInput {
     pub trigger_date: Option<civil::Date>,
     /// The fatal date shown in the preview; the server recomputes it and refuses a mismatch.
     pub confirmed_fatal_deadline: Option<civil::Date>,
+    /// The court and unit of a recalculation (#430). Missing keeps the deadline's; the bare court means no unit.
+    #[validate(max_length(40).message("Use no máximo :max caracteres."))]
+    pub court_ref: Option<String>,
     #[validate(max_length(1000).message("Use no máximo :max caracteres."))]
     pub reason: Option<String>,
 }
@@ -40,6 +43,7 @@ pub async fn store(
             input.decision,
             input.trigger_date,
             input.confirmed_fatal_deadline,
+            input.court_ref,
             input.reason,
         )
         .await?;

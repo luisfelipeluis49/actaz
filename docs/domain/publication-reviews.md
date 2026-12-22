@@ -59,12 +59,17 @@ pending ──keep────────► kept          (deadline unchanged)
   suggests the publication's new availability date when the deadline counts from availability, otherwise the
   stored trigger date.
   - The page shows the engine's new dates and calculation trail before saving
-    (`GET …/revisoes-publicacao/{id}/calculo?trigger_date=`).
+    (`GET …/revisoes-publicacao/{id}/calculo?trigger_date=&court_ref=`).
+  - **Comarca or unit (#430).** The lawyer may choose a unit of the deadline's court. The form starts on the unit the
+    deadline was saved with, and on none when it was saved without one: nothing is filled in from the publication
+    here, so a recalculation never moves a date later on its own, and the form agrees with the corrected date of §7.
+    `court_ref` missing keeps the stored court, the bare court (`8.26`) removes the unit, and a unit of another court
+    is refused. The preview and the stored calculation carry `court_unit_not_chosen` when no unit is used.
   - The form sends the fatal date it showed (`confirmed_fatal_deadline`). The server recomputes and refuses a
     mismatch, so a date the user did not see is never saved.
   - The deadline gets the new `trigger_date` (and `availability_date` for availability triggers), publication date,
     soft and fatal dates, and the new trail. Logged as `deadline.publication_review_recalculated` with the previous
-    and new fatal dates and the rule version.
+    and new fatal dates, the court reference and the rule version.
   - Deadlines created before the engine (no stored rule) can only be kept or cancelled.
 - **Cancel:** a reason is required. Sets `deadlines.cancelled_at`, `cancelled_by_id` and `cancellation_reason`.
   Logged as `deadline.cancelled`. The reason is free text and may describe a sealed case, so it is stored on the

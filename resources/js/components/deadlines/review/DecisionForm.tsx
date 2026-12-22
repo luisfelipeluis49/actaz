@@ -3,7 +3,9 @@ import type { FormEvent, ReactNode } from 'react';
 
 import { Reveal } from '../../motion';
 import { Button, cn, FormField, Input, Textarea } from '../../ui';
+import { courtUnitStrings } from '../../../i18n/publications';
 import { formatPlainDateBR } from '../CalculationTrail';
+import { CourtUnitField, type CourtUnits } from '../CourtUnitField';
 import { legendClass, PreviewBody } from '../DeadlineFields';
 import { choiceClass, InlineError } from '../surface';
 import { previewFatalDate, useCalculationPreview } from '../useCalculationPreview';
@@ -11,19 +13,46 @@ import { type DeadlineView, type ReviewView, TRIGGER_LABEL } from './types';
 
 type Decision = 'keep' | 'recalculate' | 'cancel';
 
-function useDecisionForm(review: ReviewView, suggestedTriggerDate: string | null) {
+/** The deadline's saved unit (`8.26/12`), or empty when it was saved without one. */
+const savedUnit = (deadline: DeadlineView) => (deadline.court_ref?.includes('/') ? deadline.court_ref : '');
+
+/** The units on offer; a saved unit that is no longer listed stays selectable, so it is never dropped unseen. */
+function unitChoices(courtUnits: CourtUnits, saved: string): CourtUnits['units'] {
+    const listed = courtUnits.units.some((unit) => unit.code === saved);
+    return saved === '' || listed
+        ? courtUnits.units
+        : [...courtUnits.units, { code: saved, label: courtUnitStrings.saved }];
+}
+
+/** What to send as the unit: nothing when there is no choice to make, the bare court when none is chosen. */
+function sentCourt(units: CourtUnits['units'], chosen: string, court: string | null): string {
+    return units.length === 0 ? '' : chosen || (court ?? '');
+}
+
+function useDecisionForm(
+    review: ReviewView,
+    deadline: DeadlineView,
+    suggestedTriggerDate: string | null,
+    courtUnits: CourtUnits,
+) {
     // G4/G5 (#107): the form always starts on "keep", so nothing changes unless the lawyer chooses it.
     const form = useForm({
         decision: 'keep' as Decision,
         trigger_date: suggestedTriggerDate ?? '',
         confirmed_fatal_deadline: '',
+        court_ref: savedUnit(deadline),
         reason: '',
     });
-    const { decision, trigger_date } = form.data;
+    const { decision, trigger_date, court_ref } = form.data;
+    const units = unitChoices(courtUnits, savedUnit(deadline));
+    const courtRef = sentCourt(units, court_ref, courtUnits.court);
     const preview = useCalculationPreview(
         decision !== 'recalculate' || trigger_date === ''
             ? null
-            : `/erp/juridico/prazos/revisoes-publicacao/${review.id}/calculo?trigger_date=${trigger_date}`,
+            : `/erp/juridico/prazos/revisoes-publicacao/${review.id}/calculo?${new URLSearchParams({
+                  trigger_date,
+                  court_ref: courtRef,
+              }).toString()}`,
     );
     const previewFatal = previewFatalDate(preview);
 
@@ -32,10 +61,11 @@ function useDecisionForm(review: ReviewView, suggestedTriggerDate: string | null
         form.transform((current) => ({
             ...current,
             confirmed_fatal_deadline: current.decision === 'recalculate' ? (previewFatal ?? '') : '',
+            court_ref: current.decision === 'recalculate' ? courtRef : '',
         }));
         form.post(`/erp/juridico/prazos/revisoes-publicacao/${review.id}/decisao`, { preserveScroll: true });
     };
-    return { form, preview, previewFatal, submit };
+    return { form, units, preview, previewFatal, submit };
 }
 
 function DecisionOption({
@@ -119,6 +149,14 @@ function RecalculateFields({ d, deadline }: { d: ReturnType<typeof useDecisionFo
                     onChange={(e) => setData('trigger_date', e.target.value)}
                 />
             </FormField>
+            {d.units.length > 0 && (
+                <CourtUnitField
+                    value={data.court_ref}
+                    units={d.units}
+                    error={errors.court_ref}
+                    onChange={(value) => setData('court_ref', value)}
+                />
+            )}
             <section aria-labelledby="preview-title" aria-live="polite">
                 <h3 id="preview-title" className="mb-2 text-sm font-semibold text-foreground">
                     Novo cálculo
@@ -166,12 +204,14 @@ export function DecisionForm({
     review,
     deadline,
     suggestedTriggerDate,
+    courtUnits,
 }: {
     review: ReviewView;
     deadline: DeadlineView;
     suggestedTriggerDate: string | null;
+    courtUnits: CourtUnits;
 }) {
-    const d = useDecisionForm(review, suggestedTriggerDate);
+    const d = useDecisionForm(review, deadline, suggestedTriggerDate, courtUnits);
     const { data, setData, errors, processing } = d.form;
     return (
         <form onSubmit={d.submit} className="space-y-5" noValidate>

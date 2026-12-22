@@ -1,7 +1,9 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { courtUnitStrings } from '../../i18n/publications';
 import { formatPlainDateBR } from '../deadlines/CalculationTrail';
+import { CourtUnitField, type CourtUnits } from '../deadlines/CourtUnitField';
 import {
     AssigneeField,
     DoublingField,
@@ -19,18 +21,24 @@ import type { CaseSummary, PublicationView } from './PublicationDetails';
 
 type Members = { id: number; name: string }[];
 
+/** The units of the case's court, and the one the publication's organ names exactly (#430). */
+export interface PublicationCourt extends CourtUnits {
+    suggested: { code: string; organ: string } | null;
+}
+
 type DeadlineData = {
     title: string;
     kind: string;
     length: string;
     unit: string;
     doubled_reason: string;
+    court_ref: string;
     assignee_id: string;
     soft_offset_days: string;
 };
 
 /** The `/prazos/calculo` preview URL: the trigger is always the DJEN availability date. */
-function previewUrl(data: DeadlineData, publication: PublicationView, legalCase: CaseSummary) {
+function previewUrl(data: DeadlineData, publication: PublicationView, legalCase: CaseSummary, court: string | null) {
     const params = new URLSearchParams({
         legal_case_id: String(legalCase.id),
         kind: data.kind,
@@ -43,19 +51,26 @@ function previewUrl(data: DeadlineData, publication: PublicationView, legalCase:
     if (data.doubled_reason !== '') {
         params.set('doubled_reason', data.doubled_reason);
     }
-    if (publication.court_ref) {
-        params.set('court_ref', publication.court_ref);
+    const courtRef = data.court_ref || court;
+    if (courtRef) {
+        params.set('court_ref', courtRef);
     }
     return `/erp/juridico/prazos/calculo?${params.toString()}`;
 }
 
-function usePublicationDeadlineForm(action: string, publication: PublicationView, suggestedUserId: number | null) {
+function usePublicationDeadlineForm(
+    action: string,
+    publication: PublicationView,
+    suggestedUserId: number | null,
+    suggestedUnit: string,
+) {
     const form = useForm<DeadlineData>({
         title: publication.communication_type ? `Prazo — ${publication.communication_type}` : '',
         kind: 'procedural',
         length: '15',
         unit: 'business_days',
         doubled_reason: '',
+        court_ref: suggestedUnit,
         assignee_id: suggestedUserId ? String(suggestedUserId) : '',
         soft_offset_days: '2',
     });
@@ -74,10 +89,28 @@ function usePublicationDeadlineForm(action: string, publication: PublicationView
             soft_offset_days: Number(values.soft_offset_days),
             assignee_id: values.assignee_id === '' ? null : Number(values.assignee_id),
             doubled_reason: values.doubled_reason === '' ? null : values.doubled_reason,
+            court_ref: values.court_ref === '' ? null : values.court_ref,
         }));
         form.post(action, { preserveScroll: true });
     };
     return { form, setKind, submit };
+}
+
+function UnitField({ d, court }: { d: ReturnType<typeof usePublicationDeadlineForm>; court: PublicationCourt }) {
+    const { data, setData, errors } = d.form;
+    if (court.units.length === 0) {
+        return null;
+    }
+    const filledFrom = court.suggested?.code === data.court_ref ? court.suggested : null;
+    return (
+        <CourtUnitField
+            value={data.court_ref}
+            units={court.units}
+            hint={filledFrom ? courtUnitStrings.fromOrgan(filledFrom.organ) : undefined}
+            error={errors.court_ref}
+            onChange={(value) => setData('court_ref', value)}
+        />
+    );
 }
 
 function DeadlineFormFields({ d, members }: { d: ReturnType<typeof usePublicationDeadlineForm>; members: Members }) {
@@ -133,26 +166,29 @@ export function PublicationDeadlineForm({
     legalCase,
     members,
     suggestedUserId,
+    court,
 }: {
     action: string;
     publication: PublicationView;
     legalCase: CaseSummary;
     members: Members;
     suggestedUserId: number | null;
+    court: PublicationCourt;
 }) {
-    const d = usePublicationDeadlineForm(action, publication, suggestedUserId);
-    const preview = useCalculationPreview(previewUrl(d.form.data, publication, legalCase));
+    const d = usePublicationDeadlineForm(action, publication, suggestedUserId, court.suggested?.code ?? '');
+    const preview = useCalculationPreview(previewUrl(d.form.data, publication, legalCase, court.court));
     const caseError = (d.form.errors as Record<string, string | undefined>).legal_case_id;
     return (
         <SectionCard id="new-deadline-title" title="Gerar prazo a partir desta publicação">
             <div className="grid gap-6 xl:grid-cols-2">
-                <form onSubmit={d.submit} noValidate className="space-y-4">
+                <form onSubmit={d.submit} noValidate className="min-w-0 space-y-4">
                     <p className="text-sm text-foreground-muted">
                         Marco inicial: disponibilização no DJEN em{' '}
                         <strong className="text-foreground">{formatPlainDateBR(publication.availability_date)}</strong>.
                         Confirme a duração e os demais campos; o cálculo é feito pelo motor de prazos.
                     </p>
                     <InlineError id="legal_case_id-error" error={caseError} role="alert" />
+                    <UnitField d={d} court={court} />
                     <DeadlineFormFields d={d} members={members} />
                     <Button type="submit" disabled={d.form.processing}>
                         Salvar prazo

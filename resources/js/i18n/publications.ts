@@ -44,3 +44,12 @@ export function labelFor(labels: Record<string, string>, code: string | null | u
     }
     return labels[code] ?? code;
 }
+
+export const courtUnitStrings = {
+    label: 'Comarca ou unidade',
+    none: 'Não informar',
+    hint: 'Os feriados municipais e as suspensões da comarca ou unidade escolhida entram no cálculo.',
+    fromOrgan: (organ: string) =>
+        `Preenchida a partir do órgão da publicação (“${organ}”). Confira e troque se for outra.`,
+    saved: 'Unidade registrada no prazo',
+};

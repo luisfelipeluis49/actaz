@@ -12,7 +12,7 @@ use crate::models::court::{Court, CourtCalendarYear, CourtUnit};
 use crate::models::deadline_review::recalculate_for_entry_change;
 use crate::models::{FirmUser, User, record_activity};
 use crate::support::deadlines::{
-    CalendarEntryRef, CalendarEntryType, CourtCalendar, CourtRef, LocalCalendarEntry, OutageDetails,
+    CalendarEntryRef, CalendarEntryType, CourtCalendar, CourtRef, LocalCalendarEntry, OutageDetails, UnitCoverage,
 };
 
 pub const CALENDAR_VIEW_PERMISSION: &str = "law.calendar.view";

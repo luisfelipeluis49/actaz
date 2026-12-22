@@ -5,12 +5,14 @@ use serde_json::{Value, json};
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::request_for;
+use crate::models::publication_review::recalculation_court;
 use crate::models::{PublicationReview, PublicationReviewPolicy, User};
 use crate::support::legal_notes::shown_calculation;
 
 #[laravel::query]
 pub struct ReviewPreviewQuery {
     pub trigger_date: Option<civil::Date>,
+    pub court_ref: Option<String>,
 }
 
 /// The engine's new dates for a recalculation: the deadline's stored rule with the trigger date being confirmed.
@@ -35,6 +37,7 @@ pub async fn show(
         })));
     };
     request.trigger_date = trigger_date;
+    request.court = recalculation_court(request.court, query.court_ref.as_deref()).await?;
 
     // Loaded from the request, so a portal trigger (#103, F3) or a backward deadline (#103, F4) gets its days too.
     let calendar = crate::models::deadline::calendar_for(ctx.firm.id, &request).await?;
