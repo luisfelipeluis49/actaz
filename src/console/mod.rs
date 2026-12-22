@@ -238,6 +238,13 @@ fn schedule_agent_runs(schedule: &mut Schedule) {
         .every_minute()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(1));
+    // Court filing (#436, ADR 0079): every minute, moves stale `submitting` packages to `handoff_required`.
+    schedule
+        .job(crate::jobs::SweepStalledFilingSubmissions)
+        .name("court_filing.sweep_stalled_submitting")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(1));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

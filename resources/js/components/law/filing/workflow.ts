@@ -51,6 +51,17 @@ export function canFile(pkg: PackageDetail, access: FilingAccess): boolean {
     return access.canManage && readyForReceipt(pkg) && !isReviewer(pkg, access);
 }
 
+/** Manual receipt upload is also available directly on `handoff_required` packages already confirmed. */
+export function readyForManualReceipt(pkg: PackageDetail): boolean {
+    const allowedStatus =
+        pkg.status === 'confirmed' || (pkg.status === 'handoff_required' && Boolean(pkg.confirmed_at));
+    return allowedStatus && (!pkg.double_check_required || Boolean(pkg.double_checked_at));
+}
+
+export function canRecordManualReceipt(pkg: PackageDetail, access: FilingAccess): boolean {
+    return access.canManage && readyForManualReceipt(pkg) && !isReviewer(pkg, access);
+}
+
 function confirmationDone(pkg: PackageDetail): boolean {
     return ['confirmed', 'submitting', 'filed'].includes(pkg.status);
 }

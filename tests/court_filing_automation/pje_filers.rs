@@ -16,6 +16,8 @@ use super::{
     setup_fixture,
 };
 
+const MOCK_MNI_URL: &str = "https://mock-pje.example.test/pje/intercomunicacao";
+
 #[laravel::test]
 async fn pje_mni_prefers_cloud_a3_and_stores_receipt_and_sealed_evidence(_app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(true).await?;
@@ -26,7 +28,8 @@ async fn pje_mni_prefers_cloud_a3_and_stores_receipt_and_sealed_evidence(_app: A
 
     let transport = Arc::new(FakeMniTransport::accept(sample_mni_response("MNI-2026-0001", true)));
     let signer = Arc::new(FakeCloudA3Signer::succeeding());
-    let filer = PjeMniCourtFiler::new(fx.lawyer.id, None, transport.clone(), signer.clone(), limiter(5));
+    let filer = PjeMniCourtFiler::new(fx.lawyer.id, None, transport.clone(), signer.clone(), limiter(5))
+        .with_test_endpoint(MOCK_MNI_URL);
 
     let outcome = submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?;
     let SubmitOutcome::Filed { package: filed, .. } = outcome else {
@@ -57,7 +60,8 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
         transport_ok.clone(),
         Arc::new(FakeCloudA3Signer::succeeding()),
         limiter(1),
-    );
+    )
+    .with_test_endpoint(MOCK_MNI_URL);
     let pkg1 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote A1").await?;
     let out1 = submit_filing(&pkg1, &fx.legal_case, &fx.lawyer, pkg1.revision, None, &filer_ok).await?;
     assert!(matches!(out1, SubmitOutcome::Filed { .. }));
@@ -73,7 +77,8 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
         Arc::new(FakeMniTransport::fail(MniTransportError::CaptchaOrBlock)),
         Arc::new(FakeCloudA3Signer::succeeding()),
         limiter(5),
-    );
+    )
+    .with_test_endpoint(MOCK_MNI_URL);
     assert_handoff(&fx, &pkg3, &filer_block, "captcha_or_block").await
 }
 
@@ -148,19 +153,7 @@ async fn post_send_unclear_mni_errors_become_handoff_required_never_retryable(
         (MniTransportError::RateLimited, "court_rate_limited"),
     ];
     for (err, expected_code) in unclear_errors {
-        let mapped = pje_mni::map_transport_error(err.clone());
-        assert!(mapped.handoff_required, "{expected_code} must require handoff");
-        assert!(!mapped.retryable, "{expected_code} must never be retryable");
-
-        let pkg = prepare_confirmed_package(&fx, &fx.lawyer, expected_code).await?;
-        let filer = PjeMniCourtFiler::new(
-            fx.lawyer.id,
-            None,
-            Arc::new(FakeMniTransport::fail(err)),
-            Arc::new(FakeCloudA3Signer::succeeding()),
-            limiter(10),
-        );
-        assert_handoff(&fx, &pkg, &filer, expected_code).await?;
+        assert_unclear_mni_error_hands_off(&fx, err, expected_code).await?;
     }
 
     let pre_send = pje_mni::map_transport_error(MniTransportError::PreSend {
@@ -170,6 +163,26 @@ async fn post_send_unclear_mni_errors_become_handoff_required_never_retryable(
     assert!(!pre_send.handoff_required);
     assert!(pre_send.retryable);
     Ok(())
+}
+
+async fn assert_unclear_mni_error_hands_off(
+    fx: &AutoFilingFixture,
+    err: MniTransportError,
+    expected_code: &str,
+) -> laravel::Result<()> {
+    let mapped = pje_mni::map_transport_error(err.clone());
+    assert!(mapped.handoff_required, "{expected_code} must require handoff");
+    assert!(!mapped.retryable, "{expected_code} must never be retryable");
+    let pkg = prepare_confirmed_package(fx, &fx.lawyer, expected_code).await?;
+    let filer = PjeMniCourtFiler::new(
+        fx.lawyer.id,
+        None,
+        Arc::new(FakeMniTransport::fail(err)),
+        Arc::new(FakeCloudA3Signer::succeeding()),
+        limiter(10),
+    )
+    .with_test_endpoint(MOCK_MNI_URL);
+    assert_handoff(fx, &pkg, &filer, expected_code).await
 }
 
 #[laravel::test]
@@ -222,14 +235,11 @@ async fn bot_endpoint_rejects_non_pje_court_system_and_mni_allowlist_blocks_unkn
     resp.assert_status(422);
     assert!(resp.text().contains("court_system"));
 
-    assert_eq!(
-        mni_endpoint_for_court("5.02"),
-        Ok("https://pje.trt2.jus.br/primeirograu/intercomunicacao")
-    );
-    for bad in ["8.26", "evil.example#", "5.02.attacker.test", ""] {
+    // Unverified and unknown court codes fail before sending (never handoff_required).
+    for bad in ["5.02", "8.26", "evil.example#", "5.02.attacker.test", ""] {
         assert_eq!(
             mni_endpoint_for_court(bad),
-            Err(CourtFilerError::handoff("unsupported_court_endpoint"))
+            Err(CourtFilerError::failure("unsupported_court_endpoint", false))
         );
     }
     Ok(())

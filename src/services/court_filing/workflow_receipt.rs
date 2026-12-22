@@ -176,7 +176,8 @@ async fn update_package_filed(
         "UPDATE filing_packages
          SET status = $1, filed_by_user_id = $2, filed_at = $3,
              protocol_number_encrypted = $4, filing_proof_id = $5,
-             receipt_vault_document_id = $6, revision = revision + 1, updated_at = NOW()
+             receipt_vault_document_id = $6, handoff_requires_court_check = FALSE,
+             revision = revision + 1, updated_at = NOW()
          WHERE firm_id = $7 AND id = $8",
     )
     .bind(STATUS_FILED)

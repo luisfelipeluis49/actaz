@@ -64,7 +64,12 @@ async fn enroll_cloud_a3_via_http(app: &Application, fx: &AutoFilingFixture) -> 
             "consent_version": "2026-12-v1",
         }))
         .await
-        .assert_status(302);
+        .assert_status(422);
+    let count = FilingCredential::query()
+        .filter(FilingCredential::firm_id.eq(fx.firm.id) & FilingCredential::kind.eq("cloud_a3"))
+        .count()
+        .await?;
+    assert_eq!(count, 0, "disabled Cloud A3 enrollment must not store any row");
     Ok(())
 }
 
@@ -224,7 +229,7 @@ async fn cloud_a3_validation_failure_does_not_flash_credential_ref(app: Applicat
             ("consent_version", "2026-12-v1"),
         ])
         .await;
-    resp.assert_redirect_back_with_errors(&["consent_accepted"])
+    resp.assert_redirect_back_with_errors(&["provider"])
         .assert_session_missing_input("credential_ref");
     assert!(!resp.text().contains(secret_ref));
     Ok(())

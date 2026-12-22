@@ -15,8 +15,9 @@ use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
     AttachDocumentInput, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, LiveMniTransport, ManualCourtFiler,
     ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document, cancel_package, confirm_package,
-    create_package, double_check_package, ensure_channel_runnable, ensure_credential_runnable, remove_attachment,
-    run_preflight, runnable_channels_for, shared_rate_limiter, submit_filing,
+    create_package, double_check_package, ensure_channel_runnable, ensure_credential_runnable,
+    record_handoff_court_check, remove_attachment, run_preflight, runnable_channels_for, shared_rate_limiter,
+    submit_filing,
 };
 
 #[laravel::input]
@@ -60,6 +61,13 @@ pub struct SubmitBotInput {
     pub channel: String,
     pub credential_id: Option<i64>,
     pub revision: i64,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ConfirmCourtCheckInput {
+    pub revision: i64,
+    pub confirmed_absent: bool,
 }
 
 pub async fn store(
@@ -227,6 +235,12 @@ pub async fn submit_bot(
 
     let availability = runnable_channels_for(&package.court_code, &package.court_system, &ctx.firm, user.id).await?;
     let _channel = ensure_channel_runnable(&availability, input.channel.trim())?;
+    if package.handoff_requires_court_check {
+        return Err(invalid(
+            "handoff",
+            "Houve tentativa anterior sem confirmação conclusiva. Registre que você conferiu no tribunal e não encontrou o protocolo antes de enviar automaticamente de novo.",
+        ));
+    }
     enforce_signer_ownership(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
     ensure_credential_runnable(&availability, &credential)?;
@@ -263,6 +277,20 @@ fn build_mni_filer(actor_id: i64, credential_id: i64) -> Box<dyn CourtFiler> {
         Arc::new(DisabledCloudA3Signer),
         shared_rate_limiter(),
     ))
+}
+
+pub async fn confirm_court_check(
+    Authenticated(user): Authenticated<User>,
+    Params(package_id): Params<i64>,
+    Valid(input): Valid<ConfirmCourtCheckInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (package, _legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
+    user.authorize(FilingPackagePolicy::manage, &package).await?;
+
+    record_handoff_court_check(&package, &user, input.revision, input.confirmed_absent).await?;
+    Ok(Redirect::to(format!("/erp/juridico/peticionamento/{package_id}"))
+        .with("status", "Conferência no tribunal registrada."))
 }
 
 pub async fn cancel(

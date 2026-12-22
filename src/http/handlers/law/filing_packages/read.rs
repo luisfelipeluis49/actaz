@@ -58,6 +58,10 @@ struct PackageAuditFields {
     filing_proof_id: Option<i64>,
     receipt_vault_document_id: Option<i64>,
     receipt_download_url: Option<String>,
+    handoff_requires_court_check: bool,
+    court_checked_by_user_id: Option<i64>,
+    court_checked_by_name: Option<String>,
+    court_checked_at: Option<Timestamp>,
     revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -258,6 +262,7 @@ async fn build_detail_view(
         pkg.confirmed_by_user_id,
         pkg.double_checked_by_user_id,
         pkg.filed_by_user_id,
+        pkg.court_checked_by_user_id,
     ]
     .into_iter()
     .flatten()
@@ -317,6 +322,10 @@ fn build_audit_fields(pkg: &FilingPackage, names: &HashMap<i64, String>) -> Pack
         filing_proof_id: pkg.filing_proof_id,
         receipt_vault_document_id: pkg.receipt_vault_document_id,
         receipt_download_url: receipt_download_url(pkg),
+        handoff_requires_court_check: pkg.handoff_requires_court_check,
+        court_checked_by_user_id: pkg.court_checked_by_user_id,
+        court_checked_by_name: lookup(pkg.court_checked_by_user_id),
+        court_checked_at: pkg.court_checked_at,
         revision: pkg.revision,
         created_at: pkg.created_at,
         updated_at: pkg.updated_at,

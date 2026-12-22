@@ -104,7 +104,10 @@ impl MniTransport for LiveMniTransport {
             if !pje_mni_enabled() {
                 return Err(MniTransportError::Disabled);
             }
-            Err(MniTransportError::Fault("mni_homologation_required"))
+            Err(MniTransportError::PreSend {
+                code: "mni_homologation_required",
+                retryable: false,
+            })
         })
     }
 }
@@ -179,6 +182,7 @@ pub struct PjeMniCourtFiler {
     transport: Arc<dyn MniTransport>,
     cloud_signer: Arc<dyn CloudA3Signer>,
     rate_limiter: Arc<CourtFilingRateLimiter>,
+    test_endpoint_override: Option<&'static str>,
 }
 
 impl PjeMniCourtFiler {
@@ -195,12 +199,23 @@ impl PjeMniCourtFiler {
             transport,
             cloud_signer,
             rate_limiter,
+            test_endpoint_override: None,
         }
+    }
+
+    /// Overrides the court endpoint strictly for offline tests (production always reads
+    /// `verified_mni_endpoint_for_court`).
+    pub fn with_test_endpoint(mut self, endpoint: &'static str) -> Self {
+        self.test_endpoint_override = Some(endpoint);
+        self
     }
 
     async fn execute_submit(&self, request: &FilingRequest) -> Result<FilingSubmissionResult, CourtFilerError> {
         self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
-        let endpoint = mni_endpoint_for_court(&request.court_code)?;
+        let endpoint = match self.test_endpoint_override {
+            Some(ep) => ep,
+            None => mni_endpoint_for_court(&request.court_code)?,
+        };
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
@@ -354,35 +369,17 @@ pub fn build_mni_manifestacao_soap(request: &FilingRequest, signature_b64: Optio
     )
 }
 
-/// Static allowlist of known CNJ PJe court codes (`J.TR`) to explicit HTTPS MNI endpoints.
-/// Never interpolates user/DB input into hostnames or URLs.
-const PJE_MNI_ENDPOINTS: &[(&str, &str)] = &[
-    ("4.01", "https://pje1g.trf1.jus.br/pje/intercomunicacao"),
-    ("4.03", "https://pje1g.trf3.jus.br/pje/intercomunicacao"),
-    ("4.05", "https://pje.trf5.jus.br/pje/intercomunicacao"),
-    ("5.00", "https://pje.tst.jus.br/pje/intercomunicacao"),
-    ("5.01", "https://pje.trt1.jus.br/primeirograu/intercomunicacao"),
-    ("5.02", "https://pje.trt2.jus.br/primeirograu/intercomunicacao"),
-    ("5.03", "https://pje.trt3.jus.br/primeirograu/intercomunicacao"),
-    ("5.04", "https://pje.trt4.jus.br/primeirograu/intercomunicacao"),
-    ("5.15", "https://pje.trt15.jus.br/primeirograu/intercomunicacao"),
-    ("8.07", "https://pje.tjdft.jus.br/pje/intercomunicacao"),
-    ("8.13", "https://pje.tjmg.jus.br/pje/intercomunicacao"),
-    ("8.19", "https://tjrj.pje.jus.br/1g/intercomunicacao"),
-];
-
 /// Returns an endpoint only when verified against public documentation AND homologated.
-/// Until endpoints are audited and homologated (PR 2 + per-court checklist), this returns `None`.
+/// Single source of truth read by both the availability gate and `PjeMniCourtFiler`.
 pub fn verified_mni_endpoint_for_court(_court_code: &str) -> Option<&'static str> {
     None
 }
 
+/// Resolves the verified MNI endpoint before sending. Never hands off ("confira no tribunal")
+/// because no request has left the server.
 pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFilerError> {
-    let trimmed = court_code.trim();
-    PJE_MNI_ENDPOINTS
-        .iter()
-        .find_map(|(code, url)| (*code == trimmed).then_some(*url))
-        .ok_or_else(|| CourtFilerError::handoff("unsupported_court_endpoint"))
+    verified_mni_endpoint_for_court(court_code.trim())
+        .ok_or_else(|| CourtFilerError::failure("unsupported_court_endpoint", false))
 }
 
 /// Maps transport failures to `CourtFilerError`.

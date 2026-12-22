@@ -128,6 +128,12 @@ pub async fn enroll_cloud_a3(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
+    if !CLOUD_A3_AVAILABLE {
+        return Err(invalid(
+            "provider",
+            "Certificado A3 em nuvem ainda não está disponível porque exige conta de integrador em um provedor credenciado.",
+        ));
+    }
     let expires_at = parse_optional_timestamp(input.expires_at.as_deref())?;
 
     credentials::enroll_cloud_a3(

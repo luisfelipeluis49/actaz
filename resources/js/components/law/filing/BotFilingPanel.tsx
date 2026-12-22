@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import { botChannelLabel, credentialsText, formatDay, kindBadge, kindName } from '../../../i18n/filingCredentials';
 import { FILING_BASE } from '../../../i18n/filingPackages';
 import { Badge, Button, FormField, Select } from '../../ui';
-import { Notice, SectionCard } from '../../deadlines/surface';
+import { choiceClass, InlineError, Notice, SectionCard } from '../../deadlines/surface';
 import type { ActorCredentialOption, BotFilingView, PackageDetail } from './types';
 import { canFile, type FilingAccess, isConfirmer, isTerminal, readyForReceipt } from './workflow';
 
@@ -31,6 +31,44 @@ function useBotForm(pkg: PackageDetail, bot: BotFilingView, channels: string[]) 
         form.post(`${FILING_BASE}/${pkg.id}/protocolar-bot`, { preserveScroll: true });
     };
     return { form, submit };
+}
+
+function CourtCheckForm({ pkg }: { pkg: PackageDetail }) {
+    const form = useForm({ confirmed_absent: false });
+    form.transform(
+        (data) => ({ revision: pkg.revision, confirmed_absent: data.confirmed_absent }) as unknown as typeof data,
+    );
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        if (!form.data.confirmed_absent) {
+            form.setError('confirmed_absent', t.courtCheckRequired);
+            return;
+        }
+        form.post(`${FILING_BASE}/${pkg.id}/confirmar-conferencia-tribunal`, { preserveScroll: true });
+    };
+    return (
+        <form onSubmit={submit} noValidate className="space-y-3" data-filing="court-check-form">
+            <div>
+                <div className="flex items-start gap-2">
+                    <input
+                        id="court-check-absent"
+                        name="confirmed_absent"
+                        type="checkbox"
+                        checked={form.data.confirmed_absent}
+                        onChange={(e) => form.setData('confirmed_absent', e.target.checked)}
+                        className={`${choiceClass} mt-0.5`}
+                    />
+                    <label htmlFor="court-check-absent" className="text-sm text-foreground">
+                        {t.courtCheckLabel}
+                    </label>
+                </div>
+                <InlineError id="court-check-absent-error" error={form.errors.confirmed_absent} role="alert" />
+            </div>
+            <Button type="submit" variant="secondary" disabled={form.processing}>
+                {t.courtCheckSubmit}
+            </Button>
+        </form>
+    );
 }
 
 function credentialOption(c: ActorCredentialOption) {
@@ -99,15 +137,46 @@ function CredentialList({ credentials }: { credentials: ActorCredentialOption[] 
 type PanelProps = { pkg: PackageDetail; access: FilingAccess; bot?: BotFilingView | null };
 
 function Gate({ pkg, access, bot, channels }: PanelProps & { bot: BotFilingView; channels: string[] }) {
+    if (pkg.handoff_requires_court_check) {
+        return (
+            <div className="space-y-3" data-filing="bot-court-check-gate">
+                <Notice tone="warning">{t.courtCheckBlocked}</Notice>
+                {access.canManage && <CourtCheckForm pkg={pkg} />}
+            </div>
+        );
+    }
     if (!readyForReceipt(pkg)) return <Notice tone="info">{t.notReady}</Notice>;
     if (!isConfirmer(pkg, access)) return <Notice tone="info">{t.notConfirmer}</Notice>;
     if (!canFile(pkg, access)) return null;
     return <BotForm pkg={pkg} bot={bot} channels={channels} />;
 }
 
-/** Offers automatic filing only for channels that can really run; otherwise explains assisted filing plainly. */
+function InFlightOrHandoff({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
+    if (pkg.status === 'submitting') {
+        return (
+            <SectionCard id="filing-bot" title={t.submittingTitle}>
+                <Notice tone="warning" data-filing="bot-submitting">
+                    {t.submittingDescription}
+                </Notice>
+            </SectionCard>
+        );
+    }
+    return (
+        <SectionCard id="filing-bot" title={t.handoffTitle} className="space-y-4">
+            <Notice tone="warning" data-filing="bot-handoff">
+                {t.handoffDescription}
+            </Notice>
+            {pkg.handoff_requires_court_check && access.canManage && <CourtCheckForm pkg={pkg} />}
+        </SectionCard>
+    );
+}
+
+/** Offers automatic filing only for channels that can really run; warns against resending on handoff/submitting. */
 export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
     if (!bot || isTerminal(pkg.status)) return null;
+    if (pkg.status === 'submitting' || pkg.status === 'handoff_required') {
+        return <InFlightOrHandoff pkg={pkg} access={access} />;
+    }
     const channels = runnableChannels(bot);
     if (channels.length === 0 || bot.actor_credentials.length === 0) {
         return (

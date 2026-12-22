@@ -24,6 +24,7 @@ pub mod rotation;
 pub mod workflow;
 mod workflow_helpers;
 mod workflow_receipt;
+pub mod workflow_recovery;
 mod workflow_submit;
 
 pub use availability::{
@@ -50,6 +51,7 @@ pub use workflow::{
     AttachDocumentInput, CreatePackageInput, SubmitOutcome, attach_document, cancel_package, confirm_package,
     create_package, double_check_package, remove_attachment, run_preflight, submit_filing,
 };
+pub use workflow_recovery::{STALE_SUBMITTING_MINUTES, record_handoff_court_check, recover_stale_submitting_packages};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -145,10 +147,12 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
              confirmed_by_user_id = CASE WHEN confirmed_by_user_id = {user_id} THEN NULL ELSE confirmed_by_user_id END,
              double_checked_by_user_id = CASE WHEN double_checked_by_user_id = {user_id} THEN NULL ELSE double_checked_by_user_id END,
              filed_by_user_id = CASE WHEN filed_by_user_id = {user_id} THEN NULL ELSE filed_by_user_id END,
+             court_checked_by_user_id = CASE WHEN court_checked_by_user_id = {user_id} THEN NULL ELSE court_checked_by_user_id END,
              updated_at = NOW()
          WHERE firm_id = {firm_id}
            AND (created_by_user_id = {user_id} OR confirmed_by_user_id = {user_id}
-                OR double_checked_by_user_id = {user_id} OR filed_by_user_id = {user_id})"
+                OR double_checked_by_user_id = {user_id} OR filed_by_user_id = {user_id}
+                OR court_checked_by_user_id = {user_id})"
     )
     .update()
     .await?;
