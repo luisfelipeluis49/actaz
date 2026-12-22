@@ -329,3 +329,13 @@ await test('invoice filters apply at once, and the client number only on Enter',
         ['get', '/erp/financeiro/faturamento', { client_id: '12', month: '2026-11' }],
     ]);
 });
+
+await test('the invoice filters have a submit button, so Enter applies the client where months are text', async () => {
+    const view = await render(Invoicing(), invoicingProps());
+    const bar = view.container.querySelector('form[role="search"]');
+    const submit = bar.querySelector('button[type="submit"]');
+    assert.equal(Boolean(submit), true);
+    await change(bar.querySelector('input[name="client_id"]'), '12');
+    await act(() => submit.click());
+    assert.deepEqual(calls(), [['get', '/erp/financeiro/faturamento', { client_id: '12' }]]);
+});

@@ -118,7 +118,13 @@ export function FilterDate({ name, label, type = 'date', min, max }: FilterDateP
                 min={min}
                 max={max}
                 onChange={(event) => set(name, event.target.value)}
-                className={cn(BARE, 'h-10 w-[7.75rem] cursor-pointer tabular-nums', isActive(name) && 'font-semibold')}
+                className={cn(
+                    BARE,
+                    'h-10 cursor-pointer tabular-nums',
+                    /* A month is written out, "setembro de 2026", so it needs more room than a date. */
+                    type === 'month' ? 'w-[11.5rem]' : 'w-[7.75rem]',
+                    isActive(name) && 'font-semibold',
+                )}
             />
         </Segment>
     );

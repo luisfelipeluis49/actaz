@@ -62,6 +62,10 @@ export function InvoiceFilterBar({ filters }: { filters: InvoicingFilters }) {
                 <FilterSelect name="status" label={text.statusFilter} empty={text.allStatuses} options={STATUSES} />
                 <FilterDate name="month" type="month" label={text.competenceFilter} />
             </FilterGroup>
+            {/* Without a submit button, Enter does nothing where the month falls back to a second text input. */}
+            <button type="submit" tabIndex={-1} className="sr-only">
+                Aplicar filtros
+            </button>
         </FilterBar>
     );
 }
