@@ -1,4 +1,4 @@
-import { filingText as t, statusLabel, statusTone } from '../../../i18n/filingPackages';
+import { courtSystemLabel, filingText as t, statusLabel, statusTone } from '../../../i18n/filingPackages';
 import { Badge } from '../../ui';
 
 export function FilingStatusBadge({ status, label }: { status: string; label?: string }) {
@@ -33,7 +33,7 @@ export function CourtBadge({ label, code, system }: { label: string; code: strin
         <span className="inline-flex flex-wrap items-center gap-1.5">
             <Badge tone="info">{label}</Badge>
             {code && <span className="font-mono text-xs text-foreground-muted tabular-nums">{code}</span>}
-            {system && <span className="sr-only">{system}</span>}
+            {system && <span className="sr-only">{courtSystemLabel(system)}</span>}
         </span>
     );
 }

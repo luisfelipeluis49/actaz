@@ -230,6 +230,8 @@ await test('show ready: confirmation requires the explicit acknowledgement', asy
     const checklist = $('[data-filing="checklist"]');
     assert.equal(checklist.querySelector('[data-check="cnj_valid"]').dataset.passed, 'true');
     assert.match(checklist.textContent, /Procuração anexada \(recomendado\)/);
+    assert.doesNotMatch(document.body.textContent, /AGENTS\.md|esaj/, 'no internal names on the page (#432)');
+    assert.match(document.body.textContent, /Sistema\s*e-SAJ/);
     const form = $('[data-filing="confirm-form"]');
     assert.match(form.textContent, /Declaro que revisei a petição, os anexos, o número CNJ e o tribunal de destino/);
     const double = form.querySelector('[name="double_check_required"]');

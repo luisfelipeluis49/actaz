@@ -1,6 +1,12 @@
 import { Link, router } from '@inertiajs/react';
 
-import { formatBytes, formatCivilDate, filingText as t, mimeLabel } from '../../../i18n/filingPackages';
+import {
+    courtSystemLabel,
+    formatBytes,
+    formatCivilDate,
+    filingText as t,
+    mimeLabel,
+} from '../../../i18n/filingPackages';
 import { Badge, Button } from '../../ui';
 import { Detail, linkClass, Notice, SectionCard } from '../../deadlines/surface';
 import { CourtBadge } from './badges';
@@ -18,7 +24,7 @@ function CourtDetails({ pkg, profile }: { pkg: PackageDetail; profile: CourtProf
                     system={pkg.court_system}
                 />
             </Detail>
-            <Detail term={t.court.system}>{pkg.court_system || profile.court_system}</Detail>
+            <Detail term={t.court.system}>{courtSystemLabel(pkg.court_system || profile.court_system)}</Detail>
             <Detail term={t.court.cnj}>
                 <span className="font-mono tabular-nums">{pkg.cnj_number}</span>
             </Detail>
