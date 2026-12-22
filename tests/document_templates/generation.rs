@@ -1,6 +1,7 @@
 use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
-use app::models::{Contact, LEVEL_CONFIDENCIAL, LegalCase, VaultDocument};
+use app::models::{Contact, LEVEL_CONFIDENCIAL, LEVEL_SIGILOSO, LegalCase, VaultDocument};
+use app::services::document_templates::generation;
 use app::services::document_templates::versioning::{self, TemplateInput};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -151,7 +152,8 @@ async fn assert_draft_is_recorded(firm_id: i64, request: &str) -> laravel::Resul
     Ok(())
 }
 
-/// A sealed case's data is never resolved: a placeholder without a typed value blocks the draft.
+/// A sealed case's data is never resolved: a placeholder blocks the draft until the user types its value. Typing the
+/// number shows the conditional block, so the review page asks for the court too.
 async fn assert_sealed_case_needs_typed_value(app: &Application, f: &Fixture, contact_id: i64) -> laravel::Result<()> {
     let firm_id = f.firm.id;
     let mut sealed = create!(LegalCase::factory() {
@@ -164,28 +166,112 @@ async fn assert_sealed_case_needs_typed_value(app: &Application, f: &Fixture, co
     .await?;
     sealed.seal(f.admin.id).await?;
     let sealed_id = sealed.id;
-    let numbered = publish_template(
+    assert_only_complete_values_generate(app, f, sealed_id, contact_id).await?;
+    let draft = VaultDocument::query()
+        .filter(VaultDocument::legal_case_id.eq(sealed_id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(draft.confidentiality_level, LEVEL_SIGILOSO);
+    Ok(())
+}
+
+/// The review page asks for both gaps, and leaving either one blank creates nothing.
+async fn assert_only_complete_values_generate(
+    app: &Application,
+    f: &Fixture,
+    sealed_id: i64,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    let numbered = numbered_template(f).await?;
+    assert_eq!(
+        fields_to_type(f, numbered, sealed_id, contact_id).await?,
+        ["processo.numero", "processo.tribunal"]
+    );
+
+    let number = "1001234-56.2026.8.26.0100";
+    for (typed, status, drafts) in [
+        (json!({}), 422, 0),
+        (json!({ "processo.numero": number }), 422, 0),
+        (
+            json!({ "processo.numero": " \n\t ", "processo.tribunal": "TJSP" }),
+            422,
+            0,
+        ),
+        (
+            json!({ "processo.numero": number, "processo.tribunal": "TJSP" }),
+            302,
+            1,
+        ),
+    ] {
+        let answer = generate_with(app, f, (numbered, sealed_id, contact_id), &typed).await;
+        assert_eq!(answer, status, "{typed}");
+        assert_eq!(all_drafts_for_case(f.firm.id, sealed_id).await?, drafts, "{typed}");
+    }
+    Ok(())
+}
+
+/// The status of generating `(template, case, contact)` with these typed values.
+async fn generate_with(app: &Application, f: &Fixture, target: (i64, i64, i64), typed: &serde_json::Value) -> u16 {
+    let (template_id, case_id, contact_id) = target;
+    app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
+        .acting_as(&f.admin)
+        .json(json!({
+            "request_id": uuid::Uuid::new_v4().to_string(),
+            "legal_case_id": case_id,
+            "contact_id": contact_id,
+            "values_json": typed.to_string(),
+        }))
+        .await
+        .status()
+        .as_u16()
+}
+
+async fn numbered_template(f: &Fixture) -> laravel::Result<i64> {
+    publish_template(
         f,
         TemplateInput {
             name: "Petição de teste",
             document_type: "petition",
             restricted: false,
-            source: "Processo {{processo.numero}} para {{cliente.nome}}.",
+            source: "Processo {{processo.numero}} para {{cliente.nome}}.\n{{#se processo.numero}}Tribunal: {{processo.tribunal}}.{{/se}}",
             change_note: None,
         },
     )
-    .await?;
+    .await
+}
 
-    app.post(format!("/erp/juridico/modelos/{numbered}/gerar"))
-        .acting_as(&f.admin)
-        .json(json!({ "request_id": "req-sigiloso-0001", "legal_case_id": sealed_id, "contact_id": contact_id }))
-        .await
-        .assert_status(422);
+/// The gaps the review page offers to fill in.
+async fn fields_to_type(f: &Fixture, template_id: i64, case_id: i64, contact_id: i64) -> laravel::Result<Vec<String>> {
+    let preview = generation::preview(&f.admin, f.firm.id, template_id, Some(case_id), Some(contact_id)).await?;
+    Ok(preview.missing)
+}
+
+/// A case without a number, such as an extrajudicial one, has a gap the user can fill in.
+#[laravel::test]
+async fn a_case_without_a_number_asks_for_it(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let contact = create!(Contact::factory() { firm_id: f.firm.id, name: "Maria Teste" }).await?;
+    let case = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        responsible_user_id: f.admin.id,
+        contact_id: contact.id,
+        case_number: None::<String>,
+        court: Some("TJSP".to_string()),
+    })
+    .await?;
+    let template = numbered_template(&f).await?;
     assert_eq!(
-        all_drafts_for_case(firm_id, sealed_id).await?,
-        0,
-        "no draft without the typed value"
+        fields_to_type(&f, template, case.id, contact.id).await?,
+        ["processo.numero"]
     );
+
+    let typed = json!({ "processo.numero": "Consulta 12" });
+    assert_eq!(
+        generate_with(&app, &f, (template, case.id, contact.id), &typed).await,
+        302
+    );
+    assert_eq!(all_drafts_for_case(f.firm.id, case.id).await?, 1);
     Ok(())
 }
 
