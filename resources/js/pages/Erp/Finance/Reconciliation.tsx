@@ -1,129 +1,156 @@
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { useState, type FormEvent } from 'react';
-import { Notice } from '../../../components/finance/part-b/Notice';
+import { Head, Link } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
+
+import { BankIcon, CheckIcon } from '../../../components/finance/part-b/icons';
+import { IgnoredTable, ReconciledTable } from '../../../components/finance/part-b/reconciliation/DoneTables';
 import {
-    FilterPanel,
-    LineSection,
-    PaginationLinks,
-    SummaryPanel,
-    UploadPanel,
-} from '../../../components/finance/part-b/ReconciliationPanels';
-import { HistoryTable, PendingTable } from '../../../components/finance/part-b/ReconciliationRows';
-import type {
-    Account,
-    Category,
-    Pagination,
-    ReconciliationSummary,
-    StatementLine,
-} from '../../../components/finance/part-b/reconciliation-types';
+    type LineGroup,
+    RECONCILIATION_URL,
+    type ReconciliationPage,
+    type Summary,
+    totalOf,
+} from '../../../components/finance/part-b/reconciliation/lines';
+import { PendingTable } from '../../../components/finance/part-b/reconciliation/PendingTable';
+import {
+    type OpenTask,
+    ReconciliationDialogs,
+} from '../../../components/finance/part-b/reconciliation/ReconciliationDialogs';
+import {
+    BooksNote,
+    ReconciliationFilterBar,
+    reconciliationSummary,
+    ReconciliationTiles,
+    useReconciliationFilters,
+} from '../../../components/finance/part-b/reconciliation/ReconciliationHead';
+import { Pager } from '../../../components/finance/part-b/Pager';
+import { Button, buttonClasses, EmptyState, Tab, TabList, TabPanel, Tabs } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
-import { reconciliationText as text } from '../../../i18n/finance-reconciliation';
 
-type Props = {
-    firm: { name: string };
-    accounts: Account[];
-    categories: Category[];
-    selected_account_id: number | null;
-    filters: { from: string; until: string };
-    pending_lines: StatementLine[];
-    reconciled_lines: StatementLine[];
-    ignored_lines: StatementLine[];
-    pending_pagination: Pagination;
-    reconciled_pagination: Pagination;
-    ignored_pagination: Pagination;
-    summary: ReconciliationSummary | null;
-    can_manage: boolean;
-};
+const GROUPS: { value: LineGroup; label: string; empty: string }[] = [
+    { value: 'pending', label: 'Pendentes', empty: 'Nenhuma linha espera conciliação' },
+    { value: 'reconciled', label: 'Conciliadas', empty: 'Nenhuma linha conciliada ainda' },
+    { value: 'ignored', label: 'Ignoradas', empty: 'Nenhuma linha ignorada' },
+];
 
-function useReconciliationControls(selectedAccountId: number | null, filters: Props['filters']) {
-    const upload = useForm<{ account_id: number; statement: File | null }>({
-        account_id: selectedAccountId ?? 0,
-        statement: null,
-    });
-    const [selectedAccount, setSelectedAccount] = useState(selectedAccountId ?? 0);
-    const [from, setFrom] = useState(filters.from);
-    const [until, setUntil] = useState(filters.until);
+const countOf = (summary: Summary, group: LineGroup) => summary[`${group}_count`];
 
-    function submitUpload(event: FormEvent) {
-        event.preventDefault();
-        upload.post('/erp/financeiro/conciliacao/importacoes', { forceFormData: true });
-    }
-    function submitFilters(event: FormEvent) {
-        event.preventDefault();
-        router.get(
-            '/erp/financeiro/conciliacao',
-            { account_id: selectedAccount || undefined, from, until },
-            { preserveState: true },
-        );
-    }
-    function onAccount(id: number) {
-        setSelectedAccount(id);
-        upload.setData('account_id', id);
-    }
-    const filterProps = { selectedAccount, onAccount, from, setFrom, until, setUntil, onSubmit: submitFilters };
-    return { upload, submitUpload, filterProps };
-}
-
-function PageNotices({ hasAccounts }: { hasAccounts: boolean }) {
-    const page = usePage<{ status?: string }>();
+function GroupPager({ page, group }: { page: ReconciliationPage; group: LineGroup }) {
+    const { page: current, last_page: last } = page[`${group}_pagination`];
+    const address = (to: number) => {
+        const { from, until } = page.filters;
+        const chosen = {
+            account_id: String(page.selected_account_id ?? ''),
+            from,
+            until,
+            [`${group}_page`]: String(to),
+        };
+        return `${RECONCILIATION_URL}?${new URLSearchParams(chosen)}`;
+    };
     return (
-        <>
-            {typeof page.props.status === 'string' && (
-                <Notice role="status" tone="success">
-                    {page.props.status}
-                </Notice>
-            )}
-            {!hasAccounts && (
-                <Notice role="status" tone="warning">
-                    {text.noAccounts}
-                </Notice>
-            )}
-        </>
+        <Pager
+            label={`Páginas das linhas ${GROUPS.find(({ value }) => value === group)?.label.toLowerCase()}`}
+            page={current}
+            lastPage={last}
+            href={address}
+            summary={`Página ${current} de ${last}`}
+            only={[`${group}_lines`, `${group}_pagination`]}
+        />
     );
 }
 
-function LineSections(props: Props) {
-    const { selected_account_id: accountId, filters, can_manage: canManage } = props;
-    const pager = { accountId, from: filters.from, until: filters.until };
+type LinesProps = { page: ReconciliationPage; summary: Summary; onOpen: (task: OpenTask) => void };
+
+function Lines({ page, summary, onOpen }: LinesProps) {
+    const { can_manage: canManage } = page;
+    const tables: Record<LineGroup, ReactNode> = {
+        pending: (
+            <PendingTable
+                lines={page.pending_lines}
+                canManage={canManage}
+                onTask={(task, line) => onOpen({ task, line })}
+            />
+        ),
+        reconciled: <ReconciledTable lines={page.reconciled_lines} canManage={canManage} />,
+        ignored: <IgnoredTable lines={page.ignored_lines} canManage={canManage} />,
+    };
     return (
-        <>
-            <LineSection title={text.pending} label={text.pending}>
-                <PendingTable lines={props.pending_lines} categories={props.categories} canManage={canManage} />
-                <PaginationLinks pagination={props.pending_pagination} kind="pending_page" {...pager} />
-            </LineSection>
-            <LineSection title={text.reconciled} label={text.reconciled}>
-                <HistoryTable lines={props.reconciled_lines} ignored={false} canManage={canManage} />
-                <PaginationLinks pagination={props.reconciled_pagination} kind="reconciled_page" {...pager} />
-            </LineSection>
-            <LineSection title={text.ignored} label={text.ignored}>
-                <HistoryTable lines={props.ignored_lines} ignored canManage={canManage} />
-                <PaginationLinks pagination={props.ignored_pagination} kind="ignored_page" {...pager} />
-            </LineSection>
-        </>
+        <Tabs defaultValue="pending">
+            <TabList label="Linhas do extrato">
+                {GROUPS.map(({ value, label }) => (
+                    <Tab key={value} value={value}>
+                        {label}
+                        <span className="ml-2 text-xs text-foreground-muted tabular-nums">
+                            {countOf(summary, value)}
+                        </span>
+                    </Tab>
+                ))}
+            </TabList>
+            {GROUPS.map(({ value, empty }) => (
+                <TabPanel key={value} value={value} className="space-y-4">
+                    {page[`${value}_lines`].length === 0 ? (
+                        <EmptyState icon={<CheckIcon />} title={empty} />
+                    ) : (
+                        tables[value]
+                    )}
+                    <GroupPager page={page} group={value} />
+                </TabPanel>
+            ))}
+        </Tabs>
     );
 }
 
-export default function FinanceReconciliation(props: Props) {
-    const { firm, accounts, selected_account_id, filters, summary, can_manage } = props;
-    const { upload, submitUpload, filterProps } = useReconciliationControls(selected_account_id, filters);
+function NoAccount() {
     return (
-        <ErpLayout firmName={firm.name} title={text.title} compact>
-            <Head title={`${text.title} · ActaZ`} />
-            <main className="mx-auto max-w-7xl space-y-7">
-                <p>
-                    <Link
-                        className="ax-focus-ring rounded-control text-sm font-medium text-primary underline"
-                        href="/erp/financeiro"
-                    >
-                        {text.back}
-                    </Link>
-                </p>
-                <PageNotices hasAccounts={accounts.length > 0} />
-                <FilterPanel accounts={accounts} {...filterProps} />
-                {can_manage && <UploadPanel accounts={accounts} upload={upload} onSubmit={submitUpload} />}
-                <SummaryPanel summary={summary} />
-                <LineSections {...props} />
-            </main>
+        <EmptyState
+            icon={<BankIcon />}
+            title="Nenhuma conta cadastrada"
+            action={
+                <Link href="/erp/financeiro" className={buttonClasses('primary')}>
+                    Abrir a visão geral
+                </Link>
+            }
+        >
+            Cadastre a conta do banco na visão geral para importar o primeiro extrato.
+        </EmptyState>
+    );
+}
+
+export default function FinanceReconciliation(page: ReconciliationPage) {
+    const { firm, accounts, summary, filters: months, can_manage: canManage } = page;
+    const [open, setOpen] = useState<OpenTask>(null);
+    const filters = useReconciliationFilters(page);
+    const importButton = canManage && summary && (
+        <Button onClick={() => setOpen({ task: 'import' })}>Importar extrato</Button>
+    );
+    return (
+        <ErpLayout
+            firmName={firm.name}
+            title="Conciliação bancária"
+            description={reconciliationSummary(page)}
+            actions={importButton}
+        >
+            <Head title="Conciliação bancária · ActaZ" />
+            {summary ? (
+                <div className="space-y-6">
+                    <ReconciliationFilterBar filters={filters} accounts={accounts} />
+                    <ReconciliationTiles summary={summary} filters={months} />
+                    {totalOf(summary) === 0 ? (
+                        <EmptyState
+                            icon={<BankIcon />}
+                            title="Nenhuma linha de extrato neste período"
+                            action={importButton}
+                        >
+                            Importe o arquivo do banco para conferir os lançamentos do escritório.
+                        </EmptyState>
+                    ) : (
+                        <Lines page={page} summary={summary} onOpen={setOpen} />
+                    )}
+                    <BooksNote summary={summary} filters={months} />
+                </div>
+            ) : (
+                <NoAccount />
+            )}
+            <ReconciliationDialogs open={open} page={page} onClose={() => setOpen(null)} />
         </ErpLayout>
     );
 }

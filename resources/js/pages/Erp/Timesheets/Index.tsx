@@ -1,51 +1,72 @@
-import { Head, Link } from '@inertiajs/react';
-import { PageTitle } from '../../../components/finance/part-b/Notice';
-import { EntriesTable } from '../../../components/timesheets/EntriesTable';
-import { type CaseOption, NewEntryForm, ReportPicker, type TimeEntry } from '../../../components/timesheets/EntryForms';
+import { Head } from '@inertiajs/react';
+import { useMemo, useState } from 'react';
+
+import { today } from '../../../components/finance/part-b/dates';
+import { ClockIcon } from '../../../components/finance/part-b/icons';
+import { EntryDialog } from '../../../components/timesheets/EntryDialog';
+import { type CaseOption, duration, type TimeEntry, totalMinutes } from '../../../components/timesheets/hours';
+import { HoursNav } from '../../../components/timesheets/HoursNav';
+import { WeekEntries } from '../../../components/timesheets/WeekEntries';
+import { WeekStrip } from '../../../components/timesheets/WeekStrip';
+import { Button, EmptyState } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 type Props = { firm: { name: string }; cases: CaseOption[]; entries: TimeEntry[]; is_admin: boolean };
 
-const linkClass = 'ax-focus-ring rounded-control text-primary underline';
+/** "12h30 nesta semana, 3h00 ainda em rascunho". */
+function weekSummary(entries: TimeEntry[]): string {
+    if (entries.length === 0) return 'Nenhuma hora registrada nesta semana';
+    const drafts = totalMinutes(entries.filter(({ status }) => status === 'rascunho'));
+    const rest = drafts > 0 ? `${duration(drafts)} ainda em rascunho` : 'tudo enviado para aprovação';
+    return `${duration(totalMinutes(entries))} nesta semana, ${rest}`;
+}
 
-function HeaderLinks({ cases, isAdmin }: { cases: CaseOption[]; isAdmin: boolean }) {
-    return (
-        <div className="flex flex-wrap gap-3 text-sm">
-            <Link className={linkClass} href="/erp/horas/aprovacoes">
-                Fila de aprovação
-            </Link>
-            {isAdmin && (
-                <>
-                    <Link className={linkClass} href="/erp/horas/tarifas">
-                        Faixas e tarifas
-                    </Link>
-                    {cases[0] && (
-                        <Link className={linkClass} href={`/erp/horas/processos/${cases[0].id}/configuracao`}>
-                            Cobrança do processo
-                        </Link>
-                    )}
-                </>
-            )}
-        </div>
+/** The cases of the week come first: a report is most often about one of them. */
+function useNamedCases({ entries, cases }: Pick<Props, 'entries' | 'cases'>): CaseOption[] {
+    return useMemo(
+        () => [...entries.map(({ legal_case_id: id, case_title: title }) => ({ id, title })), ...cases],
+        [entries, cases],
     );
 }
 
-export default function Index({ firm, cases, entries, is_admin }: Props) {
+function NoHours({ onAdd }: { onAdd?: () => void }) {
     return (
-        <ErpLayout firmName={firm.name} title="Horas" compact>
-            <Head title="Horas" />
-            <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
-                <header className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <PageTitle>Horas</PageTitle>
-                        <p className="mt-1 text-sm text-foreground-muted">Sua semana de atividades</p>
-                    </div>
-                    <HeaderLinks cases={cases} isAdmin={is_admin} />
-                </header>
-                {is_admin && cases.length > 0 && <ReportPicker cases={cases} />}
-                <NewEntryForm cases={cases} />
-                <EntriesTable entries={entries} isAdmin={is_admin} />
-            </main>
+        <EmptyState
+            icon={<ClockIcon />}
+            title={onAdd ? 'Nenhuma hora registrada nesta semana' : 'Nenhum processo para registrar horas'}
+            action={onAdd && <Button onClick={onAdd}>Registrar horas</Button>}
+        >
+            {onAdd
+                ? 'Registre o que fez em cada processo e envie para aprovação.'
+                : 'As horas são sempre de um processo ativo que você acompanha.'}
+        </EmptyState>
+    );
+}
+
+/** `date` starts new hours on that day; `entry` changes the ones it names. */
+type Task = { date?: string; entry?: TimeEntry } | null;
+
+export default function TimesheetsIndex({ firm, cases, entries }: Props) {
+    const [task, setTask] = useState<Task>(null);
+    const add = cases.length > 0 ? () => setTask({}) : undefined;
+    return (
+        <ErpLayout
+            firmName={firm.name}
+            title="Horas"
+            description={weekSummary(entries)}
+            actions={add && <Button onClick={add}>Registrar horas</Button>}
+        >
+            <Head title="Horas · ActaZ" />
+            <div className="space-y-6">
+                <HoursNav current="mine" cases={useNamedCases({ entries, cases })} />
+                <WeekStrip entries={entries} today={today()} onAdd={add && ((date) => setTask({ date }))} />
+                {entries.length === 0 ? (
+                    <NoHours onAdd={add} />
+                ) : (
+                    <WeekEntries entries={entries} today={today()} onEdit={(entry) => setTask({ entry })} />
+                )}
+            </div>
+            {task && <EntryDialog {...task} entries={entries} cases={cases} onClose={() => setTask(null)} />}
         </ErpLayout>
     );
 }

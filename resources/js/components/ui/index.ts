@@ -36,6 +36,8 @@ export {
 export { Menu, type MenuItem, type MenuProps } from './Menu';
 export { Notice, type NoticeProps, type NoticeTone } from './Notice';
 export { Popover, type PopoverProps } from './Popover';
+export { type RecordKind, type RecordOption, useRecordLabel } from './record-search';
+export { RecordPicker, type RecordPickerProps } from './RecordPicker';
 export { Section, SectionLink, type SectionProps } from './Section';
 export { Segmented, SegmentedLinks, type SegmentedOption } from './Segmented';
 export { Select, type SelectOption, type SelectProps } from './Select';

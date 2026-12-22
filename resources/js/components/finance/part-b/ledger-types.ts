@@ -1,5 +1,3 @@
-import { formatFinanceCents } from '../../../i18n/finance-money';
-
 export type LedgerAccount = {
     id: number;
     kind: string;
@@ -33,15 +31,40 @@ export type LedgerEntry = {
     transfer_group_id: string | null;
 };
 export type FiscalSettings = { legal_form: string; tax_regime: string; revenue_recognition: string };
+/** What the server sends to the overview of the money. */
+export type LedgerPage = {
+    firm: { name: string };
+    accounts: LedgerAccount[];
+    categories: LedgerCategory[];
+    /** The latest ones, newest first, up to `ENTRY_LIMIT`. */
+    entries: LedgerEntry[];
+    fiscal: FiscalSettings;
+    personal_expense_warning: boolean;
+    client_fund_overdue_count: number;
+};
 
-export const money = formatFinanceCents;
-export const today = new Date().toISOString().slice(0, 10);
-export const month = today.slice(0, 7);
+export const LEDGER_URL = '/erp/financeiro';
+export const ENTRY_LIMIT = 500;
 
-export function recognitionDefault(regime: string): string {
-    return regime === 'lucro_real' ? 'competencia' : 'caixa';
+type AnyAccount = { kind: string; active: boolean };
+
+export const activeAccounts = <T extends AnyAccount>(accounts: T[]) => accounts.filter((account) => account.active);
+/** Active accounts with the banks first: most of the money moves there, so forms start with one. */
+export const usualAccounts = <T extends AnyAccount>(accounts: T[]) => {
+    const active = activeAccounts(accounts);
+    const isBank = ({ kind }: AnyAccount) => kind === 'banco';
+    return [...active.filter(isBank), ...active.filter((account) => !isBank(account))];
+};
+export const optionsOf = (records: { id: number; name: string }[]) =>
+    records.map(({ id, name }) => ({ value: String(id), label: name }));
+
+/** Money that belongs to clients goes through these accounts; it is never the firm's. */
+export const isThirdParty = (account: LedgerAccount) => account.kind === 'transitoria_terceiros';
+
+const RESERVED = ['valores_terceiros', 'honorarios_sucumbencia', 'passivo_fundos_clientes'];
+
+/** The server only posts to these categories through their own screens and refuses them in a manual entry. */
+export function takesManualEntries({ active, code, nature }: LedgerCategory): boolean {
+    const reserved = RESERVED.includes(code) || code.startsWith('sucumbencia_');
+    return active && !reserved && nature !== 'passivo_terceiros';
 }
-
-export const activeAccounts = (accounts: LedgerAccount[]) => accounts.filter((account) => account.active);
-export const accountOptions = (accounts: LedgerAccount[]) =>
-    accounts.map((account) => ({ value: String(account.id), label: account.name }));

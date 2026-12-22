@@ -1,121 +1,68 @@
-import { Form } from '@inertiajs/react';
+import { money } from '../finance/part-b/money';
+import { NameCell } from '../finance/part-b/NameCell';
+import { DateBlock, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../ui';
+import { duration } from './hours';
+import { type HoursReport, hoursText, type ReportLine, type Subtotal } from './report';
 
-import { formatIsoDateBR } from '../../i18n/cases';
-import { formatMoneyCents } from '../../i18n/money';
-import {
-    Button,
-    buttonClasses,
-    Card,
-    CardTitle,
-    FormField,
-    Input,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeaderCell,
-    TableRow,
-} from '../ui';
-import { tallControl } from './EntryForms';
+const NUMBER = 'text-right whitespace-nowrap tabular-nums';
 
-export type ReportLine = {
-    date: string;
-    description: string;
-    minutes: number;
-    billable: boolean;
-    hours: string;
-    band: string;
-    member_name: string | null;
-    rate_cents: string | null;
-    amount_cents: string | null;
-};
-export type Subtotal = { band: string; hours: string; rate_cents: string; amount_cents: string };
-export type TimesheetReport = {
-    lines: ReportLine[];
-    subtotals: Subtotal[];
-    total_minutes: number;
-    total_hours: string;
-    billable_hours: string;
-    non_billable_hours: string;
-    total_amount_cents: string;
-    masked: boolean;
-    warning: boolean;
-};
-
-const money = (cents: string | null) => (cents ? formatMoneyCents(cents) : '—');
-
-export function PeriodFilter({ caseId, from, until }: { caseId: number; from: string; until: string }) {
+/** On screen the firm sees who worked; on paper, which goes to the client, only what for. */
+function Name({ line }: { line: ReportLine }) {
+    const { description, member_name: member, band } = line;
     return (
-        <Form
-            action="/erp/horas/relatorio"
-            method="get"
-            aria-label="Filtrar período do relatório"
-            className="flex flex-wrap items-end gap-3 print:hidden"
-        >
-            <input type="hidden" name="case_id" value={caseId} />
-            <FormField label="De">
-                <Input className={tallControl} type="date" name="from" defaultValue={from} />
-            </FormField>
-            <FormField label="Até">
-                <Input className={tallControl} type="date" name="until" defaultValue={until} />
-            </FormField>
-            <Button type="submit" size="lg">
-                Filtrar
-            </Button>
-            <a
-                className={buttonClasses('secondary', 'lg')}
-                href={`/erp/horas/relatorio.csv?case_id=${caseId}&from=${from}&until=${until}`}
-            >
-                Baixar CSV
-            </a>
-            <Button variant="secondary" size="lg" onClick={() => window.print()}>
-                Imprimir
-            </Button>
-        </Form>
+        <NameCell>
+            {member && <p className="truncate font-medium print:hidden">{member}</p>}
+            <p className={member ? 'hidden font-medium print:block' : 'font-medium'}>{description}</p>
+            {band && <p className="mt-0.5 truncate text-xs text-foreground-muted">{band}</p>}
+        </NameCell>
     );
 }
 
 function LineRow({ line, masked }: { line: ReportLine; masked: boolean }) {
     return (
-        <TableRow>
-            <TableCell className="tabular-nums">{formatIsoDateBR(line.date)}</TableCell>
-            <TableCell>{line.description}</TableCell>
-            <TableCell>{line.billable ? 'Faturável' : 'Não faturável'}</TableCell>
+        <TableRow className="break-inside-avoid">
+            <TableCell className="pr-0">
+                <DateBlock date={line.date} />
+            </TableCell>
+            <Name line={line} />
             {!masked && (
                 <>
-                    <TableCell>{line.band}</TableCell>
-                    <TableCell className="print:hidden">{line.member_name}</TableCell>
-                    <TableCell className="tabular-nums">{money(line.rate_cents)}</TableCell>
-                    <TableCell className="tabular-nums">{money(line.amount_cents)}</TableCell>
+                    <TableCell className={NUMBER}>{line.rate_cents && money(line.rate_cents)}</TableCell>
+                    <TableCell className={NUMBER}>{line.amount_cents && money(line.amount_cents)}</TableCell>
                 </>
             )}
-            <TableCell className="tabular-nums">{line.hours}</TableCell>
+            <TableCell className={NUMBER}>
+                <p className="font-medium">{duration(line.minutes)}</p>
+                {!line.billable && <p className="mt-0.5 text-xs text-foreground-muted">Não faturável</p>}
+            </TableCell>
         </TableRow>
     );
 }
 
-export function LinesTable({ report }: { report: TimesheetReport }) {
+export function LinesTable({ report }: { report: HoursReport }) {
+    const { lines, masked } = report;
     return (
-        <Table caption="Atividades realizadas no período" captionHidden className="min-w-[700px]">
+        <Table caption="Horas aprovadas no período" captionHidden>
             <TableHead>
                 <tr>
-                    <TableHeaderCell>Data</TableHeaderCell>
-                    <TableHeaderCell>Atividade</TableHeaderCell>
-                    <TableHeaderCell>Tipo de hora</TableHeaderCell>
-                    {!report.masked && (
+                    <TableHeaderCell className="pr-0">Data</TableHeaderCell>
+                    <TableHeaderCell>
+                        {!masked && <span className="print:hidden">Pessoa</span>}
+                        <span className={masked ? undefined : 'hidden print:inline'}>Atividade</span>
+                    </TableHeaderCell>
+                    {!masked && (
                         <>
-                            <TableHeaderCell>Faixa</TableHeaderCell>
-                            <TableHeaderCell className="print:hidden">Integrante</TableHeaderCell>
-                            <TableHeaderCell>Tarifa/hora</TableHeaderCell>
-                            <TableHeaderCell>Valor</TableHeaderCell>
+                            <TableHeaderCell className="text-right">Tarifa por hora</TableHeaderCell>
+                            <TableHeaderCell className="text-right">Valor</TableHeaderCell>
                         </>
                     )}
-                    <TableHeaderCell>Horas</TableHeaderCell>
+                    <TableHeaderCell className="text-right">Duração</TableHeaderCell>
                 </tr>
             </TableHead>
             <TableBody>
-                {report.lines.map((line, index) => (
-                    <LineRow key={`${line.date}-${index}`} line={line} masked={report.masked} />
+                {/* The server sends no ids: two lines can be equal in everything. */}
+                {lines.map((line, index) => (
+                    <LineRow key={`${line.date}-${index}`} line={line} masked={masked} />
                 ))}
             </TableBody>
         </Table>
@@ -124,48 +71,27 @@ export function LinesTable({ report }: { report: TimesheetReport }) {
 
 export function SubtotalsTable({ subtotals }: { subtotals: Subtotal[] }) {
     return (
-        <Table caption="Subtotais por faixa" className="min-w-[500px]">
+        <Table caption="Subtotais por faixa" captionHidden>
             <TableHead>
                 <tr>
                     <TableHeaderCell>Faixa</TableHeaderCell>
-                    <TableHeaderCell>Horas</TableHeaderCell>
-                    <TableHeaderCell>Tarifa contratada</TableHeaderCell>
-                    <TableHeaderCell>Subtotal</TableHeaderCell>
+                    <TableHeaderCell className="text-right">Tarifa contratada</TableHeaderCell>
+                    <TableHeaderCell className="text-right">Subtotal</TableHeaderCell>
+                    <TableHeaderCell className="text-right">Horas</TableHeaderCell>
                 </tr>
             </TableHead>
             <TableBody>
-                {subtotals.map((item) => (
-                    <TableRow key={item.band}>
-                        <TableCell>{item.band}</TableCell>
-                        <TableCell className="tabular-nums">{item.hours}</TableCell>
-                        <TableCell className="tabular-nums">{formatMoneyCents(item.rate_cents)}</TableCell>
-                        <TableCell className="tabular-nums">{formatMoneyCents(item.amount_cents)}</TableCell>
+                {subtotals.map(({ band, hours, rate_cents: rate, amount_cents: amount }) => (
+                    <TableRow key={`${band} ${rate}`}>
+                        <th scope="row" className="px-4 py-3 text-left font-medium">
+                            {band}
+                        </th>
+                        <TableCell className={NUMBER}>{money(rate)}</TableCell>
+                        <TableCell className={NUMBER}>{money(amount)}</TableCell>
+                        <TableCell className={`${NUMBER} font-medium`}>{hoursText(hours)}</TableCell>
                     </TableRow>
                 ))}
             </TableBody>
         </Table>
-    );
-}
-
-function Total({ label, value }: { label: string; value: string }) {
-    return (
-        <div>
-            <dt className="text-sm text-foreground-muted">{label}</dt>
-            <dd className="font-serif text-2xl text-foreground tabular-nums">{value}</dd>
-        </div>
-    );
-}
-
-export function PeriodTotals({ report }: { report: TimesheetReport }) {
-    return (
-        <Card as="section" className="p-5">
-            <CardTitle as="h2">Totais do período</CardTitle>
-            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-                <Total label="Horas totais" value={report.total_hours} />
-                <Total label="Horas faturáveis" value={report.billable_hours} />
-                <Total label="Horas não faturáveis" value={report.non_billable_hours} />
-                <Total label="Valor total" value={formatMoneyCents(report.total_amount_cents)} />
-            </dl>
-        </Card>
     );
 }
