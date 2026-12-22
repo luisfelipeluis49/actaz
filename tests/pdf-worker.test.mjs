@@ -76,8 +76,6 @@ await test('only the app gets in', async () => {
 await test('bad requests are refused before drawing', async () => {
     const cases = [
         [404, { url: 'https://pdf.test/' }],
-        [411, { without: ['content-length'] }],
-        [413, { headers: { 'content-length': String(1024 * 1024 + 1) } }],
         [422, { body: 'not json' }],
         [422, { body: 'null' }],
         [422, { page: { html: 1 } }],
@@ -87,6 +85,15 @@ await test('bad requests are refused before drawing', async () => {
     for (const [status, change] of cases) {
         assert.equal((await send('<p>Teste</p>', change)).status, status, JSON.stringify(change).slice(0, 80));
     }
+});
+
+await test('the size of the body counts, not what its headers say', async () => {
+    const large = 'é'.repeat(512 * 1024 + 1);
+    for (const length of ['10', '-1', '', String(Buffer.byteLength(large))]) {
+        assert.equal((await send('', { body: large, headers: { 'content-length': length } })).status, 413, length);
+    }
+    assert.equal((await send('', { body: large, without: ['content-length'] })).status, 413);
+    assert.equal((await send('<p>Teste</p>', { without: ['content-length'] })).status, 200);
 });
 
 await test('files are marked PDF/A-2b, name no person, and are not cached', async () => {

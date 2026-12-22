@@ -122,6 +122,21 @@ async fn a_huge_file_is_refused() {
 }
 
 #[tokio::test]
+async fn the_worker_saying_too_large_is_told_to_the_user() {
+    let (url, _) = worker(vec![(413, b"{}")]).await;
+    assert_eq!(draw(&service(&url, TOKEN)).await, Err(422));
+}
+
+/// The listener takes the connection and never answers.
+#[tokio::test]
+async fn a_silent_service_is_given_up() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut service = service(&format!("http://{}", listener.local_addr().unwrap()), TOKEN);
+    service.0.as_mut().unwrap().deadline = Duration::from_millis(200);
+    assert_eq!(draw(&service).await, Err(503));
+}
+
+#[tokio::test]
 async fn an_unreachable_service_is_a_503() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -137,6 +152,12 @@ fn only_a_complete_and_safe_configuration_is_used() {
         ("https://pdf.example.com/", TOKEN, true),
         ("http://127.0.0.1:8790", TOKEN, true),
         ("http://localhost:8790", TOKEN, true),
+        ("http://[::1]:8790", TOKEN, true),
+        ("https://user@pdf.example.com", TOKEN, false),
+        ("https://user:pass@pdf.example.com", TOKEN, false),
+        ("https://pdf.example.com/v1", TOKEN, false),
+        ("https://pdf.example.com/?env=prod", TOKEN, false),
+        ("https://pdf.example.com/#a", TOKEN, false),
         ("http://pdf.example.com", TOKEN, false),
         ("http://127.0.0.1.example.com", TOKEN, false),
         ("ftp://127.0.0.1", TOKEN, false),

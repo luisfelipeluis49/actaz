@@ -22,7 +22,7 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 Invoices and drafts are drawn by the `actaz-pdf` Cloudflare Worker ([ADR 0088](adr/0088-pdf-engine.md)). Deploy it as described in [its README](../deploy/cloudflare-pdf/README.md), then set on the web server:
 
-- `PDF_SERVICE_URL`: the Worker's address. It must be `https`; `http` is accepted only for this machine.
+- `PDF_SERVICE_URL`: the Worker's address, without a path. It must be `https`; `http` is accepted only for this machine.
 - `PDF_SERVICE_TOKEN`: the same value as the Worker's `PDF_SERVICE_TOKEN` secret.
 
 Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong. Use the Workers Paid plan for real customers: the Free plan allows 10 ms of CPU per request and refuses larger documents.

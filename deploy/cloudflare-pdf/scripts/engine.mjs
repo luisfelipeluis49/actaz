@@ -1,8 +1,8 @@
 // The WebAssembly engine of @pdfs/lambda-pdf, taken from the copy embedded in the package's JavaScript.
 // The package's own .wasm file does not start: publishing renamed its imports (lambda-pdf#15).
-// Wrangler runs this file before `dev` and `deploy`, and it writes build/engine.wasm.
+// The hash covers this file only; package-lock.json covers the JavaScript around it, so install with `npm ci`.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -21,10 +21,4 @@ export function engine() {
         throw new Error(`Unexpected PDF engine ${hash}`);
     }
     return wasm;
-}
-
-if (import.meta.main) {
-    const build = join(import.meta.dirname, '../build');
-    mkdirSync(build, { recursive: true });
-    writeFileSync(join(build, 'engine.wasm'), engine());
 }

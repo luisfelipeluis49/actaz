@@ -1,4 +1,4 @@
-use crate::common::pdf::fake_renderer;
+use crate::common::pdf::{change_while_drawing, fake_renderer};
 
 use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
@@ -365,5 +365,45 @@ async fn nothing_is_stored_when_the_pdf_cannot_be_made(app: Application) -> lara
     let answer = generate_with(&app, &f, (template, case_id, contact.id), &json!({})).await;
     assert_eq!(answer, 503);
     assert_eq!(all_drafts_for_case(f.firm.id, case_id).await?, 0);
+    Ok(())
+}
+
+/// Another person changes the data while the PDF is being drawn: the draft follows the new rules, or is not stored.
+#[laravel::test]
+async fn data_changed_while_drawing_is_read_again(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let contact = seed_contact_with_tax_id(f.firm.id).await?;
+    let case_id = seed_confidential_case(&f, contact.id).await?;
+    let template = seed_contract_template(&f).await?;
+    let target = (template, case_id, contact.id);
+
+    let rename = "UPDATE contacts SET name = 'Outra' WHERE id = $1";
+    change_while_drawing(&app, rename, contact.id);
+    assert_eq!(
+        generate_with(&app, &f, target, &json!({})).await,
+        409,
+        "the page has the old name"
+    );
+    let seal = "UPDATE legal_cases SET is_sealed = true WHERE id = $1";
+    change_while_drawing(&app, seal, case_id);
+    assert_eq!(
+        generate_with(&app, &f, target, &json!({})).await,
+        409,
+        "its data is hidden now"
+    );
+    assert_eq!(all_drafts_for_case(f.firm.id, case_id).await?, 0);
+
+    db::query!("UPDATE legal_cases SET is_sealed = false, confidentiality_level = 'normal' WHERE id = {case_id}")
+        .update()
+        .await?;
+    let raise = "UPDATE legal_cases SET confidentiality_level = 'confidencial' WHERE id = $1";
+    change_while_drawing(&app, raise, case_id);
+    assert_eq!(generate_with(&app, &f, target, &json!({})).await, 302);
+    assert_eq!(
+        draft_count(f.firm.id, case_id).await?,
+        1,
+        "stored with the level of now"
+    );
     Ok(())
 }

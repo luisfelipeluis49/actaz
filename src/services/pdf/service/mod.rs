@@ -5,17 +5,19 @@ use std::time::Duration;
 use laravel::http::client::reqwest::header::{AUTHORIZATION, HeaderValue};
 use laravel::http::client::reqwest::{Client, Response, StatusCode, Url, redirect::Policy};
 
-use super::{Page, PdfFuture, PdfRenderer, unavailable};
+use super::{Page, PdfFuture, PdfRenderer, too_large, unavailable};
 use crate::config::services::Pdf;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// For all attempts together: a person waits for the answer.
+const DEADLINE: Duration = Duration::from_secs(30);
 /// Waits before the second and the third attempt.
 const RETRY_AFTER: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(1200)];
 const MAX_FILE: usize = 25 * 1024 * 1024;
 
 const NOT_SET: &str = "PDF_SERVICE_URL and PDF_SERVICE_TOKEN are not both set";
-const NOT_SAFE: &str = "PDF_SERVICE_URL must be an https address, or http on this machine, and the token plain text";
+const NOT_SAFE: &str = "PDF_SERVICE_URL must be an https address (http only on this machine) without user, path or query, \
+    and PDF_SERVICE_TOKEN plain text";
 
 /// Draws pages in the Worker, or keeps the reason why it cannot. The reason is logged when a PDF is asked for: logging
 /// starts only after services are registered.
@@ -25,6 +27,7 @@ struct Endpoint {
     client: Client,
     url: Url,
     bearer: HeaderValue,
+    deadline: Duration,
 }
 
 impl PdfService {
@@ -47,7 +50,11 @@ fn filled(value: &Option<String>) -> Option<&str> {
 
 impl Endpoint {
     fn new(base: &str, token: &str) -> Option<Self> {
-        let url = Url::parse(base).ok()?.join("/render").ok()?;
+        let url = Url::parse(base).ok()?;
+        let plain = url.username().is_empty() && url.password().is_none();
+        if !plain || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
         let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         if url.scheme() != "https" && !(url.scheme() == "http" && local) {
             return None;
@@ -58,14 +65,24 @@ impl Endpoint {
             .no_proxy()
             .redirect(Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(TIMEOUT)
             .build()
             .ok()?;
-        Some(Self { client, url, bearer })
+        Some(Self {
+            client,
+            url: url.join("/render").ok()?,
+            bearer,
+            deadline: DEADLINE,
+        })
+    }
+
+    async fn draw(&self, page: &Page) -> laravel::Result<Vec<u8>> {
+        tokio::time::timeout(self.deadline, self.attempts(page))
+            .await
+            .unwrap_or_else(|_| Err(unavailable("timeout")))
     }
 
     /// Drawing changes nothing, so a busy or restarting service is asked again.
-    async fn draw(&self, page: &Page) -> laravel::Result<Vec<u8>> {
+    async fn attempts(&self, page: &Page) -> laravel::Result<Vec<u8>> {
         for wait in RETRY_AFTER {
             match self.send(page).await? {
                 response if is_temporary(response.status()) => tokio::time::sleep(wait).await,
@@ -80,11 +97,7 @@ impl Endpoint {
             .client
             .post(self.url.clone())
             .header(AUTHORIZATION, self.bearer.clone());
-        request
-            .json(page)
-            .send()
-            .await
-            .map_err(|error| unavailable(if error.is_timeout() { "timeout" } else { "network" }))
+        request.json(page).send().await.map_err(|_| unavailable("network"))
     }
 }
 
@@ -94,9 +107,10 @@ fn is_temporary(status: StatusCode) -> bool {
 }
 
 async fn read(mut response: Response) -> laravel::Result<Vec<u8>> {
-    let status = response.status();
-    if status != StatusCode::OK {
-        return Err(unavailable(&format!("http {}", status.as_u16())));
+    match response.status() {
+        StatusCode::OK => {}
+        StatusCode::PAYLOAD_TOO_LARGE => return Err(too_large()),
+        status => return Err(unavailable(&format!("http {}", status.as_u16()))),
     }
     let mut file = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| unavailable("network"))? {

@@ -24,14 +24,11 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/render') {
         return failure(404, 'not_found');
     }
-    const length = Number(request.headers.get('content-length') ?? Number.NaN);
-    if (!Number.isInteger(length)) {
-        return failure(411, 'length_required');
-    }
-    if (length > MAX_BODY) {
+    const body = await read(request);
+    if (body === null) {
         return failure(413, 'too_large');
     }
-    const page = pageRequest(await request.json().catch(() => null));
+    const page = pageRequest(body);
     if (!page) {
         return failure(422, 'invalid_request');
     }
@@ -59,7 +56,28 @@ function render(page: PageRequest): Promise<Uint8Array<ArrayBuffer>> {
     }) as Promise<Uint8Array<ArrayBuffer>>;
 }
 
-function pageRequest(body: unknown): PageRequest | null {
+/** The body as text, or null as soon as it is larger than MAX_BODY, whatever its headers say. */
+async function read(request: Request): Promise<string | null> {
+    const decoder = new TextDecoder();
+    let size = 0;
+    let text = '';
+    for await (const chunk of request.body ?? []) {
+        size += chunk.byteLength;
+        if (size > MAX_BODY) {
+            return null;
+        }
+        text += decoder.decode(chunk, { stream: true });
+    }
+    return text + decoder.decode();
+}
+
+function pageRequest(text: string): PageRequest | null {
+    let body: unknown;
+    try {
+        body = JSON.parse(text);
+    } catch {
+        return null;
+    }
     if (typeof body !== 'object' || body === null) {
         return null;
     }

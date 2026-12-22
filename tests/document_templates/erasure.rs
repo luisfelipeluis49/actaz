@@ -41,7 +41,7 @@ async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Applicat
     erase_contact_scrubs_remaining_draft(&app, &f, contact_id).await?;
 
     // Key rotation has nothing stale to re-wrap once the values are gone.
-    let rotated = app::services::document_templates::generation::rotate_encrypted_fields().await?;
+    let rotated = app::services::document_templates::key_rotation::rotate_encrypted_fields().await?;
     assert_eq!(rotated, 0);
     Ok(())
 }

@@ -78,16 +78,20 @@ pub trait PdfRenderer: Send + Sync {
 /// network, so never call it inside a database transaction.
 pub async fn render(renderer: &dyn PdfRenderer, document: Document) -> laravel::Result<Vec<u8>> {
     if document.body.len() > MAX_HTML {
-        return Err(laravel::abort_with(
-            422,
-            "O documento é grande demais para gerar o PDF. Divida o texto em partes menores.",
-        ));
+        return Err(too_large());
     }
     let bytes = renderer.draw(&page(document)).await?;
     if !bytes.starts_with(b"%PDF-") {
         return Err(unavailable("not a PDF"));
     }
     Ok(bytes)
+}
+
+fn too_large() -> laravel::Error {
+    laravel::abort_with(
+        422,
+        "O documento é grande demais para gerar o PDF. Divida o texto em partes menores.",
+    )
 }
 
 /// Only the reason is logged: anything else may quote the document.

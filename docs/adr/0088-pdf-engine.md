@@ -28,26 +28,29 @@ with numbered pages.
 - **`PdfRenderer` is the seam.** The app uses `PdfService`, the client of the Worker. Tests inject `FakePdfRenderer`. In
   the test environment nothing is injected by default, and no setting can turn the fake on, so a test file can never
   enter the Vault of a real firm.
-- **Drawing happens before the transaction opens.** When it fails, nothing is stored.
+- **Drawing happens before the transaction opens.** When it fails, nothing is stored. Afterwards access, the case's
+  secrecy level, and the merged data are read again: a draft takes the level of that moment, and is refused with a 409
+  when the data on the page changed.
 
 ### 2. A Cloudflare Worker draws them
 
 `deploy/cloudflare-pdf` holds the `actaz-pdf` Worker: one route, `POST /render`, around the published package.
 
-- **Why not in the app:** the first version of #440 compiled the engine into the app. That brought Skia, 42 packages, two
-  system libraries, and an exception to the rule that development builds never use LLVM. The published package needs none
-  of it, and a page that exhausts the engine cannot take the app down.
-- **Access:** a shared token, compared in constant time. Without the secret the Worker refuses everything. The app sends
-  the token and the document only over `https` (or to this machine), follows no redirect, and accepts only a file that
-  starts as a PDF and has at most 25 MB.
+- **Why not in the app:** the first version of #440 compiled the engine into the app. That brought Skia, 42 packages,
+  two system libraries, and an exception to the rule that development builds never use LLVM. The published package
+  needs none of it, and a page that exhausts the engine cannot take the app down.
+- **Access:** a shared token, compared in constant time. Without the secret the Worker refuses everything. The app
+  sends the token and the document only over `https` (or to this machine), follows no redirect or proxy, and accepts
+  only a file that starts as a PDF and has at most 25 MB.
 - **Limits:** 512 KiB of page source (422 with a clear message), about 200 pages of text or 2,000 invoice lines. The
   engine needs 140 to 270 bytes of memory per character and a Worker has 128 MB. A document of the allowed size made of
   very many short lines can still go over it and ends in a 503.
-- **Failures:** 30 s per attempt. A busy answer (429, 502, 503, 504) is tried three times, because drawing changes
-  nothing. Any other failure, or missing settings, is a 503 for the user, and only the reason is logged.
-- **The engine file:** publishing damaged the package's `.wasm` ([lambda-pdf#15](https://github.com/luisfelipeluis49/lambda-pdf/issues/15)),
-  so `scripts/engine.mjs` takes the intact copy embedded in its JavaScript and checks its SHA-256. An upgrade is a
-  reviewed change that repeats the PDF/A validation below.
+- **Failures:** 30 s in all. Within that time, a busy answer (429, 502, 503, 504) is tried three times, because drawing
+  changes nothing. Any other failure, or missing settings, is a 503 for the user, and only the reason is logged.
+- **The engine file:** publishing damaged the package's `.wasm`
+  ([lambda-pdf#15](https://github.com/luisfelipeluis49/lambda-pdf/issues/15)), so `scripts/engine.mjs` takes the intact
+  copy embedded in its JavaScript and checks its SHA-256. `package-lock.json` pins the JavaScript around it. An upgrade
+  is a reviewed change that repeats the PDF/A validation below.
 
 ### 3. Privacy
 

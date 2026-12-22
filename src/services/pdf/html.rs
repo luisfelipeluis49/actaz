@@ -104,6 +104,9 @@ fn drawn(c: char) -> Option<char> {
         '\u{34F}' | '\u{FE00}'..='\u{FE0F}' => None,
         c if c.is_control() => None,
         '\u{2011}' => Some('-'),
+        // Word and phones write amounts with these narrow spaces. They keep a line together, like U+00A0.
+        '\u{2007}' | '\u{202F}' => Some('\u{A0}'),
+        c if c.is_whitespace() && c != '\u{A0}' => Some(' '),
         c if is_drawable(c) => Some(c),
         _ => std::iter::once(c)
             .nfd()
@@ -135,6 +138,10 @@ mod tests {
     fn only_drawable_characters_are_kept() {
         assert_eq!(printable("ac\u{327}a\u{303}o"), "ação");
         assert_eq!(printable("a\u{202E}b\u{200B}c\u{7}d\u{AD}e"), "abcde");
+        assert_eq!(
+            printable("R$\u{202F}10,00 art.\u{2009}5º\u{A0}a\u{3000}b"),
+            "R$\u{A0}10,00 art. 5º\u{A0}a b"
+        );
         assert_eq!(printable("ok 😀 漢 ع ❤\u{FE0F}"), "ok ? ? ? ?");
         assert_eq!(printable("Nguyễn Thị"), "Nguyen Thi");
         assert_eq!(printable("Łódź “€ 10” – § 2º → αβγ"), "Łódź “€ 10” – § 2º → αβγ");
