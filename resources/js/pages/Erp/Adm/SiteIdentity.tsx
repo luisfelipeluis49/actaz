@@ -13,15 +13,19 @@ import type { SiteIdentityProps } from '../../../components/adm/site-identity/ty
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
 import ErpLayout from '../../../layouts/ErpLayout';
 
-function Intro() {
-    const { status, siteIdentity } = usePage<{ status?: string | null; siteIdentity: { missing: string[] } }>().props;
+function Publication() {
+    const { siteIdentity } = usePage<{ siteIdentity: { missing: string[] } }>().props;
     return (
-        <div className="mb-4 max-w-2xl space-y-3 text-sm text-foreground-muted">
+        <>
             <p>{text.publicationHelp}</p>
             {siteIdentity.missing.length === 0 && <p>{text.publicationReady}</p>}
-            <div role="status">{status && <p className="font-medium text-success">{status}</p>}</div>
-        </div>
+        </>
     );
+}
+
+function Saved() {
+    const { status } = usePage<{ status?: string | null }>().props;
+    return <div role="status">{status && <p className="text-sm font-medium text-success">{status}</p>}</div>;
 }
 
 /** /adm/site-identity: public-site identity, AI and connector settings, and the website theme. */
@@ -35,22 +39,24 @@ export default function SiteIdentity({
 }: SiteIdentityProps) {
     const base = `/adm/site-identity/${firm_id}`;
     return (
-        <ErpLayout firmName={firm_name} title={text.settings}>
+        <ErpLayout firmName={firm_name} title={text.settings} description={<Publication />}>
             <Head title={text.settings} />
-            <Intro />
-            <IdentityForm firmId={firm_id} identity={identity} />
-            <WebsiteAssistantToggle base={base} identity={identity} />
-            <ErpAiToggle base={base} identity={identity} />
-            <ErpAiAutoRunToggle base={base} identity={identity} />
-            <AiLimitsForm base={base} identity={identity} />
-            <MicrosoftConnectorToggle base={base} identity={identity} />
-            <SiteThemeSection
-                firmId={firm_id}
-                firmName={firm_name}
-                theme={theme}
-                palettePresets={theme_presets}
-                fontPairPresets={font_pair_presets}
-            />
+            <div className="space-y-6">
+                <Saved />
+                <IdentityForm firmId={firm_id} identity={identity} />
+                <WebsiteAssistantToggle base={base} identity={identity} />
+                <ErpAiToggle base={base} identity={identity} />
+                <ErpAiAutoRunToggle base={base} identity={identity} />
+                <AiLimitsForm base={base} identity={identity} />
+                <MicrosoftConnectorToggle base={base} identity={identity} />
+                <SiteThemeSection
+                    firmId={firm_id}
+                    firmName={firm_name}
+                    theme={theme}
+                    palettePresets={theme_presets}
+                    fontPairPresets={font_pair_presets}
+                />
+            </div>
         </ErpLayout>
     );
 }

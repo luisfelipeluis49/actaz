@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 
 import type { supervisionText } from '../../../i18n/crm';
 import type { BadgeTone } from '../../ui';
+import type { VisitDone } from '../useGuardedVisit';
 import type { OabRegistration } from '../OabRegistrations';
 
 /** Types, formatting and server actions for /adm/usuarios (Erp/Adm/Users). */
@@ -67,7 +68,10 @@ export function formatDatePtBr(iso: string | null): string {
     return d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 
-export function statusBadge(member: MemberRow): { label: string; tone: BadgeTone } {
+export function statusBadge(member: MemberRow): {
+    label: string;
+    tone: BadgeTone;
+} {
     if (member.removed || member.status === 'removido') return { label: 'Removido', tone: 'neutral' };
     if (member.status === 'suspenso') return { label: 'Suspenso', tone: 'warning' };
     if (member.status === 'convidado') return { label: 'Convidado', tone: 'info' };
@@ -91,40 +95,40 @@ export function supervisorCandidates(member: MemberRow, team: MemberRow[], profi
 
 const keep = { preserveScroll: true } as const;
 
-export function removeMember(member: MemberRow) {
-    if (
-        window.confirm(
-            `Remover ${member.name} do escritório? O acesso é encerrado, as credenciais pessoais dele no cofre são excluídas e o nome e o e-mail nos registros passam a um pseudônimo. Esta ação não pode ser desfeita.`,
-        )
-    ) {
-        router.delete(`/adm/users/${member.id}`, keep);
-    }
+export function removeMember(member: MemberRow, done: VisitDone) {
+    router.delete(`/adm/users/${member.id}`, { ...keep, ...done });
 }
 
 export function changeProfile(member: MemberRow, profileId: number) {
     router.patch(`/adm/users/${member.id}`, { profile_id: profileId, revision: member.revision }, keep);
 }
 
-export function suspendMember(member: MemberRow, reason: string, onSuccess: () => void) {
-    router.post(`/adm/users/${member.id}/suspender`, { revision: member.revision, reason }, { ...keep, onSuccess });
+export function suspendMember(member: MemberRow, reason: string, onSuccess: () => void, done: VisitDone) {
+    const options = { ...keep, onSuccess, ...done };
+    router.post(`/adm/users/${member.id}/suspender`, { revision: member.revision, reason }, options);
 }
 
-export function reactivateMember(member: MemberRow) {
-    router.post(`/adm/users/${member.id}/reativar`, { revision: member.revision }, keep);
+export function reactivateMember(member: MemberRow, done: VisitDone) {
+    router.post(`/adm/users/${member.id}/reativar`, { revision: member.revision }, { ...keep, ...done });
 }
 
-export function resendInvite(member: MemberRow) {
-    router.post(`/adm/users/${member.id}/convite/reenviar`, { revision: member.revision }, keep);
+export function resendInvite(member: MemberRow, done: VisitDone) {
+    router.post(`/adm/users/${member.id}/convite/reenviar`, { revision: member.revision }, { ...keep, ...done });
 }
 
-export function cancelInvite(member: MemberRow) {
-    router.delete(`/adm/users/${member.id}/convite`, { data: { revision: member.revision }, ...keep });
+export function cancelInvite(member: MemberRow, done: VisitDone) {
+    router.delete(`/adm/users/${member.id}/convite`, {
+        data: { revision: member.revision },
+        ...keep,
+        ...done,
+    });
 }
 
-export function relaxSodRule(ruleKey: string, justification: string, onSuccess: () => void) {
-    router.post('/adm/users/sod-overrides', { rule_key: ruleKey, justification }, { ...keep, onSuccess });
+export function relaxSodRule(ruleKey: string, justification: string, onSuccess: () => void, done: VisitDone) {
+    const options = { ...keep, onSuccess, ...done };
+    router.post('/adm/users/sod-overrides', { rule_key: ruleKey, justification }, options);
 }
 
-export function restoreSodRule(ruleKey: string) {
-    router.delete(`/adm/users/sod-overrides/${ruleKey}`, keep);
+export function restoreSodRule(ruleKey: string, done: VisitDone) {
+    router.delete(`/adm/users/sod-overrides/${ruleKey}`, { ...keep, ...done });
 }

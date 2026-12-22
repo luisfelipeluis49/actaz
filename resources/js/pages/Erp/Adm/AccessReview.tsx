@@ -1,16 +1,13 @@
 import { Form, Head, Link, usePage } from '@inertiajs/react';
 
-import { KpiCard, Notice, sectionTitle } from '../../../components/adm/AdmUi';
+import { KpiCard, Notice, textLink } from '../../../components/adm/AdmUi';
 import {
     Badge,
     Button,
     buttonClasses,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
+    EmptyState,
     FormField,
+    Section,
     Table,
     TableBody,
     TableCell,
@@ -80,7 +77,7 @@ function statusLabel(status: string): string {
 
 function Summary({ report }: { report: Report }) {
     return (
-        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-3">
             <KpiCard label="Total de vínculos" value={report.members.length} />
             <KpiCard
                 tone="warning"
@@ -108,7 +105,7 @@ function Alerts({ member }: { member: AccessReviewMemberRow }) {
 
 function MembersReport({ members }: { members: AccessReviewMemberRow[] }) {
     return (
-        <Table caption="Vínculos revisados" captionHidden wrapperClassName="mb-8">
+        <Table caption="Vínculos revisados" captionHidden>
             <TableHead>
                 <tr>
                     {['Membro', 'Status', 'Perfil', 'Último acesso', 'Alertas', 'Permissões'].map((h) => (
@@ -143,31 +140,25 @@ function MembersReport({ members }: { members: AccessReviewMemberRow[] }) {
 
 function ConfirmReview() {
     return (
-        <Card as="section" className="mb-8">
-            <CardHeader>
-                <CardTitle as="h2">Confirmar revisão de acessos</CardTitle>
-                <CardDescription>
-                    O registro de revisão é imutável (somente inclusão) e grava o responsável, a data e os totais
-                    auditados.
-                </CardDescription>
-            </CardHeader>
-            <CardContent>
-                <Form method="post" action="/adm/users/revisao-acessos" className="grid gap-3 sm:max-w-xl">
-                    {({ processing }) => (
-                        <>
-                            <FormField id="review-notes" label="Observações (opcional)">
-                                <Textarea name="notes" rows={2} />
-                            </FormField>
-                            <div>
-                                <Button type="submit" loading={processing}>
-                                    Confirmar revisão
-                                </Button>
-                            </div>
-                        </>
-                    )}
-                </Form>
-            </CardContent>
-        </Card>
+        <Section
+            title="Confirmar revisão de acessos"
+            description="O registro de revisão é imutável (somente inclusão) e grava o responsável, a data e os totais auditados."
+        >
+            <Form method="post" action="/adm/users/revisao-acessos" className="grid gap-3 sm:max-w-xl">
+                {({ processing }) => (
+                    <>
+                        <FormField id="review-notes" label="Observações (opcional)">
+                            <Textarea name="notes" rows={2} />
+                        </FormField>
+                        <div>
+                            <Button type="submit" loading={processing}>
+                                Confirmar revisão
+                            </Button>
+                        </div>
+                    </>
+                )}
+            </Form>
+        </Section>
     );
 }
 
@@ -184,36 +175,33 @@ function HistoryRow({ review: r }: { review: AccessReviewHistoryRow }) {
     );
 }
 
-function History({ reviews }: { reviews: AccessReviewHistoryRow[] }) {
+const HISTORY_COLUMNS = ['Data', 'Responsável', 'Vínculos', 'Dormentes', 'Privilégio elevado', 'Observações'];
+
+function HistoryTable({ reviews }: { reviews: AccessReviewHistoryRow[] }) {
+    if (reviews.length === 0) return <EmptyState title="Nenhuma revisão confirmada até o momento." />;
     return (
-        <section aria-labelledby="review-history-heading">
-            <h2 id="review-history-heading" className={sectionTitle}>
-                Histórico de revisões confirmadas
-            </h2>
-            <Table caption="Histórico de revisões confirmadas" captionHidden>
-                <TableHead>
-                    <tr>
-                        {['Data', 'Responsável', 'Vínculos', 'Dormentes', 'Privilégio elevado', 'Observações'].map(
-                            (h) => (
-                                <TableHeaderCell key={h}>{h}</TableHeaderCell>
-                            ),
-                        )}
-                    </tr>
-                </TableHead>
-                <TableBody>
-                    {reviews.length === 0 && (
-                        <tr>
-                            <td colSpan={6} className="px-4 py-6 text-sm text-foreground-muted">
-                                Nenhuma revisão confirmada até o momento.
-                            </td>
-                        </tr>
-                    )}
-                    {reviews.map((r) => (
-                        <HistoryRow key={r.id} review={r} />
+        <Table caption="Histórico de revisões confirmadas" captionHidden>
+            <TableHead>
+                <tr>
+                    {HISTORY_COLUMNS.map((h) => (
+                        <TableHeaderCell key={h}>{h}</TableHeaderCell>
                     ))}
-                </TableBody>
-            </Table>
-        </section>
+                </tr>
+            </TableHead>
+            <TableBody>
+                {reviews.map((r) => (
+                    <HistoryRow key={r.id} review={r} />
+                ))}
+            </TableBody>
+        </Table>
+    );
+}
+
+function BackToTeam() {
+    return (
+        <Link href="/adm/users" className={textLink}>
+            ← Voltar para Equipe
+        </Link>
     );
 }
 
@@ -221,25 +209,31 @@ export default function AccessReview({ firm, report, reviews }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
     return (
-        <ErpLayout firmName={firm.name} title="Revisão de Acessos">
-            <Head title="Revisão de Acessos — ActaZ" />
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                <Link href="/adm/users" className={buttonClasses('secondary', 'sm')}>
-                    Voltar para Equipe
-                </Link>
-                <a href="/adm/users/revisao-acessos.csv" className={buttonClasses('primary')}>
+        <ErpLayout
+            firmName={firm.name}
+            title="Revisão de Acessos"
+            lead={<BackToTeam />}
+            description="Vínculos, permissões e alertas de acesso do escritório."
+            actions={
+                <a href="/adm/users/revisao-acessos.csv" className={buttonClasses('secondary')}>
                     Exportar CSV
                 </a>
+            }
+        >
+            <Head title="Revisão de Acessos — ActaZ" />
+            <div className="space-y-6">
+                {toast && (
+                    <Notice tone="success" role="status">
+                        {toast}
+                    </Notice>
+                )}
+                <Summary report={report} />
+                <MembersReport members={report.members} />
+                <ConfirmReview />
+                <Section variant="plain" title="Histórico de revisões confirmadas">
+                    <HistoryTable reviews={reviews} />
+                </Section>
             </div>
-            {toast && (
-                <Notice tone="success" role="status" className="mb-4">
-                    {toast}
-                </Notice>
-            )}
-            <Summary report={report} />
-            <MembersReport members={report.members} />
-            <ConfirmReview />
-            <History reviews={reviews} />
         </ErpLayout>
     );
 }

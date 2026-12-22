@@ -1,7 +1,7 @@
 import { Head, useForm } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 
-import { checkClass, SectionCard } from '../../../components/adm/AdmUi';
+import { checkClass, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
 import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
 import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -169,38 +169,50 @@ function NoticeFields({ form }: { form: PolicyForm }) {
     );
 }
 
-export default function SecurityPolicy({ policy }: { policy: Policy }) {
+function PolicySection({ policy }: { policy: Policy }) {
     const { form, submit } = usePolicyForm(policy);
     return (
-        <ErpLayout title={securityText.securityPolicyTitle}>
+        <SectionCard title="Regras de sigilo e acesso" className="max-w-2xl">
+            <form onSubmit={submit} className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <LevelField
+                        form={form}
+                        name="default_case_confidentiality_level"
+                        label="Nível padrão de novos processos"
+                        options={CASE_LEVELS}
+                    />
+                    <LevelField
+                        form={form}
+                        name="default_vault_confidentiality_level"
+                        label="Nível padrão de documentos do Cofre"
+                        options={VAULT_LEVELS}
+                    />
+                </div>
+                <SessionFields form={form} />
+                <Check form={form} name="require_2fa_for_admins">
+                    Exigir autenticação em duas etapas (2FA) para administradores
+                </Check>
+                <PasswordFields form={form} />
+                <NoticeFields form={form} />
+                <Button type="submit" loading={form.processing}>
+                    Salvar política
+                </Button>
+            </form>
+        </SectionCard>
+    );
+}
+
+export default function SecurityPolicy({ policy }: { policy: Policy }) {
+    return (
+        <ErpLayout
+            title={securityText.securityPolicyTitle}
+            description="Sigilo padrão, sessões, senhas e prazos de comunicação do escritório."
+        >
             <Head title={securityText.securityPolicyTitle} />
-            <SectionCard title="Política de segurança e sigilo do escritório" className="max-w-2xl">
-                <form onSubmit={submit} className="space-y-4">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <LevelField
-                            form={form}
-                            name="default_case_confidentiality_level"
-                            label="Nível padrão de novos processos"
-                            options={CASE_LEVELS}
-                        />
-                        <LevelField
-                            form={form}
-                            name="default_vault_confidentiality_level"
-                            label="Nível padrão de documentos do Cofre"
-                            options={VAULT_LEVELS}
-                        />
-                    </div>
-                    <SessionFields form={form} />
-                    <Check form={form} name="require_2fa_for_admins">
-                        Exigir autenticação em duas etapas (2FA) para administradores
-                    </Check>
-                    <PasswordFields form={form} />
-                    <NoticeFields form={form} />
-                    <Button type="submit" loading={form.processing}>
-                        Salvar política
-                    </Button>
-                </form>
-            </SectionCard>
+            <div className="space-y-6">
+                <PageFlash errors="none" className="" />
+                <PolicySection policy={policy} />
+            </div>
         </ErpLayout>
     );
 }

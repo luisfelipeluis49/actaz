@@ -50,5 +50,8 @@ export function ExternalLink({ href, children }: { href: string; children: React
     );
 }
 
-/** Card frame shared by the identity and settings forms (solid: dense forms never use glass). */
-export const formCard = 'max-w-2xl rounded-card border border-border bg-surface p-5 text-foreground shadow-elev-1';
+/** Width of the identity and settings cards (solid: dense forms never use glass). */
+export const cardWidth = 'max-w-2xl';
+
+/** Card frame for the forms that have no heading of their own. */
+export const formCard = `${cardWidth} rounded-card border border-border bg-surface p-5 text-foreground shadow-elev-1`;

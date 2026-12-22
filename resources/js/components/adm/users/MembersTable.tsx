@@ -85,7 +85,7 @@ function MemberTableRow({ member, ctx, suspension }: { member: MemberRow; ctx: T
 export function MembersTable(ctx: TableContext) {
     const suspension = useSuspension();
     return (
-        <Table caption="Membros da equipe" captionHidden wrapperClassName="mb-8">
+        <Table caption="Membros da equipe" captionHidden>
             <TableHead>
                 <tr>
                     <TableHeaderCell>Nome</TableHeaderCell>

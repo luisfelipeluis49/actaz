@@ -6,8 +6,10 @@ import { formatPpm, impostosPtBR as t, periodLabel, shortDate } from '../../../i
 import {
     Button,
     buttonClasses,
+    EmptyState,
     FormField,
     Input,
+    Section,
     Table,
     TableBody,
     TableCell,
@@ -16,6 +18,7 @@ import {
     TableRow,
 } from '../../ui';
 import { mutedText, Notice, SectionCard } from '../AdmUi';
+import { useGuardedVisit } from '../useGuardedVisit';
 
 /** Monthly tax estimate on /erp/adm/impostos: summary, per-tribute lines and confirmations. */
 
@@ -37,7 +40,12 @@ export interface Computation {
     profile_revision: number;
     gross_revenue_cents: string;
     rbt12: { cents: string; source: string } | null;
-    simples: { annex: string; bracket: number; nominal_ppm: number; effective_ppm: number } | null;
+    simples: {
+        annex: string;
+        bracket: number;
+        nominal_ppm: number;
+        effective_ppm: number;
+    } | null;
     lines: TaxLine[];
     credits: { irrf_cents: string; csrf_cents: string; iss_cents: string };
     estimated_cents: string;
@@ -105,13 +113,7 @@ function simplesText(simples: NonNullable<Computation['simples']>) {
 
 export function TaxSummary({ shown }: { shown: Computation }) {
     return (
-        <section
-            aria-labelledby="tax-summary"
-            className="mb-6 rounded-card border border-border bg-surface p-4 shadow-elev-1"
-        >
-            <h2 id="tax-summary" className="sr-only">
-                {t.pageTitle}
-            </h2>
+        <Section title="Resumo da estimativa">
             <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
                 <SummaryItem label={t.summary.revenue} value={money(shown.gross_revenue_cents)} />
                 <SummaryItem label={t.summary.estimated} value={money(shown.estimated_cents)} />
@@ -129,7 +131,7 @@ export function TaxSummary({ shown }: { shown: Computation }) {
                     {t.summary.excess}: {money(shown.excess_credit_cents)}
                 </p>
             )}
-        </section>
+        </Section>
     );
 }
 
@@ -153,14 +155,12 @@ function LineRow({ line }: { line: TaxLine }) {
 export function TaxLines({ lines }: { lines: TaxLine[] }) {
     const right = ['base', 'rate', 'estimated', 'credit', 'net'] as const;
     return (
-        <section aria-labelledby="tax-lines" className="mb-6">
+        <section aria-labelledby="tax-lines">
             <h2 id="tax-lines" className="sr-only">
                 {t.table.tribute}
             </h2>
             {lines.length === 0 ? (
-                <p className="rounded-card border border-border bg-surface px-4 py-6 text-sm text-foreground-muted">
-                    {t.emptyLines}
-                </p>
+                <EmptyState title={t.emptyLines} />
             ) : (
                 <Table caption={t.table.tribute} captionHidden>
                     <TableHead>
@@ -187,7 +187,7 @@ export function TaxLines({ lines }: { lines: TaxLine[] }) {
 
 export function ViewingNotice({ sequence, month }: { sequence: number; month: string }) {
     return (
-        <Notice tone="info" role="status" className="mb-4">
+        <Notice tone="info" role="status">
             {t.confirm.viewing.replace('{n}', String(sequence))}{' '}
             <Link className="ax-focus-ring rounded-control underline" href={`${TAX_PAGE}?month=${month}`}>
                 {t.confirm.backToLive}
@@ -197,18 +197,27 @@ export function ViewingNotice({ sequence, month }: { sequence: number; month: st
 }
 
 function ConfirmForm({ month, profileRevision, sha256 }: { month: string; profileRevision: number; sha256: string }) {
+    const { submitting, run } = useGuardedVisit();
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        router.post(
-            `${TAX_PAGE}/conferencias`,
-            { month, profile_revision: String(profileRevision), computed_sha256: sha256 },
-            { preserveScroll: true },
+        const data = {
+            month,
+            profile_revision: String(profileRevision),
+            computed_sha256: sha256,
+        };
+        run((done) =>
+            router.post(`${TAX_PAGE}/conferencias`, data, {
+                preserveScroll: true,
+                ...done,
+            }),
         );
     };
     return (
         <form onSubmit={submit} className="space-y-2">
             <p className={mutedText}>{t.confirm.explain}</p>
-            <Button type="submit">{t.confirm.submit}</Button>
+            <Button type="submit" loading={submitting}>
+                {t.confirm.submit}
+            </Button>
         </form>
     );
 }
@@ -273,7 +282,7 @@ export function ConfirmSection(p: ConfirmProps) {
 
 export function PeriodLine({ shown }: { shown: Computation }) {
     return (
-        <p className="mb-3 text-sm text-foreground">
+        <p className="text-sm text-foreground">
             {t.regime[shown.regime] ?? shown.regime} · {t.basis[shown.basis] ?? shown.basis} ·{' '}
             {periodLabel(shown.period)}
         </p>

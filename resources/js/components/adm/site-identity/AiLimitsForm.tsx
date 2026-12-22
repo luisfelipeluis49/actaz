@@ -2,9 +2,9 @@ import { Form } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
-import { Button, Input, Select } from '../../ui';
+import { Button, Input, Section, Select } from '../../ui';
 import { checkClass, errorText, labelClass, mutedText } from '../AdmUi';
-import { formCard } from './fields';
+import { cardWidth } from './fields';
 import type { Identity } from './types';
 
 const s = text.aiLimitsSettings;
@@ -69,39 +69,43 @@ function LimitFields({ identity, errors }: { identity: Identity; errors: Record<
     );
 }
 
+function LimitStatus({ identity }: { identity: Identity }) {
+    return (
+        <>
+            <p className={mutedText}>{s.details}</p>
+            <p className={mutedText}>
+                {identity.ai_limits_confirmed_on
+                    ? `${s.confirmed} ${formatIsoDateBR(identity.ai_limits_confirmed_on)}.`
+                    : s.notConfirmed}
+            </p>
+            <p className="text-sm font-medium text-foreground">
+                {s.monthlyUsageLabel} {identity.ai_monthly_tokens_used.toLocaleString('pt-BR')} {s.tokensSuffix}
+            </p>
+        </>
+    );
+}
+
 /** Model tier, monthly token budget and classifier for the firm's AI usage. */
 export function AiLimitsForm({ base, identity }: { base: string; identity: Identity }) {
     return (
-        <Form
-            action={`${base}/ai-limits`}
-            method="post"
-            className={`mt-4 ${formCard}`}
-            options={{ preserveScroll: true }}
-        >
-            {({ errors, processing }) => (
-                <div className="w-full space-y-3">
-                    <h3 className="font-serif text-lg">{s.title}</h3>
-                    <p className={mutedText}>{s.details}</p>
-                    <p className={mutedText}>
-                        {identity.ai_limits_confirmed_on
-                            ? `${s.confirmed} ${formatIsoDateBR(identity.ai_limits_confirmed_on)}.`
-                            : s.notConfirmed}
-                    </p>
-                    <p className="text-sm font-medium text-foreground">
-                        {s.monthlyUsageLabel} {identity.ai_monthly_tokens_used.toLocaleString('pt-BR')} {s.tokensSuffix}
-                    </p>
-                    <LimitFields identity={identity} errors={errors} />
-                    <input
-                        type="hidden"
-                        name="transfer_settings_revision"
-                        value={String(identity.transfer_settings_revision)}
-                    />
-                    <Button type="submit" variant="secondary" disabled={processing}>
-                        {processing ? text.saving : s.saveAction}
-                    </Button>
-                    <InlineError message={errors.ai_limits} className="mt-2" />
-                </div>
-            )}
-        </Form>
+        <Section title={s.title} as="h3" className={cardWidth}>
+            <Form action={`${base}/ai-limits`} method="post" options={{ preserveScroll: true }}>
+                {({ errors, processing }) => (
+                    <div className="w-full space-y-3">
+                        <LimitStatus identity={identity} />
+                        <LimitFields identity={identity} errors={errors} />
+                        <input
+                            type="hidden"
+                            name="transfer_settings_revision"
+                            value={String(identity.transfer_settings_revision)}
+                        />
+                        <Button type="submit" variant="secondary" disabled={processing}>
+                            {processing ? text.saving : s.saveAction}
+                        </Button>
+                        <InlineError message={errors.ai_limits} className="mt-2" />
+                    </div>
+                )}
+            </Form>
+        </Section>
     );
 }
