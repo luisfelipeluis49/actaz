@@ -2,19 +2,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
+import { $, buttonNamed, bundleAssistant, click, start, type, unmountAll, until } from './support/assistant.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 
 installDom();
 const React = await import('react');
-const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
-const dir = 'resources/js/components/assistente';
-const { LegalWorkflowPicker } = await bundle(`${dir}/LegalWorkflowPicker.tsx`, 'ui-legal-workflows-picker', alias);
-const { NewSessionForm } = await bundle(`${dir}/NewSessionForm.tsx`, 'ui-legal-workflows-form', alias);
-const { WorkflowRunBadge } = await bundle(`${dir}/WorkflowRunBadge.tsx`, 'ui-legal-workflows-badge', alias);
-const { RunCard } = await bundle(`${dir}/RunCard.tsx`, 'ui-legal-workflows-runcard', alias);
-const { AuditAnswer } = await bundle(`${dir}/AuditSections.tsx`, 'ui-legal-workflows-audit', alias);
+const parts = await bundleAssistant('ui-legal-workflows');
+const { Answer, AuditAnswer, LegalWorkflowPicker, PageComposer, WorkflowRunBadge } = parts;
 const h = React.createElement;
 
 const DISCLAIMER = 'Minuta gerada por IA para revisão do advogado responsável; não protocolar sem conferência.';
@@ -117,50 +112,57 @@ await test('enabled pending review still flags the catalog status', async () => 
     assert.equal(count(reviewed.container, '[data-workflow-pending-review]'), 0);
 });
 
-async function renderForm(props = {}) {
-    reset();
+async function renderComposer(props = {}) {
+    await unmountAll();
     const cases = [{ id: 9, label: 'Lima x Banco', is_sealed: false }];
-    return mount(h(NewSessionForm, { cases, workflowsEnabled: true, workflows: WORKFLOWS, ...props }));
+    const all = { cases, workflowsEnabled: true, workflows: WORKFLOWS, ...props };
+    return start(parts, () => [h(PageComposer, { key: 'composer', ...all })], { url: '/erp/juridico/agentes' });
 }
 
-const submit = (form) => act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
-const calls = () => globalThis.__INERTIA_CALLS__;
+const field = () => $('textarea[name="prompt"]');
+const send = () => click(buttonNamed('Enviar'));
+const asked = (view) => view.server.calls.filter((call) => call.method === 'POST');
+const pick = (key) => click(radio(document, key));
 
-await test('new-session form: picking a workflow pre-fills an empty prompt and posts workflow_key', async () => {
-    const view = await renderForm();
-    const root = view.container;
-    await act(() => radio(root, 'resumo_publicacoes')?.click());
-    const prompt = root.querySelector('textarea[name="prompt"]');
-    assert.equal(prompt?.value ?? null, 'Roteiro sugerido: Resumo de publicações e andamentos (DJEN)');
-    assert.match(text(root, '[data-workflow-draft-disclaimer]') ?? '', /Minuta para revisão do advogado/);
-    await act(() => radio(root, 'revisao_contratual')?.click());
-    assert.equal(
-        prompt?.value ?? null,
-        'Roteiro sugerido: Resumo de publicações e andamentos (DJEN)',
-        'typed prompt kept',
-    );
-    await submit(root.querySelector('form'));
-    const [method, url, payload] = calls()[0];
-    assert.equal(`${method} ${url}`, 'post /erp/juridico/agentes');
-    assert.equal(payload.workflow_key, 'revisao_contratual');
-    assert.equal(payload.legal_case_id, '');
+await test('composer: a workflow suggests its words, keeps typed ones and posts workflow_key', async () => {
+    const view = await renderComposer();
+    await pick('resumo_publicacoes');
+    assert.equal(field().value, 'Roteiro sugerido: Resumo de publicações e andamentos (DJEN)');
+    assert.match(text(document, '[data-workflow-draft-disclaimer]') ?? '', /Minuta para revisão do advogado/);
+    await pick('revisao_contratual');
+    assert.equal(field().value, 'Roteiro sugerido: Revisão contratual (Playbook)', 'untouched suggestion follows');
+    await type(field(), 'Revise a cláusula de foro');
+    await pick('resposta_lgpd');
+    assert.equal(field().value, 'Revise a cláusula de foro', 'typed words kept');
+    await send();
+    await until(() => asked(view).length === 1, 'the request');
+    const [{ path, body }] = asked(view);
+    assert.equal(path, '');
+    assert.equal(body.workflow_key, 'resposta_lgpd');
+    assert.equal('legal_case_id' in body, false);
 });
 
-await test('new-session form: free-form omits workflow_key; 422 errors render inline', async () => {
-    let view = await renderForm({ workflowsEnabled: false });
-    assert.equal(Boolean(view.container.querySelector('[data-workflow-rollout-notice]')), true);
-    await submit(view.container.querySelector('form'));
-    assert.equal('workflow_key' in calls()[0][2], false);
+await test('composer: a free question omits workflow_key; refusals render where they were chosen', async () => {
+    let view = await renderComposer({ workflowsEnabled: false });
+    assert.equal(Boolean($('[data-workflow-rollout-notice]')), true);
+    await type(field(), 'Uma pergunta qualquer');
+    await send();
+    await until(() => asked(view).length === 1, 'the request');
+    assert.equal('workflow_key' in asked(view)[0].body, false);
 
-    view = await renderForm();
-    globalThis.__INERTIA_ERRORS__ = {
-        workflow_key: 'Os fluxos jurídicos especializados aguardam revisão jurídica antes da ativação.',
-        legal_case_id: 'Selecione um processo para executar o resumo de publicações.',
-    };
-    await act(() => radio(view.container, 'resumo_publicacoes')?.click());
-    await submit(view.container.querySelector('form'));
-    assert.match(text(view.container, '[role="alert"][data-workflow-error]') ?? '', /aguardam revisão jurídica/);
-    assert.match(view.container.textContent ?? '', /Selecione um processo para executar o resumo de publicações/);
+    view = await renderComposer();
+    const pending = 'Os fluxos jurídicos especializados aguardam revisão jurídica antes da ativação.';
+    await pick('resumo_publicacoes');
+    view.server.refuse(422, pending, { workflow_key: [pending] });
+    await send();
+    await until(() => Boolean($('[data-workflow-error]')), 'the refusal at the workflows');
+    assert.match(text(document, '[role="alert"][data-workflow-error]') ?? '', /aguardam revisão jurídica/);
+
+    const missing = 'Selecione um processo para executar o resumo de publicações.';
+    view.server.refuse(422, missing, { legal_case_id: [missing] });
+    await send();
+    await until(() => document.body.textContent.includes(missing), 'the refusal under the text');
+    assert.equal(document.activeElement?.getAttribute('name') ?? null, 'legal_case_id');
 });
 
 const WORKFLOW_RUN = {
@@ -214,13 +216,14 @@ await test('WorkflowRunBadge: label fallback, version and disclaimer; nothing fo
     assert.equal(view.container.innerHTML, '');
 });
 
-await test('RunCard and AuditAnswer label workflow drafts above the answer', async () => {
+await test('the answer of a card and AuditAnswer label workflow drafts above the answer', async () => {
+    await unmountAll();
     reset();
-    let view = await mount(h(RunCard, { sessionId: 3, run: sessionRun(WORKFLOW_RUN), agentTypes: [] }));
+    let view = await mount(h(Answer, { run: sessionRun(WORKFLOW_RUN) }));
     assertWorkflowLabelled(view.container);
     const html = view.container.innerHTML;
     assert.ok(html.indexOf('data-workflow-run-disclaimer') < html.indexOf('Prezado titular'), 'banner precedes answer');
-    view = await mount(h(RunCard, { sessionId: 3, run: sessionRun(), agentTypes: [] }));
+    view = await mount(h(Answer, { run: sessionRun() }));
     assert.equal(Boolean(view.container.querySelector('[data-workflow-run]')), false);
 
     view = await mount(h(AuditAnswer, { run: auditRun(WORKFLOW_RUN) }));

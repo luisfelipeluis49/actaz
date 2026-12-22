@@ -1,11 +1,16 @@
+import type { ReactNode } from 'react';
+
 export type CommandItem = {
     id: string;
     label: string;
+    /** Drawn before the label. */
+    icon?: ReactNode;
     /** Extra search terms (synonyms, CNJ number, client name…). */
     keywords?: string[];
     /** Right-aligned hint, e.g. a shortcut or area. */
     hint?: string;
-    onSelect: () => void;
+    /** Receives the chosen line, still on screen, for whatever grows out of it. */
+    onSelect: (line?: HTMLElement) => void;
 };
 
 export type CommandGroup = { id: string; label: string; items: CommandItem[] };

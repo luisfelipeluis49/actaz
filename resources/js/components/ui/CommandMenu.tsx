@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import { cn } from './cn';
 import {
     type CommandGroup,
     type CommandItem,
@@ -12,8 +13,13 @@ import { nextRovingIndex } from './keyboard';
 
 export type { CommandGroup, CommandItem } from './command-filter';
 
+/** What to offer besides the results, for the search as it is typed. */
+type Always = (query: string) => CommandGroup;
+
 export type CommandMenuProps = {
     groups: CommandGroup[];
+    /** Lines that are always there, after the results: they are neither filtered nor counted. */
+    always?: Always;
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
     /** Listen for the command shortcut (⌘K on Apple platforms, Ctrl+K elsewhere; both are accepted). Default true. */
@@ -57,6 +63,8 @@ function useCommandOpen(
 
 type ListProps = {
     groups: CommandGroup[];
+    /** The group that stays in sight under the ones that scroll. */
+    always: CommandGroup | null;
     listId: string;
     active: number;
     optionId: (index: number) => string;
@@ -76,59 +84,83 @@ function CommandOption({ item, id, selected, onPick, onHover }: OptionProps) {
             onMouseMove={onHover}
             className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-3 py-2 text-sm text-foreground transition-colors duration-100 aria-selected:bg-primary aria-selected:text-primary-foreground"
         >
-            <span>{item.label}</span>
-            {item.hint && <span className="text-xs opacity-80">{item.hint}</span>}
+            {item.icon ? (
+                <span className="flex min-w-0 items-center gap-2.5">
+                    {item.icon}
+                    <span className="truncate">{item.label}</span>
+                </span>
+            ) : (
+                <span>{item.label}</span>
+            )}
+            {item.hint && <span className="shrink-0 text-xs opacity-80">{item.hint}</span>}
         </div>
     );
 }
 
-function CommandList({ groups, listId, active, optionId, onPick, onHover }: ListProps) {
-    const flat = groups.flatMap((group) => group.items);
-    const heading = (group: CommandGroup) => `${listId}-${group.id}`;
+type SectionProps = Omit<ListProps, 'groups' | 'always'> & { group: CommandGroup; from: number; fixed?: boolean };
+
+/** One group of options; `from` is the place of its first one in the whole list. */
+function CommandSection({ group, from, fixed = false, listId, active, optionId, onPick, onHover }: SectionProps) {
+    const heading = `${listId}-${group.id}`;
     return (
         <div
-            id={listId}
-            role="listbox"
-            aria-label="Resultados"
-            data-morph-scroll
-            className="max-h-[50vh] overflow-y-auto bg-surface p-2"
+            role="group"
+            aria-labelledby={heading}
+            className={fixed ? 'sticky -bottom-2 -mx-2 -mb-2 border-t border-border bg-surface p-2' : 'py-1'}
         >
-            {groups.map((group) => (
-                <div key={group.id} role="group" aria-labelledby={heading(group)} className="py-1">
-                    <div
-                        id={heading(group)}
-                        role="presentation"
-                        className="px-3 py-1.5 text-xs font-semibold tracking-wide text-foreground-muted uppercase"
-                    >
-                        {group.label}
-                    </div>
-                    {group.items.map((item) => {
-                        const index = flat.indexOf(item);
-                        return (
-                            <CommandOption
-                                key={item.id}
-                                {...{ item, id: optionId(index), selected: index === active }}
-                                onPick={() => onPick(item)}
-                                onHover={() => onHover(index)}
-                            />
-                        );
-                    })}
-                </div>
+            <div
+                id={heading}
+                role="presentation"
+                className={cn(
+                    'px-3 py-1.5 text-xs font-semibold tracking-wide text-foreground-muted uppercase',
+                    fixed && 'sr-only',
+                )}
+            >
+                {group.label}
+            </div>
+            {group.items.map((item, i) => (
+                <CommandOption
+                    key={item.id}
+                    {...{ item, id: optionId(from + i), selected: from + i === active }}
+                    onPick={() => onPick(item)}
+                    onHover={() => onHover(from + i)}
+                />
             ))}
         </div>
     );
 }
 
-function usePalette(groups: CommandGroup[], query: string) {
+function CommandList({ groups, always, ...list }: ListProps) {
+    const flat = groups.flatMap((group) => group.items);
+    return (
+        <div
+            id={list.listId}
+            role="listbox"
+            aria-label="Resultados"
+            data-morph-scroll
+            className={cn('max-h-[50vh] overflow-y-auto bg-surface p-2', always && 'scroll-pb-16')}
+        >
+            {groups.map((group) => (
+                <CommandSection key={group.id} {...list} group={group} from={flat.indexOf(group.items[0])} />
+            ))}
+            {always && <CommandSection {...list} group={always} from={flat.length} fixed />}
+        </div>
+    );
+}
+
+function usePalette(groups: CommandGroup[], query: string, always: Always | undefined) {
     const [active, setActive] = useState(0);
     const filtered = useMemo(() => filterCommandGroups(groups, query), [groups, query]);
-    const flat = useMemo(() => filtered.flatMap((group) => group.items), [filtered]);
+    const extra = useMemo(() => always?.(query) ?? null, [always, query]);
+    const found = useMemo(() => filtered.flatMap((group) => group.items), [filtered]);
+    const flat = extra ? [...found, ...extra.items] : found;
     const [lastQuery, setLastQuery] = useState(query);
     if (lastQuery !== query) {
         setLastQuery(query);
         setActive(0);
     }
-    return { filtered, flat, active: Math.min(active, Math.max(flat.length - 1, 0)), setActive };
+    const last = Math.max(flat.length - 1, 0);
+    return { filtered, extra, found: found.length, flat, active: Math.min(active, last), setActive };
 }
 
 function useListKeys(
@@ -177,17 +209,21 @@ function CommandInput({ label, placeholder, listId, activeId, query, onQuery, on
     );
 }
 
-type PaletteProps = { groups: CommandGroup[]; label: string; placeholder: string; onClose: () => void };
+type PaletteProps = Pick<CommandMenuProps, 'groups' | 'always'> & {
+    label: string;
+    placeholder: string;
+    onClose: () => void;
+};
 
 /** The open palette. Mounted only while open, so the query starts empty every time. */
-function CommandPalette({ groups, label, placeholder, onClose }: PaletteProps) {
+function CommandPalette({ groups, always, label, placeholder, onClose }: PaletteProps) {
     const [query, setQuery] = useState('');
-    const { filtered, flat, active, setActive } = usePalette(groups, query);
+    const { filtered, extra, found, flat, active, setActive } = usePalette(groups, query, always);
     const id = useId();
     const optionId = (index: number) => `${id}-option-${index}`;
     const pick = (item: CommandItem) => {
         onClose();
-        item.onSelect();
+        item.onSelect(document.getElementById(optionId(flat.indexOf(item))) ?? undefined);
     };
     const onKeyDown = useListKeys(flat, active, setActive, pick);
     const activeId = flat.length > 0 ? optionId(active) : undefined;
@@ -201,19 +237,19 @@ function CommandPalette({ groups, label, placeholder, onClose }: PaletteProps) {
                 listId={`${id}-list`}
                 onQuery={setQuery}
             />
+            {found === 0 && (
+                <p className="bg-surface px-5 pt-4 pb-2 text-sm text-foreground-muted">{`Nenhum resultado para “${query}”.`}</p>
+            )}
             <CommandList
+                {...{ optionId, active }}
                 groups={filtered}
+                always={extra}
                 listId={`${id}-list`}
-                active={active}
-                optionId={optionId}
                 onPick={pick}
                 onHover={setActive}
             />
-            {flat.length === 0 && (
-                <p className="bg-surface px-5 pb-5 text-sm text-foreground-muted">{`Nenhum resultado para “${query}”.`}</p>
-            )}
             <p role="status" className="sr-only">
-                {resultCountLabel(flat.length)}
+                {resultCountLabel(found)}
             </p>
         </>
     );
@@ -224,7 +260,8 @@ function CommandPalette({ groups, label, placeholder, onClose }: PaletteProps) {
  * list. Combobox pattern: focus stays in the search field, ArrowUp/ArrowDown move the active
  * option (`aria-activedescendant`), Enter runs it, Escape closes. Accent-insensitive search.
  */
-export function CommandMenu({ groups, open, onOpenChange, shortcut = true, origin, ...text }: CommandMenuProps) {
+export function CommandMenu(props: CommandMenuProps) {
+    const { groups, always, open, onOpenChange, shortcut = true, origin, ...text } = props;
     const { label = 'Paleta de comandos', placeholder = 'Buscar ações, processos e clientes…' } = text;
     const [isOpen, setOpen] = useCommandOpen(open, onOpenChange, shortcut);
     const ref = useRef<HTMLDialogElement>(null);
@@ -242,7 +279,7 @@ export function CommandMenu({ groups, open, onOpenChange, shortcut = true, origi
         >
             {isOpen && (
                 <ModalContent>
-                    <CommandPalette groups={groups} label={label} placeholder={placeholder} onClose={close} />
+                    <CommandPalette {...{ groups, always, label, placeholder }} onClose={close} />
                 </ModalContent>
             )}
         </dialog>

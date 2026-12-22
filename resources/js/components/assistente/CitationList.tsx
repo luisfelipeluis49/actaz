@@ -7,7 +7,21 @@ import { validityWarningFor } from '../law/authorities/validity';
 import type { CitationItem } from './session-types';
 
 const chipClass =
-    'ax-focus-ring inline-block rounded-control border border-info/40 bg-info-subtle px-2.5 py-1 text-xs font-medium text-info-emphasis hover:underline';
+    'ax-focus-ring inline-flex max-w-full items-center gap-1.5 rounded-pill bg-foreground/6 py-1 pr-3 pl-1 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-foreground/12';
+
+/** A source with the number it has in the answer. */
+type Numbered = { citation: CitationItem; position: number };
+
+function Position({ children }: { children: number }) {
+    return (
+        <span
+            aria-hidden="true"
+            className="grid h-4.5 min-w-4.5 shrink-0 place-items-center rounded-full bg-surface px-1 text-[0.6875rem] leading-none text-foreground tabular-nums"
+        >
+            {children}
+        </span>
+    );
+}
 
 const LEGISLATION_KINDS = new Set(['federal_norm', 'federal_norm_article']);
 
@@ -37,7 +51,7 @@ function ProvenanceRow({ citation }: { citation: CitationItem }) {
     );
 }
 
-function AuthorityCitation({ citation }: { citation: CitationItem }) {
+function AuthorityCitation({ citation, position }: Numbered) {
     const legislation = isLegislationCitation(citation);
     const warning = validityWarningFor(
         citation.validity_status,
@@ -50,27 +64,31 @@ function AuthorityCitation({ citation }: { citation: CitationItem }) {
             data-citation={citation.ref_key}
             data-authority-citation
             data-legislation-citation={legislation || undefined}
-            className="rounded-control border border-border bg-surface-subtle p-3"
+            className="rounded-xl bg-foreground/5 p-3"
         >
-            <Link
-                href={citation.href}
-                className="ax-focus-ring rounded-sm text-sm font-medium text-primary hover:underline"
-            >
-                {citation.label}
-            </Link>
+            <span className="flex items-start gap-1.5">
+                <Position>{position}</Position>
+                <Link
+                    href={citation.href}
+                    className="ax-focus-ring rounded-sm text-[0.8125rem] leading-[1.125rem] font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                    {citation.label}
+                </Link>
+            </span>
             <ProvenanceRow citation={citation} />
             {warning && <ValidityWarning message={warning} className="mt-2" />}
         </li>
     );
 }
 
-function InternalCitations({ citations }: { citations: CitationItem[] }) {
+function InternalCitations({ citations }: { citations: Numbered[] }) {
     return (
-        <ul className="flex flex-wrap gap-2">
-            {citations.map((citation) => (
-                <li key={citation.ref_key} data-citation={citation.ref_key}>
+        <ul className="flex flex-wrap gap-1.5">
+            {citations.map(({ citation, position }) => (
+                <li key={citation.ref_key} data-citation={citation.ref_key} className="max-w-full">
                     <Link href={citation.href} className={chipClass}>
-                        {citation.label}
+                        <Position>{position}</Position>
+                        <span className="truncate">{citation.label}</span>
                     </Link>
                 </li>
             ))}
@@ -83,15 +101,15 @@ function AuthorityCitations({
     label,
     reminder,
 }: {
-    citations: CitationItem[];
+    citations: Numbered[];
     label: string;
     reminder: string;
 }) {
     return (
         <div className="space-y-2">
             <ul aria-label={label} className="space-y-2">
-                {citations.map((citation) => (
-                    <AuthorityCitation key={citation.ref_key} citation={citation} />
+                {citations.map((numbered) => (
+                    <AuthorityCitation key={numbered.citation.ref_key} {...numbered} />
                 ))}
             </ul>
             <p role="note" data-oab-reminder className="text-xs text-foreground-muted">
@@ -108,12 +126,15 @@ function AuthorityCitations({
  */
 export function CitationList({ citations, title }: { citations: CitationItem[]; title?: string }) {
     if (citations.length === 0) return null;
-    const internal = citations.filter((c) => !hasAuthorityProvenance(c));
-    const legislation = citations.filter(isLegislationCitation);
-    const authorities = citations.filter((c) => hasAuthorityProvenance(c) && !isLegislationCitation(c));
+    const numbered = citations.map((citation, i) => ({ citation, position: i + 1 }));
+    const internal = numbered.filter(({ citation }) => !hasAuthorityProvenance(citation));
+    const legislation = numbered.filter(({ citation }) => isLegislationCitation(citation));
+    const authorities = numbered.filter(
+        ({ citation }) => hasAuthorityProvenance(citation) && !isLegislationCitation(citation),
+    );
     return (
-        <div className="space-y-2 pt-2" data-citation-list>
-            {title && <h4 className="text-xs font-semibold text-foreground-muted uppercase">{title}</h4>}
+        <div className="space-y-2" data-citation-list>
+            {title && <h4 className="text-xs font-medium text-foreground-muted">{title}</h4>}
             {internal.length > 0 && <InternalCitations citations={internal} />}
             {authorities.length > 0 && (
                 <AuthorityCitations

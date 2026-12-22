@@ -1,0 +1,318 @@
+/* The assistant in the shell (#394). Components: resources/js/components/assistant.
+   A layer inside `utilities`: over the base styles and under every utility class. The glass kit's
+   own <style> comes first on the page and names `components`, which puts that layer below base. */
+@import './assistant-marks.css';
+
+@layer utilities.assistant {
+    /* Tinted like the page behind it, so the white cards it holds stand out. */
+    .ax-assistant.ax-glass[data-glass='frosted'] {
+        --ax-glass-fill: color-mix(in srgb, var(--ax-background) 76%, transparent);
+        --ax-glass-sheen-top: 0.42;
+        --ax-glass-sheen-bottom: 0.06;
+        --ax-glass-blur: 28px;
+        box-shadow:
+            inset 0 1px 0 var(--ax-glass-rim),
+            inset 0 0 0 1px var(--ax-glass-edge),
+            var(--shadow-elev-3);
+    }
+
+    :root[data-theme='dark'] .ax-assistant.ax-glass[data-glass='frosted'] {
+        --ax-glass-fill: color-mix(in srgb, color-mix(in srgb, var(--ax-background) 78%, #000) 80%, transparent);
+        --ax-glass-sheen-top: 0.045;
+        --ax-glass-sheen-bottom: 0;
+    }
+
+    /* On a wide window the panel stands beside the page, which opens a column for it. */
+    .ax-assistant-room {
+        display: none;
+        flex-shrink: 0;
+        width: 0;
+        transition: width var(--ax-duration-move) var(--ax-ease-move);
+    }
+
+    @media (min-width: 96rem) {
+        .ax-assistant-room {
+            display: block;
+        }
+
+        .ax-assistant-room[data-open] {
+            width: 28.25rem;
+        }
+    }
+
+    /*
+     * Toasts share the corner with the composer: beside an open panel where there is width for both,
+     * above the composer where there is not. `translate`, because the region's own utilities outrank
+     * this sublayer.
+     */
+    [role='region'][aria-label='Notificações'] {
+        transition: translate var(--ax-duration-move) var(--ax-ease-move);
+    }
+
+    :root:has([data-assistant='panel']) [role='region'][aria-label='Notificações'] {
+        translate: 0 -11rem;
+    }
+
+    @media (min-width: 56rem) {
+        :root:has([data-assistant='panel']) [role='region'][aria-label='Notificações'] {
+            translate: -28.25rem 0;
+        }
+    }
+
+    /* Cards dissolve under the header and the composer instead of being cut by them. */
+    .ax-assistant-list {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--ax-border-strong) 55%, transparent) transparent;
+        mask-image: linear-gradient(to bottom, transparent, #000 0.75rem, #000 calc(100% - 1.25rem), transparent);
+    }
+
+    /* A row of suggestions that is wider than the panel runs out at its edge. The padding is for shadows. */
+    .ax-assistant-chips {
+        margin: -0.375rem -0.75rem -0.625rem;
+        padding: 0.375rem 0.75rem 0.625rem;
+        overflow-x: auto;
+        scrollbar-width: none;
+        scroll-padding-inline: 0.75rem;
+        mask-image: linear-gradient(to right, transparent, #000 0.75rem, #000 calc(100% - 2.5rem), transparent);
+    }
+
+    /* Facts on one line, with a dot between them. */
+    .ax-dotted-line > * + *::before {
+        content: '·';
+        margin-inline: 0.4375rem;
+        color: var(--ax-foreground-muted);
+    }
+
+    /* Words in a pill or a chip: it is only as wide as they are, and longer ones wait for it to grow. */
+    .ax-words {
+        overflow-x: clip;
+    }
+
+    /* One line, cut at its end. A leaving one was measured in whole pixels and must not lose its last letter. */
+    .ax-line {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    [inert] > .ax-line {
+        overflow: visible;
+    }
+
+    /* Work in progress: a light passes over the words. Its dimmest point is the muted text colour. */
+    .ax-working-words {
+        background-image: linear-gradient(
+            100deg,
+            var(--ax-foreground-muted) 38%,
+            var(--ax-working-light) 50%,
+            var(--ax-foreground-muted) 62%
+        );
+        background-position: 100% 0;
+        background-size: 260% 100%;
+        background-clip: text;
+        color: transparent;
+        animation: ax-working-light 2.6s linear infinite;
+    }
+
+    /* Words for a wait that is only worth mentioning when it lasts. */
+    .ax-late {
+        animation: ax-fade-in var(--ax-duration-slow) ease-out 700ms backwards;
+    }
+
+    /* Someone is waited for. The ring keeps the lime apart from white glass. */
+    .ax-waiting-dot {
+        background-color: var(--ax-highlight);
+        box-shadow:
+            0 0 0 1px rgb(16 35 29 / 0.45),
+            0 0 0 4px color-mix(in srgb, var(--ax-highlight) 45%, transparent);
+    }
+
+    /* How far a task is: beside its title while the card is folded, one line lower once it is open. */
+    .ax-progress-place {
+        translate: 0 -1.375rem;
+        transition: translate var(--ax-duration-move) var(--ax-ease-move);
+    }
+
+    .ax-progress-place[data-open] {
+        translate: 0 0;
+    }
+
+    /* Finished parts of a whole. */
+    .ax-progress {
+        transform: scaleX(var(--ax-filled, 0));
+        transform-origin: left;
+        transition: transform var(--ax-duration-move) var(--ax-ease-move);
+    }
+}
+
+:root {
+    --ax-working-light: var(--ax-accent);
+}
+
+:root[data-theme='dark'] {
+    --ax-working-light: #ffffff;
+}
+
+@keyframes ax-working-light {
+    to {
+        background-position: 0 0;
+    }
+}
+
+/* ==== Composer ==== */
+
+@layer utilities.assistant {
+    .ax-composer {
+        border: 1px solid color-mix(in srgb, var(--ax-border-strong) 70%, transparent);
+        background-color: var(--ax-input);
+        box-shadow: 0 1px 2px rgb(var(--ax-shadow-color) / 0.06);
+        transition:
+            border-color var(--ax-duration-base) ease-out,
+            background-color var(--ax-duration-base) ease-out;
+    }
+
+    .ax-composer:hover {
+        border-color: var(--ax-border-strong);
+    }
+
+    .ax-composer:has(textarea:focus-visible) {
+        border-color: transparent;
+        background-color: var(--ax-surface-elevated);
+        outline: 2px solid var(--ax-ring);
+        outline-offset: -1px;
+    }
+
+    /* On the page it is the first card, not a field inside a surface. */
+    .ax-composer[data-size='page'] {
+        background-color: var(--ax-surface);
+        box-shadow: var(--shadow-elev-2);
+    }
+
+    .ax-composer[data-invalid] {
+        border-color: var(--ax-danger);
+    }
+
+    /* A chip that is a choice: the platform's select lies over the words that show what was chosen. */
+    .ax-choice {
+        transition: background-color var(--ax-duration-fast) ease-out;
+    }
+
+    .ax-choice:hover {
+        background-color: color-mix(in srgb, var(--ax-foreground) 11%, transparent);
+    }
+
+    .ax-choice:has(select:focus-visible) {
+        outline: 2px solid var(--ax-ring);
+        outline-offset: 2px;
+    }
+
+    .ax-choice-field {
+        background-color: transparent;
+        color: transparent;
+    }
+
+    /* As tall as its text. Browsers that cannot do it yet get three lines and a scrollbar. */
+    .ax-growing-field {
+        field-sizing: content;
+        resize: none;
+        scrollbar-width: thin;
+    }
+
+    @supports not (field-sizing: content) {
+        .ax-growing-field {
+            min-height: 4lh;
+        }
+    }
+
+    /* Lime with an ink arrow. Paler until there is something to send. */
+    .ax-send {
+        background-color: var(--ax-highlight);
+        background-image: linear-gradient(180deg, rgb(255 255 255 / 0.42), transparent 62%);
+        color: var(--ax-highlight-foreground);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.6),
+            inset 0 0 0 1px rgb(16 35 29 / 0.14),
+            0 6px 14px -8px rgb(var(--ax-shadow-color) / 0.55);
+        transition:
+            opacity var(--ax-duration-base) ease-out,
+            filter var(--ax-duration-fast) ease-out,
+            scale var(--ax-duration-move) var(--ax-ease-move);
+    }
+
+    .ax-send[aria-disabled='true']:not([aria-busy]) {
+        opacity: 0.55;
+        cursor: default;
+    }
+
+    .ax-send:hover:not([aria-disabled='true']) {
+        filter: brightness(1.04);
+    }
+
+    .ax-send:active:not([aria-disabled='true']) {
+        scale: 0.94;
+    }
+
+    /* A long text shows twelve lines and fades out at the last ones (useFoldedText.ts). */
+    .ax-foldable-text {
+        --ax-fold-fade: 0px;
+        overflow: hidden;
+        mask-image: linear-gradient(to bottom, #000 calc(100% - var(--ax-fold-fade)), transparent);
+        transition: --ax-fold-fade var(--ax-duration-move) ease-out;
+    }
+
+    .ax-folded-text {
+        --ax-fold-fade: 3.5rem;
+        max-height: 12lh;
+    }
+}
+
+@property --ax-fold-fade {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+/* ==== Flights (flights.ts): what was pressed travels to the place of the card it became. ==== */
+
+.ax-flight {
+    position: fixed;
+    overflow: hidden;
+    background-color: var(--ax-surface);
+    box-shadow: var(--shadow-elev-2);
+}
+
+.ax-flight-card {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+}
+
+[data-flying] {
+    visibility: hidden !important;
+}
+
+/* While the panel grows it passes over the top bar it comes from; at rest it hangs under it. */
+[data-ui-app] .ax-assistant[data-growing] {
+    z-index: 35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ax-working-words {
+        background-image: none;
+        color: var(--ax-foreground-muted);
+    }
+}
+
+@media (forced-colors: active) {
+    .ax-working-words {
+        background-image: none;
+        color: CanvasText;
+    }
+
+    .ax-composer {
+        border-color: CanvasText;
+    }
+}

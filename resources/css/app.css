@@ -24,6 +24,7 @@
 @import '@fontsource/geist/700.css';
 @import '@fontsource/geist-mono/500.css';
 @import 'tailwindcss';
+@import './assistant.css';
 
 @source '../js';
 

@@ -17,7 +17,7 @@ export function AuditSection(props: {
 }) {
     return (
         <section aria-labelledby={props.id} className="space-y-2">
-            <h3 id={props.id} className="text-xs font-semibold tracking-wide text-foreground-muted uppercase">
+            <h3 id={props.id} className="text-[0.8125rem] font-semibold text-foreground">
                 {props.title}
             </h3>
             {props.isEmpty ? <p className="text-xs text-foreground-muted">{props.empty}</p> : props.children}

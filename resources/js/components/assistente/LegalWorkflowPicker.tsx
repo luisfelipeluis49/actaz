@@ -1,7 +1,8 @@
-import { useId } from 'react';
+import { type ReactNode, useId, useRef } from 'react';
 
 import { legalWorkflowsText as text, PENDING_ATTORNEY_REVIEW } from '../../i18n/legalWorkflows';
-import { Badge, cn } from '../ui';
+import { Reveal, Thumb, type ThumbTrail } from '../motion';
+import { cn } from '../ui';
 
 export interface LegalWorkflowCatalogItem {
     key: 'revisao_contratual' | 'resposta_lgpd' | 'resumo_publicacoes';
@@ -14,175 +15,214 @@ export interface LegalWorkflowCatalogItem {
     default_prompt_hint: string;
 }
 
+/** `card` is what was pressed, for what grows out of it. */
+type Select = (workflow: LegalWorkflowCatalogItem | null, card?: HTMLElement) => void;
+
 export interface LegalWorkflowPickerProps {
     workflows: LegalWorkflowCatalogItem[];
     enabled: boolean;
     /** Selected `workflow_key`, or '' for a free-form question. */
     selectedKey: string;
-    onSelect: (workflow: LegalWorkflowCatalogItem | null) => void;
+    onSelect: Select;
     error?: string;
 }
 
-const optionBase = 'flex items-start gap-3 rounded-control border p-3 text-sm transition-colors';
-
-function optionClass(selected: boolean, disabled: boolean) {
-    if (disabled) {
-        return cn(optionBase, 'cursor-not-allowed border-border bg-surface-subtle');
-    }
-    return cn(
-        optionBase,
-        'cursor-pointer bg-surface hover:border-primary',
-        selected ? 'border-primary ring-2 ring-primary/30' : 'border-border-strong',
-    );
-}
-
-function WorkflowBadges({ item, enabled }: { item: LegalWorkflowCatalogItem; enabled: boolean }) {
+/** What to know before choosing: the case it needs, the lawyers' review, the plan and its version. */
+function WorkflowFacts({ item, enabled }: { item: LegalWorkflowCatalogItem; enabled: boolean }) {
     const pendingReview = !enabled || item.legal_review_status === PENDING_ATTORNEY_REVIEW;
     return (
-        <span className="mt-2 flex flex-wrap gap-1.5">
-            <Badge data-workflow-version>
-                {text.versionPrefix}
-                {item.prompt_version}
-            </Badge>
-            <Badge tone="info" data-workflow-plan-approval>
-                {text.planApprovalBadge}
-            </Badge>
-            {pendingReview && (
-                <Badge tone="warning" data-workflow-pending-review>
-                    {text.pendingReviewBadge}
-                </Badge>
-            )}
-            {item.requires_case && (
-                <Badge tone="gold" data-workflow-requires-case>
-                    {text.requiresCaseHint}
-                </Badge>
-            )}
+        <span className="mt-auto block pt-3 text-xs leading-5 text-foreground-muted">
+            <span className="flex flex-wrap gap-x-3 font-medium">
+                {pendingReview && (
+                    <span data-workflow-pending-review className="text-warning-emphasis">
+                        {text.pendingReviewBadge}
+                    </span>
+                )}
+                {item.requires_case && (
+                    <span data-workflow-requires-case className="text-foreground">
+                        {text.requiresCaseHint}
+                    </span>
+                )}
+            </span>
+            <span className="ax-dotted-line block">
+                <span data-workflow-plan-approval>{text.planApprovalBadge}</span>
+                <span data-workflow-version>
+                    {text.versionPrefix}
+                    {item.prompt_version}
+                </span>
+            </span>
         </span>
     );
 }
 
-function WorkflowOption(props: {
+type OptionProps = {
     name: string;
     value: string;
-    label: string;
-    description: string;
     selected: boolean;
-    disabled: boolean;
-    onChange: () => void;
-    item?: LegalWorkflowCatalogItem;
-    enabled: boolean;
-}) {
+    disabled?: boolean;
+    trail: ThumbTrail;
+    title?: string;
+    className: string;
+    onChoose: (option: HTMLElement) => void;
+    children: ReactNode;
+};
+
+/** One choice of the group. The ring of the chosen one glides from one to the next. */
+function WorkflowOption({ name, value, selected, disabled = false, trail, title, className, ...rest }: OptionProps) {
     const id = useId();
+    const option = useRef<HTMLLabelElement>(null);
     return (
-        <label htmlFor={id} className={optionClass(props.selected, props.disabled)} data-workflow-option={props.value}>
+        <label
+            ref={option}
+            htmlFor={id}
+            title={title}
+            data-workflow-option={value}
+            className={cn(
+                'relative has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ring',
+                disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+                className,
+            )}
+        >
             <input
                 id={id}
                 type="radio"
-                name={props.name}
-                value={props.value}
-                checked={props.selected}
-                disabled={props.disabled}
-                onChange={props.onChange}
-                className="ax-focus-ring mt-0.5 size-4 shrink-0 accent-primary"
+                name={name}
+                value={value}
+                checked={selected}
+                disabled={disabled}
+                onChange={() => option.current && rest.onChoose(option.current)}
+                className="sr-only"
             />
-            <span className="min-w-0">
-                <span className="block font-medium text-foreground">{props.label}</span>
-                <span className="block text-foreground-muted">{props.description}</span>
-                {props.item && <WorkflowBadges item={props.item} enabled={props.enabled} />}
-            </span>
+            {selected && (
+                <Thumb
+                    trail={trail}
+                    className="pointer-events-none absolute -inset-px rounded-[1rem] border-2 border-accent"
+                />
+            )}
+            {rest.children}
         </label>
     );
 }
 
-function RolloutNotice() {
+type GroupProps = { name: string; trail: ThumbTrail; enabled: boolean };
+
+function WorkflowCard(props: GroupProps & { item: LegalWorkflowCatalogItem; selected: boolean; onSelect: Select }) {
+    const { name, trail, enabled, item, selected, onSelect } = props;
     return (
-        <div
-            role="note"
-            data-workflow-rollout-notice
-            className="rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs text-foreground"
+        <WorkflowOption
+            {...{ name, trail, selected }}
+            value={item.key}
+            disabled={!enabled}
+            onChoose={(option) => onSelect(item, option)}
+            className={cn(
+                'flex flex-col rounded-[1rem] border border-border p-4 transition-colors duration-150',
+                enabled ? 'bg-surface shadow-elev-1 hover:border-border-strong' : 'bg-surface-subtle',
+            )}
         >
-            <p className="font-semibold">{text.rolloutNoticeTitle}</p>
-            <p className="mt-1">{text.rolloutNoticeBody}</p>
-        </div>
+            <span className="text-sm leading-5 font-medium text-foreground">{item.label}</span>
+            <span className="mt-1 text-[0.8125rem] leading-5 text-foreground-muted">{item.description}</span>
+            <WorkflowFacts item={item} enabled={enabled} />
+        </WorkflowOption>
+    );
+}
+
+type OptionsProps = {
+    name: string;
+    workflows: LegalWorkflowCatalogItem[];
+    enabled: boolean;
+    selected: LegalWorkflowCatalogItem | undefined;
+    onSelect: Select;
+};
+
+/** A free question is a pill beside the title; each workflow is a card that says what it does. */
+function WorkflowOptions({ name, workflows, enabled, selected, onSelect }: OptionsProps) {
+    const trail: ThumbTrail = useRef(null);
+    return (
+        <>
+            <WorkflowOption
+                {...{ name, trail }}
+                value=""
+                title={text.freeFormDescription}
+                selected={!selected}
+                onChoose={(option) => onSelect(null, option)}
+                className={cn(
+                    'ax-pill-clear inline-flex h-8 items-center rounded-[1rem] px-3.5 text-[0.8125rem] font-medium text-foreground',
+                    enabled && 'sm:absolute sm:-top-7 sm:right-0',
+                )}
+            >
+                {text.freeFormLabel}
+            </WorkflowOption>
+            <div className="grid gap-3 lg:grid-cols-3">
+                {workflows.map((item) => (
+                    <WorkflowCard
+                        key={item.key}
+                        {...{ name, trail, enabled, item, onSelect }}
+                        selected={selected?.key === item.key}
+                    />
+                ))}
+            </div>
+        </>
+    );
+}
+
+/** While the lawyers review them the workflows are one line: there is nothing to choose yet. */
+function UnderReview({ children }: { children: ReactNode }) {
+    return (
+        <details>
+            <summary className="ax-focus-ring w-fit cursor-pointer rounded-sm text-[0.8125rem] font-medium text-foreground-muted transition-colors duration-150 hover:text-foreground">
+                {text.rolloutNoticeTitle}
+            </summary>
+            <div className="space-y-3 pt-3 pb-1">
+                <p
+                    role="note"
+                    data-workflow-rollout-notice
+                    className="max-w-2xl text-[0.8125rem] leading-5 text-foreground-muted"
+                >
+                    {text.rolloutNoticeBody}
+                </p>
+                {children}
+            </div>
+        </details>
     );
 }
 
 function DraftDisclaimer({ disclaimer }: { disclaimer: string }) {
     return (
-        <p
-            role="note"
-            data-workflow-draft-disclaimer
-            className="rounded-control border border-warning/40 bg-warning-subtle px-3 py-2 text-xs text-warning-emphasis"
-        >
-            <span className="font-semibold">{text.draftNoticeLabel}: </span>
+        <Reveal role="note" data-workflow-draft-disclaimer className="text-[0.8125rem] leading-5 text-foreground-muted">
+            <span className="font-medium text-foreground">{text.draftNoticeLabel}: </span>
             {disclaimer}
-        </p>
+        </Reveal>
     );
 }
 
-function WorkflowOptions(props: {
-    name: string;
-    workflows: LegalWorkflowCatalogItem[];
-    enabled: boolean;
-    selected: LegalWorkflowCatalogItem | undefined;
-    onSelect: (workflow: LegalWorkflowCatalogItem | null) => void;
-}) {
-    const { name, enabled, selected, onSelect } = props;
-    return (
-        <div className="grid gap-2 sm:grid-cols-2">
-            <WorkflowOption
-                name={name}
-                value=""
-                label={text.freeFormLabel}
-                description={text.freeFormDescription}
-                selected={!selected}
-                disabled={false}
-                onChange={() => onSelect(null)}
-                enabled={enabled}
-            />
-            {props.workflows.map((item) => (
-                <WorkflowOption
-                    key={item.key}
-                    name={name}
-                    value={item.key}
-                    label={item.label}
-                    description={item.description}
-                    selected={selected?.key === item.key}
-                    disabled={!enabled}
-                    onChange={() => onSelect(item)}
-                    item={item}
-                    enabled={enabled}
-                />
-            ))}
-        </div>
-    );
-}
-
+/** The legal workflows as cards: one of them guides the agents, or none does. */
 export function LegalWorkflowPicker({ workflows, enabled, selectedKey, onSelect, error }: LegalWorkflowPickerProps) {
     const name = useId();
     const errorId = `${name}-error`;
     const selected = enabled ? workflows.find((item) => item.key === selectedKey) : undefined;
+    const options = <WorkflowOptions {...{ name, workflows, enabled, selected, onSelect }} />;
     return (
         <fieldset
-            className="flex flex-col gap-3"
             aria-describedby={error ? errorId : undefined}
             data-legal-workflow-picker
+            className="relative min-w-0"
         >
-            <legend className="text-sm font-semibold text-foreground">{text.sectionTitle}</legend>
-            <p className="-mt-1 text-xs text-foreground-muted">{text.sectionHint}</p>
-            {!enabled && <RolloutNotice />}
-            <WorkflowOptions
-                name={name}
-                workflows={workflows}
-                enabled={enabled}
-                selected={selected}
-                onSelect={onSelect}
-            />
-            {selected && selected.draft_disclaimer.trim() !== '' && (
-                <DraftDisclaimer disclaimer={selected.draft_disclaimer} />
+            <legend className={cn(enabled ? 'text-[1.0625rem] leading-snug font-semibold text-foreground' : 'sr-only')}>
+                {text.sectionTitle}
+            </legend>
+            {enabled ? (
+                <div className="space-y-3">
+                    <p className="mt-1.5 text-sm leading-relaxed text-foreground-muted">{text.sectionHint}</p>
+                    {options}
+                    {selected && selected.draft_disclaimer.trim() !== '' && (
+                        <DraftDisclaimer disclaimer={selected.draft_disclaimer} />
+                    )}
+                </div>
+            ) : (
+                <UnderReview>{options}</UnderReview>
             )}
             {error && (
-                <p id={errorId} role="alert" className="text-sm text-danger" data-workflow-error>
+                <p id={errorId} role="alert" className="mt-3 text-sm text-danger" data-workflow-error>
                     {error}
                 </p>
             )}
