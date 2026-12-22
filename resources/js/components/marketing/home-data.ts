@@ -22,7 +22,7 @@ export const HOME_TABS: TabDef[] = [
 
 export const FLOW: { when: string; t: string; d: string; who: string; tone: PillTone; dot: string }[] = [
     {
-        when: '08/03, 06h',
+        when: '05/03',
         t: 'Captura no DJEN',
         d: 'A intimação chega à fila de triagem do escritório.',
         who: 'Automático',
@@ -40,7 +40,7 @@ export const FLOW: { when: string; t: string; d: string; who: string; tone: Pill
     {
         when: '08/03, 09h',
         t: 'Prazo calculado',
-        d: '15 dias úteis com o calendário do TJSP: 30/03.',
+        d: 'Publicação em 08/03, 15 dias úteis no calendário do TJSP: vence em 31/03.',
         who: 'Regra fixa',
         tone: 'ink',
         dot: 'bg-(--mk-noite)',
@@ -54,7 +54,7 @@ export const FLOW: { when: string; t: string; d: string; who: string; tone: Pill
         dot: 'bg-(--mk-lime)',
     },
     {
-        when: '26/03',
+        when: '24/03',
         t: 'Dupla checagem',
         d: 'Uma segunda pessoa confere a peça e os anexos.',
         who: 'Pessoa',
