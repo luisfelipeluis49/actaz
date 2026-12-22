@@ -1,137 +1,98 @@
-import { Head, Link, router } from '@inertiajs/react';
-import type { FormEvent } from 'react';
-import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
+import { Head, Link } from '@inertiajs/react';
+
+import { type ContactRow, ContactsTable } from '../../../components/crm/ContactsTable';
+import { CrmIcon } from '../../../components/crm/icons';
 import Pagination, { type PaginatorLink } from '../../../components/erp/Pagination';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../../../components/ui';
-import { contactSources, contactStatuses, contactTypes, crm } from '../../../i18n/crm';
+import {
+    buttonClasses,
+    EmptyState,
+    FilterBar,
+    FilterGroup,
+    type Filters,
+    FilterSearch,
+    FilterSelect,
+    SegmentedLinks,
+    useFilters,
+} from '../../../components/ui';
+import { contactSources, contactStatuses, crm } from '../../../i18n/crm';
+import { contactListText as text } from '../../../i18n/crm-contact';
 import ErpLayout from '../../../layouts/ErpLayout';
-
-interface ContactRow {
-    id: number;
-    name: string;
-    email: string | null;
-    phone: string | null;
-    contact_type: string;
-    status: string;
-    source: string;
-}
-
-type Filters = { q: string | null; type: string | null; status: string | null; source: string | null };
 
 interface Props {
     firm: { name: string };
     contacts: { data: ContactRow[]; links: PaginatorLink[]; total: number };
-    filters: Filters;
+    filters: { q: string | null; type: string | null; status: string | null; source: string | null };
     can_create: boolean;
 }
 
-const selects = [
-    { name: 'type', label: crm.type, options: contactTypes },
-    { name: 'status', label: crm.status, options: contactStatuses },
-    { name: 'source', label: crm.source, options: contactSources },
-] as const;
+const PATH = '/erp/crm/contacts';
+const LISTS = [
+    { type: null, label: text.everyone },
+    { type: 'client', label: text.clients },
+    { type: 'lead', label: text.leads },
+];
 
-function applyFilters(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const entries = [...new FormData(event.currentTarget)].filter(([, value]) => value !== '');
-    router.get('/erp/crm/contacts', Object.fromEntries(entries));
+const toOptions = (labels: Record<string, string>) =>
+    Object.entries(labels).map(([value, label]) => ({ value, label }));
+
+/** Another list keeps the search and the choices. */
+function listHref(type: string | null, values: Filters['values']): string {
+    const chosen = Object.entries({ type: type ?? '', ...values }).filter(([, value]) => value !== '');
+    const query = new URLSearchParams(chosen).toString();
+    return query ? `${PATH}?${query}` : PATH;
 }
 
-function ContactFilters({ filters }: { filters: Filters }) {
+function Bar({ filters, type }: { filters: Filters; type: string | null }) {
+    const lists = LISTS.map((list) => ({
+        href: listHref(list.type, filters.values),
+        label: list.label,
+        current: list.type === type,
+    }));
     return (
-        <form
-            onSubmit={applyFilters}
-            className="grid items-end gap-3 rounded-card border border-border bg-surface p-4 shadow-elev-1 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr_auto]"
+        <FilterBar
+            label={text.filters}
+            filters={filters}
+            end={<SegmentedLinks label={text.lists} name="contact-lists" items={lists} />}
         >
-            <CrmField id="q" label={crm.search}>
-                <input
-                    id="q"
-                    name="q"
-                    type="search"
-                    maxLength={120}
-                    defaultValue={filters.q ?? ''}
-                    className={crmField}
-                />
-            </CrmField>
-            {selects.map(({ name, label, options }) => (
-                <CrmField id={name} label={label} key={name}>
-                    <select id={name} name={name} defaultValue={filters[name] ?? ''} className={crmField}>
-                        <option value="">{crm.all}</option>
-                        {Object.entries(options).map(([key, value]) => (
-                            <option key={key} value={key}>
-                                {value}
-                            </option>
-                        ))}
-                    </select>
-                </CrmField>
-            ))}
-            <button type="submit" className={crmButton}>
-                {crm.filter}
-            </button>
-        </form>
-    );
-}
-
-function ContactTableRow({ contact }: { contact: ContactRow }) {
-    return (
-        <TableRow>
-            <th scope="row" className="px-4 py-3 text-left align-top font-medium">
-                <Link
-                    className="ax-focus-ring rounded-sm text-foreground underline underline-offset-2"
-                    href={`/erp/crm/contacts/${contact.id}`}
-                >
-                    {contact.name}
-                </Link>
-                {contact.email && (
-                    <p className="font-normal text-foreground-muted [overflow-wrap:anywhere]">{contact.email}</p>
-                )}
-                {contact.phone && <p className="font-normal text-foreground-muted">{contact.phone}</p>}
-            </th>
-            <TableCell>{contactTypes[contact.contact_type] ?? contact.contact_type}</TableCell>
-            <TableCell>{contactStatuses[contact.status] ?? contact.status}</TableCell>
-            <TableCell>{contactSources[contact.source] ?? contact.source}</TableCell>
-        </TableRow>
-    );
-}
-
-function ContactTable({ rows }: { rows: ContactRow[] }) {
-    return (
-        <Table caption={crm.contacts} captionHidden>
-            <TableHead>
-                <tr>
-                    {[crm.name, crm.type, crm.status, crm.source].map((heading) => (
-                        <TableHeaderCell key={heading}>{heading}</TableHeaderCell>
-                    ))}
-                </tr>
-            </TableHead>
-            <TableBody>
-                {rows.map((contact) => (
-                    <ContactTableRow key={contact.id} contact={contact} />
-                ))}
-            </TableBody>
-        </Table>
+            <FilterSearch name="q" label={text.search} placeholder={text.searchHint} />
+            <FilterGroup>
+                <FilterSelect name="status" label={crm.status} empty={crm.all} options={toOptions(contactStatuses)} />
+                <FilterSelect name="source" label={crm.source} empty={crm.all} options={toOptions(contactSources)} />
+            </FilterGroup>
+        </FilterBar>
     );
 }
 
 export default function Contacts({ firm, contacts, filters, can_create }: Props) {
+    const { q, type, status, source } = filters;
+    const state = useFilters(PATH, { q, status, source }, { fixed: type ? { type } : {} });
+    const total = text.total(contacts.total, type);
+    const newLead = can_create && (
+        <Link href="/erp/crm/triagem" className={buttonClasses('primary')}>
+            {crm.newLead}
+        </Link>
+    );
+    const filtered = state.active || type !== null;
     return (
-        <ErpLayout firmName={firm.name} title={crm.contacts}>
+        <ErpLayout
+            firmName={firm.name}
+            title={crm.contacts}
+            description={<p role="status">{state.active ? text.found(total) : `${total}.`}</p>}
+            actions={newLead}
+        >
             <Head title={crm.contacts} />
             <div className="space-y-4">
-                {can_create && (
-                    <div className="flex justify-end">
-                        <Link href="/erp/crm/triagem" className={crmButton}>
-                            {crm.newLead}
-                        </Link>
-                    </div>
-                )}
-                <ContactFilters filters={filters} />
+                <Bar filters={state} type={type} />
                 {contacts.data.length === 0 ? (
-                    <p className="rounded-card border border-border bg-surface p-4 text-sm text-foreground-muted">
-                        {crm.noContacts}
-                    </p>
+                    <EmptyState
+                        icon={<CrmIcon name="people" className="size-5" />}
+                        title={filtered ? text.noMatch : text.none}
+                        action={!filtered && newLead}
+                    >
+                        {filtered ? text.noMatchHint : text.noneHint}
+                    </EmptyState>
                 ) : (
-                    <ContactTable rows={contacts.data} />
+                    <ContactsTable rows={contacts.data} />
                 )}
                 <Pagination links={contacts.links} />
             </div>

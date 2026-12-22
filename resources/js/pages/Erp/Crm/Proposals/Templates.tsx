@@ -1,110 +1,70 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import { useState } from 'react';
+import { Head } from '@inertiajs/react';
+
+import { EditorList, NewEntryButton } from '../../../../components/crm/editor/EditorList';
+import { type Editor, useEditor } from '../../../../components/crm/editor/useEditor';
+import { CrmIcon } from '../../../../components/crm/icons';
 import {
-    ClauseFields,
-    Errors,
-    FeeFields,
-    Field,
-    fieldClass,
-    linkClass,
-    minimumPath,
-    panelClass,
-    templatePath,
-    type Terms,
-} from '../../../../components/crm/ProposalFields';
-import {
-    AreaField,
-    SettingsActions,
-    SettingsList,
-    settingsHeading,
-    useSettingsSubmit,
-} from '../../../../components/crm/ProposalSettings';
-import { feeModes, proposalText as text } from '../../../../i18n/proposals';
+    type ProposalTemplate,
+    TemplateEditor,
+    type TemplateEntry,
+} from '../../../../components/crm/proposals/TemplateEditor';
+import type { Terms } from '../../../../components/crm/proposals/types';
+import { SplitView } from '../../../../components/crm/SplitView';
+import { EmptyState } from '../../../../components/ui';
+import { practiceAreas } from '../../../../i18n/crm';
+import { feeModes, templateText as text } from '../../../../i18n/proposals';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
-interface Template {
-    id: number;
-    name: string;
-    practice_area: string | null;
-    terms: Terms;
+type Props = { firm: { name: string }; templates: ProposalTemplate[]; default_terms: Terms };
+
+function entryOf(template: ProposalTemplate): TemplateEntry {
+    const { name, practice_area: area, terms } = template;
+    const mode = terms.fee.mode ? feeModes[terms.fee.mode] : text.noMode;
+    const where = area ? practiceAreas[area as keyof typeof practiceAreas] : text.allAreas;
+    return { ...template, title: name, note: `${where}, ${mode.toLocaleLowerCase('pt-BR')}` };
 }
 
-type FormProps = { template?: Template; initial: Terms; onDone: () => void };
+const entriesOf = ({ props }: { props: object }) => (props as Props).templates.map(entryOf);
 
-function TemplateForm({ template, initial, onDone }: FormProps) {
-    const form = useForm({
-        name: template?.name ?? '',
-        practice_area: template?.practice_area ?? null,
-        terms: template?.terms ?? initial,
-    });
-    const href = template ? `${templatePath}/${template.id}` : templatePath;
-    const { reset, save, remove } = useSettingsSubmit(form, href, Boolean(template), onDone);
+type WorkbenchProps = { editor: Editor<TemplateEntry>; initial: Terms };
+
+function Workbench({ editor, initial }: WorkbenchProps) {
+    const { current } = editor;
+    const list = <EditorList label={text.list} icon="documentos" editor={editor} newLabel={text.unnamed} />;
     return (
-        <form className={panelClass} aria-labelledby="template-form-heading" onSubmit={save}>
-            <h2 id="template-form-heading" className={settingsHeading}>
-                {template ? text.change : text.add}
-            </h2>
-            <Field label={text.name}>
-                <input
-                    className={fieldClass}
-                    required
-                    maxLength={100}
-                    value={form.data.name}
-                    onChange={(e) => form.setData('name', e.target.value)}
-                />
-            </Field>
-            <AreaField value={form.data.practice_area} onChange={(value) => form.setData('practice_area', value)} />
-            <FeeFields
-                key={reset}
-                fee={form.data.terms.fee}
-                area={form.data.practice_area}
-                onChange={(fee) => form.setData('terms', { ...form.data.terms, fee })}
+        <SplitView list={list}>
+            <TemplateEditor
+                key={editor.keyOf(current)}
+                template={current}
+                initial={initial}
+                editor={editor}
+                entriesOf={entriesOf}
             />
-            <ClauseFields terms={form.data.terms} onChange={(terms) => form.setData('terms', terms)} />
-            <Errors errors={form.errors} />
-            <SettingsActions
-                editing={Boolean(template)}
-                processing={form.processing}
-                onCancel={onDone}
-                onRemove={remove}
-            />
-        </form>
+        </SplitView>
     );
 }
 
-type Props = { firm: { name: string }; templates: Template[]; default_terms: Terms };
-
 export default function Templates({ firm, templates, default_terms }: Props) {
-    const [selected, setSelected] = useState<number>();
-    const template = templates.find((row) => row.id === selected);
-    const entries = templates.map((row) => ({
-        id: row.id,
-        title: row.name,
-        detail: row.terms.fee.mode ? feeModes[row.terms.fee.mode] : text.choose,
-        changeLabel: `${text.change} ${row.name}`,
-    }));
+    const editor = useEditor(templates.map(entryOf));
     return (
-        <ErpLayout compact firmName={firm.name} title={text.templates}>
-            <Head title={text.templates} />
-            <div className="mx-auto max-w-6xl space-y-4">
-                <Link href={minimumPath} className={linkClass}>
-                    {text.feeTable}
-                </Link>
-                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-                    <SettingsList
-                        title={text.templateEntries}
-                        empty={text.noTemplates}
-                        entries={entries}
-                        onSelect={setSelected}
-                    />
-                    <TemplateForm
-                        key={template?.id ?? 'new'}
-                        template={template}
-                        initial={default_terms}
-                        onDone={() => setSelected(undefined)}
-                    />
-                </div>
-            </div>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.title}
+            description={<p>{text.summary(templates.length)}</p>}
+            actions={
+                <NewEntryButton unsaved={editor.unsaved} disabled={editor.isNew} onClick={editor.start}>
+                    {text.add}
+                </NewEntryButton>
+            }
+        >
+            <Head title={text.title} />
+            {editor.current || editor.isNew ? (
+                <Workbench editor={editor} initial={default_terms} />
+            ) : (
+                <EmptyState icon={<CrmIcon name="documentos" className="size-5" />} title={text.none}>
+                    {text.noneHint}
+                </EmptyState>
+            )}
         </ErpLayout>
     );
 }

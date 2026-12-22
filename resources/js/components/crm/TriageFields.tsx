@@ -1,7 +1,9 @@
 import type { InertiaFormProps } from '@inertiajs/react';
-import { consentText, crm } from '../../i18n/crm';
-import { CrmField, crmField } from './Fields';
-import { IntakeOptIn, SensitiveDataNotice } from './IntakeConsent';
+
+import { type ConsentPurpose, consentPurposeLabels, consentText, crm, practiceAreas, triageText } from '../../i18n/crm';
+import { Reveal } from '../motion';
+import { FormField, Input, Notice, Section, Select, Textarea } from '../ui';
+import { ChoiceField } from './ChoiceField';
 
 export const triageInitial = {
     practice_area: 'outro',
@@ -17,117 +19,166 @@ export const triageInitial = {
 };
 
 export type TriageForm = InertiaFormProps<typeof triageInitial>;
+type FieldsProps = { form: TriageForm };
 
-const basicFields = [
-    { id: 'name', label: crm.name, type: 'text', autoComplete: 'name', maxLength: 255 },
-    { id: 'email', label: crm.email, type: 'email', autoComplete: 'email', maxLength: 255 },
-    { id: 'phone', label: crm.phone, type: 'tel', autoComplete: 'tel', maxLength: 50 },
-] as const;
+const areas = Object.entries(practiceAreas).filter(([area]) => area !== 'outro');
 
-export function BasicFields({ form }: { form: TriageForm }) {
-    const { data, errors, setData } = form;
-    return basicFields.map(({ id, label, type, autoComplete, maxLength }) => (
-        <CrmField key={id} id={id} label={label} error={errors[id]}>
-            <input
-                id={id}
-                name={id}
-                type={type}
-                autoComplete={autoComplete}
-                maxLength={maxLength}
-                value={data[id]}
-                required={id === 'name' || (id === 'email' && data.newsletter)}
-                onChange={(event) => setData(id, event.target.value)}
-                aria-invalid={errors[id] ? true : undefined}
-                aria-describedby={errors[id] ? `${id}-error` : undefined}
-                className={crmField}
-            />
-        </CrmField>
-    ));
-}
-
-const notice = 'triage-sensitive-notice';
-
-function SensitiveFields({ form }: { form: TriageForm }) {
+export function PersonFields({ form }: FieldsProps) {
     const { data, errors, setData } = form;
     return (
-        <>
-            <CrmField id="subject" label={crm.subject} error={errors.subject}>
-                <input
-                    id="subject"
-                    name="subject"
-                    autoComplete="off"
-                    maxLength={255}
-                    value={data.subject}
-                    onChange={(event) => setData('subject', event.target.value)}
-                    aria-invalid={errors.subject ? true : undefined}
-                    aria-describedby={errors.subject ? `${notice} subject-error` : notice}
-                    className={crmField}
-                />
-            </CrmField>
-            <CrmField id="description" label={crm.description} error={errors.description}>
-                <textarea
-                    id="description"
-                    name="description"
-                    autoComplete="off"
-                    rows={5}
-                    maxLength={5000}
-                    value={data.description}
-                    onChange={(event) => setData('description', event.target.value)}
-                    aria-invalid={errors.description ? true : undefined}
-                    aria-describedby={errors.description ? `${notice} description-error` : notice}
-                    className={crmField}
-                />
-            </CrmField>
-        </>
+        <Section title={triageText.person}>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <FormField id="name" label={crm.name} error={errors.name} required className="sm:col-span-2">
+                    <Input
+                        name="name"
+                        autoComplete="off"
+                        maxLength={255}
+                        value={data.name}
+                        onChange={(event) => setData('name', event.target.value)}
+                    />
+                </FormField>
+                <FormField id="email" label={crm.email} error={errors.email} required={data.newsletter}>
+                    <Input
+                        name="email"
+                        type="email"
+                        autoComplete="off"
+                        maxLength={255}
+                        value={data.email}
+                        onChange={(event) => setData('email', event.target.value)}
+                    />
+                </FormField>
+                <FormField id="phone" label={crm.phone} error={errors.phone}>
+                    <Input
+                        name="phone"
+                        type="tel"
+                        autoComplete="off"
+                        maxLength={50}
+                        value={data.phone}
+                        onChange={(event) => setData('phone', event.target.value)}
+                    />
+                </FormField>
+            </div>
+        </Section>
     );
 }
 
-function ChannelSelect({ form }: { form: TriageForm }) {
-    const { data, errors, setData } = form;
+function AreaField({ form }: FieldsProps) {
     return (
-        <CrmField id="channel" label={crm.channel} error={errors.channel}>
-            <select
-                id="channel"
-                name="channel"
-                value={data.channel}
-                onChange={(event) => setData('channel', event.target.value)}
-                aria-invalid={errors.channel ? true : undefined}
-                aria-describedby={errors.channel ? 'channel-error' : undefined}
-                required
-                className={crmField}
+        <FormField id="practice_area" label={triageText.area} error={form.errors.practice_area}>
+            <Select
+                name="practice_area"
+                value={form.data.practice_area}
+                onChange={(event) => form.setData('practice_area', event.target.value)}
             >
-                <option value="">{crm.selectChannel}</option>
-                <option value="telefone">{crm.phoneChannel}</option>
-                <option value="presencial">{crm.inPerson}</option>
-            </select>
-        </CrmField>
+                <option value="outro">{triageText.unknownArea}</option>
+                {areas.map(([area, label]) => (
+                    <option key={area} value={area}>
+                        {label}
+                    </option>
+                ))}
+            </Select>
+        </FormField>
     );
 }
 
-/** Legal triage only: sensitive-data consent, subject/description and the consent channel. */
-export function LegalTriageFields({ form }: { form: TriageForm }) {
-    const { data, errors, setData } = form;
-    const needsChannel = data.service_sensitive_data || data.newsletter;
+function SubjectField({ form }: FieldsProps) {
     return (
-        <>
-            <SensitiveDataNotice id={notice} staff />
-            <IntakeOptIn
-                purpose="service_sensitive_data"
-                checked={data.service_sensitive_data}
-                onChange={(checked) => setData('service_sensitive_data', checked)}
+        <FormField id="subject" label={crm.subject} error={form.errors.subject}>
+            <Input
+                name="subject"
+                autoComplete="off"
+                maxLength={255}
+                value={form.data.subject}
+                onChange={(event) => form.setData('subject', event.target.value)}
             />
-            <SensitiveFields form={form} />
-            <IntakeOptIn
-                purpose="newsletter"
-                checked={data.newsletter}
-                onChange={(checked) => setData('newsletter', checked)}
+        </FormField>
+    );
+}
+
+function DescriptionField({ form }: FieldsProps) {
+    return (
+        <FormField
+            id="description"
+            label={crm.description}
+            hint={triageText.sensitive}
+            error={form.errors.description}
+            className="sm:col-span-2"
+        >
+            <Textarea
+                name="description"
+                autoComplete="off"
+                rows={5}
+                maxLength={5000}
+                value={form.data.description}
+                onChange={(event) => form.setData('description', event.target.value)}
             />
-            {needsChannel && <ChannelSelect form={form} />}
-            {errors.consent_text_version && (
-                <p role="alert" className="text-sm font-medium text-danger">
-                    {errors.consent_text_version}
-                </p>
-            )}
-        </>
+        </FormField>
+    );
+}
+
+/** What the person needs. Only who does legal triage may write it down. */
+export function RequestFields({ form, legal }: FieldsProps & { legal: boolean }) {
+    return (
+        <Section title={triageText.request}>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <AreaField form={form} />
+                {legal && <SubjectField form={form} />}
+                {legal && <DescriptionField form={form} />}
+            </div>
+        </Section>
+    );
+}
+
+/** The words the person hears are the ones beside the box that says they agreed. */
+function Consent({ purpose, form }: FieldsProps & { purpose: ConsentPurpose }) {
+    return (
+        <label className="flex cursor-pointer items-start gap-3 rounded-control border border-border p-4 transition-colors hover:border-border-strong has-[:checked]:border-accent has-[:checked]:bg-surface-subtle">
+            <input
+                type="checkbox"
+                name={purpose}
+                checked={form.data[purpose]}
+                onChange={(event) => form.setData(purpose, event.target.checked)}
+                className="ax-focus-ring mt-0.5 size-4 shrink-0 accent-primary"
+            />
+            <span>
+                <span className="block text-sm font-medium text-foreground">{consentPurposeLabels[purpose]}</span>
+                <span className="mt-1 block text-sm leading-relaxed text-foreground-muted">{consentText[purpose]}</span>
+            </span>
+        </label>
+    );
+}
+
+export function ConsentFields({ form }: FieldsProps) {
+    const { data, errors, setData } = form;
+    const given = data.service_sensitive_data || data.newsletter;
+    return (
+        <Section title={crm.consents} description={triageText.readAloud}>
+            <div className="space-y-3">
+                <Consent purpose="service_sensitive_data" form={form} />
+                <Consent purpose="newsletter" form={form} />
+                {given && (
+                    <Reveal>
+                        <div className="pt-2">
+                            <ChoiceField
+                                label={triageText.channel}
+                                name="channel"
+                                value={data.channel}
+                                choices={[
+                                    { value: 'telefone', label: crm.phoneChannel, icon: 'ligacao' },
+                                    { value: 'presencial', label: crm.inPerson, icon: 'people' },
+                                ]}
+                                onChange={(channel) => setData('channel', channel)}
+                                error={errors.channel}
+                            />
+                        </div>
+                    </Reveal>
+                )}
+                {errors.consent_text_version && (
+                    <Notice tone="danger" role="alert">
+                        {errors.consent_text_version}
+                    </Notice>
+                )}
+            </div>
+        </Section>
     );
 }

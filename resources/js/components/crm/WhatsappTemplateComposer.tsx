@@ -1,7 +1,10 @@
 import { useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, useId, useState } from 'react';
+
+import { chatText } from '../../i18n/crm-inbox';
 import { whatsappText } from '../../i18n/whatsapp';
-import { Button, FormField, Input, Select } from '../ui';
+import { Button, Dialog, FormField, Input, Select } from '../ui';
+import { CrmIcon } from './icons';
 import { FormErrors, type ThreadItem, type WhatsappTemplate } from './whatsapp-types';
 
 const text = whatsappText.templates;
@@ -41,7 +44,7 @@ function TemplatePreview({ template, values }: { template: WhatsappTemplate; val
             <p
                 data-template-preview
                 aria-live="polite"
-                className="rounded-card border border-border bg-surface-subtle p-3 text-sm whitespace-pre-wrap text-foreground"
+                className="rounded-card border border-border bg-surface-subtle p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground"
             >
                 {templatePreviewSegments(template, values).map((segment) =>
                     segment.param ? (
@@ -65,7 +68,7 @@ function TemplatePreview({ template, values }: { template: WhatsappTemplate; val
     );
 }
 
-function useTemplateForm(thread: ThreadItem, templates: WhatsappTemplate[]) {
+function useTemplateForm(thread: ThreadItem, templates: WhatsappTemplate[], onSent: () => void) {
     const form = useForm({ template_name: '', language_code: 'pt_BR', params: [] as string[] });
     const template = templates.find((t) => t.name === form.data.template_name) ?? null;
     function selectTemplate(name: string) {
@@ -85,19 +88,47 @@ function useTemplateForm(thread: ThreadItem, templates: WhatsappTemplate[]) {
         const invalid = validateTemplateParams(template, form.data.params);
         form.clearErrors();
         if (Object.keys(invalid).length > 0) return form.setError(invalid as typeof form.errors);
-        form.post(`/erp/crm/whatsapp/${thread.id}/template`, {
-            preserveScroll: true,
-            onSuccess: () => form.reset(),
-        });
+        const onSuccess = () => {
+            form.reset();
+            onSent();
+        };
+        form.post(`/erp/crm/whatsapp/${thread.id}/template`, { preserveScroll: true, preserveState: true, onSuccess });
     }
     return { form, template, selectTemplate, setParam, submit };
 }
 
-function TemplateForm({ thread, templates }: { thread: ThreadItem; templates: WhatsappTemplate[] }) {
-    const { form, template, selectTemplate, setParam, submit } = useTemplateForm(thread, templates);
+type TemplateFormState = ReturnType<typeof useTemplateForm>;
+
+function ParamFields({ state, template }: { state: TemplateFormState; template: WhatsappTemplate }) {
+    const { form, setParam } = state;
+    const errors = form.errors as Record<string, string | undefined>;
+    return template.params.map((param, index) => (
+        <FormField key={`${template.name}-${param.key}`} label={param.label} error={errors[`params.${index}`]} required>
+            <Input
+                name={`params.${index}`}
+                value={form.data.params[index] ?? ''}
+                placeholder={param.placeholder}
+                maxLength={param.max_length}
+                onChange={(e) => setParam(index, e.target.value)}
+            />
+        </FormField>
+    ));
+}
+
+function TemplateForm({
+    id,
+    state,
+    templates,
+}: {
+    id: string;
+    state: TemplateFormState;
+    templates: WhatsappTemplate[];
+}) {
+    const { form, template, selectTemplate, submit } = state;
     const options = templates.map((t) => ({ value: t.name, label: t.label }));
+    const shown = ['template_name', ...(template?.params.map((_, index) => `params.${index}`) ?? [])];
     return (
-        <form onSubmit={submit} className="space-y-4" aria-busy={form.processing || undefined}>
+        <form id={id} onSubmit={submit} noValidate className="space-y-4" aria-busy={form.processing || undefined}>
             <FormField label={text.selectLabel} hint={template?.description} error={form.errors.template_name} required>
                 <Select
                     options={options}
@@ -106,68 +137,80 @@ function TemplateForm({ thread, templates }: { thread: ThreadItem; templates: Wh
                     onChange={(e) => selectTemplate(e.target.value)}
                 />
             </FormField>
-            {template?.params.map((param, index) => (
-                <FormField
-                    key={`${template.name}-${param.key}`}
-                    label={param.label}
-                    error={(form.errors as Record<string, string | undefined>)[`params.${index}`]}
-                    required
-                >
-                    <Input
-                        name={`params.${index}`}
-                        value={form.data.params[index] ?? ''}
-                        placeholder={param.placeholder}
-                        maxLength={param.max_length}
-                        onChange={(e) => setParam(index, e.target.value)}
-                    />
-                </FormField>
-            ))}
+            {template && <ParamFields state={state} template={template} />}
             {template && <TemplatePreview template={template} values={form.data.params} />}
-            <FormErrors
-                errors={form.errors}
-                shown={['template_name', ...(template?.params.map((_, index) => `params.${index}`) ?? [])]}
-            />
-            <Button type="submit" disabled={!template} loading={form.processing} loadingLabel={text.sending}>
-                {text.send}
-            </Button>
+            <FormErrors errors={form.errors} shown={shown} />
         </form>
     );
 }
 
-function disabledReason(thread: ThreadItem): string | null {
+/** Why no template may be sent to this person, or nothing when it may. */
+export function templateRefusal(thread: ThreadItem): string | null {
     if (thread.opted_out) return text.disabledOptOut;
     if (!thread.opted_in) return text.disabledNoOptIn;
     return null;
 }
 
-/** Collapsible composer for reviewed pt_BR Utility templates; open by default outside the 24h window. */
-export function TemplateComposer({ thread, templates }: { thread: ThreadItem; templates: WhatsappTemplate[] }) {
-    const reason = disabledReason(thread);
+type ComposerProps = {
+    thread: ThreadItem;
+    templates: WhatsappTemplate[];
+    /** Beside a free answer it is the second choice; outside the 24 hours it is the only one. */
+    quiet: boolean;
+};
+
+function ComposerButtons({ id, state, onClose }: { id: string; state: TemplateFormState; onClose: () => void }) {
     return (
-        <details
-            data-template-composer
-            open={!thread.window_open}
-            className="rounded-card border border-border bg-surface"
-        >
-            <summary className="ax-focus-ring cursor-pointer rounded-card px-4 py-3 text-sm font-medium text-foreground">
-                {text.heading}
-            </summary>
-            <div className="space-y-3 border-t border-border px-4 py-4">
-                <p className="text-sm text-foreground-muted">{text.description}</p>
-                {reason ? (
-                    <p
-                        data-template-disabled
-                        role="note"
-                        className="rounded-control bg-warning-subtle px-3 py-2 text-sm font-medium text-warning-emphasis"
-                    >
-                        {reason}
-                    </p>
-                ) : templates.length === 0 ? (
-                    <p className="text-sm text-foreground-muted">{text.empty}</p>
-                ) : (
-                    <TemplateForm thread={thread} templates={templates} />
-                )}
-            </div>
-        </details>
+        <>
+            <Button variant="secondary" onClick={onClose}>
+                {whatsappText.optIn.cancel}
+            </Button>
+            <Button
+                type="submit"
+                form={id}
+                disabled={!state.template}
+                loading={state.form.processing}
+                loadingLabel={text.sending}
+            >
+                {text.send}
+            </Button>
+        </>
+    );
+}
+
+/** The button that opens the reviewed pt_BR Utility templates in a dialog of their own. */
+export function TemplateComposer({ thread, templates, quiet }: ComposerProps) {
+    const [open, setOpen] = useState(false);
+    const id = useId();
+    const close = () => setOpen(false);
+    const state = useTemplateForm(thread, templates, close);
+    return (
+        <>
+            <Button
+                size="sm"
+                variant={quiet ? 'ghost' : 'secondary'}
+                className={quiet ? '-ml-3.5' : undefined}
+                leadingIcon={<CrmIcon name="form" />}
+                data-template-open
+                onClick={() => setOpen(true)}
+            >
+                {chatText.template}
+            </Button>
+            <Dialog
+                open={open}
+                onClose={close}
+                closeOnBackdrop={false}
+                title={chatText.templateTitle}
+                description={text.description}
+                footer={templates.length > 0 && <ComposerButtons id={id} state={state} onClose={close} />}
+            >
+                <div data-template-composer>
+                    {templates.length === 0 ? (
+                        <p className="text-sm text-foreground-muted">{text.empty}</p>
+                    ) : (
+                        <TemplateForm id={id} state={state} templates={templates} />
+                    )}
+                </div>
+            </Dialog>
+        </>
     );
 }

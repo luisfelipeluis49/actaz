@@ -63,7 +63,9 @@ function useEditorState(opportunityId: number) {
     const [state, setState] = useState<ConflictState | null>(null);
     const [error, setError] = useState('');
     const [clearanceError, setClearanceError] = useState('');
-    const dialog = useRef<HTMLDialogElement>(null);
+    const [checking, setChecking] = useState(false);
+    /** Closes the clearance dialog once the server has recorded it. */
+    const cleared = useRef<() => void>(() => undefined);
     const checkButton = useRef<HTMLButtonElement>(null);
     const justificationField = useRef<HTMLTextAreaElement>(null);
     const busy = actions.processing || add.processing || release.processing;
@@ -81,7 +83,9 @@ function useEditorState(opportunityId: number) {
         setError,
         clearanceError,
         setClearanceError,
-        dialog,
+        checking,
+        setChecking,
+        cleared,
         checkButton,
         justificationField,
     };
@@ -102,24 +106,31 @@ function partyHandlers(s: EditorState, onChecked?: () => void) {
     const act = (method: 'post' | 'delete', path: string) => {
         if (s.busy) return;
         s.setError('');
+        s.setChecking(method === 'post');
         const onSuccess = (response: ConflictState) => {
             if (method === 'delete') requestAnimationFrame(() => s.checkButton.current?.focus());
             update(response);
         };
-        const options = { onSuccess, onHttpException: onPartyError, onNetworkError: () => s.setError(text.failed) };
+        const options = {
+            onSuccess,
+            onHttpException: onPartyError,
+            onNetworkError: () => s.setError(text.failed),
+            onFinish: () => s.setChecking(false),
+        };
         void s.actions.submit(method, path, options).catch(() => {});
     };
     return { update, onPartyError, act };
 }
 
 function addPartyHandler(s: EditorState, handlers: ReturnType<typeof partyHandlers>) {
-    return (event: FormEvent<HTMLFormElement>) => {
+    return (event: FormEvent<HTMLFormElement>, done: () => void) => {
         event.preventDefault();
         if (s.busy) return;
         s.setError('');
         const onSuccess = (response: ConflictState) => {
             s.add.resetAndClearErrors();
             handlers.update(response);
+            done();
         };
         const options = {
             onSuccess,
@@ -131,21 +142,19 @@ function addPartyHandler(s: EditorState, handlers: ReturnType<typeof partyHandle
 }
 
 function clearanceHandlers(s: EditorState, update: (response: ConflictState) => void) {
-    const openClearance = () => {
-        const report = s.state?.report;
-        if (!report) return;
+    /** `snapshot`: the report the person has just read. The server refuses the clearance if it changed. */
+    const startClearance = (snapshot: string, close: () => void) => {
+        s.cleared.current = close;
         s.release.clearErrors();
-        s.release.setData({ justification: '', snapshot: report.snapshot });
+        s.release.setData({ justification: '', snapshot });
         s.setClearanceError('');
-        s.dialog.current?.showModal();
-        s.justificationField.current?.focus();
     };
     const submitClearance = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (s.busy) return;
         s.setClearanceError('');
         const onSuccess = (response: ConflictState) => {
-            s.dialog.current?.close();
+            s.cleared.current();
             update(response);
             requestAnimationFrame(() => s.checkButton.current?.focus());
         };
@@ -158,16 +167,16 @@ function clearanceHandlers(s: EditorState, update: (response: ConflictState) => 
             })
             .catch(() => {});
     };
-    return { openClearance, submitClearance };
+    return { startClearance, submitClearance };
 }
 
-/** Opposing parties, conflict check and clearance for one opportunity (loaded when expanded). */
+/** Opposing parties, conflict check and clearance for one opportunity (loaded when it is opened). */
 export function useConflictEditor(opportunityId: number, onChecked?: () => void) {
     const s = useEditorState(opportunityId);
     const handlers = partyHandlers(s, onChecked);
     // Only the expanded editor requests party data.
     const initialized = useRef(false);
-    function load(node: HTMLDivElement | null) {
+    function load(node: HTMLElement | null) {
         if (!node || initialized.current) return;
         initialized.current = true;
         void s.actions.get(s.partyPath, { onSuccess: s.setState }).catch(() => s.setError(text.failed));

@@ -1,6 +1,9 @@
 import { Head, Link } from '@inertiajs/react';
-import { ProposalDocument, type DocumentProps } from '../../../../components/crm/ProposalDocument';
-import { buttonClass, linkClass, proposalPath } from '../../../../components/crm/ProposalFields';
+
+import type { DocumentProps } from '../../../../components/crm/proposals/document-rows';
+import { ProposalDocument } from '../../../../components/crm/proposals/ProposalDocument';
+import { proposalPath } from '../../../../components/crm/proposals/types';
+import { buttonClasses } from '../../../../components/ui';
 import { proposalText as text } from '../../../../i18n/proposals';
 
 /** Print view: semantic tokens on screen, a plain black-on-white page on paper in either theme. */
@@ -10,10 +13,13 @@ export default function Print(props: DocumentProps & { opportunity_id: number })
             <Head title={text.printView} />
             <header className="flex flex-wrap items-center justify-between gap-3 print:hidden">
                 <h1 className="font-serif text-2xl leading-tight">{text.printView}</h1>
-                <Link className={linkClass} href={`${proposalPath(props.opportunity_id)}/${props.proposal.id}`}>
+                <Link
+                    className="ax-focus-ring rounded-sm font-medium text-foreground underline underline-offset-2"
+                    href={`${proposalPath(props.opportunity_id)}/${props.proposal.id}`}
+                >
                     {text.proposal}
                 </Link>
-                <button type="button" className={buttonClass} onClick={() => window.print()}>
+                <button type="button" className={buttonClasses('secondary')} onClick={() => window.print()}>
                     {text.print}
                 </button>
             </header>

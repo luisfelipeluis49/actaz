@@ -80,6 +80,13 @@ function render(thread = {}, messages = [], templates = TEMPLATES) {
 
 const optInBadge = (container) => container.querySelector('[data-opt-in]');
 
+/** The templates wait in a dialog of their own (#395). */
+async function openComposer(view) {
+    assert.equal(document.querySelector('[data-template-composer]'), null, 'closed until it is asked for');
+    await act(() => view.container.querySelector('[data-template-open]').click());
+    return document.querySelector('dialog[open] [data-template-composer]');
+}
+
 async function change(element, value) {
     // Set through the prototype setter so React's value tracker sees the change.
     const proto = Object.getPrototypeOf(element);
@@ -131,8 +138,8 @@ await test('opt-in dialog: regrant after opt-out requires confirmation and evide
 
 await test('template composer: selector, labelled params with maxLength, live preview and POST', async () => {
     const view = await render();
-    const composer = view.container.querySelector('[data-template-composer]');
-    assert.ok(composer.open, 'open by default when the 24h window is closed');
+    assert.equal(view.container.querySelector('textarea'), null, 'outside the 24h window only templates may be sent');
+    const composer = await openComposer(view);
     await change(composer.querySelector('select'), 'lembrete_audiencia');
     const inputs = [...composer.querySelectorAll('input')];
     assert.equal(inputs.length, 2);
@@ -161,11 +168,11 @@ await test('template composer: selector, labelled params with maxLength, live pr
             },
         ],
     ]);
+    assert.equal(document.querySelector('dialog[open]'), null, 'a sent template closes the dialog');
 });
 
 await test('template composer: empty parameters are caught inline before posting', async () => {
-    const view = await render();
-    const composer = view.container.querySelector('[data-template-composer]');
+    const composer = await openComposer(await render());
     await change(composer.querySelector('select'), 'lembrete_audiencia');
     await change(composer.querySelectorAll('input')[0], '22/12/2026');
     await act(() =>
@@ -181,8 +188,7 @@ await test('template composer: empty parameters are caught inline before posting
 });
 
 await test('template composer: errors without a field fall back to an inline alert', async () => {
-    const view = await render();
-    const composer = view.container.querySelector('[data-template-composer]');
+    const composer = await openComposer(await render());
     await change(composer.querySelector('select'), 'lembrete_audiencia');
     await change(composer.querySelectorAll('input')[0], '22/12/2026');
     await change(composer.querySelectorAll('input')[1], 'presencial');
@@ -195,16 +201,26 @@ await test('template composer: errors without a field fall back to an inline ale
     assert.match(composer.querySelector('[role="alert"]').textContent, /exige opt-in ativo/);
 });
 
-await test('template composer: disabled without opt-in and after opt-out', async () => {
+await test('template composer: without opt-in and after opt-out the reason takes the place of the button', async () => {
     let view = await render({ opted_in: false });
-    let composer = view.container.querySelector('[data-template-composer]');
-    assert.equal(composer.querySelector('select'), null);
-    assert.match(composer.querySelector('[data-template-disabled]').textContent, /registre o opt-in/);
+    assert.equal(view.container.querySelector('[data-template-open]'), null);
+    assert.match(view.container.querySelector('[data-template-disabled]').textContent, /registre o opt-in/);
 
     view = await render({ opted_out: true });
-    composer = view.container.querySelector('[data-template-composer]');
-    assert.equal(composer.querySelector('select'), null);
-    assert.match(composer.querySelector('[data-template-disabled]').textContent, /solicitou opt-out/);
+    assert.equal(view.container.querySelector('[data-template-open]'), null);
+    assert.equal(view.container.querySelector('textarea'), null, 'nor may a free answer be written');
+    assert.match(view.container.querySelector('[data-template-disabled]').textContent, /solicitou opt-out/);
+});
+
+await test('reply: inside the 24h window a free answer is sent and the field is ready for the next', async () => {
+    const view = await render({ window_open: true });
+    const field = view.container.querySelector('textarea');
+    await change(field, 'Podemos conversar amanhã às 10h?');
+    await act(() => field.form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.deepEqual(globalThis.__INERTIA_CALLS__, [
+        ['post', '/erp/crm/whatsapp/7/reply', { body: 'Podemos conversar amanhã às 10h?' }],
+    ]);
+    assert.equal(field.value, '');
 });
 
 await test('media: stored attachment links to the Vault; rejected/failed show neutral badges', async () => {
@@ -249,6 +265,8 @@ await test('WhatsApp sources use semantic tokens only (no slate-*) and no raw HT
         'resources/js/components/crm/WhatsappOptIn.tsx',
         'resources/js/components/crm/WhatsappTemplateComposer.tsx',
         'resources/js/components/crm/WhatsappMedia.tsx',
+        'resources/js/components/crm/WhatsappMessages.tsx',
+        'resources/js/components/crm/WhatsappReply.tsx',
         'resources/js/components/crm/whatsapp-types.tsx',
     ];
     for (const file of files) {

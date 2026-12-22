@@ -1,56 +1,96 @@
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
+
+import { CrmIcon } from '../../../../components/crm/icons';
+import { NewProposalDialog, type TemplateChoice } from '../../../../components/crm/proposals/NewProposalDialog';
+import { ProposalList, proposalsOf } from '../../../../components/crm/proposals/ProposalList';
 import {
-    linkClass,
     minimumPath,
-    proposalPath,
-    templatePath,
     type Opportunity,
     type PricingOptions,
+    proposalPath,
+    templatePath,
     type Version,
-} from '../../../../components/crm/ProposalFields';
-import { ProposalStartForm, VersionHistory } from '../../../../components/crm/ProposalStart';
-import { proposalText as text } from '../../../../i18n/proposals';
+} from '../../../../components/crm/proposals/types';
+import { Button, EmptyState, Menu } from '../../../../components/ui';
+import { proposalListText as text, proposalText } from '../../../../i18n/proposals';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props extends PricingOptions {
     firm: { name: string };
     opportunity: Opportunity;
-    templates: { id: number; name: string }[];
+    templates: TemplateChoice[];
     versions: Version[];
     can_manage: boolean;
     can_manage_settings: boolean;
 }
 
-function SettingsNav() {
+function Actions({
+    canManage,
+    canManageSettings,
+    onNew,
+}: Record<'canManage' | 'canManageSettings', boolean> & { onNew: () => void }) {
     return (
-        <nav aria-label={text.title} className="flex flex-wrap gap-4 text-sm">
-            <Link href={templatePath} className={linkClass}>
-                {text.templates}
+        <>
+            {canManageSettings && (
+                <Menu
+                    label={text.settings}
+                    trigger={<Button variant="secondary">{text.settings}</Button>}
+                    items={[
+                        { label: text.templates, href: templatePath },
+                        { label: text.feeTable, href: minimumPath },
+                    ]}
+                />
+            )}
+            {canManage && <Button onClick={onNew}>{text.start}</Button>}
+        </>
+    );
+}
+
+function Summary({ opportunity, proposals }: { opportunity: Opportunity; proposals: Version[][] }) {
+    const having = (status: Version['status']) => proposals.filter(([latest]) => latest.status === status).length;
+    return (
+        <p>
+            <Link
+                href={`/erp/crm/contacts/${opportunity.contact_id}`}
+                className="ax-focus-ring rounded-sm font-medium text-foreground underline underline-offset-2"
+            >
+                {opportunity.title}
             </Link>
-            <Link href={minimumPath} className={linkClass}>
-                {text.feeTable}
-            </Link>
-        </nav>
+            {`: ${text.summary(proposals.length, having('draft'), having('sent'))}`}
+        </p>
     );
 }
 
 export default function Index(props: Props) {
     const { firm, opportunity, templates, versions, can_manage, can_manage_settings } = props;
-    const base = proposalPath(opportunity.id);
+    const [starting, setStarting] = useState(false);
+    const proposals = proposalsOf(versions);
+    const permissions = { canManage: can_manage, canManageSettings: can_manage_settings };
     return (
-        <ErpLayout compact firmName={firm.name} title={text.title}>
-            <div className="mx-auto max-w-6xl space-y-5">
-                <div className="flex flex-wrap items-baseline justify-between gap-3">
-                    <Link href={`/erp/crm/contacts/${opportunity.contact_id}`} className={linkClass}>
-                        {opportunity.title}
-                    </Link>
-                    {can_manage_settings && <SettingsNav />}
-                </div>
-                {can_manage && (
-                    <ProposalStartForm opportunity={opportunity} templates={templates} options={props} base={base} />
-                )}
-                <VersionHistory versions={versions} base={base} />
-            </div>
+        <ErpLayout
+            firmName={firm.name}
+            title={proposalText.title}
+            description={<Summary opportunity={opportunity} proposals={proposals} />}
+            actions={<Actions {...permissions} onNew={() => setStarting(true)} />}
+        >
+            <Head title={proposalText.title} />
+            {proposals.length > 0 ? (
+                <ProposalList proposals={proposals} base={proposalPath(opportunity.id)} />
+            ) : (
+                <EmptyState icon={<CrmIcon name="documentos" className="size-5" />} title={text.none}>
+                    {can_manage ? text.noneHint : text.noneIssued}
+                </EmptyState>
+            )}
+            {can_manage && (
+                <NewProposalDialog
+                    open={starting}
+                    onClose={() => setStarting(false)}
+                    opportunity={opportunity}
+                    templates={templates}
+                    options={props}
+                />
+            )}
         </ErpLayout>
     );
 }
