@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::*;
 
 const NO_UNIT: &str = "court_unit_not_chosen";
+const EMPTY_UNIT: &str = "court_unit_without_calendar";
 
 async fn unit(external_code: &str) -> laravel::Result<CourtUnit> {
     Ok(CourtUnit::query()
@@ -91,6 +92,23 @@ async fn each_comarca_gives_its_own_fatal_date(app: Application) -> laravel::Res
         "2027-01-25"
     ));
     assert!(skips(&preview(&app, &w, &santos, 9).await["calculation"], "2027-01-26"));
+
+    Ok(())
+}
+
+/// The Santos federal subseção (`jfsp-02`) is seeded with no day of its own, so choosing it counts no city holiday.
+#[laravel::test]
+async fn a_unit_without_its_own_calendar_says_so(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let empty = format!("4.03/{}", unit("jfsp-02").await?.id);
+
+    let calculation = &preview(&app, &w, &empty, 9).await["calculation"];
+    assert!(has_warning(calculation, EMPTY_UNIT));
+    assert!(!has_warning(calculation, NO_UNIT));
+
+    let santos = court_ref("tjsp-santos").await?;
+    let calculation = &preview(&app, &w, &santos, 9).await["calculation"];
+    assert!(!has_warning(calculation, EMPTY_UNIT));
 
     Ok(())
 }
@@ -272,12 +290,21 @@ async fn another_firms_data_is_never_seen(app: Application) -> laravel::Result<(
         .assert_not_found();
 
     let unit = tjrj_unit().await?;
+    let chosen = format!("8.19/{}", unit.id);
     firm_unit_holiday(w.case_b.firm_id, &unit).await?;
     let ours = &preview(&app, &w, "8.19", 9).await["calculation"];
     assert!(!has_warning(ours, NO_UNIT), "another firm's unit calendar");
+    assert!(has_warning(
+        &preview(&app, &w, &chosen, 9).await["calculation"],
+        EMPTY_UNIT
+    ));
 
     firm_unit_holiday(w.firm_a.id, &unit).await?;
     assert!(has_warning(&preview(&app, &w, "8.19", 9).await["calculation"], NO_UNIT));
+    assert!(!has_warning(
+        &preview(&app, &w, &chosen, 9).await["calculation"],
+        EMPTY_UNIT
+    ));
 
     Ok(())
 }

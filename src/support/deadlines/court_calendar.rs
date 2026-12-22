@@ -181,13 +181,22 @@ impl LocalCalendarEntry {
     }
 }
 
+/// How the court's unit (comarca, foro, subseção) calendars are missing from a calculation (#430).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitGap {
+    /// The court has unit calendars and no unit was used.
+    NotChosen,
+    /// The chosen unit has no calendar entry of its own.
+    NoCalendar,
+}
+
 /// Calendar for one court: national days from code, plus the court's (and firm's) entries.
 #[derive(Clone, Debug, Default)]
 pub struct CourtCalendar {
     entries: Vec<LocalCalendarEntry>,
     covered_years: BTreeSet<i16>,
     records_specific: Vec<LocalCalendarEntry>,
-    unit_calendars_skipped: bool,
+    unit_gap: Option<UnitGap>,
 }
 
 impl CourtCalendar {
@@ -197,14 +206,13 @@ impl CourtCalendar {
             entries,
             covered_years: covered_years.into_iter().collect(),
             records_specific: Vec::new(),
-            unit_calendars_skipped: false,
+            unit_gap: None,
         }
     }
 
-    /// The court has unit (comarca, foro, subseção) calendars and this one was loaded without any unit, so their
-    /// holidays are not in it (#430). The calculation says so.
-    pub fn with_unit_calendars_skipped(mut self, skipped: bool) -> Self {
-        self.unit_calendars_skipped = skipped;
+    /// What this calendar lacks about the court's units (#430). The calculation says so.
+    pub fn with_unit_gap(mut self, gap: Option<UnitGap>) -> Self {
+        self.unit_gap = gap;
         self
     }
 
@@ -237,7 +245,7 @@ impl CourtCalendar {
         let backward = request.trigger_kind == TriggerKind::BackwardFromEvent;
 
         self.warn_missing_years(calculation, from, to, backward);
-        self.warn_unit_not_chosen(calculation, backward);
+        self.warn_unit_gap(calculation, backward);
         self.outage_warnings(calculation);
         self.warn_records_specific(calculation, from, to);
     }
@@ -268,23 +276,27 @@ impl CourtCalendar {
         }
     }
 
-    fn warn_unit_not_chosen(&self, calculation: &mut Calculation, backward: bool) {
-        if !self.unit_calendars_skipped {
+    fn warn_unit_gap(&self, calculation: &mut Calculation, backward: bool) {
+        let Some(gap) = self.unit_gap else {
             return;
-        }
+        };
         let effect = if backward {
             "na contagem para trás, a data-limite calculada pode ficar MAIS TARDE que a real: na dúvida, cumpra antes"
         } else {
             "o prazo fatal pode sair mais cedo que o real"
         };
-        push_warning(
-            calculation,
-            "court_unit_not_chosen",
-            format!(
+        let (code, missing) = match gap {
+            UnitGap::NotChosen => (
+                "court_unit_not_chosen",
                 "Sem comarca ou unidade judiciária: os feriados municipais e as suspensões locais não foram \
-                 considerados, e {effect}."
+                 considerados",
             ),
-        );
+            UnitGap::NoCalendar => (
+                "court_unit_without_calendar",
+                "A unidade escolhida não tem feriados próprios cadastrados: confira o calendário local",
+            ),
+        };
+        push_warning(calculation, code, format!("{missing}, e {effect}."));
     }
 
     fn warn_records_specific(&self, calculation: &mut Calculation, from: Date, to: Date) {

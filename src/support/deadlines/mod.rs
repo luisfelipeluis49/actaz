@@ -24,7 +24,9 @@ pub use calendar::{
     CourtRef, FixtureCalendar, NationalCalendar, NonWorkingDays, NonWorkingKind, NonWorkingReason, easter_sunday,
     is_in_recess,
 };
-pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry, OutageDetails};
+pub use court_calendar::{
+    CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry, OutageDetails, UnitGap,
+};
 pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 
 /// Identifies the rule set that produced a stored calculation, so later rule changes never silently rewrite history.

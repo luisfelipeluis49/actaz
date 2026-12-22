@@ -161,8 +161,8 @@ pub async fn pending_suggestions(firm_id: i64) -> laravel::Result<Vec<CalendarEn
 /// Loads the per-court calendar for a firm's deadline (spike 0008 §7.5), so the engine itself stays pure.
 ///
 /// Applies active, current entries that are global or the firm's own, whose scope matches the court, and that end on
-/// or after `from`. Entries limited to electronic or physical records are reported but not applied. A court loaded
-/// without a unit while it has unit calendars is marked, so the calculation warns about it (#430).
+/// or after `from`. Entries limited to electronic or physical records are reported but not applied. A missing unit
+/// calendar is marked, so the calculation warns about it (#430).
 pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> laravel::Result<CourtCalendar> {
     let court_row = Court::for_ref(court).await?;
     let units = match &court_row {
@@ -170,9 +170,9 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> larav
         None => Vec::new(),
     };
     // Asked of the resolved chain, not of `court.unit`: an unknown unit resolves to none and applies no city day.
-    let unit_skipped = match &court_row {
-        Some(row) if units.is_empty() => has_unit_calendars(firm_id, row.id).await?,
-        _ => false,
+    let gap = match &court_row {
+        Some(row) => unit_gap(firm_id, row.id, units.first().copied()).await?,
+        None => None,
     };
 
     let rows = CalendarEntry::query()
@@ -192,7 +192,7 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> larav
     Ok(
         CourtCalendar::new(applied.iter().map(local_entry).collect(), covered_years)
             .with_records_specific(records_specific.iter().map(local_entry).collect())
-            .with_unit_calendars_skipped(unit_skipped),
+            .with_unit_gap(gap),
     )
 }
 
@@ -211,15 +211,22 @@ fn applicable_scopes(court: &CourtRef, court_row: Option<&Court>, units: Vec<i64
     scopes
 }
 
-/// Whether any unit of the court has an active calendar entry this firm can see (global or its own).
-async fn has_unit_calendars(firm_id: i64, court_id: i64) -> laravel::Result<bool> {
-    let count = CalendarEntry::query()
+/// No unit while the court has unit calendars, or a chosen unit with none of its own. A parent's days are not the
+/// chosen unit's: a subseção without entries would otherwise pass as covered by its seção.
+async fn unit_gap(firm_id: i64, court_id: i64, chosen: Option<i64>) -> laravel::Result<Option<UnitGap>> {
+    let mut query = CalendarEntry::query()
         .filter(CalendarEntry::is_current.eq(true) & CalendarEntry::status.eq(CalendarEntryStatus::Active))
         .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(firm_id))
-        .filter(CalendarEntry::scope.eq(CalendarScope::Unit) & CalendarEntry::court_id.eq(court_id))
-        .count()
-        .await?;
-    Ok(count > 0)
+        .filter(CalendarEntry::scope.eq(CalendarScope::Unit) & CalendarEntry::court_id.eq(court_id));
+    if let Some(unit_id) = chosen {
+        query = query.filter(CalendarEntry::court_unit_id.eq(unit_id));
+    }
+    let covered = query.count().await? > 0;
+    Ok(match (chosen, covered) {
+        (None, true) => Some(UnitGap::NotChosen),
+        (Some(_), false) => Some(UnitGap::NoCalendar),
+        _ => None,
+    })
 }
 
 /// Years the court's calendar has been loaded for; a court without a row has none.

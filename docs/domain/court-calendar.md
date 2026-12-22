@@ -110,8 +110,12 @@ do not record their medium (earlier date, conservative); they appear in the `cou
 - `court_unit_not_chosen` (#430): the court has at least one active unit-scoped entry the firm can see (global or its
   own), and the calendar was loaded without a unit (none chosen, or one that is not of this court), so city holidays
   are not in it. Forward deadlines may come out early; counting back from a hearing they may come out **late**, and
-  the message says so. It is stored in the calculation trail like every warning. It changes no date, so
-  `rule_version` did not change.
+  the message says so. It is stored in the calculation trail like every warning.
+- `court_unit_without_calendar` (#430): a unit was chosen but has no active unit-scoped entry of its own that the
+  firm can see (e.g. the JFSP subseções of Santos and Campinas, or a TJSP comarca whose imported rows are still
+  suggestions). A parent's days do not count as the unit's, so a fórum that only inherits its city's days warns too.
+  Same direction rule as above.
+- Neither warning changes a date, so `rule_version` did not change. Deadlines stored before #430 do not gain them.
 - TJSP, TRF3 and TRT2 have complete years for 2026 and 2027 (#97); a deadline reaching 2028 gets
   `court_calendar_year_missing`.
 
