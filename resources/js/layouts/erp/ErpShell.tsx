@@ -1,8 +1,10 @@
 import { Head, usePage } from '@inertiajs/react';
-import { createContext, type ReactNode, useContext, useId, useState } from 'react';
+import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 
-import { ThemeProvider, ToastProvider } from '../../components/ui';
+import { enterScreen, soften } from '../../components/motion';
+import { ConfirmProvider, ThemeProvider, ToastProvider } from '../../components/ui';
 import { ErpCommandMenu } from './ErpCommandMenu';
+import { registerShell } from './layoutFor';
 import { MobileDrawer } from './MobileDrawer';
 import { DesktopSidebar } from './Sidebar';
 import { MAIN_CONTENT_ID, SkipLink } from './SkipLink';
@@ -24,17 +26,29 @@ function usePageFirmName(fallback?: string): string {
     return fallback ?? props.firm?.name ?? 'ActaZ';
 }
 
+/** One screen: it builds itself as it arrives, title first, and stays soft while its data changes. */
+function Screen({ component, children }: { component: string; children: ReactNode }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const screen = ref.current;
+        if (!screen) return undefined;
+        enterScreen(screen, component);
+        return soften(screen);
+    }, [component]);
+    return <div ref={ref}>{children}</div>;
+}
+
 /**
- * The page swaps inside <main>; keyed by component, so a new screen enters with the page
- * transition while a same-page visit (filters, pagination) keeps its state.
+ * The page swaps inside <main>; keyed by component, so another screen arrives anew while a
+ * same-page visit (filters, pagination) keeps its state.
  */
 function Main({ children }: { children: ReactNode }) {
     const { component } = usePage();
     return (
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 outline-none">
-            <div key={component} className="ax-page-enter">
+            <Screen key={component} component={component}>
                 {children}
-            </div>
+            </Screen>
         </main>
     );
 }
@@ -87,19 +101,15 @@ export default function ErpShell({ children, firmName }: { children: ReactNode; 
             </Head>
             <ThemeProvider>
                 <ToastProvider>
-                    <InShell.Provider value={true}>
-                        <Chrome firmName={name}>{children}</Chrome>
-                    </InShell.Provider>
+                    <ConfirmProvider>
+                        <InShell.Provider value={true}>
+                            <Chrome firmName={name}>{children}</Chrome>
+                        </InShell.Provider>
+                    </ConfirmProvider>
                 </ToastProvider>
             </ThemeProvider>
         </div>
     );
 }
 
-/** Pages rendered without the shell: printable documents and the public client views. */
-const STANDALONE = new Set(['Erp/Finance/InvoiceClient', 'Erp/Crm/Proposals/Print', 'Erp/Finance/ClientFundPrint']);
-
-/** Inertia default-layout resolver: the persistent shell for every ERP page except printables. */
-export function erpLayoutFor(name: string) {
-    return name.startsWith('Erp/') && !STANDALONE.has(name) ? ErpShell : undefined;
-}
+registerShell(ErpShell);

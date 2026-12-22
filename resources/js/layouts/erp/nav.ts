@@ -243,6 +243,18 @@ const FINANCE: NavSection = {
     items: [
         { label: 'Visão geral', href: '/erp/financeiro', icon: 'wallet', permission: 'finance.view' },
         {
+            label: 'Contas a pagar e receber',
+            href: '/erp/financeiro/titulos',
+            icon: 'file',
+            permission: 'finance.view',
+        },
+        {
+            label: 'Despesas de processos',
+            href: '/erp/financeiro/despesas',
+            icon: 'receipt',
+            permission: 'finance.view',
+        },
+        {
             label: 'Faturamento',
             icon: 'receipt',
             children: [
@@ -261,6 +273,7 @@ const FINANCE: NavSection = {
             icon: 'landmark',
             children: [
                 { label: collectionText.cashFlow, href: '/erp/financeiro/fluxo-de-caixa', permission: 'finance.view' },
+                { label: 'Conciliação bancária', href: '/erp/financeiro/conciliacao', permission: 'finance.view' },
                 { label: 'Orçamento e realizado', href: '/erp/financeiro/orcamento', permission: 'finance.view' },
                 {
                     label: 'Valores de terceiros',
@@ -384,21 +397,4 @@ export function flattenNavItems(items: NavItem[], group?: string): NavLink[] {
         if (item.children) return flattenNavItems(item.children, item.label);
         return item.href ? [{ ...item, href: item.href, group }] : [];
     });
-}
-
-/** Whether the group (or any of its descendants) holds the current page. */
-export function containsHref(item: NavItem, currentPath: string): boolean {
-    return flattenNavItems([item]).some((link) => link.href === currentPath);
-}
-
-/** The module holding the current page (longest matching link wins); Início when none does. */
-export function moduleOf(sections: NavSection[], currentPath: string): string {
-    let best = { id: sections[0]?.id ?? '', length: -1 };
-    for (const section of sections) {
-        for (const link of flattenNavItems(section.items)) {
-            const hit = currentPath === link.href || currentPath.startsWith(`${link.href}/`);
-            if (hit && link.href.length > best.length) best = { id: section.id, length: link.href.length };
-        }
-    }
-    return best.id;
 }

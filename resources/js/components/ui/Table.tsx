@@ -1,5 +1,6 @@
-import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
+import { type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes, useRef } from 'react';
 
+import { useLively } from '../motion/rows';
 import { cn } from './cn';
 
 export type TableProps = HTMLAttributes<HTMLTableElement> & {
@@ -34,7 +35,7 @@ export function Table({
             data-surface="solid"
             data-sticky-header={stickyHeader || undefined}
             className={cn(
-                'ax-focus-ring group/table relative w-full overflow-auto rounded-card border border-border bg-surface',
+                'ax-focus-ring group/table relative w-full overflow-auto rounded-card border border-border bg-surface shadow-elev-1',
                 wrapperClassName,
             )}
         >
@@ -55,19 +56,22 @@ export function TableHead({ className, ...rest }: HTMLAttributes<HTMLTableSectio
         <thead
             {...rest}
             className={cn(
-                'bg-surface-subtle text-foreground-muted group-data-sticky-header/table:sticky group-data-sticky-header/table:top-0 group-data-sticky-header/table:z-10',
+                'border-b border-border bg-surface-subtle text-foreground-muted group-data-sticky-header/table:sticky group-data-sticky-header/table:top-0 group-data-sticky-header/table:z-10',
                 className,
             )}
         />
     );
 }
 
+/** Rows arrive, leave and change places in front of the user, as long as they have stable keys. */
 export function TableBody({ className, ...rest }: HTMLAttributes<HTMLTableSectionElement>) {
-    return <tbody {...rest} className={cn('divide-y divide-border', className)} />;
+    const ref = useRef<HTMLTableSectionElement>(null);
+    useLively(ref);
+    return <tbody {...rest} ref={ref} className={cn('divide-y divide-border', className)} />;
 }
 
 export function TableRow({ className, ...rest }: HTMLAttributes<HTMLTableRowElement>) {
-    return <tr {...rest} className={cn('bg-surface hover:bg-surface-subtle', className)} />;
+    return <tr {...rest} className={cn('transition-colors duration-100 hover:bg-surface-subtle', className)} />;
 }
 
 export type SortDirection = 'ascending' | 'descending' | 'none';
@@ -125,7 +129,7 @@ export function TableHeaderCell({ sort, onSort, scope = 'col', className, childr
             {...rest}
             scope={scope}
             aria-sort={sort}
-            className={cn('px-4 py-2.5 text-xs font-semibold tracking-wide whitespace-nowrap uppercase', className)}
+            className={cn('px-4 py-2.5 text-xs font-semibold whitespace-nowrap', className)}
         >
             {sort ? (
                 <SortButton sort={sort} onSort={onSort}>
@@ -139,7 +143,7 @@ export function TableHeaderCell({ sort, onSort, scope = 'col', className, childr
 }
 
 export function TableCell({ className, ...rest }: TdHTMLAttributes<HTMLTableCellElement>) {
-    return <td {...rest} className={cn('px-4 py-3 align-top', className)} />;
+    return <td {...rest} className={cn('px-4 py-3 align-middle', className)} />;
 }
 
 /** One full-width row for an empty result. */

@@ -1,24 +1,11 @@
 import { Link, usePage } from '@inertiajs/react';
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
-import { Card, cn } from '../ui';
+import { Notice, Section } from '../ui';
+
+export { EmptyState, Notice, type NoticeTone } from '../ui';
 
 /** Shared solid building blocks for the Law screens (prazos, publicações, Domicílio, vencimentos). */
-
-export type NoticeTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
-
-const NOTICE_TONES: Record<NoticeTone, string> = {
-    success: 'border-success bg-success-subtle text-success-emphasis',
-    warning: 'border-warning bg-warning-subtle text-warning-emphasis',
-    danger: 'border-danger bg-danger-subtle text-danger-emphasis',
-    info: 'border-info bg-info-subtle text-info-emphasis',
-    neutral: 'border-border bg-surface text-foreground',
-};
-
-/** Inline banner on a solid tinted surface. The text carries the meaning; the tone only reinforces it. */
-export function Notice({ tone, className, ...rest }: HTMLAttributes<HTMLDivElement> & { tone: NoticeTone }) {
-    return <div {...rest} className={cn('rounded-card border px-4 py-3 text-sm', NOTICE_TONES[tone], className)} />;
-}
 
 /** The flash `status` from the server, announced politely. Renders nothing without one. */
 export function FlashStatus({ className = 'mb-4' }: { className?: string }) {
@@ -46,13 +33,10 @@ export function BackLink({ href, children }: { href: string; children: ReactNode
     );
 }
 
-/** A solid card section titled by an `h2`, linked with `aria-labelledby`. */
+/** A titled card; `id` names the heading for links and `aria-labelledby`. */
 export function SectionCard({
     id,
-    title,
-    description,
-    className,
-    children,
+    ...rest
 }: {
     id: string;
     title: ReactNode;
@@ -60,32 +44,15 @@ export function SectionCard({
     className?: string;
     children?: ReactNode;
 }) {
-    return (
-        <Card as="section" aria-labelledby={id} className={cn('p-6', className)}>
-            <h2 id={id} className={cn('font-serif text-xl text-foreground', description ? 'mb-1' : 'mb-4')}>
-                {title}
-            </h2>
-            {description && <div className="mb-4 text-sm text-foreground-muted">{description}</div>}
-            {children}
-        </Card>
-    );
+    return <Section id={id} {...rest} />;
 }
 
 /** One term/value pair in a definition list. */
 export function Detail({ term, wide, children }: { term: string; wide?: boolean; children: ReactNode }) {
     return (
         <div className={wide ? 'sm:col-span-2' : undefined}>
-            <dt className="text-xs font-medium tracking-wider text-foreground-muted uppercase">{term}</dt>
+            <dt className="text-xs text-foreground-muted">{term}</dt>
             <dd className="mt-0.5 text-sm text-foreground">{children}</dd>
-        </div>
-    );
-}
-
-/** Dashed empty state on a solid surface. */
-export function EmptyState({ children }: { children: ReactNode }) {
-    return (
-        <div className="rounded-card border border-dashed border-border-strong bg-surface px-6 py-12 text-center text-sm text-foreground-muted">
-            {children}
         </div>
     );
 }

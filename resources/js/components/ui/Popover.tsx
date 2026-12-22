@@ -10,6 +10,7 @@ import {
     useState,
 } from 'react';
 
+import { useSurface } from '../motion/useSurface';
 import { cn, focusFirst } from './cn';
 import { GlassSurface } from './GlassSurface';
 
@@ -80,8 +81,15 @@ type PanelProps = Pick<PopoverProps, 'label' | 'align' | 'className' | 'children
     panelRef: RefObject<HTMLElement | null>;
 };
 
+/** The trigger stays in sight above the panel that hangs from it. */
+const fromTrigger = (panel: HTMLElement) => ({
+    from: panel.parentElement?.querySelector<HTMLElement>(`[aria-controls="${panel.id}"]`),
+    keep: true,
+});
+
 function PopoverPanel({ id, panelRef, label, align, className, children }: PanelProps) {
     const side = align === 'end' ? 'right-0' : 'left-0';
+    useSurface(panelRef, fromTrigger);
     return (
         <GlassSurface
             ref={panelRef}
@@ -93,7 +101,7 @@ function PopoverPanel({ id, panelRef, label, align, className, children }: Panel
             radius={12}
             className={cn('absolute top-full z-40 mt-2 min-w-64 rounded-card p-4', side, className)}
         >
-            {children}
+            <div data-morph>{children}</div>
         </GlassSurface>
     );
 }

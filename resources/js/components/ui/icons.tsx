@@ -13,3 +13,14 @@ export function CloseIcon({ className = 'size-4' }: { className?: string }) {
         </svg>
     );
 }
+
+/** Three dots: "there are more actions here". The button around it carries the accessible name. */
+export function MoreIcon({ className = 'size-4' }: { className?: string }) {
+    return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className={className} fill="currentColor">
+            <circle cx="5" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="19" cy="12" r="1.8" />
+        </svg>
+    );
+}

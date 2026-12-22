@@ -10,6 +10,7 @@ import {
     useState,
 } from 'react';
 
+import { useRoom } from '../motion/Reveal';
 import { cn } from './cn';
 import { GlassSurface } from './GlassSurface';
 import { CloseIcon } from './icons';
@@ -80,6 +81,8 @@ function usePause() {
 
 function ToastCard({ toast, dismiss }: { toast: ToastItem; dismiss: (id: number) => void }) {
     const [paused, pauseHandlers] = usePause();
+    const ref = useRef<HTMLElement>(null);
+    useRoom(ref);
     useAutoDismiss(toast, dismiss, paused);
     const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
         if (event.key === 'Escape') dismiss(toast.id);
@@ -87,6 +90,7 @@ function ToastCard({ toast, dismiss }: { toast: ToastItem; dismiss: (id: number)
     return (
         <GlassSurface
             {...pauseHandlers}
+            ref={ref}
             as="div"
             level="frosted"
             radius={12}

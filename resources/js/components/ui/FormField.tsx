@@ -1,5 +1,7 @@
-import { createContext, type ReactNode, useContext, useId } from 'react';
+import { createContext, type ReactNode, useContext, useId, useRef } from 'react';
 
+import { useRoom } from '../motion/Reveal';
+import { Swap } from '../motion/Swap';
 import { cn } from './cn';
 
 type FieldContextValue = { id: string; describedBy: string | undefined; invalid: boolean; required: boolean };
@@ -23,6 +25,17 @@ export type FormFieldProps = {
     className?: string;
     children: ReactNode;
 };
+
+/** The error opens its own room under the control, so the fields below slide instead of jumping. */
+function FieldError({ id, children }: { id: string; children: ReactNode }) {
+    const ref = useRef<HTMLParagraphElement>(null);
+    useRoom(ref);
+    return (
+        <p ref={ref} id={id} role="alert" className="text-sm font-medium text-danger">
+            {typeof children === 'string' ? <Swap value={children}>{children}</Swap> : children}
+        </p>
+    );
+}
 
 /**
  * Label + control + hint + error. The control inside (Input, Textarea, Select, or any control
@@ -52,11 +65,7 @@ export function FormField({ label, hint, error, required = false, id, className,
                         {hint}
                     </p>
                 )}
-                {error && (
-                    <p id={errorId} role="alert" className="text-sm font-medium text-danger">
-                        {error}
-                    </p>
-                )}
+                {error && errorId && <FieldError id={errorId}>{error}</FieldError>}
             </div>
         </FieldContext.Provider>
     );

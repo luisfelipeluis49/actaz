@@ -2,6 +2,8 @@
 // inertia-stub.mjs, but every router call is recorded as [method, url, data] in
 // globalThis.__INERTIA_CALLS__, and its options (onSuccess, onError, …) in __INERTIA_OPTIONS__,
 // so a test can play the server's answer back.
+import { on } from './inertia-stub.mjs';
+
 export { Form, Head, Link, setPage, usePage } from './inertia-stub.mjs';
 
 function record(method, url, data, options = {}) {
@@ -10,6 +12,7 @@ function record(method, url, data, options = {}) {
 }
 
 export const router = {
+    on,
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
     post: (url, data = {}, options) => record('post', url, data, options),
     patch: (url, data = {}, options) => record('patch', url, data, options),
