@@ -3,6 +3,7 @@ use laravel::str;
 use laravel::validation::InvalidInput;
 use sha2::Digest;
 
+use crate::models::agent_runtime::RUN_STATUS_AWAITING_APPROVAL;
 use crate::models::profile::{MANAGE_TEAM_PERMISSION, MEMBER_STATUS_ACTIVE, MEMBER_STATUS_INVITED};
 use crate::models::{FirmUser, User};
 
@@ -66,7 +67,7 @@ pub async fn revoke_member_access(firm_id: i64, user_id: i64) -> laravel::Result
          SET status = 'cancelled', error_code = 'member_revoked',
              finished_at = COALESCE(finished_at, {now_ts}), updated_at = {now_ts}
          WHERE firm_id = {firm_id} AND user_id = {user_id}
-           AND status IN ('queued', 'running', 'awaiting_plan_approval')"
+           AND status IN ('queued', 'running', {RUN_STATUS_AWAITING_APPROVAL})"
     )
     .update()
     .await?;
