@@ -1,5 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import { type FormEvent, useId, useState } from 'react';
+
+import { chatText } from '../../i18n/crm-inbox';
 import { whatsappText } from '../../i18n/whatsapp';
 import { Badge, Button, Dialog, FormField, Textarea } from '../ui';
 import { FormErrors, formatTs, type ThreadItem } from './whatsapp-types';
@@ -16,7 +18,7 @@ export function OptInBadge({ thread }: { thread: ThreadItem }) {
                 </Badge>
                 {thread.opted_out_at && (
                     <span className="text-xs text-foreground-muted">
-                        {text.optedOutAt} {formatTs(thread.opted_out_at)}
+                        {chatText.since(formatTs(thread.opted_out_at))}
                     </span>
                 )}
             </span>
@@ -30,7 +32,7 @@ export function OptInBadge({ thread }: { thread: ThreadItem }) {
                 </Badge>
                 {thread.opted_in_at && (
                     <span className="text-xs text-foreground-muted">
-                        {text.registeredAt} {formatTs(thread.opted_in_at)}
+                        {chatText.since(formatTs(thread.opted_in_at))}
                     </span>
                 )}
             </span>
@@ -88,6 +90,7 @@ function useOptInForm(thread: ThreadItem, onDone: () => void) {
         }));
         form.post(`/erp/crm/whatsapp/${thread.id}/opt-in`, {
             preserveScroll: true,
+            preserveState: true,
             onSuccess: () => {
                 form.reset();
                 onDone();
@@ -97,10 +100,11 @@ function useOptInForm(thread: ThreadItem, onDone: () => void) {
     return { form, submit };
 }
 
-function OptInForm({ thread, formId, onDone }: { thread: ThreadItem; formId: string; onDone: () => void }) {
-    const { form, submit } = useOptInForm(thread, onDone);
+type OptInFormProps = ReturnType<typeof useOptInForm> & { thread: ThreadItem; formId: string };
+
+function OptInForm({ thread, formId, form, submit }: OptInFormProps) {
     return (
-        <form id={formId} onSubmit={submit} className="space-y-4" aria-busy={form.processing || undefined}>
+        <form id={formId} onSubmit={submit} noValidate className="space-y-4" aria-busy={form.processing || undefined}>
             <FormField
                 label={text.evidenceLabel}
                 hint={text.evidenceHint}
@@ -122,9 +126,6 @@ function OptInForm({ thread, formId, onDone }: { thread: ThreadItem; formId: str
                 />
             )}
             <FormErrors errors={form.errors} shown={['evidence', 'regrant']} />
-            <Button type="submit" form={formId} loading={form.processing} className="w-full sm:w-auto">
-                {thread.opted_out ? text.submitRegrant : text.submit}
-            </Button>
         </form>
     );
 }
@@ -133,7 +134,19 @@ function OptInForm({ thread, formId, onDone }: { thread: ThreadItem; formId: str
 export function OptInControl({ thread }: { thread: ThreadItem }) {
     const [open, setOpen] = useState(false);
     const formId = `whatsapp-opt-in-${thread.id}`;
+    const close = () => setOpen(false);
+    const { form, submit } = useOptInForm(thread, close);
     if (thread.opted_in && !thread.opted_out) return null;
+    const footer = (
+        <>
+            <Button variant="secondary" onClick={close}>
+                {text.cancel}
+            </Button>
+            <Button type="submit" form={formId} loading={form.processing}>
+                {thread.opted_out ? text.submitRegrant : text.submit}
+            </Button>
+        </>
+    );
     return (
         <>
             <Button size="sm" variant="secondary" onClick={() => setOpen(true)} data-opt-in-action="open">
@@ -141,18 +154,14 @@ export function OptInControl({ thread }: { thread: ThreadItem }) {
             </Button>
             <Dialog
                 open={open}
-                onClose={() => setOpen(false)}
+                onClose={close}
                 title={thread.opted_out ? text.regrantDialogTitle : text.dialogTitle}
                 description={thread.opted_out ? text.regrantDescription : text.dialogDescription}
                 closeLabel={text.close}
                 closeOnBackdrop={false}
-                footer={
-                    <Button variant="ghost" onClick={() => setOpen(false)}>
-                        {text.cancel}
-                    </Button>
-                }
+                footer={footer}
             >
-                <OptInForm thread={thread} formId={formId} onDone={() => setOpen(false)} />
+                <OptInForm thread={thread} formId={formId} form={form} submit={submit} />
             </Dialog>
         </>
     );

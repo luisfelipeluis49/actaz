@@ -1,40 +1,42 @@
-import { Head, Link, usePage } from '@inertiajs/react';
-import { useEffect } from 'react';
-import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
-import ContactMergeDialog from '../../../components/crm/ContactMergeDialog';
-import ContactOpportunities, {
-    type AssistantOption,
-    type ContactOpportunity,
-} from '../../../components/crm/ContactOpportunities';
-import { ContactPortalAccess, type PortalAccess } from '../../../components/crm/ContactPortalAccess';
+import { Head, usePage } from '@inertiajs/react';
+import { useEffect, useRef, useState } from 'react';
+
 import {
     type Consent,
-    ConsentList,
-    ContactFacts,
-    ErasureDialog,
-    TriageEditForm,
-} from '../../../components/crm/ContactSections';
-import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowUps';
-import type { ChecklistTemplateOption, IntakeChecklist } from '../../../components/crm/IntakeChecklists';
-import { formatIsoDateBR } from '../../../i18n/cases';
-import { crm, retentionText } from '../../../i18n/crm';
+    type Contact,
+    ContactData,
+    ContactPortal,
+    ContactPrivacy,
+    type PortalAccess,
+    type RetentionDue,
+} from '../../../components/crm/contact/ContactAside';
+import { type ContactTask, ErasureDialog, TriageDialog } from '../../../components/crm/contact/ContactDialogs';
+import { ContactOpportunities } from '../../../components/crm/contact/ContactOpportunities';
+import type { ChecklistTemplateOption, IntakeChecklist } from '../../../components/crm/contact/IntakeChecklists';
+import { InteractionDialog } from '../../../components/crm/contact/InteractionForm';
+import type { InteractionPage } from '../../../components/crm/contact/interactions';
+import { InteractionTimeline } from '../../../components/crm/contact/InteractionTimeline';
+import { MergeDialog } from '../../../components/crm/contact/MergeDialog';
+import type { AssistantOption, ContactOpportunity, Member } from '../../../components/crm/contact/opportunities';
+import { type InteractionLog, useInteractionLog } from '../../../components/crm/contact/useInteractionLog';
+import { useTimeline } from '../../../components/crm/contact/useTimeline';
+import { monthOf } from '../../../components/crm/dates';
+import { ContactFollowUps } from '../../../components/crm/followups/ContactFollowUps';
+import type { FollowUp } from '../../../components/crm/followups/types';
+import { Button, Menu, Notice } from '../../../components/ui';
+import { contactSources, contactTypes, retentionText } from '../../../i18n/crm';
+import { contactMergeText, contactText as text, interactionText } from '../../../i18n/crm-contact';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
     firm: { name: string };
-    contact: {
-        id: number;
-        name: string;
-        email: string | null;
-        phone: string | null;
-        anonymized_at: string | null;
-    };
+    contact: Contact;
     subject: string | null;
     description: string | null;
     consents: Consent[];
     can_revoke: boolean;
     can_erase: boolean;
-    retention_due: { basis: 'lost_lead' | 'no_reply' | 'client_closed'; on: string } | null;
+    retention_due: RetentionDue;
     interactions: InteractionPage;
     can_log_interactions: boolean;
     legal_interactions: boolean;
@@ -43,7 +45,7 @@ interface Props {
     assisted_ids: number[];
     assistant_options: AssistantOption[] | null;
     assistant_manager_id: number;
-    opportunity_members: { id: number; name: string }[];
+    opportunity_members: Member[];
     can_edit_opportunities: boolean;
     follow_ups: FollowUp[];
     can_manage_conflicts: boolean;
@@ -53,38 +55,63 @@ interface Props {
     can_manage_portal: boolean;
 }
 
-// "Concluir e registrar interação" on a follow-up lands here with ?registrar=interacao.
-function useInteractionFormFocus(url: string, canLog: boolean) {
+/** "Concluir e registrar interação" on a follow-up lands here with ?registrar=interacao. */
+function useAskedInteraction(canLog: boolean, open: InteractionLog['open']) {
+    const { url } = usePage();
+    const latest = useRef(open);
     useEffect(() => {
-        if (!canLog || new URL(url, window.location.origin).searchParams.get('registrar') !== 'interacao') return;
-        const heading = document.getElementById('interaction-form');
-        heading?.scrollIntoView({ block: 'start' });
-        heading?.focus();
+        latest.current = open;
+    });
+    useEffect(() => {
+        const asked = new URL(url, window.location.origin).searchParams.get('registrar') === 'interacao';
+        if (asked && canLog) latest.current('dialog');
     }, [url, canLog]);
 }
 
-function RetentionHeader(props: Props) {
-    const { contact, retention_due, can_erase } = props;
-    const active = can_erase && !contact.anonymized_at;
+function Actions({ props, log, onTask }: { props: Props; log: InteractionLog; onTask: (task: ContactTask) => void }) {
+    const active = !props.contact.anonymized_at;
+    const erasable = props.can_erase && active;
     return (
         <>
-            {contact.anonymized_at && <p className="text-sm text-foreground">{retentionText.anonymized}</p>}
-            {retention_due && (
-                <p className="text-sm text-foreground">
-                    {retentionText[retention_due.basis]} · {formatIsoDateBR(retention_due.on)}
-                </p>
-            )}
-            {active && (
-                <div className="flex flex-wrap gap-2">
-                    <ErasureDialog contactId={contact.id} />
-                    <ContactMergeDialog contactId={contact.id} />
-                </div>
-            )}
+            <Menu
+                label={text.moreLabel}
+                trigger={<Button variant="secondary">{text.more}</Button>}
+                items={[
+                    props.assisted_ids.length > 0 &&
+                        active && { label: text.editTriage, onSelect: () => onTask('triage') },
+                    erasable && { label: contactMergeText.open, onSelect: () => onTask('merge') },
+                    erasable && {
+                        label: retentionText.erase,
+                        tone: 'danger',
+                        separated: true,
+                        onSelect: () => onTask('erase'),
+                    },
+                ]}
+            />
+            {props.can_log_interactions && <Button onClick={() => log.open('dialog')}>{interactionText.add}</Button>}
         </>
     );
 }
 
-function OpportunitySection({ props, isAdministrator }: { props: Props; isAdministrator: boolean }) {
+function TaskDialogs({ props, task, onClose }: { props: Props; task: ContactTask | null; onClose: () => void }) {
+    const { id } = props.contact;
+    return (
+        <>
+            <TriageDialog
+                open={task === 'triage'}
+                onClose={onClose}
+                opportunityId={props.assisted_ids[0]}
+                subject={props.subject}
+                description={props.description}
+            />
+            <MergeDialog open={task === 'merge'} onClose={onClose} contactId={id} />
+            <ErasureDialog open={task === 'erase'} onClose={onClose} contactId={id} />
+        </>
+    );
+}
+
+function Opportunities({ props }: { props: Props }) {
+    const { auth } = usePage<{ auth?: { is_administrator?: boolean } }>().props;
     return (
         <ContactOpportunities
             contactId={props.contact.id}
@@ -93,7 +120,7 @@ function OpportunitySection({ props, isAdministrator }: { props: Props; isAdmini
             canEdit={props.can_edit_opportunities}
             assistantOptions={props.assistant_options}
             assistantManagerId={props.assistant_manager_id}
-            isAdministrator={isAdministrator}
+            isAdministrator={Boolean(auth?.is_administrator)}
             showProposalLinks={!props.is_supervised}
             canManageConflicts={props.can_manage_conflicts}
             checklists={props.checklists}
@@ -103,52 +130,75 @@ function OpportunitySection({ props, isAdministrator }: { props: Props; isAdmini
     );
 }
 
-function InteractionSection(props: Props) {
-    const { opportunities, assisted_ids, is_supervised } = props;
+function Aside({ props, log }: { props: Props; log: InteractionLog }) {
+    const { contact } = props;
     return (
-        <ContactInteractions
-            contactId={props.contact.id}
-            opportunities={is_supervised ? opportunities.filter(({ id }) => assisted_ids.includes(id)) : opportunities}
-            page={props.interactions}
-            canLog={props.can_log_interactions}
-            requireOpportunity={is_supervised}
-            legalAccess={props.legal_interactions}
-        />
+        <div className="min-w-0 space-y-6">
+            <ContactData contact={contact} subject={props.subject} description={props.description} />
+            {props.follow_ups.length > 0 && (
+                <ContactFollowUps followUps={props.follow_ups} onInteraction={() => log.open('dialog')} />
+            )}
+            <ContactPrivacy
+                contactId={contact.id}
+                consents={props.consents}
+                canRevoke={props.can_revoke}
+                retentionDue={props.retention_due}
+            />
+            {props.can_manage_portal && <ContactPortal contact={contact} access={props.portal_access} />}
+        </div>
     );
 }
 
+/** The history as read so far and the one form that adds to it. */
+function useInteractions(props: Props) {
+    const { opportunities, assisted_ids, is_supervised } = props;
+    const timeline = useTimeline(props.interactions);
+    const own = is_supervised ? opportunities.filter(({ id }) => assisted_ids.includes(id)) : opportunities;
+    const log = useInteractionLog({
+        contactId: props.contact.id,
+        opportunities: own,
+        requireOpportunity: is_supervised,
+        onSaved: timeline.refreshOlder,
+    });
+    useAskedInteraction(props.can_log_interactions, log.open);
+    const form = { log, opportunities: own, legalAccess: props.legal_interactions, requireOpportunity: is_supervised };
+    return { timeline, log, form };
+}
+
+/** "Cliente desde 03/2024 · Formulário do site". */
+function summaryOf({ contact_type, created_at, source }: Contact): string {
+    const since = text.since(contactTypes[contact_type] ?? contact_type, monthOf(created_at));
+    return [since, contactSources[source]].filter(Boolean).join(' · ');
+}
+
 export default function ContactDetail(props: Props) {
-    const { firm, contact, subject, description, assisted_ids } = props;
-    const { url, props: page } = usePage<{ auth?: { is_administrator?: boolean } }>();
-    useInteractionFormFocus(url, props.can_log_interactions);
-    const facts: [string, string | null][] = [
-        [crm.email, contact.email],
-        [crm.phone, contact.phone],
-        [crm.subject, subject],
-        [crm.description, description],
-    ];
+    const { firm, contact } = props;
+    const [task, setTask] = useState<ContactTask | null>(null);
+    const { timeline, log, form } = useInteractions(props);
 
     return (
-        <ErpLayout firmName={firm.name} title={contact.name} compact>
+        <ErpLayout
+            firmName={firm.name}
+            title={contact.name}
+            description={<p>{summaryOf(contact)}</p>}
+            actions={<Actions props={props} log={log} onTask={setTask} />}
+        >
             <Head title={contact.name} />
-            <Link
-                href="/erp/crm/contacts"
-                className="ax-focus-ring mb-4 inline-block rounded-sm text-sm text-foreground underline underline-offset-2"
-            >
-                {crm.back}
-            </Link>
-            <div className="max-w-3xl space-y-4">
-                <RetentionHeader {...props} />
-                <ContactFacts rows={facts} />
-                <ConsentList contactId={contact.id} consents={props.consents} canRevoke={props.can_revoke} />
-                {assisted_ids.length > 0 && !contact.anonymized_at && (
-                    <TriageEditForm opportunityId={assisted_ids[0]} subject={subject} description={description} />
-                )}
-                <OpportunitySection props={props} isAdministrator={Boolean(page.auth?.is_administrator)} />
-                <ContactFollowUps followUps={props.follow_ups} />
-                <InteractionSection {...props} />
-                {props.can_manage_portal && <ContactPortalAccess contact={contact} access={props.portal_access} />}
+            {contact.anonymized_at && <Notice className="mb-6">{retentionText.anonymized}</Notice>}
+            <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <div className="min-w-0 space-y-6">
+                    <InteractionTimeline
+                        {...form}
+                        timeline={timeline}
+                        canLog={props.can_log_interactions}
+                        linked={props.opportunities}
+                    />
+                    <Opportunities props={props} />
+                </div>
+                <Aside props={props} log={log} />
             </div>
+            <InteractionDialog {...form} />
+            <TaskDialogs props={props} task={task} onClose={() => setTask(null)} />
         </ErpLayout>
     );
 }
