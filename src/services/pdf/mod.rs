@@ -1,10 +1,10 @@
 //! Every PDF ActaZ writes comes from here (ADR 0088).
 //!
-//! The caller gives a title and [`Html`]; the result is an A4 PDF/A-2b file with numbered pages. Rendering is done in
-//! this process by `lambda_pdf_rs`, which reads no file and opens no connection. Work is limited: page source size,
-//! documents at a time, and time per document.
+//! The caller gives a title and [`Html`]; the result is an A4 PDF/A-2b file with numbered pages. The page is drawn by
+//! the `actaz-pdf` Worker (`deploy/cloudflare-pdf`), which runs `@pdfs/lambda-pdf` and keeps nothing. [`PdfRenderer`]
+//! is the seam: the app uses [`PdfService`], tests inject [`FakePdfRenderer`].
 //!
-//! Five limits of engine 0.8.7 shape the markup used here:
+//! Five limits of engine 0.8.7 shape the markup used here (lambda-pdf#16 to #20):
 //! - no `<thead>`, `position: fixed`, or footer without page numbers: blocks repeated on every page come out upside
 //!   down. Use a first `<tr>` with `<th>` cells.
 //! - no `text-indent`;
@@ -13,24 +13,22 @@
 //!   column widths;
 //! - a character missing from the font breaks PDF/A, so [`Html::text`] replaces it.
 
+mod fake;
 mod html;
+mod service;
 
+pub use fake::FakePdfRenderer;
 pub use html::Html;
+pub use service::PdfService;
 
-use std::time::Duration;
+use std::future::Future;
+use std::pin::Pin;
 
-use lambda_pdf_rs::request::{PdfALevel, PdfMetadataInput, RenderRequest};
-use tokio::sync::Semaphore;
-use tokio::time::timeout;
+use serde::Serialize;
 
-/// Largest page source accepted. Drafts are at most 512 KiB of text before escaping.
-const MAX_HTML: usize = 4 * 1024 * 1024;
-const MAX_AT_ONCE: usize = 2;
-const MAX_WAIT: Duration = Duration::from_secs(15);
-const MAX_RENDER: Duration = Duration::from_secs(30);
-
-/// CSS pixels in a millimetre.
-const MM: f32 = 96.0 / 25.4;
+/// Largest page source accepted: about 200 pages of text, or 2,000 invoice lines. The engine needs 140 to 270 bytes of
+/// memory per character, and a Worker has 128 MB (lambda-pdf#22).
+const MAX_HTML: usize = 512 * 1024;
 
 const STYLE: &str = "body{font-family:serif;font-size:12pt;line-height:1.5;color:#000}\
     h1{font-size:14pt;line-height:1.3;text-align:center;margin:0 0 18pt}\
@@ -42,8 +40,6 @@ const STYLE: &str = "body{font-family:serif;font-size:12pt;line-height:1.5;color
 const FOOTER: &str = "<div style=\"font-size:9px;width:100%;text-align:center\">Página \
     <span class=\"pageNumber\"></span> de <span class=\"totalPages\"></span></div>";
 
-static RENDERS: Semaphore = Semaphore::const_new(MAX_AT_ONCE);
-
 pub struct Document {
     /// Shown by PDF readers as the window title. It is not printed.
     pub title: String,
@@ -52,139 +48,114 @@ pub struct Document {
     pub body: Html,
 }
 
-/// Renders the document: 422 when it is too large, 503 when the renderer is busy or fails.
-pub async fn render(document: Document) -> laravel::Result<Vec<u8>> {
+/// One page source, as the Worker takes it (`deploy/cloudflare-pdf/src/handler.ts`). It has no `Debug`, so the text of a
+/// document cannot end up in a log.
+#[derive(Clone, Serialize)]
+pub struct Page {
+    pub title: String,
+    pub html: String,
+    footer: &'static str,
+    margin: Margin,
+}
+
+/// Millimetres.
+#[derive(Clone, Copy, Serialize)]
+struct Margin {
+    top: u8,
+    right: u8,
+    bottom: u8,
+    left: u8,
+}
+
+pub type PdfFuture<'a> = Pin<Box<dyn Future<Output = laravel::Result<Vec<u8>>> + Send + 'a>>;
+
+/// Draws one page source as a PDF file. Dyn-compatible on purpose: handlers take `Inject<dyn PdfRenderer>`.
+pub trait PdfRenderer: Send + Sync {
+    fn draw<'a>(&'a self, page: &'a Page) -> PdfFuture<'a>;
+}
+
+/// Renders the document: 422 when it is too large, 503 when the service is missing, busy, or fails. It waits for the
+/// network, so never call it inside a database transaction.
+pub async fn render(renderer: &dyn PdfRenderer, document: Document) -> laravel::Result<Vec<u8>> {
     if document.body.len() > MAX_HTML {
         return Err(laravel::abort_with(
             422,
             "O documento é grande demais para gerar o PDF. Divida o texto em partes menores.",
         ));
     }
-    let permit = timeout(MAX_WAIT, RENDERS.acquire())
-        .await
-        .map_err(|_| unavailable("busy"))?
-        .map_err(|_| unavailable("closed"))?;
-    // A render that runs out of time keeps its permit until its thread ends, so the limit stays true.
-    let work = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        lambda_pdf_rs::render_pdf(&request(document))
-    });
-    let finished = timeout(MAX_RENDER, work).await.map_err(|_| unavailable("timeout"))?;
-    match finished {
-        Ok(Ok(bytes)) if bytes.starts_with(b"%PDF-") => Ok(bytes),
-        Ok(_) => Err(unavailable("engine error")),
-        Err(_) => Err(unavailable("panic")),
+    let bytes = renderer.draw(&page(document)).await?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(unavailable("not a PDF"));
     }
+    Ok(bytes)
 }
 
-/// Only the reason is logged: engine messages may quote the document.
-fn unavailable(reason: &'static str) -> laravel::Error {
+/// Only the reason is logged: anything else may quote the document.
+fn unavailable(reason: &str) -> laravel::Error {
     tracing::error!(reason, "pdf render failed");
     laravel::abort_with(503, "Não foi possível gerar o PDF agora. Tente novamente em instantes.")
 }
 
-fn request(document: Document) -> RenderRequest {
-    let html = format!(
-        "<!doctype html><html lang=\"pt-BR\"><head><style>{STYLE}{}</style></head><body>{}</body></html>",
-        document.style,
-        document.body.into_string()
-    );
-    RenderRequest {
-        html,
-        width_px: 210.0 * MM,
-        height_px: 297.0 * MM,
-        has_explicit_size: true,
-        margin_top_px: 30.0 * MM,
-        margin_left_px: 30.0 * MM,
-        margin_right_px: 20.0 * MM,
-        margin_bottom_px: 20.0 * MM,
-        print_background: true,
-        display_header_footer: true,
-        header_template: "<span></span>".to_string(),
-        footer_template: FOOTER.to_string(),
-        metadata: Some(PdfMetadataInput {
-            title: Some(html::printable(&document.title)),
-            creator: Some("ActaZ".to_string()),
-            pdfa: Some(PdfALevel::PdfA2b),
-            ..Default::default()
-        }),
-        ..Default::default()
+fn page(document: Document) -> Page {
+    Page {
+        html: format!(
+            "<!doctype html><html lang=\"pt-BR\"><head><style>{STYLE}{}</style></head><body>{}</body></html>",
+            document.style,
+            document.body.into_string()
+        ),
+        title: html::printable(&document.title),
+        footer: FOOTER,
+        margin: Margin {
+            top: 30,
+            right: 20,
+            bottom: 20,
+            left: 30,
+        },
     }
-}
-
-/// Renders the document and reads its text back from the file, one line per printed line.
-#[cfg(test)]
-pub(crate) async fn printed_text(document: Document) -> String {
-    let bytes = render(document).await.unwrap();
-    crate::services::rag::extract::extract_text("application/pdf", &bytes).unwrap()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn text_of(body: Html) -> String {
-        let title = "Réplica".to_string();
-        printed_text(Document { title, style: "", body }).await
-    }
-
-    fn words(text: &str) -> Vec<&str> {
-        text.split_whitespace().collect()
-    }
-
-    /// Generated drafts are indexed for search from the PDF itself, so every word must come back.
-    #[tokio::test]
-    async fn text_survives_the_round_trip() {
-        let source = "A autora, já qualificada, dá em fiança — “sob confissão” — o ofício nº 12, § 2º: R$ 1.234,56 \
-            & <script>alert('x')</script> à Łódź, às 14h30.";
-        let mut body = Html::new();
-        body.markup("<h1>").text("EXCELENTÍSSIMO JUÍZO").markup("</h1><p>");
-        body.text(source).markup("</p>");
-        let text = text_of(body).await;
-        let expected = format!("EXCELENTÍSSIMO JUÍZO {source} Página 1 de 1");
-        assert_eq!(words(&text), words(&expected));
-    }
-
-    #[tokio::test]
-    async fn long_documents_are_numbered_and_long_words_wrap() {
-        let mut body = Html::new();
-        for _ in 0..60 {
-            body.markup("<p>").text(&"palavra ".repeat(60)).markup("</p>");
-        }
-        let word = "x".repeat(300);
-        body.markup("<p>").text(&word).markup("</p>");
-        let text = text_of(body).await;
-        assert!(text.contains("Página 2 de "));
-        assert_eq!(text.matches("palavra").count(), 60 * 60);
-        assert_eq!(text.matches('x').count(), 300);
-        assert!(!text.contains(&word), "the word was broken into lines");
-    }
-
-    #[tokio::test]
-    async fn files_are_marked_pdfa_and_name_no_one() {
-        let mut body = Html::new();
-        body.markup("<p>").text("Teste").markup("</p>");
-        let document = Document {
-            title: "Minuta".to_string(),
-            style: "",
+    fn document(body: Html) -> Document {
+        Document {
+            title: "Réplica\u{202E}".to_string(),
+            style: "p{color:red}",
             body,
-        };
-        let bytes = render(document).await.unwrap();
-        let raw = String::from_utf8_lossy(&bytes);
-        assert!(raw.contains("<pdfaid:part>2</pdfaid:part>"));
-        assert!(raw.contains("<pdfaid:conformance>B</pdfaid:conformance>"));
-        assert!(!raw.contains("/Author"));
+        }
     }
 
     #[tokio::test]
-    async fn oversized_documents_are_refused() {
+    async fn sends_escaped_text_with_the_page_setup() {
+        let renderer = FakePdfRenderer::new();
+        let mut body = Html::new();
+        body.markup("<p>").text("João & <script>").markup("</p>");
+        assert!(render(&*renderer, document(body)).await.unwrap().starts_with(b"%PDF-"));
+
+        let sent = serde_json::to_value(&renderer.pages()[0]).unwrap();
+        assert_eq!(sent["title"], "Réplica", "invisible characters are dropped");
+        let html = sent["html"].as_str().unwrap();
+        assert!(html.contains("p{color:red}</style>"));
+        assert!(html.ends_with("<body><p>João &amp; &lt;script&gt;</p></body></html>"));
+        assert!(
+            sent["footer"]
+                .as_str()
+                .unwrap()
+                .contains("Página <span class=\"pageNumber\">")
+        );
+        assert_eq!(
+            sent["margin"],
+            serde_json::json!({ "top": 30, "right": 20, "bottom": 20, "left": 30 })
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_documents_are_refused_before_they_are_sent() {
+        let renderer = FakePdfRenderer::new();
         let mut body = Html::new();
         body.text(&"a".repeat(MAX_HTML + 1));
-        let document = Document {
-            title: String::new(),
-            style: "",
-            body,
-        };
-        assert_eq!(render(document).await.unwrap_err().status(), 422);
+        assert_eq!(render(&*renderer, document(body)).await.unwrap_err().status(), 422);
+        assert!(renderer.pages().is_empty());
     }
 }

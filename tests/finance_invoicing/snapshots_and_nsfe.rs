@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::finance::{category, user};
+use crate::common::pdf::fake_renderer;
 
 async fn assert_sealed_draft_routes_are_hidden(
     app: &Application,
@@ -468,6 +469,8 @@ async fn client_pdf_needs_an_issued_invoice_of_the_firm_and_finance_access(app: 
 
     let category = category(firm.id, "honorarios_contratuais").await?;
     invoicing::emit(firm.id, draft, category, "2027-06-30", "2027-06-01", admin.id).await?;
+    app.get(&path).acting_as(&admin).await.assert_status(503);
+    let renderer = fake_renderer(&app);
     let response = app.get(&path).acting_as(&admin).await;
     response
         .assert_ok()
@@ -476,6 +479,9 @@ async fn client_pdf_needs_an_issued_invoice_of_the_firm_and_finance_access(app: 
         .assert_header("x-content-type-options", "nosniff")
         .assert_download(&format!("fatura-{draft}.pdf"));
     assert!(response.text().starts_with("%PDF-"));
+    let pages = renderer.pages();
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0].title.starts_with("Fatura 2027/"), "{}", pages[0].title);
 
     let outsider = user("colaborador").await?;
     app.get(&path).acting_as(&outsider).await.assert_status(403);

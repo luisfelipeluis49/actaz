@@ -1,4 +1,5 @@
 use super::{Fixture, fixture, publish_template};
+use crate::common::pdf::fake_renderer;
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LegalCase};
 use app::services::document_templates::versioning::TemplateInput;
@@ -11,6 +12,7 @@ use serde_json::json;
 async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
+    fake_renderer(&app);
     let firm_id = f.firm.id;
 
     let contact_id = seed_client_with_open_case(&f).await?;

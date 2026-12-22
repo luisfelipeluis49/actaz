@@ -16,6 +16,7 @@ export default defineConfig({
             'resources/js/components/liquid-glass/**',
             'deploy/cloudflare-marketing/dist/**',
             'deploy/cloudflare-marketing/.wrangler/**',
+            'deploy/cloudflare-pdf/{build,.wrangler}/**',
         ],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
@@ -29,6 +30,7 @@ export default defineConfig({
             'resources/js/components/liquid-glass/**',
             'deploy/cloudflare-marketing/dist/**',
             'deploy/cloudflare-marketing/.wrangler/**',
+            'deploy/cloudflare-pdf/{build,.wrangler}/**',
         ],
     },
     plugins: lazyPlugins(() => [

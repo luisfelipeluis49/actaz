@@ -1,7 +1,7 @@
 //! Draft generation from published templates (ADR 0066).
 //!
-//! Generation is deterministic and makes no external calls. The output is a PDF that enters the Vault as a `rascunho`
-//! document, with confidentiality inherited from the case. The generation row, the Vault document, and its initial
+//! The text is deterministic and never goes to a model. The PDF renderer (ADR 0088) draws it before the transaction
+//! opens, and the file enters the Vault as a `rascunho` document, with confidentiality inherited from the case. The generation row, the Vault document, and its initial
 //! version commit in one transaction, and `request_id` makes a retry return the same document.
 
 use std::collections::BTreeMap;
@@ -21,7 +21,7 @@ use crate::services::document_templates::draft_pdf;
 use crate::services::document_templates::fields::{self, FIELDS, Resolved};
 use crate::services::document_templates::grammar::{self, Context, Node, Values};
 use crate::services::document_templates::versioning::{PinnedRef, find_template};
-use crate::services::pdf;
+use crate::services::pdf::{self, PdfRenderer};
 use crate::services::vault::{self, NewDocument};
 
 /// Client-supplied idempotency key for one generation attempt.
@@ -261,6 +261,7 @@ impl Draft {
 
 /// Generates the draft, or returns the document from an earlier identical request.
 pub async fn generate(
+    renderer: &dyn PdfRenderer,
     user: &User,
     firm_id: i64,
     template_id: i64,
@@ -279,7 +280,7 @@ pub async fn generate(
 
     let text = grammar::render(&loaded.nodes, &values, &loaded.clauses).map_err(|e| field_error("source", &e.0))?;
     let title = document_title(&loaded.template.name);
-    let bytes = pdf::render(draft_pdf::document(&title, &text)).await?;
+    let bytes = pdf::render(renderer, draft_pdf::document(&title, &text)).await?;
     let draft = Draft::build(user, firm_id, &loaded, &values, title, input.request_id).await?;
     let document_id = vault::reserve_document_id().await?;
     let prepared = vault::prepare_document(firm_id, document_id, &draft.title, bytes).await?;

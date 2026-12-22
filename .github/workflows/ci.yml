@@ -81,9 +81,6 @@ jobs:
                   docker restart ${{ job.services.postgres.id }}
                   until docker exec ${{ job.services.postgres.id }} pg_isready -U postgres; do sleep 1; done
 
-            - name: Install the font libraries of the PDF engine
-              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig-dev libfreetype-dev
-
             - uses: dtolnay/rust-toolchain@master
               with:
                   toolchain: nightly-2026-11-13

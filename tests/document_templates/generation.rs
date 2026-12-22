@@ -1,8 +1,11 @@
+use crate::common::pdf::fake_renderer;
+
 use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LEVEL_CONFIDENCIAL, LEVEL_SIGILOSO, LegalCase, VaultDocument};
 use app::services::document_templates::generation;
 use app::services::document_templates::versioning::{self, TemplateInput};
+use app::services::pdf::FakePdfRenderer;
 use app::services::rag::extract::extract_text;
 use app::services::vault;
 use laravel::model::create;
@@ -16,6 +19,7 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
 ) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
+    let renderer = fake_renderer(&app);
     let firm_id = f.firm.id;
 
     let contact = seed_contact_with_tax_id(firm_id).await?;
@@ -34,6 +38,7 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
     // A confidencial case the user may see: the draft is rascunho with the case's level and links both.
     let request = "req-contrato-0001";
     assert_confidential_draft(&app, &f, template_id, case_id, contact_id, request).await?;
+    assert_drawn_with_case_data(&renderer);
 
     // Idempotent: the same request id returns the same document and creates no second one.
     app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
@@ -47,6 +52,18 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
     assert_outsiders_are_refused(&app, &f, template_id, request, contact_id).await?;
     assert_restricted_template_is_closed(&app, &f).await?;
     Ok(())
+}
+
+fn assert_drawn_with_case_data(renderer: &FakePdfRenderer) {
+    let drawn = renderer.pages()[0]
+        .html
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        drawn.contains("Cliente: Maria Teste, CPF 12345678901. Honorários de R$ 1.500,00."),
+        "{drawn}"
+    );
 }
 
 /// A contact with a tax id (CPF), which must be encrypted at rest and never shown in previews of other cases.
@@ -141,11 +158,7 @@ async fn assert_draft_is_recorded(firm_id: i64, request: &str) -> laravel::Resul
     assert_eq!(stored.mime_type, "application/pdf");
     assert_eq!(stored.lifecycle_state, "rascunho");
     let text = extract_text("application/pdf", &vault::contents(&stored).await?).expect("the draft is searchable");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        text.contains("Cliente: Maria Teste, CPF 12345678901. Honorários de R$ 1.500,00."),
-        "{text}"
-    );
+    assert!(text.contains("Página 1 de 1"), "the file the renderer made: {text}");
 
     let clause_versions = db::query!(
         "SELECT clause_version_ids FROM document_generations WHERE firm_id = {firm_id} AND request_id = {request}"
@@ -259,6 +272,7 @@ async fn fields_to_type(f: &Fixture, template_id: i64, case_id: i64, contact_id:
 async fn a_case_without_a_number_asks_for_it(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
+    fake_renderer(&app);
     let contact = create!(Contact::factory() { firm_id: f.firm.id, name: "Maria Teste" }).await?;
     let case = create!(LegalCase::factory() {
         firm_id: f.firm.id,
@@ -337,5 +351,19 @@ async fn assert_restricted_template_is_closed(app: &Application, f: &Fixture) ->
         .acting_as(&f.supervised)
         .await
         .assert_status(403);
+    Ok(())
+}
+
+/// Without the PDF service the user gets a clear answer, and no half-made draft stays behind.
+#[laravel::test]
+async fn nothing_is_stored_when_the_pdf_cannot_be_made(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let contact = seed_contact_with_tax_id(f.firm.id).await?;
+    let case_id = seed_confidential_case(&f, contact.id).await?;
+    let template = seed_contract_template(&f).await?;
+    let answer = generate_with(&app, &f, (template, case_id, contact.id), &json!({})).await;
+    assert_eq!(answer, 503);
+    assert_eq!(all_drafts_for_case(f.firm.id, case_id).await?, 0);
     Ok(())
 }

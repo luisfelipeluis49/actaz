@@ -6,7 +6,6 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 - **Build command:** `npm ci && npm run build && npm run build:ssr && cargo build --release`
 - **Web server:** `./target/release/app`
-- **System libraries:** the PDF engine (ADR 0088) links `libfontconfig` and `libfreetype`. The build image needs `libfontconfig-dev` and `libfreetype-dev`; the server needs `libfontconfig1` and `libfreetype6`, or the binary does not start. Not confirmed on Laravel Cloud: check it on the first deploy.
 - **Health check route:** `GET /up` (registered in `src/app.rs`)
 - **Deploy migration command:** `./target/release/app migrate --force`
 - **Backfill contact match keys (once on the #174 deploy, before traffic):** `./target/release/app contacts:backfill-match-keys`. It is idempotent and batched per firm; run it right after `migrate --force` and before opening traffic because capture, WhatsApp, and client-portal lookups read only from `contact_match_keys` (no fallback scan).
@@ -18,6 +17,15 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 ## Required setup for website intake (#115)
 
 **After upgrading, each existing firm must complete ADM → Identificação pública do site before its contact form, booking form, and assistant reopen.** An Administrator must save the responsible lawyer's or society's name, at least one OAB registration with UF, and a public email or phone that receives requests to revoke consent. The public Privacy page lists the configured channels. The migration leaves this setting empty. Verify the published details and all three intake surfaces after saving. See [ADR 0026](adr/0026-public-site-identity-gate.md).
+
+## PDF files (#440)
+
+Invoices and drafts are drawn by the `actaz-pdf` Cloudflare Worker ([ADR 0088](adr/0088-pdf-engine.md)). Deploy it as described in [its README](../deploy/cloudflare-pdf/README.md), then set on the web server:
+
+- `PDF_SERVICE_URL`: the Worker's address. It must be `https`; `http` is accepted only for this machine.
+- `PDF_SERVICE_TOKEN`: the same value as the Worker's `PDF_SERVICE_TOKEN` secret.
+
+Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong. Use the Workers Paid plan for real customers: the Free plan allows 10 ms of CPU per request and refuses larger documents.
 
 ## CRM consent migration
 

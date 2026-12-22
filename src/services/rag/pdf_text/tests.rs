@@ -5,6 +5,21 @@ use flate2::write::ZlibEncoder;
 
 use super::{PdfText, read, read_within};
 
+/// Drafts are indexed for search from the PDF itself, so every word the Worker writes must come back.
+#[test]
+fn reads_a_file_made_by_the_pdf_worker() {
+    let file = include_bytes!("../../pdf/sample.pdf");
+    let PdfText::Text(text) = read(file) else {
+        panic!("no text");
+    };
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        words,
+        "EXCELENTÍSSIMO JUÍZO A autora, já qualificada, dá em fiança — “sob confissão” — o ofício nº 12, § 2º: \
+         R$ 1.234,56 & <script>alert('x')</script> à Łódź, às 14h30. Página 1 de 1"
+    );
+}
+
 /// Builds a PDF from its objects, numbered from 1; object 1 is the catalogue.
 fn pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();

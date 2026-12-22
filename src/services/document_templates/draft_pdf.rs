@@ -25,29 +25,18 @@ pub fn document(title: &str, text: &str) -> Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::pdf::printed_text;
 
-    #[tokio::test]
-    async fn keeps_paragraphs_and_shows_user_text_as_typed() {
-        let text = "Outorgante: <b>João & Cia</b>\n\nPoderes:\r\n  a) confessar;";
-        let printed = printed_text(document("Procuração", text)).await;
-        let lines: Vec<&str> = printed.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-        assert_eq!(
-            lines,
-            [
-                "Procuração",
-                "Outorgante: <b>João & Cia</b>",
-                "Poderes:",
-                "a) confessar;",
-                "Página 1 de 1"
-            ]
+    #[test]
+    fn keeps_paragraphs_and_shows_user_text_as_typed() {
+        let draft = document(
+            "Procuração",
+            "Outorgante: <b>João & Cia</b>\n\nPoderes:\r\n  a) confessar;",
         );
-    }
-
-    /// 60 blank lines do not fit on one page with the text around them.
-    #[tokio::test]
-    async fn blank_lines_take_their_space() {
-        let printed = printed_text(document("Procuração", &format!("Início{}Fim", "\n".repeat(61)))).await;
-        assert!(printed.contains("Página 2 de 2"), "{printed}");
+        assert_eq!(draft.title, "Procuração");
+        assert_eq!(
+            draft.body.as_str(),
+            "<h1>Procuração</h1><p>Outorgante: &lt;b&gt;João &amp; Cia&lt;/b&gt;</p><p><br></p>\
+             <p>Poderes: </p><p>  a) confessar;</p>"
+        );
     }
 }

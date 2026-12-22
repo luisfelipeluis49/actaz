@@ -33,8 +33,6 @@ hmac = "0.13"
 http-body-util = "0.1"
 http = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-# HTML to PDF (Skia), called in-process by `services::pdf` only (ADR 0088). Pinned by commit.
-lambda_pdf_rs = { git = "https://github.com/luisfelipeluis49/lambda-pdf", rev = "05a3f886ee937798f973659dd058b0cebff32c26" }
 laravel-rust = { version = "=0.3.0", features = ["database-postgres", "redis", "sqs", "s3"] }
 mimalloc = "0.1"
 multer = "3.1"
@@ -45,9 +43,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 sha1 = "0.11"
-# Not used directly: `no-compile` makes a missing prebuilt Skia binary fail the build instead of
-# silently compiling Skia from source, which takes many GB of memory (ADR 0088).
-skia-bindings = { version = "0.91", features = ["no-compile"] }
 subtle = "2.6"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }

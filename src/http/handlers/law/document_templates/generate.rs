@@ -11,6 +11,7 @@ use crate::models::{DocumentTemplatePolicy, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::document_templates::generation::{self, GenerateInput};
 use crate::services::document_templates::starter;
+use crate::services::pdf::PdfRenderer;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -98,6 +99,7 @@ pub(super) async fn generate_form(
 pub(super) async fn generate(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
+    renderer: Inject<dyn PdfRenderer>,
     Valid(input): Valid<GenerateForm>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
@@ -107,6 +109,7 @@ pub(super) async fn generate(
         Some(raw) => serde_json::from_str(raw).map_err(|_| field_error("valores", "Formato de valores inválido."))?,
     };
     let document = Box::pin(generation::generate(
+        &*renderer,
         &user,
         ctx.firm.id,
         id,

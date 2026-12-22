@@ -42,6 +42,11 @@ impl Html {
         self.0.is_empty()
     }
 
+    #[cfg(test)]
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub(super) fn into_string(self) -> String {
         self.0
     }
@@ -133,32 +138,5 @@ mod tests {
         assert_eq!(printable("ok 😀 漢 ع ❤\u{FE0F}"), "ok ? ? ? ?");
         assert_eq!(printable("Nguyễn Thị"), "Nguyen Thi");
         assert_eq!(printable("Łódź “€ 10” – § 2º → αβγ"), "Łódź “€ 10” – § 2º → αβγ");
-    }
-
-    /// A character without a glyph has no text in the file, so it would be missing here.
-    #[tokio::test]
-    async fn every_drawable_character_has_a_glyph() {
-        let latin = ' '..='\u{FF}';
-        let all: String = std::iter::once(&latin)
-            .chain(DRAWABLE)
-            .flat_map(|range| range.clone())
-            .filter(|c| !c.is_control() && !c.is_whitespace())
-            .map(|c| format!("x{c} "))
-            .collect();
-        let mut body = Html::new();
-        body.markup("<p>").text(&all).markup("</p>");
-        let document = crate::services::pdf::Document {
-            title: String::new(),
-            style: "",
-            body,
-        };
-        let text = crate::services::pdf::printed_text(document).await;
-        let read: std::collections::HashSet<&str> = text.split_whitespace().collect();
-        let expected = printable(&all);
-        let missing: Vec<&str> = expected
-            .split_whitespace()
-            .filter(|word| !read.contains(word))
-            .collect();
-        assert!(missing.is_empty(), "{missing:?}");
     }
 }

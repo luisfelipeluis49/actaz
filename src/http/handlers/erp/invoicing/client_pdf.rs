@@ -2,7 +2,7 @@
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
-use crate::services::pdf::{self, Document, Html};
+use crate::services::pdf::{self, Document, Html, PdfRenderer};
 use crate::support::money::Money;
 use laravel::auth::Authenticated;
 use laravel::http::Download;
@@ -20,6 +20,7 @@ const STYLE: &str = "body{font-size:10.5pt;line-height:1.4}h1{text-align:left;fo
 pub(super) async fn client_pdf(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
+    renderer: Inject<dyn PdfRenderer>,
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let document = client_document(&user, &ctx, id).await?;
@@ -28,7 +29,7 @@ pub(super) async fn client_pdf(
     let letterhead: Vec<&str> = std::iter::once(firm.name.as_str())
         .chain(contact.into_iter().flatten().map(String::as_str))
         .collect();
-    let bytes = pdf::render(page(&letterhead, &document)).await?;
+    let bytes = pdf::render(&*renderer, page(&letterhead, &document)).await?;
     Ok(Download::new(format!("fatura-{id}.pdf"), bytes)
         .content_type("application/pdf")
         .with_headers([
@@ -215,16 +216,22 @@ mod tests {
         }
     }
 
-    async fn printed(document: &ClientDocument) -> String {
-        let text = pdf::printed_text(page(&["Gonçalves & Cia <Advogados>", "OAB 1"], document)).await;
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    /// The words of the page in order, without the markup.
+    fn printed(document: &ClientDocument) -> String {
+        let page = page(&["Gonçalves & Cia <Advogados>", "OAB 1"], document);
+        let words = page
+            .body
+            .as_str()
+            .split('<')
+            .map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+        words.flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
     }
 
-    #[tokio::test]
-    async fn an_issued_invoice_has_its_lines_and_totals_but_no_member() {
-        let text = printed(&issued()).await;
+    #[test]
+    fn an_issued_invoice_has_its_lines_and_totals_but_no_member() {
+        let text = printed(&issued());
         for expected in [
-            "Gonçalves & Cia <Advogados> OAB 1",
+            "Gonçalves &amp; Cia &lt;Advogados&gt; OAB 1",
             "Fatura 2027/0007",
             "Emissão: 01/02/2027. Vencimento: 28/02/2027.",
             "Total de horas: 1:35",
@@ -239,15 +246,15 @@ mod tests {
         assert!(!text.contains("Reservado") && !text.contains("CANCELADA") && !text.contains("NFS-e"));
     }
 
-    #[tokio::test]
-    async fn a_cancelled_receipt_owes_nothing() {
+    #[test]
+    fn a_cancelled_receipt_owes_nothing() {
         let mut document = issued();
         document.invoice.status = "cancelada".to_string();
         document.invoice.autonomous = true;
         document.invoice.public_body_payer = true;
         document.invoice.nsfe_number = Some("123".to_string());
         document.invoice.nsfe_issued_on = Some("2027-02-02".to_string());
-        let text = printed(&document).await;
+        let text = printed(&document);
         for expected in [
             "Recibo/RPA 2027/0007 CANCELADA",
             "órgão público pagador",
