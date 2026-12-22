@@ -17,6 +17,7 @@ export default defineConfig({
             'deploy/cloudflare-marketing/dist/**',
             'deploy/cloudflare-marketing/.wrangler/**',
             'deploy/cloudflare-pdf/{build,.wrangler}/**',
+            'deploy/aws-pdf/build/**',
         ],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
@@ -31,6 +32,7 @@ export default defineConfig({
             'deploy/cloudflare-marketing/dist/**',
             'deploy/cloudflare-marketing/.wrangler/**',
             'deploy/cloudflare-pdf/{build,.wrangler}/**',
+            'deploy/aws-pdf/build/**',
         ],
     },
     plugins: lazyPlugins(() => [
