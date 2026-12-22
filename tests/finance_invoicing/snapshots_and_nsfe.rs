@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::finance::{category, user};
+use crate::common::pdf::fake_renderer;
 
 async fn assert_sealed_draft_routes_are_hidden(
     app: &Application,
@@ -70,6 +71,7 @@ async fn assert_client_document_uses_snapshots(app: &Application, admin: &User, 
     let client_page = client_response.assert_inertia();
     assert!(client_page.page().encrypt_history);
     assert_eq!(client_page.prop("items.0.case_label").unwrap(), "CN-SNAPSHOT-45");
+    assert_eq!(client_page.prop("items.0.band").unwrap(), "Associado pleno");
     assert_eq!(client_page.prop("items.0.worked_on").unwrap(), "2027-02-01");
     assert_eq!(client_page.prop("items.0.minutes").unwrap(), 60);
     assert_eq!(client_page.prop("invoice.total_minutes").unwrap(), 60);
@@ -454,5 +456,35 @@ async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
             .as_deref(),
         Some("cancelada")
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_pdf_needs_an_issued_invoice_of_the_firm_and_finance_access(app: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
+    let entry = approved_entry(firm.id, admin.id, case.id, 35_000).await?;
+    let draft = draft_with_internal_text(firm.id, admin.id, client.id, entry).await?;
+    let path = format!("/erp/financeiro/faturamento/{draft}/cliente.pdf");
+    app.get(&path).acting_as(&admin).await.assert_status(404);
+
+    let category = category(firm.id, "honorarios_contratuais").await?;
+    invoicing::emit(firm.id, draft, category, "2027-06-30", "2027-06-01", admin.id).await?;
+    app.get(&path).acting_as(&admin).await.assert_status(503);
+    let renderer = fake_renderer(&app);
+    let response = app.get(&path).acting_as(&admin).await;
+    response
+        .assert_ok()
+        .assert_header("content-type", "application/pdf")
+        .assert_header("cache-control", "private, no-store")
+        .assert_header("x-content-type-options", "nosniff")
+        .assert_download(&format!("fatura-{draft}.pdf"));
+    assert!(response.text().starts_with("%PDF-"));
+    let pages = renderer.pages();
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0].title.starts_with("Fatura 2027/"), "{}", pages[0].title);
+
+    let outsider = user("colaborador").await?;
+    app.get(&path).acting_as(&outsider).await.assert_status(403);
+    app.get(&path).await.assert_redirect();
     Ok(())
 }

@@ -268,6 +268,17 @@ impl Signatures {
     }
 }
 
+/// The `actaz-pdf` Worker, which draws every PDF (#440, ADR 0088). Without both settings, invoices and drafts cannot be
+/// made as PDF and the user is told so. Deliberately no `Debug`: the token is never logged or rendered.
+#[derive(Clone, Section)]
+pub struct Pdf {
+    #[env("PDF_SERVICE_URL")]
+    pub url: Option<String>,
+
+    #[env("PDF_SERVICE_TOKEN")]
+    pub token: Option<String>,
+}
+
 /// Court-movement aggregator (#70, ADR 0073). Without `JUDIT_API_KEY` process monitoring is disabled and the pages say
 /// "monitoramento não configurado". Deliberately no `Debug`: the key is never logged or rendered.
 #[derive(Clone, Section)]

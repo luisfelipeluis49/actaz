@@ -3,6 +3,8 @@ use std::io::Read;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use xmlparser::{Token, Tokenizer};
 
+use super::pdf_text::{self, PdfText};
+
 const MAX_EXTRACTED_BYTES: usize = 16 * 1024 * 1024;
 
 /// Extracts indexable plain text from supported document MIME types.
@@ -192,11 +194,20 @@ fn decompress_zip_entry(method: u16, compressed: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Extracts text operators (`Tj` / `TJ`) from uncompressed or FlateDecode PDF streams.
+/// Reads the text through the file's fonts. A file without a page tree falls back to its raw text operators.
 fn extract_pdf(bytes: &[u8]) -> Option<String> {
     if !bytes.starts_with(b"%PDF-") {
         return None;
     }
+    match pdf_text::read(bytes) {
+        PdfText::Text(text) => Some(text),
+        PdfText::Unreadable => None,
+        PdfText::NoPages => scan_pdf_streams(bytes),
+    }
+}
+
+/// Extracts text operators (`Tj` / `TJ`) from uncompressed or FlateDecode PDF streams.
+fn scan_pdf_streams(bytes: &[u8]) -> Option<String> {
     let mut out = String::new();
     let mut pos = 0;
     while let Some(rel_stream) = find_bytes(&bytes[pos..], b"stream") {
