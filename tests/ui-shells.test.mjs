@@ -263,3 +263,13 @@ await test('ErpLayout: the drawer never stays open at desktop width', async () =
     await act(() => button.click());
     assert.equal(button.getAttribute('aria-expanded'), 'false');
 });
+
+await test('ErpShell: shows firm_name from page props when firm object is absent (#418)', async () => {
+    installDom({ media: { '(min-width: 64rem)': true } });
+    setPage({ url: '/erp/juridico/agentes', props: { auth: LIMITED_AUTH, firm_name: 'Escritório Silva' } });
+    const view = await mount(h(ErpLayout, { title: 'Assistente' }, 'A'));
+    const sidebar = view.container.querySelector('[data-shell="sidebar"]');
+    assert.match(sidebar.textContent, /Escritório Silva/);
+    assert.equal(sidebar.textContent.includes('ActaZ'), false);
+    await view.unmount();
+});

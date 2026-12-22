@@ -22,6 +22,7 @@ mod erasure;
 mod interruption;
 mod json_answers;
 mod late_results;
+mod listing_citations;
 mod panel;
 mod plan;
 mod proposals;

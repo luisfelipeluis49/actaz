@@ -4,8 +4,10 @@ const SYNTHESISER_PROMPT: &str = "Você é o sintetizador do Assistente jurídic
         subagentes em uma resposta clara em português do Brasil (pt-BR). \
         REGRAS OBRIGATÓRIAS:\n\
         1. Toda afirmação jurídica ou fática baseada em registros deve citar o identificador entre colchetes \
-           exatamente como retornado pelas ferramentas (ex.: `[processo:12]`, `[prazo:34]`, `[publicacao:56]`, \
-           `[financeiro:12]`, `[documento:78]`, `[memoria:90]`).\n\
+           exatamente como listado em \"Fontes disponíveis\" e retornado pelas ferramentas (ex.: `[processo:12]`, \
+           `[prazo:34]`, `[titulo:7]`, `[vencimento:5]`, `[compromisso:9]`, `[tarefa:3]`, `[audiencia:4]`, \
+           `[pericia:2]`, `[publicacao:56]`, `[financeiro:0]`, `[documento:78]`, `[contato:11]`). Nunca troque o \
+           prefixo nem invente identificadores ausentes.\n\
         2. Se fizer qualquer observação jurídica sem registro correspondente, marque explicitamente com `[sem fonte vinculada]`.\n\
         3. Se algum subagente falhou, informe claramente o que está faltando na resposta.\n\
         4. Apenas leia e proponha; nunca execute ou simule protocolamentos, envios ou assinaturas.";
@@ -68,13 +70,24 @@ fn summary_input(prompt: &str, outcomes: &[SubtaskOutcome]) -> String {
     let mut input = format!("Pergunta do usuário: {prompt}\n\nResultados dos agentes:\n");
     for outcome in outcomes {
         let status = if outcome.succeeded { "Concluído:\n" } else { "Falhou: " };
-        let line = format!(
-            "- [{} #{}] {status}{}\n",
-            outcome.agent_type.as_str(),
-            outcome.subtask_id,
-            outcome.text
-        );
+        let line = format!("- Agente {}: {status}{}\n", outcome.agent_type.label_pt(), outcome.text);
         input.push_str(&line);
     }
+    let refs = available_ref_list(outcomes);
+    if !refs.is_empty() {
+        input.push_str("\nFontes disponíveis: ");
+        input.push_str(&refs.join(", "));
+        input.push('\n');
+    }
     input
+}
+
+fn available_ref_list(outcomes: &[SubtaskOutcome]) -> Vec<String> {
+    let mut keys: Vec<String> = outcomes
+        .iter()
+        .flat_map(|o| o.citations.iter().map(|c| format!("[{}]", c.ref_key)))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
 }

@@ -4,6 +4,18 @@ use super::*;
 /// was not returned by the run's tools (`valid_refs`).
 pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<String> {
     let mut fabricated = Vec::new();
+    for canonical in cited_tokens(answer) {
+        if !valid_refs.iter().any(|r| r == &canonical) && !fabricated.iter().any(|r| r == &canonical) {
+            fabricated.push(canonical);
+        }
+    }
+    fabricated.sort();
+    fabricated
+}
+
+/// Every canonical `kind:id` token written inside `[...]` in `answer`.
+fn cited_tokens(answer: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
     let mut rest = answer;
     while let Some(open) = rest.find('[') {
         rest = &rest[open + 1..];
@@ -17,15 +29,11 @@ pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<Str
             Some(inner) => &raw[inner + 1..],
             None => raw,
         };
-        let Some(canonical) = canonicalize_citation_token(candidate) else {
-            continue;
-        };
-        if !valid_refs.iter().any(|r| r == &canonical) && !fabricated.iter().any(|r| r == &canonical) {
-            fabricated.push(canonical);
+        if let Some(canonical) = canonicalize_citation_token(candidate) {
+            tokens.push(canonical);
         }
     }
-    fabricated.sort();
-    fabricated
+    tokens
 }
 
 /// What a source key may start with: every kind of record the tools cite.
@@ -63,6 +71,8 @@ fn canonicalize_citation_token(raw: &str) -> Option<String> {
         "audiência" => "audiencia",
         "perícia" => "pericia",
         "título" => "titulo",
+        "publicação" => "publicacao",
+        "memória" => "memoria",
         plain => plain,
     };
     if !PREFIXES.contains(&prefix) {
@@ -81,11 +91,13 @@ pub(super) fn extract_citations(answer: &str, available: &[ToolCitation]) -> Sto
         by_key.entry(item.ref_key.as_str()).or_insert(item);
     }
 
+    let valid_refs: Vec<String> = by_key.keys().map(|k| (*k).to_string()).collect();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut matched = Vec::new();
-    let mut valid_refs = Vec::with_capacity(by_key.len());
-    for (key, item) in by_key {
-        valid_refs.push(key.to_string());
-        if answer.contains(&format!("[{key}]")) {
+    for canonical in cited_tokens(answer) {
+        if let Some(item) = by_key.get(canonical.as_str())
+            && seen.insert(canonical)
+        {
             matched.push((*item).clone());
         }
     }

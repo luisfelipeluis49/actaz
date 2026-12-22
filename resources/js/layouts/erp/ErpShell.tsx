@@ -19,12 +19,12 @@ export function useInShell(): boolean {
     return useContext(InShell);
 }
 
-type FirmProps = { firm?: { name?: string | null } | null };
+type FirmProps = { firm?: { name?: string | null } | null; firm_name?: string | null };
 
 /** The firm name the page was rendered for, when its props carry the firm (most ERP pages do). */
 function usePageFirmName(fallback?: string): string {
     const { props } = usePage<FirmProps>();
-    return fallback ?? props.firm?.name ?? 'ActaZ';
+    return fallback ?? props.firm?.name ?? props.firm_name ?? 'ActaZ';
 }
 
 /** One screen: it builds itself as it arrives, title first, and stays soft while its data changes. */

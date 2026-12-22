@@ -105,7 +105,10 @@ async fn lists_the_users_week_with_its_sources(app: Application) -> laravel::Res
     // Notes and meeting links may hold anything a person typed.
     assert_not_disclosed(&output, &["9911", "videoconferencia"]);
     let keys: Vec<&str> = output.citations.iter().map(|citation| citation.kind.as_str()).collect();
-    assert_eq!(keys, ["compromisso", "tarefa", "audiencia", "pericia", "prazo"]);
+    assert_eq!(
+        keys,
+        ["compromisso", "tarefa", "audiencia", "pericia", "prazo", "processo"]
+    );
     Ok(())
 }
 

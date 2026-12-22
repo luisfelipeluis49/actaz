@@ -125,7 +125,6 @@ struct RawSubtask {
 }
 
 struct SubtaskOutcome {
-    subtask_id: i64,
     agent_type: SubagentType,
     succeeded: bool,
     text: String,

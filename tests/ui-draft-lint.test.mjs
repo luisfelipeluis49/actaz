@@ -139,12 +139,14 @@ await test('singular summary for a single hint', async () => {
     assert.match(document.querySelector('summary')?.textContent ?? '', /— 1 ponto para revisar$/);
 });
 
-await test('run answer: hints render below the verbatim answer, with no rewrite action', async () => {
+await test('run answer: hints render below the formatted answer, with no rewrite action', async () => {
     await renderRun();
     const found = panels();
     assert.equal(found.length, 1);
-    const answer = document.querySelector('.whitespace-pre-wrap');
-    assert.equal(answer?.textContent ?? null, DRAFT);
+    const answer = document.querySelector('section[aria-label="Resposta"] .ax-foldable-text');
+    assert.equal(answer?.querySelector('strong')?.textContent ?? null, 'Importante:');
+    assert.ok(answer?.textContent.includes('Claro! Segue a minuta.'));
+    assert.ok(answer?.textContent.includes('  Espaços   preservados.'));
     assert.equal(answer?.nextElementSibling?.hasAttribute('data-draft-lint') ?? false, true);
     assert.deepEqual(buttonLabels(), []);
     assert.doesNotMatch(document.body.textContent, /humaniz|reescrev|disfar|ocultar uso/i);

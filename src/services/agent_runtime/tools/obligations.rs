@@ -64,6 +64,11 @@ async fn obligations(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         output.touched_case_ids.extend(restrictions.cases_of(row));
         output.touched_sources.extend(restrictions.sources_of(row));
     }
+    cases::append_case_citations(
+        &mut output.citations,
+        open.iter().take(MAX_LISTED).filter_map(|row| row.legal_case_id),
+        &restrictions.case_titles,
+    );
     output.result = json!({
         "today": today.to_string(),
         "until": until.to_string(),

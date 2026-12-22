@@ -119,6 +119,11 @@ pub(super) fn agenda_output(
         output.citations.push(citation);
         listed.push(entry);
     }
+    cases::append_case_citations(
+        &mut output.citations,
+        open.iter().take(MAX_LISTED).filter_map(AgendaItem::legal_case_id),
+        titles,
+    );
     output.result = json!({
         "from": from.to_string(),
         "to": to.to_string(),

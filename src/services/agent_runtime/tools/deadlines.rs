@@ -54,7 +54,8 @@ fn open_deadlines_schema() -> Value {
 async fn case_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let allowed = DeadlinePolicy::view_any(ctx.user, ctx.firm_id).await;
     let denial = "Permissão law.cases.view necessária para consultar prazos.";
-    let case_id = cases::require_open_case(ctx, args, allowed, denial).await?.id;
+    let open_case = cases::require_open_case(ctx, args, allowed, denial).await?;
+    let case_id = open_case.id;
 
     let deadlines = Deadline::query()
         .filter(Deadline::firm_id.eq(ctx.firm_id) & Deadline::legal_case_id.eq(case_id))
@@ -71,6 +72,7 @@ async fn case_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         citations.push(deadline_citation(&deadline));
         items.push(deadline_entry(&deadline));
     }
+    citations.push(cases::citation_of(open_case.id, &open_case.title));
     Ok(ToolExecutionOutput::for_case(
         json!({ "legal_case_id": case_id, "deadlines": items }),
         citations,
@@ -104,7 +106,26 @@ async fn open_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         .await?;
 
     let listing = Listing::load(ctx, today, &deadlines).await?;
+    Ok(open_deadlines_output(
+        &listing,
+        &deadlines,
+        (today, until),
+        (total, restricted),
+    ))
+}
+
+fn open_deadlines_output(
+    listing: &Listing,
+    deadlines: &[Deadline],
+    (today, until): (Date, Date),
+    (total, restricted): (u64, u64),
+) -> ToolExecutionOutput {
     let mut output = ToolExecutionOutput::cited(Value::Null, deadlines.iter().map(deadline_citation).collect());
+    cases::append_case_citations(
+        &mut output.citations,
+        deadlines.iter().map(|d| d.legal_case_id),
+        &listing.case_titles,
+    );
     output.touched_case_ids = listing.case_titles.keys().copied().collect();
     output.result = json!({
         "today": today.to_string(),
@@ -116,7 +137,7 @@ async fn open_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         "note": "As datas vêm do motor de prazos: repita-as como estão. restricted_count são prazos de processos \
                  restritos, que devem ser consultados no módulo Prazos.",
     });
-    Ok(output)
+    output
 }
 
 /// What a listed deadline needs besides its own row.

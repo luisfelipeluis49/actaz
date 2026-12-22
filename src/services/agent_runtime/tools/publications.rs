@@ -45,7 +45,8 @@ fn new_publications_schema() -> Value {
 async fn case_publications(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let allowed = PublicationPolicy::view_any(ctx.user, ctx.firm_id).await;
     let denial = "Permissão law.publications.view necessária para consultar publicações.";
-    let case_id = cases::require_open_case(ctx, args, allowed, denial).await?.id;
+    let open_case = cases::require_open_case(ctx, args, allowed, denial).await?;
+    let case_id = open_case.id;
 
     let publications = Publication::query()
         .filter(Publication::firm_id.eq(ctx.firm_id) & Publication::legal_case_id.eq(Some(case_id)))
@@ -63,6 +64,7 @@ async fn case_publications(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         citations.push(citation);
         items.push(item);
     }
+    citations.push(cases::citation_of(open_case.id, &open_case.title));
     Ok(ToolExecutionOutput::for_case(
         json!({ "legal_case_id": case_id, "publications": items }),
         citations,
@@ -125,6 +127,11 @@ async fn new_publications_output(
             publication.legal_case_id,
         ));
     }
+    cases::append_case_citations(
+        &mut output.citations,
+        publications.iter().filter_map(|row| row.legal_case_id),
+        &case_titles,
+    );
     output.touched_case_ids = case_titles.into_keys().collect();
     output.result = Value::Array(items);
     Ok(output)
