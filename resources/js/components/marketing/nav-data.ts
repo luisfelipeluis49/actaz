@@ -43,7 +43,7 @@ const PRODUTOS: NavColumn[] = [
             link('WhatsApp', 'Atendimento com assistente de IA', `${P}#integracoes`),
             link('Assinatura eletrônica', 'ICP-Brasil e assinatura hospedada', `${P}#integracoes`),
             link('Andamentos processuais', 'Movimentações dos seus processos', `${P}#integracoes`),
-            link('Microsoft 365 e DMS', 'Arquivos externos para os agentes', `${P}#integracoes`),
+            link('Microsoft 365', 'Arquivos externos para os agentes', `${P}#integracoes`),
         ],
     },
 ];

@@ -76,7 +76,7 @@ export const djenDjesDomicilio: Post = {
         },
         {
             kind: 'p',
-            text: 'No ActaZ, as publicações do DJEN, dos DJEs e do Domicílio entram na mesma fila de triagem, com monitoramento dos nomes cadastrados. O prazo nasce da publicação e guarda a fonte e a data em que ela foi lida.',
+            text: 'No ActaZ, as publicações do DJEN e as comunicações do Domicílio entram em uma fila de triagem. O prazo nasce da publicação e guarda a fonte e a data em que ela foi lida.',
         },
     ],
     closing: {

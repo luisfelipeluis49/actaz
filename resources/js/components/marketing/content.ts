@@ -15,7 +15,7 @@ export const HOME_FAQ: FaqItem[] = [
     },
     {
         question: 'De onde vêm as publicações e intimações?',
-        answer: 'O ActaZ captura publicações do DJEN, de Diários de Justiça estaduais e do Domicílio Judicial Eletrônico, e as organiza em uma fila de triagem para a equipe revisar.',
+        answer: 'O ActaZ captura publicações do DJEN e do Domicílio Judicial Eletrônico, e as organiza em uma fila de triagem para a equipe revisar.',
     },
     {
         question: 'Os dados do meu escritório ficam separados dos de outros escritórios?',
