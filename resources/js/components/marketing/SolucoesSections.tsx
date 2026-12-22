@@ -1,7 +1,8 @@
 import { cn } from '../ui';
 import { CHECK_PATH, Icon, Photo, SectionIntro, Wrap } from './blocks';
 import { AREA_TABS, SIZE_PLANS, type SizePlan, TEAMS } from './solucoes-data';
-import { CivelPanel, ContratosPanel, TrabalhistaPanel, TributarioPanel } from './SolucoesPanels';
+import ProductScreen from './ProductScreen';
+import type { ScreenId } from './screens';
 import MarketingTabs from './tabs';
 
 function PlanItems({ items, dark }: { items: readonly string[]; dark: boolean }) {
@@ -71,12 +72,13 @@ export function PlansSection() {
     );
 }
 
-function AreaPanel({ id }: { id: string }) {
-    if (id === 'trab') return <TrabalhistaPanel />;
-    if (id === 'trib') return <TributarioPanel />;
-    if (id === 'contr') return <ContratosPanel />;
-    return <CivelPanel />;
-}
+/** The screen behind each tab of AREA_TABS. */
+const AREA_SCREENS: Record<string, ScreenId> = {
+    civel: 'audiencias',
+    trab: 'trabalhista',
+    trib: 'tributario',
+    contr: 'clausulas',
+};
 
 export function AreasSection() {
     return (
@@ -85,14 +87,14 @@ export function AreasSection() {
                 <SectionIntro
                     id="areas-titulo"
                     title="Ferramentas para a sua área de atuação"
-                    lead="Escolha uma área para ver uma das ferramentas que a equipe usa no dia a dia."
+                    lead="Escolha uma área e veja uma tela que a equipe abre no dia a dia."
                 />
                 <MarketingTabs
                     label="Áreas de atuação"
                     tabs={AREA_TABS}
                     skin="light"
-                    panel={(id) => <AreaPanel id={id} />}
-                    panelClassName="min-h-[500px] rounded-[22px] border border-(--mk-border) bg-(--mk-card) p-5 shadow-[0_40px_90px_rgb(10_46_38/0.12)] sm:p-7.5"
+                    panel={(id) => <ProductScreen id={AREA_SCREENS[id]} />}
+                    panelClassName="flex min-h-[500px] items-center justify-center rounded-[22px] bg-(--mk-surface) p-4 sm:p-7"
                 />
             </Wrap>
         </section>

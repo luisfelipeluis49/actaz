@@ -2,7 +2,7 @@ import { type RefObject, useEffect } from 'react';
 
 /** Blocks that fade up as they scroll into view: the direct children of each section's column. */
 const TARGETS = 'section > .mk-wrap > *, section > .mk-wrap > ul > li';
-const SKIP = '.mk-rise, .mk-toast, .sr-only';
+const SKIP = '.mk-rise, .sr-only';
 const STAGGER_MS = 70;
 const MAX_STAGGER = 4;
 

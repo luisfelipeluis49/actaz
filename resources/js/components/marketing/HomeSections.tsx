@@ -3,7 +3,8 @@ import { Link } from '@inertiajs/react';
 import { cn } from '../ui';
 import { Icon, LinkButton, Photo, Pill, SectionIntro, Wrap } from './blocks';
 import { FLOW, HOME_TABS, PHOTO_CARDS, SECURITY_CARDS } from './home-data';
-import { CrmPanel, FinPanel, IaPanel, PrazosPanel } from './HomePanels';
+import ProductScreen from './ProductScreen';
+import type { ScreenId } from './screens';
 import MarketingTabs from './tabs';
 
 export function HomeIntro() {
@@ -55,26 +56,22 @@ export function PhotoCards() {
     );
 }
 
-function ModulePanel({ id }: { id: string }) {
-    if (id === 'crm') return <CrmPanel />;
-    if (id === 'fin') return <FinPanel />;
-    if (id === 'ia') return <IaPanel />;
-    return <PrazosPanel />;
-}
+/** The screen behind each tab of HOME_TABS. */
+const TAB_SCREENS: Record<string, ScreenId> = { prazos: 'calculo', crm: 'funil', fin: 'fluxo', ia: 'plano' };
 
 export function ModulesShowcase() {
     return (
         <section aria-labelledby="home-modulos" className="mk-dark py-16 lg:py-28">
             <Wrap className="flex flex-col gap-14">
                 <h2 id="home-modulos" className="mk-h mk-h2 m-0 max-w-3xl">
-                    Veja cada módulo trabalhando
+                    Veja o ActaZ por dentro
                 </h2>
                 <MarketingTabs
                     label="Módulos do ActaZ"
                     tabs={HOME_TABS}
                     skin="dark"
-                    panel={(id) => <ModulePanel id={id} />}
-                    panelClassName="min-h-[520px] overflow-x-auto rounded-[20px] bg-(--mk-page) p-5 text-(--mk-noite) sm:p-7"
+                    panel={(id) => <ProductScreen id={TAB_SCREENS[id]} />}
+                    panelClassName="flex min-h-[520px] items-center justify-center rounded-[20px] bg-(--mk-surface) p-4 text-(--mk-noite) sm:p-7"
                 />
             </Wrap>
         </section>

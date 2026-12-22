@@ -16,6 +16,7 @@ const { HOME_FAQ } = await bundle('resources/js/components/marketing/content.ts'
 const { FOOTER_GROUPS, NAV_ITEMS } = await bundle('resources/js/components/marketing/nav-data.ts', 'marketing-nav');
 const blog = await bundle('resources/js/components/marketing/blog/index.ts', 'marketing-blog');
 const FIRST_POST = blog.POSTS[0];
+const { SCREENS } = await bundle('resources/js/components/marketing/screens.ts', 'marketing-screens');
 const PAGE_NAMES = ['Home', 'Produtos', 'Solucoes', 'Clientes', 'Seguranca', 'Blog', 'BlogPost', 'Empresa', 'Contato'];
 const pages = {};
 for (const name of PAGE_NAMES) {
@@ -56,6 +57,47 @@ function jpegSize(buffer) {
         offset += 2 + length;
     }
     throw new Error('no SOF marker');
+}
+
+/** Width and height from the `ispe` box of an AVIF. */
+function avifSize(buffer) {
+    assert.equal(buffer.subarray(4, 12).toString(), 'ftypavif', 'AVIF signature');
+    const box = buffer.indexOf('ispe');
+    assert.ok(box > 0, 'ispe box');
+    return { width: buffer.readUInt32BE(box + 8), height: buffer.readUInt32BE(box + 12) };
+}
+
+/** Width and height from a lossy (VP8) WebP. */
+function webpSize(buffer) {
+    assert.equal(buffer.subarray(8, 16).toString(), 'WEBPVP8 ', 'lossy WebP signature');
+    return { width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff };
+}
+
+/** Checks both AVIF widths of one crop and returns the file names it uses. */
+function checkShot({ name, width, height }, maxBytes) {
+    return [width / 2, width].map((size) => {
+        const file = `screen-${name}-${size}.avif`;
+        const bytes = readFileSync(readRepoFile(`${IMAGES}/${file}`));
+        const actual = avifSize(bytes);
+        assert.equal(actual.width, size, `${file} width`);
+        assert.ok(Math.abs(actual.height - (height * size) / width) <= 1, `${file} height is ${actual.height}`);
+        assert.ok(bytes.length < maxBytes, `${file} is ${bytes.length} bytes`);
+        return file;
+    });
+}
+
+/** The product screens of one rendered page, as plain values (never assert on DOM nodes). */
+function screensIn(root) {
+    return [...root.querySelectorAll('figure.mk-shot')].map((figure) => {
+        const image = figure.querySelector('img');
+        return {
+            src: image.getAttribute('src').replace('/images/marketing/screen-', '').replace('.webp', ''),
+            loading: image.getAttribute('loading'),
+            caption: figure.querySelector('figcaption').textContent,
+            hidden: figure.closest('[aria-hidden="true"]') !== null,
+            controls: figure.querySelectorAll('a, button, input').length,
+        };
+    });
 }
 
 function seoFor(pageType, path, title) {
@@ -144,6 +186,36 @@ await test('social images: eight 1200×630 OG JPEGs under 300 KB, hero and photo
     const notices = readFileSync(readRepoFile('THIRD_PARTY_NOTICES'), 'utf8');
     for (const name of PHOTOS)
         assert.ok(notices.includes(`${name}.webp`), `${name} is credited in THIRD_PARTY_NOTICES`);
+});
+
+await test('product screens: two AVIF widths, a WebP fallback, the declared size and a byte budget', () => {
+    const used = new Set();
+    for (const [id, screen] of Object.entries(SCREENS)) {
+        // Full windows may weigh more than crops (issue #431).
+        const limit = (screen.name === 'inicio' ? 160 : 100) * 1024;
+        for (const file of checkShot(screen, limit)) used.add(file);
+        for (const file of screen.phone ? checkShot(screen.phone, 90 * 1024) : []) used.add(file);
+        const file = `screen-${screen.name}.webp`;
+        const size = webpSize(readFileSync(readRepoFile(`${IMAGES}/${file}`)));
+        assert.deepEqual(size, { width: screen.width, height: screen.height }, id);
+        used.add(file);
+        assert.ok(screen.alt.length > 40 && screen.title.length > 3, `${id} is described`);
+    }
+    const byName = (a, b) => a.localeCompare(b);
+    const onDisk = readdirSync(readRepoFile(IMAGES)).filter((file) => file.startsWith('screen-'));
+    assert.deepEqual(onDisk.sort(byName), [...used].sort(byName), 'no unused or missing screen file');
+});
+
+await test('product screens: captioned as fictitious data, exposed to assistive technology, lazy', async () => {
+    for (const name of PAGE_NAMES) {
+        const view = await render(name);
+        for (const screen of screensIn(view.container)) {
+            assert.ok(screen.caption.includes('Dados fictícios'), `${name}/${screen.src}`);
+            assert.equal(screen.hidden, false, `${screen.src} is not hidden`);
+            assert.equal(screen.controls, 0, `${screen.src} has no controls`);
+            assert.equal(screen.loading, screen.src === 'inicio' ? 'eager' : 'lazy', screen.src);
+        }
+    }
 });
 
 await test('JSON-LD builders: valid schema.org graph, pt-BR, absolute https URLs only', () => {
@@ -301,6 +373,10 @@ await test('Home: four-tab module switcher moves focus and selection by keyboard
     assert.equal(panel.hidden, false);
     assert.ok(panel.textContent.includes('Funil de atendimento'));
     assert.ok(panel.textContent.includes('Dados fictícios'));
+    assert.deepEqual(
+        screensIn(panel).map((screen) => screen.src),
+        ['funil'],
+    );
     await act(() => key(tabs[1], 'End'));
     assert.equal(tabs[3].getAttribute('aria-selected'), 'true');
     assert.equal(view.container.querySelectorAll('[role="tabpanel"]:not([hidden])').length, 1);
@@ -318,6 +394,9 @@ await test('Home: hero keeps the h1 and the "Solicitar demonstração" CTA goes 
     for (const link of demo) assert.equal(link.getAttribute('href'), '/contato');
     assert.ok(view.container.querySelector('header[data-tone="clear"]'), 'transparent header over the photo hero');
     assert.ok(view.container.querySelector('.mk-hero-themis'));
+    const hero = view.container.querySelector('.mk-hero-themis img');
+    assert.equal(hero.getAttribute('src'), '/images/marketing/screen-inicio.webp');
+    assert.equal(hero.getAttribute('fetchpriority'), 'high');
 });
 
 await test('Solucoes: area tabs switch and plans show "Preço sob consulta" without any price', async () => {
@@ -330,11 +409,13 @@ await test('Solucoes: area tabs switch and plans show "Preço sob consulta" with
     tabs[0].focus();
     await act(() => key(tabs[0], 'ArrowDown'));
     const panel = document.getElementById(tabs[1].getAttribute('aria-controls'));
-    assert.ok(panel.textContent.includes('Verbas rescisórias'));
-    assert.ok(panel.textContent.includes('R$ 14.431,20'));
+    assert.deepEqual(
+        screensIn(panel).map((screen) => screen.src),
+        ['trabalhista'],
+    );
 });
 
-await test('Produtos: seven modules, sides alternate, screens are decorative and anchors exist', async () => {
+await test('Produtos: seven modules, sides alternate, each with its real screen and anchors exist', async () => {
     const view = await render('Produtos');
     const sections = [...view.container.querySelectorAll('main section[id]')].filter((node) =>
         node.querySelector('h2'),
@@ -346,15 +427,35 @@ await test('Produtos: seven modules, sides alternate, screens are decorative and
     );
     const directions = modules.map((node) => node.firstElementChild.className.includes('lg:flex-row-reverse'));
     assert.deepEqual(directions, [false, true, false, true, false, true, false]);
-    for (const node of modules) {
-        const screen = node.querySelector('div[aria-hidden="true"]');
-        assert.ok(screen.querySelector('table'), `${node.id} has an illustration`);
-        assert.ok(screen.textContent.includes('Dados fictícios'));
-        assert.equal(screen.querySelector('a, button, input'), null);
-    }
+    assert.deepEqual(
+        [...modules, sections.find((node) => node.id === 'integracoes')].map((node) =>
+            screensIn(node).map((screen) => screen.src),
+        ),
+        [
+            ['calculo'],
+            ['funil'],
+            ['fluxo'],
+            ['resposta'],
+            ['documentos'],
+            ['peticao'],
+            ['portal', 'portal-celular'],
+            ['integracoes'],
+        ],
+    );
     const jump = [...view.container.querySelectorAll('nav[aria-label="Produtos nesta página"] a')];
     assert.equal(jump.length, 7);
     assert.equal(view.container.querySelectorAll('#integracoes li').length, 6);
+});
+
+await test('Seguranca: the sealed-case screen is shown and the AI step claims only what is redacted', async () => {
+    const view = await render('Seguranca');
+    assert.deepEqual(
+        screensIn(view.container).map((screen) => screen.src),
+        ['sigilo'],
+    );
+    const text = view.container.querySelector('main').textContent;
+    assert.doesNotMatch(text, /nomes, contatos e endereços removidos/);
+    assert.ok(text.includes('nomes e endereços permanecem'));
 });
 
 await test('Clientes and Empresa: no invented logos or placeholders', async () => {

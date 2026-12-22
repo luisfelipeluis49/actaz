@@ -3,8 +3,6 @@
  * property that exists in the codebase today (ADRs 0003, 0011, 0014, 0017, 0019, 0046, 0050,
  * 0051, 0075). No certification or compliance seal is claimed.
  */
-import type { PillTone } from './blocks';
-
 export const PILLARS = [
     {
         t: 'Isolamento por escritório',
@@ -34,54 +32,29 @@ export const PILLARS = [
 
 export const CONTROLS = [
     { t: 'Níveis de sigilo', d: 'Normal, confidencial e sigiloso em processos e documentos.' },
-    { t: 'Acesso emergencial', d: 'Pedidos justificados que expiram sozinhos em 24 horas.' },
+    { t: 'Acesso emergencial', d: 'Para processos confidenciais: outra pessoa aprova, e o acesso expira em 24 horas.' },
     { t: 'Dois fatores', d: 'TOTP com códigos de recuperação e bloqueio após tentativas falhas.' },
     { t: 'Segregação de funções', d: 'Quem aprova não é quem executa; revogação imediata de acesso.' },
     { t: 'Incidentes e encarregado', d: 'Registro de incidentes (LGPD Art. 48) e dados do encarregado.' },
-];
-
-export const ACCESS_LOG: { who: string; what: string; when: string; s: string; tone: PillTone }[] = [
-    {
-        who: 'Dra. M. Souza',
-        what: 'Abriu o processo 0004567 (sigiloso)',
-        when: 'hoje, 09h12',
-        s: 'Autorizada',
-        tone: 'ok',
-    },
-    {
-        who: 'R. Prado',
-        what: 'Acesso emergencial ao laudo pericial',
-        when: 'hoje, 08h40',
-        s: 'Expira em 24h',
-        tone: 'warn',
-    },
-    {
-        who: 'A. Lima',
-        what: 'Exportou relatório de clientes',
-        when: 'ontem, 17h05',
-        s: 'Com justificativa',
-        tone: 'info',
-    },
-    { who: 'C. Tavares', what: 'Tentou abrir processo sigiloso', when: 'ontem, 11h30', s: 'Negado', tone: 'gold' },
 ];
 
 export const AI_FLOW = [
     {
         kicker: 'Dados do escritório',
         title: 'Processos, documentos e financeiro',
-        text: 'Lidos pelos agentes com ferramentas somente de leitura.',
+        text: 'O que o assistente for criar ou alterar espera a aprovação de uma pessoa.',
         dark: false,
     },
     {
         kicker: 'Filtro de redação',
-        title: 'CPF, nomes, contatos e endereços removidos',
-        text: 'Antes de qualquer envio a um provedor externo.',
+        title: 'CPF, CNPJ, OAB, número do processo, e-mail e telefone viram marcadores',
+        text: 'No texto, antes do envio. É minimização, não anonimização: nomes e endereços permanecem.',
         dark: true,
     },
     {
         kicker: 'Provedor de IA',
         title: 'Recebe só o necessário para responder',
-        text: 'Cada chamada fica registrada na auditoria do escritório.',
+        text: 'O consumo de cada chamada fica registrado por escritório.',
         dark: false,
     },
 ];
