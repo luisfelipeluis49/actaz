@@ -158,7 +158,7 @@ export const filingText = {
         submit: 'Confirmar pacote',
         needsPreflight: 'Execute e aprove a pré-checagem antes de confirmar o pacote.',
         handoff:
-            'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de tentar de novo. Se o protocolo já constar nos autos, confirme o pacote novamente apenas para registrar o comprovante abaixo.',
+            'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
@@ -179,6 +179,12 @@ export const filingText = {
         title: 'Protocolo e comprovante',
         description:
             'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',
+        handoffDescription:
+            'Confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, informe o número e anexe o comprovante abaixo para arquivá-los no Cofre.',
+        submittingDescription:
+            'Envio em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
+        savedProtocolNotice: (protocol: string) =>
+            `O tribunal retornou o protocolo ${protocol}, mas houve falha ao arquivar o comprovante. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',

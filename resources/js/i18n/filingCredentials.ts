@@ -51,7 +51,7 @@ const optIn = {
     disabled: 'Desabilitada para o escritório',
     since: 'Habilitada em',
     adminDescription:
-        'Ao habilitar, advogados do escritório poderão guardar o próprio certificado A1 (e-CPF) em custódia criptografada para o protocolo automatizado.',
+        'Ao habilitar, advogados do escritório poderão guardar o próprio certificado A1 (e-CPF) em custódia criptografada. O protocolo automatizado no PJe ainda não está disponível; um certificado guardado agora não será usado até que o canal seja habilitado.',
     readOnly: 'Somente o administrador do escritório pode habilitar ou desabilitar a custódia de certificado A1.',
     enable: 'Habilitar custódia A1',
     disable: 'Desabilitar custódia A1',
@@ -161,6 +161,17 @@ const bot = {
     assistedTitle: 'Protocolo assistido',
     assistedDescription:
         'O protocolo automatizado não está disponível para este pacote no momento. Protocole a petição diretamente no portal do tribunal e registre o número do protocolo e o comprovante abaixo para arquivá-los no Cofre.',
+    handoffTitle: 'Conferência no tribunal necessária',
+    handoffDescription:
+        'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
+    submittingTitle: 'Protocolo em andamento',
+    submittingDescription:
+        'O envio está em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
+    courtCheckBlocked:
+        'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre abaixo que o protocolo não consta nos autos para liberar novo envio automático.',
+    courtCheckLabel: 'Confirmo que conferi os autos no portal do tribunal e o protocolo não consta',
+    courtCheckRequired: 'Marque a confirmação de que conferiu no tribunal antes de registrar.',
+    courtCheckSubmit: 'Registrar conferência no tribunal',
     channels: 'Canais disponíveis',
     channel: 'Canal',
     mni: 'PJe MNI 2.2.2',
@@ -181,7 +192,7 @@ const bot = {
 export const credentialsText = {
     navLabel: 'Certificados (Peticionamento)',
     pageTitle: 'Certificados para peticionamento',
-    intro: 'Cofre de certificados digitais para o protocolo automatizado no PJe. Apenas metadados são exibidos; chaves, arquivos e senhas nunca saem do cofre.',
+    intro: 'Cofre de certificados digitais para peticionamento. O protocolo automatizado no PJe ainda não está disponível; certificados cadastrados agora ficam guardados criptografados e não serão usados até que o canal seja habilitado. Apenas metadados são exibidos; chaves, arquivos e senhas nunca saem do cofre.',
     unknown: '—',
     security,
     optIn,

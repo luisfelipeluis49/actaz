@@ -239,11 +239,11 @@ async fn bot_endpoint_rejects_non_pje_court_system_and_mni_allowlist_blocks_unkn
     resp.assert_status(422);
     assert!(resp.text().contains("court_system"));
 
-    // All unverified/unhomologated entries and non-PJe courts (including TJSP 8.26) are refused by default.
+    // Unverified/unhomologated entries and non-PJe courts (including TJSP 8.26) fail before sending.
     for code in ["5.02", "8.26", "evil.example#", "5.02.attacker.test", ""] {
         assert_eq!(
             mni_endpoint_for_court(code),
-            Err(CourtFilerError::handoff("unsupported_court_endpoint"))
+            Err(CourtFilerError::failure("unsupported_court_endpoint", false))
         );
     }
     Ok(())

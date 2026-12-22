@@ -120,3 +120,8 @@ pub use refresh_legal_authorities::RefreshLegalAuthorities;
 mod refresh_federal_legislation;
 
 pub use refresh_federal_legislation::RefreshFederalLegislation;
+
+// Stalled court-filing submission recovery (#436)
+mod sweep_stalled_filing_submissions;
+
+pub use sweep_stalled_filing_submissions::SweepStalledFilingSubmissions;

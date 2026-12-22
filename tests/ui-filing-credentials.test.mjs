@@ -114,11 +114,14 @@ const CLOUD_FIELDS = {
     credential_ref: 'ref-abc',
 };
 
-await test('cloud A3: shown as unavailable by default because it requires a provider account', async () => {
+await test('cloud A3: shown as unavailable by default and copy never promises live PJe filing', async () => {
     await renderCredentials();
     assert.match(text('[data-enroll="cloud_a3"]') ?? '', /Indisponível no momento/);
     assert.match(text('[data-cred="cloud-a3-unavailable"]') ?? '', /conta de integrador em um provedor/);
     assert.equal(Boolean(buttonByText('Cadastrar A3 em nuvem')), false);
+    assert.match(document.body.textContent, /protocolo automatizado no PJe ainda não está disponível/i);
+    assert.match(document.body.textContent, /não serão usados até que o canal seja habilitado/i);
+    assert.match(document.body.textContent, /não será usado até que o canal seja habilitado/i);
 });
 
 await test('cloud A3: when available, enrollment requires explicit consent and posts the signHash payload', async () => {
@@ -291,7 +294,32 @@ await test('bot panel: unavailable channels explain assisted filing in plain tex
     await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(42, { kind: 'a1_pfx' })] }) });
     assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Disponível depois da confirmação/);
     await renderShow({ ...READY, status: 'handoff_required' }, { bot_filing: bot });
-    assert.match(document.body.textContent, /confira no tribunal antes de tentar de novo/);
+    assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i);
+    assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
+    assert.ok(Boolean($('[data-filing="receipt-form"]')), 'receipt form stays available directly on handoff');
+    await renderShow({ ...READY, status: 'submitting' }, { bot_filing: bot });
+    assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i);
+    assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
+    assert.equal(Boolean($('[data-filing="receipt-form"]')), false);
+    await renderShow({ ...READY, status: 'handoff_required', protocol_number: 'MNI-SAVED-999' }, { bot_filing: bot });
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-SAVED-999/);
+    assert.equal($('[data-filing="receipt-form"] [name="protocol_number"]').value, 'MNI-SAVED-999');
+    await renderShow(
+        { ...READY, handoff_requires_court_check: true },
+        { bot_filing: botFiling({ available_channels: ['pje_mni'] }) },
+    );
+    assert.equal(Boolean($('[data-filing="bot-form"]')), false);
+    const checkForm = $('[data-filing="court-check-form"]');
+    assert.ok(Boolean(checkForm));
+    await act(() => checkForm.querySelector('[name="confirmed_absent"]').click());
+    await act(() => checkForm.requestSubmit());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/peticionamento/5/confirmar-conferencia-tribunal',
+            { revision: 4, confirmed_absent: true },
+        ],
+    ]);
     await renderShow(READY);
     assert.equal(Boolean($('section[aria-labelledby="filing-bot"]')), false);
 });

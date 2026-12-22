@@ -16,7 +16,9 @@ mod read;
 mod write;
 
 pub use read::{index, show};
-pub use write::{attach, cancel, confirm, detach, double_check, preflight, store, submit, submit_bot};
+pub use write::{
+    attach, cancel, confirm, confirm_court_check, detach, double_check, preflight, store, submit, submit_bot,
+};
 
 #[derive(Serialize)]
 pub struct OptionItem {

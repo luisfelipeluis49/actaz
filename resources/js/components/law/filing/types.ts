@@ -108,6 +108,10 @@ export interface PackageDetail {
     filing_proof_id: number | null;
     receipt_vault_document_id: number | null;
     receipt_download_url: string | null;
+    handoff_requires_court_check?: boolean;
+    court_checked_by_user_id?: number | null;
+    court_checked_by_name?: string | null;
+    court_checked_at?: string | null;
     revision: number;
     created_at: string;
     updated_at: string;

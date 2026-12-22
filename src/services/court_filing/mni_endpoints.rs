@@ -161,8 +161,10 @@ pub fn verified_mni_endpoint_for_court(court_code: &str) -> Option<&'static str>
 }
 
 /// Production endpoint lookup for `PjeMniCourtFiler`: refuses unverified, unhomologated, or unknown courts.
+/// Never hands off ("confira no tribunal") because no request has left the server.
 pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFilerError> {
-    verified_mni_endpoint_for_court(court_code).ok_or_else(|| CourtFilerError::handoff("unsupported_court_endpoint"))
+    verified_mni_endpoint_for_court(court_code)
+        .ok_or_else(|| CourtFilerError::failure("unsupported_court_endpoint", false))
 }
 
 /// True only when `url` exactly matches an enabled HTTPS entry in `PJE_MNI_ENDPOINTS`.

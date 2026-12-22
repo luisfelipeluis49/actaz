@@ -101,6 +101,10 @@ pub struct FilingPackage {
     pub filing_proof_id: Option<i64>,
     pub receipt_vault_document_id: Option<i64>,
     #[default]
+    pub handoff_requires_court_check: bool,
+    pub court_checked_by_user_id: Option<i64>,
+    pub court_checked_at: Option<Timestamp>,
+    #[default]
     pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
