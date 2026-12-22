@@ -16,3 +16,14 @@ The screenshots were taken with the cookie notice dismissed and the chatbot clos
 | `/privacidade` | [1440](privacidade-desktop.jpg) | [768](privacidade-tablet.jpg) | [375](privacidade-mobile.jpg) |
 
 `chatbot-mobile.jpg` shows the website assistant at 375px with live Gemini answers (ADR 0010): one question about a practice area, and one asking for a case estimate, which it declines and hands off to the team.
+
+## ERP movement (#391)
+
+Captured from the demo database (fictional records) on 2026-12-21 at 1440 × 900. The two strips stop the movement at the time written above each frame.
+
+| Picture | Shows |
+| --- | --- |
+| [before-after.jpg](erp-movement/before-after.jpg) | Processos and Agenda, before and after |
+| [dark.jpg](erp-movement/dark.jpg) | The same two screens in the dark theme |
+| [button-to-form.jpg](erp-movement/button-to-form.jpg) | "Nova tarefa" becomes its form |
+| [row-to-page.jpg](erp-movement/row-to-page.jpg) | A case in the list becomes its page |
