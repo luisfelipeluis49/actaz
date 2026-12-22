@@ -1,4 +1,11 @@
 //! X.509 v3 metadata extraction and ICP-Brasil A1 shape validation (#439, #436).
+//!
+//! Validates certificate shape (X.509 v3, non-CA end-entity, `KeyUsage::DigitalSignature`),
+//! owner CPF/CNPJ in ICP-Brasil SubjectAltName OtherName (`2.16.76.1.3.1` / `2.16.76.1.3.3`),
+//! and validity dates. Does NOT verify the ICP-Brasil trust chain or CRL/OCSP revocation;
+//! the receiving tax authority or court portal validates chain trust and revocation.
+
+use std::fmt;
 
 use const_oid::ObjectIdentifier;
 use const_oid::db::rfc4519::CN;
@@ -22,11 +29,21 @@ pub const OID_ICP_BRASIL_PF_DATA: ObjectIdentifier = ObjectIdentifier::new_unwra
 pub const OID_ICP_BRASIL_CNPJ: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.76.1.3.3");
 
 /// Tax identifier carried inside an ICP-Brasil SubjectAltName OtherName extension.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// Redacted in `Debug` so CPF/CNPJ digits never leak into logs or panic traces.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "digits", rename_all = "snake_case")]
 pub enum IcpBrasilTaxId {
     Cpf(String),
     Cnpj(String),
+}
+
+impl fmt::Debug for IcpBrasilTaxId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cpf(_) => f.write_str("Cpf([REDACTED])"),
+            Self::Cnpj(_) => f.write_str("Cnpj([REDACTED])"),
+        }
+    }
 }
 
 impl IcpBrasilTaxId {
@@ -51,8 +68,9 @@ impl IcpBrasilTaxId {
     }
 }
 
-/// Public, non-secret metadata parsed from an ICP-Brasil A1 certificate and its chain.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Metadata parsed from an ICP-Brasil A1 certificate and its chain.
+/// `Debug` redacts holder name and tax identifier to avoid leaking PII into logs.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CertificateInfo {
     pub holder_cn: String,
     pub issuer_cn: Option<String>,
@@ -63,6 +81,21 @@ pub struct CertificateInfo {
     pub leaf_fingerprint_sha256: String,
     pub leaf_der: Vec<u8>,
     pub chain_der: Vec<Vec<u8>>,
+}
+
+impl fmt::Debug for CertificateInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CertificateInfo")
+            .field("holder_cn", &"[REDACTED]")
+            .field("issuer_cn", &self.issuer_cn)
+            .field("serial_number", &self.serial_number)
+            .field("not_before", &self.not_before)
+            .field("not_after", &self.not_after)
+            .field("tax_id", &self.tax_id)
+            .field("leaf_fingerprint_sha256", &self.leaf_fingerprint_sha256)
+            .field("chain_len", &self.chain_der.len())
+            .finish()
+    }
 }
 
 impl CertificateInfo {
@@ -90,7 +123,7 @@ impl CertificateInfo {
     }
 }
 
-/// Parses and validates an ICP-Brasil end-entity X.509 v3 certificate and attaches its chain.
+/// Parses and validates an ICP-Brasil end-entity X.509 v3 certificate shape and attaches its chain.
 pub fn parse_icp_brasil_certificate(
     leaf_der: Vec<u8>,
     chain_der: Vec<Vec<u8>>,
@@ -117,6 +150,15 @@ pub fn parse_icp_brasil_certificate(
         leaf_der,
         chain_der,
     })
+}
+
+/// Returns the DER-encoded SubjectPublicKeyInfo of an X.509 certificate for key-pair matching.
+pub(crate) fn extract_spki_der(cert_der: &[u8]) -> Result<Vec<u8>, CertificateError> {
+    let cert = Certificate::from_der(cert_der).map_err(|_| CertificateError::InvalidCertificate)?;
+    cert.tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .map_err(|_| CertificateError::InvalidCertificate)
 }
 
 /// Returns true if the DER-encoded X.509 certificate has `BasicConstraints.ca == true`.
@@ -180,17 +222,15 @@ fn extract_icp_brasil_tax_id(cert: &Certificate) -> Result<IcpBrasilTaxId, Certi
 
 fn decode_cnpj_other_name(any: &der::Any) -> Option<String> {
     let raw = decode_other_name_text(any)?;
-    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-    (digits.len() == 14).then_some(digits)
+    crate::support::br_documents::parse_cnpj(&raw)
 }
 
 fn decode_cpf_other_name(any: &der::Any) -> Option<String> {
     let raw = decode_other_name_text(any)?;
-    if raw.len() >= 19 {
-        let slice = &raw[8..19];
-        if slice.bytes().all(|b| b.is_ascii_digit()) {
-            return Some(slice.to_owned());
-        }
+    if let Some(slice) = raw.get(8..19)
+        && slice.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some(slice.to_owned());
     }
     let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
     (digits.len() == 11).then_some(digits)

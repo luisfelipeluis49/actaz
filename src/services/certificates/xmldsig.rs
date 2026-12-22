@@ -2,14 +2,17 @@
 //!
 //! Produces prefix-free `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">` blocks with
 //! `EndCertOnly` `<X509Certificate>` matching the Sistema Nacional NFS-e (avoiding error `E1228`)
-//! and municipal web service manuals.
+//! and municipal web service manuals (including São Paulo SOAP requests with root `xmlns:xsi`/`xmlns:xsd`).
 
 use base64::Engine;
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
-use super::c14n::{canonicalize_element, canonicalize_fragment};
+use super::c14n::{
+    canonicalize_node, expected_reference_uri, find_direct_signature_for_uri, find_unique_target_element,
+    parse_xml_safe,
+};
 use super::error::CertificateError;
 use super::pfx::LoadedA1Certificate;
 
@@ -43,29 +46,75 @@ impl XmlSignatureAlgorithm {
     }
 }
 
-/// Signs `xml` with an Enveloped XMLDSig targeting the element whose `Id` matches `target_id`
-/// (or the root element when `target_id` is empty).
+/// Signs `xml` with an Enveloped XMLDSig targeting the unique element whose unnamespaced
+/// `Id`/`ID`/`id` matches `target_id` (or the root element when `target_id` is empty).
 ///
-/// Inserts `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">...</Signature>` immediately
-/// after the signed element (or right before the root closing tag when `target_id` is empty).
+/// Canonicalizes `<SignedInfo>` inside the full ancestor context at the insertion point so
+/// inherited namespaces (`xmlns:xsi`, `xmlns:xsd`, etc.) and `xml:*` attributes match inclusive
+/// W3C C14N 1.0 verifiers. Already-signed sibling or child elements are preserved.
 pub fn sign_xml_enveloped(
     cert: &LoadedA1Certificate,
     xml: &str,
     target_id: &str,
     algorithm: XmlSignatureAlgorithm,
 ) -> Result<String, CertificateError> {
-    let canonical_target = canonicalize_element(xml, target_id, true)?;
+    let doc = parse_xml_safe(xml)?;
+    let target = find_unique_target_element(&doc, target_id)?;
+    let expected_uri = expected_reference_uri(target_id);
+    let insertion_offset = resolve_insertion_offset(xml, &doc, target, &expected_uri)?;
+    let canonical_target = canonicalize_node(target, None);
     let digest_b64 = compute_digest_b64(canonical_target.as_bytes(), algorithm);
-    let signed_info_with_ns = build_signed_info(target_id, &digest_b64, algorithm, true);
-    let canonical_signed_info = canonicalize_fragment(&signed_info_with_ns)?;
+    let signed_info_inner = build_signed_info(&expected_uri, &digest_b64, algorithm);
+    let canonical_signed_info = canonicalize_signed_info_in_context(xml, insertion_offset, &signed_info_inner)?;
     let signature_bytes = sign_bytes(cert, canonical_signed_info.as_bytes(), algorithm)?;
     let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature_bytes);
     let cert_b64 = base64::engine::general_purpose::STANDARD.encode(&cert.info().leaf_der);
-    let signed_info_inner = build_signed_info(target_id, &digest_b64, algorithm, false);
     let signature_block = format!(
         "<Signature xmlns=\"{XMLDSIG_NS}\">{signed_info_inner}<SignatureValue>{signature_b64}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo></Signature>"
     );
-    insert_signature_block(xml, target_id, &signature_block)
+    Ok(splice_at(xml, insertion_offset, &signature_block))
+}
+
+fn canonicalize_signed_info_in_context(
+    xml: &str,
+    insertion_offset: usize,
+    signed_info_inner: &str,
+) -> Result<String, CertificateError> {
+    let probe_sig = format!("<Signature xmlns=\"{XMLDSIG_NS}\">{signed_info_inner}</Signature>");
+    let probe_xml = splice_at(xml, insertion_offset, &probe_sig);
+    let probe_end = insertion_offset + probe_sig.len();
+    let probe_doc = parse_xml_safe(&probe_xml)?;
+    let signed_info_node = probe_doc
+        .descendants()
+        .find(|n| {
+            n.is_element()
+                && n.range().start >= insertion_offset
+                && n.range().end <= probe_end
+                && n.tag_name().name() == "SignedInfo"
+                && n.tag_name().namespace() == Some(XMLDSIG_NS)
+        })
+        .ok_or(CertificateError::UnsupportedXmlStructure)?;
+    Ok(canonicalize_node(signed_info_node, None))
+}
+
+fn resolve_insertion_offset(
+    xml: &str,
+    doc: &Document<'_>,
+    target: Node<'_, '_>,
+    expected_uri: &str,
+) -> Result<usize, CertificateError> {
+    if target == doc.root_element() {
+        if find_direct_signature_for_uri(target, expected_uri).is_some() {
+            return Err(CertificateError::AlreadySigned);
+        }
+        return root_closing_tag_offset(xml, target.range().end);
+    }
+    if let Some(parent) = target.parent_element()
+        && find_direct_signature_for_uri(parent, expected_uri).is_some()
+    {
+        return Err(CertificateError::AlreadySigned);
+    }
+    Ok(target.range().end)
 }
 
 fn compute_digest_b64(bytes: &[u8], algorithm: XmlSignatureAlgorithm) -> String {
@@ -87,26 +136,11 @@ fn sign_bytes(
     }
 }
 
-fn build_signed_info(
-    target_id: &str,
-    digest_b64: &str,
-    algorithm: XmlSignatureAlgorithm,
-    include_xmlns: bool,
-) -> String {
-    let open = if include_xmlns {
-        format!("<SignedInfo xmlns=\"{XMLDSIG_NS}\">")
-    } else {
-        "<SignedInfo>".to_owned()
-    };
-    let reference_uri = if target_id.is_empty() {
-        String::new()
-    } else {
-        format!("#{target_id}")
-    };
+fn build_signed_info(reference_uri: &str, digest_b64: &str, algorithm: XmlSignatureAlgorithm) -> String {
     let sig_uri = algorithm.signature_method_uri();
     let dig_uri = algorithm.digest_method_uri();
     format!(
-        "{open}<CanonicalizationMethod Algorithm=\"{C14N_URI}\"></CanonicalizationMethod>\
+        "<SignedInfo><CanonicalizationMethod Algorithm=\"{C14N_URI}\"></CanonicalizationMethod>\
 <SignatureMethod Algorithm=\"{sig_uri}\"></SignatureMethod>\
 <Reference URI=\"{reference_uri}\"><Transforms>\
 <Transform Algorithm=\"{ENVELOPED_URI}\"></Transform>\
@@ -116,35 +150,14 @@ fn build_signed_info(
     )
 }
 
-fn insert_signature_block(xml: &str, target_id: &str, signature_block: &str) -> Result<String, CertificateError> {
-    let doc = Document::parse(xml).map_err(|err| CertificateError::XmlParseFailed(err.to_string()))?;
-    let insertion_offset = if target_id.is_empty() {
-        root_closing_tag_offset(xml, doc.root_element().range().end)?
-    } else {
-        let target = doc
-            .descendants()
-            .find(|node| {
-                node.is_element()
-                    && (node.attribute("Id") == Some(target_id)
-                        || node.attribute("ID") == Some(target_id)
-                        || node.attribute("id") == Some(target_id))
-            })
-            .ok_or_else(|| CertificateError::XmlElementNotFound(target_id.to_owned()))?;
-        if target == doc.root_element() {
-            root_closing_tag_offset(xml, target.range().end)?
-        } else {
-            target.range().end
-        }
-    };
-    let mut out = String::with_capacity(xml.len() + signature_block.len());
-    out.push_str(&xml[..insertion_offset]);
-    out.push_str(signature_block);
-    out.push_str(&xml[insertion_offset..]);
-    Ok(out)
+fn splice_at(xml: &str, offset: usize, snippet: &str) -> String {
+    let mut out = String::with_capacity(xml.len() + snippet.len());
+    out.push_str(&xml[..offset]);
+    out.push_str(snippet);
+    out.push_str(&xml[offset..]);
+    out
 }
 
 fn root_closing_tag_offset(xml: &str, end: usize) -> Result<usize, CertificateError> {
-    xml[..end]
-        .rfind("</")
-        .ok_or_else(|| CertificateError::XmlParseFailed("root element has no closing tag".to_owned()))
+    xml[..end].rfind("</").ok_or(CertificateError::UnsupportedXmlStructure)
 }
