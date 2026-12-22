@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { Button, Card } from '../../../components/ui';
 import { MonthRangeFields } from '../../../components/finance/part-a/MonthRangeFields';
-import { Notice, PageHeader } from '../../../components/finance/part-a/shared';
+import { Notice } from '../../../components/finance/part-a/shared';
 
 type Props = {
     firm: { name: string };
@@ -74,24 +74,31 @@ function ExportPeriodForm({ from, until }: { from: string; until: string }) {
     );
 }
 
+function ExportIntro({ recognition }: { recognition: string }) {
+    return (
+        <>
+            <p>
+                Para o contador: selecione o período e baixe cada CSV. Todos os valores são inteiros em centavos de BRL;
+                o README descreve as colunas. Campos textuais têm escape de fórmulas.
+            </p>
+            <p>
+                Base fiscal ativa para orçado e realizado:{' '}
+                <strong className="text-foreground">{recognition === 'caixa' ? 'caixa' : 'competência'}.</strong>
+            </p>
+        </>
+    );
+}
+
 export default function FinanceExport({ firm, from, until, zip_available, recognition, formats }: Props) {
     const query = `from=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}`;
     return (
-        <ErpLayout firmName={firm.name} title="Exportação contábil" compact>
+        <ErpLayout
+            firmName={firm.name}
+            title="Exportação contábil"
+            description={<ExportIntro recognition={recognition} />}
+        >
             <Head title="Exportação contábil · ActaZ" />
-            <main className="mx-auto max-w-4xl space-y-6">
-                <PageHeader title="Exportação para o contador">
-                    <p className="text-sm text-foreground-muted">
-                        Selecione o período e baixe cada CSV. Todos os valores são inteiros em centavos de BRL; o README
-                        descreve as colunas. Campos textuais têm escape de fórmulas.
-                    </p>
-                    <p className="text-sm text-foreground-muted">
-                        Base fiscal ativa para orçado e realizado:{' '}
-                        <strong className="text-foreground">
-                            {recognition === 'caixa' ? 'caixa' : 'competência'}.
-                        </strong>
-                    </p>
-                </PageHeader>
+            <div className="space-y-6">
                 <ExportPeriodForm from={from} until={until} />
                 {!zip_available && (
                     <Notice tone="warning">
@@ -101,7 +108,7 @@ export default function FinanceExport({ firm, from, until, zip_available, recogn
                     </Notice>
                 )}
                 <ExportFiles formats={formats} query={query} />
-            </main>
+            </div>
         </ErpLayout>
     );
 }

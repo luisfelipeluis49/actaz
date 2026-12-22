@@ -1,7 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { Notice } from '../../../components/finance/part-b/Notice';
-import { Button, buttonClasses, Card } from '../../../components/ui';
+import { Button, Card } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { paymentChargeText as t } from '../../../i18n/finance';
 
@@ -28,31 +28,29 @@ function CopyButton({ token }: { token: string }) {
     );
 }
 
+const back = (
+    <Link className="ax-focus-ring rounded-control underline underline-offset-4" href="/erp/financeiro/cobrancas">
+        {t.backToCharges}
+    </Link>
+);
+
 export default function WebhookToken({ firm, token, webhook_url }: Props) {
     return (
-        <ErpLayout firmName={firm.name} title={t.tokenTitle} compact>
+        <ErpLayout firmName={firm.name} title={t.tokenTitle} lead={back}>
             <Head title={`${t.tokenTitle} · ActaZ`} />
-            <main className="mx-auto grid max-w-3xl gap-4 p-4">
-                <Card as="section" aria-labelledby="webhook-token-title" className="grid gap-3 p-5">
-                    <h1 id="webhook-token-title" className="font-serif text-2xl text-foreground">
-                        {t.tokenTitle}
-                    </h1>
-                    <Notice tone="warning">{t.tokenNotice}</Notice>
-                    <label className="grid gap-1 text-sm font-medium text-foreground">
-                        {t.notificationUrl}
-                        <code className={codeClass}>{webhook_url}</code>
-                    </label>
-                    <label className="grid gap-1 text-sm font-medium text-foreground">
-                        {t.token}
-                        <code className={codeClass}>{token}</code>
-                    </label>
-                    <CopyButton token={token} />
-                    <p className="text-sm text-foreground-muted">{t.tokenOneTime}</p>
-                    <Link className={buttonClasses('secondary', 'lg')} href="/erp/financeiro/cobrancas">
-                        {t.backToCharges}
-                    </Link>
-                </Card>
-            </main>
+            <Card as="section" aria-label={t.tokenTitle} className="grid max-w-3xl gap-3 p-5">
+                <Notice tone="warning">{t.tokenNotice}</Notice>
+                <label className="grid gap-1 text-sm font-medium text-foreground">
+                    {t.notificationUrl}
+                    <code className={codeClass}>{webhook_url}</code>
+                </label>
+                <label className="grid gap-1 text-sm font-medium text-foreground">
+                    {t.token}
+                    <code className={codeClass}>{token}</code>
+                </label>
+                <CopyButton token={token} />
+                <p className="text-sm text-foreground-muted">{t.tokenOneTime}</p>
+            </Card>
         </ErpLayout>
     );
 }

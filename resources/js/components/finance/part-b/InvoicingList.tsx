@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { useSingleFlight } from '../../../lib/useSingleFlight';
 import {
     Badge,
     type BadgeTone,
@@ -79,6 +80,22 @@ function InvoiceFilters({ filters }: { filters: InvoicingFilters }) {
     );
 }
 
+function RemoveDraft({ invoiceId }: { invoiceId: number }) {
+    const { run, sending } = useSingleFlight();
+    const remove = () =>
+        void run((done) =>
+            router.delete(`/erp/financeiro/faturamento/${invoiceId}`, {
+                preserveScroll: true,
+                onFinish: done,
+            }),
+        );
+    return (
+        <Button variant="secondary" disabled={sending} onClick={remove}>
+            {text.removeDraft}
+        </Button>
+    );
+}
+
 function DraftActions({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
     const preview = props.withholdingPreviews?.[invoice.id];
     const forClient = <T extends { client_id: number }>(rows: T[]) =>
@@ -100,12 +117,7 @@ function DraftActions({ invoice, props }: { invoice: Invoice; props: InvoiceList
                 legalForm={props.legalForm}
                 today={props.today}
             />
-            <Button
-                variant="secondary"
-                onClick={() => router.delete(`/erp/financeiro/faturamento/${invoice.id}`, { preserveScroll: true })}
-            >
-                {text.removeDraft}
-            </Button>
+            <RemoveDraft invoiceId={invoice.id} />
         </>
     );
 }

@@ -1,7 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { useState } from 'react';
-import { Notice, PageTitle } from '../../../components/finance/part-b/Notice';
+import { Notice } from '../../../components/finance/part-b/Notice';
 import {
     type RetentionClient,
     RetentionSettings,
@@ -41,16 +41,13 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
     const [open, setOpen] = useState(tax_proceeding[0]);
     const { submit, updateClient } = useRetentionActions(open);
     return (
-        <ErpLayout firmName={firm.name} title="Retenção documental" compact>
+        <ErpLayout
+            firmName={firm.name}
+            title="Retenção documental e fiscal"
+            description="Documentos financeiros e fiscais ficam retidos até 31/12 do quinto ano contado da regra tributária aplicável. Um processo fiscal aberto suspende qualquer exclusão."
+        >
             <Head title="Retenção documental · ActaZ" />
-            <main className="mx-auto max-w-6xl space-y-6">
-                <header className="space-y-2">
-                    <PageTitle>Retenção documental e fiscal</PageTitle>
-                    <p className="text-sm text-foreground-muted">
-                        Documentos financeiros e fiscais ficam retidos até 31/12 do quinto ano contado da regra
-                        tributária aplicável. Um processo fiscal aberto suspende qualquer exclusão.
-                    </p>
-                </header>
+            <div className="space-y-6">
                 <RetentionSettings
                     open={open}
                     setOpen={setOpen}
@@ -68,7 +65,7 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
                     </h2>
                     <RetentionTable clients={clients} canManage={can_manage} onSubmit={updateClient} />
                 </section>
-            </main>
+            </div>
         </ErpLayout>
     );
 }

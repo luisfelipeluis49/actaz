@@ -1,5 +1,5 @@
-import { Form, Head } from '@inertiajs/react';
-import { Notice, PageTitle } from '../../../components/finance/part-b/Notice';
+import { Form, Head, Link } from '@inertiajs/react';
+import { Notice } from '../../../components/finance/part-b/Notice';
 import { Button, Card, FormField, Input, Select } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { billingModeLabels } from '../../../i18n/timesheets';
@@ -91,11 +91,18 @@ function ConfigForm({ legal_case, config, bands, overrides }: Omit<Props, 'firm'
 }
 
 export default function BillingConfig({ firm, legal_case, config, bands, overrides, warning }: Props) {
+    const back = (
+        <Link
+            className="ax-focus-ring rounded-control underline underline-offset-4"
+            href={`/erp/juridico/cases/${legal_case.id}`}
+        >
+            ← Voltar ao processo
+        </Link>
+    );
     return (
-        <ErpLayout firmName={firm.name} title="Cobrança do processo" compact>
+        <ErpLayout firmName={firm.name} title={`Cobrança: ${legal_case.title}`} lead={back}>
             <Head title="Cobrança do processo" />
-            <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-                <PageTitle>Cobrança: {legal_case.title}</PageTitle>
+            <div className="max-w-3xl space-y-5">
                 {warning && (
                     <Notice role="status" tone="warning">
                         Atenção: há mais de uma tarifa contratada. O relatório mascarado deve mostrar subtotais por
@@ -103,7 +110,7 @@ export default function BillingConfig({ firm, legal_case, config, bands, overrid
                     </Notice>
                 )}
                 <ConfigForm legal_case={legal_case} config={config} bands={bands} overrides={overrides} />
-            </main>
+            </div>
         </ErpLayout>
     );
 }

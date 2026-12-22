@@ -6,10 +6,9 @@ import ErpLayout from '../../../layouts/ErpLayout';
 
 export default function ChecklistTemplates({ firm, templates }: { firm: { name: string }; templates: Template[] }) {
     return (
-        <ErpLayout firmName={firm.name} title={text.templates}>
+        <ErpLayout firmName={firm.name} title={text.templates} description={text.templateHelp}>
             <Head title={text.templates} />
-            <div className="mx-auto max-w-4xl space-y-4">
-                <p className="text-sm text-foreground-muted">{text.templateHelp}</p>
+            <div className="max-w-4xl space-y-4">
                 {templates.map((template) => (
                     <details
                         key={template.id}

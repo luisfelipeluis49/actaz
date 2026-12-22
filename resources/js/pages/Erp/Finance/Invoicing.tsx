@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { IssSettingsForm } from '../../../components/finance/part-b/InvoicingForms';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
@@ -14,8 +14,6 @@ import type {
     RestrictedRow,
     WithholdingPreview,
 } from '../../../components/finance/part-b/invoicing-types';
-import { PageTitle } from '../../../components/finance/part-b/Notice';
-import { buttonClasses } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { invoicingText as text } from '../../../i18n/invoicing';
 
@@ -78,21 +76,6 @@ function useDraftQueue(props: Props) {
     return { create, selection, creating, submitDraft };
 }
 
-function PageHeader() {
-    return (
-        <header className="grid gap-3 sm:flex sm:items-end sm:justify-between">
-            <div>
-                <p className="text-sm text-foreground-muted">{text.finance}</p>
-                <PageTitle>{text.title}</PageTitle>
-                <p className="mt-1 text-sm text-foreground-muted">{text.subtitle}</p>
-            </div>
-            <Link className={buttonClasses('secondary')} href="/erp/financeiro">
-                {text.backToFinance}
-            </Link>
-        </header>
-    );
-}
-
 function InvoiceList({ props }: { props: Props }) {
     const defaultCategory = props.categories.find(
         (category) => category.code === 'honorarios_contratuais' && category.active,
@@ -118,10 +101,9 @@ function InvoiceList({ props }: { props: Props }) {
 export default function InvoicingPage(props: Props) {
     const { create, selection, creating, submitDraft } = useDraftQueue(props);
     return (
-        <ErpLayout firmName={props.firm.name} title={text.title} compact>
+        <ErpLayout firmName={props.firm.name} title={text.title} description={text.subtitle}>
             <Head title={text.title} />
-            <main className="mx-auto grid max-w-7xl gap-8 px-4 py-6 sm:px-6">
-                <PageHeader />
+            <div className="grid gap-6">
                 {props.can_manage && (
                     <IssSettingsForm retentionBps={props.iss_retention_bps} issFixo={props.iss_fixo} />
                 )}
@@ -142,7 +124,7 @@ export default function InvoicingPage(props: Props) {
                     />
                 )}
                 <InvoiceList props={props} />
-            </main>
+            </div>
         </ErpLayout>
     );
 }

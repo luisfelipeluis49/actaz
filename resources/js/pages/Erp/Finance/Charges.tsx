@@ -1,7 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { paymentChargeText as t } from '../../../i18n/finance';
-import { linkButton, Notice, PageHeader } from '../../../components/finance/part-a/shared';
+import { Notice } from '../../../components/finance/part-a/shared';
 import { BoletoGateSection } from '../../../components/finance/part-a/charges/BoletoGateSection';
 import { ChargeCreateSection, PayerDocumentsSection } from '../../../components/finance/part-a/charges/ChargeForms';
 import { ChargesListSection, InboxErrorsSection } from '../../../components/finance/part-a/charges/ChargesTables';
@@ -26,6 +26,8 @@ type Props = {
     inbox_errors: InboxError[];
 };
 
+const backLink = 'ax-focus-ring rounded-control underline underline-offset-4';
+
 function contactsOf(titles: ChargeableTitle[]) {
     const contactTitles = new Map<number, string>();
     for (const title of titles) {
@@ -38,26 +40,6 @@ function orderTitles(titles: ChargeableTitle[], selectedTitleId: number | null) 
     return selectedTitleId
         ? [...titles].sort((a, b) => Number(b.id === selectedTitleId) - Number(a.id === selectedTitleId))
         : titles;
-}
-
-function ChargesHeader() {
-    return (
-        <PageHeader
-            eyebrow={t.finance}
-            title={t.pageTitle}
-            navLabel={t.financeNavigation}
-            nav={
-                <>
-                    <Link className={linkButton} href="/erp/financeiro">
-                        {t.financialOverview}
-                    </Link>
-                    <Link className={linkButton} href="/erp/financeiro/titulos?kind=receber">
-                        {t.receivables}
-                    </Link>
-                </>
-            }
-        />
-    );
 }
 
 function ChargesNotices({ flashToast, connection }: { flashToast: string | null; connection: Connection | null }) {
@@ -77,27 +59,38 @@ function ChargesNotices({ flashToast, connection }: { flashToast: string | null;
     );
 }
 
+/** Provider connection and boleto release (administrators only). */
+function ProviderSections({ connection, webhook_url: webhookUrl, accounts }: Props) {
+    const activeBankAccounts = accounts.filter((account) => account.active && account.kind === 'banco');
+    return (
+        <>
+            <ConnectionSection
+                connection={connection}
+                webhookUrl={webhookUrl}
+                activeBankAccounts={activeBankAccounts}
+            />
+            {connection?.status === 'active' && <BoletoGateSection connection={connection} />}
+        </>
+    );
+}
+
 export default function PaymentCharges(props: Props) {
     const { firm, administrator, connection, titles, charges } = props;
     const { props: page } = usePage<{ auth?: { permissions?: string[] }; flash?: Record<string, unknown> }>();
     const canManage = page.auth?.permissions?.includes('finance.manage') ?? false;
     const flashToast = typeof page.flash?.toast === 'string' ? page.flash.toast : null;
-    const activeBankAccounts = props.accounts.filter((account) => account.active && account.kind === 'banco');
     const contactTitles = contactsOf(titles);
+    const back = (
+        <Link className={backLink} href="/erp/financeiro/titulos?kind=receber">
+            ← {t.receivables}
+        </Link>
+    );
     return (
-        <ErpLayout firmName={firm.name} title={t.pageTitle} compact>
+        <ErpLayout firmName={firm.name} title={t.pageTitle} lead={back}>
             <Head title={`${t.pageTitle} · ActaZ`} />
-            <main className="mx-auto grid max-w-7xl gap-6 p-2 sm:p-4">
-                <ChargesHeader />
+            <div className="space-y-6">
                 <ChargesNotices flashToast={flashToast} connection={connection} />
-                {administrator && (
-                    <ConnectionSection
-                        connection={connection}
-                        webhookUrl={props.webhook_url}
-                        activeBankAccounts={activeBankAccounts}
-                    />
-                )}
-                {administrator && connection?.status === 'active' && <BoletoGateSection connection={connection} />}
+                {administrator && <ProviderSections {...props} />}
                 {canManage && (
                     <ChargeCreateSection
                         titles={titles}
@@ -109,7 +102,7 @@ export default function PaymentCharges(props: Props) {
                 {canManage && contactTitles.size > 0 && <PayerDocumentsSection contacts={contactTitles} />}
                 <ChargesListSection charges={charges} canManage={canManage} />
                 {administrator && <InboxErrorsSection items={props.inbox_errors} />}
-            </main>
+            </div>
         </ErpLayout>
     );
 }

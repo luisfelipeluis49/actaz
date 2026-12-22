@@ -1,6 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 
-import { Badge, Button, buttonClasses, Card, cn } from '../ui';
+import { Badge, Button, buttonClasses, Card, cn, SegmentedLinks } from '../ui';
 import {
     formatDateTimeBR,
     type InAppNotification,
@@ -47,23 +47,12 @@ export function InboxHeader({ unreadCount }: { unreadCount: number }) {
 }
 
 export function FilterBar({ filter }: { filter: NotificationFilter }) {
-    return (
-        <nav aria-label="Filtrar notificações" className="flex gap-2">
-            {FILTERS.map((option) => {
-                const current = option.value === filter;
-                return (
-                    <Link
-                        key={option.value}
-                        href={inboxUrl(option.value)}
-                        aria-current={current ? 'page' : undefined}
-                        className={buttonClasses(current ? 'primary' : 'secondary', 'sm')}
-                    >
-                        {option.label}
-                    </Link>
-                );
-            })}
-        </nav>
-    );
+    const items = FILTERS.map((option) => ({
+        href: inboxUrl(option.value),
+        label: option.label,
+        current: option.value === filter,
+    }));
+    return <SegmentedLinks label="Filtrar notificações" name="notification-filter" items={items} />;
 }
 
 function ItemText({ item }: { item: InAppNotification }) {

@@ -2,8 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { clientFundsText as text } from '../../../i18n/client-funds';
-import { buttonClasses } from '../../../components/ui';
-import { PageHeader } from '../../../components/finance/part-a/shared';
+import { buttonClasses, Notice } from '../../../components/ui';
 import {
     StatementExpensesSection,
     StatementItemsSection,
@@ -22,9 +21,12 @@ type Item = StatementItem & { legal_case_id: number | null };
 type Expense = StatementExpense & { legal_case_id: number };
 type Props = { firm: { name: string }; statement: Statement; items: Item[]; expenses: Expense[]; can_manage: boolean };
 
-function StatementHeader({ firm, statement }: Pick<Props, 'firm' | 'statement'>) {
+function StatementFacts({ firm, statement }: Pick<Props, 'firm' | 'statement'>) {
     return (
-        <PageHeader eyebrow={`${text.statementFor} · ${firm.name}`} title={`Nº ${statementNumber(statement)}`}>
+        <>
+            <p>
+                {text.statementFor} · {firm.name}
+            </p>
             <p>
                 {text.client}: {statement.client_name}
             </p>
@@ -32,40 +34,42 @@ function StatementHeader({ firm, statement }: Pick<Props, 'firm' | 'statement'>)
                 {text.transferDate} {formatIsoDateBR(statement.transferred_on)} · {text.transferProof}:{' '}
                 {statement.proof_reference}
             </p>
-            {statement.reversed ? (
-                <p role="status" className="font-semibold text-danger">
-                    {text.statementReversed}
-                </p>
-            ) : null}
-        </PageHeader>
+        </>
     );
 }
 
+const backLink = 'ax-focus-ring rounded-control underline underline-offset-4';
+
 export default function ClientFundStatementPage({ firm, statement, items, expenses, can_manage }: Props) {
+    const printHref = `/erp/financeiro/valores-de-terceiros/prestacoes/${statement.id}/imprimir`;
     return (
-        <ErpLayout firmName={firm.name} title={text.statement} compact>
+        <ErpLayout
+            firmName={firm.name}
+            title={`Nº ${statementNumber(statement)}`}
+            lead={
+                <Link className={backLink} href="/erp/financeiro/valores-de-terceiros">
+                    {text.backToClientFunds}
+                </Link>
+            }
+            description={<StatementFacts firm={firm} statement={statement} />}
+            actions={
+                <Link className={buttonClasses('primary')} href={printHref}>
+                    {text.printVersion}
+                </Link>
+            }
+        >
             <Head title={`Prestação ${statementNumber(statement)} · ActaZ`} />
-            <main className="mx-auto max-w-5xl space-y-6">
-                <nav aria-label={text.financeNavigation}>
-                    <Link
-                        className="ax-focus-ring rounded-control text-foreground underline underline-offset-4"
-                        href="/erp/financeiro/valores-de-terceiros"
-                    >
-                        {text.backToClientFunds}
-                    </Link>
-                </nav>
-                <StatementHeader firm={firm} statement={statement} />
+            <div className="space-y-6">
+                {statement.reversed && (
+                    <Notice tone="danger" role="status">
+                        {text.statementReversed}
+                    </Notice>
+                )}
                 {can_manage && !statement.reversed ? <StatementReversalForm statementId={statement.id} /> : null}
                 <StatementTotals statement={statement} />
                 <StatementItemsSection items={items} />
                 <StatementExpensesSection expenses={expenses} />
-                <Link
-                    className={buttonClasses('primary')}
-                    href={`/erp/financeiro/valores-de-terceiros/prestacoes/${statement.id}/imprimir`}
-                >
-                    {text.printVersion}
-                </Link>
-            </main>
+            </div>
         </ErpLayout>
     );
 }

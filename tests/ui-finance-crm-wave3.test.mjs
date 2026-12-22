@@ -1,0 +1,254 @@
+// Wave 3 of #395: the confirmations that replaced window.confirm, the budget year and one page title.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { bundle } from './support/bundle.mjs';
+import { act, installDom, mount } from './support/dom.mjs';
+import { setPage } from './support/inertia-stub.mjs';
+
+installDom();
+const React = await import('react');
+const h = React.createElement;
+const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
+const load = async (path, name) =>
+    (await bundle(`resources/js/pages/Erp/${path}.tsx`, `ui-wave3-${name}`, alias)).default;
+
+const Charges = await load('Finance/Charges', 'charges');
+const ClientFunds = await load('Finance/ClientFunds', 'client-funds');
+const Statement = await load('Finance/ClientFundStatement', 'statement');
+const Budget = await load('Finance/Budget', 'budget');
+const HEADERS = [
+    ['Finance/Books', { from: '2026-01', until: '2026-02', legal_note: 'Nota', report: emptyReport() }],
+    [
+        'Finance/Book',
+        {
+            filters: { from: '2026-01', until: '2026-02' },
+            rows: [],
+            recognition: 'caixa',
+            receipts_total: '0',
+            payments_total: '0',
+        },
+    ],
+    ['Finance/Export', { from: '2026-01', until: '2026-02', formats: ['ledger'], zip_available: false }],
+    ['Finance/Indices', { indices: [], can_manage: true, bacen_notice: '' }],
+    ['Finance/Retention', { tax_proceeding: [false, null], clients: [], can_manage: true, purge_note: '' }],
+    ['Finance/Sucumbencia', { rows: [], events: [] }],
+    ['Finance/SucumbenciaSplits', { members: [], agreements: [] }],
+    ['Finance/WebhookToken', { token: 'abc', webhook_url: 'https://actaz.test/hook' }],
+    ['Timesheets/BillingConfig', { legal_case: { id: 4, title: 'Caso' }, config: null, bands: [], overrides: [] }],
+    ['Crm/ChecklistTemplates', { templates: [] }],
+    ['Crm/ConflictRecords', { records: [] }],
+    ['Crm/Reports', { filters: { de: '2026-01', ate: '2026-02' }, report: crmReport() }],
+];
+const headerPages = [];
+for (const [path, props] of HEADERS) {
+    headerPages.push([path, await load(path, path.replace('/', '-').toLowerCase()), props]);
+}
+
+function emptyReport() {
+    const lists = ['cash_book', 'cash_basis', 'accrual_basis', 'withholding', 'withholding_totals'];
+    return {
+        ...Object.fromEntries([...lists, 'third_party_subledger'].map((name) => [name, []])),
+        autonomo: [],
+        autonomo_year_summary: [],
+        legal_form: 'sociedade',
+        recognition: 'caixa',
+        personal_expenses_cents: '0',
+    };
+}
+
+function crmReport() {
+    const lists = ['by_month', 'by_area', 'by_loss_reason', 'by_lawyer', 'by_channel'];
+    const totals = { created: 0, won: 0, lost: 0, open: 0, conversion_bp: null };
+    return { totals, ...Object.fromEntries(lists.map((name) => [name, []])) };
+}
+
+const firm = { id: 1, name: 'Souza Advogados' };
+const calls = () => globalThis.__INERTIA_CALLS__;
+
+async function render(Page, props) {
+    installDom();
+    setPage({ url: '/erp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] } } });
+    globalThis.__INERTIA_ERRORS__ = undefined;
+    globalThis.__INERTIA_FORM_ERRORS__ = undefined;
+    return mount(h(Page, { firm, ...props }));
+}
+
+const button = (text, root = document) =>
+    [...root.querySelectorAll('button')].find((element) => element.textContent.trim() === text);
+const inDialog = (text) => act(() => button(text, document.querySelector('dialog[open]')).click());
+const asking = () => Boolean(document.querySelector('dialog[open]'));
+const send = (form) =>
+    act(() => {
+        form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+async function change(element, value) {
+    await act(() => {
+        Reflect.set(Object.getPrototypeOf(element), 'value', value, element);
+        element.dispatchEvent(new window.Event('input', { bubbles: true }));
+        element.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+}
+
+await test('every migrated page has exactly one title', async () => {
+    for (const [path, Page, props] of headerPages) {
+        const view = await render(Page, props);
+        assert.equal(view.container.querySelectorAll('h1').length, 1, path);
+        await view.unmount();
+    }
+});
+
+const CONNECTION = {
+    id: 9,
+    provider: 'asaas',
+    environment: 'producao',
+    status: 'active',
+    account_id: null,
+    configured_at: '2026-01-02',
+    boleto_liberado: true,
+    boleto_confirmed_on: null,
+};
+
+await test('disconnecting the provider asks first and is sent once', async () => {
+    const view = await render(Charges, {
+        administrator: true,
+        connection: CONNECTION,
+        webhook_url: null,
+        accounts: [],
+        titles: [],
+        selected_title_id: null,
+        charges: [],
+        inbox_errors: [],
+    });
+    const disconnect = () => act(() => button('Desconectar', view.container).click());
+    await disconnect();
+    await inDialog('Cancelar');
+    assert.equal(calls().length, 0);
+
+    await disconnect();
+    await disconnect();
+    await inDialog('Desconectar');
+    await disconnect();
+    assert.deepEqual(calls(), [['post', '/erp/financeiro/cobrancas/conexao/9/desconexao']]);
+    assert.equal(view.container.querySelectorAll('h1').length, 1);
+});
+
+const fundsProps = (kind) => ({
+    receipts: [],
+    balances: [],
+    statements: [],
+    authorizations: [],
+    retention_agreements: [],
+    fee_titles: [],
+    clients: [],
+    cases: [],
+    accounts: [{ id: 3, name: 'Conta', kind, active: true }],
+    expenses: [],
+    bank_details: [],
+    can_manage: true,
+});
+
+const RECEIPTS = '/erp/financeiro/valores-de-terceiros/recebimentos';
+const STATEMENTS = '/erp/financeiro/valores-de-terceiros/prestacoes';
+
+async function fundsForm(kind, heading) {
+    const view = await render(ClientFunds, fundsProps(kind));
+    const section = view.container.querySelector(`section[aria-labelledby="${heading}"]`);
+    const account = [...section.querySelectorAll('select')].find((select) => select.querySelector('option[value="3"]'));
+    await change(account, '3');
+    return section.querySelector('form');
+}
+
+for (const [name, heading, url, confirmLabel] of [
+    ['receipt', 'receipt-heading', RECEIPTS, 'Registrar como valor de terceiros'],
+    ['statement', 'statement-heading', STATEMENTS, 'Gerar prestação e registrar repasse'],
+]) {
+    await test(`a ${name} on a bank account waits for the confirmation`, async () => {
+        const form = await fundsForm('banco', heading);
+        await send(form);
+        await inDialog('Cancelar');
+        assert.equal(calls().length, 0);
+
+        await send(form);
+        await inDialog(confirmLabel);
+        await send(form);
+        assert.deepEqual(
+            calls().map(([method, to]) => [method, to]),
+            [['post', url]],
+        );
+    });
+
+    await test(`a ${name} on the third-party account is sent without a question`, async () => {
+        const form = await fundsForm('transitoria_terceiros', heading);
+        await send(form);
+        assert.equal(asking(), false);
+        assert.equal(calls().length, 1);
+        assert.equal(calls()[0][1], url);
+    });
+}
+
+await test('reversing a statement asks first and sends the date and the reason', async () => {
+    const statement = {
+        id: 5,
+        year: 2026,
+        number: 1,
+        client_name: 'Cliente',
+        gross_cents: '100',
+        fees_cents: '0',
+        expenses_cents: '0',
+        tax_cents: '0',
+        net_cents: '100',
+        transferred_on: '2026-01-02',
+        proof_reference: 'x',
+        tax_description: null,
+        reversed: false,
+    };
+    const view = await render(Statement, { statement, items: [], expenses: [], can_manage: true });
+    await change(view.container.querySelector('input[name="reversed_on"]'), '2026-01-03');
+    await change(view.container.querySelector('textarea[name="reason"]'), 'Erro de conta');
+    const form = view.container.querySelector('textarea[name="reason"]').closest('form');
+    await send(form);
+    await inDialog('Cancelar');
+    assert.equal(calls().length, 0);
+
+    await send(form);
+    await inDialog('Estornar prestação de contas');
+    await send(form);
+    assert.deepEqual(calls(), [
+        ['post', `${STATEMENTS}/5/estornar`, { reversed_on: '2026-01-03', reason: 'Erro de conta' }],
+    ]);
+    assert.equal(view.container.querySelectorAll('h1').length, 1);
+});
+
+const budgetProps = (year, cents) => ({
+    firm,
+    year,
+    lines: [
+        {
+            category_id: 1,
+            category_name: 'Aluguel',
+            month: 1,
+            planned_cents: cents,
+            actual_cents: '0',
+            variance_cents: '0',
+            variance_bps: null,
+        },
+    ],
+    budgets: [],
+    categories: [{ id: 1, name: 'Aluguel', nature: 'despesa', active: true, code: 'aluguel' }],
+    can_manage: true,
+    recognition: 'caixa',
+    legal_form: 'sociedade',
+    personal_expenses: '0',
+});
+
+await test('opening another budget year shows that year in the grid', async () => {
+    const view = await render(Budget, budgetProps(2026, '12300'));
+    const first = () => view.container.querySelector('table input').value;
+    const before = first();
+    await view.rerender(h(Budget, budgetProps(2027, '45600')));
+    assert.notEqual(first(), before);
+    assert.match(first(), /456/);
+    assert.equal(view.container.querySelectorAll('h1').length, 1);
+});

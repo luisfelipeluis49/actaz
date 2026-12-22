@@ -2,7 +2,7 @@ import { Head, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { type ReportFilterData, ReportFilters } from '../../../components/crm/ReportFilters';
 import { conversion, type CrmReport, ReportTables } from '../../../components/crm/ReportTables';
-import { Card } from '../../../components/ui';
+import { EmptyState, Section, Stat } from '../../../components/ui';
 import { reportText } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -23,19 +23,13 @@ function Totals({ totals }: { totals: CrmReport['totals'] }) {
         [reportText.conversion, conversion(totals.conversion_bp)],
     ] as const;
     return (
-        <section aria-labelledby="report-totals-heading" className="space-y-2">
-            <h2 id="report-totals-heading" className="font-serif text-2xl leading-tight text-foreground">
-                {reportText.totals}
-            </h2>
-            <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Section title={reportText.totals} variant="plain">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
                 {items.map(([label, value]) => (
-                    <Card key={label} className="p-3">
-                        <dt className="text-sm text-foreground-muted">{label}</dt>
-                        <dd className="font-serif text-3xl text-foreground tabular-nums">{value}</dd>
-                    </Card>
+                    <Stat key={label} label={label} value={value} />
                 ))}
-            </dl>
-        </section>
+            </div>
+        </Section>
     );
 }
 
@@ -55,19 +49,22 @@ export default function Reports({ firm, filters, report }: Props) {
     }
 
     return (
-        <ErpLayout firmName={firm.name} title={reportText.title}>
+        <ErpLayout
+            firmName={firm.name}
+            title={reportText.title}
+            description={
+                <>
+                    <p>{reportText.intro}</p>
+                    <p>{reportText.adminOnly}</p>
+                </>
+            }
+        >
             <Head title={reportText.title} />
             <div className="space-y-6">
-                <div className="space-y-1">
-                    <p className="text-sm text-foreground-muted">{reportText.intro}</p>
-                    <p className="text-sm text-foreground-muted">{reportText.adminOnly}</p>
-                </div>
                 <ReportFilters form={form} errors={fieldErrors} onSubmit={submit} />
                 <Totals totals={report.totals} />
                 {report.totals.created === 0 ? (
-                    <p className="rounded-card border border-dashed border-border-strong bg-surface p-6 text-sm text-foreground-muted">
-                        {reportText.empty}
-                    </p>
+                    <EmptyState>{reportText.empty}</EmptyState>
                 ) : (
                     <ReportTables report={report} />
                 )}

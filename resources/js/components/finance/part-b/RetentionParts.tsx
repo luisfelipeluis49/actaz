@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react';
 
+import { Reveal } from '../../motion';
 import {
     Button,
     Card,
@@ -51,16 +52,18 @@ export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: 
                     Processo fiscal em aberto
                 </label>
                 {open && (
-                    <FormField label="Nota sobre o processo fiscal" id="retention-note">
-                        <Textarea
-                            name="tax_proceeding_note"
-                            required
-                            maxLength={240}
-                            disabled={!canManage}
-                            defaultValue={note ?? ''}
-                            className="min-h-24"
-                        />
-                    </FormField>
+                    <Reveal>
+                        <FormField label="Nota sobre o processo fiscal" id="retention-note">
+                            <Textarea
+                                name="tax_proceeding_note"
+                                required
+                                maxLength={240}
+                                disabled={!canManage}
+                                defaultValue={note ?? ''}
+                                className="min-h-24"
+                            />
+                        </FormField>
+                    </Reveal>
                 )}
                 {canManage && <Button type="submit">Salvar configuração</Button>}
             </form>

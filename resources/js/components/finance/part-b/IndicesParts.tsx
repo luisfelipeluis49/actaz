@@ -1,10 +1,9 @@
-import { type InertiaFormProps, Link } from '@inertiajs/react';
+import { type InertiaFormProps } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { collectionText as text } from '../../../i18n/finance-collection';
 import {
     Button,
-    buttonClasses,
     Card,
     FormField,
     Input,
@@ -23,27 +22,10 @@ export type IndexFormData = { id: number | null; series: IndexSeries; month: str
 export type IndexForm = InertiaFormProps<IndexFormData>;
 
 const tall = 'h-12 text-base';
-const navLink = buttonClasses('secondary', 'lg');
 const datePtBr = (value: string) => {
     const [year, month] = value.split('-');
     return `${month}/${year}`;
 };
-
-export function FinanceNav() {
-    return (
-        <nav aria-label="Navegação do Financeiro" className="flex flex-wrap gap-2">
-            <Link className={navLink} href="/erp/financeiro">
-                {text.backToFinance}
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/fluxo-de-caixa">
-                {text.cashFlow}
-            </Link>
-            <Link className={navLink} href="/erp/financeiro/inadimplencia">
-                {text.aging}
-            </Link>
-        </nav>
-    );
-}
 
 function IndexFields({ form }: { form: IndexForm }) {
     return (
