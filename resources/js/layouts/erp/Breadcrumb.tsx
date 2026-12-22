@@ -10,7 +10,6 @@ function CrumbText({ crumb, last }: { crumb: Crumb; last: boolean }) {
     return (
         <Link
             href={crumb.href}
-            prefetch="hover"
             className="ax-focus-ring truncate rounded-md font-medium text-foreground underline-offset-4 hover:underline"
         >
             {crumb.label}

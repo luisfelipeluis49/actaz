@@ -108,6 +108,7 @@ Liquid glass is the material of **controls and of the frame around the page**, n
 - Sections have an `h2` through `Section`. A table is already a card: use `Section variant="plain"` around it.
 - An empty list shows `EmptyState` with the next step, never a table with only a header.
 - Links to sibling screens belong in the sidebar, not in a row of buttons.
+- A link never loads its page ahead (`prefetch`): requesting some pages is recorded as a view of a sealed case (#402).
 - One line of help is enough. Explain rules where the choice is made (field hint), not in a paragraph above the form.
 
 ## 6. Shared controls

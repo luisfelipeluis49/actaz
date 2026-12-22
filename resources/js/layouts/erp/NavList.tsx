@@ -52,7 +52,6 @@ function NavLink({ item, active, trail, count = 0, onNavigate, nested }: LinkPro
     return (
         <Link
             href={item.href ?? '#'}
-            prefetch="hover"
             onClick={onNavigate}
             aria-current={current ? (active.exact ? 'page' : 'true') : undefined}
             className={cn(

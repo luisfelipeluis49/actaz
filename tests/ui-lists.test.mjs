@@ -91,7 +91,7 @@ await test('filter bar: a pending search does not call back someone who is leavi
     await act(() => change(search, 'ali'));
     document.dispatchEvent(visit({ async: true }));
     await pause(400);
-    assert.equal(visits().length, 1, 'a link prefetched on hover changes nothing');
+    assert.equal(visits().length, 1, 'a visit in the background changes nothing');
     await act(() => change(search, 'alimentos'));
     document.dispatchEvent(visit({ async: false }));
     await pause(400);
