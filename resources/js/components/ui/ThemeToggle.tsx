@@ -55,7 +55,7 @@ export function ThemeToggle({ showLabels = true, className }: { showLabels?: boo
                     {preference === option && (
                         <Thumb trail={trail} className="absolute inset-0 rounded-pill bg-surface shadow-elev-1" />
                     )}
-                    <span className="relative inline-flex items-center gap-1.5">
+                    <span className="relative z-1 inline-flex items-center gap-1.5">
                         <ThemeIcon preference={option} />
                         {showLabels && <span>{THEME_LABELS[option]}</span>}
                     </span>
