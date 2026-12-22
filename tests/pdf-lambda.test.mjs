@@ -120,9 +120,8 @@ await test('refuses missing, wrong, empty, and unreadable tokens with 401', asyn
     );
     assert.equal(reads, 2, 'a token that was read is kept');
 
-    const emptyToken = await invoke(
-        urlEvent('<p>Teste</p>', { headers: { authorization: 'Bearer ' } }),
-        () => Promise.resolve('  \n'),
+    const emptyToken = await invoke(urlEvent('<p>Teste</p>', { headers: { authorization: 'Bearer ' } }), () =>
+        Promise.resolve('  \n'),
     );
     assert.equal(emptyToken.statusCode, 401);
 });
