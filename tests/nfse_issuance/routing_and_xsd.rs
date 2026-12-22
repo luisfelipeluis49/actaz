@@ -3,8 +3,8 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use app::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
-use app::services::nfse::danfse::{DanfseView, render_danfse_html};
+use app::services::certificates::{LoadedA1Certificate, SecretBytes, XmlSignatureAlgorithm, sign_xml_enveloped};
+use app::services::nfse::danfse::{DanfseView, build_danfse_pdf_document, render_danfse_html};
 use app::services::nfse::provider::NfseEnvironment;
 use app::services::nfse::routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
@@ -173,10 +173,16 @@ fn provider_routing_table_covers_sao_paulo_and_national_cases_without_defaults()
     }
 }
 
-#[test]
-fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
+#[tokio::test]
+async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
     let pfx = generate_ecnpj_pfx("11222333000181", "XsdTest#2026");
-    let cert = LoadedA1Certificate::open(&pfx.pfx_bytes, "XsdTest#2026", fixed_now()).expect("open");
+    let cert = LoadedA1Certificate::open_async(
+        SecretBytes::new(pfx.pfx_bytes),
+        SecretBytes::from_string("XsdTest#2026".to_owned()),
+        fixed_now(),
+    )
+    .await
+    .expect("open");
 
     // 1. São Paulo Simples Nacional ME/EPP
     let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1);
@@ -199,7 +205,10 @@ fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
     let sup_signed = sign_xml_enveloped(&cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sup_signed);
 
-    // 4. Cancellation event e101101
+    assert_cancel_event_valid_xsd(&cert);
+}
+
+fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
     let access_key = "35503082211222333000181000000000100126120000000010";
     let event_id = build_cancel_event_id(access_key);
     let cancel_xml = build_cancel_event_xml(&CancelEventPayload {
@@ -211,7 +220,7 @@ fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
         reason_text: "Erro no preenchimento da competencia da fatura".to_owned(),
     });
     let cancel_signed =
-        sign_xml_enveloped(&cert, &cancel_xml, &event_id, XmlSignatureAlgorithm::RsaSha256).expect("sign cancel");
+        sign_xml_enveloped(cert, &cancel_xml, &event_id, XmlSignatureAlgorithm::RsaSha256).expect("sign cancel");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &cancel_signed);
 }
 
@@ -245,7 +254,11 @@ fn danfse_html_renders_homologation_and_cancellation_banners_and_escapes_html() 
     assert!(html.contains("NFS-e SEM VALIDADE JURÍDICA"));
     assert!(html.contains("DOCUMENTO CANCELADO"));
     assert!(html.contains("Escritorio &lt;Teste&gt; &amp; Associados"));
+    assert!(html.contains("https://www.producaorestrita.nfse.gov.br/ConsultaPublica/?tpc=1&amp;chave="));
     assert!(!html.contains("<Teste>"));
+    assert!(!html.contains("<thead"));
+    let doc = build_danfse_pdf_document(&view);
+    assert_eq!(doc.title, "DANFSe nº 1001");
 }
 
 #[allow(clippy::too_many_arguments)]

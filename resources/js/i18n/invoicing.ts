@@ -146,6 +146,7 @@ export const invoicingText = {
     simpleDeclarationNotice: 'Anexar declaração do Simples Nacional.',
     subtotalByBand: 'Subtotal por faixa',
     legalServices: 'Serviços advocatícios',
+    downloadPdf: 'Baixar PDF',
     nfse: {
         sectionTitle: 'Emissão eletrônica de NFS-e',
         sectionDescription:
@@ -218,7 +219,7 @@ export const invoicingText = {
             'A autoridade fiscal não respondeu a tempo. Para impedir emissão em duplicidade, o reenvio fica bloqueado; consulte primeiro o resultado pelo identificador registrado.',
         queryButton: 'Consultar resultado na autoridade fiscal',
         rejectionFix: 'Como corrigir',
-        openDanfse: 'Abrir DANFSe (imprimir / PDF)',
+        openDanfse: 'Baixar DANFSe (PDF)',
         downloadAuthorizedXml: 'Baixar XML autorizado',
         cancelTitle: 'Cancelar NFS-e na autoridade fiscal',
         cancelExplain:

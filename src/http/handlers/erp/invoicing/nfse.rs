@@ -14,9 +14,10 @@ use crate::models::{FinancePolicy, FirmUser, User};
 use crate::services::certificates::SecretBytes;
 use crate::services::nfse::{
     self, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, ProviderRoute, SAO_PAULO_PROVIDER_AVAILABLE,
-    UpdateNfseSettingsInput, render_danfse_html, resolve_provider_instance,
+    UpdateNfseSettingsInput, build_danfse_pdf_document, resolve_provider_instance,
 };
 use crate::services::payments;
+use crate::services::pdf::{self, PdfRenderer};
 
 use super::{PATH, field_error, parse_iss_retention_percent};
 
@@ -288,16 +289,19 @@ pub(super) async fn cancel_nfse(
 pub(super) async fn download_nfse_danfse(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
+    renderer: Inject<dyn PdfRenderer>,
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let view = nfse::danfse_view_for_invoice(ctx.firm.id, id).await?;
-    let html = render_danfse_html(&view);
-    Ok(Response::new(html).with_headers([
-        ("content-type", "text/html; charset=utf-8"),
-        ("cache-control", "private, no-store"),
-        ("x-content-type-options", "nosniff"),
-    ]))
+    let bytes = pdf::render(&*renderer, build_danfse_pdf_document(&view)).await?;
+    Ok(Download::new(format!("danfse-{id}.pdf"), bytes)
+        .content_type("application/pdf")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
 }
 
 pub(super) async fn download_authorized_nfse_xml(

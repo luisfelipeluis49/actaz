@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use app::services::certificates::LoadedA1Certificate;
+use app::services::certificates::{LoadedA1Certificate, SecretBytes};
 use app::services::nfse::provider::{
     CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest, NfseEmissionPayload, NfseEnvironment,
     NfseProvider, QueryDpsOutcome, QueryDpsRequest,
@@ -65,7 +65,13 @@ fn sample_emission_payload() -> NfseEmissionPayload {
 async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WirePass#2026");
-    let cert = LoadedA1Certificate::open(&pfx.pfx_bytes, "WirePass#2026", fixed_now()).expect("open");
+    let cert = LoadedA1Certificate::open_async(
+        SecretBytes::new(pfx.pfx_bytes),
+        SecretBytes::from_string("WirePass#2026".to_owned()),
+        fixed_now(),
+    )
+    .await
+    .expect("open");
 
     let (port, handle) = spawn_mock_sefin_server(&pfx.ca_der, &pfx.ca_key_pem, 4).await;
     let base = format!("https://localhost:{port}/API/SefinNacional");

@@ -292,12 +292,17 @@ async fn assert_preview_ready(app: &Application, admin: &User, invoice_id: i64) 
 }
 
 async fn assert_danfse_xml_and_cross_tenant(app: &Application, admin: &User, invoice_id: i64) -> laravel::Result<()> {
+    let renderer = crate::common::pdf::fake_renderer(app);
     let danfse = app
         .get(format!("/erp/financeiro/faturamento/{invoice_id}/nfse/danfse"))
         .acting_as(admin)
         .await;
     danfse.assert_ok();
-    assert!(danfse.text().contains("NFS-e SEM VALIDADE JURÍDICA"));
+    assert!(danfse.text().starts_with("%PDF-"));
+    let pages = renderer.pages();
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0].html.contains("NFS-e SEM VALIDADE JURÍDICA"));
+    assert!(pages[0].html.contains("ConsultaPublica"));
 
     let xml_resp = app
         .get(format!("/erp/financeiro/faturamento/{invoice_id}/nfse/xml"))
@@ -409,7 +414,10 @@ async fn not_found_after_timeout_reuses_same_dps_id_while_explicit_rejection_all
         message: "Rejeicao explicita".to_owned(),
     }));
     let resent = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
-    assert_eq!(resent.dps_id, uncertain.dps_id, "404 retry MUST reuse the exact same dps_id");
+    assert_eq!(
+        resent.dps_id, uncertain.dps_id,
+        "404 retry MUST reuse the exact same dps_id"
+    );
 
     // Explicit rejection (E0588) -> next retry allocates a NEW dps_id
     let authorized = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;

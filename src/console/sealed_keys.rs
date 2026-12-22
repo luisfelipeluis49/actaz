@@ -134,7 +134,8 @@ async fn rotate_remaining_records() -> laravel::Result<String> {
     let obligation_count = crate::services::document_obligations::rotate_encrypted_fields().await?;
     let signature_count = crate::services::signing::rotate_encrypted_fields().await?;
     let process_count = crate::services::process_monitoring::rotate_encrypted_fields().await?;
-    let document_generation_count = crate::services::document_templates::generation::rotate_encrypted_fields().await?;
+    let document_generation_count =
+        crate::services::document_templates::key_rotation::rotate_encrypted_fields().await?;
     let match_key_count = crate::services::contact_match_keys::rotate_all().await?;
     let marketing_inquiry_count = crate::models::marketing_inquiry::rotate_encrypted_fields().await?;
     let webhook_count = crate::services::webhooks_outbound::rotate_encrypted_fields().await?;

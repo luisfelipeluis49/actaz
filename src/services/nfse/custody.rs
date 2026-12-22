@@ -330,6 +330,13 @@ fn map_cert_open_error(err: CertificateError) -> laravel::Error {
     match err {
         CertificateError::WrongPassword => invalid("pin", "Senha do certificado .pfx/.p12 incorreta."),
         CertificateError::PfxTooLarge { .. } => invalid("pfx", "Arquivo .pfx/.p12 excede o limite de 64 KB."),
+        CertificateError::UnsupportedPfxAlgorithm => {
+            invalid("pfx", "Algoritmo de criptografia do arquivo .pfx/.p12 não suportado.")
+        }
+        CertificateError::ExcessiveKdfWork => invalid(
+            "pfx",
+            "Arquivo .pfx/.p12 rejeitado por excesso de iterações de derivação.",
+        ),
         CertificateError::KeyCertMismatch => invalid(
             "pfx",
             "A chave privada do arquivo .pfx/.p12 não corresponde ao certificado.",

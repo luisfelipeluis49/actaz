@@ -1,14 +1,32 @@
-//! Local DANFSe HTML renderer conforming to NT 008 v1.03.01 (2026-12-15) (#439, ADR 0086).
+//! Printable DANFSe document builder for ActaZ's PDF service (`src/services/pdf`, ADR 0088) (#439, ADR 0086).
 //!
-//! Because the official ADN DANFSe PDF API was suspended on 2026-08-03 (NT 008 §1), ActaZ renders
-//! a self-contained HTML document via `render_danfse_html` ready for `#440` (`src/services/pdf`)
-//! to convert to a downloadable PDF.
+//! Because the official ADN DANFSe PDF API was suspended on 2026-08-03 (NT 008 v1.03.01 §1),
+//! ActaZ builds a PDF/A-2b-safe document via `Html` respecting all five `lambda-pdf` 0.8.7 limits:
+//! no `<thead>`, no `position: fixed`, no `nowrap`, no `text-indent`, fixed table layout with
+//! explicit column widths, and every dynamic value passed through `Html::text`. Since engine 0.8.7
+//! draws text and tables only, the official public verification URL is printed in place of a QR code.
 
+use crate::services::pdf::{Document, Html};
 use crate::support::br_documents::format_cnpj;
 use crate::support::money::Money;
 
 use super::provider::NfseEnvironment;
-use super::xml::escape_xml;
+
+const DANFSE_STYLE: &str = "body{font-size:10pt;line-height:1.4}\
+    h1{text-align:left;font-size:15pt;margin:0 0 4pt}\
+    h2{font-size:11pt;margin:12pt 0 4pt;border-bottom:1px solid #444;padding-bottom:2pt}\
+    .sub{font-size:9pt;color:#444;margin-bottom:8pt}\
+    .banner{border:1px solid #000;padding:6pt;font-weight:bold;text-align:center;margin:6pt 0}\
+    .danger{color:#a00000;border-color:#a00000}\
+    .kv{table-layout:fixed;font-size:9.5pt}\
+    .kv th{width:34%;font-weight:bold}\
+    .kv td{width:66%}\
+    .money{table-layout:fixed;font-size:9.5pt}\
+    .money th{width:65%;font-weight:normal}\
+    .money td{width:35%;text-align:right;padding-right:0}\
+    .total th,.total td{font-weight:bold;border-top:1px solid #000}\
+    .desc{border:1px solid #999;padding:6pt;margin:4pt 0}\
+    .foot{font-size:8.5pt;color:#444;margin-top:12pt}";
 
 /// All fields rendered onto the printable DANFSe document.
 #[derive(Clone, Debug)]
@@ -37,116 +55,107 @@ pub struct DanfseView {
     pub iss_fixo: bool,
 }
 
-/// Renders a self-contained HTML5 DANFSe document ready for browser print or `#440` (`src/services/pdf`).
+/// Builds a `pdf::Document` ready for `crate::services::pdf::render(&*renderer, doc)`.
+pub fn build_danfse_pdf_document(view: &DanfseView) -> Document {
+    let mut body = Html::new();
+    append_header_and_banners(&mut body, view);
+    append_identification_table(&mut body, view);
+    append_parties_tables(&mut body, view);
+    append_service_and_totals(&mut body, view);
+    body.markup("<p class=\"foot\">Informações complementares: valores aproximados de tributos conforme Lei nº 12.741/2012 e Decreto nº 8.264/2014 (indTotTrib=0).</p>");
+    Document {
+        title: format!("DANFSe nº {}", view.nfse_number),
+        style: DANFSE_STYLE,
+        body,
+    }
+}
+
+/// Returns the escaped DANFSe HTML fragment built for `src/services/pdf` (useful for unit tests).
 pub fn render_danfse_html(view: &DanfseView) -> String {
-    let header = render_header_and_banners(view);
-    let parties = render_parties_section(view);
-    let service = render_service_and_totals(view);
-    format!(
-        "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"UTF-8\">\
-<title>DANFSe nº {num}</title>{css}</head><body><main class=\"sheet\">\
-{header}{parties}{service}\
-<footer><p>Informações complementares: valores aproximados de tributos conforme Lei nº 12.741/2012 e Decreto nº 8.264/2014 (indTotTrib=0).</p></footer>\
-</main></body></html>",
-        num = escape_xml(&view.nfse_number),
-        css = DANFSE_STYLE,
-    )
+    build_danfse_pdf_document(view).body.into_string()
 }
 
-fn render_header_and_banners(view: &DanfseView) -> String {
-    let homol_banner = if view.environment == NfseEnvironment::Homologacao {
-        "<p class=\"banner banner-warn\">NFS-e SEM VALIDADE JURÍDICA — Emitida em ambiente de Produção Restrita (Homologação)</p>"
-    } else {
-        ""
+fn verification_url(view: &DanfseView) -> String {
+    let host = match view.environment {
+        NfseEnvironment::Homologacao => "https://www.producaorestrita.nfse.gov.br",
+        NfseEnvironment::Producao => "https://www.nfse.gov.br",
     };
-    let cancel_banner = if view.status == "cancelada" {
-        "<p class=\"banner banner-danger\">DOCUMENTO CANCELADO NA AUTORIDADE FISCAL</p>"
+    if view.access_key.is_empty() {
+        format!("{host}/ConsultaPublica/")
     } else {
-        ""
-    };
-    format!(
-        "<header class=\"hdr\"><div><h1>DANFSe — Documento Auxiliar da NFS-e</h1>\
-<p class=\"sub\">Padrão Nacional (NT SE/CGNFS-e nº 008 v1.03.01)</p></div>\
-<div class=\"num-box\"><span>Número</span><strong>{num}</strong></div></header>\
-{homol_banner}{cancel_banner}\
-<section class=\"grid\"><dl>\
-<div><dt>Chave de acesso</dt><dd class=\"mono\">{key}</dd></div>\
-<div><dt>Identificador DPS</dt><dd class=\"mono\">{dps}</dd></div>\
-<div><dt>Data de emissão</dt><dd>{issued}</dd></div>\
-<div><dt>Competência</dt><dd>{comp}</dd></div>\
-</dl></section>",
-        num = escape_xml(&view.nfse_number),
-        key = escape_xml(&view.access_key),
-        dps = escape_xml(&view.dps_id),
-        issued = escape_xml(&view.issued_on_br),
-        comp = escape_xml(&view.competence_br),
-    )
+        format!("{host}/ConsultaPublica/?tpc=1&chave={}", view.access_key)
+    }
 }
 
-fn render_parties_section(view: &DanfseView) -> String {
+fn append_header_and_banners(body: &mut Html, view: &DanfseView) {
+    body.markup("<h1>DANFSe — Documento Auxiliar da NFS-e nº ")
+        .text(&view.nfse_number)
+        .markup("</h1><p class=\"sub\">Padrão Nacional (NT SE/CGNFS-e nº 008 v1.03.01)</p>");
+    if view.environment == NfseEnvironment::Homologacao {
+        body.markup("<p class=\"banner\">NFS-e SEM VALIDADE JURÍDICA — Emitida em ambiente de Produção Restrita (Homologação)</p>");
+    }
+    if view.status == "cancelada" {
+        body.markup("<p class=\"banner danger\">DOCUMENTO CANCELADO NA AUTORIDADE FISCAL</p>");
+    }
+}
+
+fn append_identification_table(body: &mut Html, view: &DanfseView) {
+    let url = verification_url(view);
+    body.markup("<h2>Identificação da NFS-e</h2><table class=\"kv\">");
+    kv_row(body, "Número da NFS-e", &view.nfse_number);
+    kv_row(body, "Chave de acesso", &view.access_key);
+    kv_row(body, "Identificador DPS", &view.dps_id);
+    kv_row(body, "Data de emissão", &view.issued_on_br);
+    kv_row(body, "Competência", &view.competence_br);
+    kv_row(body, "Consulta pública (autenticidade)", &url);
+    body.markup("</table>");
+}
+
+fn append_parties_tables(body: &mut Html, view: &DanfseView) {
     let iss_note = if view.iss_fixo {
         "Sociedade de Profissionais — ISS fixo (sem retenção na fonte)"
     } else {
         "Tributação municipal padrão"
     };
-    format!(
-        "<section><h2>Prestador de serviços</h2><dl class=\"two\">\
-<div><dt>Razão social</dt><dd>{iname}</dd></div>\
-<div><dt>CNPJ</dt><dd>{icnpj}</dd></div>\
-<div><dt>Inscrição Municipal</dt><dd>{iim}</dd></div>\
-<div><dt>Município (IBGE)</dt><dd>{ibge}</dd></div>\
-<div><dt>Regime tributário</dt><dd>{regime}</dd></div>\
-<div><dt>ISSQN</dt><dd>{iss_note}</dd></div>\
-</dl></section>\
-<section><h2>Tomador de serviços</h2><dl class=\"two\">\
-<div><dt>Nome / Razão social</dt><dd>{tname}</dd></div>\
-<div><dt>CPF / CNPJ</dt><dd>{tdoc}</dd></div>\
-</dl></section>",
-        iname = escape_xml(&view.issuer_name),
-        icnpj = escape_xml(&format_cnpj(&view.issuer_cnpj)),
-        iim = escape_xml(view.issuer_im.as_deref().unwrap_or("—")),
-        ibge = escape_xml(&view.municipality_ibge),
-        regime = escape_xml(&view.tax_regime_label),
-        tname = escape_xml(&view.taker_name),
-        tdoc = escape_xml(&view.taker_document),
-    )
+    body.markup("<h2>Prestador de serviços</h2><table class=\"kv\">");
+    kv_row(body, "Razão social", &view.issuer_name);
+    kv_row(body, "CNPJ", &format_cnpj(&view.issuer_cnpj));
+    kv_row(body, "Inscrição Municipal", view.issuer_im.as_deref().unwrap_or("—"));
+    kv_row(body, "Município (IBGE)", &view.municipality_ibge);
+    kv_row(body, "Regime tributário", &view.tax_regime_label);
+    kv_row(body, "ISSQN", iss_note);
+    body.markup("</table><h2>Tomador de serviços</h2><table class=\"kv\">");
+    kv_row(body, "Nome / Razão social", &view.taker_name);
+    kv_row(body, "CPF / CNPJ", &view.taker_document);
+    body.markup("</table>");
 }
 
-fn render_service_and_totals(view: &DanfseView) -> String {
-    format!(
-        "<section><h2>Serviço prestado</h2>\
-<p><strong>Código de tributação nacional:</strong> {scode}</p>\
-<p class=\"desc\">{sdesc}</p></section>\
-<section><h2>Valores e tributos</h2><dl class=\"money\">\
-<div><dt>Valor dos serviços (honorários)</dt><dd>{gross}</dd></div>\
-<div><dt>ISS retido</dt><dd>{iss}</dd></div>\
-<div><dt>IRRF retido</dt><dd>{irrf}</dd></div>\
-<div><dt>CSRF (PIS/COFINS/CSLL)</dt><dd>{csrf}</dd></div>\
-<div class=\"total\"><dt>Valor líquido da NFS-e</dt><dd>{net}</dd></div>\
-</dl></section>",
-        scode = escape_xml(&view.service_code),
-        sdesc = escape_xml(&view.service_description),
-        gross = escape_xml(&Money::brl(view.gross_cents).format_pt_br()),
-        iss = escape_xml(&Money::brl(view.iss_cents).format_pt_br()),
-        irrf = escape_xml(&Money::brl(view.irrf_cents).format_pt_br()),
-        csrf = escape_xml(&Money::brl(view.csrf_cents).format_pt_br()),
-        net = escape_xml(&Money::brl(view.net_cents).format_pt_br()),
-    )
+fn append_service_and_totals(body: &mut Html, view: &DanfseView) {
+    body.markup("<h2>Serviço prestado</h2><p><strong>Código de tributação: </strong>")
+        .text(&view.service_code)
+        .markup("</p><p class=\"desc\">")
+        .text(&view.service_description)
+        .markup("</p><h2>Valores e tributos</h2><table class=\"money\">");
+    money_row(body, "Valor dos serviços (honorários)", view.gross_cents, false);
+    money_row(body, "ISS retido", view.iss_cents, false);
+    money_row(body, "IRRF retido", view.irrf_cents, false);
+    money_row(body, "CSRF (PIS/COFINS/CSLL)", view.csrf_cents, false);
+    money_row(body, "Valor líquido da NFS-e", view.net_cents, true);
+    body.markup("</table>");
 }
 
-const DANFSE_STYLE: &str = "<style>\
-body{font-family:system-ui,-apple-system,sans-serif;color:#111;background:#fff;margin:0;padding:24px;font-size:13px}\
-.sheet{max-width:780px;margin:0 auto;border:1px solid #222;padding:20px}\
-.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #111;padding-bottom:12px;margin-bottom:12px}\
-h1{font-size:18px;margin:0}h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid #ccc;padding-bottom:4px;margin:16px 0 8px}\
-.sub{margin:4px 0 0;color:#444;font-size:12px}.num-box{border:1px solid #111;padding:6px 12px;text-align:right}\
-.num-box span{display:block;font-size:11px;color:#444}.num-box strong{font-size:16px}\
-.banner{padding:8px 12px;font-weight:700;text-align:center;margin:10px 0;border:1px solid}\
-.banner-warn{background:#fff8db;border-color:#b58105;color:#5c3c00}\
-.banner-danger{background:#ffe5e5;border-color:#a61b1b;color:#7a0c0c}\
-dl{margin:0;display:grid;gap:8px}.two{grid-template-columns:1fr 1fr}.money div{display:flex;justify-content:space-between;border-bottom:1px dotted #ddd;padding:3px 0}\
-.total{font-weight:700;font-size:14px;border-top:1px solid #111;padding-top:6px}\
-dt{font-size:11px;color:#555}dd{margin:2px 0 0;font-weight:600}.mono{font-family:ui-monospace,monospace;word-break:break-all;font-size:12px}\
-.desc{white-space:pre-wrap;background:#fafafa;border:1px solid #e5e5e5;padding:10px}\
-footer{margin-top:18px;border-top:1px solid #ccc;padding-top:8px;font-size:11px;color:#555}\
-</style>";
+fn kv_row(body: &mut Html, label: &'static str, value: &str) {
+    body.markup("<tr><th>")
+        .markup(label)
+        .markup("</th><td>")
+        .text(value)
+        .markup("</td></tr>");
+}
+
+fn money_row(body: &mut Html, label: &'static str, cents: i64, total: bool) {
+    body.markup(if total { "<tr class=\"total\"><th>" } else { "<tr><th>" })
+        .markup(label)
+        .markup("</th><td>")
+        .text(&Money::brl(cents).format_pt_br())
+        .markup("</td></tr>");
+}

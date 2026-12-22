@@ -1,4 +1,7 @@
 //! Typed non-secret errors for ICP-Brasil A1 certificate loading, mTLS, and signing (#439, #436).
+//!
+//! Errors carry only the error kind and optional structural position; they never quote passwords,
+//! key bytes, XML text, or XML Ids (which embed the firm's CNPJ).
 
 use laravel::time::Timestamp;
 
@@ -15,13 +18,17 @@ pub enum IcpBrasilViolation {
     MissingTaxIdExtension,
 }
 
-/// Safe errors returned by certificate operations; never contain passwords, PFX bytes, or key material.
+/// Safe errors returned by certificate operations; never contain passwords, PFX bytes, key material, or XML Ids.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CertificateError {
     #[error("wrong certificate password")]
     WrongPassword,
     #[error("PKCS#12 (.pfx/.p12) archive exceeds maximum size of {max_bytes} bytes")]
     PfxTooLarge { max_bytes: usize },
+    #[error("PKCS#12 archive uses an unsupported encryption or key-derivation algorithm")]
+    UnsupportedPfxAlgorithm,
+    #[error("PKCS#12 archive exceeds the maximum allowed key-derivation iteration limit")]
+    ExcessiveKdfWork,
     #[error("malformed or unsupported PKCS#12 (.pfx/.p12) archive")]
     MalformedPfx,
     #[error("PKCS#12 archive does not contain a private key and matching leaf certificate")]
@@ -40,15 +47,17 @@ pub enum CertificateError {
     NotIcpBrasil(#[from] IcpBrasilViolation),
     #[error("failed to build mutual-TLS identity for HTTP client")]
     TlsIdentityFailed,
-    #[error("invalid XML input: {0}")]
-    XmlParseFailed(String),
-    #[error("invalid XML target Id '{0}'")]
-    InvalidXmlId(String),
-    #[error("duplicate XML elements share Id '{0}'")]
-    DuplicateXmlId(String),
-    #[error("XML element with Id '{0}' not found")]
-    XmlElementNotFound(String),
-    #[error("target XML element already has an enveloped XMLDSig Signature")]
+    #[error("invalid XML input at line {line}, column {col}")]
+    XmlParseFailed { line: u32, col: u32 },
+    #[error("XML document structure is not supported for whole-document signing")]
+    UnsupportedXmlStructure,
+    #[error("invalid XML target Id")]
+    InvalidXmlId,
+    #[error("duplicate XML elements share the target Id")]
+    DuplicateXmlId,
+    #[error("XML element with the target Id was not found")]
+    XmlElementNotFound,
+    #[error("target XML element already has an enveloped XMLDSig Signature for the same reference URI")]
     AlreadySigned,
     #[error("cryptographic signing failed")]
     SigningFailed,
