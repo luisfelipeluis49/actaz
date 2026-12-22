@@ -1,4 +1,6 @@
+mod hardening;
 mod protocol;
+mod sealed_coverage;
 mod security;
 mod tools;
 

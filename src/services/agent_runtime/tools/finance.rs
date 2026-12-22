@@ -164,15 +164,53 @@ async fn visible_summary_titles(
     ctx: &ToolContext<'_>,
     titles: Vec<FinanceTitle>,
 ) -> laravel::Result<Vec<FinanceTitle>> {
-    if !ctx.unsealed_only {
+    if !ctx.unsealed_only || titles.is_empty() {
         return Ok(titles);
     }
-    let case_ids: Vec<i64> = titles.iter().filter_map(|t| t.legal_case_id).collect();
-    if case_ids.is_empty() {
-        return Ok(titles);
+    let refs: Vec<&FinanceTitle> = titles.iter().collect();
+    let (cases, invoice_cases) = load_title_case_visibility(ctx, &refs).await?;
+    Ok(titles
+        .into_iter()
+        .filter(|t| is_title_on_open_cases(t, &cases, &invoice_cases))
+        .collect())
+}
+
+async fn load_title_case_visibility(
+    ctx: &ToolContext<'_>,
+    titles: &[&FinanceTitle],
+) -> laravel::Result<(HashMap<i64, Option<String>>, HashMap<i64, Vec<i64>>)> {
+    let title_ids: Vec<i64> = titles.iter().map(|t| t.id).collect();
+    let invoice_cases = if ctx.unsealed_only {
+        finance::invoice_title_case_ids(ctx.firm_id, &title_ids).await?
+    } else {
+        HashMap::new()
+    };
+    let mut case_ids: Vec<i64> = titles.iter().filter_map(|t| t.legal_case_id).collect();
+    case_ids.extend(invoice_cases.values().flat_map(|ids| ids.iter().copied()));
+    case_ids.sort_unstable();
+    case_ids.dedup();
+    let cases = if case_ids.is_empty() {
+        HashMap::new()
+    } else {
+        visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?
+    };
+    Ok((cases, invoice_cases))
+}
+
+fn is_title_on_open_cases(
+    title: &FinanceTitle,
+    cases: &HashMap<i64, Option<String>>,
+    invoice_cases: &HashMap<i64, Vec<i64>>,
+) -> bool {
+    if !on_open_case(title, cases) {
+        return false;
     }
-    let cases = visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?;
-    Ok(titles.into_iter().filter(|t| on_open_case(t, &cases)).collect())
+    let Some(linked) = invoice_cases.get(&title.id) else {
+        return true;
+    };
+    linked
+        .iter()
+        .all(|case_id| cases.get(case_id).is_some_and(Option::is_some))
 }
 
 /// Sums only: no description, client or case of a title leaves here, so titles of sealed cases may count.
@@ -215,12 +253,11 @@ async fn open_titles(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         .iter()
         .filter(|title| is_open(title) && (title.overdue || !overdue_only))
         .collect();
-    let case_ids: Vec<i64> = wanted.iter().filter_map(|title| title.legal_case_id).collect();
-    let cases = visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?;
+    let (cases, invoice_cases) = load_title_case_visibility(ctx, &wanted).await?;
     let open: Vec<&FinanceTitle> = wanted
         .iter()
         .copied()
-        .filter(|title| on_open_case(title, &cases))
+        .filter(|title| is_title_on_open_cases(title, &cases, &invoice_cases))
         .collect();
 
     let limit = limit_arg(args, TITLE_LIMIT, TITLE_LIMIT) as usize;

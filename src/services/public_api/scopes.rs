@@ -20,7 +20,6 @@ pub const MCP_READ_PERMISSIONS: &[&str] = &[
     "timesheet.log",
     "crm.contacts.view",
     "law.vault.view",
-    "conectores.usar",
     "modelos.usar",
     "modelos.gerir",
     "calculadoras.usar",

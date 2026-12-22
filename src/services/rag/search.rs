@@ -41,8 +41,12 @@ pub async fn search(
     visible_hits(user, firm_id, candidates, limit).await
 }
 
+const LEXICAL_BATCH_SIZE: i64 = 200;
+const LEXICAL_MAX_SCAN: usize = 2000;
+
 /// Lexical-only search over firm-scoped RAG chunks without calling any LLM/embedding provider (#397 MCP).
-/// Applies the exact same SQL sealed-case / confidentiality pre-filters and fail-closed Rust visibility check.
+/// Paginates by `rc.id < cursor` up to `LEXICAL_MAX_SCAN` chunks, applying the exact same SQL sealed-case /
+/// confidentiality pre-filters and fail-closed Rust visibility check.
 pub async fn search_lexical(
     user: &User,
     firm_id: i64,
@@ -62,9 +66,39 @@ pub async fn search_lexical(
     } else {
         filters.limit.min(MAX_SEARCH_LIMIT)
     };
-    let candidates =
-        fetch_lexical_candidates(firm_id, &allowed_sources.join(","), filters.legal_case_id, user.id, 200).await?;
-    visible_lexical_hits(user, firm_id, candidates, &tokens, limit).await
+    scan_lexical_batches(
+        user,
+        firm_id,
+        &allowed_sources.join(","),
+        filters.legal_case_id,
+        &tokens,
+        limit,
+    )
+    .await
+}
+
+async fn scan_lexical_batches(
+    user: &User,
+    firm_id: i64,
+    sources_csv: &str,
+    legal_case_id: Option<i64>,
+    tokens: &[String],
+    limit: usize,
+) -> laravel::Result<Vec<SearchHit>> {
+    let mut hits = Vec::with_capacity(limit);
+    let mut cursor: Option<i64> = None;
+    let mut scanned = 0usize;
+    while hits.len() < limit && scanned < LEXICAL_MAX_SCAN {
+        let batch = fetch_lexical_candidates(firm_id, sources_csv, legal_case_id, user.id, cursor).await?;
+        let batch_len = batch.len();
+        cursor = batch.last().map(|row| row.id);
+        scanned += batch_len;
+        append_lexical_hits(user, firm_id, batch, tokens, limit, &mut hits).await?;
+        if batch_len < LEXICAL_BATCH_SIZE as usize {
+            break;
+        }
+    }
+    Ok(hits)
 }
 
 fn lexical_tokens(query: &str) -> Vec<String> {
@@ -81,6 +115,7 @@ const LEXICAL_CANDIDATES_SQL: &str = "SELECT rc.id, rc.source_type, rc.source_id
              WHERE rc.firm_id = $1
                AND rc.source_type = ANY(string_to_array($2, ','))
                AND ($3::bigint IS NULL OR rc.legal_case_id = $3)
+               AND ($5::bigint IS NULL OR rc.id < $5)
                AND (
                    rc.legal_case_id IS NULL
                    OR EXISTS (
@@ -112,14 +147,14 @@ const LEXICAL_CANDIDATES_SQL: &str = "SELECT rc.id, rc.source_type, rc.source_id
                    )
                )
              ORDER BY rc.id DESC
-             LIMIT $5";
+             LIMIT $6";
 
 async fn fetch_lexical_candidates(
     firm_id: i64,
     sources_csv: &str,
     legal_case_id: Option<i64>,
     user_id: i64,
-    fetch_limit: i64,
+    cursor: Option<i64>,
 ) -> laravel::Result<Vec<RawChunkRow>> {
     Box::pin(db::transaction(async |tx| {
         tx.query(LEXICAL_CANDIDATES_SQL)
@@ -127,21 +162,22 @@ async fn fetch_lexical_candidates(
             .bind(sources_csv)
             .bind(legal_case_id)
             .bind(user_id)
-            .bind(fetch_limit)
+            .bind(cursor)
+            .bind(LEXICAL_BATCH_SIZE)
             .select_as()
             .await
     }))
     .await
 }
 
-async fn visible_lexical_hits(
+async fn append_lexical_hits(
     user: &User,
     firm_id: i64,
     candidates: Vec<RawChunkRow>,
     tokens: &[String],
     limit: usize,
-) -> laravel::Result<Vec<SearchHit>> {
-    let mut hits = Vec::with_capacity(limit.min(candidates.len()));
+    hits: &mut Vec<SearchHit>,
+) -> laravel::Result<()> {
     for row in candidates {
         if hits.len() >= limit {
             break;
@@ -164,7 +200,7 @@ async fn visible_lexical_hits(
             distance: 0.0,
         });
     }
-    Ok(hits)
+    Ok(())
 }
 
 fn matches_tokens(title: &str, snippet: &str, tokens: &[String]) -> bool {

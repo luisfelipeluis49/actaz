@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 use crate::services::agent_runtime::tools::{ToolEffect, ToolSpec, catalog};
 
 /// Modules that MUST NEVER be exposed over MCP even if a future read tool is added to them.
+/// External DMS connectors (`arquivos_externos`) are excluded so MCP never performs live outbound
+/// Microsoft Graph calls, OAuth token writes, or exposes OneDrive/SharePoint folder names.
 const FORBIDDEN_MODULES: &[&str] = &[
+    "arquivos_externos",
     "credenciais",
     "certificados",
     "usuarios",
@@ -61,7 +64,8 @@ pub fn read_tool_count() -> usize {
     catalog().filter(|spec| is_mcp_exposed(spec)).count()
 }
 
-/// Live RBAC check matching each tool handler's own policy gate.
+/// Live RBAC check matching each tool handler's own policy gate (including `law.cases.view`
+/// for case-scoped tools whose handlers resolve the case via `resolve_case`).
 pub fn is_tool_permitted(spec: &ToolSpec, permissions: &[String]) -> bool {
     if !is_mcp_exposed(spec) {
         return false;
@@ -70,6 +74,9 @@ pub fn is_tool_permitted(spec: &ToolSpec, permissions: &[String]) -> bool {
     match spec.name {
         "listar_clausulas_playbook" => has("modelos.usar") || has("modelos.gerir"),
         "resumo_horas" => has("timesheet.log") && has("law.cases.view"),
+        "list_case_publications" => has("law.publications.view") && has("law.cases.view"),
+        "list_case_documents" => has("law.vault.view") && has("law.cases.view"),
+        "get_case_financial_summary" => has("finance.view") && has("law.cases.view"),
         _ => spec.permission.is_none_or(has),
     }
 }
@@ -106,7 +113,11 @@ mod tests {
     fn exposes_only_read_tools_and_never_privileged_modules() {
         let exposed: Vec<_> = catalog().filter(|spec| is_mcp_exposed(spec)).collect();
         assert_eq!(exposed.len(), read_tool_count());
-        assert!(exposed.len() >= 25, "expected full read catalogue");
+        assert_eq!(exposed.len(), 28, "expected 28 strictly local read tools");
+        assert!(
+            !exposed.iter().any(|spec| spec.name == "buscar_arquivos_externos"),
+            "external connector tool must never be exposed over MCP"
+        );
 
         for spec in &exposed {
             assert_eq!(spec.effect, ToolEffect::Read, "{} must be Read", spec.name);

@@ -161,6 +161,38 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
     rows.into_iter().map(to_finance_title).collect()
 }
 
+/// Maps each finance title ID referenced by an invoice (`receivable_title_id` or `expense_receivable_title_id`)
+/// to all legal case IDs linked via its `invoice_items` (`legal_case_id_snapshot`, `time_entries.legal_case_id`,
+/// or `case_expenses.legal_case_id`). Used by MCP to exclude sealed-case invoice receivables unconditionally (#397).
+pub async fn invoice_title_case_ids(
+    firm_id: i64,
+    title_ids: &[i64],
+) -> laravel::Result<std::collections::HashMap<i64, Vec<i64>>> {
+    if title_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let pairs: Vec<(i64, i64)> = db::query!(
+        "SELECT DISTINCT v.title_id, c.case_id
+         FROM invoices i
+         CROSS JOIN LATERAL (VALUES (i.receivable_title_id), (i.expense_receivable_title_id)) AS v(title_id)
+         JOIN invoice_items ii ON ii.firm_id = i.firm_id AND ii.invoice_id = i.id
+         LEFT JOIN time_entries te ON te.firm_id = ii.firm_id AND te.id = ii.time_entry_id
+         LEFT JOIN case_expenses ce ON ce.firm_id = ii.firm_id AND ce.id = ii.case_expense_id
+         CROSS JOIN LATERAL (VALUES (ii.legal_case_id_snapshot), (te.legal_case_id), (ce.legal_case_id)) AS c(case_id)
+         WHERE i.firm_id = {firm_id}
+           AND v.title_id IN ({...title_ids})
+           AND c.case_id IS NOT NULL"
+    )
+    .select_as::<(i64, i64)>()
+    .await?;
+
+    let mut map: std::collections::HashMap<i64, Vec<i64>> = std::collections::HashMap::new();
+    for (title_id, case_id) in pairs {
+        map.entry(title_id).or_default().push(case_id);
+    }
+    Ok(map)
+}
+
 /// What clients still owe on open titles, net of settlements that were not reversed.
 #[derive(Debug, PartialEq, Eq, FromRow)]
 pub struct OpenReceivables {

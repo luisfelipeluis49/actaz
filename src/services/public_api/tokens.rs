@@ -9,7 +9,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::models::{FirmUser, PersonalAccessToken, record_activity};
+use crate::models::{FirmUser, PersonalAccessToken, User, record_activity};
 
 use super::scopes::{ScopeValidationError, effective_scopes, validate_requested_scopes};
 
@@ -272,6 +272,12 @@ pub async fn authenticate_bearer(raw_token: &str) -> laravel::Result<Option<Auth
     let Some(membership) = FirmUser::active_in_firm(token.user_id, token.firm_id).await? else {
         return Ok(None);
     };
+    let Some(user) = User::find(token.user_id).await? else {
+        return Ok(None);
+    };
+    if user.deleted_at.is_some() {
+        return Ok(None);
+    }
     let permissions = membership.permission_keys().await?;
     let token_scopes = token.scope_list();
     let active_scopes = effective_scopes(&token_scopes, &permissions);

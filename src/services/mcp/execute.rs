@@ -1,6 +1,8 @@
 //! Safe read-only MCP tool execution with live RBAC, unconditional sealed-case exclusion,
 //! zero outbound LLM calls, and IDs-only audit logging (#397, ADR 0084).
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use crate::models::{FirmUser, User, record_activity};
@@ -9,6 +11,7 @@ use crate::services::agent_runtime::tools::{self, ToolContext, ToolExecutionOutp
 use crate::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
 };
+use crate::services::connectors::NoNetworkConnectorTransport;
 use crate::services::public_api::AuthenticatedToken;
 
 use super::catalog::{is_mcp_exposed, is_tool_permitted};
@@ -96,7 +99,7 @@ async fn run_tool(
         default_case_id: None,
         provider: &provider,
         embedding_model: "",
-        connector_transport: None,
+        connector_transport: Some(Arc::new(NoNetworkConnectorTransport)),
         unsealed_only: true,
     };
     let output = Box::pin(tools::call(&ctx, tool_name, arguments)).await?;

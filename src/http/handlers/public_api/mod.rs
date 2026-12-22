@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{Contact, Deadline, Hearing, LegalCase};
-use crate::services::public_api::AuthenticatedToken;
+use crate::services::public_api::{AuthenticatedToken, MCP_READ_SCOPE};
 
 fn auth_token(request: &Request) -> laravel::Result<Arc<AuthenticatedToken>> {
     request
@@ -22,6 +22,9 @@ fn require_scope(auth: &AuthenticatedToken, scope: &str) -> laravel::Result<()> 
 
 pub async fn me(request: Request) -> laravel::Result<Json<Value>> {
     let auth = auth_token(&request)?;
+    if !auth.token_scopes.iter().any(|scope| scope != MCP_READ_SCOPE) {
+        return Err(laravel::abort(403));
+    }
     Ok(Json(json!({
         "firm_id": auth.firm_id,
         "user_id": auth.user_id,

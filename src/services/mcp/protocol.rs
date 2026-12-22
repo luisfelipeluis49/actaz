@@ -24,11 +24,13 @@ pub struct McpDispatchResult {
 }
 
 /// Validates the optional `MCP-Protocol-Version` HTTP header.
+/// `None` means the header was absent; `Some("")` or any unsupported value is rejected with HTTP 400.
 pub fn resolve_header_version(header: Option<&str>) -> Result<Option<&'static str>, McpDispatchResult> {
-    let Some(raw) = header.map(str::trim).filter(|v| !v.is_empty()) else {
+    let Some(raw) = header else {
         return Ok(None);
     };
-    let Some(version) = supported_version(raw) else {
+    let trimmed = raw.trim();
+    let Some(version) = supported_version(trimmed) else {
         return Err(unsupported_version_response(Value::Null));
     };
     Ok(Some(version))
@@ -55,7 +57,7 @@ pub async fn dispatch(
             None,
         ));
     };
-    let Some((id, method, params)) = parse_envelope(&payload) else {
+    let Some(envelope) = parse_envelope(&payload) else {
         return Ok(jsonrpc_error_status(
             StatusCode::BAD_REQUEST,
             negotiated,
@@ -65,7 +67,43 @@ pub async fn dispatch(
             None,
         ));
     };
-    dispatch_method(auth, header_version, negotiated, id, method, params).await
+    if envelope.is_notification {
+        return Ok(handle_notification(negotiated, envelope.method));
+    }
+    dispatch_method(
+        auth,
+        header_version,
+        negotiated,
+        envelope.id,
+        envelope.method,
+        envelope.params,
+    )
+    .await
+}
+
+struct JsonRpcEnvelope<'a> {
+    id: Value,
+    is_notification: bool,
+    method: &'a str,
+    params: &'a Value,
+}
+
+fn handle_notification(negotiated: &'static str, method: &str) -> McpDispatchResult {
+    if method.starts_with("notifications/") {
+        return McpDispatchResult {
+            status: StatusCode::ACCEPTED,
+            protocol_version: negotiated,
+            body: None,
+        };
+    }
+    jsonrpc_error_status(
+        StatusCode::BAD_REQUEST,
+        negotiated,
+        Value::Null,
+        -32600,
+        "Requisições JSON-RPC que não são notificações devem informar o campo id.",
+        None,
+    )
 }
 
 async fn dispatch_method(
@@ -77,7 +115,7 @@ async fn dispatch_method(
     params: &Value,
 ) -> laravel::Result<McpDispatchResult> {
     match method {
-        "notifications/initialized" => Ok(McpDispatchResult {
+        m if m.starts_with("notifications/") => Ok(McpDispatchResult {
             status: StatusCode::ACCEPTED,
             protocol_version: negotiated,
             body: None,
@@ -98,7 +136,7 @@ async fn dispatch_method(
     }
 }
 
-fn parse_envelope(payload: &Value) -> Option<(Value, &str, &Value)> {
+fn parse_envelope(payload: &Value) -> Option<JsonRpcEnvelope<'_>> {
     let obj = payload.as_object()?;
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return None;
@@ -107,6 +145,7 @@ fn parse_envelope(payload: &Value) -> Option<(Value, &str, &Value)> {
     if method.trim().is_empty() {
         return None;
     }
+    let is_notification = !obj.contains_key("id");
     let id = match obj.get("id") {
         None | Some(Value::Null) => Value::Null,
         Some(v @ Value::String(_)) | Some(v @ Value::Number(_)) => v.clone(),
@@ -116,17 +155,31 @@ fn parse_envelope(payload: &Value) -> Option<(Value, &str, &Value)> {
     if !params.is_null() && !params.is_object() {
         return None;
     }
-    Some((id, method, params))
+    Some(JsonRpcEnvelope {
+        id,
+        is_notification,
+        method,
+        params,
+    })
 }
 
 fn handle_initialize(header_version: Option<&'static str>, id: Value, params: &Value) -> McpDispatchResult {
-    let requested = params.get("protocolVersion").and_then(Value::as_str);
-    let negotiated = match requested {
-        Some(raw) => match supported_version(raw) {
+    let negotiated = match params.get("protocolVersion") {
+        None => header_version.unwrap_or(DEFAULT_PROTOCOL_VERSION),
+        Some(Value::String(raw)) => match supported_version(raw.trim()) {
             Some(v) => v,
             None => return unsupported_version_response(id),
         },
-        None => header_version.unwrap_or(DEFAULT_PROTOCOL_VERSION),
+        Some(_) => {
+            return jsonrpc_error_status(
+                StatusCode::BAD_REQUEST,
+                DEFAULT_PROTOCOL_VERSION,
+                id,
+                -32602,
+                "protocolVersion deve ser uma string de versão suportada.",
+                Some(json!({ "supported": SUPPORTED_PROTOCOL_VERSIONS })),
+            );
+        }
     };
     jsonrpc_ok(negotiated, id, server_descriptor(negotiated))
 }

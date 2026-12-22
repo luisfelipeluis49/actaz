@@ -114,7 +114,7 @@ curl -sS -i -X POST "https://<your-actaz-domain>/mcp" \
 ## 5. Security, Secrecy & LGPD Notes
 
 - **Unconditional sealed-case exclusion:** Cases marked `is_sealed = true` (Art. 189 CPC) and any deadlines, publications, hearings, documents, obligations, time entries, or financial titles linked to them are never returned over MCP, even when authenticated with an Administrator's PAT. Direct lookups by `legal_case_id` return a uniform not-found error without revealing existence.
-- **No write/proposal tools or credentials:** Proposal tools (`propose_*`), court credentials, ICP-Brasil certificates, user management, and security settings are never exposed.
-- **Zero outbound LLM calls:** MCP calls never invoke Gemini or external LLM providers; `buscar_documentos` uses lexical search over non-sealed indexed chunks.
+- **No write/proposal tools, external connectors, or credentials:** Proposal tools (`propose_*`), external DMS connectors (`buscar_arquivos_externos`), court credentials, ICP-Brasil certificates, user management, and security settings are never exposed (28 strictly local read-only tools).
+- **Zero outbound LLM or connector calls:** MCP calls never invoke Gemini, external LLM providers, or Microsoft Graph; `buscar_documentos` uses cursor-paginated lexical search over non-sealed indexed chunks.
 - **IDs-only audit log:** Every `tools/call` is recorded in `activity_log` (`mcp.tool_called`) with `token_id`, `tool_name`, `outcome`, and (when open and non-sealed) `legal_case_id`—never raw arguments, queries, PII, or output text.
 - **LGPD controller responsibility:** Data returned by MCP leaves ActaZ's in-app redaction gate (ADR 0075) and is processed by the external AI client configured by the firm. Only enable MCP after reviewing your AI client provider's data-processing and international transfer terms (LGPD Arts. 7, 33, 39).
