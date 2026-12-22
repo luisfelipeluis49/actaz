@@ -42,7 +42,18 @@ export function useFilters(
     const [values, setValues] = useState<FilterValues>(start);
     const latest = useRef(values);
     const typing = useRef<number | undefined>(undefined);
-    useEffect(() => () => window.clearTimeout(typing.current), []);
+    useEffect(() => {
+        const forget = () => window.clearTimeout(typing.current);
+        /* A pending search must not call back someone who is already on the way to another page.
+           Hover prefetches are asynchronous visits and take nobody anywhere. */
+        const stopListening = router.on('before', ({ detail: { visit } }) => {
+            if (!visit.async) forget();
+        });
+        return () => {
+            forget();
+            stopListening();
+        };
+    }, []);
 
     const isSet = (name: string, value: string) => value !== '' && value !== defaults[name];
     const visit = () => {

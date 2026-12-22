@@ -56,6 +56,8 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, open: boolean
         const dialog = ref.current;
         if (!dialog || !open) return undefined;
         restoreRef.current = document.activeElement as HTMLElement | null;
+        /* The mark of its last fold hides it: a hidden dialog cannot take the focus. */
+        delete dialog.dataset.leaving;
         if (!dialog.open) dialog.showModal?.();
         focusInside(dialog);
         grow(dialog, { from: originRef.current?.() });

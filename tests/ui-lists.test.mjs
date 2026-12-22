@@ -84,6 +84,20 @@ await test('filter bar: typing waits for a pause, and Enter does not wait', asyn
     assert.deepEqual(visits()[1][2], { q: 'alimentos', view: 'board' });
 });
 
+await test('filter bar: a pending search does not call back someone who is leaving', async () => {
+    start();
+    const search = (await mountFilters()).querySelector('input[type="search"]');
+    const visit = (init) => new window.CustomEvent('inertia:before', { detail: { visit: init } });
+    await act(() => change(search, 'ali'));
+    document.dispatchEvent(visit({ async: true }));
+    await pause(400);
+    assert.equal(visits().length, 1, 'a link prefetched on hover changes nothing');
+    await act(() => change(search, 'alimentos'));
+    document.dispatchEvent(visit({ async: false }));
+    await pause(400);
+    assert.equal(visits().length, 1, 'the case that was opened stays the destination');
+});
+
 await test('filter bar: clearing goes back to the defaults, and a default counts as no filter', async () => {
     start();
     const bar = await mountFilters({ q: 'ação', area: 'crm' });
@@ -134,7 +148,7 @@ await test('section and tile: named by their words; the whole tile leads to what
             null,
             h(ui.Section, { title: 'Próximos prazos', description: 'Dias úteis.' }, 'Conteúdo'),
             h(ui.Stat, { label: 'A receber', value: 'R$ 184,3 mil', hint: '4 parcelas', href: '/erp/financeiro' }),
-            h(ui.Stat, { label: 'Horas na semana', value: '31h20' }),
+            h(ui.Stat, { label: 'Horas na semana', value: '31h20', as: 'h3' }),
         ),
     );
     const section = container.querySelector('section');
@@ -144,6 +158,7 @@ await test('section and tile: named by their words; the whole tile leads to what
     assert.equal(link.getAttribute('href'), '/erp/financeiro');
     assert.match(link.textContent, /A receber.*184,3 mil.*4 parcelas/);
     assert.equal(container.querySelectorAll('a').length, 1, 'a tile without an address is not a link');
+    assert.equal(container.querySelector('h3').textContent, 'Horas na semana', 'a tile can be found by its heading');
 });
 
 const focusedText = () => document.activeElement?.textContent;
@@ -173,7 +188,9 @@ await test('menu: arrows and letters walk the actions, choosing one closes it, E
     assert.equal(focusedText(), 'Cancelar título', 'a disabled action is passed over');
     await act(() => key(document.activeElement, 'r'));
     assert.equal(focusedText(), 'Registrar pagamento');
-    await act(() => key(document.activeElement, 'Escape'));
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(() => document.activeElement.dispatchEvent(escape));
+    assert.equal(escape.defaultPrevented, true, 'a dialog around the menu does not close with it');
     assert.equal(button.getAttribute('aria-expanded'), 'false');
     assert.equal(document.activeElement === button, true);
     await act(() => button.click());

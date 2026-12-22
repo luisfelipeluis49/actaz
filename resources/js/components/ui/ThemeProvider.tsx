@@ -55,7 +55,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     // when this cleanup runs: keep the theme then (no light flash); clear it only on leaving the app.
     useEffect(
         () => () => {
-            if (!document.querySelector('[data-ui-app]')) clearTheme(document.documentElement);
+            /* A panel folding away is only a copy of the shell's look, not a shell. */
+            const shell = document.querySelector('[data-ui-app]:not(.ax-exit-layer)');
+            if (!shell) clearTheme(document.documentElement);
         },
         [],
     );

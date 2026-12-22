@@ -14,6 +14,8 @@ const VALUE_TONES: Record<StatTone, string> = {
 
 export type StatProps = {
     label: ReactNode;
+    /** Makes the label a heading, for a tile that stands on its own instead of under a section title. */
+    as?: 'span' | 'h2' | 'h3';
     /** Already formatted: "7", "31h20", "R$ 184,3 mil". */
     value: ReactNode;
     /** One line that puts the number in context. */
@@ -30,10 +32,19 @@ export type StatProps = {
 const TILE = 'flex h-full min-w-0 flex-col rounded-card border border-border bg-surface px-5 py-4 shadow-elev-1';
 
 /** One number that matters, on a solid tile. Put them in a `grid gap-4 sm:grid-cols-2 xl:grid-cols-4`. */
-export function Stat({ label, value, hint, tone = 'neutral', href, className, children }: StatProps) {
+export function Stat({
+    label,
+    as: LabelTag = 'span',
+    value,
+    hint,
+    tone = 'neutral',
+    href,
+    className,
+    children,
+}: StatProps) {
     const content = (
         <>
-            <span className="text-[0.8125rem] text-foreground-muted">{label}</span>
+            <LabelTag className="text-[0.8125rem] font-normal text-foreground-muted">{label}</LabelTag>
             <span
                 className={cn(
                     'mt-1.5 text-[clamp(1.5rem,1rem+1vw,2rem)] leading-none font-semibold tracking-tight whitespace-nowrap tabular-nums',

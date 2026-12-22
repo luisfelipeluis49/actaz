@@ -77,6 +77,16 @@ function Opener({ kit, remount = false }) {
     );
 }
 
+/** For each time the focus moved during `change`: did it go to something marked as gone, and so invisible? */
+async function focusWhileHidden(change) {
+    const hidden = [];
+    const note = ({ target }) => hidden.push(target.closest('[data-leaving]') !== null);
+    document.addEventListener('focusin', note);
+    await act(change);
+    document.removeEventListener('focusin', note);
+    return hidden;
+}
+
 for (const remount of [false, true]) {
     await test(`dialog ${remount ? 'mounted open' : 'always mounted'}: folds back into its button and leaves nothing behind`, async () => {
         const film = installMovingDom();
@@ -104,6 +114,7 @@ for (const remount of [false, true]) {
         await film.finish();
         assert.equal(document.querySelectorAll('.ax-exit-layer, .ax-ghost').length, 0);
         assert.equal(veil.cancelled, true, 'the button is visible again');
+        assert.deepEqual(await focusWhileHidden(() => opener.click()), [false], 'opened again, it takes the focus');
         await view.unmount();
     });
 }
@@ -143,6 +154,21 @@ await test('Unfold: a button becomes its form in place, takes the focus and give
     await act(() => find('#cancel').click());
     assert.equal(Boolean(find('#valor')), false);
     assert.equal(focused(), 'pay');
+});
+
+await test('Unfold: a form that goes with its page leaves no copy of itself behind', async () => {
+    installMovingDom();
+    const kit = await onThisPage('ui-motion');
+    const view = await mount(
+        h(kit.Unfold, {
+            label: 'Levantar sigilo',
+            trigger: (props) => h('button', { type: 'button', ...props }, 'Levantar sigilo'),
+            children: () => h('input'),
+        }),
+    );
+    await act(() => view.container.querySelector('button').click());
+    await view.unmount();
+    assert.equal(document.querySelectorAll('.ax-exit-layer').length, 0);
 });
 
 function Asker({ options, onAnswer }) {

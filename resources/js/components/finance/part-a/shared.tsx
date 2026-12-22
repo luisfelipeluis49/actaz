@@ -39,8 +39,8 @@ export function PageHeader({ eyebrow, title, children, nav, navLabel }: PageHead
 }
 
 /** Top-level number of a finance screen. */
-export function KpiCard({ label, value }: { label: ReactNode; value: ReactNode; as?: 'h2' | 'h3' }) {
-    return <Stat label={label} value={value} />;
+export function KpiCard({ as = 'h2', ...rest }: { label: ReactNode; value: ReactNode; as?: 'h2' | 'h3' }) {
+    return <Stat as={as} {...rest} />;
 }
 
 /** Inline validation message. */

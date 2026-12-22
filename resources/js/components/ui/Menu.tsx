@@ -214,7 +214,10 @@ export function Menu({ label, items, trigger, align = 'end' }: MenuProps) {
     };
     const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
         if (!open || (event.key !== 'Escape' && event.key !== 'Tab')) return;
-        if (event.key === 'Escape') event.stopPropagation();
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            event.preventDefault(); // or the dialog around it would close too
+        }
         close();
     };
     const wiring: TriggerProps = {
