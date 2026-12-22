@@ -2,7 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { type FormEvent, useId, useState } from 'react';
 
 import { contactTypeLabels, watchlistBasePath, watchlistText } from '../../../i18n/publicationWatchlists';
-import { Button, Dialog, FormField, Input, Select, Textarea } from '../../ui';
+import { Button, Dialog, FormField, Input, Notice, Select, Textarea } from '../../ui';
 import { ErrorText } from './ErrorText';
 import { type ContactOption, firstError, httpErrorMessage } from './types';
 
@@ -183,9 +183,7 @@ function AddWatchlistForm({ formId, contacts, form, submit, serverError }: AddFo
     const contactTermError = form.data.kind === 'contact' ? form.errors.term : undefined;
     return (
         <form id={formId} onSubmit={submit} noValidate className="space-y-4" aria-busy={form.processing || undefined}>
-            <p className="rounded-card border border-info bg-info-subtle px-4 py-3 text-sm text-info-emphasis">
-                {watchlistText.lgpd}
-            </p>
+            <Notice tone="info">{watchlistText.lgpd}</Notice>
             <ModeSelector current={form.data.kind} onSelect={(m) => form.setData('kind', m)} />
             {form.data.kind === 'contact' ? (
                 <ContactFields

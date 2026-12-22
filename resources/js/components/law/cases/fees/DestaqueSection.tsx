@@ -3,16 +3,7 @@ import { Form } from '@inertiajs/react';
 import { Button, Input, Select } from '@/components/ui';
 
 import type { Agreement, Destaque, FeeEvent } from './types';
-import {
-    bigControl,
-    ConfirmCheckbox,
-    FeeLabel,
-    FeeSection,
-    FormErrors,
-    formGridClass,
-    FormTitle,
-    WarningNote,
-} from './ui';
+import { bigControl, ConfirmCheckbox, FeeLabel, FeeSection, FormErrors, WarningNote, NewRecordForm } from './ui';
 
 const destaqueUrl = (caseId: number) => `/erp/juridico/cases/${caseId}/honorarios/destaques`;
 
@@ -159,18 +150,9 @@ function DraftFields({ agreements, events }: { agreements: Agreement[]; events: 
 
 function NewDraftForm({ caseId, agreements, events }: { caseId: number; agreements: Agreement[]; events: FeeEvent[] }) {
     return (
-        <Form action={destaqueUrl(caseId)} method="post" className={formGridClass}>
-            {({ errors, processing }) => (
-                <>
-                    <FormTitle>Novo pedido em rascunho</FormTitle>
-                    <DraftFields agreements={agreements} events={events} />
-                    <FormErrors errors={errors} />
-                    <Button type="submit" size="lg" disabled={processing}>
-                        Criar rascunho
-                    </Button>
-                </>
-            )}
-        </Form>
+        <NewRecordForm title="Novo pedido em rascunho" action={destaqueUrl(caseId)} submit="Criar rascunho">
+            <DraftFields agreements={agreements} events={events} />
+        </NewRecordForm>
     );
 }
 

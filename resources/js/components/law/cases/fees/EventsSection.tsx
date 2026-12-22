@@ -1,10 +1,8 @@
-import { Form } from '@inertiajs/react';
-
-import { Button, Input, Select } from '@/components/ui';
+import { Input, Select } from '@/components/ui';
 
 import EventCard from './EventCard';
 import { type Agreement, type FeeEvent, kinds, type Member } from './types';
-import { bigControl, FeeLabel, FeeSection, FormErrors, formGridClass, FormTitle } from './ui';
+import { bigControl, FeeLabel, FeeSection, NewRecordForm } from './ui';
 
 interface FormProps {
     caseId: number;
@@ -67,23 +65,14 @@ function ResponsibleAndEvidence({ members }: { members: Member[] }) {
 
 function NewEventForm({ caseId, agreements, members }: FormProps) {
     return (
-        <Form
+        <NewRecordForm
+            title="Registrar previsão condicional"
             action={`/erp/juridico/cases/${caseId}/honorarios/eventos`}
-            method="post"
-            className={`mt-6 ${formGridClass}`}
+            submit="Registrar previsão"
         >
-            {({ errors, processing }) => (
-                <>
-                    <FormTitle>Registrar previsão condicional</FormTitle>
-                    <EventFields agreements={agreements} />
-                    <ResponsibleAndEvidence members={members} />
-                    <FormErrors errors={errors} />
-                    <Button type="submit" size="lg" disabled={processing}>
-                        Registrar previsão
-                    </Button>
-                </>
-            )}
-        </Form>
+            <EventFields agreements={agreements} />
+            <ResponsibleAndEvidence members={members} />
+        </NewRecordForm>
     );
 }
 

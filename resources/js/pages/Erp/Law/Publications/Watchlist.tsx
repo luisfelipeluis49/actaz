@@ -1,6 +1,6 @@
 import { Head } from '@inertiajs/react';
 
-import { BackLink, FlashStatus, Notice, SectionCard } from '../../../../components/deadlines/surface';
+import { FlashStatus, LeadLink, Notice, SectionCard } from '../../../../components/deadlines/surface';
 import { AddWatchlistControl } from '../../../../components/publications/watchlist/AddWatchlistDialog';
 import { HitsInbox } from '../../../../components/publications/watchlist/HitsInbox';
 import type {
@@ -28,35 +28,19 @@ interface Props {
 
 function DisabledNotice() {
     return (
-        <Notice tone="warning" role="status" className="mb-4" data-watchlist-disabled>
+        <Notice tone="warning" role="status" data-watchlist-disabled>
             <p className="font-medium">{text.disabled.title}</p>
             <p className="mt-1">{text.disabled.body}</p>
         </Notice>
     );
 }
 
-function WatchlistsSection({
-    watchlists,
-    contacts,
-    canManage,
-}: {
-    watchlists: WatchlistRow[];
-    contacts: ContactOption[];
-    canManage: boolean;
-}) {
+function WatchlistsSection({ watchlists, canManage }: { watchlists: WatchlistRow[]; canManage: boolean }) {
     return (
-        <SectionCard
-            id="watchlists-title"
-            title={text.watchlists.title}
-            description={text.watchlists.description}
-            className="mb-6"
-        >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="max-w-3xl text-sm text-foreground-muted">
-                    {canManage ? text.lgpd : text.watchlists.readOnly}
-                </p>
-                {canManage && <AddWatchlistControl contacts={contacts} />}
-            </div>
+        <SectionCard id="watchlists-title" title={text.watchlists.title} description={text.watchlists.description}>
+            <p className="mb-4 max-w-3xl text-sm text-foreground-muted">
+                {canManage ? text.lgpd : text.watchlists.readOnly}
+            </p>
             <WatchlistTable watchlists={watchlists} canManage={canManage} />
         </SectionCard>
     );
@@ -65,26 +49,32 @@ function WatchlistsSection({
 export default function PublicationWatchlist(props: Props) {
     const { firm, watchlists, contacts, hits, cases, filters, counts, watchlist_enabled, can_manage } = props;
     return (
-        <ErpLayout firmName={firm.name} title={text.pageTitle}>
+        <ErpLayout
+            firmName={firm.name}
+            title={text.pageTitle}
+            lead={<LeadLink href="/erp/juridico/publicacoes">‹ {text.back}</LeadLink>}
+            description={text.intro}
+            actions={can_manage && <AddWatchlistControl contacts={contacts} />}
+        >
             <Head title={text.headTitle} />
-            <BackLink href="/erp/juridico/publicacoes">{text.back}</BackLink>
-            <FlashStatus />
-            {!watchlist_enabled && <DisabledNotice />}
-            <p className="mb-2 max-w-3xl text-sm text-foreground-muted">{text.intro}</p>
-            <p className="mb-6 max-w-3xl text-sm text-foreground-muted" data-watchlist-retention>
-                {text.retention}
-            </p>
-            <WatchlistsSection watchlists={watchlists} contacts={contacts} canManage={can_manage} />
-            <SectionCard id="watchlist-hits-title" title={text.hits.title} description={text.hits.description}>
-                <HitsInbox
-                    hits={hits}
-                    counts={counts}
-                    status={filters.status}
-                    contacts={contacts}
-                    cases={cases}
-                    canManage={can_manage}
-                />
-            </SectionCard>
+            <div className="space-y-6">
+                <FlashStatus className="" />
+                {!watchlist_enabled && <DisabledNotice />}
+                <p className="max-w-3xl text-sm text-foreground-muted" data-watchlist-retention>
+                    {text.retention}
+                </p>
+                <WatchlistsSection watchlists={watchlists} canManage={can_manage} />
+                <SectionCard id="watchlist-hits-title" title={text.hits.title} description={text.hits.description}>
+                    <HitsInbox
+                        hits={hits}
+                        counts={counts}
+                        status={filters.status}
+                        contacts={contacts}
+                        cases={cases}
+                        canManage={can_manage}
+                    />
+                </SectionCard>
+            </div>
         </ErpLayout>
     );
 }

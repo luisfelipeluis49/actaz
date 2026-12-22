@@ -1,7 +1,7 @@
 import { router } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 
-import { Button, Dialog, type DialogSize, FormField, Select } from '@/components/ui';
+import { Button, Dialog, type DialogSize, FormField, Select, useConfirm } from '@/components/ui';
 
 import { hearingStrings as t } from '../../i18n/hearings';
 import type { CaseOption, MemberOption } from './types';
@@ -158,14 +158,18 @@ export function useCrudHandlers(
     confirmText: string,
     onClose: () => void,
 ) {
+    const confirm = useConfirm();
     const options = { preserveScroll: true, onSuccess: onClose };
     const submit = (event: FormEvent) => {
         event.preventDefault();
         if (id !== null) form.put(`${base}/${id}`, options);
         else form.post(base, options);
     };
-    const destroy = () => {
-        if (id !== null && window.confirm(confirmText)) router.delete(`${base}/${id}`, options);
+    const destroy = async () => {
+        if (id === null) return;
+        if (await confirm({ title: confirmText, confirmLabel: 'Excluir', tone: 'danger' })) {
+            router.delete(`${base}/${id}`, options);
+        }
     };
     return { submit, destroy: id !== null ? destroy : undefined };
 }

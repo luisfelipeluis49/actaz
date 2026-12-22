@@ -1,11 +1,12 @@
 import { Head } from '@inertiajs/react';
 
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
-import { BackLink, EmptyState } from '../../../../components/deadlines/surface';
+import { LeadLink } from '../../../../components/deadlines/surface';
 import {
     Badge,
     type BadgeTone,
     cn,
+    EmptyState,
     Table,
     TableBody,
     TableCell,
@@ -118,18 +119,15 @@ function RunsTable({ runs }: { runs: CadernoRun[] }) {
 
 export default function Cadernos({ firm, runs }: { firm: { id: number; name: string }; runs: CadernoRun[] }) {
     return (
-        <ErpLayout firmName={firm.name} title="Reconciliação dos cadernos do DJEN">
+        <ErpLayout
+            firmName={firm.name}
+            title="Reconciliação dos cadernos do DJEN"
+            lead={<LeadLink href="/erp/juridico/publicacoes">← Voltar para Publicações</LeadLink>}
+            description='Todo dia útil, o caderno do DJEN de cada tribunal com processos ativos do escritório é baixado, tem o SHA-256 conferido e é lido em fluxo. Guardamos apenas as comunicações dos processos e das inscrições na OAB do escritório; as demais são descartadas na leitura. "Perdidas" são as que as consultas diárias não tinham trazido e foram importadas agora.'
+        >
             <Head title="Reconciliação dos cadernos — ActaZ" />
-            <BackLink href="/erp/juridico/publicacoes">← Voltar para Publicações</BackLink>
-            <p className="mb-6 max-w-3xl text-sm text-foreground-muted">
-                Todo dia útil, o caderno do DJEN de cada tribunal com processos ativos do escritório é baixado, tem o
-                SHA-256 conferido e é lido em fluxo. Guardamos apenas as comunicações dos processos e das inscrições na
-                OAB do escritório; as demais são descartadas na leitura. &quot;Perdidas&quot; são as que as consultas
-                diárias não tinham trazido e foram importadas agora.
-            </p>
-
             {runs.length === 0 ? (
-                <EmptyState>Nenhuma reconciliação executada ainda.</EmptyState>
+                <EmptyState title="Nenhuma reconciliação executada ainda." />
             ) : (
                 <RunsTable runs={runs} />
             )}

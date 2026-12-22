@@ -1,6 +1,6 @@
 import { Link } from '@inertiajs/react';
 
-import { Button, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
+import { Button, EmptyState, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
 
 import { formatPlainDateBR } from '../deadlines/CalculationTrail';
 import { textLinkClass } from '../law/cases/links';
@@ -67,6 +67,7 @@ function AlertRow({ row, areaLabel, onDismiss }: Omit<Props, 'rows' | 'total'> &
 
 /** Stalled-case alerts (#31, #106) on a solid table. */
 export default function StagnationTable({ rows, total, areaLabel, onDismiss }: Props) {
+    if (rows.length === 0) return <EmptyState title={t.empty} />;
     return (
         <Table caption={`${t.title} (${total})`} captionHidden>
             <TableHead>
@@ -82,7 +83,6 @@ export default function StagnationTable({ rows, total, areaLabel, onDismiss }: P
                 </tr>
             </TableHead>
             <TableBody>
-                {rows.length === 0 && <TableEmpty colSpan={6}>{t.empty}</TableEmpty>}
                 {rows.map((row) => (
                     <AlertRow key={row.id} row={row} areaLabel={areaLabel} onDismiss={onDismiss} />
                 ))}

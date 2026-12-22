@@ -1,7 +1,6 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 
-import { buttonClasses } from '@/components/ui';
-
+import { LeadLink } from '../../../../components/deadlines/surface';
 import CaseTabs from '../../../../components/law/cases/CaseTabs';
 import AgreementsSection from '../../../../components/law/cases/fees/AgreementsSection';
 import DestaqueSection from '../../../../components/law/cases/fees/DestaqueSection';
@@ -31,56 +30,53 @@ type Props = {
     can_cancel: boolean;
 };
 
-function FeesHeader({ caseId, caseLabel }: { caseId: number; caseLabel: string }) {
+function FeeSections({ legal_case, agreements, events, members, can_manage, ...props }: Props) {
+    const caseId = legal_case.id;
     return (
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <div>
-                <p className="text-sm text-foreground-muted">{caseLabel}</p>
-                <h1 className="font-serif text-3xl text-foreground">Honorários</h1>
-            </div>
-            <Link href={`/erp/juridico/cases/${caseId}`} className={buttonClasses('secondary', 'lg')}>
-                Voltar ao processo
-            </Link>
-        </header>
+        <div className="space-y-6">
+            <AgreementsSection caseId={caseId} agreements={agreements} canManage={can_manage} />
+            <EventsSection
+                caseId={caseId}
+                events={events}
+                agreements={agreements}
+                members={members}
+                canManage={can_manage}
+                canCancel={props.can_cancel}
+            />
+            <ReciprocalSection
+                caseId={caseId}
+                reciprocal={props.reciprocal}
+                events={events}
+                members={members}
+                canManage={can_manage}
+            />
+            <DestaqueSection
+                caseId={caseId}
+                requests={props.destaque_requests}
+                agreements={agreements}
+                events={events}
+                canManage={can_manage}
+            />
+        </div>
     );
 }
 
 /** Fees of one case (#43): agreements, events, reciprocal loser-pays and "destaque" requests. Sealed cases show no title. */
 export default function Fees(props: Props) {
-    const { firm, legal_case, agreements, events, members, can_manage } = props;
+    const { firm, legal_case } = props;
     const caseLabel = legal_case.is_sealed ? 'Processo restrito' : legal_case.title;
     const caseId = legal_case.id;
     return (
-        <ErpLayout firmName={firm.name} title="Honorários do processo">
+        <ErpLayout
+            firmName={firm.name}
+            title="Honorários do processo"
+            lead={<LeadLink href={`/erp/juridico/cases/${caseId}`}>‹ Voltar ao processo</LeadLink>}
+            description={caseLabel}
+        >
             <Head title={`Honorários — ${caseLabel}`} />
             <FlashStatus />
-            <FeesHeader caseId={caseId} caseLabel={caseLabel} />
             <CaseTabs caseId={caseId} current="honorarios" showFees />
-            <div className="space-y-8">
-                <AgreementsSection caseId={caseId} agreements={agreements} canManage={can_manage} />
-                <EventsSection
-                    caseId={caseId}
-                    events={events}
-                    agreements={agreements}
-                    members={members}
-                    canManage={can_manage}
-                    canCancel={props.can_cancel}
-                />
-                <ReciprocalSection
-                    caseId={caseId}
-                    reciprocal={props.reciprocal}
-                    events={events}
-                    members={members}
-                    canManage={can_manage}
-                />
-                <DestaqueSection
-                    caseId={caseId}
-                    requests={props.destaque_requests}
-                    agreements={agreements}
-                    events={events}
-                    canManage={can_manage}
-                />
-            </div>
+            <FeeSections {...props} />
         </ErpLayout>
     );
 }
