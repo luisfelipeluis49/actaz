@@ -38,7 +38,8 @@ export function Input({ className, type = 'text', onWheel, ...props }: InputProp
     // would change a deadline or an amount without noticing (#426), so the field lets go and the page scrolls.
     const letGo = (event: WheelEvent<HTMLInputElement>) => {
         onWheel?.(event);
-        if (document.activeElement === event.currentTarget) event.currentTarget.blur();
+        const field = event.currentTarget;
+        if (document.activeElement === field && !field.readOnly) field.blur();
     };
     return (
         <input

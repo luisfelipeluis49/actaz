@@ -107,7 +107,7 @@ fn summary_input(prompt: &str, findings: &Findings) -> String {
     input
 }
 
-/// One line per proposal with its state; empty when the run proposed nothing.
+/// One line per proposal, its state first; empty when the run proposed nothing.
 fn proposal_lines(proposals: &[AgentProposal]) -> String {
     if proposals.is_empty() {
         return String::new();
@@ -119,9 +119,23 @@ fn proposal_lines(proposals: &[AgentProposal]) -> String {
             PROPOSAL_STATUS_REJECTED => "recusada pelo usuário",
             _ => "pendente, à espera da decisão no cartão",
         };
-        lines.push_str(&format!("- {}: {state}\n", proposal.title_encrypted.as_str()));
+        lines.push_str(&format!(
+            "- [{state}] \"{}\"\n",
+            quotable(proposal.title_encrypted.as_str())
+        ));
     }
     lines
+}
+
+/// A title may repeat text from a document. On one line and without quotes of its own, it cannot pass for the state of
+/// a proposal.
+fn quotable(title: &str) -> String {
+    title
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('"', "'")
 }
 
 fn available_ref_list(outcomes: &[SubtaskOutcome]) -> Vec<String> {
