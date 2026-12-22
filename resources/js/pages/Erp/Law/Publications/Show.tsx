@@ -3,7 +3,10 @@ import { Head } from '@inertiajs/react';
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import { publicationReviewStrings } from '../../../../components/deadlines/PublicationReviews';
 import { FlashStatus, LeadLink, Notice } from '../../../../components/deadlines/surface';
-import { PublicationDeadlineForm } from '../../../../components/publications/PublicationDeadlineForm';
+import {
+    type PublicationCourt,
+    PublicationDeadlineForm,
+} from '../../../../components/publications/PublicationDeadlineForm';
 import {
     type CaseSummary,
     DetailsCard,
@@ -28,6 +31,7 @@ interface Props {
     members: { id: number; name: string }[];
     can_manage: boolean;
     can_create_deadline: boolean;
+    court_units: PublicationCourt;
 }
 
 function CancelledNotice({ publication }: { publication: PublicationView }) {
@@ -44,13 +48,17 @@ function CancelledNotice({ publication }: { publication: PublicationView }) {
     );
 }
 
-function MainColumn({ publication, linked_case, members, suggested_user, can_create_deadline }: Props) {
+function MainColumn(props: Props) {
+    const { publication, linked_case, members, suggested_user, can_create_deadline, court_units } = props;
     return (
         <div className="space-y-6 lg:col-span-2">
             <DetailsCard publication={publication} />
             <TextCard publication={publication} />
             {can_create_deadline && linked_case && !publication.cancelled && (
                 <PublicationDeadlineForm
+                    // Another linked case may have another court: its units must not carry over.
+                    key={linked_case.id}
+                    court={court_units}
                     action={`/erp/juridico/publicacoes/${publication.id}/prazos`}
                     publication={publication}
                     legalCase={linked_case}

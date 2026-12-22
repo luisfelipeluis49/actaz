@@ -33,6 +33,12 @@ earlier than the real one, which is safe. Revoked or moved entries make it later
 7. **TJSP import as suggestions.** A daily job (off by default, `TJSP_CALENDAR_IMPORT_ENABLED`) stores TJSP feed rows
    as global suggestions. Nothing imported is applied until a firm approves it.
 
+8. **A skipped city calendar is said, never guessed (#430).** A calculation for a court with unit calendars, made
+   without a unit, carries the `court_unit_not_chosen` warning. A unit is filled in only from an exact, unique match
+   of a publication's órgão to a unit name, shown to the lawyer and changeable; the case number's origin code is not
+   mapped to units, because no official table is in the repository. Choosing a unit moves a fatal date later, so a
+   wrong automatic choice would be a missed deadline.
+
 ## Tenancy: documented exception to AGENTS.md rule 1
 
 AGENTS.md rule 1 requires `firm_id NOT NULL` on every tenant-owned table. These rows are **not tenant-owned**:

@@ -119,7 +119,11 @@ The triage actions require `law.publications.manage`.
 - **Dismiss** (`POST …/{id}/descarte`) with a required reason. This applies to pending publications only. **Restore** (`DELETE …/{id}/descarte`) puts the publication back to `matched` or `unmatched`.
 - **Create a deadline** (`POST …/{id}/prazos`) also requires `law.cases.manage`.
   - The publication must be linked to a case and must not be cancelled.
-  - The trigger is fixed: `trigger_kind = availability`, with `trigger_date` set to the publication's availability date. The court comes from the CNJ number.
+  - The trigger is fixed: `trigger_kind = availability`, with `trigger_date` set to the publication's availability date. The court (`J.TR`) comes from the publication's CNJ number, or the case's when the publication has none.
+  - **Comarca or unit (#430).** The form offers the active units of that court only; `court_ref` keeps the choice (`J.TR/unit_id`). The server refuses a unit of another court and never adds one by itself.
+    - The field is filled in only when the publication's órgão (`court_unit`, DJEN `nomeOrgao`) is the full name of exactly one active unit, ignoring case and spacing, and the form says it was filled from the órgão. Partial names never match, and two units with that name leave it empty.
+    - The case number's origin code (`OOOO`) is **not** used: the repository has no official table from it to a unit, and it names the forum of origin, not where the case is now (spike 0008 §7.2). `idOrgao` and `court_units.external_code` are different namespaces and are not compared.
+    - DJEN órgãos usually name a vara, so the field is often left empty. Choosing a unit moves the fatal date later on its city holidays; leaving it empty keeps the earlier date and shows the `court_unit_not_chosen` warning (court-calendar.md §4).
   - The user confirms the title, kind, length, unit, doubling, assignee and soft-target offset. The page shows the engine's live preview, from `/erp/juridico/prazos/calculo`.
   - The deadline is created through `create_deadline_for_case`, linked in `publication_deadlines`, and the publication becomes `processed`.
   - To use any other trigger, use the general deadline form.

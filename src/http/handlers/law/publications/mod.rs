@@ -218,6 +218,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         true => firm_members(ctx.firm.id).await?,
         false => Vec::new(),
     };
+    let court_units = deadlines::court_choices(&publication, &cases, can_create_deadline).await?;
 
     Ok(inertia::render(
         "Erp/Law/Publications/Show",
@@ -231,6 +232,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             members => members,
             can_manage => can_manage,
             can_create_deadline => can_create_deadline,
+            court_units => court_units,
         },
     )
     .without_ssr())

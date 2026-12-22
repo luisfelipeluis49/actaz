@@ -185,6 +185,82 @@ pub async fn court_options() -> laravel::Result<Vec<CourtOption>> {
     Ok(options)
 }
 
+/// The court and units a form about one case offers (#430): only units of the case's court.
+#[derive(Debug, Default, Serialize)]
+pub struct UnitChoices {
+    /// The bare court code (`8.26`), `None` when the court is unknown.
+    pub court: Option<String>,
+    pub units: Vec<CourtOption>,
+}
+
+pub async fn unit_choices(court: &CourtRef) -> laravel::Result<UnitChoices> {
+    let Some(code) = bare_court(court).code() else {
+        return Ok(UnitChoices::default());
+    };
+    let prefix = format!("{code}/");
+    let mut units = court_options().await?;
+    units.retain(|option| option.code.starts_with(&prefix));
+    Ok(UnitChoices {
+        court: Some(code),
+        units,
+    })
+}
+
+/// The one active unit of `court` whose name is the court organ's name, ignoring only case and spacing. A partial
+/// name never matches, and several matches mean `None`: a wrong unit would move a fatal date later (#430).
+pub async fn unit_named(court: &CourtRef, organ: &str) -> laravel::Result<Option<String>> {
+    let Some(court_row) = Court::for_ref(court).await? else {
+        return Ok(None);
+    };
+    let wanted = comparable_name(organ);
+    let units = CourtUnit::query()
+        .filter(CourtUnit::court_id.eq(court_row.id) & CourtUnit::active.eq(true))
+        .get()
+        .await?;
+    let mut matches = units.iter().filter(|unit| comparable_name(&unit.name) == wanted);
+    Ok(match (matches.next(), matches.next()) {
+        (Some(unit), None) => Some(format!("{}/{}", court_row.code(), unit.id)),
+        _ => None,
+    })
+}
+
+fn comparable_name(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// What a form chose within the court of `base`: the bare court (`8.26`) or one of its active units (`8.26/12`).
+/// `None` for anything else, including a unit of another court.
+pub async fn choose_unit(base: &CourtRef, code: &str) -> laravel::Result<Option<CourtRef>> {
+    let base = bare_court(base);
+    let Some(chosen) = CourtRef::parse(code) else {
+        return Ok(None);
+    };
+    if base.segment.is_none() || bare_court(&chosen) != base {
+        return Ok(None);
+    }
+    let Some(unit) = chosen.unit else {
+        return Ok(Some(base));
+    };
+    let (Ok(unit_id), Some(court_row)) = (unit.parse::<i64>(), Court::for_ref(&base).await?) else {
+        return Ok(None);
+    };
+    let found = CourtUnit::query()
+        .filter(CourtUnit::id.eq(unit_id) & CourtUnit::court_id.eq(court_row.id) & CourtUnit::active.eq(true))
+        .first()
+        .await?;
+    Ok(found.map(|unit| CourtRef {
+        unit: Some(unit.id.to_string()),
+        ..base
+    }))
+}
+
+fn bare_court(court: &CourtRef) -> CourtRef {
+    CourtRef {
+        unit: None,
+        ..court.clone()
+    }
+}
+
 /// Courts are global, read-only reference data: any active member of a firm may list them.
 pub struct CourtPolicy;
 

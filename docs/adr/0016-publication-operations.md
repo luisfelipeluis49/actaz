@@ -19,7 +19,8 @@ anyone noticing (#90); and targeted queries can miss items (#89).
   before and after). A partial unique index keeps one pending review per deadline; later changes update it.
 - A lawyer with `law.cases.manage` decides: keep, recalculate (the #24 engine with the stored rule and a trigger date
   the lawyer confirms, previewed before saving and re-checked on save), or cancel. Every decision is logged with ids
-  and dates only.
+  and dates only. Since #430 a recalculation may also set or remove the comarca or unit of the deadline's court
+  (ADR 0012, decision 8); it starts on the saved one and is never filled in from the publication.
 - `deadlines` gains nullable `cancelled_at`, `cancelled_by_id`, `cancellation_reason`. A deadline is open when
   `completed_at IS NULL AND cancelled_at IS NULL`. Cancellation is not completion: the two are kept apart so the
   filing workflow (#29) and cancellation never overwrite each other.

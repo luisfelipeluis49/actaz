@@ -30,6 +30,7 @@ export interface DeadlineView {
     completed: boolean;
     cancelled: boolean;
     can_recalculate: boolean;
+    court_ref: string | null;
     calculation: Calculation | null;
 }
 

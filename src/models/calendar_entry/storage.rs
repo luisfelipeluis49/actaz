@@ -161,27 +161,25 @@ pub async fn pending_suggestions(firm_id: i64) -> laravel::Result<Vec<CalendarEn
 /// Loads the per-court calendar for a firm's deadline (spike 0008 §7.5), so the engine itself stays pure.
 ///
 /// Applies active, current entries that are global or the firm's own, whose scope matches the court, and that end on
-/// or after `from`. Entries limited to electronic or physical records are reported but not applied.
+/// or after `from`. Entries limited to electronic or physical records are reported but not applied. A court loaded
+/// without a unit while it has unit calendars is marked, so the calculation warns about it (#430).
 pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> laravel::Result<CourtCalendar> {
     let court_row = Court::for_ref(court).await?;
-
-    let mut scopes = vec![CalendarEntry::scope.eq(CalendarScope::National)];
-    if let Some(segment) = court.segment {
-        scopes.push(CalendarEntry::scope.eq(CalendarScope::Segment) & CalendarEntry::segment.eq(i32::from(segment)));
-    }
-    if let Some(row) = &court_row {
-        scopes.push(CalendarEntry::scope.eq(CalendarScope::Tribunal) & CalendarEntry::court_id.eq(row.id));
-        let units = CourtUnit::chain_for(row, court).await?;
-        if !units.is_empty() {
-            scopes.push(CalendarEntry::scope.eq(CalendarScope::Unit) & CalendarEntry::court_unit_id.is_in(units));
-        }
-    }
+    let units = match &court_row {
+        Some(row) => CourtUnit::chain_for(row, court).await?,
+        None => Vec::new(),
+    };
+    // Asked of the resolved chain, not of `court.unit`: an unknown unit resolves to none and applies no city day.
+    let unit_skipped = match &court_row {
+        Some(row) if units.is_empty() => has_unit_calendars(firm_id, row.id).await?,
+        _ => false,
+    };
 
     let rows = CalendarEntry::query()
         .filter(CalendarEntry::is_current.eq(true) & CalendarEntry::status.eq(CalendarEntryStatus::Active))
         .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(firm_id))
         .filter(CalendarEntry::ends_on.ge(from))
-        .filter(db::any(scopes))
+        .filter(db::any(applicable_scopes(court, court_row.as_ref(), units)))
         .order_by(CalendarEntry::starts_on.asc())
         .order_by(CalendarEntry::id.asc())
         .get()
@@ -193,8 +191,35 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> larav
 
     Ok(
         CourtCalendar::new(applied.iter().map(local_entry).collect(), covered_years)
-            .with_records_specific(records_specific.iter().map(local_entry).collect()),
+            .with_records_specific(records_specific.iter().map(local_entry).collect())
+            .with_unit_calendars_skipped(unit_skipped),
     )
+}
+
+/// The entry scopes that reach a court: national, its segment, its tribunal and the chosen unit's chain.
+fn applicable_scopes(court: &CourtRef, court_row: Option<&Court>, units: Vec<i64>) -> Vec<db::Condition> {
+    let mut scopes = vec![CalendarEntry::scope.eq(CalendarScope::National)];
+    if let Some(segment) = court.segment {
+        scopes.push(CalendarEntry::scope.eq(CalendarScope::Segment) & CalendarEntry::segment.eq(i32::from(segment)));
+    }
+    if let Some(row) = court_row {
+        scopes.push(CalendarEntry::scope.eq(CalendarScope::Tribunal) & CalendarEntry::court_id.eq(row.id));
+        if !units.is_empty() {
+            scopes.push(CalendarEntry::scope.eq(CalendarScope::Unit) & CalendarEntry::court_unit_id.is_in(units));
+        }
+    }
+    scopes
+}
+
+/// Whether any unit of the court has an active calendar entry this firm can see (global or its own).
+async fn has_unit_calendars(firm_id: i64, court_id: i64) -> laravel::Result<bool> {
+    let count = CalendarEntry::query()
+        .filter(CalendarEntry::is_current.eq(true) & CalendarEntry::status.eq(CalendarEntryStatus::Active))
+        .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(firm_id))
+        .filter(CalendarEntry::scope.eq(CalendarScope::Unit) & CalendarEntry::court_id.eq(court_id))
+        .count()
+        .await?;
+    Ok(count > 0)
 }
 
 /// Years the court's calendar has been loaded for; a court without a row has none.

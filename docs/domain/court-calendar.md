@@ -107,6 +107,11 @@ do not record their medium (earlier date, conservative); they appear in the `cou
   complete year.
 - `court_calendar_year_missing` names any year of the calculation window without a complete calendar (e.g. a TJSP
   deadline reaching 2028).
+- `court_unit_not_chosen` (#430): the court has at least one active unit-scoped entry the firm can see (global or its
+  own), and the calendar was loaded without a unit (none chosen, or one that is not of this court), so city holidays
+  are not in it. Forward deadlines may come out early; counting back from a hearing they may come out **late**, and
+  the message says so. It is stored in the calculation trail like every warning. It changes no date, so
+  `rule_version` did not change.
 - TJSP, TRF3 and TRT2 have complete years for 2026 and 2027 (#97); a deadline reaching 2028 gets
   `court_calendar_year_missing`.
 
@@ -115,7 +120,8 @@ window (rule version `2026-12-03.2`). Skipped days cite the entry's legal basis.
 
 **Deadline form:** the free-text `court_ref` is now a select of seeded courts and units (`TJSP — 8.26`,
 `TJSP — Comarca de São Paulo — 8.26/12`). Empty means "Tribunal não informado": the court in the case's CNJ number is
-used, as before, or national rules only.
+used, as before, or national rules only. The publication forms offer only the units of the case's court
+(publications.md, "Triage"; publication-reviews.md §3).
 
 ## 5. Recalculation: a fatal date never changes silently
 
