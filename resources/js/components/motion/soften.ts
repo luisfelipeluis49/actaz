@@ -1,28 +1,32 @@
 /**
- * A screen that stays while its data changes (a filter, a saved form, a poll) never blinks (#391):
- * its sections slide, parts that join the page open their own room, and words that change fade into
- * the new ones. Lists, surfaces and `Swap` move by themselves and are left alone.
+ * A screen that stays while its data changes (a filter, a saved form, a poll) turns into its new state (#391, #405):
+ * its sections slide, a part that joins opens its own room, one that leaves folds away, one that takes another's
+ * place grows out of it, and words fade into the new ones. Lists, surfaces and `Swap` move by themselves.
  */
-import { makeRoom } from './flow';
+import { changesIn, type Gone, isCopy, pastOf } from './changes';
+import { anonymize, copyOf, hasLeft } from './copies';
+import { fadeFromPage, fadeIn, reword, turnInto, turnOver } from './echo';
+import { axisOf, foldAway, makeRoom } from './flow';
 import { enliven } from './rows';
-import { canAnimate, FADE_IN } from './tempo';
+import { canAnimate } from './tempo';
 
-/** Beyond this many changes the screen was replaced, not edited: one calm fade for all of it. */
+/** Beyond this many changes the content was replaced, not edited: it turns over as a whole. */
 const EDIT_LIMIT = 40;
 /** A text that changes more often than this is a clock or a counter, not news. */
 const NEWS_MS = 1500;
 
 /** Controls draw their own state; pictures and copies on their way out are not content. */
 const LEFT_ALONE = '[inert], [aria-hidden="true"], svg, canvas, select, textarea, [data-glass-host]';
-const FLOWS = ['block', 'flex', 'grid', 'flow-root', 'list-item'];
+/** What holds a layer for copies (copies.ts): it cannot fade itself without fading them too. */
+const HOLDERS = 'dialog, [popover], [data-soft]';
 
 const lastChange = new WeakMap<Element, number>();
 
-const isMoving = (element: Element) => element.getAnimations().length > 0;
+/** Something else is moving the element. A colour in transition does not count. */
+const isMoving = (element: Element) => element.getAnimations().some((running) => !('transitionProperty' in running));
 
-function fade(element: Element) {
-    element.animate([{ opacity: 0 }, { opacity: 1 }], FADE_IN);
-}
+const partsOf = (element: HTMLElement) =>
+    Array.from(element.children).filter((child) => !isCopy(child)) as HTMLElement[];
 
 function isNews(element: Element): boolean {
     const now = performance.now();
@@ -31,62 +35,115 @@ function isNews(element: Element): boolean {
     return now - before > NEWS_MS;
 }
 
-/** Whether the element is a row of a column, so its room can open between its neighbours. */
-function isStacked(element: HTMLElement): boolean {
-    const { display, position } = getComputedStyle(element);
-    if (!FLOWS.includes(display) || position === 'absolute' || position === 'fixed') return false;
-    const parent = getComputedStyle(element.parentElement as HTMLElement);
-    return parent.display === 'flex' ? parent.flexDirection.startsWith('column') : parent.display === 'block';
+/** An icon counts as a part, though what it is drawn with does not. */
+function isContent(part: Element, parent: Element): boolean {
+    if (part.tagName === 'DIALOG' || parent.closest(LEFT_ALONE)) return false;
+    return part.tagName.toLowerCase() === 'svg' || !part.matches(LEFT_ALONE);
 }
 
 function join(part: HTMLElement) {
-    const parent = part.parentElement;
-    if (!parent || part.tagName === 'DIALOG' || parent.hasAttribute('data-lively')) return;
-    if (part.closest(LEFT_ALONE) || isMoving(part)) return;
-    /* A dialog follows the height of what it holds; opening room inside it would move it twice. */
-    if (isStacked(part) && !part.closest('[data-morph]')) makeRoom(part);
-    else fade(part);
+    if (isMoving(part)) return;
+    const axis = axisOf(part);
+    if (axis) makeRoom(part, axis);
+    else fadeIn(part);
 }
 
-/** The elements whose words changed, and the parts that joined the page. */
-function changesIn(records: MutationRecord[]) {
-    const words = new Set<Element>();
-    const parts = new Set<HTMLElement>();
-    for (const { type, target, addedNodes } of records) {
-        if (type === 'characterData' && target.parentElement) words.add(target.parentElement);
-        for (const node of addedNodes) {
-            if (node.nodeType === Node.ELEMENT_NODE) parts.add(node as HTMLElement);
-            else if (node.nodeType === Node.TEXT_NODE) words.add(target as Element);
-        }
+/** The newcomers that stand where a part was, first one first. Parts that hide in turn share their parent instead. */
+function newcomersAt({ parent, next, hidden }: Gone, joined: Set<Node>): HTMLElement[] {
+    if (hidden) return partsOf(parent).filter((part) => joined.has(part));
+    const found: HTMLElement[] = [];
+    let node = next ? next.previousSibling : parent.lastChild;
+    while (node && (joined.has(node) || isCopy(node))) {
+        if (joined.has(node)) found.unshift(node as HTMLElement);
+        node = node.previousSibling;
     }
-    return { words, parts };
+    return found;
 }
 
-function settle(screen: HTMLElement, records: MutationRecord[]) {
+/** A copy of a part as it was. One that hid may have been emptied in the same change. */
+function copyOfGone({ part, hidden }: Gone, past: (node: Node) => Node) {
+    if (!hidden) return copyOf(part);
+    const copy = past(part) as HTMLElement;
+    copy.hidden = false;
+    anonymize(copy);
+    return { copy, restore: () => undefined };
+}
+
+/** A part that left turns into the newcomer in its place, or folds away. Returns the newcomer. */
+function leave(gone: Gone, joined: Set<Node>, taken: Set<Node>, past: (node: Node) => Node): HTMLElement | undefined {
+    const newcomers = newcomersAt(gone, joined);
+    const { copy, restore } = copyOfGone(gone, past);
+    const heir = newcomers.find((part) => !taken.has(part) && !isMoving(part));
+    if (heir) {
+        turnInto(heir, copy);
+        return heir;
+    }
+    gone.parent.insertBefore(copy, newcomers.find(isMoving) ?? gone.next);
+    restore();
+    if (getComputedStyle(copy).display.startsWith('table')) copy.remove();
+    const axis = copy.isConnected ? axisOf(copy) : null;
+    if (axis) foldAway(copy, axis);
+    else if (copy.isConnected) fadeFromPage(copy);
+    return undefined;
+}
+
+/** The smallest part of the screen that holds all of these; a table goes as a whole. */
+function groundOf(elements: HTMLElement[]): HTMLElement {
+    let ground = elements[0];
+    for (const element of elements) while (!ground.contains(element)) ground = ground.parentElement as HTMLElement;
+    ground = ground.closest('table')?.parentElement ?? ground;
+    return ground.matches(HOLDERS) ? (ground.firstElementChild as HTMLElement) : ground;
+}
+
+function settle(records: MutationRecord[]) {
     if (!canAnimate() || document.documentElement.hasAttribute('data-turning')) return;
-    const { words, parts } = changesIn(records);
-    if (words.size + parts.size > EDIT_LIMIT) return fade(screen);
-    for (const part of parts) if (part.isConnected) join(part);
-    for (const element of words) {
-        if (!element.isConnected || element.closest(LEFT_ALONE) || !isNews(element) || isMoving(element)) continue;
-        fade(element);
+    const changes = changesIn(records);
+    const past = pastOf(records);
+    const words = changes.words.filter((element) => !element.closest(LEFT_ALONE) && !isMoving(element));
+    const joined = changes.joined.filter((part) => isContent(part, part.parentElement as HTMLElement));
+    const gone = changes.gone.filter(({ part, parent }) => isContent(part, parent) && !hasLeft(part));
+    const places = [...words, ...joined.map((part) => part.parentElement as HTMLElement), ...gone.map((g) => g.parent)];
+    if (places.length === 0) return;
+    if (places.length > EDIT_LIMIT) return turnOver(groundOf(places), past);
+    const [arrivals, taken] = [new Set<Node>(joined), new Set<Node>()];
+    for (const part of gone) {
+        const heir = leave(part, arrivals, taken, past);
+        if (heir) taken.add(heir);
     }
+    for (const part of joined) if (!taken.has(part)) join(part);
+    /* Last: by now everything else is back where it was, so the old words stand where they stood. */
+    reword(words.filter(isNews), past);
 }
 
 /** The page's column of sections: wrappers with a single child are only packaging. */
 function columnOf(screen: HTMLElement): HTMLElement {
     let column = screen;
-    while (column.childElementCount === 1) column = column.firstElementChild as HTMLElement;
-    const body = column.lastElementChild as HTMLElement | null;
-    return column.firstElementChild?.tagName === 'HEADER' && body && body.childElementCount > 1 ? body : column;
+    let parts = partsOf(column);
+    while (parts.length === 1) {
+        column = parts[0];
+        parts = partsOf(column);
+    }
+    const body = parts.at(-1);
+    return parts[0]?.tagName === 'HEADER' && body && body.childElementCount > 1 ? body : column;
 }
 
 /** Keeps a mounted screen soft. Returns how to stop. */
 export function soften(screen: HTMLElement): () => void {
     if (typeof document.getAnimations !== 'function') return () => undefined;
-    const still = enliven(columnOf(screen));
-    const watcher = new MutationObserver((records) => settle(screen, records));
-    watcher.observe(screen, { childList: true, characterData: true, subtree: true });
+    screen.dataset.soft = '';
+    let column = columnOf(screen);
+    let still = enliven(column, { framed: false });
+    const watcher = new MutationObserver((records) => {
+        settle(records);
+        if (column.isConnected) return;
+        /* The page was mounted again (saved from a dialog): its sections are other elements now. */
+        still();
+        column = columnOf(screen);
+        still = enliven(column, { framed: false });
+    });
+    const content = { childList: true, characterData: true, characterDataOldValue: true };
+    const turns = { attributes: true, attributeFilter: ['hidden'], attributeOldValue: true };
+    watcher.observe(screen, { ...content, ...turns, subtree: true });
     return () => {
         still();
         watcher.disconnect();

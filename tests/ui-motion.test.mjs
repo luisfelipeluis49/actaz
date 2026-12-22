@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
+import { flush, installMovingDom } from './support/moving-dom.mjs';
 
 installDom();
 const React = await import('react');
@@ -16,36 +17,6 @@ const h = React.createElement;
 
 /** Ids, not nodes: a failing comparison would print the whole document. */
 const focused = () => document.activeElement?.id;
-const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-
-/** A page that can animate: boxes have a size and every animation waits for `finish`. */
-function installMovingDom({ reduced = false } = {}) {
-    const window = installDom({ media: { '(prefers-reduced-motion: reduce)': reduced } });
-    const running = [];
-    window.document.getAnimations = () => [];
-    window.HTMLElement.prototype.getBoundingClientRect = () => ({
-        left: 10,
-        top: 10,
-        right: 110,
-        bottom: 50,
-        width: 100,
-        height: 40,
-        x: 10,
-        y: 10,
-    });
-    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { get: () => 40, configurable: true });
-    Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { get: () => 100, configurable: true });
-    window.Element.prototype.animate = function animate(frames, options) {
-        let end;
-        const finished = new Promise((resolve) => (end = resolve));
-        const animation = { target: this, frames, options, finished, cancelled: false };
-        animation.cancel = () => ((animation.cancelled = true), end());
-        animation.finish = end;
-        running.push(animation);
-        return animation;
-    };
-    return { running, finish: () => (running.splice(0).forEach((a) => a.finish()), flush()) };
-}
 
 await test('tempo: springs run from 0 to 1, and the CSS copy of the tempo is the same', () => {
     for (const { duration, easing } of Object.values(motion.TEMPO)) {
@@ -356,7 +327,7 @@ await test('words that change in place: the old ones leave at the width they had
 
 await test('a screen that stays: changed words fade into the new ones, controls and drawings do not', async () => {
     const { after, stop, byId } = await liveScreen();
-    assert.deepEqual(await after(() => (byId('total').firstChild.data = '3 casos')), ['total']);
+    assert.ok((await after(() => (byId('total').firstChild.data = '3 casos'))).includes('total'));
     assert.deepEqual(await after(() => (byId('total').firstChild.data = '2 casos')), [], 'a counter stays quiet');
     const quiet = () => {
         byId('polo').firstElementChild.firstChild.data = 'Passivo';
@@ -367,7 +338,7 @@ await test('a screen that stays: changed words fade into the new ones, controls 
     assert.deepEqual(await after(() => (byId('name').firstChild.data = 'Outra')), [], 'stops with the page');
 });
 
-await test('a screen that stays: a part that joins moves in; a wholesale change is one calm fade', async () => {
+await test('a screen that stays: a part that joins moves in; a wholesale change turns over as a whole', async () => {
     const { after, byId } = await liveScreen();
     const notice = Object.assign(document.createElement('p'), { id: 'notice', textContent: 'Caso salvo.' });
     const moved = await after(() => byId('first').prepend(notice));
@@ -376,7 +347,7 @@ await test('a screen that stays: a part that joins moves in; a wholesale change 
         for (let row = 0; row < 60; row++) byId('second').append(document.createElement('p'));
     };
     const film = await after(replaceAll);
-    assert.equal(film.length, 1, 'not sixty movements at once');
+    assert.equal(film.length, 2, 'what was there and what is there now, not sixty movements');
 });
 
 await test('menu: folds into its button in sight, and a dialog opened from it folds there too', async () => {
