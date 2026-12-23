@@ -73,6 +73,10 @@ first, and stop when builds do not get clearly faster. The most it can bring is 
 a crate of its own above the core still costs at least a handler edit, which is 26 to 40 seconds less than a service edit
 today. A crate below the core brings nothing for edits in it, because everything above is still built again.
 
+Crates by page area (`law`, `erp`, `adm`, migrations) were measured on 2026-12-23, by deleting code from `app`, and not
+built: at best they save 24% of the CPU time and 20% of the bytes written of an edit in `law`, the largest area, and the
+limit was 25% of both. The numbers are in [dev builds](../dev-builds.md#what-an-edit-still-costs).
+
 ### 5. Registration is explicit and tested
 
 laravel-rust finds listeners, commands, scheduled tasks, config sections, services, seeders and auth pages by crate, and
