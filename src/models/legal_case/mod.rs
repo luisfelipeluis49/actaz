@@ -126,6 +126,7 @@ mod search;
 mod text;
 
 pub use policy::*;
+pub use sealing::{CaseSealingChanged, UnsealedCaseSaved};
 pub use search::search_condition;
 pub use text::*;
 

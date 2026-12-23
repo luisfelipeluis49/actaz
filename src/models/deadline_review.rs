@@ -49,6 +49,13 @@ pub struct CalendarProposalMade {
     pub review: DeadlineReview,
 }
 
+impl CalendarProposalMade {
+    fn of(deadline: &Deadline, review: DeadlineReview) -> Self {
+        let deadline = deadline.clone();
+        Self { deadline, review }
+    }
+}
+
 pub struct DeadlineReviewPolicy;
 
 #[policy]
@@ -268,7 +275,7 @@ async fn engine_calculation(deadline: &Deadline) -> laravel::Result<Option<Calcu
     Ok(calendar.calculate(&request).ok())
 }
 
-/// Stores the pending proposal and logs its creation.
+/// Stores the pending proposal, logs its creation and announces it.
 async fn record_proposal(
     deadline: &Deadline,
     entry: &CalendarEntry,
@@ -306,13 +313,7 @@ async fn record_proposal(
         }),
     )
     .await?;
-    CalendarProposalMade {
-        deadline: deadline.clone(),
-        review,
-    }
-    .dispatch()
-    .await?;
-    Ok(())
+    CalendarProposalMade::of(deadline, review).dispatch().await
 }
 
 /// A review can only be accepted while the deadline is still open.

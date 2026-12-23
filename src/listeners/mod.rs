@@ -5,8 +5,12 @@ use laravel::event::{Event, listener};
 use laravel::model::{Created, Updated};
 
 use crate::events::{ContactCreated, ContactInteractionLogged, UserLoggedIn, UserProfileUpdated};
+use crate::jobs::IndexRagSource;
 use crate::models::deadline_review::CalendarProposalMade;
+use crate::models::legal_case::{CaseSealingChanged, UnsealedCaseSaved};
+use crate::models::rag_chunk::SOURCE_LEGAL_CASE;
 use crate::models::{Contact, record_activity};
+use crate::services::case_sealing;
 use crate::services::notifications::events::notify_calendar_proposal;
 
 #[listener]
@@ -92,5 +96,22 @@ pub async fn sync_contact_match_keys_on_update(event: Event<Updated<Contact>>) -
 #[listener(at_dispatch)]
 pub async fn notify_of_calendar_proposal(event: Event<CalendarProposalMade>) -> laravel::Result<()> {
     notify_calendar_proposal(&event.deadline, &event.review).await?;
+    Ok(())
+}
+
+/// Runs inside the transaction that writes the case, so a case is never sealed while something of it stays readable.
+#[listener(at_dispatch)]
+pub async fn follow_case_sealing(event: Event<CaseSealingChanged>) -> laravel::Result<()> {
+    case_sealing::follow(event.firm_id, event.legal_case_id, event.sealed).await
+}
+
+#[listener(at_dispatch)]
+pub async fn index_unsealed_case(event: Event<UnsealedCaseSaved>) -> laravel::Result<()> {
+    laravel::queue::dispatch(IndexRagSource {
+        firm_id: event.firm_id,
+        source_type: SOURCE_LEGAL_CASE.to_string(),
+        source_id: event.legal_case_id,
+    })
+    .await?;
     Ok(())
 }

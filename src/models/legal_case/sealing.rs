@@ -1,4 +1,22 @@
+use laravel::event::Event;
+
 use super::*;
+
+/// The text of a case was sealed, sealed again or unsealed. Dispatched inside the transaction that writes it, before
+/// anything but the case and its publications follows. `services::case_sealing` does the rest at dispatch.
+#[derive(Clone, Debug, Event)]
+pub struct CaseSealingChanged {
+    pub firm_id: i64,
+    pub legal_case_id: i64,
+    pub sealed: bool,
+}
+
+/// The text of a case was saved and is not sealed, so it may be indexed for search again.
+#[derive(Clone, Debug, Event)]
+pub struct UnsealedCaseSaved {
+    pub firm_id: i64,
+    pub legal_case_id: i64,
+}
 
 /// The columns of a case that change with its sealing, computed before the transaction starts.
 struct SealingFields {
@@ -24,11 +42,11 @@ impl LegalCase {
         }))
         .await?;
         if !sealed {
-            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+            let _ = UnsealedCaseSaved {
                 firm_id: self.firm_id,
-                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
-                source_id: self.id,
-            })
+                legal_case_id: self.id,
+            }
+            .dispatch()
             .await;
         }
         Ok(())
@@ -128,31 +146,14 @@ impl LegalCase {
         }
         let (firm_id, id) = (self.firm_id, self.id);
         Box::pin(crate::models::Publication::reseal_for_case(firm_id, id, sealed)).await?;
-        // Filing proofs of its deadlines follow it too (#29, ADR 0015).
-        Box::pin(crate::services::filing_proofs::reseal_for_case(firm_id, id, sealed)).await?;
-        // Assisted court-filing packages and attachments follow case sealing (#212, ADR 0079).
-        Box::pin(crate::services::court_filing::reseal_for_case(firm_id, id, sealed)).await?;
-        if sealed {
-            Box::pin(crate::services::rag::purge_case(firm_id, id)).await?;
-            Box::pin(crate::services::agent_runtime::scrub_runs_for_case(
-                firm_id,
-                id,
-                "[sigiloso]",
-            ))
-            .await?;
-            Box::pin(crate::services::document_validation::scrub_for_case(
-                firm_id,
-                id,
-                "[sigiloso]",
-            ))
-            .await?;
-            Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, id)).await?;
-            Box::pin(crate::services::case_act_explanations::revoke_for_sealed_case(
-                firm_id, id,
-            ))
-            .await?;
+        // Everything else that holds the case's text follows in this transaction, or the whole write fails.
+        CaseSealingChanged {
+            firm_id,
+            legal_case_id: id,
+            sealed,
         }
-        Ok(())
+        .dispatch()
+        .await
     }
 
     /// Seals the case: encrypts its text and puts the actor and the responsible lawyer on the allow-list.

@@ -110,7 +110,7 @@ impl FilingProofFiles for FilingProof {
 }
 
 /// Makes a case's proofs follow its sealing (#28 with #29): encrypted when it is sealed, plain again when it is
-/// unsealed, like its publications. Called from `LegalCase::write_text`. The new file is written before the row
+/// unsealed, like its publications. Called from `services::case_sealing`. The new file is written before the row
 /// points to it, and the old one is deleted last, so a failure never loses the proof.
 pub async fn reseal_for_case(firm_id: i64, case_id: i64, sealed: bool) -> laravel::Result<()> {
     let deadline_ids = Deadline::query()

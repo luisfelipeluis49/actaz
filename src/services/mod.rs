@@ -29,6 +29,7 @@ pub mod case_act_explanations;
 pub mod case_billing;
 pub mod case_expenses;
 pub mod case_fees;
+pub mod case_sealing;
 pub mod certificates;
 pub mod channel_capture;
 pub mod client_funds;
