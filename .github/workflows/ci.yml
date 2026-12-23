@@ -98,8 +98,15 @@ jobs:
             - name: Test
               run: cargo --config .cargo/cranelift.toml test
 
-            # No test starts the server program, so `cargo test` does not link it.
+            # No test starts the server program, so `cargo test` does not link it. `--tests` keeps the dependency features
+            # of the step above; without it Cargo compiles `actaz-core` and `app` a second time.
             - name: Build the server program
+              run: cargo --config .cargo/cranelift.toml build --bins --tests
+
+            # A dependency feature that only the tests turn on would be missing in a release. This second compile takes
+            # about two minutes, so it runs after a merge and not for every push to a pull request.
+            - name: Build the server program without the test dependencies
+              if: github.event_name != 'pull_request'
               run: cargo --config .cargo/cranelift.toml build
 
     stylus:

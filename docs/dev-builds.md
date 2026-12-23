@@ -52,7 +52,7 @@ One line changed, then `cargo test --test filing --no-run` with four jobs. Measu
 - rustc needed 2.8 GB for a handler edit instead of 6.0 GB, and 3.5 GB for a service edit instead of 4.8 GB.
 - kache gives a fresh worktree `actaz-core` when its sources are the same and a build without incremental state has stored it. Builds after an edit are not stored.
 
-- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`), but only a build updates `target/debug/app`. After `cargo test`, `make test` or `cargo build -p app` that program is missing or old, because it belongs to `actaz-server`: run `make dev-build` before you start or migrate the app. CI builds it after the tests, so a link error still shows up.
+- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`), but only a build updates `target/debug/app`. After `cargo test`, `make test` or `cargo build -p app` that program is missing or old, because it belongs to `actaz-server`: run `make dev-build` before you start or migrate the app. CI builds it after the tests with `cargo build --bins --tests`, and on `main` once more without the test dependencies, so a link error still shows up. `--tests` keeps the dependency features of the tests: a plain `cargo build` turns off a few of them (`cms`, `num-bigint`, `displaydoc`) and compiles both large crates again. A build without the test dependencies runs in `release.yml` and in `make dev-build`, not in the CI of a pull request.
 - `target/debug/actaz` is a small program for the `laravel` command, which starts only a program of the root package. It hands over to `target/debug/app`.
 
 ## One integration-test binary
@@ -87,6 +87,31 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 The threads take slots from Cargo's job count, so set `CARGO_BUILD_JOBS` to 4 or more, and build one large target at a time when memory is short.
 
 With one crate, a build after a one-line edit took 103 s, of which the machine waited 62 s for the disk. It wrote about 3 GB: the incremental state (1.3 GB), the library (0.6 GB), the server binary (0.55 GB) and the test program (0.6 GB). On an encrypted disk, check that TRIM reaches the SSD: `lsblk -D` must show a `DISC-MAX` above 0 for the root volume.
+
+## What an edit still costs
+
+Measured on 2026-12-23: one line changed in a `law` page, then `cargo test --test law --no-run` with four jobs, second edit. It took 47 s, but only about 18 s of CPU. Compiling `app` was 9.5 s, checking the test program 2.5 s, and linking it 22 s. The same link takes 2 s to a memory disk and 9 to 79 s to the real one, so an edit mostly waits for its 1.5 GB to be written:
+
+| Written | Before | With shorter names and fewer symbols |
+|---|---|---|
+| test program | 645 MB | 506 MB |
+| `app` library and its metadata | 272 MB | 224 MB |
+| rustc's incremental state (`app` and the test program) | 582 MB | 561 MB (not changed by this) |
+| **whole edit, counted by the system** | **1,545 MB** | **1,293 MB** |
+
+CPU time went from 17.6 s to 15.9 s, which is within the noise. With `--test filing` the edit writes 1,251 MB instead of 1,448 MB. Three settings in `.cargo/cranelift.toml` bring the smaller files. Sizes of the `law` test program with each:
+
+| Function names | as linked before | `-no-pie` | `-no-pie` and `-X` |
+|---|---|---|---|
+| `v0` (rustc's default) | 643 MB | 595 MB | 553 MB |
+| `legacy` (used) | 593 MB | 545 MB | **503 MB** |
+| `hashed` | 559 MB | 511 MB | 469 MB |
+
+`legacy` names leave out the generic arguments, so backtraces get shorter lines and still name every function. `hashed` names and the linker flag `-x` save more, but backtraces then show no function names.
+
+**Crates by page area were measured and not built.** With `erp`, `adm` and the migrations deleted from `app`, a `law` edit saved 3.9 s of CPU and 265 MB: 24% and 20% of the edit above. The code was only deleted for the test, no crate was built; a real split saves less, because `app` still depends on every area and is built again. The limit for going on was 25% of both. `law` is the largest area: an edit in `erp` or `adm` could gain more, which was not measured.
+
+**Memory.** `cargo test --no-run` with four jobs, no incremental state and dependencies from kache used at least 10.5 GB of rustc memory at its peak (summed over the processes, so shared pages count twice; the first seconds of that compile were not sampled). That is `actaz-core` (5.7 GB) next to its own unit tests (4.8 GB). `app` next to its unit tests needs 8.7 GB, the `integration` program 6.9 GB.
 
 ## Seeded test databases
 
