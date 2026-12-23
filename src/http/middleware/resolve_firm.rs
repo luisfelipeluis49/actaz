@@ -5,36 +5,9 @@ use laravel::http::{Next, Request, Response, middleware};
 use laravel::prelude::Redirect;
 
 use crate::config::site::Site;
-use crate::models::{Firm, FirmUser, User};
+use crate::models::Firm;
+pub use crate::models::firm_context::FirmContext;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
-
-pub struct FirmContext {
-    pub firm: Firm,
-    pub membership: FirmUser,
-}
-
-impl FirmContext {
-    pub async fn resolve_for_user(user: &User) -> laravel::Result<Self> {
-        let Some(membership) = Box::pin(FirmUser::active_for_user(user.id)).await? else {
-            return Err(laravel::abort(403));
-        };
-
-        let firm = Box::pin(Firm::find_or_fail(membership.firm_id)).await?;
-
-        Ok(Self { firm, membership })
-    }
-
-    /// The user's active membership in this firm, for work that already knows its firm (a job, the assistant): the
-    /// user's first active firm may be another one by then.
-    pub async fn resolve_in_firm(user: &User, firm_id: i64) -> laravel::Result<Self> {
-        let Some(membership) = Box::pin(FirmUser::active_in_firm(user.id, firm_id)).await? else {
-            return Err(laravel::abort(403));
-        };
-        let firm = Box::pin(Firm::find_or_fail(firm_id)).await?;
-
-        Ok(Self { firm, membership })
-    }
-}
 
 pub fn is_marketing_request(request: &Request) -> bool {
     let config = laravel::config();

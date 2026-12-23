@@ -145,7 +145,7 @@ async fn create_row(item: &RawPublication, row: &NewRow<'_>) -> laravel::Result<
 /// Queues the RAG index for a publication that is readable: not sealed and not discarded.
 async fn queue_rag_index(publication: &Publication) {
     if publication.sealed_content.is_none() && publication.status != "discarded" {
-        let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+        let _ = laravel::queue::dispatch(crate::services::rag::jobs::IndexRagSource {
             firm_id: publication.firm_id,
             source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
             source_id: publication.id,

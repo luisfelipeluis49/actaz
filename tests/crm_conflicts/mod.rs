@@ -6,6 +6,7 @@ use crate::common::crm::user;
 mod clearance;
 mod limits;
 mod matching;
+mod sealing;
 
 async fn seeded() -> laravel::Result<(Firm, User, User, User)> {
     let firm = Firm::query()

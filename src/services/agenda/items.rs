@@ -7,9 +7,10 @@
 use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
-use super::{AgendaScope, TIMEZONE, local_day_start};
+use super::AgendaScope;
 use crate::models::hearing::hearing_type_label;
 use crate::models::{Appointment, Deadline, ExpertExamination, Hearing, PublicationReview, Task};
+use crate::support::local_time::{TIMEZONE, local_day_start};
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

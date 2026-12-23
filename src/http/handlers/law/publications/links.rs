@@ -6,11 +6,12 @@ use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
-use super::{find_visible_case, find_visible_publication, show_path};
+use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::publication::{MATCH_MANUAL, STATUS_MATCHED, STATUS_UNMATCHED};
 use crate::models::{LegalCase, Publication, PublicationPolicy, User, record_activity};
 use crate::services::publications::import::SUBJECT_TYPE;
+use crate::services::publications::inbox::show_path;
 
 #[laravel::input]
 #[validate(authenticated)]

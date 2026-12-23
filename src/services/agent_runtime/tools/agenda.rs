@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Time};
 
-use crate::http::handlers::agenda::AgendaScope;
-use crate::http::handlers::agenda::items::{self, AgendaItem};
 use crate::models::TaskPolicy;
 use crate::models::agent_runtime::{PROPOSAL_KIND_CREATE_APPOINTMENT, PROPOSAL_KIND_CREATE_TASK};
 use crate::models::task::AGENDA_AREAS;
+use crate::services::agenda::AgendaScope;
+use crate::services::agenda::items::{self, AgendaItem};
 use crate::services::agent_runtime::case_context::visible_case_titles;
 use crate::services::agent_runtime::clock::{long_date_pt, weekday_pt};
 use crate::services::agent_runtime::proposals::{CreateAppointmentProposalPayload, CreateTaskProposalPayload};

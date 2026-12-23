@@ -1,7 +1,6 @@
-use crate::jobs::DeliverMailOutbox;
 use crate::mail::PortalDocumentRequestMail;
 use crate::models::{Contact, DocumentRequirement, Firm, PortalAccess, PortalAuditLog, PortalSession};
-use crate::services::mail_outbox::{self, CATEGORY_PORTAL_DOCUMENT_REQUEST, NewOutboxMail};
+use crate::services::mail_outbox::{self, CATEGORY_PORTAL_DOCUMENT_REQUEST, DeliverMailOutbox, NewOutboxMail};
 use crate::services::retention::{self, with_erasure};
 use laravel::crypt::{self, Encrypted};
 use laravel::db;

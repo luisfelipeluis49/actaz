@@ -1,6 +1,7 @@
 use super::{Fixture, PDF, fixture};
 use app::config::filesystems::{FILING_PROOFS_DISK, VAULT_DISK};
 use app::models::{Deadline, FilingProof, LegalCase, VaultDocument};
+use app::services::filing_proofs::FilingProofFiles;
 use app::services::vault::{self, NewDocument};
 use laravel::db;
 use laravel::model::create;

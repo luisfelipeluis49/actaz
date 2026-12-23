@@ -1,5 +1,5 @@
 use super::*;
-use crate::http::handlers::erp::timesheets::{self, NewEntry};
+use crate::services::timesheets::entries::{self, NewEntry};
 
 /// Hours for the approver's own timesheet, as a draft they still submit for approval themselves.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ impl LogTimeEntryProposalPayload {
             Some(&self.description),
             Some(&json!(self.billable)),
         )?;
-        timesheets::check_new(user, firm_id, &entry).await?;
+        entries::check_new(user, firm_id, &entry).await?;
         Ok(entry)
     }
 }
@@ -38,7 +38,7 @@ pub(super) async fn approve_log_time_entry(
 
     let approval = approval_for(user, firm_id, proposal);
     db::transaction(async |tx| {
-        let create = timesheets::create_entry(user, firm_id, &entry);
+        let create = entries::create_entry(user, firm_id, &entry);
         commit_approval(tx, &approval, (PROPOSAL_KIND_LOG_TIME_ENTRY, "time_entry"), create).await
     })
     .await

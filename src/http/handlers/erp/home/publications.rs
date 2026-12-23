@@ -4,8 +4,8 @@ use laravel::time::civil;
 use serde::Serialize;
 
 use super::{Viewer, case_label};
-use crate::http::handlers::law::publications::{scope, show_path};
 use crate::models::Publication;
+use crate::services::publications::inbox::{scope, show_path};
 
 const LISTED: u64 = 3;
 /// The inbox's default filter.

@@ -8,8 +8,9 @@ use laravel::prelude::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::DeadlinePolicy;
 use crate::models::User;
-use crate::models::deadline_workflow::{Filing, file, find_visible, invalid, parse_local_timestamp};
+use crate::models::deadline_workflow::{find_visible, invalid, parse_local_timestamp};
 use crate::models::filing_proof::{MAX_PROOF_KILOBYTES, NewFilingProof};
+use crate::services::deadline_workflow::{Filing, file};
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,

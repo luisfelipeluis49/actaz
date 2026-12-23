@@ -9,12 +9,13 @@ use laravel::time::{Dates, Timestamp, ToSpan, civil};
 use serde::Serialize;
 
 use super::Viewer;
-use crate::http::handlers::agenda::items::{
-    self, AgendaItem, AppointmentItem, DeadlineItem, ExpertExaminationItem, HearingItem, TaskDueItem,
-};
-use crate::http::handlers::agenda::{AgendaScope, TIMEZONE, local_day_start};
 use crate::models::task::{CASES_VIEW_PERMISSION, has_permission};
 use crate::models::{LegalCase, TaskPolicy};
+use crate::services::agenda::AgendaScope;
+use crate::services::agenda::items::{
+    self, AgendaItem, AppointmentItem, DeadlineItem, ExpertExaminationItem, HearingItem, TaskDueItem,
+};
+use crate::support::local_time::{TIMEZONE, local_day_start};
 
 /// How far ahead the block looks, today included.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

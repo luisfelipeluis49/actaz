@@ -1,4 +1,5 @@
 use laravel::crypt::Encrypted;
+use laravel::db;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
@@ -23,4 +24,13 @@ pub struct RagChunk {
     pub content_encrypted: Encrypted<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Removes what was indexed from one source of the firm.
+pub async fn purge_source(firm_id: i64, source_type: &str, source_id: i64) -> laravel::Result<u64> {
+    db::query!(
+        "DELETE FROM rag_chunks WHERE firm_id = {firm_id} AND source_type = {source_type} AND source_id = {source_id}"
+    )
+    .delete()
+    .await
 }

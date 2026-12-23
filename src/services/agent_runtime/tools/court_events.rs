@@ -1,8 +1,8 @@
 //! Audiências & Perícias: the hearings and expert examinations of the whole firm.
 
-use crate::http::handlers::agenda::AgendaScope;
-use crate::http::handlers::agenda::court::collect_court_events;
 use crate::models::HearingPolicy;
+use crate::services::agenda::AgendaScope;
+use crate::services::agenda::court::collect_court_events;
 use crate::services::agent_runtime::case_context::visible_case_titles;
 
 use super::agenda::{agenda_output, agenda_scope};

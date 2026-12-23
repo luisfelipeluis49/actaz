@@ -1,7 +1,8 @@
 # Agenda & Tasks (shared board)
 
 Issue #26. One Agenda & Tasks module that CRM, Jurídico and ADM share. Code lives in
-`src/http/handlers/agenda/`, `src/models/{task,appointment}.rs` and
+`src/http/handlers/agenda/`, `src/services/agenda/` (rules shared with the agents),
+`src/models/{task,appointment}.rs` and
 `resources/js/pages/Erp/Agenda/Index.tsx` (with components in `resources/js/components/agenda/`).
 
 ## Routes
@@ -86,7 +87,7 @@ link, ≤ 500), `area`, `legal_case_id` (nullable), `responsible_user_id`, `note
 
 ## The agenda item union (extension point)
 
-`src/http/handlers/agenda/items.rs` defines
+`src/services/agenda/items.rs` defines
 
 ```rust
 #[serde(tag = "kind", rename_all = "snake_case")]

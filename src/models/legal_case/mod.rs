@@ -122,8 +122,12 @@ pub const ERASURE_REQUESTS_PERMISSION: &str = "law.erasure_requests.manage";
 
 mod policy;
 mod sealing;
+mod search;
 mod text;
+
 pub use policy::*;
+pub use sealing::{CaseSealingChanged, UnsealedCaseSaved};
+pub use search::search_condition;
 pub use text::*;
 
 pub const CASE_TYPE_JUDICIAL: &str = "judicial";
@@ -152,12 +156,6 @@ pub const CASE_INSTANCES: &[&str] = &["first", "second", "superior"];
 
 /// Fase processual.
 pub const CASE_PHASES: &[&str] = &["knowledge", "appeal", "enforcement", "closed"];
-
-/// Federative units (UF).
-pub const BRAZILIAN_STATES: &[&str] = &[
-    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ",
-    "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
-];
 
 impl LegalCase {
     pub fn is_judicial(&self) -> bool {

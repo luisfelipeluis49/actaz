@@ -4,6 +4,7 @@ use super::support::{
 use app::config::filesystems::VAULT_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{Deadline, FilingProof, LegalCase, Publication};
+use app::services::filing_proofs::FilingProofFiles;
 use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;

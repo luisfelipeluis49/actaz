@@ -6,7 +6,7 @@ use laravel::time::{Timestamp, civil};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::models::{FirmUser, LegalCase, User};
+use crate::models::{FirmUser, LegalCase, User, rag_chunk};
 
 /// A court communication captured for one firm (`docs/domain/publications.md`, ADR 0013).
 #[model]
@@ -208,8 +208,7 @@ impl Publication {
             self.write_content(content, sealed).await?;
         }
         if sealed {
-            crate::services::rag::purge_source(self.firm_id, crate::models::rag_chunk::SOURCE_PUBLICATION, self.id)
-                .await?;
+            rag_chunk::purge_source(self.firm_id, rag_chunk::SOURCE_PUBLICATION, self.id).await?;
         }
         PublicationRevision::sync_sealing(self.firm_id, self.id, sealed).await
     }

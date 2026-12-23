@@ -174,7 +174,7 @@ async fn search_cases_with_mode(
     limit: u64,
     include_sealed_cnj: bool,
 ) -> laravel::Result<Vec<CaseMatch>> {
-    let by_text = crate::http::handlers::law::cases::search_condition(firm_id, term)?;
+    let by_text = crate::models::legal_case::search_condition(firm_id, term)?;
     let mut matches = LegalCase::is_sealed.eq(false) & by_text;
     if include_sealed_cnj && let Ok(number) = crate::support::cnj::CnjNumber::parse(term) {
         matches |= LegalCase::cnj_condition(firm_id, &number)?;

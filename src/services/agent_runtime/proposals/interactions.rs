@@ -1,7 +1,7 @@
 use laravel::validation::Validate;
 
 use super::*;
-use crate::http::handlers::erp::contact_interactions::{self, StoreInteractionInput};
+use crate::services::contact_interactions::{self, StoreInteractionInput};
 
 /// An entry for the contact's timeline, with the values of the contact page's own form.
 #[derive(Clone, Debug, Serialize, Deserialize)]

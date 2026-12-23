@@ -14,7 +14,7 @@ use crate::models::hearing::CASES_MANAGE_PERMISSION;
 use crate::models::stagnation_alert::{STATUS_DISMISSED, STATUS_OPEN};
 use crate::models::task::has_permission;
 use crate::models::{LegalCase, StagnationAlert, StagnationAlertPolicy, StagnationRulePolicy, User};
-use crate::services::stagnation::sao_paulo_date;
+use crate::services::stagnation::{sao_paulo_date, visible_alerts};
 use crate::support::practice_areas::PRACTICE_AREAS;
 
 const PER_PAGE: u64 = 25;
@@ -150,14 +150,6 @@ pub async fn dashboard_summary(user: &User, firm_id: i64) -> laravel::Result<Opt
     let top = rows_for(user, firm_id, &alerts).await?;
 
     Ok(Some(DashboardSummary { open_count, top }))
-}
-
-/// The firm's alerts on cases this user may see (sealed-case helpers, #28).
-pub fn visible_alerts(user_id: i64, firm_id: i64) -> laravel::db::Builder<StagnationAlert> {
-    StagnationAlert::query().filter(
-        StagnationAlert::firm_id.eq(firm_id)
-            & StagnationAlert::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)),
-    )
 }
 
 fn status_of(filters: &AlertFilters) -> &'static str {

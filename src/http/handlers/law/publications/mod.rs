@@ -15,30 +15,17 @@ use serde::Serialize;
 
 use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::publication::{
-    PENDING_STATUSES, STATUS_DISMISSED, STATUS_MATCHED, STATUS_PROCESSED, STATUS_UNMATCHED,
-};
 use crate::models::sealed_case_view::SURFACE_PUBLICATION;
 use crate::models::{
     Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, PublicationRevision,
     SealedCaseView, User,
 };
 use crate::services::publications::html_to_text;
+use crate::services::publications::inbox::{FILTERS, scope};
 use crate::support::deadlines::CourtRef;
 use crate::support::oab::{normalize_number, normalize_section};
 
 const PER_PAGE: u64 = 25;
-/// Inbox filters, in tab order. See `docs/domain/publications.md`, "Inbox filters".
-pub const FILTERS: &[&str] = &[
-    "pending",
-    "new",
-    "matched",
-    "unmatched",
-    "dismissed",
-    "processed",
-    "all",
-];
-
 #[laravel::query]
 #[derive(Serialize)]
 pub struct PublicationFilters {
@@ -314,31 +301,6 @@ pub async fn find_visible_publication(user: &User, firm_id: i64, id: i64) -> lar
     }
 
     Ok(publication)
-}
-
-pub fn show_path(id: i64) -> String {
-    format!("/erp/juridico/publicacoes/{id}")
-}
-
-/// Firm scope, cases visible to the user only, then the inbox filter (one of [`FILTERS`]). Início uses it too (#392).
-pub fn scope(user_id: i64, firm_id: i64, filter: &str) -> laravel::db::Condition {
-    let mut condition = Publication::firm_id.eq(firm_id)
-        & (Publication::legal_case_id.is_null()
-            | Publication::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)));
-
-    match filter {
-        "pending" => condition &= Publication::status.is_in(PENDING_STATUSES.iter().copied()),
-        "new" => {
-            condition &= Publication::status.is_in(PENDING_STATUSES.iter().copied()) & Publication::seen_at.is_null()
-        }
-        "matched" => condition &= Publication::status.eq(STATUS_MATCHED),
-        "unmatched" => condition &= Publication::status.eq(STATUS_UNMATCHED),
-        "dismissed" => condition &= Publication::status.eq(STATUS_DISMISSED),
-        "processed" => condition &= Publication::status.eq(STATUS_PROCESSED),
-        _ => {}
-    }
-
-    condition
 }
 
 /// The only place this module reads a case's title and number, through `LegalCase::text()` (sealed cases, #28).

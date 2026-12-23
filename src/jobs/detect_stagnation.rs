@@ -7,7 +7,7 @@ use crate::services::stagnation;
 #[derive(Queueable)]
 pub struct DetectStagnation;
 
-#[job]
+#[job(name = "app::jobs::detect_stagnation::DetectStagnation")]
 impl DetectStagnation {
     pub async fn handle(self) -> laravel::Result<()> {
         let report = stagnation::sweep(laravel::now().timestamp()).await?;

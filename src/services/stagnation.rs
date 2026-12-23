@@ -20,6 +20,10 @@ const ACTIVE_STATUS: &str = "active";
 /// `activity_log.subject_type` of rows about a case (`legal_case.created`, `legal_case.updated`, ...).
 const CASE_SUBJECT_TYPE: &str = "LegalCase";
 
+/// Logged when the statutory stall periods of a case (#106) change. Excluded from the movement definition below: recording a
+/// milestone or a pending act is bookkeeping, not movement of the case, and must not reset the Art. 485 II count.
+pub const STALL_PERIODS_UPDATED_ACTION: &str = "legal_case.stall_periods_updated";
+
 /// Why the job resolved an open alert (stored in the activity log).
 pub const RESOLVED_BY_MOVEMENT: &str = "movement";
 pub const RESOLVED_NOT_STAGNANT: &str = "no_longer_stagnant";
@@ -29,6 +33,14 @@ struct MovementRow {
     legal_case_id: i64,
     last_at: Option<Timestamp>,
     last_publication_on: Option<civil::Date>,
+}
+
+/// The firm's alerts on cases this user may see (sealed-case helpers, #28).
+pub fn visible_alerts(user_id: i64, firm_id: i64) -> laravel::db::Builder<StagnationAlert> {
+    StagnationAlert::query().filter(
+        StagnationAlert::firm_id.eq(firm_id)
+            & StagnationAlert::legal_case_id.is_in(LegalCase::visible_ids(user_id, firm_id)),
+    )
 }
 
 /// # Movement of a case: the one definition (#31)
@@ -86,7 +98,7 @@ async fn movement_rows(
     (now, today): (Timestamp, civil::Date),
 ) -> laravel::Result<Vec<MovementRow>> {
     let excluded = format!("{ACTIVITY_PREFIX}%");
-    let settings_action = crate::http::handlers::law::case_stall_periods::UPDATED_ACTION;
+    let settings_action = STALL_PERIODS_UPDATED_ACTION;
     let case_type = CASE_SUBJECT_TYPE;
     db::query!(
         "WITH moments AS (

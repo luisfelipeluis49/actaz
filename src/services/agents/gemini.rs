@@ -18,7 +18,6 @@ use super::{
 use crate::services::publications::rate_limiter::{Clock, FakeClock, SystemClock};
 
 pub const INTERACTIONS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
-pub const DEFAULT_EMBEDDING_MODEL: &str = "gemini-embedding-001";
 pub const DEFAULT_EMBEDDING_DIMENSIONS: u16 = super::DEFAULT_EMBEDDING_DIMENSIONS;
 pub const EMBEDDING_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 pub const DEFAULT_FAST_MODEL: &str = "gemini-3.5-flash-lite";

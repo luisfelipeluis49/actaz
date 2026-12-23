@@ -3,8 +3,8 @@
 use super::{Desk, WEDNESDAY, assert_not_disclosed, sealed_case, setup_firm_and_admin};
 use crate::common::members::member_with_permissions;
 use crate::common::parse::instant;
-use app::http::handlers::erp::timesheets::{NewEntry, create_entry};
 use app::models::{LegalCase, User};
+use app::services::timesheets::entries::{NewEntry, create_entry};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;

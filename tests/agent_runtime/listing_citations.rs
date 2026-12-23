@@ -2,7 +2,6 @@
 
 use super::{completion, enable_erp_ai, has_tool_result, setup_firm_and_admin, system_prompt};
 use crate::common::finance::{category, member_id};
-use app::http::handlers::agenda::local_today;
 use app::models::{AgentRun, AgentSession, Deadline, LegalCase, User};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, execute_run_with_budgets};
 use app::services::agents::{
@@ -10,6 +9,7 @@ use app::services::agents::{
     MessageRole, ToolCall,
 };
 use app::services::finance::{NewTitle, create_titles};
+use app::support::local_time::local_today;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};

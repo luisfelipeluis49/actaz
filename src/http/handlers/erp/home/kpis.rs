@@ -7,11 +7,11 @@ use serde::Serialize;
 use super::{Viewer, block};
 use crate::http::handlers::agenda::week_of;
 use crate::http::handlers::erp::publication_ops::PublicationOpsWidget;
-use crate::http::handlers::erp::timesheets;
-use crate::http::handlers::law::publications;
 use crate::http::handlers::law::stagnation_alerts::DashboardSummary;
 use crate::models::{Deadline, FinancePolicy};
 use crate::services::finance;
+use crate::services::publications::inbox;
+use crate::services::timesheets::entries;
 
 const SERIES_DAYS: usize = 7;
 /// Thirty days including today, like the seven days of the fatal deadlines.
@@ -124,7 +124,7 @@ async fn new_publications(viewer: &Viewer<'_>) -> laravel::Result<Option<NewPubl
     if !viewer.sees_publications {
         return Ok(None);
     }
-    let unread = publications::scope(viewer.user.id, viewer.firm_id, "new");
+    let unread = inbox::scope(viewer.user.id, viewer.firm_id, "new");
     let by_date = count_by_date("publications", "availability_date", unread).await?;
     let first_day = viewer.today.minus(6.days());
     Ok(Some(NewPublications {
@@ -134,11 +134,11 @@ async fn new_publications(viewer: &Viewer<'_>) -> laravel::Result<Option<NewPubl
 }
 
 async fn hours_week(viewer: &Viewer<'_>) -> laravel::Result<Option<HoursWeek>> {
-    if !timesheets::can_access_entries(viewer.user, viewer.firm_id).await? {
+    if !entries::can_access_entries(viewer.user, viewer.firm_id).await? {
         return Ok(None);
     }
     let (monday, sunday) = week_of(viewer.today);
-    let logged = timesheets::minutes_by_day(viewer.member, monday, sunday).await?;
+    let logged = entries::minutes_by_day(viewer.member, monday, sunday).await?;
     let days: Vec<DayMinutes> = seven_days(monday, &logged)
         .map(|(date, minutes)| DayMinutes { date, minutes })
         .collect();

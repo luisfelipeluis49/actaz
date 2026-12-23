@@ -9,10 +9,11 @@ use serde_json::json;
 
 use super::{contact_interactions, follow_ups, funnel, intake_checklists};
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::contact::{can_perform_legal_triage, find_contact};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
-use crate::models::{Contact, ContactPolicy, Profile, User, record_activity};
+use crate::models::{Contact, ContactPolicy, User, record_activity};
 use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use crate::services::contact_intake::{self, ConsentChoices};
 
@@ -354,19 +355,6 @@ pub async fn revoke(
     inertia::clear_history()?;
 
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
-}
-
-pub(super) async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact> {
-    Contact::query()
-        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))
-}
-
-pub(super) async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
-    let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
-    Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
 }
 
 #[laravel::input]

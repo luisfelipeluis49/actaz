@@ -1,10 +1,11 @@
 use app::jobs::{SweepDeadlineReminders, SweepHearingReminders};
 use app::models::calendar_entry::{AppliesTo, CalendarEntry, CalendarEntryStatus, CalendarScope};
 use app::models::deadline_review::recalculate_for_entry_change;
-use app::models::deadline_workflow::{self, WorkflowStatus};
+use app::models::deadline_workflow::WorkflowStatus;
 use app::models::filing_proof::NewFilingProof;
-use app::models::publication_review::flag_derived_deadlines;
 use app::models::{Deadline, ExpertExamination, Hearing, InAppNotification, Publication, PublicationDeadline};
+use app::services::deadline_workflow;
+use app::services::publication_reviews::flag_derived_deadlines;
 use app::services::stagnation;
 use app::support::deadlines::{CalendarEntryType, LengthUnit, TriggerKind};
 use laravel::db;

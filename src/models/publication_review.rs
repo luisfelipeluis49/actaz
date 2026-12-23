@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use laravel::auth::policy;
 use laravel::db::Builder;
-use laravel::model::{create, model, update};
+use laravel::model::{model, update};
 use laravel::prelude::Enum;
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::InvalidInput;
@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::models::court::choose_unit;
 use crate::models::deadline::{calculate_or_invalid, request_for};
 use crate::models::deadline_review::supersede_pending;
-use crate::models::{Deadline, FirmUser, LegalCase, Publication, PublicationDeadline, User, record_activity};
+use crate::models::{Deadline, FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, TriggerKind};
 
 /// The source cancelled the publication (`ativo = false`, `data_cancelamento` or `motivo_cancelamento`).
@@ -32,10 +32,7 @@ pub const STATUS_KEPT: &str = "kept";
 pub const STATUS_RECALCULATED: &str = "recalculated";
 pub const STATUS_CANCELLED: &str = "cancelled";
 
-mod flagging;
-pub use flagging::flag_derived_deadlines;
-
-const DEADLINE_SUBJECT: &str = "deadline";
+pub const DEADLINE_SUBJECT: &str = "deadline";
 
 /// A flagged deadline awaiting (or after) a lawyer's decision. At most one pending review per deadline (partial
 /// unique index); a further change while pending updates it.

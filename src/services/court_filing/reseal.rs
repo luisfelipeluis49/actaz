@@ -13,7 +13,7 @@ use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, Vaul
 
 /// Synchronizes encryption of filing packages and attachment labels for a case.
 ///
-/// Called inside `LegalCase::follow_sealing`'s transaction. `protocol_number_encrypted`
+/// Called from `services::case_sealing`, inside the transaction of `LegalCase::write_text`. `protocol_number_encrypted`
 /// always remains encrypted regardless of case sealing state.
 pub async fn reseal_for_case(firm_id: i64, case_id: i64, sealed: bool) -> laravel::Result<()> {
     let packages = FilingPackage::query()

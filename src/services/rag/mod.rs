@@ -24,11 +24,13 @@ use crate::services::agents::{
 };
 use crate::services::vault;
 
+pub mod jobs;
 mod maintenance;
 mod search;
 mod sources;
 mod transcribe;
 
+pub use crate::models::rag_chunk::purge_source;
 pub use maintenance::*;
 pub use search::*;
 pub use sources::*;
