@@ -28,7 +28,7 @@ From the lowest to the highest. Code uses its own layer and the layers below it,
 
 `scripts/check-layers.py` fails on a link that points up, with file and line, and on a new entry in `src/` without a
 layer. It also fails when the modules of `crates/core/src/lib.rs` are not exactly the layers up to `services`, and on a
-`#[job]` without a `name`. It runs in `make check` and in CI, and it has no list of exceptions.
+`#[job]` without a `name`, and on other Rust files in `crates/`, which guards that read `src/` would miss. It runs in `make check` and in CI, and it has no list of exceptions.
 
 ### 2. When a lower layer needs something from a higher one
 
