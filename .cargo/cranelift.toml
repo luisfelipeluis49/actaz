@@ -34,3 +34,9 @@ rustflags = ["--cfg", 'chacha20_backend="soft"']
 # and kache keeps them for every worktree.
 [profile.dev.package."*"]
 opt-level = 3
+
+# The app crate and its tests are checked on four threads (nightly only). Checking is most of their build time and
+# Cranelift does not touch it: 61 s on one thread, 15 s on four. The threads take jobserver slots, so
+# `CARGO_BUILD_JOBS` below four slows the checking down again.
+[profile.dev.package.app]
+rustflags = ["-Zthreads=4"]
