@@ -14,13 +14,14 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, User};
 use crate::services::certificates::SecretBytes;
 use crate::services::nfse::{
-    self, ClientAddress, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, PreviewConfirmation, ProviderRoute,
-    SAO_PAULO_PROVIDER_AVAILABLE, UpdateNfseSettingsInput, resolve_provider_instance,
+    self, ClientAddress, ClientDetails, EnrollFirmCertInput, GovernmentPurchase, MAX_FIRM_PFX_BYTES, NfseProvider,
+    PreviewConfirmation, ProviderRoute, SAO_PAULO_PROVIDER_AVAILABLE, resolve_provider_instance,
 };
 use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
 
-use super::{PATH, field_error, nfse_messages, parse_iss_retention_percent};
+use super::nfse_settings_form::{NfseSettingsInput, into_settings_input};
+use super::{PATH, field_error, nfse_messages};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -31,45 +32,19 @@ pub(super) struct FirmCertOptInInput {
 
 #[laravel::input]
 #[validate(authenticated)]
-pub(super) struct NfseSettingsInput {
-    pub enabled: bool,
-    pub environment: String,
-    pub confirm_production: bool,
-    pub cnpj: Option<String>,
-    pub municipal_registration: Option<String>,
-    pub municipality_ibge: Option<String>,
-    pub municipality_convenio: Option<String>,
-    pub formerly_simples_migrated: Option<bool>,
-    pub op_simp_nac: Option<String>,
-    pub reg_ap_trib_sn: Option<String>,
-    pub reg_esp_trib: Option<String>,
-    pub national_service_code: Option<String>,
-    pub municipal_service_code: Option<String>,
-    pub nbs_code: Option<String>,
-    pub ibscbs_c_ind_op: Option<String>,
-    pub ibscbs_cst: Option<String>,
-    pub ibscbs_c_class_trib: Option<String>,
-    pub iss_rate_percent: Option<String>,
-    pub rps_taxation: Option<String>,
-    pub own_pis_rate_percent: Option<String>,
-    pub own_cofins_rate_percent: Option<String>,
-    pub dps_series: Option<String>,
-    pub next_dps_number: Option<i64>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
 pub(super) struct TakerDocumentInput {
     pub document_kind: String,
     pub document: String,
 }
 
-/// Client data that only some cities ask for. Blank fields keep what is stored.
+/// Client data that a note may need beyond the document. Blank fields keep what is stored.
 #[laravel::input]
 #[validate(authenticated)]
 pub(super) struct ClientDetailsInput {
     /// `sim`, `nao`, or blank.
     pub personal_use: Option<String>,
+    /// `0` to `4` (`ClientDetails::public_body_level`), or blank.
+    pub public_body_level: Option<String>,
     pub address_street: Option<String>,
     pub address_number: Option<String>,
     pub address_complement: Option<String>,
@@ -90,6 +65,8 @@ pub(super) struct IssueNfseInput {
     pub irrf_cents: String,
     pub csrf_cents: String,
     pub taker_digest: String,
+    pub purchase_kind: Option<String>,
+    pub purchase_reference: Option<String>,
 }
 
 #[laravel::input]
@@ -154,46 +131,6 @@ pub(super) async fn update_nfse_settings(
     ensure_production_released(ctx.firm.id, &payload.environment, "environment")?;
     nfse::save_settings(&ctx.firm, &user, payload).await?;
     Ok(Redirect::to(PATH).with("status", "Configurações de emissão de NFS-e salvas."))
-}
-
-fn parse_optional_rate(raw: Option<&str>, field: &str) -> laravel::Result<Option<i32>> {
-    let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    parse_iss_retention_percent(raw)
-        .map(Some)
-        .ok_or_else(|| field_error(field, "Informe uma alíquota válida (ex.: 2,00)."))
-}
-
-fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSettingsInput> {
-    let iss_rate_bps = parse_optional_rate(input.iss_rate_percent.as_deref(), "iss_rate_percent")?;
-    let own_pis_rate_bps = parse_optional_rate(input.own_pis_rate_percent.as_deref(), "own_pis_rate_percent")?;
-    let own_cofins_rate_bps = parse_optional_rate(input.own_cofins_rate_percent.as_deref(), "own_cofins_rate_percent")?;
-    Ok(UpdateNfseSettingsInput {
-        enabled: input.enabled,
-        environment: input.environment,
-        confirm_production: input.confirm_production,
-        cnpj: input.cnpj,
-        municipal_registration: input.municipal_registration,
-        municipality_ibge: input.municipality_ibge,
-        municipality_convenio: input.municipality_convenio.unwrap_or_else(|| "desconhecido".to_owned()),
-        formerly_simples_migrated: input.formerly_simples_migrated.unwrap_or(false),
-        op_simp_nac: input.op_simp_nac,
-        reg_ap_trib_sn: input.reg_ap_trib_sn,
-        reg_esp_trib: input.reg_esp_trib.unwrap_or_else(|| "0".to_owned()),
-        national_service_code: input.national_service_code,
-        municipal_service_code: input.municipal_service_code,
-        nbs_code: input.nbs_code,
-        ibscbs_c_ind_op: input.ibscbs_c_ind_op,
-        ibscbs_cst: input.ibscbs_cst,
-        ibscbs_c_class_trib: input.ibscbs_c_class_trib,
-        iss_rate_bps,
-        rps_taxation: input.rps_taxation,
-        own_pis_rate_bps,
-        own_cofins_rate_bps,
-        dps_series: input.dps_series,
-        next_dps_number: input.next_dps_number,
-    })
 }
 
 pub(super) async fn update_firm_cert_opt_in(
@@ -307,7 +244,12 @@ pub(super) async fn save_client_details(
         state: input.address_state.unwrap_or_default(),
         postal_code: input.address_postal_code.unwrap_or_default(),
     };
-    nfse::save_client_details(ctx.firm.id, contact_id, user.id, Some(address), personal_use).await?;
+    let details = ClientDetails {
+        address: Some(address),
+        personal_use,
+        public_body_level: input.public_body_level.filter(|level| !level.trim().is_empty()),
+    };
+    nfse::save_client_details(ctx.firm.id, contact_id, user.id, details).await?;
     Ok(Redirect::to(PATH).with("status", "Dados do cliente salvos para a NFS-e."))
 }
 
@@ -353,6 +295,7 @@ fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<Preview
         irrf_cents: parse(&input.irrf_cents)?,
         csrf_cents: parse(&input.csrf_cents)?,
         taker_digest: input.taker_digest.trim().to_owned(),
+        purchase: GovernmentPurchase::parse(input.purchase_kind.as_deref(), input.purchase_reference.as_deref())?,
     })
 }
 

@@ -57,3 +57,5 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - **AWS is not used**, neither for PDFs nor for storage. This replaces "AWS S3 otherwise" of 2026-12-05: the Vault uses Laravel Cloud object storage or another S3-compatible store.
 - **The `app` crate is split into several** in small steps. If a step does not make builds clearly faster, the work stops and is discussed again ([#466](https://github.com/luisfelipeluis49/actaz/issues/466)).
 - **NFS-e:** the owner supplied Gemini's answers on the tax rules for 2026 and 2027. They are implemented in [#459](https://github.com/luisfelipeluis49/actaz/issues/459) after a check against the official documents, which win where they differ.
+- **The agreed fee includes CBS and IBS.** The client pays exactly the agreed fee, and the note splits it instead of adding to it. The screens warn about this where a fee is typed (ADR [0086](adr/0086-nfse-issuance.md)).
+- **Only the tax rules of 2027.** ActaZ does not ship before 2027, so national notes start with services of 2027-01-01, and rules that existed only for 2026 are not kept.

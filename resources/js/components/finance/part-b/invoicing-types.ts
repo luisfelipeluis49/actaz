@@ -91,6 +91,13 @@ export type FirmNfseSettings = {
     rps_taxation: string | null;
     own_pis_rate_bps: number | null;
     own_cofins_rate_bps: number | null;
+    reg_ap_ibscbs_sn: string | null;
+    ibscbs_reduction_confirmed_at: string | null;
+    approx_federal_bps: number | null;
+    approx_state_bps: number | null;
+    approx_city_bps: number | null;
+    approx_source: string | null;
+    approx_source_date: string | null;
     dps_series: string | null;
     next_dps_number: number;
     revision: number;
@@ -134,6 +141,8 @@ export type NfseDocumentSummary = {
     replaced: boolean;
     /** The note came after the attempt was closed; no other one is issued for this invoice. */
     reopened_late: boolean;
+    /** Total of the authorized note in cents, only when it is not the fee of the invoice. */
+    differing_total_cents: string | null;
 };
 
 export type NfseClientAddress = {
@@ -146,7 +155,31 @@ export type NfseClientAddress = {
     postal_code: string;
 };
 
-export type NfseClientDetails = { address: NfseClientAddress | null; personal_use: boolean | null };
+export type NfseClientDetails = {
+    address: NfseClientAddress | null;
+    personal_use: boolean | null;
+    /** `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city. */
+    public_body_level: string | null;
+};
+
+/** What the issuer needs to know about the client for this note. */
+export type NfseClientQuestions = {
+    address: boolean;
+    personal_use: boolean;
+    public_body: boolean;
+    /** How payment and service relate; asked for each note. */
+    purchase: boolean;
+};
+
+/** The agreed fee as the note states it, in cents. */
+export type NfseFeeSplit = {
+    service_cents: string;
+    cbs_cents: string;
+    ibs_cents: string;
+    total_cents: string;
+    /** What no service value can reach; `0` for most fees. */
+    shortfall_cents: string;
+};
 
 export type NfsePreview = {
     invoice_id: number;
@@ -179,9 +212,12 @@ export type NfsePreview = {
     irrf_cents: string;
     csrf_cents: string;
     net_cents: string;
+    /** Present when the issuer states CBS and IBS apart from the service. */
+    fee_split: NfseFeeSplit | null;
     provider_lines: { label: string; value: string }[];
-    /** Present only when the issuer asks for the client's address and personal-use answer. */
+    /** Present only when the issuer asks something about the client. */
     client_details: NfseClientDetails | null;
+    client_questions: NfseClientQuestions;
     blocking_issues: string[];
     can_issue: boolean;
 };

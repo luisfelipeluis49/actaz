@@ -11,7 +11,7 @@ use super::provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome,
 };
 use super::wire::read_bounded_body;
-use super::xml::gzip_base64_decode;
+use super::xml::{clean_access_key, gzip_base64_decode, is_access_key};
 
 const ACCESS_KEY_CHARS: usize = 50;
 
@@ -241,7 +241,7 @@ fn read_ending_event(
 /// Our own request, `e101101`.
 const OWN_CANCELLATION_EVENT: &str = "101101";
 const SUBSTITUTION_EVENT: &str = "105102";
-/// Events of the official schema v1.01 that end a note: by the issuer, by substitution, granted after tax
+/// Events of the official schema v1.02 that end a note: by the issuer, by substitution, granted after tax
 /// analysis, and ex officio.
 const ENDING_EVENTS: [&str; 4] = [OWN_CANCELLATION_EVENT, SUBSTITUTION_EVENT, "105104", "305101"];
 
@@ -270,15 +270,10 @@ fn event_text(doc: &roxmltree::Document<'_>, tag: &str) -> Option<String> {
         .map(|v| v.trim().to_owned())
 }
 
-fn is_access_key(key: &str) -> bool {
-    key.len() == 50 && key.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// The event must name the note we asked about (#15).
 fn ensure_event_of_note(doc: &roxmltree::Document<'_>, expected_access_key: &str) -> Result<(), NfseTransportError> {
-    let digits = |raw: &str| raw.chars().filter(char::is_ascii_digit).collect::<String>();
-    let expected = digits(expected_access_key);
-    let found = event_text(doc, "chNFSe").map(|key| digits(&key));
+    let expected = clean_access_key(expected_access_key);
+    let found = event_text(doc, "chNFSe").map(|key| clean_access_key(&key));
     if expected.is_empty() || found.as_deref() != Some(expected.as_str()) {
         return Err(NfseTransportError::Ambiguous(
             "cancellation event XML access key does not match queried NFS-e".to_owned(),

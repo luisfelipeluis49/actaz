@@ -8,10 +8,11 @@ use crate::models::{Firm, FirmPolicy, User};
 
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
 use super::settings_store::{
-    ProductionGate, SequenceAdjustmentAudit, insert_new_settings_tx, load_settings_row, lock_existing_settings_tx,
-    max_used_dps_number_tx, record_settings_audits, update_existing_settings_tx,
+    ProductionGate, SequenceAdjustmentAudit, SettingsAudit, insert_new_settings_tx, load_settings_row,
+    lock_existing_settings_tx, max_used_dps_number_tx, record_settings_audits, update_existing_settings_tx,
 };
 use super::settings_validation::{ValidatedSettings, validate_settings_input};
+use super::tax_rules::{TaxRules, TaxRulesInput, resolve_reduction, store_tax_rules_tx, tax_changes};
 use super::xml::IbsCbsClassification;
 
 /// Stored firm-level NFS-e emitter settings. All fiscal parameters are per-firm settings; none are hardcoded.
@@ -39,6 +40,9 @@ pub struct FirmNfseSettings {
     pub rps_taxation: Option<String>,
     pub own_pis_rate_bps: Option<i32>,
     pub own_cofins_rate_bps: Option<i32>,
+    #[db(json)]
+    #[serde(flatten)]
+    pub tax_rules: TaxRules,
     pub dps_series: Option<String>,
     pub next_dps_number: i64,
     pub revision: i64,
@@ -69,6 +73,7 @@ impl FirmNfseSettings {
             rps_taxation: None,
             own_pis_rate_bps: None,
             own_cofins_rate_bps: None,
+            tax_rules: TaxRules::default(),
             dps_series: None,
             next_dps_number: 1,
             revision: 0,
@@ -139,6 +144,7 @@ pub struct UpdateNfseSettingsInput {
     pub rps_taxation: Option<String>,
     pub own_pis_rate_bps: Option<i32>,
     pub own_cofins_rate_bps: Option<i32>,
+    pub tax_rules: TaxRulesInput,
     pub dps_series: Option<String>,
     pub next_dps_number: Option<i64>,
 }
@@ -163,8 +169,8 @@ pub async fn save_settings(
     }
     let validated = validate_settings_input(input)?;
     ensure_provider_accepts(firm.id, &validated).await?;
-    let seq_audit = db::transaction(async |tx| persist_settings_tx(tx, firm.id, actor.id, &validated).await).await?;
-    record_settings_audits(firm.id, actor.id, &validated, seq_audit).await?;
+    let audit = db::transaction(async |tx| persist_settings_tx(tx, firm.id, actor.id, &validated).await).await?;
+    record_settings_audits(firm.id, actor.id, &validated, audit).await?;
     get_settings(firm.id).await
 }
 
@@ -190,18 +196,25 @@ async fn persist_settings_tx(
     firm_id: i64,
     actor_id: i64,
     v: &ValidatedSettings,
-) -> laravel::Result<Option<SequenceAdjustmentAudit>> {
+) -> laravel::Result<SettingsAudit> {
     let existing = lock_existing_settings_tx(tx, firm_id).await?;
     let current = existing.clone().unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id));
     let prod_gate = resolve_production_gate(&current, v, actor_id)?;
+    let codes = (v.ibscbs_cst.as_deref(), v.ibscbs_c_class_trib.as_deref());
+    let reduction = resolve_reduction(&current, codes, v.confirm_ibscbs_reduction)?;
     let max_used = max_used_dps_number_tx(tx, firm_id, v.dps_series.as_deref()).await?;
-    let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, existing.is_some(), v, max_used)?;
+    let (resolved_next, sequence) = resolve_sequence_adjustment(&current, existing.is_some(), v, max_used)?;
     if existing.is_some() {
         update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
     } else {
         insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
     }
-    Ok(seq_audit)
+    store_tax_rules_tx(tx, firm_id, actor_id, &v.tax_rules, reduction).await?;
+    Ok(SettingsAudit {
+        sequence,
+        tax_changes: tax_changes(&current, &v.as_settings(firm_id)),
+        reduction,
+    })
 }
 
 /// Production requires fresh explicit confirmation on EVERY activation: switching from `homologacao`

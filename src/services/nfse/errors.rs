@@ -85,8 +85,8 @@ fn lookup_auth_and_routing_code(code: &str) -> Option<(&'static str, &'static st
             "Verifique se o certificado e-CNPJ A1 ativo pertence ao mesmo CNPJ do escritório e tente novamente.",
         )),
         "E0822" => Some((
-            "O prazo municipal para cancelamento direto desta NFS-e expirou.",
-            "A nota não pode mais ser cancelada diretamente via API; protocole pedido de análise fiscal no portal da NFS-e ou na prefeitura antes de cancelar a fatura.",
+            "O prazo do município para cancelar esta NFS-e terminou. A nota continua válida.",
+            "Peça no portal da NFS-e o cancelamento por análise fiscal (evento e101103) e confirme com a prefeitura se ela exige também um pedido próprio. Só cancele a fatura depois que a prefeitura aceitar. Quando o município não define um prazo, o limite do sistema é de 730 dias.",
         )),
         "E1200" | "E1632" | "E1634" | "E2210" | "E2211" | "E2213" => Some((
             "O certificado digital e-CNPJ A1 foi recusado pela autoridade fiscal.",

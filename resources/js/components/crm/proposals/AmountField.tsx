@@ -1,4 +1,4 @@
-import { type FocusEvent, useState } from 'react';
+import { type FocusEvent, type ReactNode, useState } from 'react';
 
 import { termsText as text } from '../../../i18n/proposals';
 import { cn, FormField, Input } from '../../ui';
@@ -14,6 +14,7 @@ type AmountFieldProps = {
     hint?: string;
     error?: string;
     required?: boolean;
+    aside?: ReactNode;
 };
 
 /** What the person is typing stays as typed; it takes its final form when they leave the field. */
@@ -40,7 +41,7 @@ function useTyping({ value, onChange, unit = 'R$' }: Pick<AmountFieldProps, 'val
 }
 
 /** Money or a percentage, with its unit inside the field. */
-export function AmountField({ label, unit = 'R$', hint, error, required, id, ...field }: AmountFieldProps) {
+export function AmountField({ label, unit = 'R$', hint, error, required, id, aside, ...field }: AmountFieldProps) {
     const { shown, wrong, type, leave } = useTyping({ ...field, unit });
     const isMoney = unit === 'R$';
     const problem = wrong ? (isMoney ? text.badAmount : text.badPercentage) : error;
@@ -51,7 +52,7 @@ export function AmountField({ label, unit = 'R$', hint, error, required, id, ...
         </>
     );
     return (
-        <FormField id={id} label={name} hint={hint} error={problem} required={required}>
+        <FormField id={id} label={name} hint={hint} error={problem} required={required} aside={aside}>
             <div className="relative">
                 <Input
                     inputMode="decimal"

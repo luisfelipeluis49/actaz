@@ -1,6 +1,7 @@
 import { invoicingText as text } from '../../../i18n/invoicing';
-import { Badge, type BadgeTone, buttonClasses } from '../../ui';
-import type { Invoice, NfseDocumentSummary } from './invoicing-types';
+import { nfseTaxText } from '../../../i18n/nfse-tax';
+import { Badge, type BadgeTone, buttonClasses, Notice } from '../../ui';
+import { type Invoice, money, type NfseDocumentSummary } from './invoicing-types';
 import { forbidsNewNote, isConflict, isNoteSeen, isTestWithoutRecord, type NoteContext } from './nfse-notes';
 import { isActiveProductionNfse } from './InvoicingForms';
 import { NfseCancelSection } from './NfseCancelDialog';
@@ -109,6 +110,9 @@ export function NfseInvoicePanel({
         <div className="grid gap-2">
             {doc && <StatusBadges doc={doc} />}
             {doc && <NfseStatusNote doc={doc} onClosed={onClosed} {...context} />}
+            {doc?.differing_total_cents && (
+                <Notice tone="warning">{nfseTaxText.differingTotal(money(doc.differing_total_cents))}</Notice>
+            )}
             {doc && <NfseDownloadLinks invoiceId={invoice.id} doc={doc} />}
             <NfseCancelSection
                 invoiceId={invoice.id}

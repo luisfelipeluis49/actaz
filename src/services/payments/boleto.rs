@@ -1,5 +1,5 @@
 use laravel::crypt;
-use laravel::db;
+use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::{audit, validation_error};
@@ -77,11 +77,40 @@ pub async fn save_payer_document(
     let encrypted = crypt::encrypt_string(&normalized)?;
     db::transaction(async |tx| {
         tx.query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2 FOR NO KEY UPDATE").bind(firm_id).bind(contact_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        forget_answers_of_another_document(tx, firm_id, contact_id, &normalized).await?;
         tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(firm_id,contact_id) DO UPDATE SET document_kind=EXCLUDED.document_kind,document_encrypted=EXCLUDED.document_encrypted,updated_by=EXCLUDED.updated_by,updated_at=now()")
             .bind(firm_id).bind(contact_id).bind(kind).bind(encrypted).bind(updated_by).insert().await?;
         crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;
         audit(tx, firm_id, audit_user_id, "finance.payer_document.updated", "Contact", contact_id, json!({"kind": kind})).await
     }).await
+}
+
+/// The tax answers and the address belong to the CPF or CNPJ they were given for. Another number starts without them,
+/// so no note goes out with the answers of somebody else (#459).
+async fn forget_answers_of_another_document(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    document: &str,
+) -> laravel::Result<()> {
+    let stored = tx
+        .query("SELECT document_encrypted FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<crypt::Encrypted<String>>()
+        .await?;
+    if stored.is_none_or(|stored| stored.as_str() == document) {
+        return Ok(());
+    }
+    tx.query(
+        "UPDATE finance_contact_documents SET address_encrypted=NULL, personal_use=NULL, public_body_level=NULL
+         WHERE firm_id=$1 AND contact_id=$2",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+    Ok(())
 }
 
 fn valid_brazilian_document(kind: &str, digits: &str) -> bool {

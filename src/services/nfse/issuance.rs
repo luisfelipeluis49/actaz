@@ -3,7 +3,7 @@
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 
-use super::contract::ExpectedNoteIdentity;
+use super::contract::{EmissionCheck, ExpectedNoteIdentity};
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
 use super::issuance_close::AttemptRef;
 use super::issuance_finalize::{finalize_rejected, finalize_validated_only, store_refused_resend};
@@ -11,8 +11,9 @@ use super::issuance_found::{Finding, FoundNote, store_found_note};
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
 use super::issuance_unsettled::{mark_not_sent, mark_uncertain};
+use super::national_fields::{GovernmentPurchase, NationalFields, national_fields};
 use super::preview::{
-    InvoiceForNfse, NfseDocumentSummary, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
+    InvoiceForNfse, NfseDocumentSummary, emission_check, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
     preview_for_invoice, resolved_service_description,
 };
 use super::provider::{
@@ -31,6 +32,8 @@ pub struct PreviewConfirmation {
     pub irrf_cents: i64,
     pub csrf_cents: i64,
     pub taker_digest: String,
+    /// Answer to `ClientQuestions::purchase`, when the preview asked for it.
+    pub purchase: Option<GovernmentPurchase>,
 }
 
 /// Human-confirmed emission of an NFS-e for an emitted invoice via the resolved provider.
@@ -100,7 +103,8 @@ async fn prepare_signed_xml_for_send(
     let built = provider
         .build_and_sign_emission(&claimed.payload, &claimed.dps_id, loaded_cert)
         .map_err(|err| invalid("nfse", &format!("Falha ao montar/assinar o XML da NFS-e: {err}")))?;
-    let rev = store_signed_dps_and_mark_sending(firm_id, claimed.doc_id, claimed.revision, &built).await?;
+    let announced = claimed.payload.national.split.map(|split| split.total_cents());
+    let rev = store_signed_dps_and_mark_sending(firm_id, claimed.doc_id, claimed.revision, (&built, announced)).await?;
     Ok((built, rev))
 }
 
@@ -322,20 +326,20 @@ fn resolve_regime_and_ibscbs(
 }
 
 pub(super) fn build_emission_payload(
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
+    req: &ClaimInput<'_>,
     series: &str,
     number: i64,
     env: &str,
-    taker: Option<super::xml::TakerData>,
 ) -> laravel::Result<NfseEmissionPayload> {
+    let (inv, settings) = (req.inv, req.settings);
     let (op_simp_nac, reg_esp_trib, ibscbs) = resolve_regime_and_ibscbs(inv, settings)?;
     let (municipality_ibge, issuer_cnpj, competence_date) = resolve_required_payload_fields(inv, settings)?;
     let iss_retained = inv.iss_cents > 0 && !inv.firm_iss_fixo;
-    let iss_rate_bps = resolve_payload_iss_rate(settings.iss_rate_bps, iss_retained)?;
+    let (service_description, issued_at_iso) = (resolved_service_description(inv), current_sao_paulo_iso());
+    let national = payload_national_fields(req, &service_description, &issued_at_iso);
     Ok(NfseEmissionPayload {
         environment: NfseEnvironment::from_db(env),
-        issued_at_iso: current_sao_paulo_iso(),
+        issued_at_iso,
         competence_date,
         document_series: series.to_owned(),
         document_number: number,
@@ -343,21 +347,28 @@ pub(super) fn build_emission_payload(
         issuer_cnpj,
         municipal_registration: settings.municipal_registration.clone(),
         op_simp_nac,
-        reg_ap_trib_sn: settings.reg_ap_trib_sn.clone(),
         reg_esp_trib,
-        taker,
+        taker: req.taker.clone(),
         national_service_code: settings.national_service_code.clone(),
         municipal_service_code: settings.municipal_service_code.clone(),
         nbs_code: settings.nbs_code.clone(),
         ibscbs,
         public_body_payer: inv.public_body_payer,
-        service_description: resolved_service_description(inv),
+        service_description,
         service_gross_cents: inv.gross_cents,
         iss_retained,
-        iss_rate_bps,
+        iss_rate_bps: resolve_payload_iss_rate(settings.iss_rate_bps, iss_retained)?,
         irrf_cents: inv.irrf_cents,
         csrf_cents: inv.csrf_cents,
         municipal_tax: settings.municipal_tax(),
+        national,
+    })
+}
+
+fn payload_national_fields(req: &ClaimInput<'_>, description: &str, issued_at_iso: &str) -> NationalFields {
+    national_fields(&EmissionCheck {
+        purchase: req.confirm.purchase.as_ref(),
+        ..emission_check(req.inv, req.settings, req.taker.as_ref(), description, issued_at_iso)
     })
 }
 

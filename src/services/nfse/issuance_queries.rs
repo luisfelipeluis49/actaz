@@ -222,17 +222,19 @@ pub(super) async fn promote_stale_sending_tx(
     Ok(())
 }
 
-/// Marks the request as leaving before it leaves, so an interruption can never read as "nothing sent".
+/// Marks the request as leaving before it leaves, so an interruption can never read as "nothing sent". Keeps the total
+/// that the preview announced: the reply is compared with it.
 pub(super) async fn store_signed_dps_and_mark_sending(
     firm_id: i64,
     doc_id: i64,
     expected_rev: i64,
-    signed_xml: &str,
+    (signed_xml, announced_total_cents): (&str, Option<i64>),
 ) -> laravel::Result<i64> {
     let enc = crypt::encrypt_string(signed_xml)?;
     let updated = db::query!(
         "UPDATE nfse_documents
          SET status = 'enviando', dps_xml_encrypted = {enc}, nothing_sent = FALSE, last_request_at = NOW(),
+             announced_total_cents = {announced_total_cents},
              revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'preparada' AND revision = {expected_rev}"
     )

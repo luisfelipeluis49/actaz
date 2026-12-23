@@ -14,6 +14,7 @@ use crate::models::proposal_template::ProposalTemplatePolicy;
 use crate::models::seccional_fee_minimum::SeccionalFeeMinimum;
 use crate::services::crm_funnel::{field_error, find_opportunity};
 use crate::services::crm_proposals::{self as proposals, ProposalTerms};
+use crate::services::nfse;
 use crate::support::fees::Assessment;
 use crate::support::oab::OAB_SECTIONS;
 
@@ -115,13 +116,14 @@ async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>
     } else {
         Vec::new()
     };
+    let notice = nfse::fee_tax_notice(firm_id).await?;
     let can_manage_settings = ProposalTemplatePolicy::manage(&user, firm_id).await;
     Ok(inertia::render(
         "Erp/Crm/Proposals/Index",
         props! {
             firm => ctx.firm, opportunity => opportunity, templates => templates, versions => versions,
             can_manage => can_manage, default_uf => default_uf, minimums => minimums,
-            states => OAB_SECTIONS, can_manage_settings => can_manage_settings,
+            states => OAB_SECTIONS, can_manage_settings => can_manage_settings, fee_tax_notice => notice,
         },
     )
     .without_ssr()
@@ -329,11 +331,13 @@ async fn show(
     let digest = proposals::review_digest(&proposal, &opportunity, &review);
     let default_uf = proposals::default_uf(ctx.firm.id).await?;
     let minimums = minimums(ctx.firm.id, &opportunity.practice_area).await?;
+    let notice = nfse::fee_tax_notice(ctx.firm.id).await?;
     Ok(inertia::render(
         "Erp/Crm/Proposals/Edit",
         props! {
             firm => ctx.firm, opportunity => opportunity, proposal => proposal, terms => terms, review => review,
             digest => digest, default_uf => default_uf, minimums => minimums, states => OAB_SECTIONS,
+            fee_tax_notice => notice,
         },
     )
     .without_ssr()

@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+use super::national_fields::GovernmentPurchase;
 use super::settings::FirmNfseSettings;
 use super::xml::TakerData;
 
@@ -30,12 +31,43 @@ pub struct EmissionCheck<'a> {
     pub competence_date: &'a str,
     /// Today in São Paulo time (`YYYY-MM-DD`).
     pub issue_date: &'a str,
+    /// The invoice or the client says that a public-law body pays.
     pub public_body_payer: bool,
     pub service_description: &'a str,
     pub service_gross_cents: i64,
+    pub withheld: WithheldTaxes,
+    /// The firm pays ISS per professional, so none belongs to this fee.
+    pub fixed_iss: bool,
+    /// Chosen when a person confirms the note; `None` in the preview.
+    pub purchase: Option<&'a GovernmentPurchase>,
     /// `true` when the stored signed request of a `nao_localizada` attempt is sent again unchanged,
     /// so rules about today's date do not apply to it.
     pub resends_stored_request: bool,
+}
+
+/// Taxes the client withholds from the fee, as the invoice records them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WithheldTaxes {
+    pub iss_cents: i64,
+    pub irrf_cents: i64,
+    pub csrf_cents: i64,
+}
+
+/// What the screen must ask about the client for this note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ClientQuestions {
+    pub address: bool,
+    pub personal_use: bool,
+    /// Whether the client is a public-law body, and of which government.
+    pub public_body: bool,
+    /// How payment and service relate in a sale to a public-law body. Asked for each note, never stored.
+    pub purchase: bool,
+}
+
+impl ClientQuestions {
+    pub(super) const fn about_client(self) -> bool {
+        self.address || self.personal_use || self.public_body
+    }
 }
 
 /// One extra line a provider adds to the human preview (values it computes or sends on its own).

@@ -4,6 +4,7 @@ use crate::models::deadline_workflow::invalid;
 use crate::support::br_documents::parse_cnpj;
 
 use super::settings::{FirmNfseSettings, UpdateNfseSettingsInput};
+use super::tax_rules::{TaxRules, validate_tax_rules};
 
 pub(super) struct ValidatedSettings {
     pub enabled: bool,
@@ -27,6 +28,8 @@ pub(super) struct ValidatedSettings {
     pub rps_taxation: Option<String>,
     pub own_pis_rate_bps: Option<i32>,
     pub own_cofins_rate_bps: Option<i32>,
+    pub confirm_ibscbs_reduction: bool,
+    pub tax_rules: TaxRules,
     pub dps_series: Option<String>,
     pub next_dps_number: Option<i64>,
 }
@@ -55,6 +58,7 @@ impl ValidatedSettings {
             rps_taxation: self.rps_taxation.clone(),
             own_pis_rate_bps: self.own_pis_rate_bps,
             own_cofins_rate_bps: self.own_cofins_rate_bps,
+            tax_rules: self.tax_rules.clone(),
             dps_series: self.dps_series.clone(),
             ..FirmNfseSettings::empty_for(firm_id)
         }
@@ -81,6 +85,7 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
     validate_iss_and_sequence(input.iss_rate_bps, input.next_dps_number)?;
     validate_own_rate("own_pis_rate_percent", input.own_pis_rate_bps)?;
     validate_own_rate("own_cofins_rate_percent", input.own_cofins_rate_bps)?;
+    let tax_rules = validate_tax_rules(&input.tax_rules)?;
     Ok(ValidatedSettings {
         enabled: input.enabled,
         environment: input.environment,
@@ -103,6 +108,8 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
         rps_taxation: clean_opt(input.rps_taxation.as_deref(), 1),
         own_pis_rate_bps: input.own_pis_rate_bps,
         own_cofins_rate_bps: input.own_cofins_rate_bps,
+        confirm_ibscbs_reduction: input.tax_rules.confirm_ibscbs_reduction,
+        tax_rules,
         dps_series,
         next_dps_number: input.next_dps_number,
     })
@@ -230,6 +237,12 @@ fn validate_reg_ap_sn(
     if op_simp != Some("3") {
         return Ok(None);
     }
+    if reg_esp_trib != "0" {
+        return Err(invalid(
+            "reg_esp_trib",
+            "Escritório de advocacia no Simples Nacional não recolhe ISS fixo: o art. 18, § 22-A, da LC 123/2006 só vale para escritórios contábeis. Selecione 'Nenhum'.",
+        ));
+    }
     let Some(code) = raw_reg_ap.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
@@ -237,12 +250,6 @@ fn validate_reg_ap_sn(
         return Err(invalid(
             "reg_ap_trib_sn",
             "Regime de apuração do Simples Nacional inválido.",
-        ));
-    }
-    if code == "1" && reg_esp_trib != "0" {
-        return Err(invalid(
-            "reg_esp_trib",
-            "Na apuração integral pelo Simples Nacional (DAS), o regime especial deve ser 'Nenhum' (regra E0175).",
         ));
     }
     Ok(Some(code.to_owned()))

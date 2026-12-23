@@ -16,10 +16,10 @@ use app::services::nfse::{
 use laravel::db::{self, Transaction};
 use laravel::testing::prelude::*;
 
+use super::fixtures::{COMPETENCE, SERVICE_CENTS, national_fixture};
 use super::hardening::insert_stale_doc;
 use super::lifecycle_and_http::{
     NfseFixture, TAKER_CNPJ, TEST_CNPJ, current_confirmation, emit_test_invoice_with_opts,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
 };
 use super::recheck2_fixes::enable_prod;
 
@@ -96,8 +96,8 @@ where
 }
 
 #[laravel::test]
-async fn nfse_transactions_take_their_locks_in_one_order(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn nfse_transactions_take_their_locks_in_one_order(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -109,7 +109,7 @@ async fn nfse_transactions_take_their_locks_in_one_order(_app: Application) -> l
 }
 
 async fn another_invoice(fx: &NfseFixture) -> laravel::Result<i64> {
-    emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2026-12-01", false).await
+    emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, false).await
 }
 
 async fn invoice_cancellation_and_manual_record_start_at_the_firm(fx: &NfseFixture) -> laravel::Result<()> {
@@ -190,7 +190,7 @@ async fn finalizing_locks_the_invoice_before_the_document(
         "20268888",
         TEST_CNPJ,
         TAKER_CNPJ,
-        100_000,
+        SERVICE_CENTS,
         now,
     );
     fake.push_query(Ok(QueryDpsOutcome::Found(note)));

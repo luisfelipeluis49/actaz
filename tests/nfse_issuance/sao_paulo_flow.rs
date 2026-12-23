@@ -15,30 +15,26 @@ use laravel::time::Timestamp;
 
 use crate::common::certs::GeneratedPfx;
 
+use super::fixtures::{national_fixture, national_settings};
 use super::hardening::insert_stale_doc;
-use super::lifecycle_and_http::{
-    NfseFixture, current_confirmation, sao_paulo_simples_settings, setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::lifecycle_and_http::{NfseFixture, current_confirmation, enroll_test_certificate, seeded_firm_and_admin};
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::sao_paulo_city::{
-    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lookup_refused,
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, city_client, found, lookup_refused,
     lot_accepted, lot_refused, lot_reply, not_found, test_certificate,
 };
 
 /// Complete settings of a firm outside Simples in São Paulo.
 pub(super) fn sao_paulo_city_settings(environment: &str) -> UpdateNfseSettingsInput {
-    let mut settings = sao_paulo_simples_settings();
+    let mut settings = national_settings();
     settings.environment = environment.to_owned();
     settings.confirm_production = environment == "producao";
     settings.municipality_ibge = Some(IBGE_SAO_PAULO.to_owned());
-    settings.op_simp_nac = Some("1".to_owned());
-    settings.reg_ap_trib_sn = None;
+    settings.municipality_convenio = "emissor_proprio".to_owned();
     settings.national_service_code = None;
     settings.municipal_service_code = Some("03220".to_owned());
     settings.nbs_code = Some("113011000".to_owned());
     settings.ibscbs_c_ind_op = Some("030101".to_owned());
-    settings.ibscbs_cst = Some("000".to_owned());
-    settings.ibscbs_c_class_trib = Some("000001".to_owned());
     settings.iss_rate_bps = Some(200);
     settings.rps_taxation = Some("T".to_owned());
     settings.own_pis_rate_bps = Some(65);
@@ -58,16 +54,23 @@ pub(super) async fn client_of(fx: &NfseFixture) -> laravel::Result<i64> {
 /// A firm outside Simples with an emitted invoice to a company, on 22 December 2026.
 pub(super) async fn city_firm(app: &Application, environment: &str) -> laravel::Result<NfseFixture> {
     app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
-    let mut fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let (firm, admin) = seeded_firm_and_admin().await?;
     db::query!(
-        "UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE, iss_retention_bps = 200 WHERE id = {fx.firm.id}"
+        "UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE, iss_retention_bps = 200 WHERE id = {firm.id}"
     )
     .update()
     .await?;
-    fx.invoice_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id).await?;
-    nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_city_settings(environment)).await?;
+    let invoice_id = emit_company_invoice_for_iss_test(firm.id, admin.id, "2026-12-01").await?;
+    nfse::save_settings(&firm, &admin, sao_paulo_city_settings(environment)).await?;
+    let cert_id = enroll_test_certificate(&firm, &admin).await?;
+    let fx = NfseFixture {
+        firm,
+        admin,
+        invoice_id,
+        cert_id,
+    };
     let contact_id = client_of(&fx).await?;
-    nfse::save_client_details(fx.firm.id, contact_id, fx.admin.id, Some(client_address()), Some(false)).await?;
+    nfse::save_client_details(fx.firm.id, contact_id, fx.admin.id, city_client()).await?;
     Ok(fx)
 }
 
@@ -361,11 +364,10 @@ async fn changed_settings_never_redirect_the_lookup_of_a_sent_note(app: Applicat
     Ok(())
 }
 
-/// A firm that leaves Simples starts to issue at the city, and its earlier notes stay with the national system.
+/// A firm that moves to São Paulo starts to issue at the city, and its earlier notes stay with the national system.
 #[laravel::test]
 async fn an_older_note_stays_with_the_provider_that_received_it(app: Application) -> laravel::Result<()> {
-    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let national = FakeNfseProvider::new();
     national.push_emit(Err(NfseTransportError::Timeout));
     let doc = issue(&fx, &national).await?;
@@ -374,9 +376,6 @@ async fn an_older_note_stays_with_the_provider_that_received_it(app: Application
         ("sefin_nacional", "incerta")
     );
 
-    db::query!("UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE WHERE id = {fx.firm.id}")
-        .update()
-        .await?;
     nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_city_settings("homologacao")).await?;
     let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     assert_eq!(preview.provider_code.as_deref(), Some("sao_paulo"));

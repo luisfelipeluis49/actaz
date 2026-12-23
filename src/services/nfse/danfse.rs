@@ -28,6 +28,25 @@ const DANFSE_STYLE: &str = "body{font-size:10pt;line-height:1.4}\
     .desc{border:1px solid #999;padding:6pt;margin:4pt 0}\
     .foot{font-size:8.5pt;color:#444;margin-top:12pt}";
 
+/// Amounts of a national note. CBS and IBS come on top of the service value, and the client pays their sum less what
+/// it withholds.
+#[derive(Clone, Copy, Debug)]
+pub struct NoteAmounts {
+    pub service_cents: i64,
+    pub cbs_cents: i64,
+    pub ibs_cents: i64,
+    /// Withheld by the client.
+    pub iss_cents: i64,
+    /// Withheld by the client.
+    pub irrf_cents: i64,
+}
+
+impl NoteAmounts {
+    const fn total_cents(&self) -> i64 {
+        self.service_cents + self.cbs_cents + self.ibs_cents
+    }
+}
+
 /// All fields rendered onto the printable DANFSe document.
 #[derive(Clone, Debug)]
 pub struct DanfseView {
@@ -46,13 +65,11 @@ pub struct DanfseView {
     pub taker_document: String,
     pub service_code: String,
     pub service_description: String,
-    pub gross_cents: i64,
-    pub iss_cents: i64,
-    pub irrf_cents: i64,
-    pub csrf_cents: i64,
-    pub net_cents: i64,
+    pub amounts: NoteAmounts,
     pub tax_regime_label: String,
     pub iss_fixo: bool,
+    /// Approximate total taxes as the note states them (Lei 12.741/2012).
+    pub total_taxes: String,
 }
 
 /// Builds a `pdf::Document` ready for `crate::services::pdf::render(&*renderer, doc)`.
@@ -62,7 +79,9 @@ pub fn build_danfse_pdf_document(view: &DanfseView) -> Document {
     append_identification_table(&mut body, view);
     append_parties_tables(&mut body, view);
     append_service_and_totals(&mut body, view);
-    body.markup("<p class=\"foot\">Informações complementares: valores aproximados de tributos (Lei nº 12.741/2012) informados no XML autorizado (pTotTrib=0,00% até parametrização de tabela IBPT; indTotTrib=0 é vedado para ME/EPP e Não Optante pelas regras E0712 e E0713 do Anexo I).</p>");
+    body.markup("<p class=\"foot\">Tributos aproximados (Lei nº 12.741/2012): ")
+        .text(&view.total_taxes)
+        .markup("</p>");
     Document {
         title: format!("DANFSe nº {}", view.nfse_number),
         style: DANFSE_STYLE,
@@ -136,11 +155,15 @@ fn append_service_and_totals(body: &mut Html, view: &DanfseView) {
         .markup("</p><p class=\"desc\">")
         .text(&view.service_description)
         .markup("</p><h2>Valores e tributos</h2><table class=\"money\">");
-    money_row(body, "Valor dos serviços (honorários)", view.gross_cents, false);
-    money_row(body, "ISS retido", view.iss_cents, false);
-    money_row(body, "IRRF retido", view.irrf_cents, false);
-    money_row(body, "CSRF (PIS/COFINS/CSLL)", view.csrf_cents, false);
-    money_row(body, "Valor líquido da NFS-e", view.net_cents, true);
+    let amounts = &view.amounts;
+    money_row(body, "Valor dos serviços", amounts.service_cents, false);
+    money_row(body, "CBS", amounts.cbs_cents, false);
+    money_row(body, "IBS", amounts.ibs_cents, false);
+    money_row(body, "Total com CBS e IBS (honorários)", amounts.total_cents(), true);
+    money_row(body, "ISS retido", amounts.iss_cents, false);
+    money_row(body, "IRRF retido", amounts.irrf_cents, false);
+    let payable = amounts.total_cents() - amounts.iss_cents - amounts.irrf_cents;
+    money_row(body, "Valor a pagar", payable, true);
     body.markup("</table>");
 }
 

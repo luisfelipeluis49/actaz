@@ -9,14 +9,19 @@ use tokio::sync::Barrier;
 use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
 use crate::services::pdf::Document;
 
-use super::contract::{EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText};
+use super::contract::{
+    ClientQuestions, EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+};
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
+use super::fee_split::FeeSplit;
 use super::issuance::brt_datetime_parts;
+use super::national_fields::{national_questions, national_split};
+use super::national_lines::national_preview_lines;
 use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
 use super::note_verify::{
-    ExpectedNoteIdentity, extract_iso_date_prefix, extract_issued_on_date_from_xml, parse_danfse_from_authorized_xml,
-    verify_authorized_note_matches_doc,
+    ExpectedNoteIdentity, extract_iso_date_prefix, extract_issued_on_date_from_xml, national_note_total,
+    parse_danfse_from_authorized_xml, parse_decimal_cents, tag_text_under, verify_authorized_note_matches_doc,
 };
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
@@ -25,6 +30,9 @@ use super::provider::{
 };
 use super::settings::FirmNfseSettings;
 use super::xml::{DpsPayload, build_dps_id, build_dps_xml, format_cents_decimal};
+
+/// `vServ` of a fee of R$ 1.000,00 at 5% ISS and the full CBS and IBS rates of 2027.
+pub const SAMPLE_SERVICE_CENTS: i64 = 90_930;
 
 #[derive(Clone, Debug)]
 pub struct RecordedEmit {
@@ -189,8 +197,24 @@ impl FakeNfseProvider {
             nfse_number,
             "11222333000181",
             "99999999000191",
-            100_000,
+            SAMPLE_SERVICE_CENTS,
             issued_at,
+        )
+    }
+
+    /// The note of a request: the same document id, parties and service value.
+    fn note_of_request(request: &EmitDpsRequest<'_>, nfse_number: &str) -> AuthorizedNote {
+        let sent = |parent: &str, tag: &str| tag_text_under(request.signed_xml, parent, tag);
+        let taker = sent("toma", "CNPJ").or_else(|| sent("toma", "CPF"));
+        let service = sent("vServPrest", "vServ").and_then(|value| parse_decimal_cents(&value));
+        Self::sample_authorized_for_env(
+            request.environment,
+            request.dps_id,
+            nfse_number,
+            &sent("prest", "CNPJ").unwrap_or_else(|| "11222333000181".to_owned()),
+            &taker.unwrap_or_else(|| "99999999000191".to_owned()),
+            service.unwrap_or(SAMPLE_SERVICE_CENTS),
+            laravel::now().timestamp(),
         )
     }
 
@@ -199,7 +223,7 @@ impl FakeNfseProvider {
         nfse_number: &str,
         issuer_cnpj: &str,
         taker_doc: &str,
-        gross_cents: i64,
+        service_cents: i64,
         issued_at: Timestamp,
     ) -> AuthorizedNote {
         Self::sample_authorized_for_env(
@@ -208,7 +232,7 @@ impl FakeNfseProvider {
             nfse_number,
             issuer_cnpj,
             taker_doc,
-            gross_cents,
+            service_cents,
             issued_at,
         )
     }
@@ -219,7 +243,7 @@ impl FakeNfseProvider {
         nfse_number: &str,
         issuer_cnpj: &str,
         taker_doc: &str,
-        gross_cents: i64,
+        service_cents: i64,
         issued_at: Timestamp,
     ) -> AuthorizedNote {
         let (y, m, d, hh, mm, ss) = brt_datetime_parts(issued_at);
@@ -230,7 +254,7 @@ impl FakeNfseProvider {
             nfse_number,
             issuer_cnpj,
             taker_doc,
-            gross_cents,
+            service_cents,
             Some(&dh_proc),
         )
     }
@@ -241,26 +265,26 @@ impl FakeNfseProvider {
         nfse_number: &str,
         issuer_cnpj: &str,
         taker_doc: &str,
-        gross_cents: i64,
+        service_cents: i64,
         dh_proc: Option<&str>,
     ) -> AuthorizedNote {
         let num_pad = format!(
             "{:0>13}",
             nfse_number.chars().filter(char::is_ascii_digit).collect::<String>()
         );
-        let access_key = format!("355030822{issuer_cnpj}{num_pad}26120000000010");
-        let v_serv = format_cents_decimal(gross_cents);
+        let access_key = format!("410690222{issuer_cnpj}{num_pad}2701000010A7K0");
+        let v_serv = format_cents_decimal(service_cents);
         let taker_tag = if taker_doc.len() == 11 { "CPF" } else { "CNPJ" };
         let tp_amb = environment.tp_amb();
         let dh_tag = dh_proc.map(|v| format!("<dhProc>{v}</dhProc>")).unwrap_or_default();
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
+<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.02\">\
 <infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe>{dh_tag}\
 <emit><CNPJ>{issuer_cnpj}</CNPJ><xNome>Escritorio Modelo</xNome></emit>\
 <valores><vLiq>{v_serv}</vLiq></valores>\
-<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"><tpAmb>{tp_amb}</tpAmb><dCompet>2026-12-01</dCompet>\
-<cLocEmi>3550308</cLocEmi><prest><CNPJ>{issuer_cnpj}</CNPJ><regTrib><opSimpNac>3</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>\
+<DPS versao=\"1.02\"><infDPS Id=\"{dps_id}\"><tpAmb>{tp_amb}</tpAmb><dCompet>2027-01-01</dCompet>\
+<cLocEmi>4106902</cLocEmi><prest><CNPJ>{issuer_cnpj}</CNPJ><regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>\
 <toma><{taker_tag}>{taker_doc}</{taker_tag}><xNome>Cliente Modelo Ltda</xNome></toma>\
 <serv><cServ><cTribNac>171401</cTribNac><xDescServ>Servicos advocaticios</xDescServ></cServ></serv>\
 <valores><vServPrest><vServ>{v_serv}</vServ></vServPrest></valores></infDPS></DPS></infNFSe></NFSe>"
@@ -300,12 +324,16 @@ impl NfseProvider for FakeNfseProvider {
         national_emission_issues(check)
     }
 
-    fn preview_lines(&self, _check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
-        Vec::new()
+    fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
+        national_preview_lines(check)
     }
 
-    fn asks_client_details(&self) -> bool {
-        false
+    fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit> {
+        national_split(check)
+    }
+
+    fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
+        national_questions(check)
     }
 
     fn is_duplicate_rejection_code(&self, code: &str) -> bool {
@@ -322,6 +350,10 @@ impl NfseProvider for FakeNfseProvider {
 
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
         extract_issued_on_date_from_xml(xml)
+    }
+
+    fn note_total_cents(&self, xml: &str) -> Option<i64> {
+        national_note_total(xml)
     }
 
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {
@@ -361,14 +393,9 @@ impl NfseProvider for FakeNfseProvider {
         });
         let default_num = format!("{}", 1000 + state.emits.len());
         let resp = state.emit_queue.pop_front().unwrap_or_else(|| {
-            Ok(EmitDpsOutcome::Authorized(Self::sample_authorized_for_env(
-                request.environment,
-                request.dps_id,
+            Ok(EmitDpsOutcome::Authorized(Self::note_of_request(
+                &request,
                 &default_num,
-                "11222333000181",
-                "99999999000191",
-                100_000,
-                laravel::now().timestamp(),
             )))
         });
         let held = state.held_emit.take();
@@ -409,7 +436,7 @@ impl NfseProvider for FakeNfseProvider {
             Ok(CancelNfseOutcome::Cancelled {
                 event_xml: format!(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\"><infEvento Id=\"EVT{}\"><e101101/></infEvento></evento>",
+<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.02\"><infEvento Id=\"EVT{}\"><e101101/></infEvento></evento>",
                     request.access_key.or(request.nfse_number).unwrap_or("0")
                 ),
             })

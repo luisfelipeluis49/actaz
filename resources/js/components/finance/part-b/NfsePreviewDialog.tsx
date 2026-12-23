@@ -4,7 +4,8 @@ import { invoicingText as text } from '../../../i18n/invoicing';
 import { Button, Dialog, Notice } from '../../ui';
 import type { NfseDocumentSummary, NfsePreview } from './invoicing-types';
 import { resendOf } from './nfse-resend';
-import { PreviewAmounts, PreviewFacts } from './NfsePreviewFields';
+import { PreviewAmounts, PreviewFacts, PreviewFeeSplit } from './NfsePreviewFields';
+import { PurchaseFields } from './NfsePurchaseFields';
 import { ClientDetailsSection, TakerDocumentForm } from './NfseTakerForm';
 import { type PreviewState, useNfsePreview } from './useNfsePreview';
 
@@ -57,23 +58,32 @@ type BodyProps = Previous & { invoiceId: number; state: PreviewState; topRef: Re
 
 type Previous = { previous: NfseDocumentSummary | undefined };
 
-type BodyContentProps = Previous & { invoiceId: number; preview: NfsePreview; onSaved: () => void };
+type BodyContentProps = Previous & {
+    invoiceId: number;
+    preview: NfsePreview;
+    state: PreviewState;
+    onSaved: () => void;
+};
 
-function PreviewContent({ invoiceId, preview, previous, onSaved }: BodyContentProps) {
+function PreviewContent({ invoiceId, preview, previous, state, onSaved }: BodyContentProps) {
     const resend = resendOf(preview, previous);
     return (
         <>
             {resend && <p className="text-sm font-medium">{resend.notice}</p>}
             <BlockingIssues issues={preview.blocking_issues} />
             <PreviewAmounts preview={preview} />
+            {preview.fee_split && <PreviewFeeSplit split={preview.fee_split} />}
             {!preview.taker_document_masked && <TakerDocumentForm invoiceId={invoiceId} onSaved={onSaved} />}
             {preview.client_details && (
                 <ClientDetailsSection
                     invoiceId={invoiceId}
                     details={preview.client_details}
-                    needsAddress={preview.taker_document_kind === 'cnpj'}
+                    questions={preview.client_questions}
                     onSaved={onSaved}
                 />
+            )}
+            {preview.client_questions.purchase && (
+                <PurchaseFields purchase={state.purchase} onChange={state.setPurchase} />
             )}
             <PreviewFacts preview={preview} />
         </>
@@ -106,7 +116,13 @@ function PreviewBody({ invoiceId, previous, state, topRef }: BodyProps) {
                 </Notice>
             )}
             {preview && (
-                <PreviewContent invoiceId={invoiceId} preview={preview} previous={previous} onSaved={reloadAfterSave} />
+                <PreviewContent
+                    invoiceId={invoiceId}
+                    preview={preview}
+                    previous={previous}
+                    state={state}
+                    onSaved={reloadAfterSave}
+                />
             )}
         </div>
     );
