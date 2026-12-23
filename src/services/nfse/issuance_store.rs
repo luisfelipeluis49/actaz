@@ -53,7 +53,6 @@ pub(super) struct ClaimInput<'a> {
 pub(super) struct ClaimedSlot {
     pub doc_id: i64,
     pub dps_id: String,
-    pub environment: String,
     pub issuer_cnpj: String,
     pub taker_document_digits: Option<String>,
     pub service_gross_cents: i64,
@@ -241,6 +240,7 @@ async fn resume_or_resend_active_tx(
     }
 }
 
+/// An attempt reopened by a late note comes first: nothing is sent until that note is explained.
 async fn lock_active_doc_for_env_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -254,7 +254,7 @@ async fn lock_active_doc_for_env_tx(
          FROM nfse_documents
          WHERE firm_id = $1 AND invoice_id = $2 AND environment = $3
            AND status IN ('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')
-         ORDER BY id DESC LIMIT 1 FOR UPDATE",
+         ORDER BY reopened_late DESC, id DESC LIMIT 1 FOR UPDATE",
     )
     .bind(firm_id)
     .bind(invoice_id)
@@ -326,7 +326,6 @@ fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml:
     ClaimedSlot {
         doc_id: doc.id,
         dps_id: doc.dps_id,
-        environment: doc.environment,
         issuer_cnpj: doc.issuer_cnpj,
         taker_document_digits: doc.taker_document_encrypted.as_ref().map(|v| v.as_str().to_owned()),
         service_gross_cents: doc.service_gross_cents,
@@ -363,7 +362,6 @@ async fn resume_stale_prepared_tx(
     Ok(ClaimedSlot {
         doc_id: doc.id,
         dps_id,
-        environment: doc.environment,
         issuer_cnpj: payload.issuer_cnpj.clone(),
         taker_document_digits: taker_doc,
         service_gross_cents: payload.service_gross_cents,
@@ -436,7 +434,6 @@ async fn allocate_new_doc_tx(
     Ok(ClaimedSlot {
         doc_id,
         dps_id,
-        environment: locked.env.clone(),
         issuer_cnpj: payload.issuer_cnpj.clone(),
         taker_document_digits: taker_doc,
         service_gross_cents: payload.service_gross_cents,

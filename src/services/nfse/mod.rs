@@ -15,6 +15,8 @@ mod issuance_cancel_request;
 mod issuance_close;
 mod issuance_conflict;
 mod issuance_finalize;
+mod issuance_found;
+mod issuance_found_place;
 mod issuance_history;
 mod issuance_locks;
 mod issuance_mirror;
@@ -60,8 +62,8 @@ pub use issuance_close::{AttemptRef, ClosedAttempt, close_attempt, discard_prepa
 pub use issuance_conflict::resolve_identity_conflict;
 pub use issuance_mirror::record_issue_date;
 pub use lifecycle::{
-    ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx, pseudonymize_member_in, rotate_encrypted_fields,
-    scrub_contact_on_erasure,
+    ManualRecord, SeenNote, end_with_manual_record_tx, ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx,
+    pseudonymize_member_in, rotate_encrypted_fields, scrub_contact_on_erasure,
 };
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, latest_documents_by_invoice,

@@ -25,8 +25,9 @@ const REAL: NfseEnvironment = NfseEnvironment::Producao;
 const TEST: NfseEnvironment = NfseEnvironment::Homologacao;
 /// An answer without a code that still settles nothing.
 const UNCLEAR: &str = "unclear:SEM_CONFIRMACAO";
-/// The city answered with a note that ActaZ cannot read, choose or match.
+/// The city answered with a note that ActaZ cannot read, choose or match, without or with its number.
 const SEEN: &str = "unclear:NOTA_LOCALIZADA";
+const SEEN_321: &str = "unclear:NOTA_LOCALIZADA nº 321";
 
 async fn emit(provider: &SaoPauloNfseProvider, environment: NfseEnvironment, cert: &LoadedA1Certificate) -> Emitted {
     let (id, xml) = signed_lot(environment, cert);
@@ -96,11 +97,14 @@ async fn look_up_cancellation(
         .await
 }
 
-/// `unclear:<code>`, `ambiguous`, `timeout` or `config`, after `not sent, ` when the lot never left; a clear
+/// `unclear:<code>` with the number of the note when the city named one, `ambiguous`, `timeout` or `config`, after `not sent, ` when the lot never left; a clear
 /// answer names itself.
 fn error_name(error: &NfseTransportError) -> String {
     match error {
-        NfseTransportError::UnclearReply { code, .. } => format!("unclear:{code}"),
+        NfseTransportError::UnclearReply { code, number, .. } => {
+            let number = number.as_ref().map(|number| format!(" nº {number}"));
+            format!("unclear:{code}{}", number.unwrap_or_default())
+        }
         NfseTransportError::Ambiguous(_) => "ambiguous".to_owned(),
         NfseTransportError::Timeout => "timeout".to_owned(),
         NfseTransportError::Config(_) => "config".to_owned(),
@@ -135,6 +139,7 @@ fn unclear_answers() -> Vec<LotCase> {
         ..Note::default()
     };
     let replaced = lot_alert("217") + &issued_key(1, 321);
+    let replaced_only = lot_reply(true, &lot_alert("217"));
     let mixed = lot_refused(&["1206", "9999"]);
     let refused_with_note = lot_reply(false, &issued_key(1, 321));
     let accepted = || lot_accepted(1, 321);
@@ -142,13 +147,14 @@ fn unclear_answers() -> Vec<LotCase> {
         ("unknown code", vec![lot_refused(&["9999"])], "unclear:9999"),
         ("refusal beside an unknown code", vec![mixed], "unclear:1206"),
         ("repeated RPS", vec![lot_refused(&["215"])], "unclear:215"),
-        ("refusal that still names a note", vec![refused_with_note], UNCLEAR),
-        ("earlier note replaced", vec![lot_reply(true, &replaced)], "unclear:217"),
+        ("refusal that still names a note", vec![refused_with_note], SEEN_321),
+        ("earlier note replaced", vec![lot_reply(true, &replaced)], SEEN_321),
+        ("replaced without a number", vec![replaced_only], SEEN),
         ("success without a note", vec![lot_reply(true, "")], UNCLEAR),
-        ("note of another RPS", vec![lot_accepted(2, 321)], UNCLEAR),
-        ("lookup finds nothing", vec![accepted(), not_found()], UNCLEAR),
-        ("lookup finds another", vec![accepted(), found(&[other_note])], UNCLEAR),
-        ("lookup fails", vec![accepted(), Reply::Http(503)], "ambiguous"),
+        ("note of another RPS", vec![lot_accepted(2, 321)], SEEN_321),
+        ("lookup finds nothing", vec![accepted(), not_found()], SEEN_321),
+        ("lookup finds another", vec![accepted(), found(&[other_note])], SEEN_321),
+        ("lookup fails", vec![accepted(), Reply::Http(503)], SEEN_321),
     ]
 }
 
@@ -216,7 +222,7 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
     for (reply, expected) in [
         (lookup_refused(&["9999"]), "not sent, unclear:9999"),
         (Reply::Http(503), "not sent, ambiguous"),
-        (found(&[undated]), SEEN),
+        (found(&[undated]), SEEN_321),
         (found(&[note(1, "N"), note(2, "N")]), SEEN),
         (found(&[note(1, "X")]), SEEN),
         (found(&[foreign]), SEEN),
@@ -252,7 +258,7 @@ fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
         ("not found", not_found(), "none"),
         ("empty success", found(&[]), UNCLEAR),
         ("not found beside another code", mixed, "unclear:1106"),
-        ("note without a date", found(&[undated]), SEEN),
+        ("note without a date", found(&[undated]), SEEN_321),
         ("note of another RPS", found(&[foreign]), SEEN),
         ("two valid notes", found(&[note(1, "N"), note(2, "N")]), SEEN),
         ("cancelled and valid", found(&[note(5, "C"), note(4, "N")]), "note:4"),

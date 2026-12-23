@@ -8,9 +8,11 @@ pub(super) const CODE_CONFLICT: &str = "CONFLITO_NOTA";
 pub(super) const CODE_MISSING_ISSUE_DATE: &str = "DATA_EMISSAO_AUSENTE";
 /// On a `cancelada` document: the authority replaced the note, and the substitute is valid.
 pub(super) const CODE_REPLACED: &str = "NOTA_SUBSTITUIDA";
-/// A lookup returned a note that could not be read, chosen or matched to this number. Whoever sent it, the attempt must
-/// not be closed as one that left nothing behind.
+/// The authority has a note for this attempt, but ActaZ could not read, choose or fetch it. No later answer takes
+/// this back: only a lookup that brings the note, or an administrator who registers it, ends it.
 pub(super) const CODE_NOTE_SEEN: &str = "NOTA_LOCALIZADA";
+/// The first request keeps its unknown result; the authority refused the second sending of the same request.
+pub(super) const CODE_RESEND_REFUSED: &str = "REENVIO_RECUSADO";
 pub(super) const CODE_LOOKUP_UNANSWERED: &str = "CONSULTA_SEM_RESPOSTA";
 pub(super) const CODE_CANCEL_UNCONFIRMED: &str = "CANCELAMENTO_SEM_RESPOSTA";
 pub(super) const CODE_CANCEL_NOT_FOUND: &str = "CANCELAMENTO_NAO_LOCALIZADO";
@@ -43,6 +45,21 @@ pub(super) const NOTHING_SENT_NOT_FOUND: StateText = StateText {
     guidance: "Abra a prévia para enviar ou peça a um administrador para encerrar a tentativa.",
 };
 
+pub(super) const RESEND_REFUSED_GUIDANCE: &str = "A recusa vale só para o reenvio: o resultado do primeiro envio continua desconhecido. Consulte o resultado antes de qualquer nova ação.";
+
+pub(super) const RESEND_REFUSED_NOT_FOUND: &str = "A última consulta não localizou a nota do primeiro envio. O mesmo pedido deve ser recusado de novo. Um administrador pode conferir no portal e encerrar a tentativa.";
+
+pub(super) const fn note_seen_guidance(production: bool) -> &'static str {
+    if production {
+        "Consulte o resultado de novo. Se a nota não aparecer, um administrador pode conferir o número no portal da autoridade fiscal e registrar a nota na fatura."
+    } else {
+        "Consulte o resultado de novo. Se a nota de teste não aparecer, um administrador pode encerrar a tentativa."
+    }
+}
+
+/// Instead of the provider's advice to issue again with another series.
+pub(super) const LATE_CONFLICT_CLOSED: &str = "A nota desta tentativa apareceu depois do encerramento. Para não haver duas notas, o ActaZ não emite outra NFS-e para esta fatura. Se ela precisar de nota, registre a que vale.";
+
 pub(super) const REPLACED_GUIDANCE: &str =
     "A nota substituta continua válida. Registre-a na fatura. O ActaZ não emite outra nota para esta fatura.";
 
@@ -55,8 +72,7 @@ pub(super) fn replaced_message(substitute_key: Option<&str>) -> String {
 
 /// Code and message to store when a lookup did not settle anything.
 pub(super) fn unanswered(error: &NfseTransportError) -> (&str, &str) {
-    match error {
-        NfseTransportError::UnclearReply { code, message } => (code, message),
-        _ => (CODE_LOOKUP_UNANSWERED, LOOKUP_UNANSWERED),
-    }
+    error
+        .unclear_reply()
+        .unwrap_or((CODE_LOOKUP_UNANSWERED, LOOKUP_UNANSWERED))
 }

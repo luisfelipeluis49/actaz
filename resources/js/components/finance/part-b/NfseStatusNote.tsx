@@ -74,7 +74,7 @@ const ACTIONS: Record<NoteAction, (props: ActionProps) => React.ReactNode> = {
 
 type StatusProps = NoteContext & {
     doc: NfseDocumentSummary;
-    /** A test note beside a production one: only what names its own document is offered. */
+    /** A test note beside an active production one: only what names its own document is offered. */
     besideProduction?: boolean;
     onClosed?: () => void;
 };

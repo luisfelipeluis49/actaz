@@ -1,8 +1,8 @@
-//! Revision-guarded state finalization for `nfse_documents` and production-only `invoices` sync
-//! (B3, B4, B5, H2, H3, M1, M7) (#439, ADR 0086).
+//! Revision-guarded answers to a request that created no note, and the production-only copy of a note on
+//! `invoices` (B3, B4, B5, H2, H3, M1, M7) (#439, ADR 0086). A note itself is stored by `issuance_found`.
 //!
-//! **Lock order invariant:** see `issuance_locks`. The transactions here insert nothing that references
-//! `firms`, so they start at `invoices` and then take `nfse_documents`.
+//! **Lock order invariant:** see `issuance_locks`. The transactions that use these steps insert nothing that
+//! references `firms`, so they start at `invoices` and then take `nfse_documents`.
 
 use laravel::crypt;
 use laravel::db::{self, Transaction};
@@ -10,148 +10,8 @@ use serde_json::json;
 
 use crate::models::record_activity;
 
-use super::contract::StateText;
-use super::provider::{AuthorizedNote, NfseProvider};
-
-/// Finalizes an authorized NFS-e with strict revision check (M1), syncing `invoices.nsfe_*` ONLY in
-/// `producao` (B4). Locks `invoices` before `nfse_documents`. Takes `nsfe_issued_on` directly from
-/// the date written in the note's own XML (no UTC-3 shift). When the note's XML lacks a readable
-/// issue date, still stores key and XML as `autorizada` and leaves the invoice mirror waiting
-/// (`invoice_out_of_sync = true`) with a plain explanation (M4).
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn finalize_authorized(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    environment: &str,
-    actor_id: i64,
-    note: &AuthorizedNote,
-    provider: &dyn NfseProvider,
-) -> laravel::Result<()> {
-    let enc_xml = crypt::encrypt_string(&note.xml)?;
-    let issued_on = readable_issue_date(note, provider);
-    if environment == "producao" && issued_on.is_none() {
-        return persist_authorized_missing_date(
-            firm_id,
-            invoice_id,
-            doc_id,
-            expected_rev,
-            actor_id,
-            note,
-            &enc_xml,
-            provider.texts().missing_issue_date,
-        )
-        .await;
-    }
-    authorize_and_sync(
-        firm_id,
-        invoice_id,
-        doc_id,
-        expected_rev,
-        environment,
-        note,
-        issued_on.as_deref(),
-        &enc_xml,
-    )
-    .await?;
-    let meta = json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id, "environment": environment });
-    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.authorized", meta).await;
-    Ok(())
-}
-
-/// The date the provider already read, or else the one written in the note. Never an invented one.
-fn readable_issue_date(note: &AuthorizedNote, provider: &dyn NfseProvider) -> Option<String> {
-    note.issued_on_date
-        .clone()
-        .or_else(|| provider.issued_on_date_from_xml(&note.xml))
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn persist_authorized_missing_date(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    actor_id: i64,
-    note: &AuthorizedNote,
-    enc_xml: &str,
-    text: StateText,
-) -> laravel::Result<()> {
-    let (msg, guidance) = (text.message, text.guidance);
-    let access_key = note.access_key.as_deref();
-    let nfse_number = note.nfse_number.as_deref();
-    let issued_at = note.issued_at;
-    let updated = db::query!(
-        "UPDATE nfse_documents
-         SET status = 'autorizada', access_key = {access_key},
-             nfse_number = {nfse_number}, issued_at = {issued_at},
-             authorized_xml_encrypted = {enc_xml},
-             rejection_code = 'DATA_EMISSAO_AUSENTE', rejection_message = {msg}, rejection_guidance = {guidance},
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta', 'nao_localizada')
-           AND revision = {expected_rev}"
-    )
-    .update()
-    .await?;
-    if updated == 0 {
-        return Err(laravel::abort(409));
-    }
-    let meta = json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id, "environment": "producao", "missing_issue_date": true });
-    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.authorized", meta).await;
-    Ok(())
-}
-
-/// Stores the authorized note and its invoice mirror together. If that fails, the note alone is stored,
-/// so an authorized answer is never lost, and the error is still reported.
-#[allow(clippy::too_many_arguments)]
-async fn authorize_and_sync(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    environment: &str,
-    note: &AuthorizedNote,
-    issued_on: Option<&str>,
-    enc_xml: &str,
-) -> laravel::Result<()> {
-    let saved = db::transaction(async |tx| {
-        if environment == "producao" {
-            lock_invoice_has_mirror_tx(tx, firm_id, invoice_id).await?;
-        }
-        mark_doc_authorized_tx(tx, firm_id, doc_id, expected_rev, note, enc_xml).await?;
-        if environment == "producao"
-            && let Some(date) = issued_on
-        {
-            let mirror_num = note.nfse_number.as_deref().or(note.access_key.as_deref());
-            sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, date, enc_xml).await?;
-        }
-        Ok(())
-    })
-    .await;
-    if saved.is_err() {
-        fallback_persist_with_log(firm_id, invoice_id, doc_id, expected_rev, note, enc_xml).await;
-    }
-    saved
-}
-
-async fn fallback_persist_with_log(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    note: &AuthorizedNote,
-    enc_xml: &str,
-) {
-    if let Err(fb_err) = persist_authorized_doc_fallback(firm_id, doc_id, expected_rev, note, enc_xml).await {
-        tracing::error!(
-            firm_id,
-            invoice_id,
-            doc_id,
-            "CRITICAL: failed to persist authorized NFS-e fallback after finalize error: {fb_err}"
-        );
-    }
-}
+use super::errors::PlainRejection;
+use super::state_notes::{CODE_RESEND_REFUSED, RESEND_REFUSED_GUIDANCE};
 
 pub(super) async fn lock_invoice_has_mirror_tx(
     tx: &mut Transaction<'_>,
@@ -179,48 +39,6 @@ pub(super) async fn audit_nfse_event(firm_id: i64, actor_id: i64, doc_id: i64, a
         meta,
     )
     .await;
-}
-
-async fn mark_doc_authorized_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    note: &AuthorizedNote,
-    enc_xml: &str,
-) -> laravel::Result<()> {
-    let updated = tx
-        .query(
-            "UPDATE nfse_documents
-             SET status = 'autorizada', access_key = $1, nfse_number = $2, issued_at = $3,
-                 authorized_xml_encrypted = $4, rejection_code = NULL, rejection_message = NULL,
-                 rejection_guidance = NULL, last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $5 AND id = $6 AND status IN ('enviando', 'incerta', 'nao_localizada')
-               AND revision = $7",
-        )
-        .bind(note.access_key.as_deref())
-        .bind(note.nfse_number.as_deref())
-        .bind(note.issued_at)
-        .bind(enc_xml)
-        .bind(firm_id)
-        .bind(doc_id)
-        .bind(expected_rev)
-        .update()
-        .await?;
-    if updated == 0 {
-        return Err(laravel::abort(409));
-    }
-    Ok(())
-}
-
-async fn persist_authorized_doc_fallback(
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    note: &AuthorizedNote,
-    enc_xml: &str,
-) -> laravel::Result<()> {
-    db::transaction(async |tx| mark_doc_authorized_tx(tx, firm_id, doc_id, expected_rev, note, enc_xml).await).await
 }
 
 pub(super) async fn sync_authorized_to_invoice_tx(
@@ -295,30 +113,50 @@ pub(super) async fn finalize_rejected(
     doc_id: i64,
     expected_rev: i64,
     actor_id: i64,
-    code: &str,
-    raw_message: &str,
-    provider: &dyn NfseProvider,
+    plain: &PlainRejection,
 ) -> laravel::Result<()> {
-    let plain = provider.explain_rejection(code, raw_message);
     let updated = db::query!(
         "UPDATE nfse_documents
          SET status = 'rejeitada', rejection_code = {plain.code}, rejection_message = {plain.message},
              rejection_guidance = {plain.guidance}, last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta') AND revision = {expected_rev}"
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'enviando' AND revision = {expected_rev}"
     )
     .update()
     .await?;
     if updated == 0 {
         return Err(laravel::abort(409));
     }
-    let _ = record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.rejected",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "nfse_document_id": doc_id, "code": plain.code }),
+    let meta = json!({ "nfse_document_id": doc_id, "code": plain.code });
+    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.rejected", meta).await;
+    Ok(())
+}
+
+/// The authority refused the second sending of a request whose first result is unknown. That says nothing
+/// about the first one, so the attempt stays unsettled and keeps the reason of the refusal (#459).
+pub(super) async fn store_refused_resend(
+    firm_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    actor_id: i64,
+    plain: &PlainRejection,
+) -> laravel::Result<()> {
+    let message = format!(
+        "A autoridade fiscal recusou o reenvio ({}): {}",
+        plain.code, plain.message
+    );
+    let updated = db::query!(
+        "UPDATE nfse_documents
+         SET status = 'incerta', rejection_code = {CODE_RESEND_REFUSED}, rejection_message = {message},
+             rejection_guidance = {RESEND_REFUSED_GUIDANCE},
+             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'enviando' AND revision = {expected_rev}"
     )
-    .await;
+    .update()
+    .await?;
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    let meta = json!({ "nfse_document_id": doc_id, "code": plain.code });
+    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.resend_refused", meta).await;
     Ok(())
 }

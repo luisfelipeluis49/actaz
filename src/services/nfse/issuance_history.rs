@@ -9,19 +9,23 @@ use super::state_notes::CODE_REPLACED;
 
 const CLOSED_WITHOUT_NOTE: &str = "Uma tentativa anterior foi encerrada depois de um envio que pode ter chegado à autoridade fiscal. Para não haver duas notas, o ActaZ não emite outra NFS-e para esta fatura. Se ela precisar de nota, emita no portal e registre o número aqui.";
 const REPLACED: &str = "A nota desta fatura foi cancelada por substituição, e a nota substituta continua válida. Registre a nota substituta na fatura em vez de emitir outra.";
+const REGISTERED: &str = "A nota desta fatura já foi registrada por um administrador. O ActaZ não emite outra.";
+/// The authority returned a note for an attempt that was already closed, and an administrator closed that conflict.
+const CAME_LATE: &str = "A nota de uma tentativa desta fatura apareceu depois do encerramento. Para não haver duas notas, o ActaZ não emite outra NFS-e para esta fatura. Se ela precisar de nota, registre aqui a que vale.";
 
 const SECOND_NOTE_SQL: &str = "SELECT status FROM nfse_documents
     WHERE firm_id = $1 AND invoice_id = $2 AND environment = 'producao'
-      AND (status = 'encerrada_sem_nota' OR (status = 'cancelada' AND rejection_code = $3))
+      AND (status IN ('encerrada_sem_nota', 'encerrada_nota_manual')
+           OR (status = 'encerrada_conflito' AND reopened_late)
+           OR (status = 'cancelada' AND rejection_code = $3))
     ORDER BY id DESC LIMIT 1";
 
 fn reason(status: Option<&str>) -> Option<&'static str> {
-    status.map(|status| {
-        if status == "cancelada" {
-            REPLACED
-        } else {
-            CLOSED_WITHOUT_NOTE
-        }
+    status.map(|status| match status {
+        "cancelada" => REPLACED,
+        "encerrada_nota_manual" => REGISTERED,
+        "encerrada_conflito" => CAME_LATE,
+        _ => CLOSED_WITHOUT_NOTE,
     })
 }
 

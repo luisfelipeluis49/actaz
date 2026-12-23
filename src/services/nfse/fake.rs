@@ -54,6 +54,34 @@ struct FakeState {
     cancels: Vec<RecordedCancel>,
     cancel_queries: Vec<String>,
     cancel_query_envs: Vec<String>,
+    held_emit: Option<Arc<Barrier>>,
+    held_query: Option<Arc<Barrier>>,
+}
+
+/// One request that left and gets its answer only when the test says so.
+pub struct HeldRequest(Arc<Barrier>);
+
+impl HeldRequest {
+    fn new() -> Self {
+        Self(Arc::new(Barrier::new(2)))
+    }
+
+    /// Returns once the request has left.
+    pub async fn left(&self) {
+        self.0.wait().await;
+    }
+
+    /// Lets the authority answer.
+    pub async fn answer(&self) {
+        self.0.wait().await;
+    }
+}
+
+/// The authority's side of a `HeldRequest`.
+async fn wait_until_answered(held: Option<Arc<Barrier>>) {
+    let Some(barrier) = held else { return };
+    barrier.wait().await;
+    barrier.wait().await;
 }
 
 /// Queue-driven fake NFS-e provider used in integration tests; never opens a socket.
@@ -94,6 +122,20 @@ impl FakeNfseProvider {
     pub fn with_cancel_lookups_in_step(mut self, parties: usize) -> Self {
         self.cancel_query_barrier = Some(Arc::new(Barrier::new(parties)));
         self
+    }
+
+    /// Holds the answer of the next lookup, so that a test can act while the request is on its way.
+    pub fn hold_next_query(&self) -> HeldRequest {
+        let held = HeldRequest::new();
+        self.state.lock().expect("fake lock").held_query = Some(held.0.clone());
+        held
+    }
+
+    /// The same for the next sending.
+    pub fn hold_next_emit(&self) -> HeldRequest {
+        let held = HeldRequest::new();
+        self.state.lock().expect("fake lock").held_emit = Some(held.0.clone());
+        held
     }
 
     pub fn push_emit(&self, result: Result<EmitDpsOutcome, NfseTransportError>) {
@@ -329,7 +371,11 @@ impl NfseProvider for FakeNfseProvider {
                 laravel::now().timestamp(),
             )))
         });
-        Box::pin(async move { resp })
+        let held = state.held_emit.take();
+        Box::pin(async move {
+            wait_until_answered(held).await;
+            resp
+        })
     }
 
     fn query_by_dps_id<'a>(
@@ -340,7 +386,11 @@ impl NfseProvider for FakeNfseProvider {
         state.queries.push(request.dps_id.to_owned());
         state.query_envs.push(request.environment.as_db().to_owned());
         let resp = state.query_queue.pop_front().unwrap_or(Ok(QueryDpsOutcome::NotFound));
-        Box::pin(async move { resp })
+        let held = state.held_query.take();
+        Box::pin(async move {
+            wait_until_answered(held).await;
+            resp
+        })
     }
 
     fn cancel_nfse<'a>(

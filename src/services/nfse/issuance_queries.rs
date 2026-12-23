@@ -6,7 +6,9 @@ use laravel::time::Timestamp;
 
 use crate::models::deadline_workflow::invalid;
 
-use super::state_notes::{CODE_CANCEL_NOT_FOUND, CODE_CANCEL_UNCONFIRMED, CODE_CONFLICT, CODE_LOOKUP_UNANSWERED};
+use super::state_notes::{
+    CODE_CANCEL_NOT_FOUND, CODE_CANCEL_UNCONFIRMED, CODE_CONFLICT, CODE_LOOKUP_UNANSWERED, CODE_NOTE_SEEN,
+};
 
 /// Seconds before an in-flight `preparada`, `enviando`, or `cancelando` row is eligible for stale recovery (B5, #3).
 pub const STALE_INFLIGHT_SECS: i64 = 120;
@@ -35,8 +37,13 @@ pub(super) struct StoredDocRow {
 }
 
 impl StoredDocRow {
-    pub(super) fn is_conflict(&self) -> bool {
-        self.rejection_code.as_deref() == Some(CODE_CONFLICT)
+    pub(super) fn has_code(&self, code: &str) -> bool {
+        self.rejection_code.as_deref() == Some(code)
+    }
+
+    /// The authority showed a note under this number. Only the note itself or an administrator ends that.
+    pub(super) fn has_known_note(&self) -> bool {
+        self.has_code(CODE_CONFLICT) || self.has_code(CODE_NOTE_SEEN)
     }
 
     /// A `cancelando` document that still shows why the authority refused the last request.
@@ -153,7 +160,7 @@ async fn load_latest_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel:
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
            AND status IN ('incerta', 'nao_localizada', 'cancelando')
-         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
+         ORDER BY (environment = 'producao') DESC, reopened_late DESC, id DESC LIMIT 1"
     )
     .select_one_as::<StoredDocRow>()
     .await?

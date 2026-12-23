@@ -163,7 +163,7 @@ async fn assert_cancel_and_event_query_round_trip(provider: &SefinNacionalProvid
 }
 
 #[tokio::test]
-async fn sefin_wire_treats_e0014_429_post_dps_404_as_ambiguous_and_omits_missing_nfse_number() {
+async fn sefin_wire_keeps_what_e0014_and_a_missing_document_prove_and_omits_missing_nfse_number() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireEdge#2026");
     let cert = LoadedA1Certificate::open_async(
@@ -204,11 +204,18 @@ fn dummy_emit_req<'a>(cert: &'a LoadedA1Certificate) -> EmitDpsRequest<'a> {
     }
 }
 
+/// The message about a note the authority has but did not return.
+fn note_seen<T>(result: Result<T, NfseTransportError>) -> String {
+    match result {
+        Err(NfseTransportError::UnclearReply { code, message, .. }) if code == "NOTA_LOCALIZADA" => message,
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("no note came back"),
+    }
+}
+
+/// In order: `E0014`, HTTP 429, an access key whose document answers 404, and a note without a number.
 async fn assert_sefin_edge_responses(provider: &SefinNacionalProvider, cert: &LoadedA1Certificate) {
-    assert!(matches!(
-        provider.emit_dps(dummy_emit_req(cert)).await,
-        Err(NfseTransportError::Ambiguous(_))
-    ));
+    note_seen(provider.emit_dps(dummy_emit_req(cert)).await);
     assert!(matches!(
         provider.emit_dps(dummy_emit_req(cert)).await,
         Err(NfseTransportError::Ambiguous(_))
@@ -224,7 +231,7 @@ async fn assert_sefin_edge_responses(provider: &SefinNacionalProvider, cert: &Lo
             cert,
         })
         .await;
-    assert!(matches!(q_res, Err(NfseTransportError::Ambiguous(_))));
+    assert!(note_seen(q_res).contains(ACCESS_KEY));
     let emit_ok = provider
         .emit_dps(dummy_emit_req(cert))
         .await

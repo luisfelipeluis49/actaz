@@ -60,7 +60,10 @@ pub(super) async fn current(fx: &NfseFixture) -> laravel::Result<NfseDocumentSum
 }
 
 /// A request that left, and a clear "not found" after the wait.
-async fn sent_and_not_found(fx: &NfseFixture, fake: &FakeNfseProvider) -> laravel::Result<NfseDocumentSummary> {
+pub(super) async fn sent_and_not_found(
+    fx: &NfseFixture,
+    fake: &FakeNfseProvider,
+) -> laravel::Result<NfseDocumentSummary> {
     fake.push_emit(Err(NfseTransportError::Timeout));
     issue(fx, fake).await?;
     five_minutes_later(fx.invoice_id).await?;
@@ -80,7 +83,7 @@ pub(super) async fn post(
         .await
 }
 
-async fn finance_colleague(firm_id: i64) -> laravel::Result<User> {
+pub(super) async fn finance_colleague(firm_id: i64) -> laravel::Result<User> {
     let user = create_non_admin_member(firm_id).await?;
     db::query!(
         "INSERT INTO profile_permission (profile_id, permission_id)
@@ -93,7 +96,7 @@ async fn finance_colleague(firm_id: i64) -> laravel::Result<User> {
     Ok(user)
 }
 
-async fn logged(doc_id: i64, action: &str) -> laravel::Result<Vec<serde_json::Value>> {
+pub(super) async fn logged(doc_id: i64, action: &str) -> laravel::Result<Vec<serde_json::Value>> {
     let rows = db::query!(
         "SELECT metadata FROM activity_log
          WHERE subject_type = 'nfse_document' AND subject_id = {doc_id} AND action = {action}"
@@ -103,7 +106,7 @@ async fn logged(doc_id: i64, action: &str) -> laravel::Result<Vec<serde_json::Va
     Ok(rows.into_iter().map(|row| row.0).collect())
 }
 
-async fn issue_is_refused(fx: &NfseFixture, fake: &FakeNfseProvider, why: &str) -> laravel::Result<()> {
+pub(super) async fn issue_is_refused(fx: &NfseFixture, fake: &FakeNfseProvider, why: &str) -> laravel::Result<()> {
     let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     assert!(!preview.can_issue);
     assert!(

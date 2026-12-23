@@ -16,13 +16,25 @@ const WARNING = 'text-warning-emphasis';
 export const isConflict = (doc: NfseDocumentSummary | undefined) =>
     doc?.status === 'incerta' && doc.rejection_code === 'CONFLITO_NOTA';
 
+/** The authority showed a note that ActaZ could not fetch. It is found by a lookup or registered by hand. */
+export const isNoteSeen = (doc: NfseDocumentSummary | undefined) =>
+    doc?.status === 'incerta' && doc.rejection_code === 'NOTA_LOCALIZADA';
+
+/** The authority refused the second sending; the result of the first one is still unknown. */
+const isResendRefused = (doc: NfseDocumentSummary) => doc.rejection_code === 'REENVIO_RECUSADO';
+
 /** The test mode of some cities only checks a request and keeps nothing, so a lookup can find nothing. */
 export const isTestWithoutRecord = (doc: NfseDocumentSummary) =>
     doc.status === 'nao_localizada' && doc.rejection_code === 'TESTE_SEM_REGISTRO';
 
-/** ActaZ must not issue another note for this invoice: one may exist, or its substitute is valid. */
+/** The closed conflict of a note that came late. */
+export const isLateConflictClosed = (doc: NfseDocumentSummary) =>
+    doc.status === 'encerrada_conflito' && doc.reopened_late;
+
+/** ActaZ must not issue another note for this invoice: one may exist, is registered, or its substitute is valid. */
 export const forbidsNewNote = (doc: NfseDocumentSummary) =>
-    doc.environment === 'producao' && (doc.status === 'encerrada_sem_nota' || doc.replaced);
+    doc.environment === 'producao' &&
+    (doc.replaced || isLateConflictClosed(doc) || ['encerrada_sem_nota', 'encerrada_nota_manual'].includes(doc.status));
 
 /** A short line for the table cell; the long explanation opens in a dialog. */
 function explained(line: string, title: string, texts: (string | null)[], actions?: NoteAction[]): Note {
@@ -64,6 +76,11 @@ function uncertainNote(doc: NfseDocumentSummary, { isAdmin }: NoteContext): Note
         const line = isAdmin ? t.conflictLine : t.conflictAskAdmin;
         return explained(line, t.conflictTitle, texts, ['query', 'conflict']);
     }
+    if (isNoteSeen(doc)) {
+        const actions: NoteAction[] = doc.environment === 'homologacao' ? ['query', 'close'] : ['query'];
+        return explained(t.noteSeenLine(doc.nfse_number), t.noteSeenTitle, texts, actions);
+    }
+    if (isResendRefused(doc)) return explained(t.resendRefusedLine, t.resendRefusedTitle, texts, ['query']);
     if (doc.nothing_sent) return explained(t.nothingSentLine, t.nothingSentTitle, texts, ['query', 'close']);
     const known = [doc.rejection_message ?? t.uncertainExplain, doc.rejection_guidance];
     return explained(t.uncertainLine, t.uncertainTitle, known, ['query']);
@@ -73,9 +90,10 @@ function notFoundNote(doc: NfseDocumentSummary, { isAdmin }: NoteContext): Note 
     const texts = [doc.rejection_message ?? t.notFoundExplain, doc.rejection_guidance];
     if (isTestWithoutRecord(doc)) return explained(t.testKeepsNothingLine, t.testKeepsNothing, texts, ['close']);
     if (doc.nothing_sent) return explained(t.notFoundNothingSent, t.nothingSentTitle, texts, ['query', 'close']);
+    const line = isResendRefused(doc) ? t.resendRefusedNotFoundLine : t.notFoundLine;
     const closable = doc.not_found_confirmed || doc.environment === 'homologacao';
-    if (closable) return explained(t.notFoundLine, t.notFoundTitle, texts, ['query', 'close']);
-    return explained(t.notFoundLine, t.notFoundTitle, [...texts, isAdmin ? t.closeNeedsLookup : null], ['query']);
+    if (closable) return explained(line, t.notFoundTitle, texts, ['query', 'close']);
+    return explained(line, t.notFoundTitle, [...texts, isAdmin ? t.closeNeedsLookup : null], ['query']);
 }
 
 function closedNote(doc: NfseDocumentSummary): Note {
@@ -93,10 +111,11 @@ const NOTES: Record<string, (doc: NfseDocumentSummary, context: NoteContext) => 
     rejeitada: rejectedNote,
     incerta: uncertainNote,
     encerrada_conflito: (doc) => ({
-        line: t.closedConflictLine,
+        line: forbidsNewNote(doc) ? t.closedLateLine : t.closedConflictLine,
         details: { label: t.details, title: t.statuses.encerrada_conflito, texts: [doc.rejection_guidance] },
     }),
     encerrada_sem_nota: closedNote,
+    encerrada_nota_manual: () => ({ line: t.registeredByHandLine }),
     descartada: () => ({ line: t.discardedLine }),
     cancelando: cancellingNote,
     cancelada: cancelledNote,

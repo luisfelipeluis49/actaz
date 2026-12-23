@@ -2,7 +2,8 @@
 //! administrator's closing of an attempt without a note (#459, ADR 0086, table in §5).
 //!
 //! The state is read again under the locks, so a sender that is still at work gets a conflict on its own
-//! update and sends nothing.
+//! update and sends nothing. A lookup that is still at work can bring a note afterwards: `issuance_found` then
+//! opens the attempt again.
 
 use laravel::crypt;
 use laravel::db::{self, Transaction};
@@ -12,7 +13,7 @@ use crate::models::{Firm, FirmPolicy, User};
 
 use super::issuance_locks::{audit_document_tx, lock_invoice_tx, share_firm_tx};
 use super::issuance_queries::STALE_INFLIGHT_SECS;
-use super::state_notes::CODE_CONFLICT;
+use super::state_notes::{CODE_CONFLICT, CODE_NOTE_SEEN};
 
 /// One document of one invoice, as the page named it.
 #[derive(Clone, Copy, Debug)]
@@ -116,8 +117,15 @@ pub async fn close_attempt(
 }
 
 fn closing_allowed(row: &AttemptRow) -> laravel::Result<ClosedAttempt> {
-    let conflict = row.rejection_code.as_deref() == Some(CODE_CONFLICT);
+    let code = row.rejection_code.as_deref();
+    let (conflict, note_seen) = (code == Some(CODE_CONFLICT), code == Some(CODE_NOTE_SEEN));
     match row.status.as_str() {
+        // A test note is never registered on the invoice, so this is the only way out besides the lookup.
+        "incerta" if note_seen && row.environment != "producao" => Ok(ClosedAttempt::NoteNotFound),
+        "incerta" if note_seen => Err(invalid(
+            "nfse",
+            "A autoridade fiscal informou uma nota para esta tentativa. Consulte o resultado de novo ou registre a nota na fatura.",
+        )),
         "incerta" | "nao_localizada" if row.nothing_sent && !conflict => Ok(ClosedAttempt::NothingSent),
         // A test note has no legal value, so it needs neither the wait nor the check on the portal.
         "nao_localizada" if row.not_found_confirmed || row.environment != "producao" => Ok(ClosedAttempt::NoteNotFound),

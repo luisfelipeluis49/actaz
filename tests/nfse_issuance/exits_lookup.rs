@@ -14,14 +14,15 @@ use super::exits::{REASON, current, five_minutes_later, issue, look_up, post, pr
 use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, TEST_CNPJ, seeded_firm_and_admin};
 use super::recheck_high::create_non_admin_member;
 
-fn unclear() -> NfseTransportError {
+pub(super) fn unclear() -> NfseTransportError {
     NfseTransportError::UnclearReply {
         code: "9001".to_owned(),
         message: "Resposta desconhecida".to_owned(),
+        number: None,
     }
 }
 
-fn note(dps_id: &str, amount: i64, issued: Option<&str>) -> nfse::AuthorizedNote {
+pub(super) fn note(dps_id: &str, amount: i64, issued: Option<&str>) -> nfse::AuthorizedNote {
     let environment = NfseEnvironment::Producao;
     FakeNfseProvider::sample_authorized_with_dh_proc(
         environment,
@@ -96,7 +97,7 @@ async fn a_conflict_can_be_looked_up_again(_app: Application) -> laravel::Result
 }
 
 /// The provider looks first, as São Paulo does, and gets no clear answer.
-fn stopped_before_sending() -> Result<EmitDpsOutcome, NfseTransportError> {
+pub(super) fn stopped_before_sending() -> Result<EmitDpsOutcome, NfseTransportError> {
     Err(NfseTransportError::NotSent(Box::new(unclear())))
 }
 
@@ -212,6 +213,11 @@ async fn an_administrator_types_the_date_that_the_xml_does_not_have(app: Applica
             .await
             .assert_status(422);
     }
+    let earliest = day(-1).await?.split('-').rev().collect::<Vec<_>>().join("/");
+    let range = format!("Informe uma data entre {earliest} e hoje. Confira a data no portal.");
+    post(&app, &fx, &fx.admin, "data-emissao", with(&day(-2).await?))
+        .await
+        .assert_json_path("errors.issued_on.0", range);
     assert_eq!(recorded_date(&fx).await?, None);
 
     post(&app, &fx, &fx.admin, "data-emissao", with(&today))

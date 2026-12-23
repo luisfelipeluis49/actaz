@@ -57,10 +57,13 @@ impl CityNote {
             parse_city_datetime(&self.issued_at),
             extract_iso_date_prefix(&self.issued_at),
         ) else {
-            return Err(note_seen(&format!(
-                "A prefeitura localizou a nota nº {}, mas a data de emissão veio ausente ou ilegível. Consulte de novo; se continuar, confira a nota no portal da prefeitura.",
-                self.number
-            )));
+            return Err(note_seen(
+                Some(self.number),
+                &format!(
+                    "A prefeitura localizou a nota nº {}, mas a data de emissão veio ausente ou ilegível.",
+                    self.number
+                ),
+            ));
         };
         Ok(AuthorizedNote {
             access_key: self.national_key,

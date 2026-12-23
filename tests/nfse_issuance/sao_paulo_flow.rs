@@ -208,7 +208,7 @@ async fn an_accepted_lot_without_confirmation_is_recovered_by_a_lookup(app: Appl
     let provider = city.released();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
     assert_eq!(issue(&fx, &provider).await?.status, "incerta");
-    // A note without a readable date stays open, so the next lookup can still settle it.
+    // The number stays while nothing confirms the note. Without a readable date it stays open, so the next lookup can still settle it.
     assert_eq!(
         nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin)
             .await?
@@ -244,7 +244,8 @@ async fn a_first_send_stopped_by_an_unclear_lookup_records_that_nothing_left(app
 
     let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
     assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", false));
-    assert_eq!(doc.rejection_guidance, None);
+    assert_eq!(doc.rejection_code.as_deref(), Some("NOTA_LOCALIZADA"));
+    assert_eq!(doc.nfse_number.as_deref(), Some("321"));
     let attempt = AttemptRef {
         firm_id: fx.firm.id,
         invoice_id: fx.invoice_id,
@@ -268,23 +269,45 @@ async fn send_into_silence(fx: &NfseFixture) -> laravel::Result<String> {
     Ok(sent_lots(&city).remove(0))
 }
 
-/// After "not found" the same signed RPS is sent again; after a refusal the next attempt gets a new number.
+/// After "not found" the same signed RPS is sent again. The city refuses it, which says nothing about the
+/// first sending, so no new number is used.
+#[laravel::test]
+async fn a_refused_resend_never_gets_a_new_number(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let first_lot = send_into_silence(&fx).await?;
+    let (_pfx, city) = city(vec![not_found(), not_found(), lot_refused(&["1206"])]).await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(doc.status, "nao_localizada");
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!(doc.status, "incerta");
+    assert_eq!(doc.rejection_code.as_deref(), Some("REENVIO_RECUSADO"));
+    let reason = doc.rejection_message.as_deref().unwrap_or_default();
+    assert!(reason.contains("(1206)"), "{reason}");
+    assert_eq!(
+        sent_lots(&city),
+        [first_lot],
+        "a resend repeats the stored request unchanged"
+    );
+    let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    assert!(!preview.can_issue);
+    Ok(())
+}
+
+/// The refusal of a first sending settles it, and the next attempt gets a new number.
 #[laravel::test]
 async fn a_number_belongs_to_one_request_forever(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "producao").await?;
-    let first_lot = send_into_silence(&fx).await?;
     let second = Note {
         number: 322,
         rps_number: 2,
         ..Note::default()
     };
-    let resent = [not_found(), not_found(), lot_refused(&["1206"])];
-    let renumbered = [not_found(), lot_accepted(2, 322), found(&[second])];
-    let (_pfx, city) = city([resent, renumbered].concat()).await;
+    let refused = vec![not_found(), lot_refused(&["1206"])];
+    let renumbered = vec![not_found(), lot_accepted(2, 322), found(&[second])];
+    let (_pfx, city) = city([refused, renumbered].concat()).await;
     let provider = city.released();
-    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
-    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
-    assert_eq!(doc.status, "nao_localizada");
     let doc = issue(&fx, &provider).await?;
     assert_eq!(doc.status, "rejeitada");
     assert_eq!(doc.rejection_code.as_deref(), Some("1206"));
@@ -293,7 +316,6 @@ async fn a_number_belongs_to_one_request_forever(app: Application) -> laravel::R
     assert_eq!(doc.nfse_number.as_deref(), Some("322"));
 
     let lots = sent_lots(&city);
-    assert_eq!(lots[0], first_lot, "a resend repeats the stored request unchanged");
     assert!(lots[0].contains("<NumeroRPS>1</NumeroRPS>"));
     assert!(lots[1].contains("<NumeroRPS>2</NumeroRPS>"));
     Ok(())

@@ -11,7 +11,7 @@ import {
     type WithholdingPreview,
 } from './invoicing-types';
 import { CancelInvoiceSection, NsfeRecordSection } from './InvoiceRecordDialogs';
-import { isConflict } from './nfse-notes';
+import { isConflict, isLateConflictClosed, isNoteSeen } from './nfse-notes';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 
@@ -182,29 +182,45 @@ export function isActiveProductionNfse(doc: NfseDocumentSummary | undefined): bo
 /** What to say before the invoice is cancelled. The server decides; this explains it in advance. */
 function cancellationWarning(invoice: Invoice, doc: NfseDocumentSummary | undefined): string | null {
     if (isConflict(doc) && isActiveProductionNfse(doc)) return text.nfse.conflictBlocksCancelNote;
+    if (isNoteSeen(doc) && isActiveProductionNfse(doc)) return text.nfse.noteSeenBlocksCancelNote;
     if (isActiveProductionNfse(doc)) return text.nfse.invoiceCancelBlockedNote;
     if (doc?.environment !== 'producao') return null;
     const recorded = Boolean(invoice.nsfe_number || invoice.nsfe_issued_on || invoice.has_nsfe_xml);
     if (doc.replaced && !recorded) return text.nfse.replacedBlocksCancelNote;
+    if (isLateConflictClosed(doc)) return text.nfse.closedLateCancelNote;
     return doc.status === 'encerrada_sem_nota' ? text.nfse.closedCancelNote : null;
 }
 
-type IssuedActionsProps = {
+type RecordProps = {
     invoice: Invoice;
-    autonomous: boolean;
     nfseDoc: NfseDocumentSummary | undefined;
+    isAdmin: boolean;
     onClosed: () => void;
 };
 
-/** What only a finance manager does with an issued invoice: record the NFS-e by hand and cancel. */
-export function IssuedActions({ invoice, autonomous, nfseDoc, onClosed }: IssuedActionsProps) {
+/** An active electronic note excludes the manual record, except a note that only an administrator can register. */
+export function ManualNsfeRecord({ invoice, nfseDoc, isAdmin, onClosed }: RecordProps) {
     const active = isActiveProductionNfse(nfseDoc);
+    const seen = active && isNoteSeen(nfseDoc);
+    return (
+        <NsfeRecordSection
+            invoice={invoice}
+            seenNumber={seen ? nfseDoc?.nfse_number : null}
+            hasActiveAutomated={active && !(seen && isAdmin)}
+            onClosed={onClosed}
+        />
+    );
+}
+
+/** What only a finance manager does with an issued invoice: record the NFS-e by hand and cancel. */
+export function IssuedActions({ autonomous, ...props }: RecordProps & { autonomous: boolean }) {
+    const { invoice, nfseDoc, onClosed } = props;
     return (
         <>
             {autonomous ? (
                 <p className="text-sm text-foreground-muted">{text.receiptDocument}</p>
             ) : (
-                <NsfeRecordSection invoice={invoice} hasActiveAutomated={active} onClosed={onClosed} />
+                <ManualNsfeRecord {...props} />
             )}
             <CancelInvoiceSection
                 invoice={invoice}

@@ -8,11 +8,12 @@ use crate::services::certificates::LoadedA1Certificate;
 
 use super::contract::{ExpectedNoteIdentity, StateText};
 use super::custody::{ACTION_NFSE_QUERY, load_firm_certificate_for_cnpj};
-use super::issuance::{best_effort_usage_log, verify_and_finalize_authorized};
+use super::issuance::{best_effort_usage_log, store_returned_note, store_sighting};
 use super::issuance_cancel::{EndedNote, mark_cancelled, note_pending_cancellation};
+use super::issuance_close::AttemptRef;
 use super::issuance_mirror::repair_invoice_mirror;
 use super::issuance_queries::{StoredDocRow, find_out_of_sync_authorized_doc, load_reconcilable_doc};
-use super::issuance_unsettled::{mark_not_found, note_unclear_lookup, touch_last_checked};
+use super::issuance_unsettled::{begin_lookup, mark_not_found, note_unclear_lookup, touch_last_checked};
 use super::preview::{NfseDocumentSummary, load_doc_summary_by_id};
 use super::provider::{
     NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome, QueryCancellationRequest,
@@ -87,6 +88,7 @@ pub(super) struct ActionCtx<'a> {
 }
 
 async fn reconcile_uncertain_emit(ctx: &ActionCtx<'_>, doc: &StoredDocRow) -> laravel::Result<()> {
+    begin_lookup(ctx.firm_id, doc).await?;
     let res = ctx
         .provider
         .query_by_dps_id(QueryDpsRequest {
@@ -128,28 +130,24 @@ async fn apply_query_outcome(
     doc: &StoredDocRow,
     res: Result<QueryDpsOutcome, NfseTransportError>,
 ) -> laravel::Result<()> {
+    let attempt = AttemptRef {
+        firm_id: ctx.firm_id,
+        invoice_id: ctx.invoice_id,
+        document_id: doc.id,
+    };
     match res {
         Ok(QueryDpsOutcome::Found(note)) => {
-            let expected = expected_from_doc(doc);
-            verify_and_finalize_authorized(
-                ctx.firm_id,
-                ctx.invoice_id,
-                doc.id,
-                doc.revision,
-                &doc.environment,
-                ctx.actor_id,
-                &expected,
-                &note,
-                ctx.provider,
-            )
-            .await
+            store_returned_note(attempt, ctx.actor_id, &expected_from_doc(doc), &note, ctx.provider).await
         }
-        // The note that was found earlier still has to be explained: finding nothing now does not end a conflict.
-        Ok(QueryDpsOutcome::NotFound) if doc.is_conflict() => {
+        // The note the authority showed earlier still has to be explained: finding nothing now does not end that.
+        Ok(QueryDpsOutcome::NotFound) if doc.has_known_note() => {
             touch_last_checked(ctx.firm_id, doc.id, doc.revision).await
         }
         Ok(QueryDpsOutcome::NotFound) => mark_not_found(ctx.firm_id, ctx.actor_id, doc, ctx.provider).await,
-        Err(error) => record_unsettled_lookup(ctx, doc, &error).await,
+        Err(error) => match error.seen_note() {
+            Some((number, message)) => store_sighting(attempt, ctx.actor_id, number, message, ctx.provider).await,
+            None => record_unsettled_lookup(ctx, doc, &error).await,
+        },
     }
 }
 
@@ -159,11 +157,11 @@ async fn record_unsettled_lookup(
     error: &NfseTransportError,
 ) -> laravel::Result<()> {
     let authority_answered = matches!(error, NfseTransportError::UnclearReply { .. });
-    if !authority_answered && doc.status == "incerta" {
+    if doc.has_known_note() || (!authority_answered && doc.status == "incerta") {
         return touch_last_checked(ctx.firm_id, doc.id, doc.revision).await;
     }
     let (code, message) = unanswered(error);
-    note_unclear_lookup(ctx.firm_id, doc.id, doc.revision, code, message).await
+    note_unclear_lookup(ctx.firm_id, doc, code, message).await
 }
 
 async fn query_cancel_events_with_log(

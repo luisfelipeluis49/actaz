@@ -5,12 +5,15 @@ use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use super::national_rules::NATIONAL_TEXTS;
 use super::note_verify::{extract_iso_date_prefix, extract_issue_moment_from_xml};
 use super::provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome,
 };
 use super::wire::read_bounded_body;
 use super::xml::gzip_base64_decode;
+
+const ACCESS_KEY_CHARS: usize = 50;
 
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -86,7 +89,8 @@ pub(super) async fn read_bounded_json<T: DeserializeOwned>(
 }
 
 /// Only HTTP 400/422 with explicit non-duplicate business errors count as a rejection.
-/// `E0014` (duplicate DPS) and every non-business 4xx (401/403/408/409/429) or 5xx are `Ambiguous` -> `incerta` (B1).
+/// Every non-business 4xx (401/403/408/409/429) or 5xx is `Ambiguous` -> `incerta` (B1). `E0014` (duplicate
+/// DPS) and an access key without its document say that a note exists.
 pub(super) async fn parse_emit_response(resp: reqwest::Response) -> Result<EmitDpsOutcome, NfseTransportError> {
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) && !matches!(status, 400 | 422) {
@@ -94,16 +98,15 @@ pub(super) async fn parse_emit_response(resp: reqwest::Response) -> Result<EmitD
     }
     let body: SefinEmitResponse = read_bounded_json(resp, &format!("non-JSON HTTP {status}")).await?;
     if (200..300).contains(&status)
-        && let (Some(key), Some(xml_b64)) = (body.chave_acesso, body.nfse_xml_gzip_b64)
+        && let Some(key) = body.chave_acesso
     {
-        let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, xml)));
+        let xml = body.nfse_xml_gzip_b64.and_then(|xml| gzip_base64_decode(&xml).ok());
+        let note = xml.ok_or_else(|| note_without_document(&key))?;
+        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, note)));
     }
     if matches!(status, 400 | 422) && !body.erros.is_empty() {
         if has_duplicate_dps_error(&body.erros) {
-            return Err(NfseTransportError::Ambiguous(
-                "E0014: DPS already exists at provider".to_owned(),
-            ));
+            return Err(NfseTransportError::note_seen(None, NATIONAL_TEXTS.duplicate_document));
         }
         let (code, message) = first_error(&body.erros, status);
         return Ok(EmitDpsOutcome::Rejected { code, message });
@@ -119,23 +122,28 @@ fn has_duplicate_dps_error(errors: &[SefinErrorItem]) -> bool {
     })
 }
 
-/// After `GET /dps/{id}` already returned a `chaveAcesso`, a `404` on `GET /nfse/{chave}` is
-/// UNCLEAR (propagation lag or inconsistency), NEVER `NotFound` (B1).
+/// The authority named the access key of a note, so the note exists even though its document did not come.
+pub(super) fn note_without_document(access_key: &str) -> NfseTransportError {
+    let key: String = access_key.chars().take(ACCESS_KEY_CHARS).collect();
+    let message =
+        format!("O Emissor Nacional informou a nota com a chave de acesso {key}, mas ainda não devolveu o documento.");
+    NfseTransportError::note_seen(None, message)
+}
+
+/// After `GET /dps/{id}` already returned a `chaveAcesso`, a `404` or any other failure on
+/// `GET /nfse/{chave}` is a note without its document, NEVER `NotFound` (B1).
 pub(super) async fn parse_lookup_nfse_response(
     resp: reqwest::Response,
     fallback_key: &str,
 ) -> Result<QueryDpsOutcome, NfseTransportError> {
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(NfseTransportError::Ambiguous(format!(
-            "HTTP {status} fetching NFS-e after chaveAcesso found"
-        )));
+    let missing = || note_without_document(fallback_key);
+    if !resp.status().is_success() {
+        return Err(missing());
     }
-    let body: SefinEmitResponse = read_bounded_json(resp, "invalid NFS-e lookup JSON").await?;
-    let xml_b64 = body
-        .nfse_xml_gzip_b64
-        .ok_or_else(|| NfseTransportError::Ambiguous("missing nfseXmlGZipB64".to_owned()))?;
-    let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
+    let body = read_bounded_json::<SefinEmitResponse>(resp, "invalid NFS-e lookup JSON").await;
+    let body = body.map_err(|_| missing())?;
+    let xml = body.nfse_xml_gzip_b64.and_then(|xml| gzip_base64_decode(&xml).ok());
+    let xml = xml.ok_or_else(missing)?;
     let key = body.chave_acesso.unwrap_or_else(|| fallback_key.to_owned());
     Ok(QueryDpsOutcome::Found(build_authorized_note(key, xml)))
 }

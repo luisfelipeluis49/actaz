@@ -171,6 +171,8 @@ async fn claim_starts_at_the_firm(fx: &NfseFixture, fake: &FakeNfseProvider) -> 
     Ok(doc.id)
 }
 
+/// A lookup writes the document before it leaves, in a transaction of its own. On this connection that one ends
+/// only when the fixtures are committed, so the answer is held until then.
 async fn finalizing_locks_the_invoice_before_the_document(
     fx: &NfseFixture,
     fake: &FakeNfseProvider,
@@ -193,8 +195,17 @@ async fn finalizing_locks_the_invoice_before_the_document(
     );
     fake.push_query(Ok(QueryDpsOutcome::Found(note)));
     let look_up = async move { nfse::reconcile_uncertain(firm_id, invoice_id, &admin).await };
+    let held = fake.hold_next_query();
+    let running = laravel::task::spawn(look_up);
+    tokio::time::timeout(PATIENCE, held.left())
+        .await
+        .expect("the lookup must leave");
+    let finalize = async move {
+        held.answer().await;
+        running.await.expect("lookup task")
+    };
     let locks = ((INVOICE, invoice_id), (FREE_DOCUMENT, doc_id));
-    let doc = waits_before_the_next_lock("finalizing", locks.0, locks.1, look_up).await?;
+    let doc = waits_before_the_next_lock("finalizing", locks.0, locks.1, finalize).await?;
     assert_eq!(doc.status, "autorizada");
     assert!(!doc.invoice_out_of_sync);
     Ok(())

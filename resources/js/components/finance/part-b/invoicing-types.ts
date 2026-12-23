@@ -132,6 +132,8 @@ export type NfseDocumentSummary = {
     not_found_confirmed: boolean;
     /** Cancelled because another note, which is valid, took its place. */
     replaced: boolean;
+    /** The note came after the attempt was closed; no other one is issued for this invoice. */
+    reopened_late: boolean;
 };
 
 export type NfseClientAddress = {

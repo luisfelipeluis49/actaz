@@ -22,7 +22,7 @@ use super::provider::{
     QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
 };
 use super::sefin_reply::{
-    DpsLookupResponse, parse_cancel_response, parse_emit_response, parse_event_query_response,
+    DpsLookupResponse, note_without_document, parse_cancel_response, parse_emit_response, parse_event_query_response,
     parse_lookup_nfse_response, read_bounded_json,
 };
 use super::settings::FirmNfseSettings;
@@ -206,7 +206,8 @@ impl NfseProvider for SefinNacionalProvider {
             }
             let lookup: DpsLookupResponse = read_bounded_json(resp, "invalid DPS lookup JSON").await?;
             let nfse_url = format!("{base}/nfse/{}", lookup.chave_acesso);
-            let nfse_resp = client.get(&nfse_url).send().await.map_err(map_reqwest_err)?;
+            let nfse_resp = client.get(&nfse_url).send().await;
+            let nfse_resp = nfse_resp.map_err(|_| note_without_document(&lookup.chave_acesso))?;
             parse_lookup_nfse_response(nfse_resp, &lookup.chave_acesso).await
         })
     }

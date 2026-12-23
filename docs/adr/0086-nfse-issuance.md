@@ -162,17 +162,19 @@ Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate ope
 - **Human-only after preview:** Only an authorized human with `finance.manage` may issue an NFS-e from an emitted (`status = 'emitida'`) invoice after reviewing a tax-field preview (gross fees excluding reimbursable expenses, service code, regime, ISS fixed/retention status, IRRF/CSRF, customer CPF/CNPJ). Never automatic; never exposed to `src/services/agents/`.
 - **Deterministic DPS identifier & state machine (`nfse_documents`):**
   - Each invoice receives a deterministic, firm-scoped sequential `(dps_series, dps_number)` and 45-char `dps_id` (`DPS` + 7-digit IBGE + `2` + 14-digit firm CNPJ + 5-digit series + 15-digit number), unique per `(firm_id, dps_id)`.
-  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `nao_localizada`, `cancelando`, `cancelada`, `validada_teste`, `encerrada_conflito`, `descartada`, `encerrada_sem_nota`.
-  - The active uniqueness index is scoped per `(firm_id, invoice_id, environment)` across `('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')`, so test-environment (`homologacao`) notes never block a production note and never write to `invoices.nsfe_*`.
+  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `nao_localizada`, `cancelando`, `cancelada`, `validada_teste`, `encerrada_conflito`, `descartada`, `encerrada_sem_nota`, `encerrada_nota_manual`.
+  - The active uniqueness index is scoped per `(firm_id, invoice_id, environment)` across `('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')`, so test-environment (`homologacao`) notes never block a production note and never write to `invoices.nsfe_*`. It leaves out attempts that a late note opened again (`reopened_late`, see below).
   - **Lock order invariant:** `firms`, then `invoices`, then `firm_nfse_settings`, then `nfse_documents`. Invoice cancellation locks `firms` exclusively, and every insert that references `firms` (a new document, an activity log entry) needs a key-share lock on it. A transaction that will insert such a row therefore takes that key-share lock first (`src/services/nfse/issuance_locks.rs`); one that only updates the invoice and the document starts at `invoices`. Atomic claims under `SELECT ... FOR UPDATE` bind the human confirmation snapshot (`environment`, `settings_revision`, invoice tax amounts, and SHA-256 `taker_digest` over taker name + CPF/CNPJ) and enforce optimistic `revision` checks on every state transition.
   - Stale in-flight recovery: `enviando` rows older than 120s auto-promote to `incerta` for provider lookup; stale `preparada` rows refresh their stored `dps_id`, issuer, encrypted taker document, and amount in the resume transaction before signing. If a `producao` `autorizada` row fell back without syncing `invoices.nsfe_*` (`invoice_out_of_sync = true`), lookup repairs the invoice mirror locally from the stored XML with zero network calls.
   - On network timeout, ambiguous transport error, non-business HTTP 4xx (401/403/408/409/429), or a **duplicate-identifier rejection** (e.g. Sefin `E0014` or São Paulo duplicate RPS), the document transitions to **`incerta`** — re-issuing with a new number is blocked; the only permitted remote action is **consulting the provider by `dps_id`** using the document's own `provider`, `environment`, and `issuer_cnpj`:
     - If the provider returns an authorized note, ActaZ verifies its XML matches `dps_id`, `issuer_cnpj`, taker CPF/CNPJ, and exact `vServ` cents before adopting (`autorizada`); a mismatch keeps `incerta` with `CONFLITO_NOTA` while still storing the returned XML and access key encrypted so no authorized response is discarded. Only an administrator may close a `CONFLITO_NOTA` attempt into terminal state `encerrada_conflito` (`POST .../nfse/conflito` with a 15–255 char audit reason) before configuring a dedicated DPS series and issuing a new note.
     - `nao_localizada` means that the **latest** lookup clearly found nothing. It can be looked up again: a note that is found is adopted as from `incerta`, and an answer that is not clear puts the document back in `incerta`. A known conflict stays a conflict when a later lookup finds nothing.
     - If the provider returns `404 NotFound` on `/dps/{id}` (or not found in `ConsultaNFe`), the attempt moves to **`nao_localizada`** (still active in guards and unique index). The human may resend the **exact stored signed XML** (`(dps_series, dps_number, dps_id)`) only while provider, environment, and issuer CNPJ are unchanged; if the first POST succeeded late, the duplicate response returns to `incerta` + lookup.
-    - If the lookup itself times out or `/nfse/{chave}` returns 404 after `/dps` returned a key, the document stays `incerta`.
+    - If the lookup itself times out, the document stays `incerta`.
+    - **A note that was seen.** The authority can show that a note exists without ActaZ being able to read, choose or fetch it: São Paulo answers "issued, nº N" and the lookup does not confirm it, alert 217, any answer to the lot that names a note without a clear "issued", a note without a readable date; the national system answers `E0014`, or gives an access key without its document. The document is then `incerta` with `NOTA_LOCALIZADA` and the number when there is one. No later "not found", timeout or unclear answer takes this back.
+    - **A refused resend** settles nothing about the first request: the document is `incerta` with `REENVIO_RECUSADO`, keeps the authority's reason through later lookups, and gets no new number. Only the refusal of a first request ends in `rejeitada`.
   - Cancellation moves `autorizada -> cancelando` before calling the provider; a lost cancellation response stays in `cancelando` and may be reconciled via `GET /nfse/{chave}/eventos` only after the 120 s window (`Cancelled` with a verified cancellation event + matching `<chNFSe>` -> `cancelada`; `NotFound` keeps `cancelando` because it never proves that the cancellation failed). The lookup accepts the four events of the official schema that end a note: `e101101`, `e105102` (substitution), `e105104` (granted after tax analysis) and `e305101` (ex officio). The answer to our own request accepts only `e101101`. A 2xx answer without a recognised list of events is unclear, never "not found". The window counts from the last request that was sent (`last_request_at`), so a lookup does not restart it. Only an explicit refusal returned by the authority reverts `cancelando -> autorizada`.
-  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection (`rejeitada`), a validate-only dry run (`validada_teste`), an admin-closed identity conflict (`encerrada_conflito`), an attempt of which nothing was ever sent (`descartada`), or a confirmed cancellation (`cancelada`) that was not a substitution.
+  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection of the first request (`rejeitada`), a validate-only dry run (`validada_teste`), an admin-closed identity conflict (`encerrada_conflito`), an attempt of which nothing was ever sent (`descartada`), or a confirmed cancellation (`cancelada`) that was not a substitution.
   - `taker_document_encrypted`, DPS XML, authorized NFS-e XML, and cancellation event XML/reasons are stored encrypted (`Encrypted<String>`, rotated by `sealed:rotate-keys`), and the printable DANFSe is parsed directly from the stored authorized XML. Rejections are mapped to plain pt-BR messages with actionable fix guidance.
 
 ```mermaid
@@ -182,18 +184,20 @@ stateDiagram-v2
     preparada --> enviando : store signed XML
     enviando --> autorizada : 200 + XML identity verified
     enviando --> validada_teste : ValidateOnly dry-run OK
-    enviando --> rejeitada : explicit business 4xx (not E0014)
+    enviando --> rejeitada : first request refused, explicit business 4xx (not E0014)
+    enviando --> incerta : resend refused (REENVIO_RECUSADO) / note seen (NOTA_LOCALIZADA)
     preparada --> descartada : stale (>120s), discarded by whoever may issue
     enviando --> incerta : timeout / 5xx / 401-429 / E0014 / stale >120s / lookup before sending unclear
     incerta --> descartada : nothing was ever sent, closed by an admin (reason 15..255)
     incerta --> autorizada : query Found + XML identity verified
-    incerta --> incerta : query timeout / 404 on /nfse / CONFLITO_NOTA (XML stored)
+    incerta --> incerta : query timeout / NOTA_LOCALIZADA / CONFLITO_NOTA (XML stored)
+    incerta --> encerrada_nota_manual : admin registers the note that was seen
     incerta --> encerrada_conflito : admin closes CONFLITO_NOTA (reason 15..255)
-    incerta --> nao_localizada : query 404 on /dps
+    incerta --> nao_localizada : query 404 on /dps, no note seen before
     nao_localizada --> enviando : human resends exact stored signed XML
     nao_localizada --> nao_localizada : query finds nothing again
     nao_localizada --> autorizada : query Found + XML identity verified
-    nao_localizada --> incerta : query unclear / CONFLITO_NOTA
+    nao_localizada --> incerta : query unclear / NOTA_LOCALIZADA / CONFLITO_NOTA
     nao_localizada --> encerrada_sem_nota : admin closes (portal checked, reason 15..255)
     nao_localizada --> descartada : nothing was ever sent, closed by an admin
     autorizada --> cancelando : begin_cancellation
@@ -206,6 +210,11 @@ stateDiagram-v2
     cancelada --> [*] : reissue allowed (history preserved), except after a substitution
     descartada --> [*] : new dps_id allowed
     encerrada_sem_nota --> [*] : no new dps_id in Produção
+    encerrada_nota_manual --> [*] : no new dps_id, the note is on the invoice
+    descartada --> autorizada : late note, nothing else on the invoice
+    encerrada_sem_nota --> autorizada : late note, nothing else on the invoice
+    descartada --> incerta : late note beside another one, or invoice cancelled
+    encerrada_sem_nota --> incerta : late note beside another one, or invoice cancelled
 ```
 
 ### Ways out of an unfinished attempt (#459)
@@ -217,15 +226,33 @@ Two things must never happen: a second note for one invoice, and an invoice canc
 | Discard a stale `preparada` -> `descartada` | whoever may issue | 120 s without progress; nothing was sent | yes, new number | yes | yes |
 | Close an attempt of which nothing was ever sent (`incerta` or `nao_localizada` with `nothing_sent`) -> `descartada` | administrator | reason; not a known conflict | yes, new number | yes | yes |
 | Close `nao_localizada` -> `encerrada_sem_nota` | administrator | reason; confirmation that the portal shows no valid note; a clear "not found" at least 120 s after the last request | **no** | yes | yes |
-| Close a conflict -> `encerrada_conflito` | administrator | reason; confirmation that the found note is not ours; readable XML that does not match | yes, exclusive series | yes | yes |
+| Close a conflict -> `encerrada_conflito` | administrator | reason; confirmation that the found note is not valid for this invoice; readable XML that does not match, or our own late note beside another attempt or note | yes, exclusive series; **no** after a late note | yes | yes |
+| Register a note that was seen (`incerta`, `NOTA_LOCALIZADA`) -> `encerrada_nota_manual` | administrator | number and date read on the portal; the same number as the authority gave, if it gave one | **no** | this is it | yes, afterwards |
+| Close a **test** note that was seen -> `encerrada_sem_nota` | administrator | reason; `homologacao` only, because a test note is never registered on the invoice | yes, another test | does not apply | yes |
 | Note cancelled by substitution (`e105102`) -> `cancelada`, marked `NOTA_SUBSTITUIDA` | found by the lookup | a valid substitute note exists | **no** | yes: the substitute note | only after the substitute note is registered |
-| Any other unclear `incerta`, `enviando`, `cancelando` | nobody | a request may have reached the authority | no | no | no |
+| Any other unclear `incerta` (also after a refused resend), `enviando`, `cancelando` | nobody | a request may have reached the authority | no | no | no |
+
+A refused resend leaves this last row when a later lookup finds nothing: it is then closed like any `nao_localizada`.
+
+**A note that comes late.** The answer to a lookup, or to a sending given up for lost, can bring a note after the attempt was closed. It is always stored and the attempt is opened again, in the state that the document and the invoice have at that moment, read under the locks (`issuance_found.rs`, `issuance_found_place.rs`):
+
+| When the note comes back | The attempt becomes | What ends it |
+| --- | --- | --- |
+| Nothing else on the invoice, or the same note registered by hand | `autorizada`, with the number on the invoice | the usual cancellation |
+| The invoice was cancelled meanwhile | `incerta` with `CONFLITO_NOTA`, XML and number stored | the next lookup adopts it as `autorizada`; the NFS-e is then cancelled from ActaZ |
+| Another attempt is open or authorised, or another note is registered | `incerta` with `CONFLITO_NOTA`, beside the other one | an administrator checks both on the portal and closes the late one; ActaZ then issues no other note for the invoice |
+| The note does not match, or was only seen | `incerta` with `CONFLITO_NOTA` or `NOTA_LOCALIZADA` | the ways out above |
+| The document already holds another settled note | unchanged; the person gets an error, and the activity log keeps number and access key of the other note | the portal |
+
 
 - **Why no new note after closing `nao_localizada`.** Resending the stored request is safe, because it carries the same number and the authority recognises it. A new number is not. The resend is offered until the attempt is closed; after that the firm issues on the portal and registers the note.
 - **What closing `nao_localizada` rests on.** The authority said twice, once by lookup and once on the portal, that no note exists. The second check is a person's word. The invoice can then be cancelled, and the dialog repeats the warning.
-- **`nothing_sent`** is true only when ActaZ knows that no emission request of the document ever left. It is cleared in the update that sets `enviando`, so an interruption reads as "may have been sent", and it is restored only when the provider reports that it stopped before sending (`NfseTransportError::NotSent`; São Paulo looks the RPS up first). A resend never sets it. It is cleared for good when the city answers a lookup with any note that ActaZ cannot read, choose or match (`NOTA_LOCALIZADA`: no readable date, an unknown status, two valid notes, or another RPS, which may only be another format of ours), because closing the attempt could then lead to a second note.
-- **`not_found_confirmed_at`** is the evidence for closing `nao_localizada`. Sending again or any unclear lookup clears it.
-- **Issue date.** The date comes from `dhProc`, or from a valid `dhEmi` when `dhProc` is missing or unreadable. When the XML has neither, an administrator types the date seen on the portal. A typed date is refused when the XML has a different readable one.
+- **`reopened_late`** marks an attempt that a late note opened again as `incerta`. Only such a row may stand beside the active attempt of the same invoice, so the unique index leaves it out. This does not open a way to a second note: claim, preview and lookup take the reopened attempt first, and nothing is sent for the invoice until it is explained. The mark stays when an administrator closes such a conflict, and it then forbids a new note, even if the other attempt ends without one: ActaZ may hold a note that matches the invoice. This also covers a late note that does not match, which is stricter than needed.
+- **One spelling of a number.** Zeros in front do not make another note (`00321` is `321`). A note that was seen is recorded as the authority writes it, so the note itself can still be adopted when it comes.
+- **Opening again clears the closing.** The administrator's reason for the closing is removed with it; the activity log keeps who closed the attempt and when, and from which state it was opened again.
+- **`nothing_sent`** is true only when ActaZ knows that no emission request of the document ever left. It is cleared in the update that sets `enviando`, so an interruption reads as "may have been sent", and it is restored only when the provider reports that it stopped before sending (`NfseTransportError::NotSent`; São Paulo looks the RPS up first). A resend never sets it. It is cleared for good when a note is seen (`NOTA_LOCALIZADA`; in a lookup also an unknown status, two valid notes, or another RPS, which may only be another format of ours), because closing the attempt could then lead to a second note.
+- **`not_found_confirmed_at`** is the evidence for closing `nao_localizada`. Sending again or any unclear lookup clears it, and so does every new lookup before its request leaves: closing is refused until the answer is there. The 120 s are measured before the lookup leaves, not when its answer is stored.
+- **Issue date.** The date comes from `dhProc`, or from a valid `dhEmi` when `dhProc` is missing or unreadable. When the XML has neither, an administrator types the date seen on the portal, from the day before the document was created until today. A typed date is refused when the XML has a different readable one.
 - **Reasons** can contain personal data. They use the encrypted column of the cancellation reason, which `sealed:rotate-keys` and contact erasure already cover, and are part of the contact's LGPD export.
 
 ### Production release switch

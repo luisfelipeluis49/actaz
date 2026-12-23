@@ -102,12 +102,14 @@ pub(super) struct QueryNfseInput {
 #[validate(authenticated)]
 pub(super) struct CancelNfseInput {
     pub reason_code: String,
+    #[validate(required.message("A justificativa do cancelamento deve ter entre 15 e 255 caracteres."))]
     pub reason_text: String,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub(super) struct ResolveConflictInput {
+    #[validate(required.message("Informe uma justificativa entre 15 e 255 caracteres."))]
     pub reason_text: String,
     pub confirm_not_ours: Option<bool>,
 }

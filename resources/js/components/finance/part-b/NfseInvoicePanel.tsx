@@ -1,7 +1,8 @@
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Badge, type BadgeTone, buttonClasses } from '../../ui';
 import type { Invoice, NfseDocumentSummary } from './invoicing-types';
-import { forbidsNewNote, isConflict, isTestWithoutRecord, type NoteContext } from './nfse-notes';
+import { forbidsNewNote, isConflict, isNoteSeen, isTestWithoutRecord, type NoteContext } from './nfse-notes';
+import { isActiveProductionNfse } from './InvoicingForms';
 import { NfseCancelSection } from './NfseCancelDialog';
 import { NfsePreviewSection } from './NfsePreviewDialog';
 import { NfseStatusNote } from './NfseStatusNote';
@@ -21,6 +22,7 @@ const nfseTone: Record<string, BadgeTone> = {
     encerrada_conflito: 'neutral',
     descartada: 'neutral',
     encerrada_sem_nota: 'neutral',
+    encerrada_nota_manual: 'neutral',
 };
 
 function NfseDownloadLinks({ invoiceId, doc }: { invoiceId: number; doc: NfseDocumentSummary }) {
@@ -47,8 +49,8 @@ function NfseDownloadLinks({ invoiceId, doc }: { invoiceId: number; doc: NfseDoc
 }
 
 function StatusBadges({ doc }: { doc: NfseDocumentSummary }) {
-    /* After a conflict the number on the document is the other system's note, not the firm's. */
-    const found = isConflict(doc) || doc.status === 'encerrada_conflito';
+    /* A number the authority named, but not (yet) the firm's own note. */
+    const found = isConflict(doc) || isNoteSeen(doc) || doc.status === 'encerrada_conflito';
     const label = isTestWithoutRecord(doc) ? t.testKeepsNothing : (t.statuses[doc.status] ?? doc.status);
     return (
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -73,13 +75,15 @@ function blocksPreview(doc: NfseDocumentSummary | undefined) {
 
 const OPEN = ['preparada', 'enviando', 'incerta', 'nao_localizada', 'cancelando'];
 
-/** A test note still open beside a production one. It never gets cancellation or downloads. */
-function TestNote({ doc, context }: { doc: NfseDocumentSummary; context: NoteContext }) {
+type TestNoteProps = { doc: NfseDocumentSummary; besideActive: boolean; context: NoteContext };
+
+/** A test note still open beside a production one. It never gets the first cancellation or downloads. */
+function TestNote({ doc, besideActive, context }: TestNoteProps) {
     return (
         <section aria-label={t.testNoteTitle} className="grid gap-2 border-t border-border pt-2">
             <p className="text-xs font-semibold text-foreground">{t.testNoteTitle}</p>
             <StatusBadges doc={doc} />
-            <NfseStatusNote doc={doc} besideProduction {...context} />
+            <NfseStatusNote doc={doc} besideProduction={besideActive} {...context} />
         </section>
     );
 }
@@ -111,7 +115,7 @@ export function NfseInvoicePanel({
                 canCancel={doc?.status === 'autorizada' && canManage}
                 onClosed={onClosed}
             />
-            {doc && beside && <TestNote doc={beside} context={context} />}
+            {doc && beside && <TestNote doc={beside} besideActive={isActiveProductionNfse(doc)} context={context} />}
             <NfsePreviewSection invoiceId={invoice.id} previous={target} canStart={canStart} onClosed={onClosed} />
         </div>
     );

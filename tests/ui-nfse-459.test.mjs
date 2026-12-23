@@ -78,6 +78,7 @@ await test('closing a note that was not found warns first and needs the check an
     assert.ok(button(QUERY, view.container));
     await press(CLOSE, view.container);
     assert.match(open().textContent, /Pode existir uma nota válida na prefeitura/);
+    assert.doesNotMatch(open().textContent, /O pedido foi enviado/);
     assert.match(open().textContent, /procure pelo cliente, pelo valor e pelo mês/);
     assert.match(open().textContent, /DPS-1/);
     assert.match(open().textContent, /o ActaZ não emite outra nota para esta fatura/);
@@ -175,4 +176,119 @@ await test('a test mode that keeps nothing never says that a note was not found'
     await press(CLOSE, view.container);
     assert.match(open().textContent, /tentativa de teste, sem valor fiscal/);
     await view.unmount();
+});
+
+const SEEN = {
+    status: 'incerta',
+    rejection_code: 'NOTA_LOCALIZADA',
+    nfse_number: '321',
+    rejection_message: 'A prefeitura informou a nota nº 321, mas a consulta ainda não a confirmou.',
+    rejection_guidance: 'Consulte o resultado de novo.',
+};
+const REGISTER = 'Registrar NFS-e';
+
+await test('a note that was seen names its number, and an administrator can register it', async () => {
+    const view = await page(SEEN);
+    assert.match(view.container.textContent, /nota encontrada: nº 321/);
+    assert.match(view.container.textContent, /informou a nota nº 321, mas o ActaZ não conseguiu confirmá-la/);
+    assert.ok(button(QUERY, view.container));
+    assert.ok(!button(CLOSE, view.container));
+    assert.ok(!button(PREVIEW, view.container));
+    await press('Cancelar fatura', view.container);
+    assert.match(open().textContent, /registre a nota antes de cancelar a fatura/);
+    await press('Voltar', open());
+    await press(REGISTER, view.container);
+    assert.equal(open().querySelector('input').value, '321');
+    await view.unmount();
+
+    const colleague = await page(SEEN, { is_admin: false });
+    assert.ok(button(QUERY, colleague.container));
+    assert.ok(!button(REGISTER, colleague.container));
+    await colleague.unmount();
+
+    const unknown = await page({ status: 'incerta' });
+    assert.ok(!button(REGISTER, unknown.container));
+    await unknown.unmount();
+
+    const settings = { ...invoicingProps().nfse_settings, enabled: true };
+    const sandbox = await page({ ...SEEN, environment: 'homologacao' }, { nfse_settings: settings });
+    assert.ok(button(CLOSE, sandbox.container));
+    await sandbox.unmount();
+});
+
+await test('a note registered by hand ends the attempt and no new one is offered', async () => {
+    const view = await page({ status: 'encerrada_nota_manual', nfse_number: '321' });
+    assert.match(view.container.textContent, /Encerrada: nota registrada na fatura/);
+    assert.ok(!button(PREVIEW, view.container));
+    assert.ok(!button(QUERY, view.container));
+    await view.unmount();
+});
+
+await test('a refused resend keeps saying that the first result is unknown', async () => {
+    const refused = { rejection_code: 'REENVIO_RECUSADO', rejection_message: 'Recusou o reenvio (1206): motivo.' };
+    const pending = await page({ status: 'incerta', ...refused });
+    assert.match(pending.container.textContent, /O resultado do primeiro envio continua desconhecido/);
+    assert.ok(!button(CLOSE, pending.container));
+    await press('Ver detalhes', pending.container);
+    assert.match(open().textContent, /1206/);
+    await pending.unmount();
+
+    const missing = await page({ status: 'nao_localizada', not_found_confirmed: true, ...refused });
+    assert.match(missing.container.textContent, /a consulta não encontrou a nota do primeiro envio/);
+    assert.ok(button(CLOSE, missing.container));
+    await missing.unmount();
+});
+
+await test('a cancelled invoice shows a note that came back, and nothing else', async () => {
+    const invoices = [{ ...EMITTED_INVOICE, status: 'cancelada' }];
+    const conflict = { status: 'incerta', rejection_code: 'CONFLITO_NOTA', nfse_number: '321' };
+    const late = await page(conflict, { invoices });
+    assert.match(late.container.textContent, /Esta fatura está cancelada, mas ainda há uma NFS-e em Produção/);
+    assert.ok(button(QUERY, late.container));
+    assert.ok(button('Resolver conflito', late.container));
+    assert.ok(!button('Cancelar fatura', late.container));
+    assert.ok(!button(PREVIEW, late.container));
+    await late.unmount();
+
+    const adopted = await page({ status: 'autorizada', nfse_number: '321' }, { invoices });
+    assert.ok(button('Cancelar NFS-e na autoridade fiscal', adopted.container));
+    await adopted.unmount();
+
+    const ended = await page({ status: 'encerrada_sem_nota' }, { invoices });
+    assert.doesNotMatch(ended.container.textContent, /ainda há uma NFS-e em Produção/);
+    await ended.unmount();
+});
+
+await test('the conflict of a late note asks for a check of all notes and ends without a new one', async () => {
+    const conflict = { status: 'incerta', rejection_code: 'CONFLITO_NOTA', nfse_number: '321', reopened_late: true };
+    const view = await page(conflict);
+    await press('Resolver conflito', view.container);
+    assert.match(open().textContent, /confira no portal todas as notas desta fatura/);
+    assert.doesNotMatch(open().textContent, /novo número|série de DPS/);
+    await view.unmount();
+
+    const closed = await page({ status: 'encerrada_conflito', nfse_number: '321', reopened_late: true });
+    assert.match(closed.container.textContent, /não emite outra nota para esta fatura/);
+    assert.ok(!button(PREVIEW, closed.container));
+    assert.ok(button(REGISTER, closed.container));
+    await press('Cancelar fatura', closed.container);
+    assert.match(open().textContent, /apareceu depois do encerramento/);
+    await closed.unmount();
+
+    const foreign = await page({ status: 'encerrada_conflito', nfse_number: '321' });
+    assert.ok(button(PREVIEW, foreign.container));
+    await foreign.unmount();
+});
+
+await test('an open test note keeps its actions beside a production attempt that is closed', async () => {
+    const test = { id: 8, invoice_id: 42, environment: 'homologacao', status: 'incerta', dps_id: 'DPS-2' };
+    const nfse_test_documents = { 42: { ...test, rejection_code: 'CONFLITO_NOTA' } };
+    const closed = await page({ status: 'encerrada_sem_nota' }, { nfse_test_documents });
+    assert.match(closed.container.textContent, /não emite outra nota para esta fatura/);
+    assert.ok(button('Resolver conflito', closed.container));
+    await closed.unmount();
+
+    const active = await page({ status: 'autorizada' }, { nfse_test_documents });
+    assert.ok(!button('Resolver conflito', active.container));
+    await active.unmount();
 });

@@ -38,11 +38,11 @@ function ConflictFields({ form, doc }: { form: ConflictForm; doc: NfseDocumentSu
                 ]}
             />
             <Notice tone="warning" className={WIDE}>
-                <p>{t.conflictCheckAdvice}</p>
-                <p className="mt-1">{t.conflictSeriesAdvice}</p>
+                <p>{doc.reopened_late ? t.conflictLateAdvice : t.conflictCheckAdvice}</p>
+                {!doc.reopened_late && <p className="mt-1">{t.conflictSeriesAdvice}</p>}
             </Notice>
             <CheckField
-                label={t.conflictConfirm}
+                label={doc.reopened_late ? t.conflictLateConfirm : t.conflictConfirm}
                 hint={t.conflictCheckRequired}
                 checked={form.data.confirm_not_ours}
                 error={form.errors.confirm_not_ours}
@@ -64,7 +64,7 @@ function ConflictDialog({ doc, onClose }: { doc: NfseDocumentSummary; onClose: (
     return (
         <FormDialog
             title={t.conflictTitle}
-            description={t.conflictExplain}
+            description={doc.reopened_late ? t.conflictLateExplain : t.conflictExplain}
             form={form}
             busy={form.processing}
             onSubmit={send}

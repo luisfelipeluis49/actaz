@@ -120,10 +120,9 @@ fn checked_date(firm_id: i64, row: &StoredNoteRow, typed: &str) -> laravel::Resu
     }
     let today = current_sao_paulo_iso();
     if date.as_str() < row.earliest_date.as_str() || date.as_str() > today.get(..10).unwrap_or_default() {
-        return Err(invalid(
-            "issued_on",
-            "A data precisa estar entre o dia do envio ao ActaZ e hoje. Confira a data no portal.",
-        ));
+        let earliest = br_date(&row.earliest_date);
+        let message = format!("Informe uma data entre {earliest} e hoje. Confira a data no portal.");
+        return Err(invalid("issued_on", &message));
     }
     Ok(date)
 }
