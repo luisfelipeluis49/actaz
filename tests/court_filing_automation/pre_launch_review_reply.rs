@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use app::models::ActivityLog;
 use app::services::court_filing::{
-    CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, LiveMniTransport,
-    MAX_MNI_RESPONSE_BYTES, ManualCourtFiler, ManualReceiptInput, MniClientAuth, MniTransport, MniTransportError,
-    NS_XOP, PjeMniCourtFiler, SubmitOutcome, cancel_package, credentials, parse_entregar_manifestacao_http_reply,
-    parse_entregar_manifestacao_reply, record_handoff_court_check, record_handoff_court_check_with_reason,
-    submit_filing,
+    CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FakeMniTransport,
+    LiveMniTransport, MAX_MNI_RESPONSE_BYTES, ManualCourtFiler, ManualReceiptInput, MniClientAuth, MniTransport,
+    MniTransportError, NS_XOP, PjeMniCourtFiler, SubmitOutcome, cancel_package, credentials,
+    parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, record_handoff_court_check,
+    record_handoff_court_check_with_reason, submit_filing,
 };
 use base64::Engine;
 use laravel::http::client;
@@ -141,11 +141,17 @@ async fn assert_discard_audit_logged(firm_id: i64, package_id: i64) -> laravel::
         .first()
         .await?
         .expect("court_check_recorded activity");
-    assert_eq!(
-        log.metadata["reason"],
-        serde_json::json!("Conferido no PJe: não há protocolo nos autos.")
+    assert_eq!(log.metadata["has_discard_reason"], serde_json::json!(true));
+    assert!(
+        log.metadata.get("reason").is_none(),
+        "reason must never be plaintext in activity_log"
     );
     assert!(log.metadata["discarded_unconfirmed_protocol_sha256"].is_string());
+    let reloaded = app::models::FilingPackage::find_or_fail(package_id).await?;
+    assert_eq!(
+        reloaded.court_check_reason_text().as_deref(),
+        Some("Conferido no PJe: não há protocolo nos autos.")
+    );
     Ok(())
 }
 
@@ -164,6 +170,7 @@ async fn salvages_protocol_from_cut_tcp_connection_and_oversized_reply(_app: App
             protocol_number: "PROT-TCP-CUT-42".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         }
     );
 
@@ -180,6 +187,7 @@ async fn salvages_protocol_from_cut_tcp_connection_and_oversized_reply(_app: App
             protocol_number: "PROT-BIG-99".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         }
     );
     Ok(())
@@ -235,6 +243,7 @@ fn assert_latin1_mislabelled_and_utf16() {
             protocol_number: "PROT-LATIN1-77".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         }
     );
 
@@ -277,6 +286,7 @@ fn assert_cdata_html_and_dual_protocols() {
             protocol_number: "PROT-FIRST-11".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: Some("PROT-SECOND-22".to_string()),
+            court_message: None,
         }
     );
 }
@@ -302,6 +312,7 @@ fn assert_mtom_quoted_printable_and_midline_boundary() {
             protocol_number: "PROT-MTOM-55".to_string(),
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
     );
 
@@ -355,6 +366,96 @@ fn build_mock_filer(user_id: i64, cred_id: i64) -> PjeMniCourtFiler {
         user_id,
         Some(cred_id),
         transport,
+        Arc::new(DisabledCloudA3Signer),
+        Arc::new(CourtFilingRateLimiter::new(20, 60_000, Arc::new(FakeClock::new(100)))),
+    )
+    .with_cert_provider(cert_provider)
+    .with_test_endpoint(MOCK_HTTPS_MNI)
+}
+
+#[laravel::test]
+async fn pre_send_connect_refused_is_retryable_failure_and_court_message_respects_seal(
+    _app: Application,
+) -> laravel::Result<()> {
+    assert_connect_refused_is_pre_send_retryable().await;
+    assert_court_message_shown_on_public_and_stripped_on_sealed().await?;
+    Ok(())
+}
+
+async fn assert_connect_refused_is_pre_send_retryable() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let closed_port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    let endpoint = format!("http://127.0.0.1:{closed_port}/mni");
+    let transport = LiveMniTransport::for_loopback_http_test(
+        &endpoint,
+        Arc::new(FakeMniCertificateProvider::default()),
+        MAX_MNI_RESPONSE_BYTES,
+    );
+    let auth = MniClientAuth::A1Pfx {
+        pfx: credentials::SecretBytes::new(b"pfx".to_vec()),
+        pin: credentials::SecretBytes::from_string("pin".to_string()),
+    };
+    let soap = credentials::SecretBytes::from_string("<soap/>".to_string());
+    let err = transport
+        .send_manifestacao(&endpoint, &soap, auth)
+        .await
+        .expect_err("closed port must fail");
+    assert_eq!(
+        err,
+        MniTransportError::PreSend {
+            code: "court_connection_failed",
+            retryable: true,
+        }
+    );
+}
+
+async fn assert_court_message_shown_on_public_and_stripped_on_sealed() -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
+    let rejection = soap_reply(
+        "<tip:sucesso>false</tip:sucesso>\
+         <tip:mensagem>Processo baixado em definitivo &lt;script&gt;</tip:mensagem>\
+         <tip:protocoloRecebimento>0</tip:protocoloRecebimento>",
+    );
+    let parsed_err = parse_entregar_manifestacao_reply(rejection.as_bytes()).unwrap_err();
+    let pub_pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Público com mensagem").await?;
+    let pub_filer = build_fake_failing_filer(fx.lawyer.id, a1.id, parsed_err.clone());
+    let pub_out = submit_filing(&pub_pkg, &fx.legal_case, &fx.lawyer, pub_pkg.revision, None, &pub_filer).await?;
+    let SubmitOutcome::HandoffRequired { court_message, .. } = pub_out else {
+        panic!("expected HandoffRequired");
+    };
+    assert_eq!(
+        court_message.as_deref(),
+        Some("Processo baixado em definitivo <script>")
+    );
+
+    let sealed_fx = fixture_with_new_case(&fx, true).await?;
+    let sealed_pkg = prepare_confirmed_package(&sealed_fx, &fx.lawyer, "Sigiloso sem mensagem").await?;
+    let sealed_filer = build_fake_failing_filer(fx.lawyer.id, a1.id, parsed_err);
+    let sealed_out = submit_filing(
+        &sealed_pkg,
+        &sealed_fx.legal_case,
+        &fx.lawyer,
+        sealed_pkg.revision,
+        None,
+        &sealed_filer,
+    )
+    .await?;
+    let SubmitOutcome::HandoffRequired { court_message, .. } = sealed_out else {
+        panic!("expected HandoffRequired on sealed case");
+    };
+    assert_eq!(court_message, None, "sealed case must never expose court <mensagem>");
+    Ok(())
+}
+
+fn build_fake_failing_filer(user_id: i64, cred_id: i64, err: MniTransportError) -> PjeMniCourtFiler {
+    let cert_provider = Arc::new(FakeMniCertificateProvider::default());
+    PjeMniCourtFiler::new(
+        user_id,
+        Some(cred_id),
+        Arc::new(FakeMniTransport::fail(err)),
         Arc::new(DisabledCloudA3Signer),
         Arc::new(CourtFilingRateLimiter::new(20, 60_000, Arc::new(FakeClock::new(100)))),
     )

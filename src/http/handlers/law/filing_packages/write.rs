@@ -1,11 +1,11 @@
 //! Write handlers for assisted court-filing packages (#212, ADR 0079).
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
+use super::submit_response::submit_response;
 use crate::http::handlers::law::secure_upload::{self, SecureMultipartRequest};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
@@ -13,11 +13,10 @@ use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{FilingPackage, FilingPackagePolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
-    AttachDocumentInput, ChannelCapabilitySource, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, FilingTarget,
-    LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document,
-    cancel_package, confirm_package, create_package, double_check_package, ensure_channel_runnable,
-    ensure_credential_runnable, record_handoff_court_check_with_reason, remove_attachment, run_preflight,
-    runnable_channels_for_package, shared_rate_limiter, submit_filing, submit_filing_detached,
+    AttachDocumentInput, AutomatedFilerSource, ChannelCapabilitySource, CreatePackageInput, FilingTarget,
+    ManualCourtFiler, ManualReceiptInput, attach_document, cancel_package, confirm_package, create_package,
+    double_check_package, ensure_channel_runnable, ensure_credential_runnable, record_handoff_court_check_with_reason,
+    remove_attachment, run_preflight, runnable_channels_for_package, submit_filing, submit_filing_detached,
 };
 
 #[laravel::input]
@@ -197,7 +196,7 @@ pub async fn submit(
     Authenticated(user): Authenticated<User>,
     Params(package_id): Params<i64>,
     request: SecureMultipartRequest,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
@@ -222,15 +221,16 @@ pub async fn submit(
     ))
     .await?;
 
-    Ok(submit_redirect(package_id, &outcome))
+    Ok(submit_response(package_id, &outcome))
 }
 
 pub async fn submit_bot(
     Authenticated(user): Authenticated<User>,
     Params(package_id): Params<i64>,
     caps: Inject<dyn ChannelCapabilitySource>,
+    filers: Inject<dyn AutomatedFilerSource>,
     Valid(input): Valid<SubmitBotInput>,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
@@ -241,7 +241,7 @@ pub async fn submit_bot(
     enforce_bot_preconditions(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
     ensure_credential_runnable(&availability, &credential)?;
-    let filer = build_mni_filer(user.id, credential.id);
+    let filer = filers.pje_mni(user.id, credential.id);
     let outcome = Box::pin(submit_filing_detached(
         package,
         legal_case,
@@ -252,7 +252,7 @@ pub async fn submit_bot(
     ))
     .await?;
 
-    Ok(submit_redirect(package_id, &outcome))
+    Ok(submit_response(package_id, &outcome))
 }
 
 fn enforce_bot_preconditions(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
@@ -269,16 +269,6 @@ fn enforce_bot_preconditions(package: &FilingPackage, actor: &User) -> laravel::
         ));
     }
     Ok(())
-}
-
-fn build_mni_filer(actor_id: i64, credential_id: i64) -> Arc<dyn CourtFiler> {
-    Arc::new(PjeMniCourtFiler::new(
-        actor_id,
-        Some(credential_id),
-        Arc::new(LiveMniTransport::default()),
-        Arc::new(DisabledCloudA3Signer),
-        shared_rate_limiter(),
-    ))
 }
 
 pub async fn confirm_court_check(
@@ -340,52 +330,4 @@ fn parse_filed_at(fields: &HashMap<String, String>) -> laravel::Result<laravel::
         return Ok(laravel::now().timestamp());
     };
     parse_local_timestamp(raw).ok_or_else(|| invalid("filed_at", "Informe uma data e hora válidas."))
-}
-
-fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
-    let redirect = Redirect::to(format!("/erp/juridico/peticionamento/{package_id}"));
-    match outcome {
-        SubmitOutcome::Filed {
-            manifest_drifted: true,
-            ..
-        } => redirect.with(
-            "status",
-            "Protocolo registrado e comprovante arquivado no Cofre. O conteúdo ou o sigilo do pacote diferia da confirmação original; a divergência foi registrada na auditoria.",
-        ),
-        SubmitOutcome::Filed { .. } => {
-            redirect.with("status", "Protocolo registrado e comprovante arquivado no Cofre.")
-        }
-        SubmitOutcome::HandoffRequired {
-            package,
-            secondary_protocol: Some(second),
-            ..
-        } => redirect.with("warning", dual_protocol_warning(package, second)),
-        SubmitOutcome::HandoffRequired { .. } => redirect.with(
-            "warning",
-            "Ação manual necessária: confira no tribunal antes de tentar de novo.",
-        ),
-        SubmitOutcome::AlreadyFiledLateReply {
-            matches_existing: true,
-            ..
-        } => redirect.with("status", "O tribunal confirmou o protocolo já registrado para este pacote."),
-        SubmitOutcome::AlreadyFiledLateReply {
-            matches_existing: false,
-            ..
-        } => redirect.with(
-            "warning",
-            "Atenção: o tribunal respondeu tardiamente com outro protocolo para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade.",
-        ),
-        SubmitOutcome::Failed { .. } => redirect.with("warning", "Não foi possível concluir o protocolo."),
-    }
-}
-
-fn dual_protocol_warning(package: &FilingPackage, second: &str) -> String {
-    match package.protocol_number_text() {
-        Some(first) => format!(
-            "Atenção: a resposta do tribunal foi inconclusiva e citou dois números diferentes ({first} e {second}). Confira nos autos antes de tentar de novo."
-        ),
-        None => format!(
-            "Atenção: a resposta do tribunal foi inconclusiva e citou o número {second}. Confira nos autos antes de tentar de novo."
-        ),
-    }
 }

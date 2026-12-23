@@ -23,13 +23,7 @@ const TAG_SET: u8 = 0x31;
 const TAG_CONTEXT_0_CONSTRUCTED: u8 = 0xA0;
 
 /// Creates a DER-encoded detached PKCS#7 / CMS `SignedData` signature over `content`
-/// using `laravel::now()` as the signing time.
-pub fn sign_cms_detached(cert: &LoadedA1Certificate, content: &[u8]) -> Result<Vec<u8>, CertificateError> {
-    sign_cms_detached_at(cert, content, laravel::now().timestamp())
-}
-
-/// Creates a DER-encoded detached PKCS#7 / CMS `SignedData` signature over `content`
-/// with an explicit `signing_time`.
+/// with an explicit `signing_time`: signing runs on a blocking thread, where `laravel::now()` panics.
 pub fn sign_cms_detached_at(
     cert: &LoadedA1Certificate,
     content: &[u8],

@@ -19,9 +19,10 @@ use super::workflow_helpers::{
 };
 
 pub use super::workflow_detached::{submit_filing_detached, submit_filing_detached_with_storage};
+pub use super::workflow_outcome::SubmitOutcome;
 pub use super::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
 pub use super::workflow_submit::{
-    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_storage,
+    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, submit_filing, submit_filing_with_storage,
     submit_filing_with_timeout, submit_filing_with_timeouts,
 };
 

@@ -58,6 +58,35 @@ pub struct MniManifestacaoRequest<'a> {
     pub documents: &'a [MniDocumentPayload],
 }
 
+/// Owned payload moved onto `tokio::task::spawn_blocking` for CPU-intensive base64/SOAP encoding (#457).
+pub struct OwnedMniManifestacaoRequest {
+    pub id_manifestante: Option<String>,
+    pub senha_manifestante: Option<SecretBytes>,
+    pub numero_processo: String,
+    pub data_envio: String,
+    pub documents: Vec<MniDocumentPayload>,
+}
+
+/// Builds a CNJ MNI 2.2.2 SOAP envelope off the async runtime via `spawn_blocking` and zeroizes
+/// the owned document buffers immediately after serialization (#457).
+pub async fn build_entregar_manifestacao_soap_async(
+    req: OwnedMniManifestacaoRequest,
+) -> Result<SecretBytes, &'static str> {
+    tokio::task::spawn_blocking(move || {
+        let soap = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
+            id_manifestante: req.id_manifestante.as_deref(),
+            senha_manifestante: req.senha_manifestante.as_ref(),
+            numero_processo: &req.numero_processo,
+            data_envio: &req.data_envio,
+            documents: &req.documents,
+        });
+        drop(req);
+        soap
+    })
+    .await
+    .map_err(|_| "mni_soap_build_failed")
+}
+
 /// Maps ActaZ attachment roles to CNJ TPU document type codes (Res. CNJ 46).
 ///
 /// TODO(homologation): verify the exact national TPU `tipoDocumento` and tribunal-local
@@ -323,5 +352,28 @@ mod tests {
             parse_entregar_manifestacao_reply(captcha.as_bytes()).unwrap_err(),
             MniTransportError::CaptchaOrBlock
         );
+    }
+
+    #[tokio::test]
+    async fn async_soap_builder_matches_sync_output() {
+        let pem = "-----BEGIN CERTIFICATE-----\nLINE1\n-----END CERTIFICATE-----\n";
+        let sync_doc = sample_doc(pem);
+        let sync_soap = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
+            id_manifestante: Some("12345678909"),
+            senha_manifestante: None,
+            numero_processo: "00012343220235020001",
+            data_envio: "20261222143948",
+            documents: &[sync_doc],
+        });
+        let async_soap = build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
+            id_manifestante: Some("12345678909".to_string()),
+            senha_manifestante: None,
+            numero_processo: "00012343220235020001".to_string(),
+            data_envio: "20261222143948".to_string(),
+            documents: vec![sample_doc(pem)],
+        })
+        .await
+        .expect("async build");
+        assert_eq!(sync_soap.as_slice(), async_soap.as_slice());
     }
 }

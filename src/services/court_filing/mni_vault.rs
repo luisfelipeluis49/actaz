@@ -7,12 +7,16 @@
 //! `idDocumentoVinculado="1"`, signs documents once with the unlocked A1 certificate, and wraps
 //! bytes in `SecretBytes` so they are volatile-wiped on drop and never reach disk, logs, or errors.
 
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
 use sha2::{Digest, Sha256};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::models::{LEVEL_SIGILOSO, VaultDocument};
 use crate::services::court_filing::checklist::{ConfirmedAttachmentInput, compute_confirmed_manifest_sha256};
 use crate::services::court_filing::credentials::SecretBytes;
-use crate::services::court_filing::mni_cert::MniCertificateProvider;
+use crate::services::court_filing::mni_cert::{CERTIFICATE_READER_BUSY, MniCertificateProvider};
 use crate::services::court_filing::mni_schema::{MniDocumentPayload, tpu_document_code};
 use crate::services::court_filing::{CourtFilerError, FilingAttachmentSpec, FilingRequest};
 use crate::services::vault;
@@ -21,6 +25,50 @@ const MIB: i64 = 1024 * 1024;
 pub const MAX_MNI_SINGLE_FILE_BYTES: i64 = 5 * MIB;
 pub const MAX_MNI_TOTAL_BYTES: i64 = 30 * MIB;
 pub const MAX_MNI_ATTACHMENTS: usize = 50;
+pub const LARGE_MNI_PACKAGE_THRESHOLD_BYTES: i64 = MIB;
+pub const MAX_CONCURRENT_LARGE_MNI_SENDS: usize = 4;
+const LARGE_MNI_WAIT_TIMEOUT_SECS: u64 = 5;
+
+/// Process-wide concurrency cap bounding peak memory when multiple large (up to 30 MiB)
+/// MNI packages are decrypted, signed, base64-encoded, and uploaded at once (#457).
+#[derive(Clone, Debug)]
+pub struct MniConcurrencyGate {
+    semaphore: Arc<Semaphore>,
+    wait_timeout: Duration,
+}
+
+impl MniConcurrencyGate {
+    pub fn new(max_concurrent: usize, wait_timeout: Duration) -> Self {
+        Self {
+            semaphore: Arc::new(Semaphore::new(max_concurrent.max(1))),
+            wait_timeout,
+        }
+    }
+
+    pub async fn acquire_permit(&self) -> Result<OwnedSemaphorePermit, CourtFilerError> {
+        match tokio::time::timeout(self.wait_timeout, self.semaphore.clone().acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            _ => Err(CourtFilerError::failure("mni_server_busy", true)),
+        }
+    }
+
+    pub async fn acquire_if_large(&self, total_bytes: i64) -> Result<Option<OwnedSemaphorePermit>, CourtFilerError> {
+        if total_bytes < LARGE_MNI_PACKAGE_THRESHOLD_BYTES {
+            return Ok(None);
+        }
+        self.acquire_permit().await.map(Some)
+    }
+}
+
+pub fn shared_large_send_gate() -> &'static MniConcurrencyGate {
+    static GATE: OnceLock<MniConcurrencyGate> = OnceLock::new();
+    GATE.get_or_init(|| {
+        MniConcurrencyGate::new(
+            MAX_CONCURRENT_LARGE_MNI_SENDS,
+            Duration::from_secs(LARGE_MNI_WAIT_TIMEOUT_SECS),
+        )
+    })
+}
 
 pub struct A1SigningContext<'a> {
     pub provider: &'a dyn MniCertificateProvider,
@@ -88,7 +136,7 @@ async fn attach_a1_signatures(
         .provider
         .sign_documents(ctx.pfx, ctx.pin, &slices, ctx.signed_at_mni)
         .await
-        .map_err(|code| CourtFilerError::failure(code, false))?;
+        .map_err(|code| CourtFilerError::failure(code, code == CERTIFICATE_READER_BUSY))?;
     if batch.signatures.len() != documents.len() {
         return Err(CourtFilerError::failure("a1_sign_failed", false));
     }
@@ -199,4 +247,38 @@ fn verify_confirmed_bytes(att: &FilingAttachmentSpec, bytes: &SecretBytes) -> Re
         return Err(CourtFilerError::failure("attachment_hash_mismatch", false));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn large_send_concurrency_gate_caps_permits_and_recovers_on_drop() {
+        let gate = MniConcurrencyGate::new(2, Duration::from_millis(20));
+        assert!(gate.acquire_if_large(1024).await.unwrap().is_none());
+        let p1 = gate
+            .acquire_if_large(LARGE_MNI_PACKAGE_THRESHOLD_BYTES)
+            .await
+            .unwrap()
+            .expect("first permit");
+        let _p2 = gate
+            .acquire_if_large(LARGE_MNI_PACKAGE_THRESHOLD_BYTES)
+            .await
+            .unwrap()
+            .expect("second permit");
+        let busy = gate
+            .acquire_if_large(LARGE_MNI_PACKAGE_THRESHOLD_BYTES)
+            .await
+            .expect_err("third must return busy");
+        assert_eq!(busy, CourtFilerError::failure("mni_server_busy", true));
+        assert!(!busy.handoff_required);
+        drop(p1);
+        assert!(
+            gate.acquire_if_large(LARGE_MNI_PACKAGE_THRESHOLD_BYTES)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 }

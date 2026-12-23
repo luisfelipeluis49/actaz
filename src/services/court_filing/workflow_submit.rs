@@ -6,12 +6,13 @@ use std::time::Duration;
 use laravel::db;
 use sha2::{Digest, Sha256};
 
-use crate::models::{FilingAttempt, FilingPackage, LegalCase, User};
-use crate::services::court_filing::workflow_claim::{
-    ClaimedSubmission, ProtocolSaveState, persist_claimed_protocol, prepare_filing_request,
-    validate_and_encrypt_protocol, validate_filed_at,
-};
+use crate::models::{FilingPackage, LEVEL_SIGILOSO, LegalCase, User};
+use crate::services::court_filing::workflow_claim::{ClaimedSubmission, prepare_filing_request};
 use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, handle_filer_error, revert_submitting_status};
+use crate::services::court_filing::workflow_outcome::SubmitOutcome;
+use crate::services::court_filing::workflow_protocol::{
+    ProtocolSaveState, persist_claimed_protocol, validate_and_encrypt_protocol, validate_filed_at,
+};
 use crate::services::court_filing::workflow_receipt::{
     DeadlineFilingPlan, FiledRecord, FinalizedFiling, finalize_filed_tx, prepare_deadline_precheck,
 };
@@ -25,33 +26,6 @@ pub const SUBMIT_TIMEOUT_SECS: u64 = 90;
 
 /// Upper bound for uploading the court's receipt object to storage after a valid protocol is saved.
 pub const RECEIPT_STORAGE_TIMEOUT_SECS: u64 = 30;
-
-pub enum SubmitOutcome {
-    Filed {
-        package: FilingPackage,
-        attempt: FilingAttempt,
-        filing_proof_id: Option<i64>,
-        receipt_vault_document_id: Option<i64>,
-        manifest_drifted: bool,
-    },
-    HandoffRequired {
-        package: FilingPackage,
-        attempt: FilingAttempt,
-        error_code: String,
-        secondary_protocol: Option<String>,
-    },
-    AlreadyFiledLateReply {
-        package: FilingPackage,
-        attempt: FilingAttempt,
-        error_code: String,
-        matches_existing: bool,
-    },
-    Failed {
-        package: FilingPackage,
-        attempt: FilingAttempt,
-        error_code: String,
-    },
-}
 
 struct SubmissionCtx<'a> {
     package: &'a FilingPackage,
@@ -195,7 +169,7 @@ pub(super) async fn run_claimed_submission(
     };
     match tokio::time::timeout(submit_timeout, filer.submit(&claimed.request)).await {
         Ok(Ok(result)) => Box::pin(complete_filed_submission(&ctx, claimed, result)).await,
-        Ok(Err(err)) => handle_filer_error_preserving_protocol(package, actor, &claimed, err).await,
+        Ok(Err(err)) => handle_filer_error_preserving_protocol(package, legal_case, actor, &claimed, err).await,
         Err(_) => {
             let err = CourtFilerError::handoff("submit_timeout");
             handle_filer_error(package, actor, error_ctx(&claimed, None, None, false, None), err).await
@@ -205,10 +179,14 @@ pub(super) async fn run_claimed_submission(
 
 async fn handle_filer_error_preserving_protocol(
     package: &FilingPackage,
+    legal_case: &LegalCase,
     actor: &User,
     claimed: &ClaimedSubmission,
-    err: CourtFilerError,
+    mut err: CourtFilerError,
 ) -> laravel::Result<SubmitOutcome> {
+    if legal_case.is_sealed || legal_case.confidentiality_level == LEVEL_SIGILOSO {
+        err.court_message = None;
+    }
     let raw_proto = err.protocol_number.clone();
     let secondary = err.secondary_protocol.clone();
     let unconfirmed = err.protocol_unconfirmed;
@@ -287,11 +265,25 @@ async fn save_claimed_protocol_or_late_reply(
             Ok(None)
         }
         Ok(ProtocolSaveState::ClaimLost) => Ok(Some(record_late_from_reply(ctx, claimed, reply).await?)),
-        Err(db_err) => match record_late_from_reply(ctx, claimed, reply).await {
-            Ok(outcome) => Ok(Some(outcome)),
-            Err(_) => Err(db_err),
-        },
+        Err(_) => Ok(Some(record_late_or_return_number(ctx, claimed, reply).await)),
     }
+}
+
+/// Last attempt to save the number. When it fails too, the number goes back to the lawyer.
+async fn record_late_or_return_number(
+    ctx: &SubmissionCtx<'_>,
+    claimed: &ClaimedSubmission,
+    reply: &VerifiedReply<'_>,
+) -> SubmitOutcome {
+    record_late_from_reply(ctx, claimed, reply).await.unwrap_or_else(|_| {
+        tracing::error!(
+            package_id = ctx.package.id,
+            "both protocol persistence writes failed after court replied"
+        );
+        SubmitOutcome::ProtocolNotSaved {
+            protocol_number: reply.protocol_plain.to_owned(),
+        }
+    })
 }
 
 async fn record_late_from_reply(
@@ -340,6 +332,7 @@ async fn persist_and_finalize(
         filing_proof_id: proof_id,
         receipt_vault_document_id: vault_doc_id,
         manifest_drifted: claimed.manifest_drifted,
+        manifest_verification: claimed.manifest_verification,
     };
     finalize_filed_outcome(ctx, claimed, record, plan.as_ref()).await
 }

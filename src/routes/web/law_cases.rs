@@ -1,4 +1,4 @@
-use laravel::http::middleware::LimitUploads;
+use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{deadline_completions, deadline_previews, deadlines, law};
@@ -9,6 +9,7 @@ pub(super) fn routes(route: &mut Router) {
     deadline_work_workflow(route);
     assisted_filing_routes(route);
     automated_filing_routes(route);
+    certificate_vault_routes(route);
     court_calendar_deadline(route);
     law_cases_routes(route);
     hearings_expert_examinations(route);
@@ -109,7 +110,7 @@ fn assisted_filing_routes(route: &mut Router) {
 }
 
 fn automated_filing_routes(route: &mut Router) {
-    // Certificate Custody Vault & PJe automated filing (#359, ADR 0079)
+    // PJe automated filing (#359, ADR 0079)
     route.post(
         "/erp/juridico/peticionamento/{id}/protocolar-bot",
         law::filing_packages::submit_bot,
@@ -118,6 +119,10 @@ fn automated_filing_routes(route: &mut Router) {
         "/erp/juridico/peticionamento/{id}/confirmar-conferencia-tribunal",
         law::filing_packages::confirm_court_check,
     );
+}
+
+fn certificate_vault_routes(route: &mut Router) {
+    // Certificate Custody Vault (#359, ADR 0079). Reading a certificate is slow on purpose, so it is throttled.
     route.get("/erp/juridico/certificados", law::filing_credentials::index);
     route.post(
         "/erp/juridico/certificados/a1-opt-in",
@@ -128,13 +133,28 @@ fn automated_filing_routes(route: &mut Router) {
         law::filing_credentials::enroll_cloud_a3,
     );
     route
+        .post(
+            "/erp/juridico/certificados/a1/inspecionar",
+            law::filing_credentials::inspect_a1,
+        )
+        .middleware(Throttle::per_minute(20).bucket("certificate-inspect"))
+        .middleware(LimitUploads::megabytes(1))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route
         .post("/erp/juridico/certificados/a1", law::filing_credentials::enroll_a1)
+        .middleware(Throttle::per_minute(10).bucket("certificate-enroll"))
         .middleware(LimitUploads::megabytes(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route.post(
         "/erp/juridico/certificados/{id}/revogar",
         law::filing_credentials::revoke,
     );
+    route
+        .post(
+            "/erp/juridico/certificados/homologacao",
+            law::filing_credentials::homologation_probe,
+        )
+        .middleware(Throttle::per_minute(5).bucket("court-homologation"));
 }
 
 fn court_calendar_deadline(route: &mut Router) {

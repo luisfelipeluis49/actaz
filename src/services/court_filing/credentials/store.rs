@@ -11,13 +11,15 @@ use crate::models::filing_credential::{
     PROVIDER_A1_VAULT, STATUS_ACTIVE, STATUS_REVOKED,
 };
 use crate::models::{FilingCredential, FilingCredentialPolicy, Firm, User, record_activity};
+use crate::services::court_filing::credentials::a1_inspect::{InspectedA1Certificate, inspect_a1_for_member};
 use crate::services::court_filing::credentials::crypto::{
     PURPOSE_A1_PFX, PURPOSE_A1_PIN, SecretBytes, aad, encrypt_field, generate_dek, wrap_dek,
 };
 use crate::services::court_filing::credentials::usage::{append_usage_log, append_usage_log_tx};
 use crate::services::retention::with_erasure;
 
-pub const MAX_PFX_BYTES: usize = 256 * 1024;
+/// Single `.pfx`/`.p12` size limit shared across enrollment and send (`services::certificates`, 64 KB).
+pub use crate::services::certificates::MAX_PFX_BYTES;
 pub const MAX_PIN_CHARS: usize = 128;
 
 pub struct EnrollCloudA3Input {
@@ -35,15 +37,14 @@ pub struct EnrollCloudA3Input {
 
 pub struct EnrollA1Input {
     pub label: String,
-    pub subject_cn: String,
     pub oab_masked: Option<String>,
-    pub issuer_cn: Option<String>,
-    pub serial_number: Option<String>,
-    pub expires_at: Option<Timestamp>,
     pub pfx_bytes: SecretBytes,
     pub pin: SecretBytes,
     pub consent_accepted: bool,
     pub consent_version: String,
+    /// Leaf SHA-256 fingerprint shown to the lawyer during inspection; when present, enrollment
+    /// refuses if the uploaded file differs from the inspected certificate (#457).
+    pub confirmed_fingerprint: Option<String>,
 }
 
 /// Gate 1 (firm-level): toggles opt-in A1 certificate custody for `firm`. Administrator only.
@@ -132,7 +133,9 @@ pub async fn enroll_cloud_a3(
     FilingCredential::find_or_fail(cred_id).await
 }
 
-/// Gate 2 (individual lawyer): enrolls `actor`'s own A1 `.pfx` + PIN under per-credential envelope encryption.
+/// Gate 2 (individual lawyer): opens `actor`'s own A1 e-CPF `.pfx` + PIN via `services::certificates`,
+/// reads holder/issuer/serial/expiry strictly from the certificate, and enrolls under per-credential
+/// envelope encryption (#359, #457).
 pub async fn enroll_a1_certificate(
     firm: &Firm,
     actor: &User,
@@ -144,11 +147,13 @@ pub async fn enroll_a1_certificate(
             "Custódia de certificado A1 não habilitada pelo administrador do escritório.",
         ));
     }
-    validate_a1_input(&input)?;
+    validate_a1_consent_and_label(&input)?;
+    let inspected = inspect_a1_for_member(firm.id, actor.id, &input.pfx_bytes, &input.pin).await?;
+    verify_confirmed_fingerprint(input.confirmed_fingerprint.as_deref(), &inspected)?;
 
     let cred_id = db::transaction(async |tx| {
         ensure_a1_custody_enabled_tx(tx, firm.id).await?;
-        let id = insert_a1_tx(tx, firm.id, actor.id, &input).await?;
+        let id = insert_a1_tx(tx, firm.id, actor.id, &input, &inspected).await?;
         log_enrolled_tx(tx, firm.id, id, actor.id).await?;
         Ok(id)
     })
@@ -276,6 +281,7 @@ async fn insert_a1_tx(
     firm_id: i64,
     user_id: i64,
     input: &EnrollA1Input,
+    inspected: &InspectedA1Certificate,
 ) -> laravel::Result<i64> {
     let cred_id = tx
         .query("SELECT nextval('filing_credentials_id_seq')")
@@ -295,11 +301,11 @@ async fn insert_a1_tx(
         .bind(KIND_A1_PFX)
         .bind(PROVIDER_A1_VAULT)
         .bind(input.label.trim())
-        .bind(input.subject_cn.trim())
+        .bind(&inspected.holder_cn)
         .bind(clean_opt(input.oab_masked.as_deref()))
-        .bind(clean_opt(input.issuer_cn.as_deref()))
-        .bind(clean_opt(input.serial_number.as_deref()))
-        .bind(input.expires_at)
+        .bind(clean_opt(inspected.issuer_cn.as_deref()))
+        .bind(clean_opt(Some(&inspected.serial_number)))
+        .bind(Some(inspected.not_after))
         .bind(STATUS_ACTIVE)
         .bind(input.consent_version.trim())
         .bind(wrapped)
@@ -382,25 +388,32 @@ fn validate_cloud_a3_input(input: &EnrollCloudA3Input) -> laravel::Result<()> {
     Ok(())
 }
 
-fn validate_a1_input(input: &EnrollA1Input) -> laravel::Result<()> {
-    validate_common(
-        &input.label,
-        &input.subject_cn,
-        input.consent_accepted,
-        &input.consent_version,
-    )?;
-    if input.pfx_bytes.is_empty() || input.pfx_bytes.len() > MAX_PFX_BYTES {
-        return Err(invalid("pfx", "Envie um arquivo .pfx/.p12 válido (até 256 KB)."));
-    }
-    let pin = input
-        .pin
-        .as_str()
-        .map_err(|_| invalid("pin", "Senha/PIN do certificado inválida."))?;
-    let pin_chars = pin.chars().count();
-    if pin_chars == 0 || pin_chars > MAX_PIN_CHARS {
+fn validate_a1_consent_and_label(input: &EnrollA1Input) -> laravel::Result<()> {
+    if !input.consent_accepted {
         return Err(invalid(
-            "pin",
-            "Informe a senha/PIN do certificado (1 a 128 caracteres).",
+            "consent_accepted",
+            "É obrigatório aceitar o termo de consentimento para cadastrar a credencial.",
+        ));
+    }
+    let version = input.consent_version.trim();
+    if version.is_empty() || version.chars().count() > 32 {
+        return Err(invalid("consent_version", "Versão do termo de consentimento inválida."));
+    }
+    let label = input.label.trim();
+    if label.is_empty() || label.chars().count() > 160 {
+        return Err(invalid("label", "Informe um rótulo válido (até 160 caracteres)."));
+    }
+    Ok(())
+}
+
+fn verify_confirmed_fingerprint(expected: Option<&str>, inspected: &InspectedA1Certificate) -> laravel::Result<()> {
+    let Some(fp) = expected.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(());
+    };
+    if !fp.eq_ignore_ascii_case(&inspected.fingerprint_sha256) {
+        return Err(invalid(
+            "pfx",
+            "O arquivo enviado difere do certificado conferido. Leia novamente os dados do certificado antes de confirmar.",
         ));
     }
     Ok(())

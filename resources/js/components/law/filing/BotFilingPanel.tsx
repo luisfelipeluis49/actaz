@@ -187,8 +187,8 @@ function Gate({ pkg, access, bot, channels }: PanelProps & { bot: BotFilingView;
 function handoffNoticeText(pkg: PackageDetail, hasReceiptForm: boolean): string {
     if (pkg.protocol_number) {
         return pkg.protocol_unconfirmed
-            ? t.protocolUnconfirmedNotice(pkg.protocol_number, hasReceiptForm)
-            : t.protocolAlreadyReturned(pkg.protocol_number, hasReceiptForm);
+            ? t.protocolUnconfirmedNotice(pkg.protocol_number, hasReceiptForm, pkg.secondary_protocol_number)
+            : t.protocolAlreadyReturned(pkg.protocol_number, hasReceiptForm, pkg.secondary_protocol_number);
     }
     if (pkg.handoff_requires_court_check || pkg.status === 'handoff_required') {
         return hasReceiptForm ? t.handoffDescription : t.handoffDescriptionNoForm;

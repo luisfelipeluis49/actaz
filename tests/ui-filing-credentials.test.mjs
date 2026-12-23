@@ -23,6 +23,11 @@ const { default: ShowPage } = await bundle(
     'ui-credentials-show',
     alias,
 );
+const { default: ProtocolNotSaved } = await bundle(
+    'resources/js/pages/Erp/Law/FilingPackages/ProtocolNotSaved.tsx',
+    'ui-credentials-not-saved',
+    alias,
+);
 const h = React.createElement;
 
 let activeMount = null;
@@ -189,39 +194,138 @@ function chooseFile(input, file) {
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
 }
 
-await test('A1: posts a multipart payload with write-only PIN and the lawyer consent', async () => {
+await test('A1: inspects e-CPF for confirmation before storing and posts confirmed_fingerprint', async () => {
     await renderCredentials({ firm_a1_custody_enabled: true });
     await act(() => buttonByText('Cadastrar certificado A1').click());
     const dialog = openDialog();
     const form = dialog.querySelector('form');
     assert.equal(form.getAttribute('enctype'), 'multipart/form-data');
+    assert.equal(dialog.querySelector('[name="subject_cn"]'), null, 'holder comes from cert, never typed');
+    assert.equal(dialog.querySelector('[name="expires_at"]'), null, 'expiry comes from cert, never typed');
     const pin = dialog.querySelector('[name="pin"]');
     assert.equal(pin.getAttribute('type'), 'password');
     assert.equal(pin.getAttribute('autocomplete'), 'off');
     assert.equal(dialog.querySelector('[name="pfx"]').getAttribute('accept'), '.pfx,.p12');
-    assert.match(dialog.textContent, /Somente o próprio advogado pode cadastrar o seu e-CPF/);
-    await fill(dialog, { label: 'A1 Ana', subject_cn: 'ANA SOUZA', pin: 's3cr3t' });
+    assert.match(dialog.textContent, /Até 64 KB/);
+    await fill(dialog, { label: 'A1 Ana', pin: 's3cr3t' });
     const file = new File([new Uint8Array(16)], 'ana.pfx', { type: 'application/x-pkcs12' });
     await act(() => chooseFile(dialog.querySelector('[name="pfx"]'), file));
-    await submitOpen();
-    assert.deepEqual(calls(), []);
-    assert.match(dialog.textContent, /É obrigatório aceitar o termo de consentimento/);
-    await act(() => dialog.querySelector('[name="consent_accepted"]').click());
-    await submitOpen();
-    assert.equal(calls().length, 1);
-    const [method, url, payload] = calls()[0];
-    assert.deepEqual([method, url], ['post', '/erp/juridico/certificados/a1']);
-    assert.equal(payload.pfx, file);
-    const { pfx: _pfx, ...fields } = payload;
-    assert.deepEqual(fields, {
-        label: 'A1 Ana',
-        subject_cn: 'ANA SOUZA',
-        pin: 's3cr3t',
-        consent_accepted: 'true',
-        consent_version: '2026-12-19.v1',
-    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+        assert.equal(url, '/erp/juridico/certificados/a1/inspecionar');
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                holder_cn: 'DRA ANA SOUZA',
+                cpf_masked: '***.***.***-25',
+                issuer_cn: 'AC ICP-BRASIL',
+                serial_number: 'SN-2026',
+                not_before: '2026-01-01T00:00:00Z',
+                not_after: '2028-12-31T23:59:59Z',
+                fingerprint_sha256: 'fp-abc-123',
+            }),
+        };
+    };
+    try {
+        await act(() => dialog.querySelector('[data-cred="a1-inspect-btn"]').click());
+        const summary = dialog.querySelector('[data-cred="a1-inspected"]');
+        assert.ok(Boolean(summary));
+        assert.match(summary.textContent, /DRA ANA SOUZA/);
+        assert.match(summary.textContent, /\*\*\*\.\*\*\*\.\*\*\*-25/);
+        await submitOpen();
+        assert.deepEqual(calls(), []);
+        assert.match(dialog.textContent, /É obrigatório aceitar o termo de consentimento/);
+        await act(() => dialog.querySelector('[name="consent_accepted"]').click());
+        await submitOpen();
+        assert.equal(calls().length, 1);
+        const [method, url, payload] = calls()[0];
+        assert.deepEqual([method, url], ['post', '/erp/juridico/certificados/a1']);
+        assert.equal(payload.pfx, file);
+        const { pfx: _pfx, ...fields } = payload;
+        assert.deepEqual(fields, {
+            label: 'A1 Ana',
+            pin: 's3cr3t',
+            consent_accepted: 'true',
+            consent_version: '2026-12-19.v1',
+            confirmed_fingerprint: 'fp-abc-123',
+        });
+    } finally {
+        globalThis.fetch = origFetch;
+    }
     const source = await readFile(readRepoFile('resources/js/components/law/credentials/A1EnrollDialog.tsx'), 'utf8');
     assert.match(source, /forceFormData: true/);
+});
+
+const inspectReply = (holder_cn) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+        holder_cn,
+        cpf_masked: '***.***.***-25',
+        issuer_cn: null,
+        serial_number: 'SN',
+        not_before: '2026-01-01T00:00:00Z',
+        not_after: '2028-12-31T23:59:59Z',
+        fingerprint_sha256: 'fp',
+    }),
+});
+
+await test('A1 dialog: closing forgets the password and file, and a late reading is ignored', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: true });
+    const open = async () => {
+        await act(() => buttonByText('Cadastrar certificado A1').click());
+        return openDialog();
+    };
+    const pfx = () => new File([new Uint8Array(16)], 'ana.pfx', { type: 'application/x-pkcs12' });
+    const origFetch = globalThis.fetch;
+    const answers = [];
+    globalThis.fetch = () => new Promise((resolve) => answers.push(resolve));
+    try {
+        let dialog = await open();
+        await fill(dialog, { pin: 's3cr3t' });
+        await act(() => chooseFile(dialog.querySelector('[name="pfx"]'), pfx()));
+        await act(() => dialog.querySelector('[data-cred="a1-inspect-btn"]').click());
+        assert.equal(answers.length, 1);
+        await act(() => buttonByText('Cancelar', dialog).click());
+        dialog = await open();
+        assert.equal(dialog.querySelector('[name="pin"]').value, '');
+        await act(async () => answers[0](inspectReply('OUTRA PESSOA')));
+        assert.equal(Boolean(dialog.querySelector('[data-cred="a1-inspected"]')), false);
+        // The old file is gone too: reading again asks for one and sends nothing.
+        await act(() => dialog.querySelector('[data-cred="a1-inspect-btn"]').click());
+        assert.equal(answers.length, 1);
+        assert.match(dialog.textContent, /Selecione o arquivo \.pfx ou \.p12/);
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+});
+
+await test('A1 dialog: cannot be closed while the certificate is being stored', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: true });
+    await act(() => buttonByText('Cadastrar certificado A1').click());
+    await fill(openDialog(), { pin: 's3cr3t' });
+    globalThis.__INERTIA_PROCESSING__ = true;
+    try {
+        await fill(openDialog(), { label: 'A1 Ana' });
+        const cancel = buttonByText('Cancelar', openDialog());
+        assert.equal(cancel.disabled, true);
+        await act(() => openDialog().dispatchEvent(new window.Event('cancel', { cancelable: true })));
+        assert.equal(openDialog().querySelector('[name="pin"]').value, 's3cr3t');
+    } finally {
+        globalThis.__INERTIA_PROCESSING__ = false;
+    }
+});
+
+await test('a protocol number that could not be saved is shown with what to do next', async () => {
+    await resetMount();
+    installDom();
+    setPage({ url: '/erp/juridico/peticionamento/7/protocolar-bot', props: { auth: AUTH } });
+    activeMount = await mount(h(ProtocolNotSaved, { package_id: 7, protocol_number: '5021234-11.2026.4.03.6100' }));
+    assert.match(text('[role="alert"]') ?? '', /5021234-11\.2026\.4\.03\.6100/);
+    assert.match(document.body.textContent, /Confira nos autos antes de enviar novamente/);
+    assert.ok(Boolean($('a[href="/erp/juridico/peticionamento/7"]')));
 });
 
 await test('table: metadata only, revoke dialog posts to the revoke route', async () => {
@@ -244,6 +348,36 @@ await test('table: metadata only, revoke dialog posts to the revoke route', asyn
     assert.match(openDialog().textContent, /eliminado do cofre e não pode ser recuperado/);
     await act(() => openDialog().querySelector('[data-cred="revoke-confirm"]').click());
     assert.deepEqual(calls(), [['post', '/erp/juridico/certificados/9/revogar']]);
+});
+
+await test('homologation panel: admin-only, clearly marked as test, posts to isolated homologation route', async () => {
+    await renderCredentials({ is_admin: false, homologation_enabled: true });
+    assert.equal(Boolean($('[data-cred="homologation-warning"]')), false);
+
+    await renderCredentials({ is_admin: true, homologation_enabled: false, homologation_courts: [] });
+    assert.match(text('[data-cred="homologation-warning"]') ?? '', /ambiente de teste.*nenhum processo real/i);
+    assert.match(text('[data-cred="homologation-warning"]') ?? '', /o tribunal recebe o certificado.*o seu CPF/i);
+    assert.ok(Boolean($('[data-cred="homologation-disabled"]')));
+    assert.equal(Boolean($('[data-cred="homologation-form"]')), false);
+
+    await renderCredentials({
+        is_admin: true,
+        homologation_enabled: true,
+        homologation_courts: [
+            { court_code: '5.02', court_name: 'TRT2 (Homologação)', instance: 'first', enabled: true },
+        ],
+        credentials: [credential(77, { user_id: ME, kind: 'a1_pfx', status: 'active', label: 'A1 Teste' })],
+    });
+    const form = $('[data-cred="homologation-form"]');
+    assert.ok(Boolean(form));
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/certificados/homologacao',
+            { court_code: '5.02', instance: 'first', credential_id: 77 },
+        ],
+    ]);
 });
 
 await test('usage trail: renders actions, outcomes and package links; empty states', async () => {

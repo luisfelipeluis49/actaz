@@ -102,10 +102,26 @@ const SUBMITTING_POLL_MS = 3000;
 function useSubmittingPoll(status: string) {
     useEffect(() => {
         if (status !== 'submitting') return;
-        const id = window.setInterval(() => {
-            router.reload({ only: ['package', 'attempts', 'linked_deadline', 'bot_filing'] });
-        }, SUBMITTING_POLL_MS);
-        return () => window.clearInterval(id);
+        let inFlight = false;
+        const tick = () => {
+            if (inFlight || document.hidden) return;
+            inFlight = true;
+            router.reload({
+                only: ['package', 'attempts', 'linked_deadline', 'bot_filing'],
+                onFinish: () => {
+                    inFlight = false;
+                },
+            });
+        };
+        const id = window.setInterval(tick, SUBMITTING_POLL_MS);
+        const onVisible = () => {
+            if (!document.hidden) tick();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            window.clearInterval(id);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, [status]);
 }
 

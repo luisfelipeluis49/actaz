@@ -147,8 +147,12 @@ function Pending({
         return (
             <Notice tone="warning" data-filing="handoff-protocol">
                 {pkg.protocol_unconfirmed
-                    ? t.receipt.unconfirmedProtocolNotice(pkg.protocol_number, hasReceiptForm)
-                    : t.receipt.savedProtocolNotice(pkg.protocol_number, hasReceiptForm)}
+                    ? t.receipt.unconfirmedProtocolNotice(
+                          pkg.protocol_number,
+                          hasReceiptForm,
+                          pkg.secondary_protocol_number,
+                      )
+                    : t.receipt.savedProtocolNotice(pkg.protocol_number, hasReceiptForm, pkg.secondary_protocol_number)}
             </Notice>
         );
     }

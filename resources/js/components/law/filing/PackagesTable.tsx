@@ -17,6 +17,16 @@ const COLUMNS = [
     t.table.actions,
 ];
 
+function ProtocolCell({ row }: { row: PackageSummaryRow }) {
+    if (!row.protocol_number) return <>{t.unknown}</>;
+    return (
+        <span className="flex flex-wrap items-center gap-1.5">
+            <span>{row.protocol_number}</span>
+            {row.protocol_unconfirmed && <Badge tone="warning">{t.table.unconfirmedProtocol}</Badge>}
+        </span>
+    );
+}
+
 function PackageRow({ row }: { row: PackageSummaryRow }) {
     const titleId = `filing-row-${row.id}`;
     return (
@@ -46,7 +56,9 @@ function PackageRow({ row }: { row: PackageSummaryRow }) {
             <TableCell>
                 <DoubleCheckBadge required={row.double_check_required} done={Boolean(row.double_checked_at)} />
             </TableCell>
-            <TableCell className="font-mono tabular-nums">{row.protocol_number ?? t.unknown}</TableCell>
+            <TableCell className="font-mono tabular-nums">
+                <ProtocolCell row={row} />
+            </TableCell>
             <TableCell>
                 <Link href={`${FILING_BASE}/${row.id}`} className={linkClass} aria-describedby={titleId}>
                     {t.table.open}

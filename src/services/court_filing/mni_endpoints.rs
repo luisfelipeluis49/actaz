@@ -243,12 +243,89 @@ pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFil
         .ok_or_else(|| CourtFilerError::failure("unsupported_court_endpoint", false))
 }
 
-/// True only when `url` exactly matches an enabled HTTPS entry in `PJE_MNI_ENDPOINTS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MniEnvironment {
+    Production,
+    Homologation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MniHomologationEndpointEntry {
+    pub court_code: &'static str,
+    pub court_name: &'static str,
+    pub instance: CourtInstance,
+    pub url: &'static str,
+    pub verified: bool,
+}
+
+impl MniHomologationEndpointEntry {
+    pub const fn is_enabled(&self) -> bool {
+        self.verified && !self.url.is_empty()
+    }
+}
+
+/// Separate environment switch for court homologation/training endpoints (#457).
+/// Completely independent of `PJE_MNI_ENABLED` and off by default.
+pub fn pje_mni_homologation_enabled() -> bool {
+    matches!(
+        std::env::var("PJE_MNI_HOMOLOGATION_ENABLED").as_deref(),
+        Ok("true" | "1" | "TRUE")
+    )
+}
+
+/// Separate allowlist of PJe MNI 2.2.2 **homologation / training** endpoints (#457).
+/// Never shared with `PJE_MNI_ENDPOINTS` (production). TJSP stays excluded.
+///
+/// Empty on purpose: no court publishes an address we could confirm. A probe presents a real lawyer's
+/// certificate, so an entry is added only with the court's official address, its source and the date it
+/// was checked, never with a guessed host name.
+pub const PJE_MNI_HOMOLOGATION_ENDPOINTS: &[MniHomologationEndpointEntry] = &[];
+
+pub fn all_homologation_endpoints() -> &'static [MniHomologationEndpointEntry] {
+    PJE_MNI_HOMOLOGATION_ENDPOINTS
+}
+
+pub fn verified_homologation_endpoint_for_court_instance(
+    court_code: &str,
+    instance: CourtInstance,
+) -> Option<&'static str> {
+    let trimmed = court_code.trim();
+    PJE_MNI_HOMOLOGATION_ENDPOINTS
+        .iter()
+        .find(|e| e.court_code == trimmed && e.instance == instance && e.is_enabled() && e.url.starts_with("https://"))
+        .map(|e| e.url)
+}
+
+/// True only when `url` exactly matches a verified HTTPS entry in `PJE_MNI_HOMOLOGATION_ENDPOINTS`
+/// and NEVER matches any production endpoint URL.
+pub fn is_allowlisted_homologation_endpoint(url: &str) -> bool {
+    homologation_allows(url, PJE_MNI_ENDPOINTS, PJE_MNI_HOMOLOGATION_ENDPOINTS)
+}
+
+/// True only when `url` exactly matches an enabled HTTPS entry in `PJE_MNI_ENDPOINTS`
+/// and NEVER matches any homologation endpoint URL.
 pub fn is_allowlisted_endpoint(url: &str) -> bool {
+    production_allows(url, PJE_MNI_ENDPOINTS, PJE_MNI_HOMOLOGATION_ENDPOINTS)
+}
+
+fn homologation_allows(
+    url: &str,
+    production: &[MniEndpointEntry],
+    homologation: &[MniHomologationEndpointEntry],
+) -> bool {
     url.starts_with("https://")
-        && PJE_MNI_ENDPOINTS
-            .iter()
-            .any(|entry| entry.is_enabled() && entry.url == url)
+        && !production.iter().any(|p| p.url == url)
+        && homologation.iter().any(|h| h.is_enabled() && h.url == url)
+}
+
+fn production_allows(
+    url: &str,
+    production: &[MniEndpointEntry],
+    homologation: &[MniHomologationEndpointEntry],
+) -> bool {
+    url.starts_with("https://")
+        && !homologation.iter().any(|h| h.url == url)
+        && production.iter().any(|p| p.is_enabled() && p.url == url)
 }
 
 #[cfg(test)]
@@ -279,6 +356,71 @@ mod tests {
             );
             assert!(verified_mni_endpoint_for_court_instance(entry.court_code, entry.instance).is_none());
             assert!(!is_allowlisted_endpoint(entry.url));
+            assert!(!is_allowlisted_homologation_endpoint(entry.url));
         }
+    }
+
+    #[test]
+    fn homologation_entries_are_separate_from_production_and_disabled_by_default() {
+        for h in all_homologation_endpoints() {
+            assert_ne!(h.court_code, "8.26", "TJSP must stay excluded from homologation");
+            assert!(
+                h.url.starts_with("https://"),
+                "{} homologation must be https",
+                h.court_code
+            );
+            assert!(
+                !h.is_enabled(),
+                "{} homologation must stay off by default",
+                h.court_code
+            );
+            assert!(
+                !all_mni_endpoints().iter().any(|p| p.url == h.url),
+                "homologation URL {} must never equal a production URL",
+                h.url
+            );
+            assert!(!is_allowlisted_endpoint(h.url));
+            assert!(!is_allowlisted_homologation_endpoint(h.url));
+        }
+    }
+
+    const LIVE: &str = "https://court.example.test/live";
+    const TRAINING: &str = "https://court.example.test/training";
+
+    fn production_entry(url: &'static str) -> MniEndpointEntry {
+        MniEndpointEntry {
+            court_code: "5.02",
+            court_name: "Invented court",
+            instance: CourtInstance::First,
+            url,
+            verified: true,
+            homologated: true,
+        }
+    }
+
+    fn homologation_entry(url: &'static str) -> MniHomologationEndpointEntry {
+        MniHomologationEndpointEntry {
+            court_code: "5.02",
+            court_name: "Invented court (training)",
+            instance: CourtInstance::First,
+            url,
+            verified: true,
+        }
+    }
+
+    #[test]
+    fn switched_on_lists_never_accept_each_others_address() {
+        let (production, homologation) = ([production_entry(LIVE)], [homologation_entry(TRAINING)]);
+        assert!(production_allows(LIVE, &production, &homologation));
+        assert!(!production_allows(TRAINING, &production, &homologation));
+        assert!(homologation_allows(TRAINING, &production, &homologation));
+        assert!(!homologation_allows(LIVE, &production, &homologation));
+    }
+
+    #[test]
+    fn an_address_present_in_both_lists_is_refused_by_both() {
+        let (production, homologation) = ([production_entry(LIVE)], [homologation_entry(LIVE)]);
+        assert!(!production_allows(LIVE, &production, &homologation));
+        assert!(!homologation_allows(LIVE, &production, &homologation));
     }
 }

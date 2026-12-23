@@ -11,11 +11,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::models::{FilingPackage, LegalCase, User};
-use crate::services::court_filing::workflow_claim::{prepare_filing_request, validate_filed_at};
+use crate::services::court_filing::workflow_claim::prepare_filing_request;
 use crate::services::court_filing::workflow_errors::revert_submitting_status;
+use crate::services::court_filing::workflow_outcome::SubmitOutcome;
+use crate::services::court_filing::workflow_protocol::validate_filed_at;
 use crate::services::court_filing::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
 use crate::services::court_filing::workflow_submit::{
-    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome, run_claimed_submission,
+    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, run_claimed_submission,
 };
 use crate::services::court_filing::{CourtFiler, ManualReceiptInput};
 
@@ -86,17 +88,33 @@ pub async fn submit_filing_detached_with_storage(
     await_detached_outcome(revert.1, rx).await
 }
 
+/// The answer of the sending task, or `Interrupted` when it ended without one.
 pub async fn await_detached_outcome(
     package_id: i64,
     rx: tokio::sync::oneshot::Receiver<laravel::Result<SubmitOutcome>>,
 ) -> laravel::Result<SubmitOutcome> {
-    rx.await.map_err(|_| {
+    rx.await.unwrap_or_else(|_| {
         tracing::error!(package_id, "detached court filing task panicked");
-        laravel::abort_with(
-            500,
-            "A tarefa de protocolo foi interrompida inesperadamente. A petição pode ter sido protocolada no tribunal; confira nos autos antes de tentar enviar novamente.",
-        )
-    })?
+        Ok(SubmitOutcome::Interrupted)
+    })
+}
+
+/// Drop guard living inside the detached task itself so a panic or abrupt cancellation logs
+/// `package_id` even after the HTTP request future has already disconnected (#457).
+struct DetachedTaskPanicGuard {
+    package_id: i64,
+    completed: bool,
+}
+
+impl Drop for DetachedTaskPanicGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            tracing::error!(
+                package_id = self.package_id,
+                "detached court filing task terminated abnormally"
+            );
+        }
+    }
 }
 
 fn launch_detached_submission(
@@ -110,6 +128,10 @@ fn launch_detached_submission(
     let (tx, rx) = tokio::sync::oneshot::channel();
     let package_id = package.id;
     let work = async move {
+        let mut panic_guard = DetachedTaskPanicGuard {
+            package_id,
+            completed: false,
+        };
         let out = run_claimed_submission(
             &package,
             &legal_case,
@@ -121,6 +143,7 @@ fn launch_detached_submission(
             config.storage.as_ref(),
         )
         .await;
+        panic_guard.completed = true;
         let failed = out.is_err();
         let receiver_dropped = tx.send(out).is_err();
         if failed {
@@ -146,4 +169,25 @@ pub fn spawn_disconnect_safe_with_mode(
     }
     drop(laravel::task::spawn(future));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detached_task_panic_guard_handles_completed_and_abnormal_drops() {
+        let mut normal = DetachedTaskPanicGuard {
+            package_id: 101,
+            completed: false,
+        };
+        normal.completed = true;
+        drop(normal);
+
+        let abnormal = DetachedTaskPanicGuard {
+            package_id: 202,
+            completed: false,
+        };
+        drop(abnormal);
+    }
 }

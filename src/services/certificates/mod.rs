@@ -15,7 +15,7 @@ mod pfx_pbe;
 pub mod secret;
 pub mod xmldsig;
 
-pub use cms::{sign_cms_detached, sign_cms_detached_at};
+pub use cms::sign_cms_detached_at;
 pub use envelope::{
     decrypt_field, encrypt_field, generate_dek, unwrap_dek_for_domain, wrap_dek_for_domain,
     wrap_dek_with_app_key_for_domain,

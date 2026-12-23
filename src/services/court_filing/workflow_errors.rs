@@ -1,5 +1,6 @@
 //! Filer error persistence, late-error re-flagging, and `submitting` rollback helpers (#436).
 
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
@@ -12,8 +13,8 @@ use crate::services::court_filing::CourtFilerError;
 use crate::services::court_filing::workflow_helpers::{
     check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256, reject_terminal,
 };
+use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
-use crate::services::court_filing::workflow_submit::SubmitOutcome;
 
 pub(super) struct ErrorAttemptCtx<'a> {
     pub claimed_revision: i64,
@@ -69,6 +70,7 @@ pub(super) async fn handle_filer_error(
             attempt,
             error_code,
             secondary_protocol: err.secondary_protocol,
+            court_message: err.court_message,
         });
     }
     Ok(SubmitOutcome::Failed {
@@ -111,9 +113,24 @@ async fn record_error_attempt_tx(
         .protocol_plain
         .and_then(|plain| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), plain))
         .or_else(|| ctx.secondary_protocol_plain.map(protocol_sha256));
-    let updated = update_package_after_error_tx(tx, &locked, ctx, err.handoff_required).await?;
+    let secondary_encrypted = resolve_secondary_encrypted(&locked, ctx)?;
+    let updated =
+        update_package_after_error_tx(tx, &locked, ctx, secondary_encrypted.as_deref(), err.handoff_required).await?;
     log_error_activity_tx(tx, &updated, actor_id, attempt.id, ctx, err, conflict_sha).await?;
     Ok((updated, attempt))
+}
+
+fn resolve_secondary_encrypted(locked: &FilingPackage, ctx: &ErrorAttemptCtx<'_>) -> laravel::Result<Option<String>> {
+    if let Some(second) = ctx.secondary_protocol_plain.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(Some(crypt::encrypt_string(second)?));
+    }
+    let Some(incoming) = ctx.protocol_plain else {
+        return Ok(None);
+    };
+    if conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), incoming).is_some() {
+        return Ok(Some(crypt::encrypt_string(incoming)?));
+    }
+    Ok(None)
 }
 
 async fn log_error_activity_tx(
@@ -152,6 +169,7 @@ async fn update_package_after_error_tx(
     tx: &mut Transaction<'_>,
     locked: &FilingPackage,
     ctx: &ErrorAttemptCtx<'_>,
+    secondary_encrypted: Option<&str>,
     handoff_required: bool,
 ) -> laravel::Result<FilingPackage> {
     if handoff_required && locked.status == STATUS_FILED {
@@ -163,6 +181,7 @@ async fn update_package_after_error_tx(
             locked.firm_id,
             locked.id,
             ctx.protocol_encrypted,
+            secondary_encrypted,
             ctx.protocol_unconfirmed,
         )
         .await;
@@ -183,47 +202,49 @@ async fn update_package_after_error_tx(
     .ok_or_else(|| laravel::abort(500))
 }
 
-/// Marks the package `handoff_required` while preserving any already-saved confirmed protocol.
-/// An incoming confirmed protocol upgrades an unconfirmed candidate; an incoming unconfirmed
-/// protocol is stored only when the package has no protocol yet.
+const FLAG_HANDOFF_SQL: &str = "UPDATE filing_packages
+    SET status = $1,
+        handoff_requires_court_check = TRUE,
+        court_checked_by_user_id = NULL,
+        court_checked_at = NULL,
+        protocol_number_encrypted = CASE
+            WHEN protocol_number_encrypted IS NULL THEN $2::text
+            WHEN protocol_unconfirmed = TRUE AND $2::text IS NOT NULL AND $4 = FALSE THEN $2::text
+            ELSE protocol_number_encrypted
+        END,
+        secondary_protocol_encrypted = COALESCE($3::text, secondary_protocol_encrypted),
+        protocol_unconfirmed = CASE
+            WHEN protocol_number_encrypted IS NULL THEN ($2::text IS NOT NULL AND $4)
+            WHEN protocol_unconfirmed = TRUE AND $2::text IS NOT NULL AND $4 = FALSE THEN FALSE
+            ELSE protocol_unconfirmed
+        END,
+        revision = revision + 1,
+        updated_at = NOW()
+    WHERE firm_id = $5 AND id = $6
+    RETURNING *";
+
+/// Marks the package `handoff_required` while preserving any already-saved confirmed protocol
+/// and persisting any secondary distinct protocol encrypted so reloads never lose it (#457).
 async fn flag_handoff_keeping_protocol_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     package_id: i64,
     protocol_encrypted: Option<&str>,
+    secondary_encrypted: Option<&str>,
     protocol_unconfirmed: bool,
 ) -> laravel::Result<FilingPackage> {
-    tx.query(
-        "UPDATE filing_packages
-         SET status = $1,
-             handoff_requires_court_check = TRUE,
-             court_checked_by_user_id = NULL,
-             court_checked_at = NULL,
-             protocol_number_encrypted = CASE
-                 WHEN protocol_number_encrypted IS NULL THEN $2::text
-                 WHEN protocol_unconfirmed = TRUE AND $2::text IS NOT NULL AND $3 = FALSE THEN $2::text
-                 ELSE protocol_number_encrypted
-             END,
-             protocol_unconfirmed = CASE
-                 WHEN protocol_number_encrypted IS NULL THEN ($2::text IS NOT NULL AND $3)
-                 WHEN protocol_unconfirmed = TRUE AND $2::text IS NOT NULL AND $3 = FALSE THEN FALSE
-                 ELSE protocol_unconfirmed
-             END,
-             revision = revision + 1,
-             updated_at = NOW()
-         WHERE firm_id = $4 AND id = $5
-         RETURNING *",
-    )
-    .bind(STATUS_HANDOFF_REQUIRED)
-    .bind(protocol_encrypted)
-    .bind(protocol_unconfirmed)
-    .bind(firm_id)
-    .bind(package_id)
-    .select_as::<FilingPackage>()
-    .await?
-    .into_iter()
-    .next()
-    .ok_or_else(|| laravel::abort(500))
+    tx.query(FLAG_HANDOFF_SQL)
+        .bind(STATUS_HANDOFF_REQUIRED)
+        .bind(protocol_encrypted)
+        .bind(secondary_encrypted)
+        .bind(protocol_unconfirmed)
+        .bind(firm_id)
+        .bind(package_id)
+        .select_as::<FilingPackage>()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| laravel::abort(500))
 }
 
 fn map_manual_validation_error(err: &CourtFilerError) -> Option<laravel::Error> {

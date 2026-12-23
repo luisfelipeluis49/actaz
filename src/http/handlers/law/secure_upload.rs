@@ -335,7 +335,7 @@ fn oversized_file_message(file_name: &str) -> &'static str {
         "proof" | "receipt" => "O comprovante deve ter no máximo 5 MB.",
         "logo" => "O logotipo deve ter no máximo 2 MB.",
         "favicon" => "O favicon deve ter no máximo 512 KB.",
-        "pfx" => "O arquivo do certificado A1 deve ter no máximo 256 KB.",
+        "pfx" => "O arquivo do certificado A1 deve ter no máximo 64 KB.",
         _ => "O documento deve ter até 10 MB.",
     }
 }

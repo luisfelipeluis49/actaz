@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use crate::models::filing_credential::{
     ACTION_MNI_AUTH, ACTION_SIGNED_HASH, KIND_A1_PFX, KIND_CLOUD_A3, OUTCOME_DENIED, OUTCOME_ERROR, OUTCOME_OK,
 };
-use crate::models::{FilingCredential, Firm};
+use crate::models::{FilingCredential, Firm, LEVEL_SIGILOSO};
 use crate::services::court_filing::cloud_a3::CloudA3Signer;
 use crate::services::court_filing::credentials::{self, SecretBytes};
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
@@ -17,9 +17,9 @@ use crate::services::court_filing::mni_endpoints::{
     CourtInstance, mni_endpoint_entry_for_instance, mni_endpoint_for_court_instance,
 };
 use crate::services::court_filing::mni_schema::{
-    MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
+    OwnedMniManifestacaoRequest, build_entregar_manifestacao_soap_async, format_mni_datetime,
 };
-use crate::services::court_filing::mni_vault::{A1SigningContext, load_verified_mni_documents};
+use crate::services::court_filing::mni_vault::{A1SigningContext, load_verified_mni_documents, shared_large_send_gate};
 use crate::services::court_filing::rate_limiter::CourtFilingRateLimiter;
 use crate::services::court_filing::{BoxFuture, CourtFiler, CourtFilerError, FilingRequest, FilingSubmissionResult};
 
@@ -85,12 +85,15 @@ pub enum MniTransportError {
     MissingProtocolNumber,
     /// SOAP Fault, HTTP 5xx, or court rejection after sending: may mean the court processed the act.
     Fault(&'static str),
+    /// Court rejection or fault carrying a sanitized, length-capped `<mensagem>` from the court (#457).
+    FaultWithMessage { code: &'static str, court_message: String },
     /// Any unclear/error reply that still carried a readable protocol number from the court (#457).
     HandoffWithProtocol {
         code: &'static str,
         protocol_number: String,
         protocol_unconfirmed: bool,
         secondary_protocol: Option<String>,
+        court_message: Option<String>,
     },
     /// Channel disabled before sending.
     Disabled,
@@ -236,18 +239,31 @@ impl PjeMniCourtFiler {
         if request.petition_kind == "peticao_inicial" {
             return Err(CourtFilerError::validation("initial_petition_unsupported"));
         }
-        self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
         let endpoint = self.resolve_endpoint(request)?;
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
+        let total_bytes: i64 = request
+            .attachments
+            .iter()
+            .fold(0i64, |acc, a| acc.saturating_add(a.size_bytes.max(0)));
+        let _large_send_permit = shared_large_send_gate().acquire_if_large(total_bytes).await?;
+        self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
         let auth = self.build_auth(request, &credential).await?;
         let soap_xml = self.build_verified_soap(request, &auth).await?;
+        self.ensure_not_revoked(request, credential.id).await?;
+        let hide_court_message = is_confidential(request);
         let resp = self
             .transport
             .send_manifestacao(endpoint, &soap_xml, auth)
             .await
-            .map_err(map_transport_error)?;
+            .map_err(|err| {
+                let mut mapped = map_transport_error(err);
+                if hide_court_message {
+                    mapped.court_message = None;
+                }
+                mapped
+            })?;
         drop(soap_xml);
         Ok(FilingSubmissionResult {
             protocol_number: resp.protocol_number,
@@ -257,6 +273,36 @@ impl PjeMniCourtFiler {
             external_reference: resp.external_reference,
             evidence_screenshots: resp.evidence_screenshots,
         })
+    }
+
+    /// The certificate was read before the waits for a sending slot and for the certificate reader. A
+    /// revocation or a withdrawn opt-in in the meantime must still stop the petition.
+    async fn ensure_not_revoked(&self, request: &FilingRequest, credential_id: i64) -> Result<(), CourtFilerError> {
+        let credential =
+            credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, Some(credential_id))
+                .await
+                .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
+        if credential.kind == KIND_A1_PFX {
+            self.ensure_a1_custody_enabled(request, credential_id).await?;
+        }
+        Ok(())
+    }
+
+    async fn ensure_a1_custody_enabled(
+        &self,
+        request: &FilingRequest,
+        credential_id: i64,
+    ) -> Result<(), CourtFilerError> {
+        let firm = Firm::find(request.firm_id)
+            .await
+            .map_err(|_| CourtFilerError::failure("firm_lookup_failed", false))?
+            .ok_or_else(|| CourtFilerError::validation("firm_a1_custody_disabled"))?;
+        if !firm.court_filing_a1_custody_enabled {
+            self.log_usage(request, credential_id, ACTION_MNI_AUTH, OUTCOME_DENIED)
+                .await?;
+            return Err(CourtFilerError::validation("firm_a1_custody_disabled"));
+        }
+        Ok(())
     }
 
     async fn build_verified_soap(
@@ -275,15 +321,15 @@ impl PjeMniCourtFiler {
             MniClientAuth::CloudA3Signature { .. } => None,
         };
         let verified = load_verified_mni_documents(request, signing.as_ref()).await?;
-        let soap_xml = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
-            id_manifestante: verified.manifestante_id.as_deref(),
+        build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
+            id_manifestante: verified.manifestante_id,
             senha_manifestante: None,
-            numero_processo: &request.cnj_digits,
-            data_envio: &data_envio,
-            documents: &verified.documents,
-        });
-        drop(verified);
-        Ok(soap_xml)
+            numero_processo: request.cnj_digits.clone(),
+            data_envio,
+            documents: verified.documents,
+        })
+        .await
+        .map_err(|code| CourtFilerError::failure(code, false))
     }
 
     async fn build_auth(
@@ -337,15 +383,7 @@ impl PjeMniCourtFiler {
         request: &FilingRequest,
         credential: &FilingCredential,
     ) -> Result<MniClientAuth, CourtFilerError> {
-        let firm = Firm::find(request.firm_id)
-            .await
-            .map_err(|_| CourtFilerError::failure("firm_lookup_failed", false))?
-            .ok_or_else(|| CourtFilerError::validation("firm_a1_custody_disabled"))?;
-        if !firm.court_filing_a1_custody_enabled {
-            self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_DENIED)
-                .await?;
-            return Err(CourtFilerError::validation("firm_a1_custody_disabled"));
-        }
+        self.ensure_a1_custody_enabled(request, credential.id).await?;
         let Ok((pfx, pin)) = credentials::decrypt_a1_material(credential) else {
             self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_ERROR)
                 .await?;
@@ -375,6 +413,16 @@ impl PjeMniCourtFiler {
         .await
         .map_err(|_| CourtFilerError::failure("audit_log_failed", false))
     }
+}
+
+/// The court's own words can quote the petition, so they are dropped when the case or any attachment is sealed.
+fn is_confidential(request: &FilingRequest) -> bool {
+    request.case_is_sealed
+        || request.case_confidentiality_level == LEVEL_SIGILOSO
+        || request
+            .attachments
+            .iter()
+            .any(|a| a.is_sealed || a.confidentiality_level == LEVEL_SIGILOSO)
 }
 
 impl CourtFiler for PjeMniCourtFiler {
@@ -412,11 +460,16 @@ pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
         MniTransportError::ResponseTooLarge => CourtFilerError::handoff("court_reply_too_large"),
         MniTransportError::MissingProtocolNumber => CourtFilerError::handoff("missing_protocol_number"),
         MniTransportError::Fault(code) => CourtFilerError::handoff(code),
+        MniTransportError::FaultWithMessage { code, court_message } => {
+            CourtFilerError::handoff(code).with_court_message(Some(court_message))
+        }
         MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             protocol_unconfirmed,
             secondary_protocol,
-        } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol),
+            court_message,
+        } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol)
+            .with_court_message(court_message),
     }
 }
