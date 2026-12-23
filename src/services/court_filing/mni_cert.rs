@@ -1,14 +1,17 @@
 //! ICP-Brasil A1 certificate bridge for PJe MNI 2.2.2 mTLS identity and document signing (#436, ADR 0079).
 //!
 //! Connects `services::court_filing` directly to the shared `services::certificates` module
-//! (`LoadedA1Certificate`, `build_reqwest_identity`, `sign_cms_detached`) without touching disk
-//! or exposing key material in logs or errors.
+//! (`LoadedA1Certificate::open_async`, `build_reqwest_identity`, `sign_cms_detached`) without
+//! touching disk or exposing key material in logs or errors.
 
 use base64::Engine;
 use laravel::http::client::reqwest;
 use sha2::{Digest, Sha256};
 
-use crate::services::certificates::{CertificateError, LoadedA1Certificate, build_reqwest_identity, sign_cms_detached};
+use crate::services::certificates::{
+    CertificateError, LoadedA1Certificate, SecretBytes as CertSecretBytes, build_reqwest_identity, sign_cms_detached,
+};
+use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
 
 /// Detached ICP-Brasil signature metadata populated into MNI 2.2.2 `<inter:assinatura>`.
@@ -30,20 +33,20 @@ pub struct SignedA1Batch {
 /// Boundary between `court_filing` MNI transport and ICP-Brasil A1 PKCS#12 operations.
 pub trait MniCertificateProvider: Send + Sync {
     /// Unpacks an A1 `.pfx`/`.p12` + PIN into an ephemeral `reqwest::Identity` for mutual TLS.
-    fn prepare_mtls_identity(
-        &self,
-        pfx: &SecretBytes,
-        pin: &SecretBytes,
-    ) -> Result<Option<reqwest::Identity>, &'static str>;
+    fn prepare_mtls_identity<'a>(
+        &'a self,
+        pfx: &'a SecretBytes,
+        pin: &'a SecretBytes,
+    ) -> BoxFuture<'a, Result<Option<reqwest::Identity>, &'static str>>;
 
     /// Unpacks the A1 `.pfx`/`.p12` once and produces detached PKCS#7/CMS signatures for every document.
-    fn sign_documents(
-        &self,
-        pfx: &SecretBytes,
-        pin: &SecretBytes,
-        documents: &[&[u8]],
-        signed_at_mni: &str,
-    ) -> Result<SignedA1Batch, &'static str>;
+    fn sign_documents<'a>(
+        &'a self,
+        pfx: &'a SecretBytes,
+        pin: &'a SecretBytes,
+        documents: &'a [&'a [u8]],
+        signed_at_mni: &'a str,
+    ) -> BoxFuture<'a, Result<SignedA1Batch, &'static str>>;
 }
 
 /// Production A1 certificate provider backed by `crate::services::certificates`.
@@ -51,46 +54,53 @@ pub trait MniCertificateProvider: Send + Sync {
 pub struct IcpBrasilA1CertificateProvider;
 
 impl MniCertificateProvider for IcpBrasilA1CertificateProvider {
-    fn prepare_mtls_identity(
-        &self,
-        pfx: &SecretBytes,
-        pin: &SecretBytes,
-    ) -> Result<Option<reqwest::Identity>, &'static str> {
-        let cert = open_a1_certificate(pfx, pin)?;
-        let identity = build_reqwest_identity(&cert).map_err(map_certificate_error)?;
-        Ok(Some(identity))
+    fn prepare_mtls_identity<'a>(
+        &'a self,
+        pfx: &'a SecretBytes,
+        pin: &'a SecretBytes,
+    ) -> BoxFuture<'a, Result<Option<reqwest::Identity>, &'static str>> {
+        Box::pin(async move {
+            let cert = open_a1_certificate(pfx, pin).await?;
+            let identity = build_reqwest_identity(&cert).map_err(map_certificate_error)?;
+            Ok(Some(identity))
+        })
     }
 
-    fn sign_documents(
-        &self,
-        pfx: &SecretBytes,
-        pin: &SecretBytes,
-        documents: &[&[u8]],
-        signed_at_mni: &str,
-    ) -> Result<SignedA1Batch, &'static str> {
-        let cert = open_a1_certificate(pfx, pin)?;
-        let cert_chain_pem = encode_cert_chain_pem(&cert);
-        let manifestante_id = Some(cert.info().tax_id.digits().to_string());
-        let mut signatures = Vec::with_capacity(documents.len());
-        for bytes in documents {
-            let cms_der = sign_cms_detached(&cert, bytes).map_err(map_certificate_error)?;
-            signatures.push(DetachedDocumentSignature {
-                signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
-                algorithm: "SHA256withRSA".to_string(),
-                signed_at_mni: signed_at_mni.to_string(),
-                cert_chain_pem: cert_chain_pem.clone(),
-            });
-        }
-        Ok(SignedA1Batch {
-            manifestante_id,
-            signatures,
+    fn sign_documents<'a>(
+        &'a self,
+        pfx: &'a SecretBytes,
+        pin: &'a SecretBytes,
+        documents: &'a [&'a [u8]],
+        signed_at_mni: &'a str,
+    ) -> BoxFuture<'a, Result<SignedA1Batch, &'static str>> {
+        Box::pin(async move {
+            let cert = open_a1_certificate(pfx, pin).await?;
+            let cert_chain_pem = encode_cert_chain_pem(&cert);
+            let manifestante_id = Some(cert.info().tax_id.digits().to_string());
+            let mut signatures = Vec::with_capacity(documents.len());
+            for bytes in documents {
+                let cms_der = sign_cms_detached(&cert, bytes).map_err(map_certificate_error)?;
+                signatures.push(DetachedDocumentSignature {
+                    signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
+                    algorithm: "SHA256withRSA".to_string(),
+                    signed_at_mni: signed_at_mni.to_string(),
+                    cert_chain_pem: cert_chain_pem.clone(),
+                });
+            }
+            Ok(SignedA1Batch {
+                manifestante_id,
+                signatures,
+            })
         })
     }
 }
 
-fn open_a1_certificate(pfx: &SecretBytes, pin: &SecretBytes) -> Result<LoadedA1Certificate, &'static str> {
-    let pin_str = pin.as_str().map_err(|_| "a1_wrong_pin")?;
-    LoadedA1Certificate::open(pfx.as_slice(), pin_str, laravel::now().timestamp()).map_err(map_certificate_error)
+async fn open_a1_certificate(pfx: &SecretBytes, pin: &SecretBytes) -> Result<LoadedA1Certificate, &'static str> {
+    let pfx_buf = CertSecretBytes::from_slice(pfx.as_slice());
+    let pin_buf = CertSecretBytes::from_slice(pin.as_slice());
+    LoadedA1Certificate::open_async(pfx_buf, pin_buf, laravel::now().timestamp())
+        .await
+        .map_err(map_certificate_error)
 }
 
 fn encode_cert_chain_pem(cert: &LoadedA1Certificate) -> String {
@@ -134,39 +144,43 @@ pub struct FakeMniCertificateProvider {
 }
 
 impl MniCertificateProvider for FakeMniCertificateProvider {
-    fn prepare_mtls_identity(
-        &self,
-        pfx: &SecretBytes,
-        pin: &SecretBytes,
-    ) -> Result<Option<reqwest::Identity>, &'static str> {
-        if self.fail_mtls || pfx.is_empty() || pin.is_empty() {
-            return Err("invalid_a1_certificate");
-        }
-        Ok(None)
+    fn prepare_mtls_identity<'a>(
+        &'a self,
+        pfx: &'a SecretBytes,
+        pin: &'a SecretBytes,
+    ) -> BoxFuture<'a, Result<Option<reqwest::Identity>, &'static str>> {
+        Box::pin(async move {
+            if self.fail_mtls || pfx.is_empty() || pin.is_empty() {
+                return Err("invalid_a1_certificate");
+            }
+            Ok(None)
+        })
     }
 
-    fn sign_documents(
-        &self,
-        pfx: &SecretBytes,
-        pin: &SecretBytes,
-        documents: &[&[u8]],
-        signed_at_mni: &str,
-    ) -> Result<SignedA1Batch, &'static str> {
-        if self.fail_sign || pfx.is_empty() || pin.is_empty() {
-            return Err("a1_sign_failed");
-        }
-        let signatures = documents
-            .iter()
-            .map(|doc| DetachedDocumentSignature {
-                signature_b64: base64::engine::general_purpose::STANDARD.encode(Sha256::digest(doc)),
-                algorithm: "SHA256withRSA".to_string(),
-                signed_at_mni: signed_at_mni.to_string(),
-                cert_chain_pem: "-----BEGIN CERTIFICATE-----\nTESTCERT\n-----END CERTIFICATE-----\n".to_string(),
+    fn sign_documents<'a>(
+        &'a self,
+        pfx: &'a SecretBytes,
+        pin: &'a SecretBytes,
+        documents: &'a [&'a [u8]],
+        signed_at_mni: &'a str,
+    ) -> BoxFuture<'a, Result<SignedA1Batch, &'static str>> {
+        Box::pin(async move {
+            if self.fail_sign || pfx.is_empty() || pin.is_empty() {
+                return Err("a1_sign_failed");
+            }
+            let signatures = documents
+                .iter()
+                .map(|doc| DetachedDocumentSignature {
+                    signature_b64: base64::engine::general_purpose::STANDARD.encode(Sha256::digest(doc)),
+                    algorithm: "SHA256withRSA".to_string(),
+                    signed_at_mni: signed_at_mni.to_string(),
+                    cert_chain_pem: "-----BEGIN CERTIFICATE-----\nTESTCERT\n-----END CERTIFICATE-----\n".to_string(),
+                })
+                .collect();
+            Ok(SignedA1Batch {
+                manifestante_id: None,
+                signatures,
             })
-            .collect();
-        Ok(SignedA1Batch {
-            manifestante_id: None,
-            signatures,
         })
     }
 }

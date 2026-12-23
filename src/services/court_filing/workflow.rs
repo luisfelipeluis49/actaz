@@ -12,13 +12,16 @@ use crate::services::court_filing::checklist::{compute_manifest_sha256, evaluate
 
 use super::workflow_helpers::{
     check_revision, classify_cnj_fields, ensure_confirmable, insert_attachment_row, insert_package_row,
-    invalidate_confirmation, load_attachable_document, load_preflight_attachments, lock_package, log_package_event,
-    next_attachment_position, parse_package_cnj_digits, prepare_attachment_label, prepare_stored_metadata,
-    reject_submitting, reject_terminal, resolve_attachment_label, resolve_cnj_input, validate_create_input,
+    invalidate_confirmation, load_attachable_document, load_preflight_attachments,
+    lock_case_and_package_checking_blockers_tx, lock_package, log_package_event, next_attachment_position,
+    parse_package_cnj_digits, prepare_attachment_label, prepare_stored_metadata, reject_submitting, reject_terminal,
+    resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
-use super::workflow_recovery::has_unresolved_case_handoff_tx;
-pub use super::workflow_submit::{SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_timeout};
+pub use super::workflow_submit::{
+    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_timeout,
+    submit_filing_with_timeouts,
+};
 
 pub struct CreatePackageInput {
     pub title: String,
@@ -220,6 +223,7 @@ pub async fn confirm_package(
         confirm_package_tx(
             tx,
             package.firm_id,
+            package.legal_case_id,
             package.id,
             actor.id,
             expected_revision,
@@ -243,17 +247,17 @@ pub async fn confirm_package(
 async fn confirm_package_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
+    legal_case_id: i64,
     package_id: i64,
     actor_id: i64,
     expected_revision: i64,
     double_check_override: Option<bool>,
 ) -> laravel::Result<(String, bool)> {
-    let locked = lock_package(tx, firm_id, package_id).await?;
+    let locked = lock_case_and_package_checking_blockers_tx(tx, firm_id, legal_case_id, package_id).await?;
     reject_terminal(&locked)?;
     reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
     ensure_confirmable(&locked)?;
-    ensure_no_unresolved_case_handoff(tx, &locked).await?;
     let cnj_digits = parse_package_cnj_digits(&locked)?;
     let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
     let manifest = compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &attachments);
@@ -275,16 +279,6 @@ async fn confirm_package_tx(
     .update()
     .await?;
     Ok((manifest, require_double))
-}
-
-async fn ensure_no_unresolved_case_handoff(tx: &mut Transaction<'_>, locked: &FilingPackage) -> laravel::Result<()> {
-    if has_unresolved_case_handoff_tx(tx, locked.firm_id, locked.legal_case_id, locked.id).await? {
-        return Err(invalid(
-            "handoff",
-            "Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal (inclusive cancelado). Registre a conferência no tribunal antes de confirmar este pacote.",
-        ));
-    }
-    Ok(())
 }
 
 pub async fn double_check_package(
@@ -366,6 +360,12 @@ pub async fn cancel_package(
         reject_terminal(&locked)?;
         reject_submitting(&locked)?;
         check_revision(&locked, expected_revision)?;
+        if locked.handoff_requires_court_check && locked.protocol_number_encrypted.is_some() {
+            return Err(invalid(
+                "status",
+                "Este pacote já recebeu um número de protocolo do tribunal e não pode ser cancelado. Confira no tribunal e registre o comprovante manualmente.",
+            ));
+        }
         tx.query("UPDATE filing_packages SET status = $1, revision = revision + 1, updated_at = NOW() WHERE firm_id = $2 AND id = $3")
             .bind(STATUS_CANCELLED)
             .bind(locked.firm_id)

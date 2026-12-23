@@ -12,6 +12,7 @@ use app::services::court_filing::{
 };
 use laravel::db;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::{ToSpan, civil};
 use serde_json::json;
@@ -147,6 +148,8 @@ async fn late_reply_after_sweep_keeps_protocol_and_never_marks_deadline_filed(
     };
     assert_eq!(error_code, "late_reply_after_sweep");
     assert_eq!(late_pkg.protocol_number_text().as_deref(), Some("MNI-LATE-44"));
+    assert!(late_pkg.filing_proof_id.is_some());
+    assert!(late_pkg.receipt_vault_document_id.is_some());
     assert_eq!(
         Deadline::find_or_fail(deadline.id).await?.workflow(),
         WorkflowStatus::InProgress
@@ -176,8 +179,7 @@ async fn cancelling_flagged_package_blocks_new_package_confirmation_until_court_
         .acting_as(&fx.lawyer)
         .header("x-inertia", "true")
         .await;
-    show.assert_status(200);
-    assert!(show.text().contains("\"case_unresolved_handoff\""));
+    assert_blocking_package_in_show(&show, flagged.id)?;
 
     app.post(format!(
         "/erp/juridico/peticionamento/{}/confirmar-conferencia-tribunal",
@@ -190,6 +192,16 @@ async fn cancelling_flagged_package_blocks_new_package_confirmation_until_court_
 
     let confirmed2 = confirm_package(&pkg2, &fx.lawyer, pkg2.revision, true, None).await?;
     assert_eq!(confirmed2.status, "confirmed");
+    Ok(())
+}
+
+fn assert_blocking_package_in_show(resp: &TestResponse, expected_id: i64) -> laravel::Result<()> {
+    resp.assert_status(200);
+    let body: serde_json::Value = serde_json::from_str(&resp.text())?;
+    assert_eq!(
+        body["props"]["package"]["case_unresolved_handoff"]["package_id"],
+        json!(expected_id)
+    );
     Ok(())
 }
 

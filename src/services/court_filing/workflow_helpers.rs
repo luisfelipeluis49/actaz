@@ -5,8 +5,9 @@ use laravel::db::Transaction;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
-    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_HANDOFF_REQUIRED,
-    STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
+    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_CANCELLED, STATUS_DRAFT,
+    STATUS_FILED, STATUS_HANDOFF_REQUIRED, STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING,
+    SealedFilingPackageMetadata,
 };
 use crate::models::{
     Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
@@ -24,6 +25,69 @@ pub(super) struct StoredMetadata {
     pub sealed_metadata_encrypted: Option<String>,
 }
 
+/// Lock order invariant across `court_filing`: whenever a transaction locks both `legal_cases`
+/// and `filing_packages`, it MUST lock the `legal_cases` row (`FOR UPDATE`, firm-scoped) FIRST,
+/// and then lock `filing_packages` (`FOR UPDATE`). No transaction ever locks `legal_cases` after
+/// `filing_packages`.
+pub(super) async fn lock_case_and_package_checking_blockers_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    legal_case_id: i64,
+    package_id: i64,
+) -> laravel::Result<FilingPackage> {
+    let case_exists = tx
+        .query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(legal_case_id)
+        .scalar::<i64>()
+        .await?;
+    if case_exists.is_none() {
+        return Err(laravel::abort(404));
+    }
+    let locked = lock_package(tx, firm_id, package_id).await?;
+    if locked.legal_case_id != legal_case_id {
+        return Err(laravel::abort(404));
+    }
+    ensure_no_other_case_blocker_tx(tx, firm_id, legal_case_id, package_id).await?;
+    Ok(locked)
+}
+
+async fn ensure_no_other_case_blocker_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    legal_case_id: i64,
+    exclude_package_id: i64,
+) -> laravel::Result<()> {
+    let blocker_status = tx
+        .query(
+            "SELECT status FROM filing_packages
+             WHERE firm_id = $1 AND legal_case_id = $2 AND id <> $3
+               AND (
+                 (handoff_requires_court_check = TRUE AND status <> $4)
+                 OR status = $5
+               )
+             LIMIT 1",
+        )
+        .bind(firm_id)
+        .bind(legal_case_id)
+        .bind(exclude_package_id)
+        .bind(STATUS_FILED)
+        .bind(STATUS_SUBMITTING)
+        .scalar::<String>()
+        .await?;
+    match blocker_status.as_deref() {
+        Some(STATUS_SUBMITTING) => Err(invalid(
+            "handoff",
+            "Este processo já possui outro pacote em protocolo no momento. Aguarde a conclusão antes de continuar.",
+        )),
+        Some(_) => Err(invalid(
+            "handoff",
+            "Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal (inclusive cancelado). Registre a conferência no tribunal antes de continuar.",
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(super) async fn lock_package(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -37,6 +101,14 @@ pub(super) async fn lock_package(
         .into_iter()
         .next()
         .ok_or_else(|| laravel::abort(404))
+}
+
+/// Legacy recovery escape hatch: a package that was cancelled while still holding a court-returned
+/// protocol number and pending court check may still record its manual receipt to unblock the case.
+pub(super) fn is_cancelled_protocol_recovery(package: &FilingPackage) -> bool {
+    package.status == STATUS_CANCELLED
+        && package.handoff_requires_court_check
+        && package.protocol_number_encrypted.is_some()
 }
 
 pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {
@@ -139,6 +211,30 @@ pub(super) async fn log_package_event(
         Some(package_id),
         metadata,
     )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn insert_activity_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    actor_id: i64,
+    action: &str,
+    subject_type: &str,
+    subject_id: i64,
+    metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO activity_log (firm_id, user_id, action, subject_type, subject_id, subject_key, metadata, created_at)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, NOW())",
+    )
+    .bind(firm_id)
+    .bind(actor_id)
+    .bind(action)
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(metadata)
+    .insert()
     .await?;
     Ok(())
 }

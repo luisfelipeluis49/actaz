@@ -380,6 +380,62 @@ await test('court-check clearance on cancelled package, case-level handoff block
     assert.match(text('[data-attempt-id="7"]') ?? '', /Recuperação automática \(sistema\)/);
 });
 
+await test('review round 3: hides cancel with saved protocol, allows legacy cancelled recovery, no abaixo without receipt form, own notice over other-package notice', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+
+    // Cancel button is hidden on flagged package with saved protocol; savedProtocolNotice drops "falha ao arquivar".
+    await renderShow(
+        { ...READY, status: 'handoff_required', handoff_requires_court_check: true, protocol_number: 'MNI-PROTO-1' },
+        { bot_filing: noChannels },
+    );
+    assert.equal(Boolean(buttonByText('Cancelar pacote')), false);
+    assert.doesNotMatch(text('[data-filing="handoff-protocol"]') ?? '', /falha ao arquivar/i);
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /anexe o comprovante abaixo/i);
+
+    // Legacy cancelled + flagged + saved protocol renders receipt form for recovery and hides court-check form.
+    await renderShow(
+        { ...READY, status: 'cancelled', handoff_requires_court_check: true, protocol_number: 'MNI-LEGACY-2' },
+        { bot_filing: noChannels },
+    );
+    assert.equal(Boolean(buttonByText('Cancelar pacote')), false);
+    assert.equal(Boolean($('[data-filing="court-check-form"]')), false);
+    assert.ok(Boolean($('[data-filing="receipt-form"]')));
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-LEGACY-2/);
+
+    // When no receipt form is drawn (draft, awaiting double check, or read-only), "abaixo" receipt cues never appear.
+    for (const [label, pkg, extra] of [
+        ['draft-flagged', { ...READY, status: 'draft', handoff_requires_court_check: true }, {}],
+        [
+            'draft-protocol',
+            { ...READY, status: 'draft', handoff_requires_court_check: true, protocol_number: 'MNI-DRAFT-3' },
+            {},
+        ],
+        [
+            'handoff-readonly',
+            { ...READY, status: 'handoff_required', handoff_requires_court_check: true, protocol_number: 'MNI-RO-4' },
+            { can_manage: false },
+        ],
+    ]) {
+        await renderShow(pkg, { bot_filing: noChannels, ...extra });
+        assert.equal(Boolean($('[data-filing="receipt-form"]')), false, label);
+        assert.doesNotMatch(document.body.textContent, /comprovante abaixo/i, label);
+    }
+
+    // When this package's own flag AND another package's handoff are both set, BotFilingPanel shows THIS package's notice above its own court-check form.
+    await renderShow(
+        {
+            ...READY,
+            status: 'handoff_required',
+            handoff_requires_court_check: true,
+            case_unresolved_handoff: { package_id: 99, status: 'handoff_required', protocol_number: null },
+        },
+        { bot_filing: noChannels },
+    );
+    assert.ok(Boolean($('[data-filing="court-check-form"]')));
+    assert.match(text('[data-filing="bot-handoff"]') ?? '', /envio anterior não teve confirmação conclusiva/i);
+    assert.doesNotMatch(text('[data-filing="bot-handoff"]') ?? '', /outro pacote/i);
+});
+
 await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {
     const source = await readFile(readRepoFile('resources/js/layouts/erp/nav.ts'), 'utf8');
     assert.match(

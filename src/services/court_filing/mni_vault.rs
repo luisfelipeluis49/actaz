@@ -46,14 +46,14 @@ pub async fn load_verified_mni_documents(
         let doc = load_one_document(request, att, &mut running_bytes).await?;
         documents.push(doc);
     }
-    let manifestante_id = attach_a1_signatures(&mut documents, signing)?;
+    let manifestante_id = attach_a1_signatures(&mut documents, signing).await?;
     Ok(VerifiedMniPackage {
         manifestante_id,
         documents,
     })
 }
 
-fn attach_a1_signatures(
+async fn attach_a1_signatures(
     documents: &mut [MniDocumentPayload],
     signing: Option<&A1SigningContext<'_>>,
 ) -> Result<Option<String>, CourtFilerError> {
@@ -64,6 +64,7 @@ fn attach_a1_signatures(
     let batch = ctx
         .provider
         .sign_documents(ctx.pfx, ctx.pin, &slices, ctx.signed_at_mni)
+        .await
         .map_err(|code| CourtFilerError::failure(code, false))?;
     if batch.signatures.len() != documents.len() {
         return Err(CourtFilerError::failure("a1_sign_failed", false));

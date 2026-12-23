@@ -1,14 +1,14 @@
-//! Atomic claim & confirmation verification helpers for `workflow_submit` (#212, #436).
+//! Atomic filing-package claim transaction and confirmation verification (#212, #436, ADR 0079).
 
 use laravel::db::{self, Transaction};
-use laravel::time::{Timestamp, ToSpan};
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{STATUS_CONFIRMED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING};
 use crate::models::{FilingPackage, FilingPackageAttachment, User};
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, compute_manifest_sha256};
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, load_attachment_rows, lock_package, parse_package_cnj_digits, reject_submitting, reject_terminal,
+    check_revision, is_cancelled_protocol_recovery, load_attachment_rows, lock_case_and_package_checking_blockers_tx,
+    lock_package, parse_package_cnj_digits, reject_submitting, reject_terminal,
 };
 use crate::services::court_filing::{FilingAttachmentSpec, FilingRequest, ManualReceiptInput};
 
@@ -17,27 +17,6 @@ pub(super) struct ClaimedSubmission {
     pub claimed_revision: i64,
     pub previous_status: String,
     pub channel: &'static str,
-}
-
-pub(super) fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
-    if filed_at > laravel::now().timestamp() + 1.minute() {
-        return Err(invalid(
-            "filed_at",
-            "A data e hora do protocolo não podem estar no futuro.",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_protocol_number(raw: &str) -> laravel::Result<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 120 {
-        return Err(invalid(
-            "protocol_number",
-            "Informe um número de protocolo válido (até 120 caracteres).",
-        ));
-    }
-    Ok(trimmed)
 }
 
 pub(super) async fn prepare_filing_request(
@@ -63,6 +42,7 @@ pub(super) async fn prepare_filing_request(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn prepare_filing_request_tx(
     tx: &mut Transaction<'_>,
     package: &FilingPackage,
@@ -72,14 +52,10 @@ async fn prepare_filing_request_tx(
     channel: &'static str,
     manual_receipt: Option<ManualReceiptInput>,
 ) -> laravel::Result<ClaimedSubmission> {
-    let locked = lock_package(tx, package.firm_id, package.id).await?;
-    reject_terminal(&locked)?;
-    reject_submitting(&locked)?;
-    check_revision(&locked, expected_revision)?;
-    let (confirmed_by, confirmation_sha) = verify_confirmation(&locked, actor, channel == "manual")?;
-    let cnj_digits = parse_package_cnj_digits(&locked)?;
-    let rows = load_attachment_rows(tx, locked.firm_id, locked.id).await?;
-    verify_manifest_unchanged(&locked, &cnj_digits, &rows, &confirmation_sha)?;
+    let is_manual = channel == "manual";
+    let (locked, legacy_recovery) = lock_for_claim_tx(tx, package, expected_revision, is_manual).await?;
+    let (confirmed_by, confirmation_sha, cnj_digits, rows) =
+        verify_and_load_manifest_tx(tx, &locked, actor, is_manual, legacy_recovery).await?;
     let previous_status = locked.status.clone();
     let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
     let request = build_filing_request(
@@ -99,12 +75,35 @@ async fn prepare_filing_request_tx(
     })
 }
 
-fn verify_manifest_unchanged(
+async fn lock_for_claim_tx(
+    tx: &mut Transaction<'_>,
+    package: &FilingPackage,
+    expected_revision: i64,
+    is_manual: bool,
+) -> laravel::Result<(FilingPackage, bool)> {
+    let locked = if is_manual {
+        lock_package(tx, package.firm_id, package.id).await?
+    } else {
+        lock_case_and_package_checking_blockers_tx(tx, package.firm_id, package.legal_case_id, package.id).await?
+    };
+    let legacy_recovery = is_manual && is_cancelled_protocol_recovery(&locked);
+    if !legacy_recovery {
+        reject_terminal(&locked)?;
+    }
+    reject_submitting(&locked)?;
+    check_revision(&locked, expected_revision)?;
+    Ok((locked, legacy_recovery))
+}
+
+async fn verify_and_load_manifest_tx(
+    tx: &mut Transaction<'_>,
     locked: &FilingPackage,
-    cnj_digits: &str,
-    rows: &[FilingPackageAttachment],
-    confirmation_sha: &str,
-) -> laravel::Result<()> {
+    actor: &User,
+    is_manual: bool,
+    legacy_recovery: bool,
+) -> laravel::Result<(i64, String, String, Vec<FilingPackageAttachment>)> {
+    let cnj_digits = parse_package_cnj_digits(locked)?;
+    let rows = load_attachment_rows(tx, locked.firm_id, locked.id).await?;
     let preflight: Vec<PreflightAttachmentInput> = rows
         .iter()
         .map(|row| PreflightAttachmentInput {
@@ -115,13 +114,20 @@ fn verify_manifest_unchanged(
             document_sha256: row.document_sha256.clone(),
         })
         .collect();
-    if compute_manifest_sha256(cnj_digits, &locked.court_code, &locked.petition_kind, &preflight) != confirmation_sha {
+    let manifest = compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &preflight);
+    if legacy_recovery {
+        let confirmed_by = locked.confirmed_by_user_id.unwrap_or(actor.id);
+        let sha = locked.confirmation_sha256.clone().unwrap_or(manifest);
+        return Ok((confirmed_by, sha, cnj_digits, rows));
+    }
+    let (confirmed_by, confirmation_sha) = verify_confirmation(locked, actor, is_manual)?;
+    if manifest != confirmation_sha {
         return Err(invalid(
             "confirmation",
             "O pacote foi alterado após a confirmação. Execute nova conferência e confirme novamente.",
         ));
     }
-    Ok(())
+    Ok((confirmed_by, confirmation_sha, cnj_digits, rows))
 }
 
 async fn claim_submitting_tx(
@@ -154,15 +160,19 @@ fn build_filing_request(
 ) -> FilingRequest {
     let specs = attachments
         .into_iter()
-        .map(|a| FilingAttachmentSpec {
-            vault_document_id: a.vault_document_id,
-            position: a.position,
-            role: a.role,
-            label: a.resolved_label(),
-            is_sealed: a.sealed_label_encrypted.is_some(),
-            document_sha256: a.document_sha256,
-            size_bytes: a.size_bytes,
-            mime_type: a.mime_type,
+        .map(|a| {
+            let label = a.resolved_label();
+            let is_sealed = a.sealed_label_encrypted.is_some();
+            FilingAttachmentSpec {
+                vault_document_id: a.vault_document_id,
+                position: a.position,
+                role: a.role,
+                label,
+                is_sealed,
+                document_sha256: a.document_sha256,
+                size_bytes: a.size_bytes,
+                mime_type: a.mime_type,
+            }
         })
         .collect();
     FilingRequest {

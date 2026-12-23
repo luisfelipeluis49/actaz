@@ -16,7 +16,10 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
 
-use super::{AutoFilingFixture, enroll_test_a1, minimal_pdf, minimal_png, prepare_confirmed_package, setup_fixture};
+use super::{
+    AutoFilingFixture, enroll_test_a1, fixture_with_new_case, minimal_pdf, minimal_png, prepare_confirmed_package,
+    setup_fixture,
+};
 use crate::common::certs::{TaxIdExt, TestCertSpec, generate_pfx};
 
 const MOCK_HTTPS_MNI: &str = "https://mock-pje.example.test/pje/intercomunicacao";
@@ -208,10 +211,11 @@ async fn assert_live_handoff(
     max_bytes: usize,
     expected_code: &str,
 ) -> laravel::Result<()> {
-    let pkg = prepare_confirmed_package(fx, &fx.lawyer, expected_code).await?;
+    let case_fx = fixture_with_new_case(fx, false).await?;
+    let pkg = prepare_confirmed_package(&case_fx, &case_fx.lawyer, expected_code).await?;
     let http = client::fake().with(MOCK_HTTPS_MNI, client::response().status(status).body(body.to_string()));
-    let filer = build_mock_live_filer(fx.lawyer.id, cred_id, max_bytes);
-    let out = submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?;
+    let filer = build_mock_live_filer(case_fx.lawyer.id, cred_id, max_bytes);
+    let out = submit_filing(&pkg, &case_fx.legal_case, &case_fx.lawyer, pkg.revision, None, &filer).await?;
     let SubmitOutcome::HandoffRequired {
         package, error_code, ..
     } = out

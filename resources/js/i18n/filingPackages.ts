@@ -159,6 +159,8 @@ export const filingText = {
         needsPreflight: 'Execute e aprove a pré-checagem antes de confirmar o pacote.',
         handoff:
             'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
+        handoffNoForm:
+            'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de protocolar de novo.',
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
@@ -184,12 +186,17 @@ export const filingText = {
         title: 'Protocolo e comprovante',
         description:
             'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',
+        descriptionNoForm:
+            'Após a confirmação do pacote, protocolo e comprovante são registrados nesta seção para arquivamento no Cofre.',
         handoffDescription:
             'Confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, informe o número e anexe o comprovante abaixo para arquivá-los no Cofre.',
+        handoffDescriptionNoForm: 'Confira no tribunal antes de protocolar de novo.',
         submittingDescription:
             'Envio em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
-        savedProtocolNotice: (protocol: string) =>
-            `O tribunal retornou o protocolo ${protocol}, mas houve falha ao arquivar o comprovante. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`,
+        savedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
+            hasReceiptForm
+                ? `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`
+                : `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',

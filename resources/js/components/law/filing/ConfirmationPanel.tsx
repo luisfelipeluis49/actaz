@@ -9,6 +9,7 @@ import {
     awaitingDoubleCheck,
     canApproveDoubleCheck,
     canConfirm,
+    canRecordManualReceipt,
     type FilingAccess,
     isConfirmer,
     isTerminal,
@@ -173,7 +174,7 @@ function CourtCheckRecord({ pkg }: { pkg: PackageDetail }) {
     );
 }
 
-function Guidance({ pkg }: { pkg: PackageDetail }) {
+function Guidance({ pkg, hasReceiptForm }: { pkg: PackageDetail; hasReceiptForm: boolean }) {
     if (!isTerminal(pkg.status) && pkg.case_unresolved_handoff) {
         return (
             <Notice tone="warning" data-filing="case-unresolved-handoff">
@@ -184,7 +185,9 @@ function Guidance({ pkg }: { pkg: PackageDetail }) {
             </Notice>
         );
     }
-    if (pkg.status === 'handoff_required') return <Notice tone="warning">{t.confirmation.handoff}</Notice>;
+    if (pkg.status === 'handoff_required') {
+        return <Notice tone="warning">{hasReceiptForm ? t.confirmation.handoff : t.confirmation.handoffNoForm}</Notice>;
+    }
     if (!pkg.preflight_passed && !isTerminal(pkg.status))
         return <Notice tone="neutral">{t.confirmation.needsPreflight}</Notice>;
     return null;
@@ -194,6 +197,7 @@ function Guidance({ pkg }: { pkg: PackageDetail }) {
 export default function ConfirmationPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
     const showDouble = pkg.double_check_required && (awaitingDoubleCheck(pkg) || Boolean(pkg.double_checked_at));
     const allowConfirm = canConfirm(pkg, access) && !pkg.case_unresolved_handoff;
+    const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard
             id="filing-confirmation"
@@ -201,7 +205,7 @@ export default function ConfirmationPanel({ pkg, access }: { pkg: PackageDetail;
             description={t.confirmation.description}
             className="space-y-4"
         >
-            <Guidance pkg={pkg} />
+            <Guidance pkg={pkg} hasReceiptForm={hasReceiptForm} />
             {pkg.confirmed_at && <ConfirmationRecord pkg={pkg} />}
             {pkg.court_checked_at && <CourtCheckRecord pkg={pkg} />}
             {allowConfirm && <ConfirmForm pkg={pkg} />}

@@ -28,6 +28,7 @@ pub mod reseal;
 pub mod rotation;
 pub mod workflow;
 mod workflow_claim;
+mod workflow_errors;
 mod workflow_helpers;
 mod workflow_receipt;
 pub mod workflow_recovery;
@@ -66,9 +67,9 @@ pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, sh
 pub use reseal::reseal_for_case;
 pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
-    AttachDocumentInput, CreatePackageInput, SUBMIT_TIMEOUT_SECS, SubmitOutcome, attach_document, cancel_package,
-    confirm_package, create_package, double_check_package, remove_attachment, run_preflight, submit_filing,
-    submit_filing_with_timeout,
+    AttachDocumentInput, CreatePackageInput, RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome,
+    attach_document, cancel_package, confirm_package, create_package, double_check_package, remove_attachment,
+    run_preflight, submit_filing, submit_filing_with_timeout, submit_filing_with_timeouts,
 };
 pub use workflow_recovery::{
     STALE_SUBMITTING_MINUTES, UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,

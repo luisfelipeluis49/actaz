@@ -92,8 +92,8 @@ impl LiveMniTransport {
         Ok(())
     }
 
-    fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
-        let identity = self.prepare_identity(client_auth)?;
+    async fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
+        let identity = self.prepare_identity(client_auth).await?;
         let client = Client::new()
             .connect_timeout(CONNECT_TIMEOUT_SECS.seconds())
             .timeout(REQUEST_TIMEOUT_SECS.seconds())
@@ -107,7 +107,10 @@ impl LiveMniTransport {
         Ok(client)
     }
 
-    fn prepare_identity(&self, client_auth: MniClientAuth) -> Result<Option<reqwest::Identity>, MniTransportError> {
+    async fn prepare_identity(
+        &self,
+        client_auth: MniClientAuth,
+    ) -> Result<Option<reqwest::Identity>, MniTransportError> {
         let MniClientAuth::A1Pfx { pfx, pin } = client_auth else {
             return Err(MniTransportError::PreSend {
                 code: "cloud_a3_unconfigured",
@@ -116,6 +119,7 @@ impl LiveMniTransport {
         };
         self.cert_provider
             .prepare_mtls_identity(&pfx, &pin)
+            .await
             .map_err(|code| MniTransportError::PreSend { code, retryable: false })
     }
 
@@ -126,7 +130,7 @@ impl LiveMniTransport {
         client_auth: MniClientAuth,
     ) -> Result<MniResponse, MniTransportError> {
         self.check_endpoint_allowed(endpoint)?;
-        let http = self.build_http_client(client_auth)?;
+        let http = self.build_http_client(client_auth).await?;
         let response = http
             .post(endpoint)
             .redact_url()

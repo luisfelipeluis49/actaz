@@ -14,7 +14,7 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::json;
 
-use super::{enroll_test_a1, minimal_pdf, prepare_confirmed_package, setup_fixture};
+use super::{enroll_test_a1, fixture_with_new_case, minimal_pdf, prepare_confirmed_package, setup_fixture};
 
 const MOCK_MNI_URL: &str = "https://mock-pje.example.test/pje/intercomunicacao";
 
@@ -162,8 +162,9 @@ async fn empty_protocol_and_invalid_timestamp_hand_off_never_file(_app: Applicat
     .await?;
     assert_eq!(empty_pkg.protocol_number_text(), None);
 
+    let fx_future = fixture_with_new_case(&fx, false).await?;
     let future_pkg = assert_stub_handoff(
-        &fx,
+        &fx_future,
         "Pacote Data Futura",
         "MNI-2026-FUTURO",
         laravel::now().timestamp() + 10.minutes(),
