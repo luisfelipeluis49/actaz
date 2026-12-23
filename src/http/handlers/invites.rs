@@ -7,7 +7,7 @@ use laravel::validation::invalid;
 use crate::http::handlers::auth as auth_handlers;
 use crate::models::{Firm, User};
 use crate::services::security_hardening::{
-    check_login_locked, clear_login_attempts, record_failed_login, user_has_enabled_2fa,
+    REMEMBERED_BY, check_login_locked, clear_login_attempts, record_failed_login, user_has_enabled_2fa,
 };
 use crate::services::user_lifecycle;
 
@@ -130,6 +130,7 @@ pub async fn store(auth: Auth<User>, Params(token): Params<String>, request: Req
     let user = user_lifecycle::accept_new_user_invite(&token, input.name.as_deref(), &input.password).await?;
     auth.login(&user).await?;
     if let Ok(session) = request.session() {
+        session.forget(REMEMBERED_BY);
         session.put("current_firm_id", membership.firm_id);
     }
     Ok(Redirect::to("/erp").with("status", "Convite aceito! Bem-vindo ao escritório."))

@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{Firm, FirmPolicy, FirmUser, InAppNotification, Profile, User};
+use crate::services::security_hardening::note_remember_token;
 
 pub struct HandleInertiaRequests;
 
@@ -18,13 +19,14 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 
 /// The signed-in user and their active membership; a user without one is shown as signed out.
+///
+/// Every `web` request loads its user here first, which opens a session when it carries only the remember cookie.
 async fn signed_in_member(request: &Request) -> laravel::Result<(Option<User>, Option<FirmUser>)> {
-    let raw_user = request
-        .user::<User>()
-        .await
-        .ok()
-        .flatten()
-        .filter(|u| u.deleted_at.is_none());
+    let loaded = request.user::<User>().await.ok().flatten();
+    if let (Some(user), Ok(session)) = (&loaded, request.session()) {
+        note_remember_token(session, user);
+    }
+    let raw_user = loaded.filter(|u| u.deleted_at.is_none());
     let membership = match &raw_user {
         Some(user) => FirmUser::active_for_user(user.id).await?,
         None => None,
