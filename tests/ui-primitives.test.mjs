@@ -341,7 +341,7 @@ function fakeLayout(anchor) {
         [root, 'clientHeight', { value: 300 }],
     ].map(([target, name, how]) => {
         const before = Object.getOwnPropertyDescriptor(target, name);
-        Object.defineProperty(target, name, { ...how, configurable: true });
+        Object.defineProperty(target, name, Object.assign(how, { configurable: true }));
         return () => (before ? Object.defineProperty(target, name, before) : delete target[name]);
     });
     return { size, restore: () => layout.forEach((undo) => undo()) };

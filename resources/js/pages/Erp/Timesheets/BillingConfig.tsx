@@ -1,4 +1,5 @@
 import { Form, Head, Link } from '@inertiajs/react';
+import { AgreedFeeInfo } from '../../../components/finance/AgreedFeeInfo';
 import { Notice } from '../../../components/finance/part-b/Notice';
 import { Button, Card, FormField, Input, Select } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -25,7 +26,7 @@ function BandOverrides({ bands, overrides }: { bands: Band[]; overrides: Overrid
         <fieldset className="space-y-3">
             <legend className="font-semibold text-foreground">Tarifas contratadas por faixa (centavos por hora)</legend>
             {bands.map((band) => (
-                <FormField key={band.id} label={band.name}>
+                <FormField key={band.id} label={band.name} aside={<AgreedFeeInfo />}>
                     <Input
                         className="h-12 text-base"
                         inputMode="numeric"
@@ -49,7 +50,7 @@ function ModeFields({ config }: { config: Config }) {
                     options={modeOptions}
                 />
             </FormField>
-            <FormField label="Tarifa blended (centavos por hora)">
+            <FormField label="Tarifa blended (centavos por hora)" aside={<AgreedFeeInfo />}>
                 <Input
                     className="h-12 text-base"
                     inputMode="numeric"

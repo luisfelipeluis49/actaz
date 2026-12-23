@@ -166,7 +166,8 @@ pub async fn billing_config(
     let overrides = query!("SELECT rate_band_id, rate_cents::text AS rate_cents FROM case_rate_overrides WHERE firm_id = {ctx.firm.id} AND legal_case_id = {case_id}")
         .select_as::<RateOverrideProp>().await?;
     let warning = report_warning(ctx.firm.id, case_id).await?;
-    Ok(inertia::render("Erp/Timesheets/BillingConfig", props! { firm => ctx.firm, legal_case => case, config => config, bands => bands, overrides => overrides, warning => warning })
+    let fee_tax_notice = nfse::fee_tax_notice(ctx.firm.id).await?;
+    Ok(inertia::render("Erp/Timesheets/BillingConfig", props! { firm => ctx.firm, legal_case => case, config => config, bands => bands, overrides => overrides, warning => warning, fee_tax_notice => fee_tax_notice })
         .without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))
 }
 

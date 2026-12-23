@@ -11,6 +11,11 @@ const React = await import('react');
 const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
 const load = (path, name) => bundle(`resources/js/components/${path}`, name, alias);
 const { AgreedFeeInfo } = await load('finance/AgreedFeeInfo.tsx', 'ui-agreed-fee-info');
+const { default: BillingConfig } = await bundle(
+    'resources/js/pages/Erp/Timesheets/BillingConfig.tsx',
+    'ui-agreed-fee-billing',
+    alias,
+);
 const { FeeFields } = await load('crm/proposals/FeeFields.tsx', 'ui-agreed-fee-proposal');
 
 const LABEL = 'CBS e IBS no valor combinado';
@@ -81,4 +86,16 @@ await test('in a proposal only the agreed amount has the button, outside its lab
         );
         await view.unmount();
     }
+});
+
+await test('the billing of a case has the button beside each contracted rate', async () => {
+    const bands = [
+        { id: 1, code: 'socio', name: 'Sócio' },
+        { id: 2, code: 'associado', name: 'Associado' },
+    ];
+    const props = { firm: { name: 'Escritório' }, legal_case: { id: 4, title: 'Caso' }, config: null, overrides: [] };
+    const view = await render(React.createElement(BillingConfig, { ...props, bands, warning: false }));
+    const labels = buttons(view).map((button) => button.parentElement.parentElement.querySelector('label').textContent);
+    assert.deepEqual(labels, ['Tarifa blended (centavos por hora)', 'Sócio', 'Associado']);
+    await view.unmount();
 });
