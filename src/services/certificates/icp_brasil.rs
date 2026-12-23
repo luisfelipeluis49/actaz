@@ -173,6 +173,38 @@ pub fn is_ca_certificate(der: &[u8]) -> bool {
         .is_some_and(|(_, bc)| bc.ca)
 }
 
+/// Orders `candidates` into `intermediate(s) -> root` by matching `issuer -> subject` starting from
+/// `leaf_der`. Unrelated certificates that do not link into the leaf's issuer chain are omitted.
+pub(crate) fn order_certificate_chain(leaf_der: &[u8], candidates: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let Some((mut cur_subject, mut cur_issuer)) = cert_subject_and_issuer_der(leaf_der) else {
+        return Vec::new();
+    };
+    let mut pool: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = candidates
+        .into_iter()
+        .filter_map(|der| {
+            let (subj, iss) = cert_subject_and_issuer_der(&der)?;
+            Some((der, subj, iss))
+        })
+        .collect();
+    let mut ordered = Vec::new();
+    while cur_issuer != cur_subject {
+        let Some(pos) = pool.iter().position(|(_, subj, _)| *subj == cur_issuer) else {
+            break;
+        };
+        let (next_der, next_subj, next_iss) = pool.remove(pos);
+        ordered.push(next_der);
+        cur_subject = next_subj;
+        cur_issuer = next_iss;
+    }
+    ordered
+}
+
+fn cert_subject_and_issuer_der(cert_der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let cert = Certificate::from_der(cert_der).ok()?;
+    let tbs = cert.tbs_certificate();
+    Some((tbs.subject().to_der().ok()?, tbs.issuer().to_der().ok()?))
+}
+
 fn validate_icp_brasil_shape(cert: &Certificate) -> Result<(), CertificateError> {
     let tbs = cert.tbs_certificate();
     if tbs.version() != Version::V3 {

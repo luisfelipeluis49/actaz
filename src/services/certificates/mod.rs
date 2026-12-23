@@ -10,7 +10,8 @@ pub mod error;
 pub mod icp_brasil;
 pub mod mtls;
 pub mod pfx;
-mod pfx_guard;
+mod pfx_decode;
+mod pfx_pbe;
 pub mod secret;
 pub mod xmldsig;
 
@@ -22,6 +23,6 @@ pub use envelope::{
 pub use error::{CertificateError, IcpBrasilViolation};
 pub use icp_brasil::{CertificateInfo, IcpBrasilTaxId, OID_ICP_BRASIL_CNPJ, OID_ICP_BRASIL_PF_DATA};
 pub use mtls::{build_reqwest_identity, mtls_client_builder};
-pub use pfx::{LoadedA1Certificate, MAX_PFX_BYTES};
+pub use pfx::{LoadedA1Certificate, MAX_PFX_BYTES, MAX_PFX_WAITERS, PfxOpenGate};
 pub use secret::{SecretBytes, SecretKey32, wipe_bytes};
 pub use xmldsig::{XmlSignatureAlgorithm, sign_xml_enveloped};

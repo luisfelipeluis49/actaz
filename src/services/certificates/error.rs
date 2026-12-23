@@ -29,6 +29,8 @@ pub enum CertificateError {
     UnsupportedPfxAlgorithm,
     #[error("PKCS#12 archive exceeds the maximum allowed key-derivation iteration limit")]
     ExcessiveKdfWork,
+    #[error("certificate opener is busy; try again shortly")]
+    Busy,
     #[error("malformed or unsupported PKCS#12 (.pfx/.p12) archive")]
     MalformedPfx,
     #[error("PKCS#12 archive does not contain a private key and matching leaf certificate")]
