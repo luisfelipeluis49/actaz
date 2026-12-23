@@ -243,9 +243,109 @@ pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFil
         .ok_or_else(|| CourtFilerError::failure("unsupported_court_endpoint", false))
 }
 
-/// True only when `url` exactly matches an enabled HTTPS entry in `PJE_MNI_ENDPOINTS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MniEnvironment {
+    Production,
+    Homologation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MniHomologationEndpointEntry {
+    pub court_code: &'static str,
+    pub court_name: &'static str,
+    pub instance: CourtInstance,
+    pub url: &'static str,
+    pub verified: bool,
+}
+
+impl MniHomologationEndpointEntry {
+    pub const fn is_enabled(&self) -> bool {
+        self.verified && !self.url.is_empty()
+    }
+}
+
+/// Separate environment switch for court homologation/training endpoints (#457).
+/// Completely independent of `PJE_MNI_ENABLED` and off by default.
+pub fn pje_mni_homologation_enabled() -> bool {
+    matches!(
+        std::env::var("PJE_MNI_HOMOLOGATION_ENABLED").as_deref(),
+        Ok("true" | "1" | "TRUE")
+    )
+}
+
+/// Separate allowlist of PJe MNI 2.2.2 **homologation / training** endpoints (#457).
+/// Never shared with `PJE_MNI_ENDPOINTS` (production); every entry stays disabled (`verified = false`)
+/// until its official homologation URL is verified against court documentation. TJSP stays excluded.
+///
+/// Audit date: 2026-12-23.
+pub const PJE_MNI_HOMOLOGATION_ENDPOINTS: &[MniHomologationEndpointEntry] = &[
+    MniHomologationEndpointEntry {
+        court_code: "4.01",
+        court_name: "TRF1 (Homologação)",
+        instance: CourtInstance::First,
+        url: "https://pje1g-homologacao.trf1.jus.br/pje/intercomunicacao",
+        verified: false,
+    },
+    MniHomologationEndpointEntry {
+        court_code: "4.03",
+        court_name: "TRF3 (Homologação)",
+        instance: CourtInstance::First,
+        url: "https://pje1g-homologacao.trf3.jus.br/pje/intercomunicacao",
+        verified: false,
+    },
+    MniHomologationEndpointEntry {
+        court_code: "5.02",
+        court_name: "TRT2 (Homologação)",
+        instance: CourtInstance::First,
+        url: "https://pje-homologacao.trt2.jus.br/primeirograu/intercomunicacao",
+        verified: false,
+    },
+    MniHomologationEndpointEntry {
+        court_code: "8.07",
+        court_name: "TJDFT (Homologação)",
+        instance: CourtInstance::First,
+        url: "https://pje-homologacao.tjdft.jus.br/pje/intercomunicacao",
+        verified: false,
+    },
+    MniHomologationEndpointEntry {
+        court_code: "8.19",
+        court_name: "TJRJ (Homologação)",
+        instance: CourtInstance::First,
+        url: "https://www12-homologacao.tjrj.jus.br/mni/Servico.svc",
+        verified: false,
+    },
+];
+
+pub fn all_homologation_endpoints() -> &'static [MniHomologationEndpointEntry] {
+    PJE_MNI_HOMOLOGATION_ENDPOINTS
+}
+
+pub fn verified_homologation_endpoint_for_court_instance(
+    court_code: &str,
+    instance: CourtInstance,
+) -> Option<&'static str> {
+    let trimmed = court_code.trim();
+    PJE_MNI_HOMOLOGATION_ENDPOINTS
+        .iter()
+        .find(|e| e.court_code == trimmed && e.instance == instance && e.is_enabled() && e.url.starts_with("https://"))
+        .map(|e| e.url)
+}
+
+/// True only when `url` exactly matches a verified HTTPS entry in `PJE_MNI_HOMOLOGATION_ENDPOINTS`
+/// and NEVER matches any production endpoint URL.
+pub fn is_allowlisted_homologation_endpoint(url: &str) -> bool {
+    url.starts_with("https://")
+        && !PJE_MNI_ENDPOINTS.iter().any(|p| p.url == url)
+        && PJE_MNI_HOMOLOGATION_ENDPOINTS
+            .iter()
+            .any(|e| e.is_enabled() && e.url == url)
+}
+
+/// True only when `url` exactly matches an enabled HTTPS entry in `PJE_MNI_ENDPOINTS`
+/// and NEVER matches any homologation endpoint URL.
 pub fn is_allowlisted_endpoint(url: &str) -> bool {
     url.starts_with("https://")
+        && !PJE_MNI_HOMOLOGATION_ENDPOINTS.iter().any(|h| h.url == url)
         && PJE_MNI_ENDPOINTS
             .iter()
             .any(|entry| entry.is_enabled() && entry.url == url)
@@ -279,6 +379,31 @@ mod tests {
             );
             assert!(verified_mni_endpoint_for_court_instance(entry.court_code, entry.instance).is_none());
             assert!(!is_allowlisted_endpoint(entry.url));
+            assert!(!is_allowlisted_homologation_endpoint(entry.url));
+        }
+    }
+
+    #[test]
+    fn homologation_entries_are_separate_from_production_and_disabled_by_default() {
+        for h in all_homologation_endpoints() {
+            assert_ne!(h.court_code, "8.26", "TJSP must stay excluded from homologation");
+            assert!(
+                h.url.starts_with("https://"),
+                "{} homologation must be https",
+                h.court_code
+            );
+            assert!(
+                !h.is_enabled(),
+                "{} homologation must stay off by default",
+                h.court_code
+            );
+            assert!(
+                !all_mni_endpoints().iter().any(|p| p.url == h.url),
+                "homologation URL {} must never equal a production URL",
+                h.url
+            );
+            assert!(!is_allowlisted_endpoint(h.url));
+            assert!(!is_allowlisted_homologation_endpoint(h.url));
         }
     }
 }

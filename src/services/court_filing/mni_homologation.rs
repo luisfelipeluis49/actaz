@@ -1,0 +1,228 @@
+//! Isolated PJe MNI 2.2.2 homologation (test) probe runner (#457).
+//!
+//! Structural isolation invariants:
+//! - Accepts ONLY `(court_code, instance, credential_id)` — never a `legal_case_id`,
+//!   `filing_package_id`, `deadline_id`, or `vault_document_id`.
+//! - Synthesizes 100% invented PDF bytes and a synthetic CNJ number; never reads any real case
+//!   or Vault document and never writes to `filing_packages`, `deadlines`, `filing_proofs`, or
+//!   `legal_cases`.
+//! - Gated behind `PJE_MNI_HOMOLOGATION_ENABLED` (separate from `PJE_MNI_ENABLED`) and
+//!   `PJE_MNI_HOMOLOGATION_ENDPOINTS` (separate from `PJE_MNI_ENDPOINTS`, all off by default).
+
+use serde::Serialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::models::deadline_workflow::invalid;
+use crate::models::filing_credential::{ACTION_MNI_AUTH, KIND_A1_PFX, OUTCOME_ERROR, OUTCOME_OK};
+use crate::models::{FilingCredentialPolicy, Firm, User, record_activity};
+use crate::services::court_filing::credentials::{self, SecretBytes};
+use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
+use crate::services::court_filing::mni_endpoints::{
+    CourtInstance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
+};
+use crate::services::court_filing::mni_schema::{
+    MniDocumentPayload, MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
+    tpu_document_code,
+};
+use crate::services::court_filing::mni_transport::LiveMniTransport;
+use crate::services::court_filing::pje_mni::{MniClientAuth, MniTransport, map_transport_error};
+
+const SYNTHETIC_HOMOLOGATION_PDF: &[u8] = b"%PDF-1.4\n% ActaZ Homologation Synthetic Test Document (no real case data)\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+
+#[derive(Clone, Debug)]
+pub struct HomologationProbeInput {
+    pub court_code: String,
+    pub instance: CourtInstance,
+    pub credential_id: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct HomologationProbeOutcome {
+    pub environment: &'static str,
+    pub court_code: String,
+    pub instance: &'static str,
+    pub accepted: bool,
+    pub protocol_number: Option<String>,
+    pub error_code: Option<String>,
+}
+
+/// Executes a synthetic homologation probe against a verified homologation court endpoint.
+/// Production entries are never reachable here and real case/package/deadline tables are never touched.
+pub async fn run_homologation_probe(
+    firm: &Firm,
+    actor: &User,
+    input: HomologationProbeInput,
+) -> laravel::Result<HomologationProbeOutcome> {
+    if !pje_mni_homologation_enabled() {
+        return Err(invalid(
+            "homologation",
+            "O ambiente de homologação PJe MNI está desabilitado neste servidor.",
+        ));
+    }
+    let endpoint =
+        verified_homologation_endpoint_for_court_instance(&input.court_code, input.instance).ok_or_else(|| {
+            invalid(
+                "court_code",
+                "Este tribunal não possui endpoint de homologação verificado para a instância selecionada.",
+            )
+        })?;
+    let cert_provider = IcpBrasilA1CertificateProvider;
+    let transport = LiveMniTransport::for_homologation(std::sync::Arc::new(cert_provider));
+    run_homologation_probe_with_transport(firm, actor, input, endpoint, &cert_provider, &transport).await
+}
+
+/// Offline-testable homologation probe using an explicit endpoint, certificate provider, and transport.
+/// Still enforces administrator + firm A1 opt-in + personal A1 credential and sends ONLY synthetic data.
+pub async fn run_homologation_probe_with_transport(
+    firm: &Firm,
+    actor: &User,
+    input: HomologationProbeInput,
+    endpoint: &str,
+    cert_provider: &dyn MniCertificateProvider,
+    transport: &dyn MniTransport,
+) -> laravel::Result<HomologationProbeOutcome> {
+    enforce_homologation_access(firm, actor).await?;
+    let credential = credentials::resolve_active_for_actor(firm.id, actor.id, Some(input.credential_id)).await?;
+    if credential.kind != KIND_A1_PFX {
+        return Err(invalid(
+            "credential_id",
+            "O teste de homologação requer um certificado A1 pessoal (e-CPF) ativo.",
+        ));
+    }
+    let (pfx, pin) = credentials::decrypt_a1_material(&credential)?;
+    let soap_xml = build_synthetic_homologation_soap(&input.court_code, &pfx, &pin, cert_provider).await?;
+    let res = transport
+        .send_manifestacao(endpoint, &soap_xml, MniClientAuth::A1Pfx { pfx, pin })
+        .await;
+    drop(soap_xml);
+    record_homologation_outcome(firm.id, actor.id, credential.id, &input, res).await
+}
+
+async fn enforce_homologation_access(firm: &Firm, actor: &User) -> laravel::Result<()> {
+    if !FilingCredentialPolicy::manage_a1_opt_in(actor, firm).await {
+        return Err(laravel::abort_with(
+            403,
+            "Somente administradores do escritório podem executar testes no ambiente de homologação.",
+        ));
+    }
+    if !firm.court_filing_a1_custody_enabled {
+        return Err(invalid(
+            "a1_custody",
+            "Habilite a custódia de certificado A1 para testar no ambiente de homologação.",
+        ));
+    }
+    Ok(())
+}
+
+async fn build_synthetic_homologation_soap(
+    court_code: &str,
+    pfx: &SecretBytes,
+    pin: &SecretBytes,
+    cert_provider: &dyn MniCertificateProvider,
+) -> laravel::Result<SecretBytes> {
+    let data_envio = format_mni_datetime(laravel::now().timestamp());
+    let batch = cert_provider
+        .sign_documents(pfx, pin, &[SYNTHETIC_HOMOLOGATION_PDF], &data_envio)
+        .await
+        .map_err(|code| invalid("credential_id", &format!("Falha ao preparar certificado A1 ({code}).")))?;
+    let doc = MniDocumentPayload {
+        id_documento: "1".to_string(),
+        id_documento_vinculado: None,
+        tipo_documento: tpu_document_code("manifestacao"),
+        mimetype: "application/pdf".to_string(),
+        nivel_sigilo: 0,
+        hash_sha256: hex::encode(Sha256::digest(SYNTHETIC_HOMOLOGATION_PDF)),
+        descricao: "Documento sintetico de homologacao ActaZ".to_string(),
+        bytes: SecretBytes::new(SYNTHETIC_HOMOLOGATION_PDF.to_vec()),
+        signature: batch.signatures.into_iter().next(),
+    };
+    let cnj = synthetic_homologation_cnj(court_code);
+    Ok(build_entregar_manifestacao_soap(&MniManifestacaoRequest {
+        id_manifestante: batch.manifestante_id.as_deref(),
+        senha_manifestante: None,
+        numero_processo: &cnj,
+        data_envio: &data_envio,
+        documents: &[doc],
+    }))
+}
+
+/// Builds a 20-digit synthetic CNJ number strictly for homologation probes (`0000000DD2026JTR0000`).
+pub fn synthetic_homologation_cnj(court_code: &str) -> String {
+    let mut parts = court_code.trim().split('.');
+    let j = parts
+        .next()
+        .filter(|s| s.len() == 1 && s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("5");
+    let tr = parts
+        .next()
+        .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("02");
+    let base = format!("00000002026{j}{tr}000000");
+    let rem = base.bytes().fold(0u64, |acc, b| (acc * 10 + u64::from(b - b'0')) % 97);
+    let dd = 98 - rem;
+    format!("0000000{dd:02}2026{j}{tr}0000")
+}
+
+async fn record_homologation_outcome(
+    firm_id: i64,
+    actor_id: i64,
+    credential_id: i64,
+    input: &HomologationProbeInput,
+    res: Result<crate::services::court_filing::MniResponse, crate::services::court_filing::MniTransportError>,
+) -> laravel::Result<HomologationProbeOutcome> {
+    let (outcome_str, outcome) = build_homologation_outcome(input, res);
+    credentials::append_usage_log(
+        firm_id,
+        Some(credential_id),
+        Some(actor_id),
+        None,
+        ACTION_MNI_AUTH,
+        outcome_str,
+        Some(&input.court_code),
+    )
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(actor_id),
+        "court_filing.homologation_probe",
+        Some("filing_credential"),
+        Some(credential_id),
+        json!({
+            "environment": "homologation",
+            "court_code": outcome.court_code,
+            "instance": outcome.instance,
+            "accepted": outcome.accepted,
+            "error_code": outcome.error_code,
+        }),
+    )
+    .await?;
+    Ok(outcome)
+}
+
+fn build_homologation_outcome(
+    input: &HomologationProbeInput,
+    res: Result<crate::services::court_filing::MniResponse, crate::services::court_filing::MniTransportError>,
+) -> (&'static str, HomologationProbeOutcome) {
+    let (outcome_str, accepted, protocol_number, error_code) = match res {
+        Ok(resp) => (OUTCOME_OK, true, Some(resp.protocol_number), None),
+        Err(err) => {
+            let mapped = map_transport_error(err);
+            (
+                OUTCOME_ERROR,
+                false,
+                mapped.protocol_number,
+                Some(mapped.code.to_string()),
+            )
+        }
+    };
+    let outcome = HomologationProbeOutcome {
+        environment: "homologation",
+        court_code: input.court_code.clone(),
+        instance: input.instance.as_str(),
+        accepted,
+        protocol_number,
+        error_code,
+    };
+    (outcome_str, outcome)
+}

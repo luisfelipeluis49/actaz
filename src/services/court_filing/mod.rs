@@ -18,6 +18,7 @@ pub mod fake;
 pub mod manual;
 pub mod mni_cert;
 pub mod mni_endpoints;
+pub mod mni_homologation;
 mod mni_mtom;
 pub mod mni_reply;
 mod mni_salvage;
@@ -55,9 +56,15 @@ pub use mni_cert::{
     SignedA1Batch,
 };
 pub use mni_endpoints::{
-    CourtInstance, MniEndpointEntry, PJE_MNI_ENDPOINTS, all_mni_endpoints, is_allowlisted_endpoint, mni_endpoint_entry,
-    mni_endpoint_entry_for_instance, mni_endpoint_for_court, mni_endpoint_for_court_instance,
+    CourtInstance, MniEndpointEntry, MniEnvironment, MniHomologationEndpointEntry, PJE_MNI_ENDPOINTS,
+    PJE_MNI_HOMOLOGATION_ENDPOINTS, all_homologation_endpoints, all_mni_endpoints, is_allowlisted_endpoint,
+    is_allowlisted_homologation_endpoint, mni_endpoint_entry, mni_endpoint_entry_for_instance, mni_endpoint_for_court,
+    mni_endpoint_for_court_instance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
     verified_mni_endpoint_for_court, verified_mni_endpoint_for_court_instance,
+};
+pub use mni_homologation::{
+    HomologationProbeInput, HomologationProbeOutcome, run_homologation_probe, run_homologation_probe_with_transport,
+    synthetic_homologation_cnj,
 };
 pub use mni_schema::{
     MNI_SOAP_ACTION, MniDocumentPayload, MniManifestacaoRequest, NS_XOP, build_entregar_manifestacao_soap,

@@ -275,6 +275,35 @@ await test('table: metadata only, revoke dialog posts to the revoke route', asyn
     assert.deepEqual(calls(), [['post', '/erp/juridico/certificados/9/revogar']]);
 });
 
+await test('homologation panel: admin-only, clearly marked as test, posts to isolated homologation route', async () => {
+    await renderCredentials({ is_admin: false, homologation_enabled: true });
+    assert.equal(Boolean($('[data-cred="homologation-warning"]')), false);
+
+    await renderCredentials({ is_admin: true, homologation_enabled: false, homologation_courts: [] });
+    assert.match(text('[data-cred="homologation-warning"]') ?? '', /ambiente de teste.*nenhum processo real/i);
+    assert.ok(Boolean($('[data-cred="homologation-disabled"]')));
+    assert.equal(Boolean($('[data-cred="homologation-form"]')), false);
+
+    await renderCredentials({
+        is_admin: true,
+        homologation_enabled: true,
+        homologation_courts: [
+            { court_code: '5.02', court_name: 'TRT2 (Homologação)', instance: 'first', enabled: true },
+        ],
+        credentials: [credential(77, { user_id: ME, kind: 'a1_pfx', status: 'active', label: 'A1 Teste' })],
+    });
+    const form = $('[data-cred="homologation-form"]');
+    assert.ok(Boolean(form));
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/certificados/homologacao',
+            { court_code: '5.02', instance: 'first', credential_id: 77 },
+        ],
+    ]);
+});
+
 await test('usage trail: renders actions, outcomes and package links; empty states', async () => {
     const usage_logs = [
         usageLog(1),

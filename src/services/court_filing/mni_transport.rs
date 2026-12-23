@@ -18,7 +18,9 @@ use laravel::stream::TryStreamExt;
 use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
-use crate::services::court_filing::mni_endpoints::is_allowlisted_endpoint;
+use crate::services::court_filing::mni_endpoints::{
+    MniEnvironment, is_allowlisted_endpoint, is_allowlisted_homologation_endpoint, pje_mni_homologation_enabled,
+};
 use crate::services::court_filing::mni_reply::salvage_from_raw_bytes_or;
 use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
 use crate::services::court_filing::pje_mni::{
@@ -33,6 +35,7 @@ const REQUEST_TIMEOUT_SECS: i64 = 60;
 pub struct LiveMniTransport {
     cert_provider: Arc<dyn MniCertificateProvider>,
     max_response_bytes: usize,
+    environment: MniEnvironment,
     test_allowed_endpoint: Option<String>,
     allow_loopback_http: bool,
 }
@@ -48,6 +51,19 @@ impl LiveMniTransport {
         Self {
             cert_provider,
             max_response_bytes: MAX_MNI_RESPONSE_BYTES,
+            environment: MniEnvironment::Production,
+            test_allowed_endpoint: None,
+            allow_loopback_http: false,
+        }
+    }
+
+    /// Transport strictly bound to `PJE_MNI_HOMOLOGATION_ENABLED` and `PJE_MNI_HOMOLOGATION_ENDPOINTS`.
+    /// Never accepts any production endpoint URL (#457).
+    pub fn for_homologation(cert_provider: Arc<dyn MniCertificateProvider>) -> Self {
+        Self {
+            cert_provider,
+            max_response_bytes: MAX_MNI_RESPONSE_BYTES,
+            environment: MniEnvironment::Homologation,
             test_allowed_endpoint: None,
             allow_loopback_http: false,
         }
@@ -63,6 +79,7 @@ impl LiveMniTransport {
         Self {
             cert_provider,
             max_response_bytes: max_response_bytes.max(1),
+            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(allowed_endpoint.into()),
             allow_loopback_http: false,
         }
@@ -81,6 +98,7 @@ impl LiveMniTransport {
         Self {
             cert_provider,
             max_response_bytes: max_response_bytes.max(1),
+            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(ep),
             allow_loopback_http: true,
         }
@@ -96,24 +114,9 @@ impl LiveMniTransport {
             });
         }
         if let Some(allowed) = &self.test_allowed_endpoint {
-            if endpoint == allowed {
-                return Ok(());
-            }
-            return Err(MniTransportError::PreSend {
-                code: "unverified_court_endpoint",
-                retryable: false,
-            });
+            return check_test_endpoint(endpoint, allowed);
         }
-        if !pje_mni_enabled() {
-            return Err(MniTransportError::Disabled);
-        }
-        if !is_allowlisted_endpoint(endpoint) {
-            return Err(MniTransportError::PreSend {
-                code: "unverified_court_endpoint",
-                retryable: false,
-            });
-        }
-        Ok(())
+        check_environment_endpoint(self.environment, endpoint)
     }
 
     async fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
@@ -178,6 +181,34 @@ impl MniTransport for LiveMniTransport {
         client_auth: MniClientAuth,
     ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>> {
         Box::pin(self.execute_request(endpoint, soap_xml, client_auth))
+    }
+}
+
+fn check_test_endpoint(endpoint: &str, allowed: &str) -> Result<(), MniTransportError> {
+    if endpoint == allowed {
+        return Ok(());
+    }
+    Err(MniTransportError::PreSend {
+        code: "unverified_court_endpoint",
+        retryable: false,
+    })
+}
+
+fn check_environment_endpoint(environment: MniEnvironment, endpoint: &str) -> Result<(), MniTransportError> {
+    match environment {
+        MniEnvironment::Production if !pje_mni_enabled() => Err(MniTransportError::Disabled),
+        MniEnvironment::Production if !is_allowlisted_endpoint(endpoint) => Err(MniTransportError::PreSend {
+            code: "unverified_court_endpoint",
+            retryable: false,
+        }),
+        MniEnvironment::Homologation if !pje_mni_homologation_enabled() => Err(MniTransportError::Disabled),
+        MniEnvironment::Homologation if !is_allowlisted_homologation_endpoint(endpoint) => {
+            Err(MniTransportError::PreSend {
+                code: "unverified_homologation_endpoint",
+                retryable: false,
+            })
+        }
+        _ => Ok(()),
     }
 }
 

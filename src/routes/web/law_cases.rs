@@ -142,6 +142,10 @@ fn automated_filing_routes(route: &mut Router) {
         "/erp/juridico/certificados/{id}/revogar",
         law::filing_credentials::revoke,
     );
+    route.post(
+        "/erp/juridico/certificados/homologacao",
+        law::filing_credentials::homologation_probe,
+    );
 }
 
 fn court_calendar_deadline(route: &mut Router) {
