@@ -6,14 +6,23 @@ use std::sync::{Arc, Mutex};
 use laravel::time::Timestamp;
 
 use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
+use crate::services::pdf::Document;
 
+use super::contract::{EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText};
+use super::danfse::build_danfse_pdf_document;
+use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
 use super::issuance::brt_datetime_parts;
-use super::note_verify::extract_iso_date_prefix;
+use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
+use super::note_verify::{
+    ExpectedNoteIdentity, extract_iso_date_prefix, extract_issued_on_date_from_xml, parse_danfse_from_authorized_xml,
+    verify_authorized_note_matches_doc,
+};
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
     QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
 };
+use super::settings::FirmNfseSettings;
 use super::xml::{DpsPayload, build_dps_id, build_dps_xml, format_cents_decimal};
 
 #[derive(Clone, Debug)]
@@ -221,6 +230,50 @@ impl NfseProvider for FakeNfseProvider {
 
     fn test_mode_capability(&self) -> TestModeCapability {
         self.test_mode
+    }
+
+    fn texts(&self) -> &'static ProviderTexts {
+        &NATIONAL_TEXTS
+    }
+
+    fn not_found_text(&self, _environment: NfseEnvironment) -> StateText {
+        NATIONAL_NOT_FOUND
+    }
+
+    fn settings_issues(&self, settings: &FirmNfseSettings) -> Vec<SettingsIssue> {
+        national_settings_issues(settings)
+    }
+
+    fn emission_issues(&self, check: &EmissionCheck<'_>) -> Vec<String> {
+        national_emission_issues(check)
+    }
+
+    fn preview_lines(&self, _check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
+        Vec::new()
+    }
+
+    fn asks_client_details(&self) -> bool {
+        false
+    }
+
+    fn is_duplicate_rejection_code(&self, code: &str) -> bool {
+        is_duplicate_rejection_code(code)
+    }
+
+    fn explain_rejection(&self, code: &str, raw_message: &str) -> PlainRejection {
+        explain_rejection(code, raw_message)
+    }
+
+    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
+        verify_authorized_note_matches_doc(note, expected)
+    }
+
+    fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
+        extract_issued_on_date_from_xml(xml)
+    }
+
+    fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {
+        parse_danfse_from_authorized_xml(source).map(|view| build_danfse_pdf_document(&view))
     }
 
     fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError> {

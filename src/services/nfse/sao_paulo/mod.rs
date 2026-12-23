@@ -1,0 +1,347 @@
+//! Prefeitura de São Paulo NFS-e provider: layout v2, SOAP over mutual TLS (#439, ADR 0086).
+//!
+//! Built from the public manual v3.4.2 and the public schemas, and tested only against ActaZ's own
+//! fixtures. In `Homologacao` it can only ask the city to validate a lot; real notes stay behind
+//! `NFSE_PRODUCTION_RELEASED`.
+
+mod address;
+mod channel;
+mod messages;
+mod note;
+mod printable;
+pub mod refusals;
+mod release;
+mod replies;
+pub mod rps_key;
+mod rules;
+mod sha1_signer;
+pub mod signature_text;
+mod soap;
+pub mod text;
+mod texts;
+
+use std::time::Duration;
+
+use laravel::http::client::reqwest::Url;
+
+use crate::services::certificates::LoadedA1Certificate;
+use crate::services::pdf::Document;
+
+use super::contract::{
+    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+};
+use super::errors::PlainRejection;
+use super::provider::{
+    AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
+    NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
+    QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
+};
+use super::settings::FirmNfseSettings;
+
+use channel::{Channel, Endpoint, REQUEST_TIMEOUT, RealChannel, TestChannel};
+use note::{CityNote, NoteStatus};
+use release::ReleaseGate;
+use replies::{CityEvent, LotOutcome, unclear};
+use rps_key::RpsKey;
+
+const CITY_URL: &str = "https://nfews.prefeitura.sp.gov.br/lotenfe.asmx";
+
+#[derive(Clone, Debug)]
+pub struct SaoPauloNfseProvider {
+    endpoint: Endpoint,
+    gate: ReleaseGate,
+}
+
+impl Default for SaoPauloNfseProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SaoPauloNfseProvider {
+    pub fn new() -> Self {
+        Self::with_endpoint(CITY_URL.to_owned(), None)
+    }
+
+    /// Another address with the production barrier in place.
+    pub fn with_endpoint(url: String, extra_root_ca_der: Option<Vec<u8>>) -> Self {
+        Self {
+            endpoint: Endpoint {
+                url,
+                extra_root_ca_der,
+                timeout: REQUEST_TIMEOUT,
+            },
+            gate: ReleaseGate::Product,
+        }
+    }
+
+    /// For tests of the real operations against a server on this machine. Returns `None` for any other
+    /// address, so this constructor can never open the barrier for the city.
+    pub fn released_for_loopback(url: &str, extra_root_ca_der: Vec<u8>, timeout: Duration) -> Option<Self> {
+        let parsed = Url::parse(url).ok()?;
+        if !matches!(parsed.host_str()?, "localhost" | "127.0.0.1" | "[::1]") {
+            return None;
+        }
+        Some(Self {
+            endpoint: Endpoint {
+                url: url.to_owned(),
+                extra_root_ca_der: Some(extra_root_ca_der),
+                timeout,
+            },
+            gate: ReleaseGate::Loopback,
+        })
+    }
+
+    async fn validate_only(
+        &self,
+        channel: TestChannel<'_>,
+        request: &EmitDpsRequest<'_>,
+    ) -> Result<EmitDpsOutcome, NfseTransportError> {
+        let reply = channel.validate_lot(request.cert, request.signed_xml).await?;
+        Ok(match reply.settle_validation()? {
+            Ok(alerts) => EmitDpsOutcome::ValidatedOnly {
+                summary: validation_summary(&alerts),
+                raw_xml: reply.raw_xml,
+            },
+            Err(refusal) => rejected(refusal),
+        })
+    }
+
+    /// Looks the RPS up before sending: resending one the city already converted could make it cancel the
+    /// earlier note and issue another (alert 217). After sending, the note itself is fetched, because the
+    /// lot reply only carries its number.
+    async fn issue_real_note(
+        &self,
+        channel: RealChannel<'_>,
+        request: &EmitDpsRequest<'_>,
+    ) -> Result<EmitDpsOutcome, NfseTransportError> {
+        let permit = self.gate.permit()?;
+        let key = RpsKey::from_document_id(request.dps_id)?;
+        let cnpj = certificate_cnpj(request.cert)?;
+        if let Some(note) = find_by_rps(&channel, cnpj, &key, request.cert).await? {
+            return note.into_authorized().map(EmitDpsOutcome::Authorized);
+        }
+        let reply = channel.issue_lot(&permit, request.cert, request.signed_xml).await?;
+        let number = match reply.settle_issue(&key)? {
+            LotOutcome::Refused(refusal) => return Ok(rejected(refusal)),
+            LotOutcome::Issued(number) => number,
+        };
+        match find_by_rps(&channel, cnpj, &key, request.cert).await? {
+            Some(note) if note.number == number => note.into_authorized().map(EmitDpsOutcome::Authorized),
+            _ => Err(unclear(&format!(
+                "A prefeitura informou a nota nº {number}, mas a consulta ainda não a confirmou. Consulte o resultado de novo."
+            ))),
+        }
+    }
+
+    /// The city confirms a cancellation in the note's own status, so an accepted request is always
+    /// followed by a lookup.
+    async fn cancel_real_note(
+        &self,
+        channel: RealChannel<'_>,
+        request: &CancelNfseRequest<'_>,
+    ) -> Result<CancelNfseOutcome, NfseTransportError> {
+        let permit = self.gate.permit()?;
+        let (key, number) = note_identity(request.dps_id, request.nfse_number)?;
+        let message =
+            messages::build_signed_cancellation(request.issuer_cnpj, key.registration(), number, request.cert)?;
+        let reply = channel.cancel_note(&permit, request.cert, &message).await?;
+        if let Some(refusal) = reply.settle()? {
+            return Ok(CancelNfseOutcome::Rejected {
+                code: refusal.code,
+                message: refusal.text,
+            });
+        }
+        let note = find_by_number(&channel, request.issuer_cnpj, &key, number, request.cert).await?;
+        match note.status {
+            NoteStatus::Cancelled => Ok(CancelNfseOutcome::Cancelled { event_xml: note.xml }),
+            NoteStatus::Normal | NoteStatus::Lost => Err(unclear(
+                "A prefeitura aceitou o pedido, mas a nota ainda não consta como cancelada.",
+            )),
+        }
+    }
+}
+
+async fn find_by_rps(
+    channel: &RealChannel<'_>,
+    issuer_cnpj: &str,
+    key: &RpsKey,
+    cert: &LoadedA1Certificate,
+) -> Result<Option<CityNote>, NfseTransportError> {
+    let lookup = messages::build_signed_rps_lookup(issuer_cnpj, key, cert)?;
+    channel.find_notes(cert, &lookup).await?.settle_by_rps(key)
+}
+
+async fn find_by_number(
+    channel: &RealChannel<'_>,
+    issuer_cnpj: &str,
+    key: &RpsKey,
+    number: u64,
+    cert: &LoadedA1Certificate,
+) -> Result<CityNote, NfseTransportError> {
+    let lookup = messages::build_signed_note_lookup(issuer_cnpj, key.registration(), number, cert)?;
+    let reply = channel.find_notes(cert, &lookup).await?;
+    reply.settle_by_number(key.registration(), number)
+}
+
+/// The registration comes from the stored document id: the settings may have changed since.
+fn note_identity(document_id: &str, nfse_number: Option<&str>) -> Result<(RpsKey, u64), NfseTransportError> {
+    let key = RpsKey::from_document_id(document_id)?;
+    let number = nfse_number
+        .and_then(|raw| raw.trim().parse().ok())
+        .ok_or_else(|| NfseTransportError::Config("missing São Paulo note number".to_owned()))?;
+    Ok((key, number))
+}
+
+fn certificate_cnpj(cert: &LoadedA1Certificate) -> Result<&str, NfseTransportError> {
+    cert.info()
+        .tax_id
+        .as_cnpj()
+        .ok_or_else(|| NfseTransportError::Config("the certificate has no CNPJ".to_owned()))
+}
+
+fn rejected(refusal: CityEvent) -> EmitDpsOutcome {
+    EmitDpsOutcome::Rejected {
+        code: refusal.code,
+        message: refusal.text,
+    }
+}
+
+fn validation_summary(alerts: &[CityEvent]) -> String {
+    let mut summary = "A prefeitura de São Paulo validou o envio. Nenhuma nota foi criada.".to_owned();
+    for alert in alerts {
+        summary.push_str(&format!(" Alerta {}: {}", alert.code, alert.text));
+    }
+    summary
+}
+
+fn no_real_note_in_test_mode() -> NfseTransportError {
+    NfseTransportError::Config("São Paulo test mode never creates notes, so there is nothing to cancel".to_owned())
+}
+
+impl NfseProvider for SaoPauloNfseProvider {
+    fn code(&self) -> &'static str {
+        "sao_paulo"
+    }
+
+    fn test_mode_capability(&self) -> TestModeCapability {
+        TestModeCapability::ValidateOnly
+    }
+
+    fn texts(&self) -> &'static ProviderTexts {
+        &texts::TEXTS
+    }
+
+    fn not_found_text(&self, environment: NfseEnvironment) -> StateText {
+        texts::not_found(environment)
+    }
+
+    fn settings_issues(&self, settings: &FirmNfseSettings) -> Vec<SettingsIssue> {
+        rules::settings_issues(settings)
+    }
+
+    fn emission_issues(&self, check: &EmissionCheck<'_>) -> Vec<String> {
+        rules::emission_issues(check)
+    }
+
+    fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
+        rules::preview_lines(check)
+    }
+
+    fn asks_client_details(&self) -> bool {
+        true
+    }
+
+    /// Codes about a repeated RPS are never reported as a refusal here; they arrive as unclear.
+    fn is_duplicate_rejection_code(&self, _code: &str) -> bool {
+        false
+    }
+
+    fn explain_rejection(&self, code: &str, raw_message: &str) -> PlainRejection {
+        refusals::explain(code, raw_message)
+    }
+
+    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
+        note::verify(&note.xml, expected)
+    }
+
+    fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
+        note::issued_on_date(xml)
+    }
+
+    fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {
+        printable::build(source)
+    }
+
+    fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError> {
+        let registration = payload.municipal_registration.as_deref().unwrap_or_default();
+        RpsKey::new(registration, &payload.document_series, payload.document_number).map(|key| key.document_id())
+    }
+
+    fn build_and_sign_emission(
+        &self,
+        payload: &NfseEmissionPayload,
+        document_id: &str,
+        cert: &LoadedA1Certificate,
+    ) -> Result<String, NfseTransportError> {
+        messages::build_signed_lot(payload, &RpsKey::from_document_id(document_id)?, cert)
+    }
+
+    fn emit_dps<'a>(
+        &'a self,
+        request: EmitDpsRequest<'a>,
+    ) -> BoxFuture<'a, Result<EmitDpsOutcome, NfseTransportError>> {
+        Box::pin(async move {
+            match self.endpoint.channel(request.environment) {
+                Channel::Test(channel) => self.validate_only(channel, &request).await,
+                Channel::Real(channel) => self.issue_real_note(channel, &request).await,
+            }
+        })
+    }
+
+    fn query_by_dps_id<'a>(
+        &'a self,
+        request: QueryDpsRequest<'a>,
+    ) -> BoxFuture<'a, Result<QueryDpsOutcome, NfseTransportError>> {
+        Box::pin(async move {
+            let Channel::Real(channel) = self.endpoint.channel(request.environment) else {
+                return Ok(QueryDpsOutcome::NotFound);
+            };
+            let key = RpsKey::from_document_id(request.dps_id)?;
+            match find_by_rps(&channel, request.issuer_cnpj, &key, request.cert).await? {
+                Some(note) => note.into_authorized().map(QueryDpsOutcome::Found),
+                None => Ok(QueryDpsOutcome::NotFound),
+            }
+        })
+    }
+
+    fn cancel_nfse<'a>(
+        &'a self,
+        request: CancelNfseRequest<'a>,
+    ) -> BoxFuture<'a, Result<CancelNfseOutcome, NfseTransportError>> {
+        Box::pin(async move {
+            match self.endpoint.channel(request.environment) {
+                Channel::Test(_) => Err(no_real_note_in_test_mode()),
+                Channel::Real(channel) => self.cancel_real_note(channel, &request).await,
+            }
+        })
+    }
+
+    fn query_cancellation_event<'a>(
+        &'a self,
+        request: QueryCancellationRequest<'a>,
+    ) -> BoxFuture<'a, Result<QueryCancellationOutcome, NfseTransportError>> {
+        Box::pin(async move {
+            let Channel::Real(channel) = self.endpoint.channel(request.environment) else {
+                return Err(no_real_note_in_test_mode());
+            };
+            let (key, number) = note_identity(request.dps_id, request.nfse_number)?;
+            let note = find_by_number(&channel, request.issuer_cnpj, &key, number, request.cert).await?;
+            match note.status {
+                NoteStatus::Cancelled => Ok(QueryCancellationOutcome::Cancelled { event_xml: note.xml }),
+                NoteStatus::Normal => Ok(QueryCancellationOutcome::NotFound),
+                NoteStatus::Lost => Err(unclear("A nota consta como extraviada na prefeitura.")),
+            }
+        })
+    }
+}

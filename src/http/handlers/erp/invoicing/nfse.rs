@@ -14,8 +14,8 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, User};
 use crate::services::certificates::SecretBytes;
 use crate::services::nfse::{
-    self, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, PreviewConfirmation, ProviderRoute,
-    SAO_PAULO_PROVIDER_AVAILABLE, UpdateNfseSettingsInput, build_danfse_pdf_document, resolve_provider_instance,
+    self, ClientAddress, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, PreviewConfirmation, ProviderRoute,
+    SAO_PAULO_PROVIDER_AVAILABLE, UpdateNfseSettingsInput, resolve_provider_instance,
 };
 use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
@@ -50,6 +50,9 @@ pub(super) struct NfseSettingsInput {
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
     pub iss_rate_percent: Option<String>,
+    pub rps_taxation: Option<String>,
+    pub own_pis_rate_percent: Option<String>,
+    pub own_cofins_rate_percent: Option<String>,
     pub dps_series: Option<String>,
     pub next_dps_number: Option<i64>,
 }
@@ -59,6 +62,21 @@ pub(super) struct NfseSettingsInput {
 pub(super) struct TakerDocumentInput {
     pub document_kind: String,
     pub document: String,
+}
+
+/// Client data that only some cities ask for. Blank fields keep what is stored.
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct ClientDetailsInput {
+    /// `sim`, `nao`, or blank.
+    pub personal_use: Option<String>,
+    pub address_street: Option<String>,
+    pub address_number: Option<String>,
+    pub address_complement: Option<String>,
+    pub address_district: Option<String>,
+    pub address_city_ibge: Option<String>,
+    pub address_state: Option<String>,
+    pub address_postal_code: Option<String>,
 }
 
 /// Echoes the previewed environment, amounts, and settings revision so confirmation cannot drift (H5).
@@ -109,6 +127,10 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/financeiro/faturamento/{id}/nfse/tomador-documento",
         save_taker_document,
     );
+    route.post(
+        "/erp/financeiro/faturamento/{id}/nfse/tomador-dados",
+        save_client_details,
+    );
     route.get("/erp/financeiro/faturamento/{id}/nfse/previa", preview_nfse);
     route.post("/erp/financeiro/faturamento/{id}/nfse/emissao", issue_nfse);
     route.post("/erp/financeiro/faturamento/{id}/nfse/consulta", query_nfse);
@@ -132,19 +154,19 @@ pub(super) async fn update_nfse_settings(
     Ok(Redirect::to(PATH).with("status", "Configurações de emissão de NFS-e salvas."))
 }
 
-fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSettingsInput> {
-    let iss_rate_bps = match input
-        .iss_rate_percent
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        Some(raw) => Some(
-            parse_iss_retention_percent(raw)
-                .ok_or_else(|| field_error("iss_rate_percent", "Informe uma alíquota de ISS válida (ex.: 2,00)."))?,
-        ),
-        None => None,
+fn parse_optional_rate(raw: Option<&str>, field: &str) -> laravel::Result<Option<i32>> {
+    let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
     };
+    parse_iss_retention_percent(raw)
+        .map(Some)
+        .ok_or_else(|| field_error(field, "Informe uma alíquota válida (ex.: 2,00)."))
+}
+
+fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSettingsInput> {
+    let iss_rate_bps = parse_optional_rate(input.iss_rate_percent.as_deref(), "iss_rate_percent")?;
+    let own_pis_rate_bps = parse_optional_rate(input.own_pis_rate_percent.as_deref(), "own_pis_rate_percent")?;
+    let own_cofins_rate_bps = parse_optional_rate(input.own_cofins_rate_percent.as_deref(), "own_cofins_rate_percent")?;
     Ok(UpdateNfseSettingsInput {
         enabled: input.enabled,
         environment: input.environment,
@@ -164,6 +186,9 @@ fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSe
         ibscbs_cst: input.ibscbs_cst,
         ibscbs_c_class_trib: input.ibscbs_c_class_trib,
         iss_rate_bps,
+        rps_taxation: input.rps_taxation,
+        own_pis_rate_bps,
+        own_cofins_rate_bps,
         dps_series: input.dps_series,
         next_dps_number: input.next_dps_number,
     })
@@ -232,12 +257,7 @@ pub(super) async fn save_taker_document(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let contact_id = db::query!(
-        "SELECT client_contact_id FROM invoices WHERE firm_id = {ctx.firm.id} AND id = {id} AND status = 'emitida'"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::abort(404))?;
+    let contact_id = invoice_client(ctx.firm.id, id).await?;
     let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
@@ -251,6 +271,42 @@ pub(super) async fn save_taker_document(
     )
     .await?;
     Ok(Redirect::to(PATH).with("status", "CPF/CNPJ do tomador salvo para emissão de NFS-e."))
+}
+
+async fn invoice_client(firm_id: i64, invoice_id: i64) -> laravel::Result<i64> {
+    db::query!(
+        "SELECT client_contact_id FROM invoices WHERE firm_id = {firm_id} AND id = {invoice_id} AND status = 'emitida'"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))
+}
+
+pub(super) async fn save_client_details(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ClientDetailsInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let contact_id = invoice_client(ctx.firm.id, id).await?;
+    let personal_use = match input.personal_use.as_deref().map(str::trim) {
+        Some("sim") => Some(true),
+        Some("nao") => Some(false),
+        None | Some("") => None,
+        Some(_) => return Err(field_error("personal_use", "Responda sim ou não.")),
+    };
+    let address = ClientAddress {
+        street: input.address_street.unwrap_or_default(),
+        number: input.address_number.unwrap_or_default(),
+        complement: input.address_complement.unwrap_or_default(),
+        district: input.address_district.unwrap_or_default(),
+        city_ibge: input.address_city_ibge.unwrap_or_default(),
+        state: input.address_state.unwrap_or_default(),
+        postal_code: input.address_postal_code.unwrap_or_default(),
+    };
+    nfse::save_client_details(ctx.firm.id, contact_id, user.id, Some(address), personal_use).await?;
+    Ok(Redirect::to(PATH).with("status", "Dados do cliente salvos para a NFS-e."))
 }
 
 pub(super) async fn preview_nfse(
@@ -330,10 +386,10 @@ pub(super) async fn query_nfse(
         "autorizada" => "Consulta concluída: a NFS-e autorizada foi confirmada e sincronizada com a fatura.",
         "cancelada" => "Consulta concluída: o cancelamento foi confirmado pela autoridade fiscal.",
         "nao_localizada" => {
-            "Consulta retornou 404 (não localizada). Isso não comprova ausência de emissão; reenvie o mesmo XML assinado."
+            "A consulta não localizou a nota. Isso não comprova que ela não exista. Abra a prévia para reenviar o mesmo pedido assinado."
         }
         "cancelando" => {
-            "O evento de cancelamento ainda não foi confirmado pela autoridade fiscal (404 não comprova recusa). A nota permanece em 'Cancelamento pendente'."
+            "A autoridade fiscal ainda não confirmou o cancelamento, e isso não comprova recusa. A nota permanece em 'Cancelamento pendente'."
         }
         _ => "A autoridade fiscal ainda não confirmou o resultado; a nota permanece em 'NFS-e incerta'.",
     };
@@ -350,7 +406,7 @@ pub(super) async fn resolve_nfse_conflict(
     nfse::resolve_identity_conflict(&ctx.firm, id, &input.reason_text, confirm_not_ours, &user).await?;
     Ok(Redirect::to(PATH).with(
         "status",
-        "Tentativa com conflito encerrada. Configure uma série exclusiva de DPS que nenhum outro sistema utilize antes de emitir nova NFS-e.",
+        "Tentativa com conflito encerrada. Configure uma série exclusiva de DPS/RPS que nenhum outro sistema utilize antes de emitir nova NFS-e.",
     ))
 }
 
@@ -377,9 +433,9 @@ pub(super) async fn download_nfse_danfse(
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let view = nfse::danfse_view_for_invoice(ctx.firm.id, id).await?;
-    let bytes = pdf::render(&*renderer, build_danfse_pdf_document(&view)).await?;
-    Ok(Download::new(format!("danfse-{id}.pdf"), bytes)
+    let document = nfse::printable_document_for_invoice(ctx.firm.id, id).await?;
+    let bytes = pdf::render(&*renderer, document).await?;
+    Ok(Download::new(format!("nfse-{id}.pdf"), bytes)
         .content_type("application/pdf")
         .with_headers([
             ("cache-control", "private, no-store"),

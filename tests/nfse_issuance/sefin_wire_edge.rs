@@ -36,6 +36,7 @@ fn emit_req<'a>(cert: &'a LoadedA1Certificate) -> EmitDpsRequest<'a> {
 fn cancel_query_req<'a>(cert: &'a LoadedA1Certificate) -> QueryCancellationRequest<'a> {
     QueryCancellationRequest {
         environment: NfseEnvironment::Homologacao,
+        dps_id: "DPS355030821122233300018100001000000000000001",
         access_key: Some(KEY_WITH_101101),
         nfse_number: Some("20260001"),
         issuer_cnpj: TEST_CNPJ,
@@ -144,6 +145,7 @@ async fn assert_cancel_post_ambiguous(provider: &SefinNacionalProvider, cert: &L
         let res = provider
             .cancel_nfse(CancelNfseRequest {
                 environment: NfseEnvironment::Homologacao,
+                dps_id: "DPS355030821122233300018100001000000000000001",
                 access_key: Some(KEY_WITH_101101),
                 nfse_number: Some("20260001"),
                 issuer_cnpj: TEST_CNPJ,

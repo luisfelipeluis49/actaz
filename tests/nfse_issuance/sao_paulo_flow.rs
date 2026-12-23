@@ -1,0 +1,273 @@
+//! São Paulo notes through the same shared states as the national provider: the city is played on this
+//! machine, everything else is the product's own code (#439).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use app::services::nfse::routing::IBGE_SAO_PAULO;
+use app::services::nfse::{
+    self, NfseDocumentSummary, NfseProvider, UpdateNfseSettingsInput, install_test_provider_for_firm,
+};
+use laravel::db;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+
+use crate::common::certs::GeneratedPfx;
+
+use super::lifecycle_and_http::{
+    NfseFixture, current_confirmation, sao_paulo_simples_settings, setup_sao_paulo_simples_firm_and_emitted_invoice,
+};
+use super::recheck_high::emit_company_invoice_for_iss_test;
+use super::sao_paulo_city::{
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lot_accepted,
+    lot_refused, lot_reply, not_found, test_certificate,
+};
+
+/// Complete settings of a firm outside Simples in São Paulo.
+pub(super) fn sao_paulo_city_settings(environment: &str) -> UpdateNfseSettingsInput {
+    let mut settings = sao_paulo_simples_settings();
+    settings.environment = environment.to_owned();
+    settings.confirm_production = environment == "producao";
+    settings.municipality_ibge = Some(IBGE_SAO_PAULO.to_owned());
+    settings.op_simp_nac = Some("1".to_owned());
+    settings.reg_ap_trib_sn = None;
+    settings.national_service_code = None;
+    settings.municipal_service_code = Some("03220".to_owned());
+    settings.nbs_code = Some("113011000".to_owned());
+    settings.ibscbs_c_ind_op = Some("030101".to_owned());
+    settings.ibscbs_cst = Some("000".to_owned());
+    settings.ibscbs_c_class_trib = Some("000001".to_owned());
+    settings.iss_rate_bps = Some(200);
+    settings.rps_taxation = Some("T".to_owned());
+    settings.own_pis_rate_bps = Some(65);
+    settings.own_cofins_rate_bps = Some(300);
+    settings
+}
+
+pub(super) async fn client_of(fx: &NfseFixture) -> laravel::Result<i64> {
+    Ok(
+        db::query!("SELECT client_contact_id FROM invoices WHERE id = {fx.invoice_id}")
+            .scalar::<i64>()
+            .await?
+            .expect("client"),
+    )
+}
+
+/// A firm outside Simples with an emitted invoice to a company, on 22 December 2026.
+pub(super) async fn city_firm(app: &Application, environment: &str) -> laravel::Result<NfseFixture> {
+    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
+    let mut fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    db::query!(
+        "UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE, iss_retention_bps = 200 WHERE id = {fx.firm.id}"
+    )
+    .update()
+    .await?;
+    fx.invoice_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id).await?;
+    nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_city_settings(environment)).await?;
+    let contact_id = client_of(&fx).await?;
+    nfse::save_client_details(fx.firm.id, contact_id, fx.admin.id, Some(client_address()), Some(false)).await?;
+    Ok(fx)
+}
+
+async fn issue(fx: &NfseFixture, provider: &dyn NfseProvider) -> laravel::Result<NfseDocumentSummary> {
+    let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    assert_eq!(preview.blocking_issues, Vec::<String>::new());
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
+    nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, provider).await
+}
+
+async fn city(replies: Vec<Reply>) -> (GeneratedPfx, MockCity) {
+    let (pfx, _) = test_certificate().await;
+    let city = MockCity::start(&pfx, replies).await;
+    (pfx, city)
+}
+
+type InvoiceMirror = (Option<String>, Option<String>);
+
+async fn invoice_mirror(fx: &NfseFixture) -> laravel::Result<InvoiceMirror> {
+    Ok(
+        db::query!("SELECT nsfe_number, nsfe_issued_on::text FROM invoices WHERE id = {fx.invoice_id}")
+            .select_one_as::<InvoiceMirror>()
+            .await?
+            .expect("invoice"),
+    )
+}
+
+fn sent_lots(city: &MockCity) -> Vec<String> {
+    let calls = city.calls().into_iter().filter(|call| call.action == SEND);
+    calls.map(|call| call.message).collect()
+}
+
+#[laravel::test]
+async fn a_note_is_issued_and_cancelled_through_the_shared_states(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let cancelled = Note {
+        status: "C",
+        ..Note::default()
+    };
+    let (_pfx, city) = city(vec![
+        not_found(),
+        lot_accepted(1, 321),
+        found(&[Note::default()]),
+        cancel_accepted(),
+        found(&[cancelled]),
+    ])
+    .await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!(
+        (doc.status.as_str(), doc.nfse_number.as_deref()),
+        ("autorizada", Some("321"))
+    );
+    let mirror = (Some("321".to_owned()), Some("2026-12-22".to_owned()));
+    assert_eq!(invoice_mirror(&fx).await?, mirror);
+    assert_printable(&app, &fx).await;
+
+    let reason = "Erro de preenchimento identificado na conferencia";
+    let doc = nfse::cancel_authorized(fx.firm.id, fx.invoice_id, "1", reason, &fx.admin).await?;
+    assert_eq!(doc.status, "cancelada");
+    assert_eq!(city.actions(), [LOOKUP, SEND, LOOKUP, CANCEL, LOOKUP]);
+    Ok(())
+}
+
+/// The client's document comes from the city's own XML, without the national system's name or QR code.
+async fn assert_printable(app: &Application, fx: &NfseFixture) {
+    let renderer = crate::common::pdf::fake_renderer(app);
+    app.get(format!("/erp/financeiro/faturamento/{}/nfse/danfse", fx.invoice_id))
+        .acting_as(&fx.admin)
+        .await
+        .assert_ok();
+    let html = renderer.pages().remove(0).html;
+    for text in [
+        "NFS-e da Prefeitura de São Paulo nº 321",
+        "ABCD1234",
+        "22/12/2026",
+        "Empresa Tomadora Ltda",
+    ] {
+        assert!(html.contains(text), "{text}");
+    }
+    assert!(!html.contains("DANFSe"));
+}
+
+/// Another system may have used the same series: its note is never taken for ours.
+#[laravel::test]
+async fn a_note_that_is_not_ours_becomes_a_conflict_and_nothing_is_sent(app: Application) -> laravel::Result<()> {
+    let foreign = [
+        Note {
+            taker: "11444777000161",
+            ..Note::default()
+        },
+        Note {
+            amount: "999.99",
+            ..Note::default()
+        },
+        Note {
+            issuer: "11444777000161",
+            ..Note::default()
+        },
+        Note {
+            rps_date: "2026-12-01",
+            ..Note::default()
+        },
+        Note {
+            status: "C",
+            ..Note::default()
+        },
+    ];
+    for note in foreign {
+        let fx = city_firm(&app, "producao").await?;
+        let (_pfx, city) = city(vec![found(&[note])]).await;
+        let doc = issue(&fx, &city.released()).await?;
+        assert_eq!(doc.status, "incerta");
+        assert_eq!(doc.rejection_code.as_deref(), Some("CONFLITO_NOTA"));
+        assert_eq!(city.actions(), [LOOKUP]);
+        assert_eq!(invoice_mirror(&fx).await?, (None, None));
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_accepted_lot_without_confirmation_is_recovered_by_a_lookup(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let undated = Note {
+        issued_at: "",
+        ..Note::default()
+    };
+    let (_pfx, city) = city(vec![
+        not_found(),
+        lot_accepted(1, 321),
+        Reply::Http(503),
+        found(&[undated]),
+        found(&[Note::default()]),
+    ])
+    .await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+    assert_eq!(issue(&fx, &provider).await?.status, "incerta");
+    // A note without a readable date stays open, so the next lookup can still settle it.
+    assert_eq!(
+        nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin)
+            .await?
+            .status,
+        "incerta"
+    );
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(
+        (doc.status.as_str(), doc.nfse_number.as_deref()),
+        ("autorizada", Some("321"))
+    );
+    assert_eq!(sent_lots(&city).len(), 1);
+    Ok(())
+}
+
+/// Sends the first RPS to a city that never answers, and returns the lot it received.
+async fn send_into_silence(fx: &NfseFixture) -> laravel::Result<String> {
+    let (_pfx, city) = city(vec![not_found(), Reply::Silence]).await;
+    let provider = city.released_with_timeout(Duration::from_secs(2));
+    assert_eq!(issue(fx, &provider).await?.status, "incerta");
+    Ok(sent_lots(&city).remove(0))
+}
+
+/// After "not found" the same signed RPS is sent again; after a refusal the next attempt gets a new number.
+#[laravel::test]
+async fn a_number_belongs_to_one_request_forever(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let first_lot = send_into_silence(&fx).await?;
+    let second = Note {
+        number: 322,
+        rps_number: 2,
+        ..Note::default()
+    };
+    let resent = [not_found(), not_found(), lot_refused(&["1206"])];
+    let renumbered = [not_found(), lot_accepted(2, 322), found(&[second])];
+    let (_pfx, city) = city([resent, renumbered].concat()).await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(doc.status, "nao_localizada");
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!(doc.status, "rejeitada");
+    assert_eq!(doc.rejection_code.as_deref(), Some("1206"));
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!(doc.status, "autorizada");
+    assert_eq!(doc.nfse_number.as_deref(), Some("322"));
+
+    let lots = sent_lots(&city);
+    assert_eq!(lots[0], first_lot, "a resend repeats the stored request unchanged");
+    assert!(lots[0].contains("<NumeroRPS>1</NumeroRPS>"));
+    assert!(lots[1].contains("<NumeroRPS>2</NumeroRPS>"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_test_mode_ends_as_a_validation_without_a_note(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "homologacao").await?;
+    let (_pfx, city) = city(vec![lot_reply(true, "")]).await;
+    let doc = issue(&fx, &city.unreleased()).await?;
+    assert_eq!((doc.status.as_str(), doc.nfse_number), ("validada_teste", None));
+    assert_eq!(city.actions(), [TEST_SEND]);
+    assert_eq!(invoice_mirror(&fx).await?, (None, None));
+    Ok(())
+}

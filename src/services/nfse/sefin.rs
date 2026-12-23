@@ -3,31 +3,39 @@
 use std::time::Duration;
 
 use laravel::http::client::reqwest;
-use laravel::time::Timestamp;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::services::certificates::{
-    LoadedA1Certificate, XmlSignatureAlgorithm, mtls_client_builder, sign_xml_enveloped,
-};
+use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
+use crate::services::pdf::Document;
 
-use super::note_verify::extract_iso_date_prefix;
+use super::contract::{EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText};
+use super::danfse::build_danfse_pdf_document;
+use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
+use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
+use super::note_verify::{
+    ExpectedNoteIdentity, extract_issued_on_date_from_xml, parse_danfse_from_authorized_xml,
+    verify_authorized_note_matches_doc,
+};
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
     QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
 };
+use super::sefin_reply::{
+    DpsLookupResponse, parse_cancel_response, parse_emit_response, parse_event_query_response,
+    parse_lookup_nfse_response, read_bounded_json,
+};
+use super::settings::FirmNfseSettings;
+pub use super::wire::MAX_REPLY_BYTES as MAX_SEFIN_JSON_BYTES;
+use super::wire::{build_mtls_client, map_reqwest_err};
 use super::xml::{
     CancelEventPayload, DpsPayload, build_cancel_event_id, build_cancel_event_xml, build_dps_id, build_dps_xml,
-    gzip_base64_decode, gzip_base64_encode,
+    gzip_base64_encode,
 };
 
 pub const SEFIN_HOMOLOGACAO_BASE_URL: &str = "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional";
 pub const SEFIN_PRODUCAO_BASE_URL: &str = "https://sefin.nfse.gov.br/SefinNacional";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Maximum JSON response size read from Sefin Nacional (2 MiB, L1).
-pub const MAX_SEFIN_JSON_BYTES: usize = 2 * 1024 * 1024;
 
 /// Sefin Nacional API client (REST/JSON over rustls mTLS).
 #[derive(Clone, Debug)]
@@ -69,16 +77,7 @@ impl SefinNacionalProvider {
     }
 
     fn build_client(&self, cert: &LoadedA1Certificate) -> Result<reqwest::Client, NfseTransportError> {
-        let mut builder =
-            mtls_client_builder(cert, REQUEST_TIMEOUT).map_err(|err| NfseTransportError::Config(err.to_string()))?;
-        if let Some(ca_der) = &self.extra_root_ca_der {
-            let ca = reqwest::Certificate::from_der(ca_der)
-                .map_err(|_| NfseTransportError::Config("invalid test root CA".to_owned()))?;
-            builder = builder.add_root_certificate(ca);
-        }
-        builder
-            .build()
-            .map_err(|_| NfseTransportError::Config("failed to build mTLS HTTP client".to_owned()))
+        build_mtls_client(cert, REQUEST_TIMEOUT, self.extra_root_ca_der.as_deref())
     }
 }
 
@@ -89,6 +88,50 @@ impl NfseProvider for SefinNacionalProvider {
 
     fn test_mode_capability(&self) -> TestModeCapability {
         TestModeCapability::Sandbox
+    }
+
+    fn texts(&self) -> &'static ProviderTexts {
+        &NATIONAL_TEXTS
+    }
+
+    fn not_found_text(&self, _environment: NfseEnvironment) -> StateText {
+        NATIONAL_NOT_FOUND
+    }
+
+    fn settings_issues(&self, settings: &FirmNfseSettings) -> Vec<SettingsIssue> {
+        national_settings_issues(settings)
+    }
+
+    fn emission_issues(&self, check: &EmissionCheck<'_>) -> Vec<String> {
+        national_emission_issues(check)
+    }
+
+    fn preview_lines(&self, _check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
+        Vec::new()
+    }
+
+    fn asks_client_details(&self) -> bool {
+        false
+    }
+
+    fn is_duplicate_rejection_code(&self, code: &str) -> bool {
+        is_duplicate_rejection_code(code)
+    }
+
+    fn explain_rejection(&self, code: &str, raw_message: &str) -> PlainRejection {
+        explain_rejection(code, raw_message)
+    }
+
+    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
+        verify_authorized_note_matches_doc(note, expected)
+    }
+
+    fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
+        extract_issued_on_date_from_xml(xml)
+    }
+
+    fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {
+        parse_danfse_from_authorized_xml(source).map(|view| build_danfse_pdf_document(&view))
     }
 
     fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError> {
@@ -212,287 +255,4 @@ impl NfseProvider for SefinNacionalProvider {
             parse_event_query_response(resp, access_key).await
         })
     }
-}
-
-fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    T: Default + Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
-}
-
-#[derive(Deserialize)]
-struct SefinErrorItem {
-    #[serde(alias = "Codigo", alias = "codigo")]
-    codigo: Option<String>,
-    #[serde(alias = "Descricao", alias = "descricao", alias = "Mensagem", alias = "mensagem")]
-    descricao: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct SefinEmitResponse {
-    #[serde(rename = "chaveAcesso")]
-    chave_acesso: Option<String>,
-    #[serde(rename = "nfseXmlGZipB64")]
-    nfse_xml_gzip_b64: Option<String>,
-    #[serde(
-        alias = "Erros",
-        alias = "erros",
-        default,
-        deserialize_with = "deserialize_null_default"
-    )]
-    erros: Vec<SefinErrorItem>,
-}
-
-#[derive(Deserialize)]
-struct DpsLookupResponse {
-    #[serde(rename = "chaveAcesso")]
-    chave_acesso: String,
-}
-
-#[derive(Deserialize)]
-struct SefinEventResponse {
-    #[serde(rename = "eventoXmlGZipB64")]
-    evento_xml_gzip_b64: Option<String>,
-    #[serde(
-        alias = "Erros",
-        alias = "erros",
-        default,
-        deserialize_with = "deserialize_null_default"
-    )]
-    erros: Vec<SefinErrorItem>,
-}
-
-#[derive(Deserialize)]
-struct SefinEventsListResponse {
-    #[serde(
-        alias = "eventos",
-        alias = "Eventos",
-        default,
-        deserialize_with = "deserialize_null_default"
-    )]
-    eventos: Vec<SefinEventEntry>,
-    #[serde(rename = "eventoXmlGZipB64")]
-    evento_xml_gzip_b64: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct SefinEventEntry {
-    #[serde(rename = "eventoXmlGZipB64", alias = "arquivoXml")]
-    evento_xml_gzip_b64: Option<String>,
-}
-
-fn map_reqwest_err(err: reqwest::Error) -> NfseTransportError {
-    if err.is_timeout() {
-        NfseTransportError::Timeout
-    } else {
-        NfseTransportError::Ambiguous("transport failure".to_owned())
-    }
-}
-
-async fn read_bounded_json<T: DeserializeOwned>(
-    mut resp: reqwest::Response,
-    label: &str,
-) -> Result<T, NfseTransportError> {
-    let mut buf = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(map_reqwest_err)? {
-        if buf.len().saturating_add(chunk.len()) > MAX_SEFIN_JSON_BYTES {
-            return Err(NfseTransportError::Ambiguous("response exceeds size limit".to_owned()));
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&buf).map_err(|_| NfseTransportError::Ambiguous(label.to_owned()))
-}
-
-/// Only HTTP 400/422 with explicit non-duplicate business errors count as a rejection.
-/// `E0014` (duplicate DPS) and every non-business 4xx (401/403/408/409/429) or 5xx are `Ambiguous` -> `incerta` (B1).
-async fn parse_emit_response(resp: reqwest::Response) -> Result<EmitDpsOutcome, NfseTransportError> {
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) && !matches!(status, 400 | 422) {
-        return Err(NfseTransportError::Ambiguous(format!("HTTP {status}")));
-    }
-    let body: SefinEmitResponse = read_bounded_json(resp, &format!("non-JSON HTTP {status}")).await?;
-    if (200..300).contains(&status)
-        && let (Some(key), Some(xml_b64)) = (body.chave_acesso, body.nfse_xml_gzip_b64)
-    {
-        let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, xml)));
-    }
-    if matches!(status, 400 | 422) && !body.erros.is_empty() {
-        if has_duplicate_dps_error(&body.erros) {
-            return Err(NfseTransportError::Ambiguous(
-                "E0014: DPS already exists at provider".to_owned(),
-            ));
-        }
-        let (code, message) = first_error(&body.erros, status);
-        return Ok(EmitDpsOutcome::Rejected { code, message });
-    }
-    Err(NfseTransportError::Ambiguous(format!("HTTP {status}")))
-}
-
-fn has_duplicate_dps_error(errors: &[SefinErrorItem]) -> bool {
-    errors.iter().any(|item| {
-        item.codigo
-            .as_deref()
-            .is_some_and(|c| c.trim().eq_ignore_ascii_case("E0014"))
-    })
-}
-
-/// After `GET /dps/{id}` already returned a `chaveAcesso`, a `404` on `GET /nfse/{chave}` is
-/// UNCLEAR (propagation lag or inconsistency), NEVER `NotFound` (B1).
-async fn parse_lookup_nfse_response(
-    resp: reqwest::Response,
-    fallback_key: &str,
-) -> Result<QueryDpsOutcome, NfseTransportError> {
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(NfseTransportError::Ambiguous(format!(
-            "HTTP {status} fetching NFS-e after chaveAcesso found"
-        )));
-    }
-    let body: SefinEmitResponse = read_bounded_json(resp, "invalid NFS-e lookup JSON").await?;
-    let xml_b64 = body
-        .nfse_xml_gzip_b64
-        .ok_or_else(|| NfseTransportError::Ambiguous("missing nfseXmlGZipB64".to_owned()))?;
-    let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-    let key = body.chave_acesso.unwrap_or_else(|| fallback_key.to_owned());
-    Ok(QueryDpsOutcome::Found(build_authorized_note(key, xml)))
-}
-
-async fn parse_cancel_response(
-    resp: reqwest::Response,
-    expected_access_key: &str,
-) -> Result<CancelNfseOutcome, NfseTransportError> {
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) && !matches!(status, 400 | 422) {
-        return Err(NfseTransportError::Ambiguous(format!("HTTP {status}")));
-    }
-    let body: SefinEventResponse = read_bounded_json(resp, &format!("non-JSON HTTP {status}")).await?;
-    if (200..300).contains(&status)
-        && let Some(xml_b64) = body.evento_xml_gzip_b64
-    {
-        let event_xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        if !is_confirmed_cancel_event_xml(&event_xml, expected_access_key)? {
-            return Err(NfseTransportError::Ambiguous(
-                "2xx cancel response XML does not confirm cancellation event e101101 for this NFS-e".to_owned(),
-            ));
-        }
-        return Ok(CancelNfseOutcome::Cancelled { event_xml });
-    }
-    if matches!(status, 400 | 422) && !body.erros.is_empty() {
-        let (code, message) = first_error(&body.erros, status);
-        return Ok(CancelNfseOutcome::Rejected { code, message });
-    }
-    Err(NfseTransportError::Ambiguous(format!("HTTP {status}")))
-}
-
-async fn parse_event_query_response(
-    resp: reqwest::Response,
-    expected_access_key: &str,
-) -> Result<QueryCancellationOutcome, NfseTransportError> {
-    let status = resp.status().as_u16();
-    if status == 404 {
-        return Ok(QueryCancellationOutcome::NotFound);
-    }
-    if !(200..300).contains(&status) {
-        return Err(NfseTransportError::Ambiguous(format!("HTTP {status}")));
-    }
-    let body: SefinEventsListResponse = read_bounded_json(resp, "invalid event query JSON").await?;
-    for entry in body.eventos {
-        if let Some(xml) = decode_cancel_event_entry(entry, expected_access_key)? {
-            return Ok(QueryCancellationOutcome::Cancelled { event_xml: xml });
-        }
-    }
-    if let Some(xml_b64) = body.evento_xml_gzip_b64 {
-        let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        if is_confirmed_cancel_event_xml(&xml, expected_access_key)? {
-            return Ok(QueryCancellationOutcome::Cancelled { event_xml: xml });
-        }
-    }
-    Ok(QueryCancellationOutcome::NotFound)
-}
-
-fn decode_cancel_event_entry(
-    entry: SefinEventEntry,
-    expected_access_key: &str,
-) -> Result<Option<String>, NfseTransportError> {
-    let xml_b64 = entry
-        .evento_xml_gzip_b64
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| NfseTransportError::Ambiguous("event entry returned without XML payload".to_owned()))?;
-    let xml = gzip_base64_decode(xml_b64).map_err(NfseTransportError::Ambiguous)?;
-    if is_confirmed_cancel_event_xml(&xml, expected_access_key)? {
-        return Ok(Some(xml));
-    }
-    Ok(None)
-}
-
-/// Parses the decoded event XML element (never raw string `.contains("101101")`) and verifies that
-/// its `<chNFSe>` matches the queried `expected_access_key` (#15).
-fn is_confirmed_cancel_event_xml(xml: &str, expected_access_key: &str) -> Result<bool, NfseTransportError> {
-    let doc =
-        roxmltree::Document::parse(xml).map_err(|_| NfseTransportError::Ambiguous("malformed event XML".to_owned()))?;
-    let has_e101101 = doc
-        .descendants()
-        .any(|n| n.is_element() && n.tag_name().name() == "e101101");
-    let has_tp_101101 = doc
-        .descendants()
-        .any(|n| n.is_element() && n.tag_name().name() == "tpEvento" && n.text().map(str::trim) == Some("101101"));
-    if !has_e101101 && !has_tp_101101 {
-        return Ok(false);
-    }
-    let expected_digits: String = expected_access_key.chars().filter(char::is_ascii_digit).collect();
-    let found_key = doc
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "chNFSe")
-        .and_then(|n| n.text())
-        .map(|v| v.chars().filter(char::is_ascii_digit).collect::<String>());
-    if found_key.as_deref() != Some(expected_digits.as_str()) || expected_digits.is_empty() {
-        return Err(NfseTransportError::Ambiguous(
-            "cancellation event XML access key does not match queried NFS-e".to_owned(),
-        ));
-    }
-    Ok(true)
-}
-
-fn first_error(errors: &[SefinErrorItem], status: u16) -> (String, String) {
-    if let Some(first) = errors.first() {
-        let code = first.codigo.clone().unwrap_or_else(|| format!("HTTP{status}"));
-        let message = first
-            .descricao
-            .clone()
-            .unwrap_or_else(|| "Rejeição retornada pela autoridade fiscal.".to_owned());
-        return (code, message);
-    }
-    (
-        format!("HTTP{status}"),
-        "Rejeição retornada pela autoridade fiscal.".to_owned(),
-    )
-}
-
-fn build_authorized_note(access_key: String, xml: String) -> AuthorizedNote {
-    let nfse_number = extract_xml_tag(&xml, "nNFSe").filter(|v| v.len() <= 40);
-    let raw_ts = extract_xml_tag(&xml, "dhProc").or_else(|| extract_xml_tag(&xml, "dhEmi"));
-    let issued_at = raw_ts.as_deref().and_then(|raw| raw.parse::<Timestamp>().ok());
-    let issued_on_date = raw_ts.as_deref().and_then(extract_iso_date_prefix);
-    AuthorizedNote {
-        access_key: Some(access_key),
-        nfse_number,
-        issued_at,
-        issued_on_date,
-        xml,
-    }
-}
-
-fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
-    doc.descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == tag)
-        .and_then(|n| n.text())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned)
 }

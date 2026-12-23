@@ -8,7 +8,13 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::services::certificates::LoadedA1Certificate;
+use crate::services::pdf::Document;
 
+use super::contract::{
+    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+};
+use super::errors::PlainRejection;
+use super::settings::{FirmNfseSettings, MunicipalTaxSettings};
 use super::xml::{IbsCbsClassification, TakerData};
 
 /// Target tax-authority environment (`homologacao` = test mode, `producao` = real legal validity).
@@ -80,6 +86,7 @@ pub struct NfseEmissionPayload {
     pub iss_rate_bps: Option<i32>,
     pub irrf_cents: i64,
     pub csrf_cents: i64,
+    pub municipal_tax: MunicipalTaxSettings,
 }
 
 pub struct EmitDpsRequest<'a> {
@@ -132,6 +139,8 @@ pub enum QueryDpsOutcome {
 
 pub struct CancelNfseRequest<'a> {
     pub environment: NfseEnvironment,
+    /// Identifier of the document being cancelled, as it was sent to the authority.
+    pub dps_id: &'a str,
     pub access_key: Option<&'a str>,
     pub nfse_number: Option<&'a str>,
     pub issuer_cnpj: &'a str,
@@ -150,6 +159,7 @@ pub enum CancelNfseOutcome {
 
 pub struct QueryCancellationRequest<'a> {
     pub environment: NfseEnvironment,
+    pub dps_id: &'a str,
     pub access_key: Option<&'a str>,
     pub nfse_number: Option<&'a str>,
     pub issuer_cnpj: &'a str,
@@ -170,6 +180,10 @@ pub enum NfseTransportError {
     Timeout,
     #[error("ambiguous provider response: {0}")]
     Ambiguous(String),
+    /// The authority answered with a code that does not settle whether the note exists. The code
+    /// and message are stored for the user, and the document still goes to `incerta`.
+    #[error("unclear provider reply {code}")]
+    UnclearReply { code: String, message: String },
     #[error("provider transport configuration error: {0}")]
     Config(String),
 }
@@ -177,10 +191,47 @@ pub enum NfseTransportError {
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Provider abstraction for Brazilian NFS-e tax authorities (`SefinNacionalProvider`, `SaoPauloNfseProvider`, `FakeNfseProvider`).
+///
+/// No method has a default body: each authority must state its own answer (see `contract`).
 pub trait NfseProvider: Send + Sync {
     fn code(&self) -> &'static str;
 
     fn test_mode_capability(&self) -> TestModeCapability;
+
+    /// Wording for the shared document states.
+    fn texts(&self) -> &'static ProviderTexts;
+
+    /// Wording for a lookup that did not find the document, and what sending it again would do.
+    fn not_found_text(&self, environment: NfseEnvironment) -> StateText;
+
+    /// Refuses values this authority cannot accept when an administrator saves the settings.
+    fn settings_issues(&self, settings: &FirmNfseSettings) -> Vec<SettingsIssue>;
+
+    /// Everything that blocks this emission at this authority, in pt-BR. Runs in the preview and
+    /// again, under lock, before a number is claimed.
+    fn emission_issues(&self, check: &EmissionCheck<'_>) -> Vec<String>;
+
+    /// Values the provider computes or sends on its own and a human must see before confirming.
+    fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine>;
+
+    /// `true` when this authority needs the client's address and personal-use answer, so the preview
+    /// offers a form for them.
+    fn asks_client_details(&self) -> bool;
+
+    /// `true` for refusal codes meaning the identifier already exists at the authority: the
+    /// document must go to `incerta` and be looked up, never receive a new number (B1).
+    fn is_duplicate_rejection_code(&self, code: &str) -> bool;
+
+    fn explain_rejection(&self, code: &str, raw_message: &str) -> PlainRejection;
+
+    /// Accepts a note only when its XML matches our own request.
+    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String>;
+
+    /// Fiscal issue date (`YYYY-MM-DD`) as written in the note, never invented.
+    fn issued_on_date_from_xml(&self, xml: &str) -> Option<String>;
+
+    /// Printable document for the client, read from the stored note.
+    fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String>;
 
     /// Computes the provider's deterministic idempotency identifier for one invoice attempt.
     fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError>;

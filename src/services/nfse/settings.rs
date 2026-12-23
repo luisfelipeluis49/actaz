@@ -5,13 +5,13 @@ use serde::Serialize;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::{Firm, FirmPolicy, User};
-use crate::support::br_documents::parse_cnpj;
 
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
 use super::settings_store::{
     ProductionGate, SequenceAdjustmentAudit, insert_new_settings_tx, load_settings_row, lock_existing_settings_tx,
     max_used_dps_number_tx, record_settings_audits, update_existing_settings_tx,
 };
+use super::settings_validation::{ValidatedSettings, validate_settings_input};
 use super::xml::IbsCbsClassification;
 
 /// Stored firm-level NFS-e emitter settings. All fiscal parameters are per-firm settings; none are hardcoded.
@@ -36,6 +36,9 @@ pub struct FirmNfseSettings {
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
     pub iss_rate_bps: Option<i32>,
+    pub rps_taxation: Option<String>,
+    pub own_pis_rate_bps: Option<i32>,
+    pub own_cofins_rate_bps: Option<i32>,
     pub dps_series: Option<String>,
     pub next_dps_number: i64,
     pub revision: i64,
@@ -63,6 +66,9 @@ impl FirmNfseSettings {
             ibscbs_cst: None,
             ibscbs_c_class_trib: None,
             iss_rate_bps: None,
+            rps_taxation: None,
+            own_pis_rate_bps: None,
+            own_cofins_rate_bps: None,
             dps_series: None,
             next_dps_number: 1,
             revision: 0,
@@ -80,6 +86,14 @@ impl FirmNfseSettings {
         })
     }
 
+    pub fn municipal_tax(&self) -> MunicipalTaxSettings {
+        MunicipalTaxSettings {
+            rps_taxation: self.rps_taxation.clone(),
+            own_pis_rate_bps: self.own_pis_rate_bps,
+            own_cofins_rate_bps: self.own_cofins_rate_bps,
+        }
+    }
+
     pub fn ibscbs_classification(&self) -> Option<IbsCbsClassification> {
         let c_ind_op = self.ibscbs_c_ind_op.as_deref().filter(|v| v.len() == 6)?;
         let cst = self.ibscbs_cst.as_deref().filter(|v| v.len() == 3)?;
@@ -90,6 +104,17 @@ impl FirmNfseSettings {
             c_class_trib: c_class_trib.to_owned(),
         })
     }
+}
+
+/// Tax settings used only by city layouts. They travel as one value, so a city with another field adds it
+/// here and not in the shared issuance code.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MunicipalTaxSettings {
+    /// Taxation letter of the RPS (`T` = taxed in the city).
+    pub rps_taxation: Option<String>,
+    /// The firm's own PIS and COFINS on its revenue, never the tax withheld by the client.
+    pub own_pis_rate_bps: Option<i32>,
+    pub own_cofins_rate_bps: Option<i32>,
 }
 
 pub struct UpdateNfseSettingsInput {
@@ -111,6 +136,9 @@ pub struct UpdateNfseSettingsInput {
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
     pub iss_rate_bps: Option<i32>,
+    pub rps_taxation: Option<String>,
+    pub own_pis_rate_bps: Option<i32>,
+    pub own_cofins_rate_bps: Option<i32>,
     pub dps_series: Option<String>,
     pub next_dps_number: Option<i64>,
 }
@@ -134,9 +162,27 @@ pub async fn save_settings(
         ));
     }
     let validated = validate_settings_input(input)?;
+    ensure_provider_accepts(firm.id, &validated).await?;
     let seq_audit = db::transaction(async |tx| persist_settings_tx(tx, firm.id, actor.id, &validated).await).await?;
     record_settings_audits(firm.id, actor.id, &validated, seq_audit).await?;
     get_settings(firm.id).await
+}
+
+/// The provider that will issue for these settings refuses values its layout cannot carry.
+async fn ensure_provider_accepts(firm_id: i64, validated: &ValidatedSettings) -> laravel::Result<()> {
+    let legal_form = db::query!("SELECT legal_form FROM firms WHERE id = {firm_id}")
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let settings = validated.as_settings(firm_id);
+    let route = settings.resolve_route(&legal_form, super::SAO_PAULO_PROVIDER_AVAILABLE);
+    let provider = route
+        .provider()
+        .and_then(|kind| super::resolve_provider_instance(firm_id, kind));
+    match provider.and_then(|provider| provider.settings_issues(&settings).into_iter().next()) {
+        Some(issue) => Err(invalid(issue.field, &issue.message)),
+        None => Ok(()),
+    }
 }
 
 async fn persist_settings_tx(
@@ -156,247 +202,6 @@ async fn persist_settings_tx(
         insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
     }
     Ok(seq_audit)
-}
-
-pub(super) struct ValidatedSettings {
-    pub enabled: bool,
-    pub environment: String,
-    pub confirm_production: bool,
-    pub cnpj: Option<String>,
-    pub municipal_registration: Option<String>,
-    pub municipality_ibge: Option<String>,
-    pub municipality_convenio: String,
-    pub formerly_simples_migrated: bool,
-    pub op_simp_nac: Option<String>,
-    pub reg_ap_trib_sn: Option<String>,
-    pub reg_esp_trib: String,
-    pub national_service_code: Option<String>,
-    pub municipal_service_code: Option<String>,
-    pub nbs_code: Option<String>,
-    pub ibscbs_c_ind_op: Option<String>,
-    pub ibscbs_cst: Option<String>,
-    pub ibscbs_c_class_trib: Option<String>,
-    pub iss_rate_bps: Option<i32>,
-    pub dps_series: Option<String>,
-    pub next_dps_number: Option<i64>,
-}
-
-fn validate_env_and_convenio(env: &str, convenio: &str) -> laravel::Result<()> {
-    if !matches!(env, "homologacao" | "producao") {
-        return Err(invalid("environment", "Selecione Homologação ou Produção."));
-    }
-    if !matches!(convenio, "desconhecido" | "emissor_nacional" | "emissor_proprio") {
-        return Err(invalid("municipality_convenio", "Convênio municipal inválido."));
-    }
-    Ok(())
-}
-
-fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel::Result<ValidatedSettings> {
-    validate_env_and_convenio(&input.environment, &input.municipality_convenio)?;
-    let cnpj = parse_optional_cnpj(input.cnpj.as_deref())?;
-    let municipality_ibge = parse_optional_ibge(input.municipality_ibge.as_deref())?;
-    let (op_simp_nac, reg_ap_trib_sn, reg_esp_trib) = validate_regime(&input)?;
-    let (national_service_code, nbs_code, dps_series) = validate_codes(&input)?;
-    let (ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib) = validate_ibscbs(&input)?;
-    validate_iss_and_sequence(input.iss_rate_bps, input.next_dps_number)?;
-    Ok(ValidatedSettings {
-        enabled: input.enabled,
-        environment: input.environment,
-        confirm_production: input.confirm_production,
-        cnpj,
-        municipal_registration: clean_opt(input.municipal_registration.as_deref(), 32),
-        municipality_ibge,
-        municipality_convenio: input.municipality_convenio,
-        formerly_simples_migrated: input.formerly_simples_migrated,
-        op_simp_nac,
-        reg_ap_trib_sn,
-        reg_esp_trib,
-        national_service_code,
-        municipal_service_code: clean_opt(input.municipal_service_code.as_deref(), 20),
-        nbs_code,
-        ibscbs_c_ind_op,
-        ibscbs_cst,
-        ibscbs_c_class_trib,
-        iss_rate_bps: input.iss_rate_bps,
-        dps_series,
-        next_dps_number: input.next_dps_number,
-    })
-}
-
-fn validate_iss_and_sequence(iss_rate_bps: Option<i32>, next_dps_number: Option<i64>) -> laravel::Result<()> {
-    if let Some(bps) = iss_rate_bps
-        && !(0..=999).contains(&bps)
-    {
-        return Err(invalid(
-            "iss_rate_bps",
-            "Informe uma alíquota de ISS entre 0,00% e 9,99% (limite TSDec1V2 do layout oficial).",
-        ));
-    }
-    if let Some(num) = next_dps_number
-        && num < 1
-    {
-        return Err(invalid(
-            "next_dps_number",
-            "O próximo número da DPS/RPS deve ser um inteiro positivo (>= 1).",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_ibscbs(
-    input: &UpdateNfseSettingsInput,
-) -> laravel::Result<(Option<String>, Option<String>, Option<String>)> {
-    let c_ind_op = parse_fixed_digits(
-        input.ibscbs_c_ind_op.as_deref(),
-        6,
-        "ibscbs_c_ind_op",
-        "O código indicador da operação IBS/CBS (cIndOp) deve ter 6 dígitos.",
-    )?;
-    let cst = parse_fixed_digits(
-        input.ibscbs_cst.as_deref(),
-        3,
-        "ibscbs_cst",
-        "O CST IBS/CBS deve ter 3 dígitos.",
-    )?;
-    let c_class_trib = parse_fixed_digits(
-        input.ibscbs_c_class_trib.as_deref(),
-        6,
-        "ibscbs_c_class_trib",
-        "O código de classificação tributária IBS/CBS (cClassTrib) deve ter 6 dígitos.",
-    )?;
-    let count = usize::from(c_ind_op.is_some()) + usize::from(cst.is_some()) + usize::from(c_class_trib.is_some());
-    if count != 0 && count != 3 {
-        return Err(invalid(
-            "ibscbs_c_class_trib",
-            "Para informar IBS/CBS, preencha os três campos (cIndOp, CST e cClassTrib) ou deixe todos em branco.",
-        ));
-    }
-    if let (Some(c), Some(cls)) = (cst.as_deref(), c_class_trib.as_deref())
-        && !cls.starts_with(c)
-    {
-        return Err(invalid(
-            "ibscbs_c_class_trib",
-            "Os 3 primeiros dígitos do cClassTrib devem coincidir com o CST IBS/CBS (regra E0959).",
-        ));
-    }
-    Ok((c_ind_op, cst, c_class_trib))
-}
-
-fn parse_optional_cnpj(raw: Option<&str>) -> laravel::Result<Option<String>> {
-    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    parse_cnpj(value)
-        .map(Some)
-        .ok_or_else(|| invalid("cnpj", "Informe um CNPJ válido do escritório (14 dígitos)."))
-}
-
-fn parse_optional_ibge(raw: Option<&str>) -> laravel::Result<Option<String>> {
-    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    let digits: String = value.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() != 7 {
-        return Err(invalid(
-            "municipality_ibge",
-            "Informe o código IBGE do município com 7 dígitos.",
-        ));
-    }
-    Ok(Some(digits))
-}
-
-fn validate_regime(input: &UpdateNfseSettingsInput) -> laravel::Result<(Option<String>, Option<String>, String)> {
-    let op_simp = input
-        .op_simp_nac
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned);
-    if let Some(ref val) = op_simp
-        && !matches!(val.as_str(), "1" | "3")
-    {
-        return Err(invalid(
-            "op_simp_nac",
-            "Selecione Não Optante ou Simples Nacional (ME/EPP).",
-        ));
-    }
-    if !matches!(input.reg_esp_trib.as_str(), "0" | "6") {
-        return Err(invalid(
-            "reg_esp_trib",
-            "Selecione Nenhum ou Sociedade de Profissionais (ISS fixo).",
-        ));
-    }
-    let reg_ap = validate_reg_ap_sn(op_simp.as_deref(), input.reg_ap_trib_sn.as_deref(), &input.reg_esp_trib)?;
-    Ok((op_simp, reg_ap, input.reg_esp_trib.clone()))
-}
-
-fn validate_reg_ap_sn(
-    op_simp: Option<&str>,
-    raw_reg_ap: Option<&str>,
-    reg_esp_trib: &str,
-) -> laravel::Result<Option<String>> {
-    if op_simp != Some("3") {
-        return Ok(None);
-    }
-    let Some(code) = raw_reg_ap.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    if !matches!(code, "1" | "2" | "3") {
-        return Err(invalid(
-            "reg_ap_trib_sn",
-            "Regime de apuração do Simples Nacional inválido.",
-        ));
-    }
-    if code == "1" && reg_esp_trib != "0" {
-        return Err(invalid(
-            "reg_esp_trib",
-            "Na apuração integral pelo Simples Nacional (DAS), o regime especial deve ser 'Nenhum' (regra E0175).",
-        ));
-    }
-    Ok(Some(code.to_owned()))
-}
-
-fn validate_codes(
-    input: &UpdateNfseSettingsInput,
-) -> laravel::Result<(Option<String>, Option<String>, Option<String>)> {
-    let c_trib = parse_fixed_digits(
-        input.national_service_code.as_deref(),
-        6,
-        "national_service_code",
-        "Informe o código de tributação nacional com 6 dígitos.",
-    )?;
-    let nbs = parse_fixed_digits(
-        input.nbs_code.as_deref(),
-        9,
-        "nbs_code",
-        "O código NBS deve ter exatamente 9 dígitos.",
-    )?;
-    let series = match input.dps_series.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-        Some(raw) => {
-            let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-            let numeric = digits.parse::<u32>().ok().unwrap_or(0);
-            if digits.is_empty() || digits.len() > 5 || !(1..=89_999).contains(&numeric) {
-                return Err(invalid(
-                    "dps_series",
-                    "Informe a série da DPS/RPS entre 00001 e 89999 (séries 90000+ são reservadas).",
-                ));
-            }
-            Some(format!("{digits:0>5}"))
-        }
-        None => None,
-    };
-    Ok((c_trib, nbs, series))
-}
-
-fn parse_fixed_digits(raw: Option<&str>, len: usize, field: &str, message: &str) -> laravel::Result<Option<String>> {
-    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    let digits: String = value.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() != len {
-        return Err(invalid(field, message));
-    }
-    Ok(Some(digits))
 }
 
 /// Production requires fresh explicit confirmation on EVERY activation: switching from `homologacao`
@@ -458,10 +263,4 @@ fn resolve_sequence_adjustment(
         new_next_number: target,
     });
     Ok((target, audit))
-}
-
-fn clean_opt(raw: Option<&str>, max_chars: usize) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(|v| v.chars().take(max_chars).collect())
 }

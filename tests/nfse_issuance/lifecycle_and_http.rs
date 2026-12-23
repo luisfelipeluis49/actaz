@@ -128,6 +128,9 @@ pub(super) fn sao_paulo_simples_settings() -> UpdateNfseSettingsInput {
         ibscbs_cst: None,
         ibscbs_c_class_trib: None,
         iss_rate_bps: Some(0),
+        rps_taxation: None,
+        own_pis_rate_bps: None,
+        own_cofins_rate_bps: None,
         dps_series: Some("00001".to_owned()),
         next_dps_number: None,
     }
