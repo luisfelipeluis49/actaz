@@ -290,7 +290,7 @@ async fn assert_target_refused_directly(
         "claim transaction must directly refuse {expected_reason}"
     );
     let raw_req = raw_target_request(cfx, confirmed.id, kind, instance, phase);
-    let filer_err = filer.submit(&raw_req).await.err().expect("filer must directly refuse");
+    let filer_err = filer.submit(&raw_req).await.expect_err("filer must directly refuse");
     assert_eq!(filer_err.code, expected_reason);
     http.assert_nothing_sent();
     Ok(())
