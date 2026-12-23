@@ -82,19 +82,10 @@ fn format_handoff_warning(
 }
 
 fn format_submit_failure_message(error_code: &str) -> &'static str {
+    if let Some(message) = a1_certificate_failure_message(error_code) {
+        return message;
+    }
     match error_code {
-        "a1_wrong_pin" => {
-            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
-        }
-        "a1_certificate_expired" => {
-            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
-        }
-        "a1_certificate_not_yet_valid" => {
-            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
-        }
-        "a1_cnpj_not_allowed" => {
-            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
-        }
         "missing_active_credential" | "firm_a1_custody_disabled" => {
             "O certificado foi revogado ou a custódia de certificados A1 foi desativada antes do envio; nada foi enviado ao tribunal."
         }
@@ -120,6 +111,35 @@ fn format_submit_failure_message(error_code: &str) -> &'static str {
     }
 }
 
+/// The stored A1 certificate cannot be used, so the lawyer has to replace it.
+fn a1_certificate_failure_message(error_code: &str) -> Option<&'static str> {
+    let message = match error_code {
+        "a1_wrong_pin" => {
+            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_expired" => {
+            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_not_yet_valid" => {
+            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
+        }
+        "a1_cnpj_not_allowed" => {
+            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
+        }
+        "a1_several_private_keys" => {
+            "O arquivo do certificado A1 cadastrado tem mais de uma chave privada. Exporte novamente só o seu e-CPF e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_missing_mac" => {
+            "O arquivo do certificado A1 cadastrado não tem a verificação de integridade por senha. Exporte o certificado novamente, com senha, e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_pbes2_triple_des" => {
+            "O arquivo do certificado A1 cadastrado usa um formato de criptografia 3DES que não é aceito. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        _ => return None,
+    };
+    Some(message)
+}
+
 fn dual_protocol_warning(primary_protocol: Option<&str>, second: &str) -> String {
     match primary_protocol {
         Some(first) => format!(
@@ -141,6 +161,13 @@ mod tests {
         assert!(pin.contains("senha") && pin.contains("nada foi enviado"));
         let expired = format_submit_failure_message("a1_certificate_expired");
         assert!(expired.contains("expirado") && expired.contains("nada foi enviado"));
+        for code in ["a1_several_private_keys", "a1_missing_mac", "a1_pbes2_triple_des"] {
+            let refused = format_submit_failure_message(code);
+            assert!(
+                refused.contains("cadastre-o") && refused.contains("nada foi enviado"),
+                "{code}"
+            );
+        }
         let conn = format_submit_failure_message("court_connection_failed");
         assert!(conn.contains("Nada foi enviado") && conn.contains("tentar novamente"));
         let tls = format_submit_failure_message("court_tls_handshake_failed");

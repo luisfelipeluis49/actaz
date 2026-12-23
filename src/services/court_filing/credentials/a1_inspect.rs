@@ -149,9 +149,11 @@ fn map_enrollment_cert_error(err: CertificateError) -> laravel::Error {
             "pfx",
             "O certificado não atende ao padrão ICP-Brasil A1 para assinatura digital.",
         ),
-        _ => invalid(
+        other => invalid(
             "pfx",
-            "Não foi possível ler o arquivo .pfx/.p12. Verifique se o arquivo é um certificado A1 válido.",
+            other.refusal_message().unwrap_or(
+                "Não foi possível ler o arquivo .pfx/.p12. Verifique se o arquivo é um certificado A1 válido.",
+            ),
         ),
     }
 }

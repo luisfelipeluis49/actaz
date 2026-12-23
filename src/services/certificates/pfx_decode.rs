@@ -6,15 +6,21 @@
 //!   refusing `secretBag`, nested `safeContentsBag`, and unknown types both at top level and
 //!   inside decrypted `EncryptedData`;
 //! - MAC, outer `EncryptedData`, and inner `pkcs8ShroudedKeyBag` share ONE cumulative KDF budget;
-//! - each encrypted bag is decrypted at most once, directly into `SecretBytes`.
+//! - each encrypted bag is decrypted at most once, directly into `SecretBytes`;
+//! - a file without a MAC and a file with a second private key are refused (#455).
+//!
+//! Each layer (the file, the `AuthenticatedSafe`, each `SafeContents`) is rewritten from BER to DER before it
+//! is read (`pfx_ber.rs`). The MAC covers the `AuthenticatedSafe` bytes as they are in the file.
+
+use std::borrow::Cow;
 
 use const_oid::ObjectIdentifier;
 use der::asn1::{OctetStringRef, UintRef};
 use der::{AnyRef, Reader, SliceReader, TagNumber, Tagged};
 
 use super::error::CertificateError;
-use super::pfx::MAX_PFX_BYTES;
-use super::pfx_pbe::{KdfBudget, decode_u64_der, decrypt_pbe_budgeted, verify_mac_budgeted};
+use super::pfx_ber::first_element_to_der;
+use super::pfx_pbe::{KdfBudget, decode_u64_der, decrypt_pbe_budgeted, parse_alg_oid_only, verify_mac_budgeted};
 use super::secret::SecretBytes;
 
 const MAX_SAFE_BAGS: usize = 32;
@@ -28,40 +34,35 @@ const OID_CERT_BAG: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113
 const OID_CRL_BAG: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.12.10.1.4");
 const OID_CERT_TYPE_X509: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.22.1");
 
+#[derive(Default)]
 pub(crate) struct DecodedPkcs12 {
-    pub keys: Vec<SecretBytes>,
+    pub key: Option<SecretBytes>,
     pub certs: Vec<Vec<u8>>,
 }
 
 /// Decodes a PKCS#12 v3 archive in a single pass under a cumulative KDF iteration budget.
 pub(crate) fn decode_pkcs12_single_pass(pfx_bytes: &[u8], password: &str) -> Result<DecodedPkcs12, CertificateError> {
-    let mut reader = SliceReader::new(pfx_bytes).map_err(|_| CertificateError::MalformedPfx)?;
-    let (auth_safe_octets, mac_bytes) = parse_outer_pfx(&mut reader)?;
+    let (pfx_der, trailing) = first_element_to_der(pfx_bytes)?;
+    if !trailing.is_empty() {
+        return Err(CertificateError::MalformedPfx);
+    }
+    let (auth_safe_octets, mac_tlv) = parse_outer_pfx(pfx_der.as_slice())?;
     let mut budget = KdfBudget::default();
-    let has_mac = if let Some(mac) = mac_bytes {
-        verify_mac_section(mac, auth_safe_octets, password, &mut budget)?;
-        true
-    } else {
-        false
-    };
-    let mut out = DecodedPkcs12 {
-        keys: Vec::new(),
-        certs: Vec::new(),
-    };
-    let mut bag_count = 0usize;
-    decode_authenticated_safe(
+    verify_mac_section(
+        mac_tlv.ok_or(CertificateError::MissingMac)?,
         auth_safe_octets,
         password,
-        has_mac,
         &mut budget,
-        &mut bag_count,
-        &mut out,
     )?;
+    let mut out = DecodedPkcs12::default();
+    let mut bag_count = 0usize;
+    decode_authenticated_safe(auth_safe_octets, password, &mut budget, &mut bag_count, &mut out)?;
     Ok(out)
 }
 
-fn parse_outer_pfx<'a>(reader: &mut SliceReader<'a>) -> Result<(&'a [u8], Option<&'a [u8]>), CertificateError> {
-    let result = reader
+fn parse_outer_pfx(pfx_der: &[u8]) -> Result<(&[u8], Option<&[u8]>), CertificateError> {
+    let mut reader = SliceReader::new(pfx_der).map_err(|_| CertificateError::MalformedPfx)?;
+    reader
         .sequence(|seq| {
             let version: UintRef<'_> = seq.decode()?;
             if version.as_bytes() != [3] {
@@ -75,11 +76,7 @@ fn parse_outer_pfx<'a>(reader: &mut SliceReader<'a>) -> Result<(&'a [u8], Option
             };
             Ok((auth_safe, mac))
         })
-        .map_err(into_cert_err)?;
-    if !reader.is_finished() {
-        return Err(CertificateError::MalformedPfx);
-    }
-    Ok(result)
+        .map_err(into_cert_err)
 }
 
 fn verify_mac_section(
@@ -108,29 +105,19 @@ fn parse_digest_info<'a>(reader: &mut SliceReader<'a>) -> Result<(ObjectIdentifi
     })
 }
 
-fn parse_alg_oid_only(reader: &mut SliceReader<'_>) -> Result<ObjectIdentifier, der::Error> {
-    reader.sequence(|alg| {
-        let oid: ObjectIdentifier = alg.decode()?;
-        while !alg.is_finished() {
-            let _ = alg.tlv_bytes()?;
-        }
-        Ok(oid)
-    })
-}
-
 fn decode_authenticated_safe(
     bytes: &[u8],
     password: &str,
-    has_mac: bool,
     budget: &mut KdfBudget,
     bag_count: &mut usize,
     out: &mut DecodedPkcs12,
 ) -> Result<(), CertificateError> {
-    let mut reader = SliceReader::new(bytes).map_err(|_| CertificateError::MalformedPfx)?;
+    let (safe_der, _) = first_element_to_der(bytes)?;
+    let mut reader = SliceReader::new(safe_der.as_slice()).map_err(|_| CertificateError::MalformedPfx)?;
     reader
         .sequence(|safe| {
             while !safe.is_finished() {
-                decode_safe_content_info(safe, password, has_mac, budget, bag_count, out)?;
+                decode_safe_content_info(safe, password, budget, bag_count, out)?;
             }
             Ok(())
         })
@@ -140,38 +127,36 @@ fn decode_authenticated_safe(
 fn decode_safe_content_info(
     reader: &mut SliceReader<'_>,
     password: &str,
-    has_mac: bool,
     budget: &mut KdfBudget,
     bag_count: &mut usize,
     out: &mut DecodedPkcs12,
 ) -> Result<(), DecodeErr> {
     reader.sequence(|ci| {
         let oid: ObjectIdentifier = ci.decode()?;
+        if oid != OID_DATA && oid != OID_ENCRYPTED_DATA {
+            return Err(DecodeErr::Cert(CertificateError::UnsupportedPfxAlgorithm));
+        }
         if ci.is_finished() {
             return Ok(());
         }
         let inner = read_explicit_tag0_any(ci)?;
-        if oid == OID_DATA {
-            let octets: &OctetStringRef = inner.try_into()?;
-            return decode_safe_contents(octets.as_bytes(), password, budget, bag_count, out);
-        }
         if oid == OID_ENCRYPTED_DATA {
-            return decode_encrypted_safe(inner.value(), password, has_mac, budget, bag_count, out);
+            return decode_encrypted_safe(inner.value(), password, budget, bag_count, out);
         }
-        Err(DecodeErr::Cert(CertificateError::UnsupportedPfxAlgorithm))
+        let octets: &OctetStringRef = inner.try_into()?;
+        decode_safe_contents(octets.as_bytes(), password, budget, bag_count, out)
     })
 }
 
 struct EncryptedDataFields<'a> {
     alg_oid: ObjectIdentifier,
     params_der: &'a [u8],
-    ciphertext: Option<&'a [u8]>,
+    ciphertext: Option<Cow<'a, [u8]>>,
 }
 
 fn decode_encrypted_safe(
     enc_data_value: &[u8],
     password: &str,
-    has_mac: bool,
     budget: &mut KdfBudget,
     bag_count: &mut usize,
     out: &mut DecodedPkcs12,
@@ -182,16 +167,8 @@ fn decode_encrypted_safe(
         return Ok(());
     };
     let plain =
-        decrypt_pbe_budgeted(fields.alg_oid, fields.params_der, ct, password, budget).map_err(DecodeErr::Cert)?;
-    if plain.len() > MAX_PFX_BYTES {
-        return Err(DecodeErr::Cert(CertificateError::PfxTooLarge {
-            max_bytes: MAX_PFX_BYTES,
-        }));
-    }
-    match decode_safe_contents(plain.as_slice(), password, budget, bag_count, out) {
-        Err(DecodeErr::Der) if !has_mac => Err(DecodeErr::Cert(CertificateError::WrongPassword)),
-        other => other,
-    }
+        decrypt_pbe_budgeted(fields.alg_oid, fields.params_der, &ct, password, budget).map_err(DecodeErr::Cert)?;
+    decode_safe_contents(plain.as_slice(), password, budget, bag_count, out)
 }
 
 fn parse_encrypted_data_fields<'a>(bytes: &'a [u8]) -> Result<EncryptedDataFields<'a>, DecodeErr> {
@@ -209,11 +186,7 @@ fn parse_encrypted_data_fields<'a>(bytes: &'a [u8]) -> Result<EncryptedDataField
         let ciphertext = if eci.is_finished() {
             None
         } else {
-            let ct_any: AnyRef<'a> = eci.decode()?;
-            if ct_any.tag() != TagNumber(0).context_specific(false) {
-                return Err(DecodeErr::Der);
-            }
-            Some(ct_any.value())
+            Some(join_encrypted_content(eci.decode()?)?)
         };
         Ok(EncryptedDataFields {
             alg_oid,
@@ -223,6 +196,23 @@ fn parse_encrypted_data_fields<'a>(bytes: &'a [u8]) -> Result<EncryptedDataField
     })
 }
 
+/// `encryptedContent` is `[0] IMPLICIT OCTET STRING`: one string in DER, a list of segments in BER.
+fn join_encrypted_content(content: AnyRef<'_>) -> Result<Cow<'_, [u8]>, DecodeErr> {
+    if content.tag() == TagNumber(0).context_specific(false) {
+        return Ok(Cow::Borrowed(content.value()));
+    }
+    if content.tag() != TagNumber(0).context_specific(true) {
+        return Err(DecodeErr::Der);
+    }
+    let mut segments = SliceReader::new(content.value())?;
+    let mut joined = Vec::with_capacity(content.value().len());
+    while !segments.is_finished() {
+        let segment: &OctetStringRef = segments.decode()?;
+        joined.extend_from_slice(segment.as_bytes());
+    }
+    Ok(Cow::Owned(joined))
+}
+
 fn decode_safe_contents(
     bytes: &[u8],
     password: &str,
@@ -230,7 +220,8 @@ fn decode_safe_contents(
     bag_count: &mut usize,
     out: &mut DecodedPkcs12,
 ) -> Result<(), DecodeErr> {
-    let mut reader = SliceReader::new(bytes)?;
+    let (contents_der, _) = first_element_to_der(bytes).map_err(DecodeErr::Cert)?;
+    let mut reader = SliceReader::new(contents_der.as_slice())?;
     reader.sequence(|bags| {
         while !bags.is_finished() {
             *bag_count += 1;
@@ -256,11 +247,11 @@ fn decode_safe_bag(
             let _ = bag.tlv_bytes()?;
         }
         match bag_id {
-            OID_KEY_BAG => out.keys.push(SecretBytes::from_slice(val_tlv)),
-            OID_PKCS8_SHROUDED_KEY_BAG => {
-                let key = decrypt_shrouded_key_bag(val_tlv, password, budget)?;
-                out.keys.push(key);
+            OID_KEY_BAG | OID_PKCS8_SHROUDED_KEY_BAG if out.key.is_some() => {
+                return Err(DecodeErr::Cert(CertificateError::SeveralPrivateKeys));
             }
+            OID_KEY_BAG => out.key = Some(SecretBytes::from_slice(val_tlv)),
+            OID_PKCS8_SHROUDED_KEY_BAG => out.key = Some(decrypt_shrouded_key_bag(val_tlv, password, budget)?),
             OID_CERT_BAG => out.certs.push(parse_x509_cert_bag(val_tlv)?),
             OID_CRL_BAG => {}
             _ => return Err(DecodeErr::Cert(CertificateError::UnsupportedPfxAlgorithm)),
@@ -344,5 +335,73 @@ fn into_cert_err(err: DecodeErr) -> CertificateError {
     match err {
         DecodeErr::Der => CertificateError::MalformedPfx,
         DecodeErr::Cert(cert_err) => cert_err,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use der::Encode;
+
+    use super::*;
+
+    /// A constructed element with an indefinite length.
+    fn ber(tag: u8, items: &[&[u8]]) -> Vec<u8> {
+        [&[tag, 0x80], items.concat().as_slice(), &[0, 0]].concat()
+    }
+
+    fn oid(oid: ObjectIdentifier) -> Vec<u8> {
+        oid.to_der().unwrap()
+    }
+
+    /// One bag or content of every accepted kind, with a KDF of one iteration.
+    fn authenticated_safe() -> Vec<u8> {
+        let content_info = |kind, content: &[u8]| ber(0x30, &[&oid(kind), &ber(0xA0, &[content])]);
+        let octets = |content: &[u8]| ber(0x24, &[&[0x04, content.len() as u8], content]);
+        let rc2 = ObjectIdentifier::new_unwrap("1.2.840.113549.1.12.1.6");
+        let alg = ber(0x30, &[&oid(rc2), &[0x30, 0x07, 0x04, 0x02, 1, 2, 0x02, 0x01, 1]]);
+        let encrypted_key = ber(0x30, &[&alg, &octets(&[7; 8])]);
+        let cert = ber(
+            0x30,
+            &[&oid(OID_CERT_TYPE_X509), &ber(0xA0, &[&octets(b"certificate")])],
+        );
+        let safe = |bag: &[u8]| content_info(OID_DATA, &octets(&ber(0x30, &[bag])));
+        let encrypted = ber(0x30, &[&oid(OID_DATA), &alg, &ber(0xA0, &[&octets(&[7; 8])])]);
+        ber(
+            0x30,
+            &[
+                &safe(&content_info(OID_CERT_BAG, &cert)),
+                &safe(&content_info(OID_CRL_BAG, &[0x05, 0x00])),
+                &safe(&content_info(OID_PKCS8_SHROUDED_KEY_BAG, &encrypted_key)),
+                &content_info(OID_ENCRYPTED_DATA, &ber(0x30, &[&[0x02, 1, 0], &encrypted])),
+            ],
+        )
+    }
+
+    fn decode(safe: &[u8]) -> (Result<(), CertificateError>, DecodedPkcs12) {
+        let mut out = DecodedPkcs12::default();
+        let result = decode_authenticated_safe(safe, "pw", &mut KdfBudget::default(), &mut 0, &mut out);
+        (result, out)
+    }
+
+    /// Calls the decoder directly: the blocking task that opens a file turns a panic into an error.
+    #[test]
+    fn cut_or_changed_content_never_panics() {
+        let safe = authenticated_safe();
+        let (result, out) = decode(&safe);
+        assert_eq!(out.certs, [b"certificate"], "the sample reaches the bags");
+        assert_eq!(
+            result,
+            Err(CertificateError::MalformedPfx),
+            "the key is not real ciphertext"
+        );
+        for position in 0..safe.len() {
+            assert!(decode(&safe[..position]).0.is_err());
+            for change in [0x01, 0x04, 0x20, 0x80, 0xFF] {
+                let mut changed = safe.clone();
+                changed[position] ^= change;
+                let _ = decode(&changed);
+                let _ = decode_pkcs12_single_pass(&changed, "pw");
+            }
+        }
     }
 }

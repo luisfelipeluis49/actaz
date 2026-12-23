@@ -10,6 +10,7 @@ pub mod error;
 pub mod icp_brasil;
 pub mod mtls;
 pub mod pfx;
+mod pfx_ber;
 mod pfx_decode;
 mod pfx_pbe;
 pub mod secret;

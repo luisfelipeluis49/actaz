@@ -409,6 +409,11 @@ fn map_cert_open_error(err: CertificateError) -> laravel::Error {
             "pfx",
             "O certificado enviado não tem o formato esperado (X.509 v3, assinatura digital e CNPJ).",
         ),
-        _ => invalid("pfx", "Arquivo .pfx/.p12 inválido ou incompatível."),
+        other => invalid(
+            "pfx",
+            other
+                .refusal_message()
+                .unwrap_or("Arquivo .pfx/.p12 inválido ou incompatível."),
+        ),
     }
 }
