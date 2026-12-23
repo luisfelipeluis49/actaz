@@ -110,12 +110,7 @@ async fn erase_interactions_and_entry_links(firm_id: i64, contact_id: i64) -> la
 }
 
 async fn detach_billing(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
-    query!(
-        "UPDATE collection_outbox SET status = 'cancelado'
-        WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'pendente'"
-    )
-    .update()
-    .await?;
+    crate::services::finance_collection::cancel_contact_outbox_on_erasure(firm_id, contact_id).await?;
     query!(
         "UPDATE collection_reminders r SET active = false FROM finance_title_links l
         WHERE r.firm_id = l.firm_id AND r.title_id = l.title_id

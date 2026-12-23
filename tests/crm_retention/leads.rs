@@ -219,12 +219,13 @@ async fn client_collection_follows_its_title(app: &Application, billing: &Billin
         .receivable(client_id, Some(case_id), "Honorários de cliente", "DOC-CLIENTE", 20_000)
         .await?;
     finance_collection::sweep(laravel::now().into()).await?;
+    // The 2027-02-08 title's D+30 reminder (due 2027-03-10) is pending; older offsets expired as backlog_expirado (#437).
     assert_eq!(
         query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={client_id} AND status='pendente'")
             .scalar::<i64>()
             .await?
             .unwrap(),
-        5
+        1
     );
     assert_eq!(sweep_firm(firm_id, date(2032, 3, 10)).await?, 0);
     app.assert_database_has("contacts", json!({"firm_id": firm_id, "id": client_id}))
