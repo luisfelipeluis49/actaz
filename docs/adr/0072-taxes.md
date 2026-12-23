@@ -1,66 +1,105 @@
 # ADR 0072: Taxes Module (Estimates)
 
 - **Status:** Accepted
-- **Date:** 2026-12-09
-- **Issue:** [#72](https://github.com/luisfelipeluis49/actaz/issues/72)
-- **Related:** [ADR 0035](0035-finance-core.md) (fiscal settings, ledger), [ADR 0037](0037-finance-payables-receivables.md) (titles and settlements), [ADR 0039](0039-consolidated-invoicing.md) (invoices and withholding), [ADR 0044](0044-finance-budgets-books-and-retention.md) (recognition-basis books, accountant CSVs), [ADR 0062](0062-user-lifecycle-revocation-sod.md) (SoD, member removal), #69 (client-facing calculators, out of scope), #81 (legal review round)
+- **Date:** 2026-12-09 (updated 2026-12-23 for 2027 rules, [#473](https://github.com/luisfelipeluis49/actaz/issues/473))
+- **Issue:** [#72](https://github.com/luisfelipeluis49/actaz/issues/72), [#473](https://github.com/luisfelipeluis49/actaz/issues/473)
+- **Related:** [ADR 0035](0035-finance-core.md) (fiscal settings, ledger), [ADR 0037](0037-finance-payables-receivables.md) (titles and settlements), [ADR 0039](0039-consolidated-invoicing.md) (invoices and withholding), [ADR 0044](0044-finance-budgets-books-and-retention.md) (recognition-basis books, accountant CSVs), [ADR 0062](0062-user-lifecycle-revocation-sod.md) (SoD, member removal), [ADR 0086](0086-nfse-issuance.md) (NFS-e issuance, CBS/IBS rates and `tax_start`), #69 (client-facing calculators, out of scope), #81 (legal review round)
 
 ## Context
 
-Law firms in Brazil pay taxes on their own revenue under the Simples Nacional, the Lucro Presumido or the Lucro Real, plus the municipal ISS. The finance module already records receipts, invoices and the withholdings clients apply (IRRF, CSRF, ISS). Nobody turns that into "what do we owe this month". This ADR adds a monthly **estimate** with a tax profile, a "conferido" snapshot and a CSV. It files nothing, pays nothing and talks to no government system. Every page carries "Estimativa — confirme com seu contador."
+Law firms in Brazil pay taxes on their own revenue under the Simples Nacional, the Lucro Presumido or the Lucro Real, plus the municipal ISS. The finance module already records receipts, invoices and the withholdings clients apply (IRRF, CSLL, ISS, and legacy pre-2027 CSRF). Nobody turns that into "what do we owe this month". This ADR adds a monthly **estimate** with a tax profile, a "conferido" snapshot and a CSV. It files nothing, pays nothing and talks to no government system. Every page carries "Estimativa — confirme com seu contador."
 
-Out of scope: NFS-e issuance, DCTF/EFD/DEFIS filings, payroll taxes, client-facing calculators (#69).
+Out of scope: NFS-e issuance, DCTF/EFD/DEFIS filings, payroll taxes, purchase-credit bookkeeping for CBS/IBS, client-facing calculators (#69).
 
 ## Decision
 
 ### 1. No second source of truth
 
-`firms.tax_regime` (`simples_nacional`, `lucro_presumido`, `lucro_real`, `carne_leao`), `firms.legal_form` and `firms.revenue_recognition` (`caixa`, `competencia`) already exist with their own write path and trigger (ADR 0035). The tax profile does **not** duplicate them: the config page shows them read-only with a link to Finanças. `lucro_real` is shown as "Lucro Real (apuração manual)". For `autonomo_pf` / `carne_leao` the module does not apply: pages say so and every write returns 422.
+- `firms.tax_regime` (`simples_nacional`, `lucro_presumido`, `lucro_real`, `carne_leao`), `firms.legal_form` and `firms.revenue_recognition` (`caixa`, `competencia`) stay on `firms` (ADR 0035). The config page shows them read-only with a link to Finanças.
+- The firm's municipal ISS rate (`firms.iss_rate_bps`, up to 5%) and fixed-ISS flag (`firms.iss_fixo`) live on `firms` and are edited once on Faturamento (ADR 0039).
+- The 30% CBS/IBS reduction confirmation (LC 214/2025, art. 127) and the Simples Nacional `regApIBSCBSSN` choice (`1`, `2`, or `3`) live on `firm_nfse_settings` and are edited once on Faturamento (ADR 0086). The tax config page displays both read-only with a link to Faturamento.
+- `lucro_real` is shown as "Lucro Real (apuração manual)". For `autonomo_pf` / `carne_leao` the module does not apply: pages say so and every write returns 422.
 
-### 2. Model (`2026_12_09_002400_create_taxes`)
+### 2. Model (`2026_12_09_002400_create_taxes` and `2026_12_23_004960_estimate_taxes_from_2027`)
 
 | Table | Purpose |
 | --- | --- |
-| `firm_tax_profiles` | One row per firm, created with the firm (trigger) and backfilled. Rates as integer basis points, money as cents, due days 1–31, Simples annex (III, IV, V), an RBT12 override **scoped to one month**, ISS mode (`aliquota` or `fixo_profissional`), informational withholding defaults per client type (JSONB, validated in Rust). `revision` is bumped on every save; saving locks the row `FOR UPDATE` and refuses a stale `revision` with 409. |
+| `firm_tax_profiles` | One row per firm, created with the firm (trigger) and backfilled. Holds Simples annex (`III`, `IV`, `V`), an RBT12 override **scoped to one month**, fixed ISS per professional & count (for `iss_fixo`), Lucro Presumido rates (presumption, IRPJ, IRPJ additional & threshold, CSLL) as integer basis points / cents, and due days 1–31 (`das_due_day`, `darf_due_day`, `iss_due_day`). `2026_12_23_004960_estimate_taxes_from_2027` drops the retired columns `iss_mode`, `iss_rate_bps`, `pis_bps`, `cofins_bps`, and `withholding_defaults`, preserving any non-default typed `iss_rate_bps` in `firms.iss_rate_options` if it differed from `firms.iss_rate_bps`. `revision` is bumped on every save; saving locks the row `FOR UPDATE` and refuses a stale `revision` with 409. |
 | `tax_period_confirmations` | Append-only snapshots of a month: `UNIQUE (firm_id, period_month, sequence)`, the regime, basis, rule version, profile revision, the totals, the full computation (`computed` JSONB) and its SHA-256. A DB trigger rejects UPDATE, DELETE and TRUNCATE. The only allowed change is removing the actor on member removal (the user id becomes NULL and a pseudonym is stored), with every other column identical. |
 
 The snapshots hold aggregates only (no client names or documents), so contact erasure, contact merge and the LGPD contact export need no hook, and nothing is encrypted or rotated. The only personal data is the member who edited the profile or conferiu a month: `services::member_removal` calls `taxes::pseudonymize_member_in`. `tests/contact_consent_migration.rs` needs no new drop, since no new table references `contacts`.
 
-### 3. Revenue base
+### 3. Single start date (`tax_start` = `2027-03-01`)
 
-- **Caixa (cash):** entries of `receita` categories by `occurred_on`, excluding `reembolso_despesas`, signed (reversals subtract). Client funds (`passivo_terceiros`), transfers and personal items are never revenue. The cash received on an invoice is **net** of the withholdings, so the withheld amount is added back: each settled part of the invoice's fee title carries the same share of IRRF, CSRF and ISS, taken from the cumulative settled total (reversed settlements net out at the reversal date) so the parts add up exactly.
+ActaZ does not ship before 2027 and uses the single `nfse::tax_start()` date (ADR 0086; currently `2027-03-01` per the STF agreement in ADIs 8053 and 8071).
+
+- **Months before `tax_start`** are never calculated for any regime (`not_calculated = "antes_do_inicio"`): `lines` is empty, totals display `"Não calculado"` (never zero as if nothing were due), the CSV writes a single `"não calculado"` row, and `confirm` rejects them with 422. Revenue for the month is still shown.
+- **Historical confirmed snapshots** created before the rule change stay readable with their original `pis`, `cofins`, and `csrf_cents` fields and identical SHA-256 digests (`credits.csll_cents` is omitted from JSON when zero; `not_calculated` is omitted when `None`).
+- Moving `tax_start` via `TaxStartOverride` in tests makes `services::taxes`, invoicing previews, CSV exports, and UI notices follow automatically.
+
+### 4. Revenue base
+
+- **Caixa (cash):** entries of `receita` categories by `occurred_on`, excluding `reembolso_despesas`, signed (reversals subtract). Client funds (`passivo_terceiros`), transfers and personal items are never revenue. The cash received on an invoice is **net** of the withholdings, so the withheld amount (`irrf_cents + csll_cents + csrf_cents + iss_cents`) is added back: each settled part of the invoice's fee title carries the same share of IRRF, CSLL, legacy CSRF and ISS, taken from the cumulative settled total (reversed settlements net out at the reversal date) so the parts add up exactly.
 - **Competência (accrual):** the same recognition as the accrual book (ADR 0044): issued invoices by competence month (`gross_cents`, fees only), receivable titles without an issued invoice and entries that are not settlements of a title, all restricted to `receita` categories other than `reembolso_despesas`.
-- **Credits** are the withholdings stored on issued invoices (cash: proportional to what was settled; accrual: the invoice's own competence month). The profile's withholding defaults are **informational**: invoice emission keeps applying its own rules (IRRF 1,5%, CSRF 4,65% and the firm's ISS settings), and this module never changes invoicing totals.
+- **Credits** are the withholdings stored on issued invoices (cash: proportional to what was settled; accrual: the invoice's own competence month). Both the report summary and the per-tribute lines show **CSLL withheld (`csll_cents`) separately from IRRF**; legacy `csrf_cents` is shown only when non-zero.
 
-### 4. Rules and rounding
+### 5. Rules and rounding (2027+)
 
-All arithmetic is integer: cents, basis points (0,01%) and parts per million, with `i128` intermediates. **Each tribute is rounded half-up to the cent once**, from the unrounded product. No floating point, no LLM. `RULE_VERSION` (`services::taxes::calc`) changes whenever a table or rule changes.
+All arithmetic is integer: cents, basis points (0,01%) and parts per million, with `i128` intermediates. **Each tribute is rounded half-up to the cent once**, from the unrounded product (CBS/IBS/ISS split uses half-to-even via `nfse::split_fee`, matching the official CBS/IBS calculator ADR003). No floating point, no LLM. `RULE_VERSION` (`services::taxes::calc`, currently `"2026-12-23.1"`) changes whenever a table or rule changes.
 
-- **Simples Nacional.** `DAS = revenue × (RBT12 × nominal − deduction) / RBT12` in one expression (LC 123/2006 art. 18 §1º; Resolução CGSN 140/2018). The effective rate shown is for display only. Annex tables III, IV and V are in `calc.rs`; advocacia is Anexo IV, **which excludes the CPP** (warning shown). RBT12 is the revenue of the 12 months before the period, by the firm's basis. If it is zero while the month has revenue, RBT12 = month revenue × 12 ("proporcional"). A profile override applies **only to the month it names** and is recorded in the snapshot. A warning shows when less than 12 months of revenue exist, and when RBT12 passes R$ 4,8 milhões (the last bracket is used). The Simples collects ISS inside the DAS and clients do not withhold, so no credits.
-- **Lucro Presumido.** Base = revenue × presumption (32% default). IRPJ 15% of the base; additional 10% of the base above R$ 20.000 per month; CSLL 9% of the base; PIS 0,65% and COFINS 3% of revenue (cumulative); ISS = rate × revenue, or a fixed amount per professional (sociedade uniprofissional). Defaults are editable in the profile.
-- **Credits.** IRRF credits IRPJ (basic, then additional); CSRF is split 1% CSLL / 0,65% PIS / 3% COFINS of the 4,65% (CSLL and PIS rounded half-up, **COFINS takes the remainder** so the parts equal the total); retained ISS credits ISS. A credit never exceeds the estimate; the excess is shown and **not carried forward** (known gap).
-- **Lucro Real (manual).** The page shows the revenue and the withholdings; it calculates no tribute.
-- **Due dates.** `das_due_day` (20), `darf_due_day` (25) and `iss_due_day` (10) of the following month, clamped to its last day. A Saturday or Sunday moves **earlier** to the Friday (the earlier-date reading, AGENTS.md §6). Holidays are not known: a known gap.
+#### Lucro Presumido (2027+)
 
-`TODO(legal)` questions are filed in #81: annex tables and the effective-rate rounding; RBT12 proportionality; the 32% presumption, quarterly IRPJ/CSLL and the additional threshold; the CSRF split; fixed ISS inside the Simples; due dates (DAS, DARF) and non-business days. Until Gemini answers, the readings above stand.
+- **PIS and COFINS are retired** from 2027+ estimates and `"CSRF 4,65%"` wording is removed for 2027+ periods.
+- **IRPJ and CSLL:** Base = revenue × presumption (32% default). IRPJ 15% of the base; additional 10% of the base above R$ 20.000 per month; CSLL 9% of the base (editable in profile). When quarterly revenue exceeds R$ 1.250.000,00 (R$ 5M/year), a warning notes the 10% presumption increase of **LC 224/2025** (`presuncao_majorada`).
+- **CBS and IBS:** Calculated on the **services of the month (accrual)** even when the firm uses cash-basis recognition for IRPJ/CSLL (**LC 214/2025, art. 10**), split from the agreed fee with `nfse::split_fee` using the firm's single ISS rate (`firms.iss_rate_bps`, or none when `iss_fixo` / `reg_esp_trib = 6`), the confirmed 30% reduction for regulated professions (**LC 214/2025, art. 127**, CST `200` / `200052`) or full rate (`000` / `000001`), and the statutory rates of the year (**2027:** CBS 10,4% = 10,5% of Senate Resolution 61/2026 art. 1 minus 0,1 pp of LC 214/2025 art. 347; IBS 0,05% state + 0,05% city per LC 214/2025 art. 344; with 30% reduction: CBS 7,28% and IBS 0,07%). Missing ISS rate (`sem_aliquota_iss`), unconfirmed/missing reduction choice (`sem_resposta_reducao`), missing year rates (`ano_sem_aliquotas`), or `iss_fixo` with zero configured amount (`iss_fixo_sem_valor`) returns `not_calculated`. Purchase credits are not deducted (warning `cbs_ibs_sem_creditos`).
+- **ISS:** Taken on `vServ` from the same `split_fee` (when rate-based) or `iss_fixed_per_professional_cents × iss_professionals_count` (when `iss_fixo` / Sociedade Uniprofissional, Decreto-Lei 406/1968 art. 9º §§1º–3º).
+- **Credits:** IRRF (`irrf_cents`) credits IRPJ (basic, then additional); withheld CSLL (`csll_cents`, 1% per Lei 10.833/2003 arts. 30–31 as amended by LC 214/2025 art. 509 and IN RFB 2.356/2026 art. 6) credits CSLL; retained ISS (`iss_cents`) credits ISS. If a pre-2027 invoice with legacy `csrf_cents` (4,65%) is settled in 2027+, its 1% CSLL share (`100/465`, half-up) credits CSLL and the retired 3,65% PIS/COFINS share is reported as excess credit so nothing is silently lost. A credit never exceeds the estimate; excess is shown and not carried forward. If the period includes an invoice emitted before `tax_start` with `contributions_calculated = false`, warning `retencao_nao_calculada` is shown.
+- **Due dates:** `darf_due_day` (25) for IRPJ/CSLL and `iss_due_day` (10) for ISS; **CBS and IBS** use day 31 (clamped to the last day of the following month, moved to Friday if on a weekend — last business day of the next month per **Resolução CGIBS 6/2026** and **Decreto 12.955/2026, art. 45**).
 
-### 5. "Conferido"
+#### Simples Nacional (2027–2028)
 
-`POST /erp/adm/impostos/conferencias` (`impostos.gerir`) with the month, the profile `revision` and the SHA-256 of the computation the member saw. In one transaction: the profile row is locked and its revision checked (409 if stale), the month is recomputed, and a different digest means the data moved under the member (409). Only months that have ended can be conferidos. A second conference with identical values is refused; with changed values it adds `sequence + 1` and the earlier snapshot stays. The page shows whether the live values still match the last snapshot.
+- **Tables (2027–2028):** **LC 214/2025, art. 519 & Anexos XX–XXII** and **Resolução CGSN 196/2026, art. 3º** replace PIS and COFINS inside the DAS distribution with **CBS and IBS**. Brackets 1–5 keep their nominal rates and deductions; bracket 6 (R$ 3,6M–4,8M) nominal rates change to **32,90%** for Anexo III (deduction R$ 648.000,00), **32,90%** for Anexo IV (advocacia, art. 18 §5º-C IV; deduction R$ 828.000,00; CPP remains outside the DAS with warning `cpp_fora_do_das`), and **30,40%** for Anexo V (deduction R$ 540.000,00). Years `>= 2029` return `not_calculated = "ano_sem_aliquotas"` until 2029+ tables are enacted.
+- **Formula:** `DAS = revenue × (RBT12 × nominal − deduction) / RBT12` in one integer expression, rounded half-up once (LC 123/2006 art. 18 §1º; Resolução CGSN 140/2018 art. 25).
+- **RBT12 window (2027+):** **LC 214/2025, art. 517** shifts RBT12 to the 12 months ending **two months before** the period (`[month - 13, month - 1)`, excluding the immediately preceding month). If zero while the month has revenue, RBT12 = month revenue × 12 (`proporcional`). A profile override applies only to the month it names (`informado`). Warnings flag short history (`rbt12_historico_curto`), exceeding the R$ 3,6M sublimit (`acima_sublimite_simples`, LC 123/2006 art. 13-A: ISS and IBS paid outside the DAS), and exceeding the R$ 4,8M ceiling (`acima_limite_simples`, last bracket used).
+- **`regApIBSCBSSN` (all three options):**
+  - **Option `1` (CBS and IBS inside the DAS):** calculates the DAS with the 2027–2028 table.
+  - **Unset (`None`):** calculates the DAS assuming option `1` and displays warning `simples_opcao_nao_informada` directing the firm to confirm the choice on Faturamento.
+  - **Option `2` (CBS in the DAS, IBS outside / regular regime):** returns `not_calculated = "simples_ibs_fora_do_das"` (revenue still shown; cannot be confirmed).
+  - **Option `3` (CBS and IBS both outside the DAS / regular regime):** returns `not_calculated = "simples_ibscbs_fora_do_das"` (revenue still shown; cannot be confirmed).
+- **Cash-basis warning:** **Resoluções CGSN 190/2026 and 196/2026** ended cash-basis (`regime de caixa`) recognition for the Simples Nacional starting in 2027. If a Simples firm is still configured with `caixa`, warning `simples_regime_caixa` advises switching to `competencia` in Finanças.
+- **No withholdings:** clients do not withhold IRRF or CSLL from Simples firms, so no credits apply.
 
-### 6. Permissions, SoD, tenancy
+#### Lucro Real (apuração manual)
+
+- Shows the month's gross revenue and withheld credits (`IRRF`, `CSLL retida`, `ISS retido`, and legacy `CSRF` if non-zero); calculates no tribute (`apuracao_manual`).
+
+### 6. Open legal questions (`TODO(legal)`)
+
+1. **CBS and IBS in the base of IRPJ and CSLL (Lucro Presumido):** No RFB act has excluded CBS and IBS stated apart on the note from the IRPJ/CSLL revenue base. ActaZ keeps the full fee in the base (conservative, higher estimate) and shows warning `irpj_csll_base`.
+2. **Hybrid Simples Nacional (`regApIBSCBSSN` options `2` and `3`):** Subtracting the IBS share (option `2`) or CBS + IBS shares (option `3`) from the DAS and estimating the regular-regime IBS/CBS payable requires tracking purchase credits and the exact sublimit/hybrid partition rules (LC 214/2025 art. 517; Resolução CGSN 196/2026). ActaZ marks options `2` and `3` as not calculated rather than guessing.
+3. **IRPJ/CSLL quarterly assessment & LC 224/2025 presumption increase:** IRPJ and CSLL are assessed quarterly (Lei 9.430/1996 art. 1º); the monthly estimate applies the R$ 20.000/month additional threshold and warns above R$ 1.250.000/quarter (`presuncao_majorada`, LC 224/2025) without recalculating the stepped presumption automatically.
+4. **Simples Nacional cash-basis end (Resoluções CGSN 190/2026 & 196/2026):** Whether ActaZ should lock `revenue_recognition = competencia` for Simples Nacional firms in Finanças or keep it configurable with the warning (`simples_regime_caixa`) for firms transitioning 2026 receivables.
+5. **Due dates and holidays:** Bank, national and municipal holidays are not applied to DAS/DARF/ISS/CBS/IBS due dates (only Saturday/Sunday anticipation to Friday is applied).
+6. **Public-body sales in Lucro Presumido monthly totals:** Public-body invoices have a 39,7% CBS/IBS reducer (Senate Resolution 61/2026 art. 2); the monthly aggregate estimate splits total revenue as private-client fees without separating public-body invoices.
+
+### 7. "Conferido"
+
+`POST /erp/adm/impostos/conferencias` (`impostos.gerir`) with the month, the profile `revision` and the SHA-256 of the computation the member saw. In one transaction: the profile row is locked and its revision checked (409 if stale), the month is recomputed, and a different digest means the data moved under the member (409). Only months that have ended and are calculated (`not_calculated == None`) can be conferidos. A second conference with identical values is refused (409); with changed values it adds `sequence + 1` and the earlier snapshot stays. The page shows whether the live values still match the last snapshot (and omits the mismatch message when the live month is `not_calculated`).
+
+### 8. Permissions, SoD, tenancy
 
 `impostos.ver` (page, snapshots, CSV) and `impostos.gerir` (profile, conferir) are seeded in the `adm` area; the Administrator profile receives both. The CSV also needs `exportar.dados` and goes through `export_guard` (rate limit, `export_logs`, activity); every text cell is formula-neutralised; `nosniff`, `private, no-store`. Every query is scoped by `firm_id`; a snapshot of another firm is 404. **SoD:** the module creates and settles no titles, entries or reconciliations, so no new SoD rule is needed and the existing finance rules are untouched; it reads the ledger only.
 
-### 7. Invoice integration
+### 9. Invoice integration
 
-The invoicing page shows a read-only "Prévia das retenções" on each draft. It calls `invoicing::withholding_for`, the same function `emit` uses (the firm's fiscal facts, whether the client is a company, and the client's gross and CSRF already issued that month), as of today. A test asserts the preview equals what `emit` stores.
+The invoicing page shows a read-only "Prévia das retenções" on each draft. It calls `invoicing::preview_withholding`, using the same rules `emit` uses (the firm's fiscal facts, whether the client is a company and Simples Nacional status, public-body status, and `tax_start`), as of today. A test asserts the preview equals what `emit` stores.
 
 ## Known gaps
 
-- IRPJ/CSLL are assessed quarterly; the monthly estimate uses the monthly additional threshold.
+- Purchase credits for CBS and IBS are not tracked; CBS/IBS estimates are gross outputs (upper bound).
+- Hybrid Simples Nacional (`regApIBSCBSSN` options `2` and `3`) is not calculated.
+- IRPJ/CSLL are assessed quarterly; the monthly estimate uses the monthly R$ 20.000 additional threshold and warns (without recalculating) when quarterly revenue exceeds the LC 224/2025 R$ 1,25M threshold.
 - Excess credit is not carried to later months; no compensation (PER/DCOMP).
 - Bank, national and municipal holidays are not applied to due dates.
-- Lucro Real is not calculated; sub-limit for ISS in the Simples (R$ 3,6 milhões) is not modelled.
-- The withholding defaults per client type are informational until invoicing reads them.
-- Simples proportionality for firms with less than 12 months relies on the data in ActaZ or the override.
+- Lucro Real is manual (revenue and withholdings shown, no tribute calculated).
+- Simples proportionality for firms with less than 12 months relies on the data in ActaZ or the per-month override.

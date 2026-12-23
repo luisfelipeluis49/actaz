@@ -38,13 +38,15 @@ workers, and scheduler before running the new binary's migration command. Seed a
 start the new web server, workers, and scheduler. Use a deployment with no rolling overlap. The migration renames
 the privacy acknowledgment column and converts existing triage text to ciphertext in place.
 
-## 2027 tax rules migration (#473)
+## 2027 tax rules migrations (#473)
 
-Schedule downtime for the release containing `2026_12_23_004950_add_tax_rules_from_2027`. This migration drops columns
-read by the previous binary (`invoices.csrf_cumulative_cents`, `firms.iss_retention_bps`, and
-`firm_nfse_settings.iss_rate_bps`), so old and new binaries must **not** serve traffic simultaneously (no rolling
-overlap). Stop the old web server, queue workers, and scheduler before running `./target/release/app migrate --force`
-and `./target/release/app db:seed --force`, then start the new binary.
+Schedule downtime for the release containing `2026_12_23_004950_add_tax_rules_from_2027` and
+`2026_12_23_004960_estimate_taxes_from_2027`. These migrations drop columns read by the previous binary
+(`invoices.csrf_cumulative_cents`, `firms.iss_retention_bps`, `firm_nfse_settings.iss_rate_bps`,
+`firm_tax_profiles.iss_mode`, `firm_tax_profiles.iss_rate_bps`, `firm_tax_profiles.pis_bps`,
+`firm_tax_profiles.cofins_bps`, and `firm_tax_profiles.withholding_defaults`), so old and new binaries must **not**
+serve traffic simultaneously (no rolling overlap). Stop the old web server, queue workers, and scheduler before running
+`./target/release/app migrate --force` and `./target/release/app db:seed --force`, then start the new binary.
 
 ## CRM follow-ups job
 
