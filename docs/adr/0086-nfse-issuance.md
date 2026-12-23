@@ -175,6 +175,10 @@ stateDiagram-v2
     cancelada --> [*] : reissue allowed (history preserved)
 ```
 
+### Production release switch
+
+Real notes are off for every firm until the follow-ups in issue #459 are done. `NFSE_PRODUCTION_RELEASED` (`src/services/nfse/mod.rs`) is a constant, so only a reviewed change turns it on. While it is `false`, the settings page refuses `producao`, the issue request refuses a firm already in `producao` before a number is reserved, and `SefinNacionalProvider` refuses to send a production note before it connects. `homologacao` works as described in this ADR.
+
 ### 6. Amendment to ADR 0039 (Recording, Production Mirror & Cancellation Coordination)
 
 This ADR amends [ADR 0039](0039-consolidated-invoicing.md) in three narrow ways:

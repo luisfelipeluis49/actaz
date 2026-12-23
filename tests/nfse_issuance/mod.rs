@@ -1,6 +1,7 @@
 mod hardening;
 mod hardening_part2;
 mod lifecycle_and_http;
+mod production_release;
 mod recheck2_data;
 mod recheck2_fixes;
 mod recheck_high;

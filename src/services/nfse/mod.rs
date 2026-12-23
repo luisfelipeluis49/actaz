@@ -59,6 +59,21 @@ pub use settings::{FirmNfseSettings, UpdateNfseSettingsInput, get_settings, save
 /// Flipped to `true` in PR 3 when `SaoPauloNfseProvider` is implemented behind `NfseProvider`.
 pub const SAO_PAULO_PROVIDER_AVAILABLE: bool = false;
 
+/// Real notes stay off for every firm until the follow-ups in issue #459 are done. A reviewed change
+/// flips this, never a setting; `Homologacao` is not affected.
+pub const NFSE_PRODUCTION_RELEASED: bool = false;
+
+pub const PRODUCTION_NOT_RELEASED_MESSAGE: &str =
+    "A emissão em Produção ainda não está liberada no ActaZ. Use o ambiente de Homologação (sem valor fiscal).";
+
+/// True when `firm_id` may work in `producao`: after the release, or with an offline test provider.
+pub fn production_released(firm_id: i64) -> bool {
+    NFSE_PRODUCTION_RELEASED
+        || provider_overrides()
+            .read()
+            .is_ok_and(|guard| guard.contains_key(&firm_id))
+}
+
 fn provider_overrides() -> &'static RwLock<HashMap<i64, Arc<dyn NfseProvider>>> {
     static OVERRIDES: OnceLock<RwLock<HashMap<i64, Arc<dyn NfseProvider>>>> = OnceLock::new();
     OVERRIDES.get_or_init(|| RwLock::new(HashMap::new()))

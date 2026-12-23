@@ -127,6 +127,7 @@ pub(super) async fn update_nfse_settings(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let payload = into_settings_input(input)?;
+    ensure_production_released(ctx.firm.id, &payload.environment, "environment")?;
     nfse::save_settings(&ctx.firm, &user, payload).await?;
     Ok(Redirect::to(PATH).with("status", "Configurações de emissão de NFS-e salvas."))
 }
@@ -323,6 +324,9 @@ pub(super) async fn query_nfse(
         "autorizada" if doc.invoice_out_of_sync => {
             "Consulta concluída: a NFS-e autorizada foi salva, mas o espelho na fatura aguarda sincronização (verifique a data de emissão no XML autorizado)."
         }
+        "autorizada" if doc.environment == "homologacao" => {
+            "Consulta concluída: a NFS-e de teste foi confirmada em Homologação (SEM VALOR FISCAL; a fatura real não foi alterada)."
+        }
         "autorizada" => "Consulta concluída: a NFS-e autorizada foi confirmada e sincronizada com a fatura.",
         "cancelada" => "Consulta concluída: o cancelamento foi confirmado pela autoridade fiscal.",
         "nao_localizada" => {
@@ -402,12 +406,20 @@ pub(super) async fn download_authorized_nfse_xml(
         .into_response())
 }
 
+fn ensure_production_released(firm_id: i64, environment: &str, field: &str) -> laravel::Result<()> {
+    if environment == "producao" && !nfse::production_released(firm_id) {
+        return Err(field_error(field, nfse::PRODUCTION_NOT_RELEASED_MESSAGE));
+    }
+    Ok(())
+}
+
 async fn resolve_firm_provider(firm_id: i64) -> laravel::Result<Arc<dyn NfseProvider>> {
     let legal_form = db::query!("SELECT legal_form FROM firms WHERE id = {firm_id}")
         .scalar::<String>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let settings = nfse::get_settings(firm_id).await?;
+    ensure_production_released(firm_id, &settings.environment, "nfse")?;
     match settings.resolve_route(&legal_form, SAO_PAULO_PROVIDER_AVAILABLE) {
         ProviderRoute::Resolved { provider, .. } => resolve_provider_instance(firm_id, provider)
             .ok_or_else(|| field_error("nfse", "O provedor selecionado ainda não está disponível nesta versão.")),

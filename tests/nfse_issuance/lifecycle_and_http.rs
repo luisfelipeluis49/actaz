@@ -258,6 +258,7 @@ async fn firm_ecnpj_revocation_purges_secrets_blocks_cross_tenant_and_keeps_logs
 #[laravel::test]
 async fn production_gate_requires_admin_confirmation(app: Application) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(FakeNfseProvider::new()));
     let prod_err = app
         .patch("/erp/financeiro/faturamento/nfse/configuracoes")
         .acting_as(&fx.admin)
@@ -275,7 +276,7 @@ async fn production_gate_requires_admin_confirmation(app: Application) -> larave
             "dps_series": "00001"
         }))
         .await;
-    prod_err.assert_status(422);
+    prod_err.assert_invalid(&["confirm_production"]);
     Ok(())
 }
 

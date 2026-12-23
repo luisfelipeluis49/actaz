@@ -292,8 +292,14 @@ async fn assert_targeted_test_lookup_and_scope(
     app.post(format!("/erp/financeiro/faturamento/{}/nfse/consulta", fx.invoice_id))
         .acting_as(&fx.admin)
         .json(serde_json::json!({ "document_id": test_doc.id }))
+        .follow_redirects()
         .await
-        .assert_redirect();
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "status",
+            "Consulta concluída: a NFS-e de teste foi confirmada em Homologação (SEM VALOR FISCAL; a fatura real não foi alterada).",
+        );
 
     let test_after = nfse::latest_test_documents_by_invoice(fx.firm.id).await?;
     assert_eq!(test_after[&fx.invoice_id].status, "autorizada");
