@@ -7,8 +7,8 @@ export const CREDENTIALS_BASE = '/erp/juridico/certificados';
 /** Version of the consent term the lawyer accepts on enrollment (sent as `consent_version`). */
 export const CONSENT_VERSION = '2026-12-19.v1';
 
-/** Largest `.pfx`/`.p12` the server accepts (`MAX_PFX_BYTES`, 256 KB). */
-export const MAX_PFX_BYTES = 256 * 1024;
+/** Largest `.pfx`/`.p12` the server accepts (`services::certificates::MAX_PFX_BYTES`, 64 KB). */
+export const MAX_PFX_BYTES = 64 * 1024;
 
 export const CLOUD_A3_PROVIDERS = [
     { value: 'birdid', label: 'BirdID' },
@@ -83,7 +83,7 @@ const fields = {
     pin: 'Senha/PIN do certificado',
     pinHint: 'Gravada criptografada; nunca é exibida nem registrada.',
     pfx: 'Arquivo do certificado (.pfx ou .p12)',
-    pfxHint: 'Até 256 KB.',
+    pfxHint: 'Até 64 KB. Titular, CPF e validade são lidos diretamente do arquivo.',
 };
 
 const enroll = {
@@ -115,7 +115,17 @@ const enroll = {
     refRequired: 'Informe a referência da credencial Cloud A3.',
     pinRequired: 'Informe a senha/PIN do certificado.',
     pfxRequired: 'Selecione o arquivo .pfx ou .p12.',
-    pfxTooLarge: 'O arquivo excede 256 KB.',
+    pfxTooLarge: 'O arquivo excede 64 KB.',
+    inspectAction: 'Ler dados do certificado',
+    inspectLoading: 'Lendo certificado…',
+    inspectRequired: 'Leia e confira os dados do certificado antes de confirmar o cadastro.',
+    inspectError: 'Não foi possível ler o arquivo .pfx/.p12. Verifique o arquivo e a senha.',
+    inspectedTitle: 'Dados lidos do certificado (confira antes de salvar)',
+    inspectedHolder: 'Titular',
+    inspectedCpf: 'CPF',
+    inspectedIssuer: 'Autoridade certificadora',
+    inspectedSerial: 'Número de série',
+    inspectedValidity: 'Vigência',
     noPermission: 'Seu perfil não permite cadastrar certificados.',
     cancel: 'Cancelar',
     submit: 'Cadastrar',

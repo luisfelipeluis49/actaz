@@ -337,15 +337,12 @@ async fn enroll_real_ecpf(firm: &Firm, lawyer: &app::models::User) -> laravel::R
         lawyer,
         credentials::EnrollA1Input {
             label: "e-CPF A1 Teste".to_string(),
-            subject_cn: "ADVOGADO TESTE:12345678901".to_string(),
-            issuer_cn: Some("AC ICP".to_string()),
-            serial_number: Some("SN-NL-01".to_string()),
             oab_masked: Some("SP ***001".to_string()),
-            expires_at: None,
             pfx_bytes: credentials::SecretBytes::new(pfx.pfx_bytes),
             pin: credentials::SecretBytes::from_string("PinNewlines#2026".to_string()),
             consent_accepted: true,
             consent_version: "2026-12-v1".to_string(),
+            confirmed_fingerprint: None,
         },
     )
     .await

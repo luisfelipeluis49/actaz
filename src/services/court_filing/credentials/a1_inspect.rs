@@ -60,7 +60,7 @@ pub async fn inspect_a1_for_member(
     let cpf_digits = require_personal_ecpf(&info.tax_id)?;
     verify_member_profile_cpf(firm_id, user_id, cpf_digits).await?;
     Ok(InspectedA1Certificate {
-        holder_cn: truncate_chars(info.holder_cn.trim(), 255),
+        holder_cn: sanitize_holder_cn(&info.holder_cn, cpf_digits),
         cpf_masked: mask_cpf(cpf_digits),
         issuer_cn: info.issuer_cn.as_deref().map(|s| truncate_chars(s.trim(), 255)),
         serial_number: truncate_chars(info.serial_number.trim(), 120),
@@ -130,26 +130,21 @@ fn map_enrollment_cert_error(err: CertificateError) -> laravel::Error {
             "pin",
             "Senha/PIN do certificado incorreta. Verifique e tente novamente.",
         ),
-        CertificateError::Expired { .. } => invalid(
-            "pfx",
-            "Este certificado A1 está expirado e não pode ser cadastrado.",
-        ),
+        CertificateError::Expired { .. } => {
+            invalid("pfx", "Este certificado A1 está expirado e não pode ser cadastrado.")
+        }
         CertificateError::NotYetValid { .. } => invalid(
             "pfx",
             "Este certificado A1 ainda não entrou em vigência e não pode ser cadastrado.",
         ),
-        CertificateError::PfxTooLarge { .. } => invalid(
-            "pfx",
-            "O arquivo do certificado A1 deve ter no máximo 64 KB.",
-        ),
+        CertificateError::PfxTooLarge { .. } => invalid("pfx", "O arquivo do certificado A1 deve ter no máximo 64 KB."),
         CertificateError::Busy => invalid(
             "pfx",
             "Serviço de leitura de certificados ocupado no momento. Tente novamente em instantes.",
         ),
-        CertificateError::NotIcpBrasil(IcpBrasilViolation::MissingTaxIdExtension) => invalid(
-            "pfx",
-            "O certificado não contém identificação ICP-Brasil (e-CPF).",
-        ),
+        CertificateError::NotIcpBrasil(IcpBrasilViolation::MissingTaxIdExtension) => {
+            invalid("pfx", "O certificado não contém identificação ICP-Brasil (e-CPF).")
+        }
         CertificateError::NotIcpBrasil(_) => invalid(
             "pfx",
             "O certificado não atende ao padrão ICP-Brasil A1 para assinatura digital.",
@@ -159,6 +154,17 @@ fn map_enrollment_cert_error(err: CertificateError) -> laravel::Error {
             "Não foi possível ler o arquivo .pfx/.p12. Verifique se o arquivo é um certificado A1 válido.",
         ),
     }
+}
+
+/// Strips any embedded raw CPF digits from an ICP-Brasil CN (e.g. `"ANA SOUZA:12345678901"` ->
+/// `"ANA SOUZA"`) so the raw CPF is never echoed in API responses or stored unmasked (#457).
+fn sanitize_holder_cn(raw: &str, cpf_digits: &str) -> String {
+    let cleaned = raw.replace(cpf_digits, "");
+    let trimmed = cleaned.trim().trim_end_matches([':', '-', ' ']).trim();
+    if trimmed.is_empty() {
+        return "Titular e-CPF".to_string();
+    }
+    truncate_chars(trimmed, 255)
 }
 
 fn mask_cpf(digits: &str) -> String {

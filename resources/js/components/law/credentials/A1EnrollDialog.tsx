@@ -1,19 +1,33 @@
 import { useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
-import { CONSENT_VERSION, CREDENTIALS_BASE, credentialsText, MAX_PFX_BYTES } from '../../../i18n/filingCredentials';
+import {
+    CONSENT_VERSION,
+    CREDENTIALS_BASE,
+    credentialsText,
+    formatDay,
+    MAX_PFX_BYTES,
+} from '../../../i18n/filingCredentials';
 import { Button, Dialog, FormField, Input } from '../../ui';
-import { Notice } from '../../deadlines/surface';
-import { ConsentCheckbox, expiresPayload, optionalText, TextField } from './fields';
+import { Detail, Notice } from '../../deadlines/surface';
+import { ConsentCheckbox, optionalText, TextField } from './fields';
 
 const t = credentialsText.enroll;
 const f = credentialsText.fields;
 
+export interface InspectedA1Certificate {
+    holder_cn: string;
+    cpf_masked: string;
+    issuer_cn: string | null;
+    serial_number: string;
+    not_before: string;
+    not_after: string;
+    fingerprint_sha256: string;
+}
+
 type A1Data = {
     label: string;
-    subject_cn: string;
     oab_masked: string;
-    expires_at: string;
     pin: string;
     pfx: File | null;
     consent_accepted: boolean;
@@ -21,48 +35,118 @@ type A1Data = {
 
 const EMPTY: A1Data = {
     label: '',
-    subject_cn: '',
     oab_masked: '',
-    expires_at: '',
     pin: '',
     pfx: null,
     consent_accepted: false,
 };
 
-/** Multipart fields: strings only (consent as `"true"`), optional fields left out when blank. */
-function a1Payload(data: A1Data) {
+function xsrfToken(): string {
+    const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
+    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
+}
+
+function a1Payload(data: A1Data, inspected: InspectedA1Certificate | null) {
     const payload: Record<string, string | File> = {
         label: data.label.trim(),
-        subject_cn: data.subject_cn.trim(),
         pin: data.pin,
         consent_accepted: data.consent_accepted ? 'true' : 'false',
         consent_version: CONSENT_VERSION,
     };
     const oab = optionalText(data.oab_masked);
-    const expires = expiresPayload(data.expires_at);
     if (oab) payload.oab_masked = oab;
-    if (expires) payload.expires_at = expires;
     if (data.pfx) payload.pfx = data.pfx;
+    if (inspected) payload.confirmed_fingerprint = inspected.fingerprint_sha256;
     return payload;
 }
 
-function a1Problem(data: A1Data): [keyof A1Data, string] | null {
-    if (!data.label.trim()) return ['label', t.labelRequired];
-    if (!data.subject_cn.trim()) return ['subject_cn', t.subjectRequired];
+function filePinProblem(data: A1Data): [keyof A1Data, string] | null {
     if (!data.pfx) return ['pfx', t.pfxRequired];
     if (data.pfx.size > MAX_PFX_BYTES) return ['pfx', t.pfxTooLarge];
     if (!data.pin) return ['pin', t.pinRequired];
+    return null;
+}
+
+function submitProblem(data: A1Data, inspected: InspectedA1Certificate | null): [keyof A1Data, string] | null {
+    if (!data.label.trim()) return ['label', t.labelRequired];
+    const secretProblem = filePinProblem(data);
+    if (secretProblem) return secretProblem;
+    if (!inspected) return ['pfx', t.inspectRequired];
     if (!data.consent_accepted) return ['consent_accepted', t.consentRequired];
     return null;
 }
 
+type InspectResponse =
+    | { ok: true; data: InspectedA1Certificate }
+    | { ok: false; field: 'pfx' | 'pin'; message: string };
+
+async function requestA1Inspection(file: File, pin: string): Promise<InspectResponse> {
+    const body = new FormData();
+    body.append('pfx', file);
+    body.append('pin', pin);
+    const response = await fetch(`${CREDENTIALS_BASE}/a1/inspecionar`, {
+        method: 'POST',
+        headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-XSRF-TOKEN': xsrfToken(),
+        },
+        body,
+    });
+    const json = (await response.json().catch(() => null)) as
+        | (InspectedA1Certificate & { errors?: Record<string, string[]>; message?: string })
+        | null;
+    if (response.ok && json?.fingerprint_sha256) {
+        return { ok: true, data: json };
+    }
+    const pinErr = json?.errors?.pin?.[0];
+    if (pinErr) return { ok: false, field: 'pin', message: pinErr };
+    const pfxErr = json?.errors?.pfx?.[0] ?? json?.errors?.a1_custody?.[0] ?? json?.message ?? t.inspectError;
+    return { ok: false, field: 'pfx', message: pfxErr };
+}
+
+function useA1Inspect(
+    form: ReturnType<typeof useForm<A1Data>>,
+    setInspected: (cert: InspectedA1Certificate | null) => void,
+) {
+    const [inspecting, setInspecting] = useState(false);
+    const inspect = async () => {
+        form.clearErrors('pfx', 'pin');
+        const problem = filePinProblem(form.data);
+        if (problem) {
+            form.setError(problem[0], problem[1]);
+            return;
+        }
+        setInspecting(true);
+        try {
+            const result = await requestA1Inspection(form.data.pfx!, form.data.pin);
+            if (result.ok) {
+                setInspected(result.data);
+                return;
+            }
+            setInspected(null);
+            form.setError(result.field, result.message);
+        } catch {
+            setInspected(null);
+            form.setError('pfx', t.inspectError);
+        } finally {
+            setInspecting(false);
+        }
+    };
+    return { inspecting, inspect };
+}
+
 function useA1Form(onDone: () => void) {
     const form = useForm<A1Data>(EMPTY);
-    form.transform(a1Payload);
+    const [inspected, setInspected] = useState<InspectedA1Certificate | null>(null);
+    const { inspecting, inspect } = useA1Inspect(form, setInspected);
+
+    form.transform((data) => a1Payload(data, inspected));
+
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.clearErrors();
-        const problem = a1Problem(form.data);
+        const problem = submitProblem(form.data, inspected);
         if (problem) {
             form.setError(problem[0], problem[1]);
             return;
@@ -72,16 +156,35 @@ function useA1Form(onDone: () => void) {
             preserveScroll: true,
             onSuccess: () => {
                 form.reset();
+                setInspected(null);
                 onDone();
             },
         });
     };
-    return { form, submit };
+
+    return { form, inspected, setInspected, inspecting, inspect, submit };
 }
 
 type A1Form = ReturnType<typeof useA1Form>['form'];
 
-function SecretFields({ form }: { form: A1Form }) {
+function InspectedSummary({ cert }: { cert: InspectedA1Certificate }) {
+    return (
+        <div className="space-y-3 rounded-lg border border-border bg-surface-muted p-4" data-cred="a1-inspected">
+            <p className="text-sm font-medium text-foreground">{t.inspectedTitle}</p>
+            <dl className="grid gap-3 sm:grid-cols-2">
+                <Detail term={t.inspectedHolder}>{cert.holder_cn}</Detail>
+                <Detail term={t.inspectedCpf}>{cert.cpf_masked}</Detail>
+                <Detail term={t.inspectedIssuer}>{cert.issuer_cn ?? credentialsText.unknown}</Detail>
+                <Detail term={t.inspectedSerial}>{cert.serial_number}</Detail>
+                <Detail term={t.inspectedValidity}>
+                    {formatDay(cert.not_before)} — {formatDay(cert.not_after)}
+                </Detail>
+            </dl>
+        </div>
+    );
+}
+
+function SecretFields({ form, onSecretChange }: { form: A1Form; onSecretChange: () => void }) {
     return (
         <>
             <FormField id="cred-pfx" label={f.pfx} hint={f.pfxHint} required error={form.errors.pfx}>
@@ -90,7 +193,10 @@ function SecretFields({ form }: { form: A1Form }) {
                     type="file"
                     accept=".pfx,.p12"
                     className="py-1.5"
-                    onChange={(e) => form.setData('pfx', e.target.files?.[0] ?? null)}
+                    onChange={(e) => {
+                        onSecretChange();
+                        form.setData('pfx', e.target.files?.[0] ?? null);
+                    }}
                 />
             </FormField>
             <TextField
@@ -101,7 +207,10 @@ function SecretFields({ form }: { form: A1Form }) {
                 hint={f.pinHint}
                 maxLength={128}
                 value={form.data.pin}
-                onValue={(value) => form.setData('pin', value)}
+                onValue={(value) => {
+                    onSecretChange();
+                    form.setData('pin', value);
+                }}
                 error={form.errors.pin}
                 required
             />
@@ -109,21 +218,85 @@ function SecretFields({ form }: { form: A1Form }) {
     );
 }
 
-function A1Fields({ form }: { form: A1Form }) {
-    const bind = (name: 'label' | 'subject_cn' | 'oab_masked' | 'expires_at') => ({
-        name,
-        value: form.data[name],
-        onValue: (value: string) => form.setData(name, value),
-        error: form.errors[name],
-    });
+function LabelFields({ form }: { form: A1Form }) {
+    return (
+        <>
+            <TextField
+                name="label"
+                label={f.label}
+                hint={f.labelHint}
+                maxLength={160}
+                value={form.data.label}
+                onValue={(value) => form.setData('label', value)}
+                error={form.errors.label}
+                required
+            />
+            <TextField
+                name="oab_masked"
+                label={f.oabMasked}
+                hint={f.oabHint}
+                maxLength={32}
+                value={form.data.oab_masked}
+                onValue={(value) => form.setData('oab_masked', value)}
+                error={form.errors.oab_masked}
+            />
+        </>
+    );
+}
+
+function A1InspectBlock({
+    inspected,
+    inspecting,
+    processing,
+    onInspect,
+}: {
+    inspected: InspectedA1Certificate | null;
+    inspecting: boolean;
+    processing: boolean;
+    onInspect: () => void;
+}) {
+    return (
+        <>
+            <div>
+                <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={onInspect}
+                    disabled={inspecting || processing}
+                    data-cred="a1-inspect-btn"
+                >
+                    {inspecting ? t.inspectLoading : t.inspectAction}
+                </Button>
+            </div>
+            {inspected && <InspectedSummary cert={inspected} />}
+        </>
+    );
+}
+
+function A1Fields({
+    form,
+    inspected,
+    inspecting,
+    onInspect,
+    onSecretChange,
+}: {
+    form: A1Form;
+    inspected: InspectedA1Certificate | null;
+    inspecting: boolean;
+    onInspect: () => void;
+    onSecretChange: () => void;
+}) {
     return (
         <>
             <Notice tone="warning">{t.a1Description}</Notice>
-            <TextField {...bind('label')} label={f.label} hint={f.labelHint} maxLength={160} required />
-            <TextField {...bind('subject_cn')} label={f.subjectCn} maxLength={255} required />
-            <TextField {...bind('oab_masked')} label={f.oabMasked} hint={f.oabHint} maxLength={32} />
-            <TextField {...bind('expires_at')} label={f.expiresAt} type="date" />
-            <SecretFields form={form} />
+            <LabelFields form={form} />
+            <SecretFields form={form} onSecretChange={onSecretChange} />
+            <A1InspectBlock
+                inspected={inspected}
+                inspecting={inspecting}
+                processing={form.processing}
+                onInspect={onInspect}
+            />
             <ConsentCheckbox
                 id="a1-consent"
                 name="consent_accepted"
@@ -136,20 +309,27 @@ function A1Fields({ form }: { form: A1Form }) {
     );
 }
 
-/** "Cadastrar certificado A1": the lawyer's own e-CPF, write-only and purged on revocation. */
-export default function A1EnrollDialog() {
-    const [open, setOpen] = useState(false);
-    const { form, submit } = useA1Form(() => setOpen(false));
-    const footer = (
+function A1DialogFooter({ onClose, disabled }: { onClose: () => void; disabled: boolean }) {
+    return (
         <>
-            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+            <Button type="button" variant="secondary" onClick={onClose}>
                 {t.cancel}
             </Button>
-            <Button type="submit" form="a1-enroll-form" disabled={form.processing}>
+            <Button type="submit" form="a1-enroll-form" disabled={disabled}>
                 {t.submit}
             </Button>
         </>
     );
+}
+
+/** "Cadastrar certificado A1": reads holder/CPF/validity from the e-CPF file before storing. */
+export default function A1EnrollDialog() {
+    const [open, setOpen] = useState(false);
+    const { form, inspected, setInspected, inspecting, inspect, submit } = useA1Form(() => setOpen(false));
+    const close = () => {
+        setOpen(false);
+        setInspected(null);
+    };
     return (
         <>
             <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
@@ -157,9 +337,9 @@ export default function A1EnrollDialog() {
             </Button>
             <Dialog
                 open={open}
-                onClose={() => setOpen(false)}
+                onClose={close}
                 title={t.a1Title}
-                footer={footer}
+                footer={<A1DialogFooter onClose={close} disabled={form.processing || !inspected} />}
                 closeOnBackdrop={false}
             >
                 <form
@@ -171,7 +351,13 @@ export default function A1EnrollDialog() {
                     className="space-y-4"
                     data-cred="a1-form"
                 >
-                    <A1Fields form={form} />
+                    <A1Fields
+                        form={form}
+                        inspected={inspected}
+                        inspecting={inspecting}
+                        onInspect={() => void inspect()}
+                        onSecretChange={() => setInspected(null)}
+                    />
                 </form>
             </Dialog>
         </>

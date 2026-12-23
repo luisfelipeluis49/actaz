@@ -7,8 +7,8 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use super::{
-    AutoFilingFixture, enroll_test_a1, enroll_test_cloud_a3, multipart_a1_body, prepare_confirmed_package,
-    setup_fixture,
+    AutoFilingFixture, TEST_A1_PIN, enroll_test_a1, enroll_test_cloud_a3, multipart_a1_body, multipart_a1_inspect_body,
+    prepare_confirmed_package, setup_fixture, test_ecpf_pfx_bytes,
 };
 
 const PREVIOUS_KEY: &str = "test-only-old-key-for-cert-vault";
@@ -41,7 +41,7 @@ async fn assert_gate1_blocks_non_admin_and_pre_opt_in(
         .assert_status(403);
 
     let boundary = "a1-boundary-gate1";
-    let body = multipart_a1_body(boundary, "true", b"PFX-RAW-BYTES", "Pin#1234");
+    let body = multipart_a1_body(boundary, "true", test_ecpf_pfx_bytes(), TEST_A1_PIN, Some("deadbeef"));
     app.post("/erp/juridico/certificados/a1")
         .acting_as(&fx.lawyer)
         .header("accept", "application/json")
@@ -89,7 +89,19 @@ async fn enable_firm_a1_opt_in(app: &Application, fx: &AutoFilingFixture) -> lar
 
 async fn upload_a1_and_assert_db_ciphertext(app: &Application, fx: &AutoFilingFixture) -> laravel::Result<String> {
     let boundary = "a1-boundary-consent";
-    let no_consent = multipart_a1_body(boundary, "false", b"PFX-RAW-BYTES", "Pin#1234");
+    let secret_pfx = test_ecpf_pfx_bytes();
+    let inspect_resp = app
+        .post("/erp/juridico/certificados/a1/inspecionar")
+        .acting_as(&fx.lawyer)
+        .header("accept", "application/json")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(multipart_a1_inspect_body(boundary, secret_pfx, TEST_A1_PIN, "cert.pfx"))
+        .await;
+    inspect_resp.assert_status(200);
+    let inspected: serde_json::Value = serde_json::from_str(&inspect_resp.text()).expect("inspect json");
+    let fp = inspected["fingerprint_sha256"].as_str().expect("fingerprint");
+
+    let no_consent = multipart_a1_body(boundary, "false", secret_pfx, TEST_A1_PIN, Some(fp));
     app.post("/erp/juridico/certificados/a1")
         .acting_as(&fx.lawyer)
         .header("accept", "application/json")
@@ -98,16 +110,14 @@ async fn upload_a1_and_assert_db_ciphertext(app: &Application, fx: &AutoFilingFi
         .await
         .assert_status(422);
 
-    let secret_pfx = b"PLAINTEXT-PFX-MARKER-998877";
-    let secret_pin = "PinPlaintextMarker!99";
-    let ok_body = multipart_a1_body(boundary, "true", secret_pfx, secret_pin);
+    let ok_body = multipart_a1_body(boundary, "true", secret_pfx, TEST_A1_PIN, Some(fp));
     app.post("/erp/juridico/certificados/a1")
         .acting_as(&fx.lawyer)
         .header("content-type", format!("multipart/form-data; boundary={boundary}"))
         .body(ok_body)
         .await
         .assert_status(302);
-    assert_a1_db_ciphertext(fx.firm.id, secret_pfx, secret_pin).await
+    assert_a1_db_ciphertext(fx.firm.id, secret_pfx, TEST_A1_PIN).await
 }
 
 async fn assert_a1_db_ciphertext(firm_id: i64, secret_pfx: &[u8], secret_pin: &str) -> laravel::Result<String> {
@@ -139,8 +149,8 @@ async fn assert_write_only_index_and_show_props(
         .await;
     resp.assert_status(200);
     let body = resp.text();
-    assert!(!body.contains("PLAINTEXT-PFX-MARKER"));
-    assert!(!body.contains("PinPlaintextMarker"));
+    assert!(!body.contains(TEST_A1_PIN));
+    assert!(!body.contains("99988877766"));
     assert!(!body.contains("vidaas-secret-token-777"));
     assert!(!body.contains(wrapped));
 
@@ -203,8 +213,8 @@ async fn assert_rotated_credentials(
     );
 
     let (pfx, pin) = credentials::decrypt_a1_material(&a1_after)?;
-    assert_eq!(pfx.as_slice(), b"FAKE-PFX-BINARY-PAYLOAD-SECRET");
-    assert_eq!(pin.as_str().unwrap(), "PinSuperSecreto#2026");
+    assert_eq!(pfx.as_slice(), test_ecpf_pfx_bytes());
+    assert_eq!(pin.as_str().unwrap(), TEST_A1_PIN);
     assert_eq!(
         a3_after.cloud_credential_ref_encrypted.as_ref().unwrap().as_str(),
         "birdid-secret-ref-999"

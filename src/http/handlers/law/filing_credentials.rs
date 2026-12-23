@@ -191,7 +191,15 @@ pub async fn enroll_a1(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
-    let mut upload = secure_upload::parse(request, "pfx", MAX_PFX_BYTES).await?;
+    let upload = secure_upload::parse(request, "pfx", MAX_PFX_BYTES).await?;
+    let input = parse_enroll_a1_upload(upload)?;
+    credentials::enroll_a1_certificate(&ctx.firm, &user, input).await?;
+
+    Ok(Redirect::to("/erp/juridico/certificados")
+        .with("status", "Certificado A1 cadastrado em custódia criptografada."))
+}
+
+fn parse_enroll_a1_upload(mut upload: secure_upload::SecureUpload) -> laravel::Result<EnrollA1Input> {
     let pfx_bytes = SecretBytes::new(std::mem::take(&mut upload.bytes));
     let pin = SecretBytes::from_string(upload.fields.remove("pin").unwrap_or_default());
     let consent_accepted = matches!(
@@ -209,24 +217,15 @@ pub async fn enroll_a1(
                 "Leia e confirme os dados extraídos do certificado antes de cadastrar.",
             )
         })?;
-
-    credentials::enroll_a1_certificate(
-        &ctx.firm,
-        &user,
-        EnrollA1Input {
-            label: upload.fields.remove("label").unwrap_or_default(),
-            oab_masked: upload.fields.remove("oab_masked"),
-            pfx_bytes,
-            pin,
-            consent_accepted,
-            consent_version: upload.fields.remove("consent_version").unwrap_or_default(),
-            confirmed_fingerprint: Some(confirmed_fingerprint),
-        },
-    )
-    .await?;
-
-    Ok(Redirect::to("/erp/juridico/certificados")
-        .with("status", "Certificado A1 cadastrado em custódia criptografada."))
+    Ok(EnrollA1Input {
+        label: upload.fields.remove("label").unwrap_or_default(),
+        oab_masked: upload.fields.remove("oab_masked"),
+        pfx_bytes,
+        pin,
+        consent_accepted,
+        consent_version: upload.fields.remove("consent_version").unwrap_or_default(),
+        confirmed_fingerprint: Some(confirmed_fingerprint),
+    })
 }
 
 pub async fn revoke(

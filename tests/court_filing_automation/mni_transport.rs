@@ -89,7 +89,17 @@ async fn wrong_a1_pin_aborts_before_sending_any_bytes(_app: Application) -> lara
     let fx = setup_fixture(false).await?;
     let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
     let pfx = generate_ecpf_pfx("12345678901", "PinCorreto#2026");
-    let a1 = enroll_real_a1(&firm, &fx.lawyer, &pfx.pfx_bytes, "PinErrado#2026").await?;
+    let a1 = enroll_real_a1(&firm, &fx.lawyer, &pfx.pfx_bytes, "PinCorreto#2026").await?;
+    // Simulate a legacy credential whose stored PIN no longer unlocks the PFX at send time.
+    let (dek, _) = credentials::unwrap_dek(firm.id, a1.id, fx.lawyer.id, a1.wrapped_dek.as_deref().unwrap())?;
+    let wrong_pin_ct = credentials::encrypt_field(
+        &dek,
+        &credentials::crypto::aad(firm.id, a1.id, fx.lawyer.id, credentials::crypto::PURPOSE_A1_PIN),
+        b"PinErrado#2026",
+    )?;
+    db::query!("UPDATE filing_credentials SET pin_ciphertext = {wrong_pin_ct} WHERE id = {a1.id}")
+        .update()
+        .await?;
     let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote PIN Errado").await?;
 
     let http = client::fake().with("*", 200);
@@ -379,15 +389,12 @@ async fn enroll_real_a1(
         lawyer,
         credentials::EnrollA1Input {
             label: "e-CPF A1 Teste Real".to_string(),
-            subject_cn: "ADVOGADO TESTE MODELO:12345678901".to_string(),
-            issuer_cn: Some("AC TESTE ICP-BRASIL".to_string()),
-            serial_number: Some("SN-TEST-REAL-001".to_string()),
             oab_masked: Some("SP ***001".to_string()),
-            expires_at: Some(laravel::now().timestamp() + laravel::time::SignedDuration::from_hours(24 * 180)),
             pfx_bytes: credentials::SecretBytes::new(pfx_bytes.to_vec()),
             pin: credentials::SecretBytes::from_string(pin.to_string()),
             consent_accepted: true,
             consent_version: "2026-12-v1".to_string(),
+            confirmed_fingerprint: None,
         },
     )
     .await

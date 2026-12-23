@@ -189,37 +189,66 @@ function chooseFile(input, file) {
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
 }
 
-await test('A1: posts a multipart payload with write-only PIN and the lawyer consent', async () => {
+await test('A1: inspects e-CPF for confirmation before storing and posts confirmed_fingerprint', async () => {
     await renderCredentials({ firm_a1_custody_enabled: true });
     await act(() => buttonByText('Cadastrar certificado A1').click());
     const dialog = openDialog();
     const form = dialog.querySelector('form');
     assert.equal(form.getAttribute('enctype'), 'multipart/form-data');
+    assert.equal(dialog.querySelector('[name="subject_cn"]'), null, 'holder comes from cert, never typed');
+    assert.equal(dialog.querySelector('[name="expires_at"]'), null, 'expiry comes from cert, never typed');
     const pin = dialog.querySelector('[name="pin"]');
     assert.equal(pin.getAttribute('type'), 'password');
     assert.equal(pin.getAttribute('autocomplete'), 'off');
     assert.equal(dialog.querySelector('[name="pfx"]').getAttribute('accept'), '.pfx,.p12');
-    assert.match(dialog.textContent, /Somente o próprio advogado pode cadastrar o seu e-CPF/);
-    await fill(dialog, { label: 'A1 Ana', subject_cn: 'ANA SOUZA', pin: 's3cr3t' });
+    assert.match(dialog.textContent, /Até 64 KB/);
+    await fill(dialog, { label: 'A1 Ana', pin: 's3cr3t' });
     const file = new File([new Uint8Array(16)], 'ana.pfx', { type: 'application/x-pkcs12' });
     await act(() => chooseFile(dialog.querySelector('[name="pfx"]'), file));
-    await submitOpen();
-    assert.deepEqual(calls(), []);
-    assert.match(dialog.textContent, /É obrigatório aceitar o termo de consentimento/);
-    await act(() => dialog.querySelector('[name="consent_accepted"]').click());
-    await submitOpen();
-    assert.equal(calls().length, 1);
-    const [method, url, payload] = calls()[0];
-    assert.deepEqual([method, url], ['post', '/erp/juridico/certificados/a1']);
-    assert.equal(payload.pfx, file);
-    const { pfx: _pfx, ...fields } = payload;
-    assert.deepEqual(fields, {
-        label: 'A1 Ana',
-        subject_cn: 'ANA SOUZA',
-        pin: 's3cr3t',
-        consent_accepted: 'true',
-        consent_version: '2026-12-19.v1',
-    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+        assert.equal(url, '/erp/juridico/certificados/a1/inspecionar');
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                holder_cn: 'DRA ANA SOUZA',
+                cpf_masked: '***.***.***-25',
+                issuer_cn: 'AC ICP-BRASIL',
+                serial_number: 'SN-2026',
+                not_before: '2026-01-01T00:00:00Z',
+                not_after: '2028-12-31T23:59:59Z',
+                fingerprint_sha256: 'fp-abc-123',
+            }),
+        };
+    };
+    try {
+        await act(() => dialog.querySelector('[data-cred="a1-inspect-btn"]').click());
+        const summary = dialog.querySelector('[data-cred="a1-inspected"]');
+        assert.ok(Boolean(summary));
+        assert.match(summary.textContent, /DRA ANA SOUZA/);
+        assert.match(summary.textContent, /\*\*\*\.\*\*\*\.\*\*\*-25/);
+        await submitOpen();
+        assert.deepEqual(calls(), []);
+        assert.match(dialog.textContent, /É obrigatório aceitar o termo de consentimento/);
+        await act(() => dialog.querySelector('[name="consent_accepted"]').click());
+        await submitOpen();
+        assert.equal(calls().length, 1);
+        const [method, url, payload] = calls()[0];
+        assert.deepEqual([method, url], ['post', '/erp/juridico/certificados/a1']);
+        assert.equal(payload.pfx, file);
+        const { pfx: _pfx, ...fields } = payload;
+        assert.deepEqual(fields, {
+            label: 'A1 Ana',
+            pin: 's3cr3t',
+            consent_accepted: 'true',
+            consent_version: '2026-12-19.v1',
+            confirmed_fingerprint: 'fp-abc-123',
+        });
+    } finally {
+        globalThis.fetch = origFetch;
+    }
     const source = await readFile(readRepoFile('resources/js/components/law/credentials/A1EnrollDialog.tsx'), 'utf8');
     assert.match(source, /forceFormData: true/);
 });
