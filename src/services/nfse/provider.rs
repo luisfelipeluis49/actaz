@@ -169,7 +169,14 @@ pub struct QueryCancellationRequest<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueryCancellationOutcome {
-    Cancelled { event_xml: String },
+    Cancelled {
+        event_xml: String,
+    },
+    /// The note was cancelled because another one, which is valid, took its place.
+    Replaced {
+        event_xml: String,
+        substitute_key: Option<String>,
+    },
     NotFound,
 }
 
@@ -184,6 +191,10 @@ pub enum NfseTransportError {
     /// and message are stored for the user, and the document still goes to `incerta`.
     #[error("unclear provider reply {code}")]
     UnclearReply { code: String, message: String },
+    /// Only for an emission: the provider stopped, for the reason inside, before it sent the document.
+    /// ActaZ relies on it to say that nothing left, so it must never cover a failure while sending.
+    #[error("stopped before sending: {0}")]
+    NotSent(Box<Self>),
     #[error("provider transport configuration error: {0}")]
     Config(String),
 }

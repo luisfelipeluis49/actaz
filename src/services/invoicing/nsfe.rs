@@ -40,6 +40,7 @@ async fn record_nsfe_tx(
     xml: Option<&str>,
     audit_user_id: i64,
 ) -> laravel::Result<bool> {
+    lock_firm(tx, firm_id).await?;
     let current = locked_nsfe_row(tx, firm_id, invoice_id).await?;
     crate::services::nfse::ensure_manual_nsfe_allowed_tx(tx, firm_id, invoice_id).await?;
     let submitted_xml = xml

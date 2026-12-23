@@ -7,7 +7,7 @@ use crate::services::nfse::contract::ExpectedNoteIdentity;
 use crate::services::nfse::note_verify::{extract_iso_date_prefix, parse_decimal_cents};
 use crate::services::nfse::provider::{AuthorizedNote, NfseTransportError};
 
-use super::replies::{child_text, children, read_rps_key, unclear};
+use super::replies::{child_text, children, note_seen, read_rps_key};
 use super::rps_key::{RpsKey, parse_registration};
 
 /// The city writes dates without a time zone, in local time. Brazil has had no daylight saving time since 2019.
@@ -57,7 +57,7 @@ impl CityNote {
             parse_city_datetime(&self.issued_at),
             extract_iso_date_prefix(&self.issued_at),
         ) else {
-            return Err(unclear(&format!(
+            return Err(note_seen(&format!(
                 "A prefeitura localizou a nota nº {}, mas a data de emissão veio ausente ou ilegível. Consulte de novo; se continuar, confira a nota no portal da prefeitura.",
                 self.number
             )));

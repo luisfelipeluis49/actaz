@@ -37,6 +37,7 @@ use super::provider::{
     QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
 };
 use super::settings::FirmNfseSettings;
+use super::state_notes::CODE_NOTE_SEEN;
 
 use channel::{Channel, Endpoint, REQUEST_TIMEOUT, RealChannel, TestChannel};
 use note::{CityNote, NoteStatus};
@@ -118,8 +119,10 @@ impl SaoPauloNfseProvider {
         let permit = self.gate.permit()?;
         let key = RpsKey::from_document_id(request.dps_id)?;
         let cnpj = certificate_cnpj(request.cert)?;
-        if let Some(note) = find_by_rps(&channel, cnpj, &key, request.cert).await? {
-            return note.into_authorized().map(EmitDpsOutcome::Authorized);
+        let earlier = find_by_rps(&channel, cnpj, &key, request.cert).await;
+        if let Some(note) = earlier.map_err(before_sending)? {
+            let authorized = note.into_authorized().map_err(before_sending)?;
+            return Ok(EmitDpsOutcome::Authorized(authorized));
         }
         let reply = channel.issue_lot(&permit, request.cert, request.signed_xml).await?;
         let number = match reply.settle_issue(&key)? {
@@ -161,6 +164,15 @@ impl SaoPauloNfseProvider {
                 "A prefeitura aceitou o pedido, mas a nota ainda não consta como cancelada.",
             )),
         }
+    }
+}
+
+/// The lookup before the sending did not settle: the lot itself was never sent. A note the city already has
+/// for this RPS is no such stop, because closing the attempt could then lead to a second note.
+fn before_sending(error: NfseTransportError) -> NfseTransportError {
+    match error {
+        NfseTransportError::UnclearReply { ref code, .. } if code == CODE_NOTE_SEEN => error,
+        other => NfseTransportError::NotSent(Box::new(other)),
     }
 }
 

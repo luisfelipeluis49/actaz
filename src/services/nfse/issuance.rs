@@ -8,7 +8,7 @@ use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certi
 use super::issuance_finalize::{finalize_authorized, finalize_rejected, finalize_validated_only};
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
-use super::issuance_unsettled::{mark_identity_conflict, mark_uncertain};
+use super::issuance_unsettled::{mark_identity_conflict, mark_not_sent, mark_uncertain};
 use super::preview::{
     InvoiceForNfse, NfseDocumentSummary, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
     preview_for_invoice, resolved_service_description,
@@ -192,6 +192,9 @@ async fn apply_emit_outcome(
         Ok(EmitDpsOutcome::Rejected { code, message }) => apply_refusal(firm_id, actor_id, sent, &code, &message).await,
         Err(NfseTransportError::UnclearReply { code, message }) => {
             mark_uncertain(firm_id, doc_id, rev, actor_id, Some(&code), Some(&message)).await
+        }
+        Err(NfseTransportError::NotSent(cause)) => {
+            mark_not_sent(firm_id, doc_id, rev, actor_id, &cause, claimed.nothing_sent_before).await
         }
         Err(_) => mark_uncertain(firm_id, doc_id, rev, actor_id, None, None).await,
     }

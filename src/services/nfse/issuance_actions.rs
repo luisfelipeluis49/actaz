@@ -1,28 +1,27 @@
-//! Reconciliation (`incerta` / stale `enviando` / `cancelando`) and cancellation orchestration
-//! using each document's own provider, environment, and certificate owner (B1, B5, H2, M1, M2) (#439).
+//! Lookups at the authority for a document whose result is not settled (`incerta`, `nao_localizada`, stale
+//! `enviando`, `cancelando`), with the document's own provider, environment, and certificate owner
+//! (B1, B5, H2, M1, M2) (#439, #459).
 
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 use crate::services::certificates::LoadedA1Certificate;
 
-use super::contract::ExpectedNoteIdentity;
-use super::custody::{ACTION_NFSE_CANCEL, ACTION_NFSE_QUERY, load_firm_certificate_for_cnpj};
-use super::issuance::{best_effort_usage_log, current_sao_paulo_iso, verify_and_finalize_authorized};
-use super::issuance_cancel::{
-    begin_cancellation, claim_stale_cancellation_retry, keep_cancelling_after_not_found, mark_cancelled,
-    revert_cancellation_to_authorized,
-};
-use super::issuance_finalize::repair_invoice_mirror;
-use super::issuance_queries::{
-    StoredDocRow, find_out_of_sync_authorized_doc, load_authorized_doc_for_cancel, load_reconcilable_doc,
-};
+use super::contract::{ExpectedNoteIdentity, StateText};
+use super::custody::{ACTION_NFSE_QUERY, load_firm_certificate_for_cnpj};
+use super::issuance::{best_effort_usage_log, verify_and_finalize_authorized};
+use super::issuance_cancel::{EndedNote, mark_cancelled, note_pending_cancellation};
+use super::issuance_mirror::repair_invoice_mirror;
+use super::issuance_queries::{StoredDocRow, find_out_of_sync_authorized_doc, load_reconcilable_doc};
 use super::issuance_unsettled::{mark_not_found, note_unclear_lookup, touch_last_checked};
 use super::preview::{NfseDocumentSummary, load_doc_summary_by_id};
 use super::provider::{
-    CancelNfseOutcome, CancelNfseRequest, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
-    QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest,
+    NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome, QueryCancellationRequest,
+    QueryDpsOutcome, QueryDpsRequest,
 };
 use super::settings::{FirmNfseSettings, get_settings};
+use super::state_notes::{
+    CANCEL_LOOKUP_UNANSWERED, CODE_CANCEL_NOT_FOUND, CODE_LOOKUP_UNANSWERED, replaced_message, unanswered,
+};
 
 /// Resolves an `incerta` (or stale `enviando`) emission, a stale `cancelando` cancellation, OR
 /// repairs an out-of-sync `producao` `autorizada` invoice mirror locally with zero network calls (#1, #3, B1, B5, H2, M2).
@@ -77,14 +76,14 @@ async fn dispatch_reconcile_provider(
     }
 }
 
-struct ActionCtx<'a> {
-    firm_id: i64,
-    invoice_id: i64,
-    actor_id: i64,
-    cert_id: i64,
-    settings: &'a FirmNfseSettings,
-    cert: &'a LoadedA1Certificate,
-    provider: &'a dyn NfseProvider,
+pub(super) struct ActionCtx<'a> {
+    pub firm_id: i64,
+    pub invoice_id: i64,
+    pub actor_id: i64,
+    pub cert_id: i64,
+    pub settings: &'a FirmNfseSettings,
+    pub cert: &'a LoadedA1Certificate,
+    pub provider: &'a dyn NfseProvider,
 }
 
 async fn reconcile_uncertain_emit(ctx: &ActionCtx<'_>, doc: &StoredDocRow) -> laravel::Result<()> {
@@ -145,22 +144,26 @@ async fn apply_query_outcome(
             )
             .await
         }
-        Ok(QueryDpsOutcome::NotFound) => {
-            mark_not_found(
-                ctx.firm_id,
-                doc.id,
-                doc.revision,
-                ctx.actor_id,
-                &doc.environment,
-                ctx.provider,
-            )
-            .await
+        // The note that was found earlier still has to be explained: finding nothing now does not end a conflict.
+        Ok(QueryDpsOutcome::NotFound) if doc.is_conflict() => {
+            touch_last_checked(ctx.firm_id, doc.id, doc.revision).await
         }
-        Err(NfseTransportError::UnclearReply { code, message }) => {
-            note_unclear_lookup(ctx.firm_id, doc.id, doc.revision, &code, &message).await
-        }
-        Err(_) => touch_last_checked(ctx.firm_id, doc.id, doc.revision).await,
+        Ok(QueryDpsOutcome::NotFound) => mark_not_found(ctx.firm_id, ctx.actor_id, doc, ctx.provider).await,
+        Err(error) => record_unsettled_lookup(ctx, doc, &error).await,
     }
+}
+
+async fn record_unsettled_lookup(
+    ctx: &ActionCtx<'_>,
+    doc: &StoredDocRow,
+    error: &NfseTransportError,
+) -> laravel::Result<()> {
+    let authority_answered = matches!(error, NfseTransportError::UnclearReply { .. });
+    if !authority_answered && doc.status == "incerta" {
+        return touch_last_checked(ctx.firm_id, doc.id, doc.revision).await;
+    }
+    let (code, message) = unanswered(error);
+    note_unclear_lookup(ctx.firm_id, doc.id, doc.revision, code, message).await
 }
 
 async fn query_cancel_events_with_log(
@@ -192,241 +195,75 @@ async fn query_cancel_events_with_log(
     res
 }
 
-async fn reconcile_pending_cancel(ctx: &ActionCtx<'_>, doc: &StoredDocRow) -> laravel::Result<()> {
-    let res = query_cancel_events_with_log(ctx, doc).await;
-    match res {
-        Ok(QueryCancellationOutcome::Cancelled { event_xml }) => {
-            mark_cancelled(
-                ctx.firm_id,
-                ctx.invoice_id,
-                doc.id,
-                doc.revision,
-                &doc.environment,
-                ctx.actor_id,
-                &event_xml,
-            )
-            .await
-        }
-        Ok(QueryCancellationOutcome::NotFound) => {
-            let text = ctx.provider.texts().cancellation_not_found;
-            keep_cancelling_after_not_found(ctx.firm_id, doc.id, doc.revision, text).await
-        }
-        Err(_) => touch_last_checked(ctx.firm_id, doc.id, doc.revision).await,
-    }
+/// What a lookup of a cancellation found. A note that ended is already stored as such.
+pub(super) enum CancellationLookup {
+    Ended,
+    NotFound,
+    /// No clear answer: the note may or may not be cancelled.
+    Failed,
 }
 
-/// Cancels an authorized NFS-e — or safely retries a stale `cancelando` (>120s) after querying
-/// cancellation events first — using the document's OWN provider, environment, and certificate
-/// owner (H2, M1, M2).
-pub async fn cancel_authorized(
-    firm_id: i64,
-    invoice_id: i64,
-    reason_code: &str,
-    reason_text: &str,
-    actor: &User,
-) -> laravel::Result<NfseDocumentSummary> {
-    validate_cancel_reason(reason_code, reason_text)?;
-    let doc = load_authorized_doc_for_cancel(firm_id, invoice_id).await?;
-    let provider = super::resolve_provider_by_code(firm_id, &doc.provider)
-        .ok_or_else(|| invalid("reason_text", "O provedor original desta NFS-e não está disponível."))?;
-    let settings = get_settings(firm_id).await?;
-    let (cert_id, _, loaded_cert) = load_firm_certificate_for_cnpj(firm_id, &doc.issuer_cnpj).await?;
-    let ctx = ActionCtx {
-        firm_id,
-        invoice_id,
-        actor_id: actor.id,
-        cert_id,
-        settings: &settings,
-        cert: &loaded_cert,
-        provider: provider.as_ref(),
-    };
-    execute_cancel_or_retry(&ctx, &doc, reason_code.trim(), reason_text.trim()).await?;
-    load_doc_summary_by_id(firm_id, doc.id)
-        .await?
-        .ok_or_else(|| laravel::abort(500))
-}
-
-async fn execute_cancel_or_retry(
+/// Looks the cancellation up and, when the note ended, moves the document at `rev` to `cancelada`.
+pub(super) async fn look_up_cancellation(
     ctx: &ActionCtx<'_>,
     doc: &StoredDocRow,
-    reason_code: &str,
-    reason_text: &str,
-) -> laravel::Result<()> {
-    let (cancel_rev, fresh_from_authorized) = if doc.status == "cancelando" {
-        let Some(rev) = prepare_stale_cancel_retry(ctx, doc, reason_code, reason_text).await? else {
-            return Ok(());
-        };
-        (rev, false)
-    } else {
-        let rev = begin_cancellation(ctx.firm_id, doc.id, doc.revision, reason_code, reason_text).await?;
-        (rev, true)
+    rev: i64,
+) -> laravel::Result<CancellationLookup> {
+    let ended = match query_cancel_events_with_log(ctx, doc).await {
+        Ok(QueryCancellationOutcome::Cancelled { event_xml }) => EndedNote {
+            event_xml,
+            replaced: None,
+        },
+        Ok(QueryCancellationOutcome::Replaced {
+            event_xml,
+            substitute_key,
+        }) => EndedNote {
+            event_xml,
+            replaced: Some(replaced_message(substitute_key.as_deref())),
+        },
+        Ok(QueryCancellationOutcome::NotFound) => return Ok(CancellationLookup::NotFound),
+        Err(_) => return Ok(CancellationLookup::Failed),
     };
-    let res = send_cancel_request(ctx, doc, reason_code, reason_text).await;
-    let outcome = if res.is_ok() { "ok" } else { "error" };
-    let save_res = apply_cancel_outcome(ctx, doc, cancel_rev, fresh_from_authorized, res).await;
-    best_effort_usage_log(
+    store_ended(ctx, doc, rev, &ended).await?;
+    Ok(CancellationLookup::Ended)
+}
+
+pub(super) async fn store_ended(
+    ctx: &ActionCtx<'_>,
+    doc: &StoredDocRow,
+    rev: i64,
+    ended: &EndedNote,
+) -> laravel::Result<()> {
+    mark_cancelled(
         ctx.firm_id,
-        Some(ctx.cert_id),
-        Some(ctx.actor_id),
-        Some(doc.id),
-        ACTION_NFSE_CANCEL,
-        outcome,
+        ctx.invoice_id,
+        doc.id,
+        rev,
+        &doc.environment,
+        ctx.actor_id,
+        ended,
     )
-    .await;
-    save_res
+    .await
 }
 
-/// For a stale `cancelando` (>120s), queries events first: if already cancelled, marks `cancelada`
-/// without resending; if query fails, stays `cancelando`; only on clear `NotFound` claims retry (M1).
-async fn prepare_stale_cancel_retry(
-    ctx: &ActionCtx<'_>,
-    doc: &StoredDocRow,
-    reason_code: &str,
-    reason_text: &str,
-) -> laravel::Result<Option<i64>> {
-    match query_cancel_events_with_log(ctx, doc).await {
-        Ok(QueryCancellationOutcome::Cancelled { event_xml }) => {
-            mark_cancelled(
-                ctx.firm_id,
-                ctx.invoice_id,
-                doc.id,
-                doc.revision,
-                &doc.environment,
-                ctx.actor_id,
-                &event_xml,
-            )
-            .await?;
-            Ok(None)
-        }
-        Err(_) => {
-            touch_last_checked(ctx.firm_id, doc.id, doc.revision).await?;
-            Ok(None)
-        }
-        Ok(QueryCancellationOutcome::NotFound) => {
-            let rev =
-                claim_stale_cancellation_retry(ctx.firm_id, doc.id, doc.revision, reason_code, reason_text).await?;
-            Ok(Some(rev))
-        }
-    }
+async fn reconcile_pending_cancel(ctx: &ActionCtx<'_>, doc: &StoredDocRow) -> laravel::Result<()> {
+    let (code, text) = match look_up_cancellation(ctx, doc, doc.revision).await? {
+        CancellationLookup::Ended => return Ok(()),
+        CancellationLookup::NotFound => (CODE_CANCEL_NOT_FOUND, ctx.provider.texts().cancellation_not_found),
+        CancellationLookup::Failed => (CODE_LOOKUP_UNANSWERED, CANCEL_LOOKUP_UNANSWERED),
+    };
+    note_still_pending(ctx, doc, code, text).await
 }
 
-async fn send_cancel_request(
+/// A lookup that did not end the note says so on the page, but never replaces the reason of a refusal.
+pub(super) async fn note_still_pending(
     ctx: &ActionCtx<'_>,
     doc: &StoredDocRow,
-    reason_code: &str,
-    reason_text: &str,
-) -> Result<CancelNfseOutcome, NfseTransportError> {
-    let event_at_iso = current_sao_paulo_iso();
-    ctx.provider
-        .cancel_nfse(CancelNfseRequest {
-            environment: NfseEnvironment::from_db(&doc.environment),
-            dps_id: &doc.dps_id,
-            access_key: doc.access_key.as_deref(),
-            nfse_number: doc.nfse_number.as_deref(),
-            issuer_cnpj: &doc.issuer_cnpj,
-            issuer_im: ctx.settings.municipal_registration.as_deref(),
-            reason_code,
-            reason_text,
-            event_at_iso: &event_at_iso,
-            cert: ctx.cert,
-        })
-        .await
-}
-
-async fn apply_cancel_outcome(
-    ctx: &ActionCtx<'_>,
-    doc: &StoredDocRow,
-    cancel_rev: i64,
-    fresh_from_authorized: bool,
-    res: Result<CancelNfseOutcome, NfseTransportError>,
-) -> laravel::Result<()> {
-    match res {
-        Ok(CancelNfseOutcome::Cancelled { event_xml }) => {
-            mark_cancelled(
-                ctx.firm_id,
-                ctx.invoice_id,
-                doc.id,
-                cancel_rev,
-                &doc.environment,
-                ctx.actor_id,
-                &event_xml,
-            )
-            .await
-        }
-        Ok(CancelNfseOutcome::Rejected { code, message }) => {
-            verify_rejection_against_events(ctx, doc, cancel_rev, &code, &message).await
-        }
-        Err(NfseTransportError::Config(msg)) => {
-            handle_cancel_config_error(ctx, doc.id, cancel_rev, fresh_from_authorized, &msg).await
-        }
-        Err(_) => Ok(()),
-    }
-}
-
-/// M2: A refusal can hide an already-cancelled note (on the portal or from an earlier POST).
-/// Always query cancellation events before deciding: `cancelada` if found, `cancelando` if query
-/// fails, and `autorizada` ONLY when the query clearly reports `NotFound`.
-async fn verify_rejection_against_events(
-    ctx: &ActionCtx<'_>,
-    doc: &StoredDocRow,
-    cancel_rev: i64,
     code: &str,
-    message: &str,
+    text: StateText,
 ) -> laravel::Result<()> {
-    match query_cancel_events_with_log(ctx, doc).await {
-        Ok(QueryCancellationOutcome::Cancelled { event_xml }) => {
-            mark_cancelled(
-                ctx.firm_id,
-                ctx.invoice_id,
-                doc.id,
-                cancel_rev,
-                &doc.environment,
-                ctx.actor_id,
-                &event_xml,
-            )
-            .await
-        }
-        Err(_) => touch_last_checked(ctx.firm_id, doc.id, cancel_rev).await,
-        Ok(QueryCancellationOutcome::NotFound) => {
-            revert_cancellation_to_authorized(ctx.firm_id, doc.id, cancel_rev).await?;
-            let plain = ctx.provider.explain_rejection(code, message);
-            let msg = format!("{} ({}) — {}", plain.message, plain.code, plain.guidance);
-            Err(invalid("reason_text", &msg))
-        }
+    if doc.has_stored_refusal() {
+        return touch_last_checked(ctx.firm_id, doc.id, doc.revision).await;
     }
-}
-
-async fn handle_cancel_config_error(
-    ctx: &ActionCtx<'_>,
-    doc_id: i64,
-    cancel_rev: i64,
-    fresh_from_authorized: bool,
-    detail: &str,
-) -> laravel::Result<()> {
-    if fresh_from_authorized {
-        revert_cancellation_to_authorized(ctx.firm_id, doc_id, cancel_rev).await?;
-    } else {
-        touch_last_checked(ctx.firm_id, doc_id, cancel_rev).await?;
-    }
-    Err(invalid(
-        "reason_text",
-        &format!("Não foi possível preparar o pedido de cancelamento (nada foi transmitido): {detail}"),
-    ))
-}
-
-fn validate_cancel_reason(reason_code: &str, reason_text: &str) -> laravel::Result<()> {
-    if !matches!(reason_code.trim(), "1" | "2" | "9") {
-        return Err(invalid(
-            "reason_code",
-            "Selecione o motivo oficial do cancelamento (1 - Erro na emissão, 2 - Serviço não prestado ou 9 - Outros).",
-        ));
-    }
-    let len = reason_text.trim().chars().count();
-    if !(15..=255).contains(&len) {
-        return Err(invalid(
-            "reason_text",
-            "A justificativa do cancelamento deve ter entre 15 e 255 caracteres.",
-        ));
-    }
-    Ok(())
+    note_pending_cancellation(ctx.firm_id, doc.id, doc.revision, code, text).await
 }

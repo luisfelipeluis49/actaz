@@ -1,16 +1,13 @@
 //! Revision-guarded state finalization for `nfse_documents` and production-only `invoices` sync
 //! (B3, B4, B5, H2, H3, M1, M7) (#439, ADR 0086).
 //!
-//! **Lock order invariant:** every multi-table transaction touching `invoices` and `nfse_documents`
-//! (claim, authorize, cancel, offline mirror repair, conflict closure, manual NFS-e, invoice cancel)
-//! MUST lock `invoices` FIRST (`SELECT ... FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE`),
-//! then `nfse_documents`. Keeping one order prevents Postgres deadlocks between concurrent paths.
+//! **Lock order invariant:** see `issuance_locks`. The transactions here insert nothing that references
+//! `firms`, so they start at `invoices` and then take `nfse_documents`.
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
-use crate::models::deadline_workflow::invalid;
 use crate::models::record_activity;
 
 use super::contract::StateText;
@@ -92,7 +89,8 @@ async fn persist_authorized_missing_date(
              authorized_xml_encrypted = {enc_xml},
              rejection_code = 'DATA_EMISSAO_AUSENTE', rejection_message = {msg}, rejection_guidance = {guidance},
              last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta') AND revision = {expected_rev}"
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta', 'nao_localizada')
+           AND revision = {expected_rev}"
     )
     .update()
     .await?;
@@ -155,58 +153,6 @@ async fn fallback_persist_with_log(
     }
 }
 
-type StoredMirrorRow = (Option<String>, Option<String>, Option<Encrypted<String>>, String);
-
-/// Repairs a `producao` `autorizada` note whose `invoices.nsfe_*` mirror is empty from the stored
-/// encrypted XML, with ZERO network calls. Locks `invoices` first, then `nfse_documents`.
-pub(super) async fn repair_invoice_mirror(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    actor_id: i64,
-) -> laravel::Result<()> {
-    db::transaction(async |tx| repair_invoice_mirror_tx(tx, firm_id, invoice_id, doc_id).await).await?;
-    let meta = json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id });
-    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.mirror_repaired", meta).await;
-    Ok(())
-}
-
-async fn repair_invoice_mirror_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-) -> laravel::Result<()> {
-    if lock_invoice_has_mirror_tx(tx, firm_id, invoice_id).await? {
-        return Ok(());
-    }
-    let row = tx
-        .query(
-            "SELECT nfse_number, access_key, authorized_xml_encrypted, provider
-             FROM nfse_documents
-             WHERE firm_id = $1 AND id = $2 AND invoice_id = $3
-               AND environment = 'producao' AND status = 'autorizada' FOR UPDATE",
-        )
-        .bind(firm_id)
-        .bind(doc_id)
-        .bind(invoice_id)
-        .select_one_as::<StoredMirrorRow>()
-        .await?
-        .ok_or_else(|| laravel::abort(409))?;
-    let xml = row
-        .2
-        .as_ref()
-        .ok_or_else(|| laravel::abort_with(500, "NFS-e autorizada sem XML armazenado."))?;
-    let provider = super::resolve_provider_by_code(firm_id, &row.3)
-        .ok_or_else(|| invalid("nfse", "O provedor original desta NFS-e não está disponível."))?;
-    let issued_on = provider
-        .issued_on_date_from_xml(xml.as_str())
-        .ok_or_else(|| invalid("nfse", provider.texts().missing_issue_date_on_repair))?;
-    let enc_xml = crypt::encrypt_string(xml.as_str())?;
-    let mirror_num = row.0.as_deref().or(row.1.as_deref());
-    sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, &issued_on, &enc_xml).await
-}
-
 pub(super) async fn lock_invoice_has_mirror_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -249,7 +195,8 @@ async fn mark_doc_authorized_tx(
              SET status = 'autorizada', access_key = $1, nfse_number = $2, issued_at = $3,
                  authorized_xml_encrypted = $4, rejection_code = NULL, rejection_message = NULL,
                  rejection_guidance = NULL, last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $5 AND id = $6 AND status IN ('enviando', 'incerta') AND revision = $7",
+             WHERE firm_id = $5 AND id = $6 AND status IN ('enviando', 'incerta', 'nao_localizada')
+               AND revision = $7",
         )
         .bind(note.access_key.as_deref())
         .bind(note.nfse_number.as_deref())
@@ -276,7 +223,7 @@ async fn persist_authorized_doc_fallback(
     db::transaction(async |tx| mark_doc_authorized_tx(tx, firm_id, doc_id, expected_rev, note, enc_xml).await).await
 }
 
-async fn sync_authorized_to_invoice_tx(
+pub(super) async fn sync_authorized_to_invoice_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     invoice_id: i64,

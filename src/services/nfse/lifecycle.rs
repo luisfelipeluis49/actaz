@@ -7,6 +7,7 @@ use crate::services::certificates::{unwrap_dek_for_domain, wrap_dek_for_domain};
 use crate::services::invoicing::field_error;
 
 use super::custody::{FIRM_CERT_KEK_DOMAIN, PURPOSE_WRAPPED_DEK, firm_cert_aad};
+use super::issuance_history::substitute_missing_tx;
 
 #[derive(db::FromRow)]
 struct FirmCertRotationRow {
@@ -206,6 +207,7 @@ pub async fn scrub_contact_on_erasure(firm_id: i64, contact_id: i64) -> laravel:
 
 /// Blocks cancelling an invoice while a PRODUCTION automated NFS-e is active (`preparada`, `enviando`,
 /// `autorizada`, `incerta`, `nao_localizada`, or `cancelando`) so accounting and fiscal records never drift (B4, H2, H3).
+/// A note replaced by another also blocks it until the valid substitute is registered (#459).
 /// Test-environment (`homologacao`) notes have no fiscal validity and never block cancelling a real invoice.
 pub async fn ensure_invoice_cancellable_tx(
     tx: &mut Transaction<'_>,
@@ -235,6 +237,10 @@ pub async fn ensure_invoice_cancellable_tx(
         Some("enviando" | "incerta" | "preparada" | "nao_localizada") => Err(field_error(
             "reason",
             "Há uma transmissão de NFS-e em andamento ou pendente de resolução para esta fatura. Consulte o resultado na autoridade fiscal antes de cancelar a fatura.",
+        )),
+        _ if substitute_missing_tx(tx, firm_id, invoice_id).await? => Err(field_error(
+            "reason",
+            "A nota desta fatura foi substituída por outra, que continua válida. Registre a nota substituta na fatura antes de cancelar.",
         )),
         _ => Ok(()),
     }

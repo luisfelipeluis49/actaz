@@ -9,6 +9,8 @@ use crate::models::deadline_workflow::invalid;
 
 use super::client_details::client_row_tx;
 use super::issuance::{PreviewConfirmation, build_emission_payload};
+use super::issuance_history::refuse_second_note_tx;
+use super::issuance_locks::share_firm_tx;
 use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
 use super::preview::{
     InvoiceForNfse, collect_provider_issues, compute_taker_digest, nfse_status_label_pt_br, taker_from_row,
@@ -30,6 +32,7 @@ struct ActiveDocRow {
     taker_document_encrypted: Option<Encrypted<String>>,
     service_gross_cents: i64,
     dps_xml_encrypted: Option<Encrypted<String>>,
+    nothing_sent: bool,
     revision: i64,
     is_stale: bool,
 }
@@ -56,6 +59,8 @@ pub(super) struct ClaimedSlot {
     pub service_gross_cents: i64,
     pub revision: i64,
     pub payload: NfseEmissionPayload,
+    /// No request of this document had left before this attempt to send it.
+    pub nothing_sent_before: bool,
     /// When resending after `nao_localizada`, holds the exact previously signed XML (H4).
     pub preexisting_signed_xml: Option<String>,
 }
@@ -65,8 +70,10 @@ pub(super) async fn claim_emission_slot(req: ClaimInput<'_>) -> laravel::Result<
 }
 
 async fn claim_in_tx(tx: &mut Transaction<'_>, req: &ClaimInput<'_>) -> laravel::Result<ClaimedSlot> {
+    share_firm_tx(tx, req.firm_id).await?;
     verify_invoice_and_preview_tx(tx, req.firm_id, req.invoice_id, req.confirm, &req.settings.environment).await?;
     let locked = lock_and_verify_settings_tx(tx, req.firm_id, req.confirm).await?;
+    refuse_second_note_tx(tx, req.firm_id, req.invoice_id, &locked.env).await?;
     let active = lock_active_doc_for_env_tx(tx, req.firm_id, req.invoice_id, &locked.env).await?;
     let resends_stored = active.as_ref().is_some_and(|doc| doc.status == "nao_localizada");
     check_tax_rules_before_claim(req, resends_stored)?;
@@ -242,8 +249,8 @@ async fn lock_active_doc_for_env_tx(
 ) -> laravel::Result<Option<ActiveDocRow>> {
     tx.query(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted, revision,
-                (updated_at < NOW() - make_interval(secs => $4::double precision)) AS is_stale
+                issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted, nothing_sent, revision,
+                (COALESCE(last_request_at, updated_at) < NOW() - make_interval(secs => $4::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = $1 AND invoice_id = $2 AND environment = $3
            AND status IN ('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')
@@ -298,7 +305,9 @@ async fn mark_not_found_sending_tx(
         .query(
             "UPDATE nfse_documents
              SET status = 'enviando', rejection_code = NULL, rejection_message = NULL,
-                 rejection_guidance = NULL, issued_by_user_id = $1, revision = revision + 1, updated_at = NOW()
+                 rejection_guidance = NULL, issued_by_user_id = $1, nothing_sent = FALSE,
+                 last_request_at = NOW(), not_found_confirmed_at = NULL,
+                 revision = revision + 1, updated_at = NOW()
              WHERE firm_id = $2 AND id = $3 AND status = 'nao_localizada' AND revision = $4",
         )
         .bind(actor_id)
@@ -323,6 +332,7 @@ fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml:
         service_gross_cents: doc.service_gross_cents,
         revision: doc.revision + 1,
         payload,
+        nothing_sent_before: doc.nothing_sent,
         preexisting_signed_xml: stored_xml,
     }
 }
@@ -359,6 +369,7 @@ async fn resume_stale_prepared_tx(
         service_gross_cents: payload.service_gross_cents,
         revision: doc.revision + 1,
         payload,
+        nothing_sent_before: true,
         preexisting_signed_xml: None,
     })
 }
@@ -431,6 +442,7 @@ async fn allocate_new_doc_tx(
         service_gross_cents: payload.service_gross_cents,
         revision: 0,
         payload,
+        nothing_sent_before: true,
         preexisting_signed_xml: None,
     })
 }

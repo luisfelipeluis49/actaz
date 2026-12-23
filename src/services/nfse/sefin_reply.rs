@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::note_verify::extract_iso_date_prefix;
+use super::note_verify::{extract_iso_date_prefix, extract_issue_moment_from_xml};
 use super::provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome,
 };
@@ -64,13 +64,9 @@ struct SefinEventResponse {
 
 #[derive(Deserialize)]
 struct SefinEventsListResponse {
-    #[serde(
-        alias = "eventos",
-        alias = "Eventos",
-        default,
-        deserialize_with = "deserialize_null_default"
-    )]
-    eventos: Vec<SefinEventEntry>,
+    /// `None` when the answer has no list, which is not the same as an empty one.
+    #[serde(alias = "Eventos")]
+    eventos: Option<Vec<SefinEventEntry>>,
     #[serde(rename = "eventoXmlGZipB64")]
     evento_xml_gzip_b64: Option<String>,
 }
@@ -183,62 +179,113 @@ pub(super) async fn parse_event_query_response(
         return Err(NfseTransportError::Ambiguous(format!("HTTP {status}")));
     }
     let body: SefinEventsListResponse = read_bounded_json(resp, "invalid event query JSON").await?;
-    for entry in body.eventos {
-        if let Some(xml) = decode_cancel_event_entry(entry, expected_access_key)? {
-            return Ok(QueryCancellationOutcome::Cancelled { event_xml: xml });
-        }
+    let single = body.evento_xml_gzip_b64.map(|xml| SefinEventEntry {
+        evento_xml_gzip_b64: Some(xml),
+    });
+    if body.eventos.is_none() && single.is_none() {
+        return Err(NfseTransportError::Ambiguous(
+            "2xx event answer without a list of events".to_owned(),
+        ));
     }
-    if let Some(xml_b64) = body.evento_xml_gzip_b64 {
-        let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        if is_confirmed_cancel_event_xml(&xml, expected_access_key)? {
-            return Ok(QueryCancellationOutcome::Cancelled { event_xml: xml });
+    for entry in body.eventos.into_iter().flatten().chain(single) {
+        if let Some(outcome) = read_ending_event(entry, expected_access_key)? {
+            return Ok(outcome);
         }
     }
     Ok(QueryCancellationOutcome::NotFound)
 }
 
-fn decode_cancel_event_entry(
+/// `None` for an event that leaves the note valid.
+fn read_ending_event(
     entry: SefinEventEntry,
     expected_access_key: &str,
-) -> Result<Option<String>, NfseTransportError> {
+) -> Result<Option<QueryCancellationOutcome>, NfseTransportError> {
     let xml_b64 = entry
         .evento_xml_gzip_b64
         .as_deref()
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .ok_or_else(|| NfseTransportError::Ambiguous("event entry returned without XML payload".to_owned()))?;
-    let xml = gzip_base64_decode(xml_b64).map_err(NfseTransportError::Ambiguous)?;
-    if is_confirmed_cancel_event_xml(&xml, expected_access_key)? {
-        return Ok(Some(xml));
+    let event_xml = gzip_base64_decode(xml_b64).map_err(NfseTransportError::Ambiguous)?;
+    let doc = parse_event_xml(&event_xml)?;
+    let codes = event_codes(&doc);
+    if codes.is_empty() {
+        return Err(NfseTransportError::Ambiguous(
+            "event XML without an event code".to_owned(),
+        ));
     }
-    Ok(None)
+    let Some(code) = codes.iter().find(|code| ENDING_EVENTS.contains(&code.as_str())) else {
+        return Ok(None);
+    };
+    ensure_event_of_note(&doc, expected_access_key)?;
+    if code != SUBSTITUTION_EVENT {
+        drop(doc);
+        return Ok(Some(QueryCancellationOutcome::Cancelled { event_xml }));
+    }
+    let substitute_key = event_text(&doc, "chSubstituta").filter(|key| is_access_key(key));
+    drop(doc);
+    Ok(Some(QueryCancellationOutcome::Replaced {
+        event_xml,
+        substitute_key,
+    }))
 }
 
-/// Parses the decoded event XML element (never raw string `.contains("101101")`) and verifies that
-/// its `<chNFSe>` matches the queried `expected_access_key` (#15).
-fn is_confirmed_cancel_event_xml(xml: &str, expected_access_key: &str) -> Result<bool, NfseTransportError> {
-    let doc =
-        roxmltree::Document::parse(xml).map_err(|_| NfseTransportError::Ambiguous("malformed event XML".to_owned()))?;
-    let has_e101101 = doc
-        .descendants()
-        .any(|n| n.is_element() && n.tag_name().name() == "e101101");
-    let has_tp_101101 = doc
-        .descendants()
-        .any(|n| n.is_element() && n.tag_name().name() == "tpEvento" && n.text().map(str::trim) == Some("101101"));
-    if !has_e101101 && !has_tp_101101 {
-        return Ok(false);
-    }
-    let expected_digits: String = expected_access_key.chars().filter(char::is_ascii_digit).collect();
-    let found_key = doc
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "chNFSe")
+/// Our own request, `e101101`.
+const OWN_CANCELLATION_EVENT: &str = "101101";
+const SUBSTITUTION_EVENT: &str = "105102";
+/// Events of the official schema v1.01 that end a note: by the issuer, by substitution, granted after tax
+/// analysis, and ex officio.
+const ENDING_EVENTS: [&str; 4] = [OWN_CANCELLATION_EVENT, SUBSTITUTION_EVENT, "105104", "305101"];
+
+fn parse_event_xml(xml: &str) -> Result<roxmltree::Document<'_>, NfseTransportError> {
+    roxmltree::Document::parse(xml).map_err(|_| NfseTransportError::Ambiguous("malformed event XML".to_owned()))
+}
+
+/// Codes of the event itself: the element `e` + six digits, or `tpEvento`. Text elsewhere does not count:
+/// a block event names the events it blocks in `codEvento`.
+fn event_codes(doc: &roxmltree::Document<'_>) -> Vec<String> {
+    doc.descendants()
+        .filter(roxmltree::Node::is_element)
+        .filter_map(|node| match node.tag_name().name() {
+            "tpEvento" => node.text().map(str::trim),
+            name => name.strip_prefix('e'),
+        })
+        .filter(|code| code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn event_text(doc: &roxmltree::Document<'_>, tag: &str) -> Option<String> {
+    doc.descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == tag)
         .and_then(|n| n.text())
-        .map(|v| v.chars().filter(char::is_ascii_digit).collect::<String>());
-    if found_key.as_deref() != Some(expected_digits.as_str()) || expected_digits.is_empty() {
+        .map(|v| v.trim().to_owned())
+}
+
+fn is_access_key(key: &str) -> bool {
+    key.len() == 50 && key.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The event must name the note we asked about (#15).
+fn ensure_event_of_note(doc: &roxmltree::Document<'_>, expected_access_key: &str) -> Result<(), NfseTransportError> {
+    let digits = |raw: &str| raw.chars().filter(char::is_ascii_digit).collect::<String>();
+    let expected = digits(expected_access_key);
+    let found = event_text(doc, "chNFSe").map(|key| digits(&key));
+    if expected.is_empty() || found.as_deref() != Some(expected.as_str()) {
         return Err(NfseTransportError::Ambiguous(
             "cancellation event XML access key does not match queried NFS-e".to_owned(),
         ));
     }
+    Ok(())
+}
+
+/// The answer to our own request confirms it only with our own event.
+fn is_confirmed_cancel_event_xml(xml: &str, expected_access_key: &str) -> Result<bool, NfseTransportError> {
+    let doc = parse_event_xml(xml)?;
+    if !event_codes(&doc).iter().any(|code| code == OWN_CANCELLATION_EVENT) {
+        return Ok(false);
+    }
+    ensure_event_of_note(&doc, expected_access_key)?;
     Ok(true)
 }
 
@@ -259,7 +306,7 @@ fn first_error(errors: &[SefinErrorItem], status: u16) -> (String, String) {
 
 fn build_authorized_note(access_key: String, xml: String) -> AuthorizedNote {
     let nfse_number = extract_xml_tag(&xml, "nNFSe").filter(|v| v.len() <= 40);
-    let raw_ts = extract_xml_tag(&xml, "dhProc").or_else(|| extract_xml_tag(&xml, "dhEmi"));
+    let raw_ts = extract_issue_moment_from_xml(&xml);
     let issued_at = raw_ts.as_deref().and_then(|raw| raw.parse::<Timestamp>().ok());
     let issued_on_date = raw_ts.as_deref().and_then(extract_iso_date_prefix);
     AuthorizedNote {

@@ -12,6 +12,7 @@ use super::client_details::{ClientDetails, ClientRow};
 use super::contract::{EmissionCheck, PreviewLine};
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::issuance::current_sao_paulo_iso;
+use super::issuance_history::second_note_risk;
 use super::issuance_queries::recover_stale_sending_for_invoice;
 pub use super::preview_docs::{
     NfseDocumentSummary, authorized_xml_for_invoice, latest_documents_by_invoice, latest_test_documents_by_invoice,
@@ -114,9 +115,9 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
         .provider()
         .and_then(|kind| super::resolve_provider_instance(firm_id, kind));
     let mut blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
+    blocking.extend(second_note_risk(firm_id, invoice_id, &settings.environment).await?);
     let mut lines = Vec::new();
-    let mut capability = None;
-    let mut client_details = None;
+    let (mut capability, mut client_details) = (None, None);
     if let Some(provider) = provider.as_deref() {
         let resends_stored = is_resend && !stale_prepared;
         collect_provider_issues(&inv, &settings, taker.as_ref(), provider, resends_stored, &mut blocking);

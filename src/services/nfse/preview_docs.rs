@@ -26,6 +26,8 @@ pub fn nfse_status_label_pt_br(status: &str) -> &'static str {
         "cancelada" => "NFS-e cancelada",
         "validada_teste" => "Validada em teste (SEM VALOR FISCAL)",
         "encerrada_conflito" => "Encerrada por conflito de identidade",
+        "descartada" => "Descartada (nada foi enviado)",
+        "encerrada_sem_nota" => "Encerrada sem nota",
         _ => "Em processamento",
     }
 }
@@ -49,8 +51,14 @@ pub struct NfseDocumentSummary {
     pub cancellation_reason_code: Option<String>,
     pub has_authorized_xml: bool,
     pub invoice_out_of_sync: bool,
-    /// A `preparada`, `enviando`, or `cancelando` row older than `STALE_INFLIGHT_SECS` (M1).
+    /// A `preparada`, `enviando`, or `cancelando` row whose last request is older than `STALE_INFLIGHT_SECS` (M1).
     pub is_stale: bool,
+    /// No request of this document ever left ActaZ.
+    pub nothing_sent: bool,
+    /// The authority clearly had no note, long enough after the last request for an administrator to close it.
+    pub not_found_confirmed: bool,
+    /// The authority replaced this cancelled note by another one, which is valid.
+    pub replaced: bool,
 }
 
 /// Returns a map of `invoice_id -> primary NfseDocumentSummary` for all firm invoices.
@@ -67,12 +75,14 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
             (d.environment = 'producao' AND d.status = 'autorizada'
              AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
             (d.status IN ('preparada', 'enviando', 'cancelando')
-             AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
+             AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
+            d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id}
          ORDER BY d.invoice_id,
-                  (d.environment = 'producao' AND d.status NOT IN ('cancelada', 'rejeitada', 'encerrada_conflito')) DESC,
+                  (d.environment = 'producao' AND d.status NOT IN ('cancelada', 'rejeitada', 'encerrada_conflito', 'descartada', 'encerrada_sem_nota')) DESC,
                   (d.status IN ('incerta', 'cancelando', 'nao_localizada', 'enviando', 'preparada')) DESC,
                   (d.environment = 'producao') DESC,
                   d.id DESC"
@@ -93,7 +103,9 @@ pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<B
             (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
             FALSE AS invoice_out_of_sync,
             (d.status IN ('preparada', 'enviando', 'cancelando')
-             AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
+             AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
+            d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.environment = 'homologacao'
@@ -113,7 +125,9 @@ pub(crate) async fn load_doc_summary_by_id(firm_id: i64, doc_id: i64) -> laravel
                 (d.environment = 'producao' AND d.status = 'autorizada'
                  AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
                 (d.status IN ('preparada', 'enviando', 'cancelando')
-                 AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
+                 AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
+            d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.id = {doc_id}"
@@ -134,7 +148,9 @@ pub(crate) async fn latest_doc_for_invoice(
                 (d.environment = 'producao' AND d.status = 'autorizada'
                  AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
                 (d.status IN ('preparada', 'enviando', 'cancelando')
-                 AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
+                 AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
+            d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id}
@@ -157,7 +173,9 @@ pub(crate) async fn latest_doc_for_invoice_env(
                 (d.environment = 'producao' AND d.status = 'autorizada'
                  AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
                 (d.status IN ('preparada', 'enviando', 'cancelando')
-                 AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
+                 AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
+            d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id} AND d.environment = {environment}

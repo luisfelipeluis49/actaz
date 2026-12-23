@@ -4,6 +4,7 @@
 use roxmltree::{Document, Node};
 
 use crate::services::nfse::provider::NfseTransportError;
+use crate::services::nfse::state_notes::CODE_NOTE_SEEN;
 
 use super::note::{CityNote, NoteStatus};
 use super::refusals::{is_cancellation_refusal, is_issue_refusal};
@@ -133,7 +134,7 @@ impl LookupReply {
         notes.sort_by_key(|note| note.number);
         let live = notes.iter().filter(|note| note.status == NoteStatus::Normal).count();
         if live > 1 {
-            return Err(unclear(
+            return Err(note_seen(
                 "A prefeitura tem mais de uma nota válida para este RPS. Confira no portal da prefeitura.",
             ));
         }
@@ -222,8 +223,17 @@ impl CityEvent {
 }
 
 pub(super) fn unclear(message: &str) -> NfseTransportError {
+    unclear_with("SEM_CONFIRMACAO", message)
+}
+
+/// The city has a note for this RPS, but it could not be read or chosen.
+pub(super) fn note_seen(message: &str) -> NfseTransportError {
+    unclear_with(CODE_NOTE_SEEN, message)
+}
+
+fn unclear_with(code: &str, message: &str) -> NfseTransportError {
     NfseTransportError::UnclearReply {
-        code: "SEM_CONFIRMACAO".to_owned(),
+        code: code.to_owned(),
         message: message.to_owned(),
     }
 }

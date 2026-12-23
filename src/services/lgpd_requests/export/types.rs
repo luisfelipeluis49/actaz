@@ -31,8 +31,8 @@ pub struct ExportPackage {
     pub nfse_client_details: Option<crate::services::nfse::ClientDetails>,
 }
 
-/// Non-secret metadata of electronic service tax notes (NFS-e) linked to the contact's invoices (#439, L3).
-#[derive(Serialize, FromRow)]
+/// Electronic service tax notes (NFS-e) linked to the contact's invoices, without the XML (#439, L3).
+#[derive(Serialize)]
 pub struct ExportedNfseDocument {
     pub id: i64,
     pub invoice_id: i64,
@@ -41,6 +41,8 @@ pub struct ExportedNfseDocument {
     pub nfse_number: Option<String>,
     pub issued_at: Option<i64>,
     pub created_at: i64,
+    /// Written by the firm when it cancelled the note or closed the attempt; it can mention the client (#459).
+    pub ending_reason: Option<String>,
 }
 
 /// An expiration or obligation record linked to the contact (#68, ADR 0067). Decrypted for the data subject's export.

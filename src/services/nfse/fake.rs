@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use laravel::time::Timestamp;
+use tokio::sync::Barrier;
 
 use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
 use crate::services::pdf::Document;
@@ -61,6 +62,7 @@ pub struct FakeNfseProvider {
     provider_code: &'static str,
     test_mode: TestModeCapability,
     state: Arc<Mutex<FakeState>>,
+    cancel_query_barrier: Option<Arc<Barrier>>,
 }
 
 impl Default for FakeNfseProvider {
@@ -75,6 +77,7 @@ impl FakeNfseProvider {
             provider_code: "sefin_nacional",
             test_mode: TestModeCapability::Sandbox,
             state: Arc::new(Mutex::new(FakeState::default())),
+            cancel_query_barrier: None,
         }
     }
 
@@ -83,7 +86,14 @@ impl FakeNfseProvider {
             provider_code,
             test_mode: TestModeCapability::ValidateOnly,
             state: Arc::new(Mutex::new(FakeState::default())),
+            cancel_query_barrier: None,
         }
+    }
+
+    /// Every cancellation lookup waits until `parties` of them are waiting, so that callers go on together.
+    pub fn with_cancel_lookups_in_step(mut self, parties: usize) -> Self {
+        self.cancel_query_barrier = Some(Arc::new(Barrier::new(parties)));
+        self
     }
 
     pub fn push_emit(&self, result: Result<EmitDpsOutcome, NfseTransportError>) {
@@ -374,6 +384,12 @@ impl NfseProvider for FakeNfseProvider {
             .cancel_query_queue
             .pop_front()
             .unwrap_or(Ok(QueryCancellationOutcome::NotFound));
-        Box::pin(async move { resp })
+        let barrier = self.cancel_query_barrier.clone();
+        Box::pin(async move {
+            if let Some(barrier) = barrier {
+                barrier.wait().await;
+            }
+            resp
+        })
     }
 }

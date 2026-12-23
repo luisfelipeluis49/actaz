@@ -183,8 +183,7 @@ fn extract_xml_env_and_dates(
         Some("2") => NfseEnvironment::Homologacao,
         _ => NfseEnvironment::from_db(source.environment),
     };
-    let issued_iso = first_tag_text(xml_doc, "dhProc")
-        .or_else(|| first_tag_text(xml_doc, "dhEmi"))
+    let issued_iso = issue_moment(xml_doc)
         .or_else(|| source.issued_at.map(str::to_owned))
         .unwrap_or_default();
     let comp_iso = first_tag_text(xml_doc, "dCompet").unwrap_or_default();
@@ -327,11 +326,22 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-/// Extracts the fiscal issue date (`YYYY-MM-DD`) written in `<dhProc>` or `<dhEmi>` of an authorized XML.
+/// When the note was issued, as written in its XML: `<dhProc>`, or `<dhEmi>` when `<dhProc>` is missing
+/// or has no valid date.
+fn issue_moment(doc: &Document<'_>) -> Option<String> {
+    ["dhProc", "dhEmi"]
+        .into_iter()
+        .filter_map(|tag| first_tag_text(doc, tag))
+        .find(|raw| extract_iso_date_prefix(raw).is_some())
+}
+
+pub(super) fn extract_issue_moment_from_xml(xml: &str) -> Option<String> {
+    issue_moment(&Document::parse(xml).ok()?)
+}
+
+/// Extracts the fiscal issue date (`YYYY-MM-DD`) of an authorized XML.
 pub fn extract_issued_on_date_from_xml(xml: &str) -> Option<String> {
-    let doc = Document::parse(xml).ok()?;
-    first_tag_text(&doc, "dhProc")
-        .or_else(|| first_tag_text(&doc, "dhEmi"))
+    extract_issue_moment_from_xml(xml)
         .as_deref()
         .and_then(extract_iso_date_prefix)
 }
