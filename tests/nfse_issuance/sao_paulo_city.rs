@@ -207,6 +207,12 @@ pub(super) fn found(notes: &[Note]) -> Reply {
     Reply::Message(reply_document("RetornoConsulta", true, &notes))
 }
 
+/// The city says "not found" and still returns a note.
+pub(super) fn not_found_beside(note: &Note) -> Reply {
+    let content = event("Erro", "1106", "Texto inventado") + &note.xml();
+    Reply::Message(reply_document("RetornoConsulta", false, &content))
+}
+
 pub(super) fn cancel_accepted() -> Reply {
     Reply::Message(reply_document("RetornoCancelamentoNFe", true, ""))
 }

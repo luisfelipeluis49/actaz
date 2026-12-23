@@ -13,7 +13,8 @@ use app::services::nfse::sao_paulo::SaoPauloNfseProvider;
 use super::lifecycle_and_http::TEST_CNPJ;
 use super::sao_paulo_city::{
     CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, cancel_refused, found, issued_key,
-    lookup_refused, lot_accepted, lot_alert, lot_refused, lot_reply, not_found, signed_lot, test_certificate,
+    lookup_refused, lot_accepted, lot_alert, lot_refused, lot_reply, not_found, not_found_beside, signed_lot,
+    test_certificate,
 };
 
 type Emitted = Result<EmitDpsOutcome, NfseTransportError>;
@@ -24,7 +25,7 @@ const REAL: NfseEnvironment = NfseEnvironment::Producao;
 const TEST: NfseEnvironment = NfseEnvironment::Homologacao;
 /// An answer without a code that still settles nothing.
 const UNCLEAR: &str = "unclear:SEM_CONFIRMACAO";
-/// The city has a note for this RPS that ActaZ cannot read or choose.
+/// The city answered with a note that ActaZ cannot read, choose or match.
 const SEEN: &str = "unclear:NOTA_LOCALIZADA";
 
 async fn emit(provider: &SaoPauloNfseProvider, environment: NfseEnvironment, cert: &LoadedA1Certificate) -> Emitted {
@@ -208,11 +209,19 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
         issued_at: "",
         ..Note::default()
     };
+    let foreign = Note {
+        rps_number: 2,
+        ..Note::default()
+    };
     for (reply, expected) in [
         (lookup_refused(&["9999"]), "not sent, unclear:9999"),
         (Reply::Http(503), "not sent, ambiguous"),
         (found(&[undated]), SEEN),
         (found(&[note(1, "N"), note(2, "N")]), SEEN),
+        (found(&[note(1, "X")]), SEEN),
+        (found(&[foreign]), SEEN),
+        (not_found_beside(&note(1, "N")), SEEN),
+        (cut(found(&[note(1, "N")])), "not sent, ambiguous"),
     ] {
         let city = MockCity::start(&pfx, vec![reply]).await;
         assert_eq!(emit_name(&emit(&city.released(), REAL, &cert).await), expected);
@@ -244,11 +253,11 @@ fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
         ("empty success", found(&[]), UNCLEAR),
         ("not found beside another code", mixed, "unclear:1106"),
         ("note without a date", found(&[undated]), SEEN),
-        ("note of another RPS", found(&[foreign]), UNCLEAR),
+        ("note of another RPS", found(&[foreign]), SEEN),
         ("two valid notes", found(&[note(1, "N"), note(2, "N")]), SEEN),
         ("cancelled and valid", found(&[note(5, "C"), note(4, "N")]), "note:4"),
         ("only cancelled", found(&[note(4, "C"), note(5, "C")]), "note:5"),
-        ("unknown status", found(&[note(4, "X")]), "ambiguous"),
+        ("unknown status", found(&[note(4, "X")]), SEEN),
         ("cut answer", cut(not_found()), "ambiguous"),
     ]
 }

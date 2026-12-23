@@ -11,6 +11,7 @@ use super::refusals::{is_cancellation_refusal, is_issue_refusal};
 use super::rps_key::RpsKey;
 
 const NOTE_NOT_FOUND: &str = "1106";
+const UNREADABLE_NOTE: &str = "A prefeitura localizou uma nota, mas o ActaZ não conseguiu ler a resposta. Consulte de novo; se continuar, confira a nota no portal da prefeitura.";
 /// The city cancelled the note of an earlier sending of the same RPS and issued another one.
 const EARLIER_NOTE_REPLACED: &str = "217";
 const MAX_CODE_CHARS: usize = 16;
@@ -108,7 +109,7 @@ impl LookupReply {
         let doc = parse_document(xml, "RetornoConsulta")?;
         let header = Header::read(doc.root_element())?;
         let notes = children(doc.root_element(), "NFe")
-            .map(|node| CityNote::from_node(node, xml).ok_or_else(|| unreadable("has an unreadable note")))
+            .map(|node| CityNote::from_node(node, xml).ok_or_else(|| note_seen(UNREADABLE_NOTE)))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { header, notes })
     }
@@ -120,6 +121,7 @@ impl LookupReply {
         match (notes.is_empty(), header.success) {
             (true, false) if only_not_found => Ok(notes),
             (false, true) if header.errors.is_empty() => Ok(notes),
+            (false, _) => Err(note_seen(UNREADABLE_NOTE)),
             _ => Err(header.unclear("A prefeitura respondeu à consulta sem dizer se a nota existe.")),
         }
     }
@@ -129,7 +131,8 @@ impl LookupReply {
     pub(super) fn settle_by_rps(self, key: &RpsKey) -> Result<Option<CityNote>, NfseTransportError> {
         let mut notes = self.settled_notes()?;
         if notes.iter().any(|note| note.rps.as_ref() != Some(key)) {
-            return Err(unclear("A prefeitura respondeu à consulta com a nota de outro RPS."));
+            // It may be ours after all: the city could write the series in another format.
+            return Err(note_seen("A prefeitura respondeu à consulta com a nota de outro RPS."));
         }
         notes.sort_by_key(|note| note.number);
         let live = notes.iter().filter(|note| note.status == NoteStatus::Normal).count();
@@ -226,7 +229,7 @@ pub(super) fn unclear(message: &str) -> NfseTransportError {
     unclear_with("SEM_CONFIRMACAO", message)
 }
 
-/// The city has a note for this RPS, but it could not be read or chosen.
+/// The city answered with a note, but it could not be read, chosen or matched to this RPS.
 pub(super) fn note_seen(message: &str) -> NfseTransportError {
     unclear_with(CODE_NOTE_SEEN, message)
 }

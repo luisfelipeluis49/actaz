@@ -8,7 +8,7 @@ pub(super) const CODE_CONFLICT: &str = "CONFLITO_NOTA";
 pub(super) const CODE_MISSING_ISSUE_DATE: &str = "DATA_EMISSAO_AUSENTE";
 /// On a `cancelada` document: the authority replaced the note, and the substitute is valid.
 pub(super) const CODE_REPLACED: &str = "NOTA_SUBSTITUIDA";
-/// A lookup found a note under this number that could not be read or chosen. Whoever sent it, the attempt must
+/// A lookup returned a note that could not be read, chosen or matched to this number. Whoever sent it, the attempt must
 /// not be closed as one that left nothing behind.
 pub(super) const CODE_NOTE_SEEN: &str = "NOTA_LOCALIZADA";
 pub(super) const CODE_LOOKUP_UNANSWERED: &str = "CONSULTA_SEM_RESPOSTA";
