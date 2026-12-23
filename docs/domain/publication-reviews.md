@@ -26,7 +26,7 @@ never changed without that decision**.
 
 `refresh()` in `src/services/publications/import.rs` already detects a content change (new `content_sha256`) and
 logs `publication.cancelled` or `publication.revised`. It then calls
-`publication_review::flag_derived_deadlines(publication, previous_sha256, cancelled)`:
+`publication_reviews::flag_derived_deadlines(publication, previous_sha256, cancelled)`:
 
 1. It finds every deadline created from the publication (`publication_deadlines`) that is still **open**
    (`completed_at IS NULL AND cancelled_at IS NULL`).

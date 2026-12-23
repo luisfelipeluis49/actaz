@@ -7,7 +7,8 @@ Engine and dates: [deadlines.md](deadlines.md). Sealed cases: [sealed-cases.md](
 
 ## 1. States and transitions
 
-`deadlines.workflow_status` (`WorkflowStatus` in `src/models/deadline_workflow.rs`):
+`deadlines.workflow_status` (`WorkflowStatus` in `src/models/deadline_workflow.rs`; the transitions are in
+`src/services/deadline_workflow.rs`):
 
 | Status | pt-BR | Meaning |
 | --- | --- | --- |
@@ -35,7 +36,7 @@ triage ──assign──▶ assigned ──start──▶ in_progress ──fil
 
 Every other pair (for example starting from triage, filing from assigned, reassigning a filed deadline, anything on a
 completed deadline) is refused with a pt-BR validation error on the `workflow` field, never a 500. The whole
-status × action table is unit tested (`deadline_workflow::tests`), and the HTTP paths in `tests/deadline_workflow/`.
+status × action table is unit tested (`models::deadline_workflow::tests`), and the HTTP paths in `tests/deadline_workflow/`.
 
 Rules worth spelling out:
 
@@ -46,7 +47,7 @@ Rules worth spelling out:
 - **Only the assignee starts.** Anyone with `law.cases.manage` may file (e.g. a colleague who files on the assignee's
   behalf); the filer is recorded on the proof.
 - **Segregation of duties.** The reviewer (approve *or* return) must not be the user who uploaded the current proof.
-  This is enforced in `deadline_workflow::approve / return_to_work`, for every profile, the Administrator included;
+  This is enforced in `services::deadline_workflow::approve / return_to_work`, for every profile, the Administrator included;
   the UI only mirrors it.
 - **Order of checks** on every endpoint: the deadline must be the firm's and its case visible to the user (otherwise
   404), then the permission (otherwise 403), then input validation, then the state and segregation rules (pt-BR
@@ -55,7 +56,7 @@ Rules worth spelling out:
   assignee, `triage` otherwise. Rows created by factories or other code with a NULL column are read the same way by
   `Deadline::workflow()` and by the list filter (`deadline_workflow::status_condition`).
 - **Cancelled deadlines (#91)** are closed: a deadline is open when `completed_at IS NULL AND cancelled_at IS NULL`.
-  `TODO(#91)`: once `deadlines.cancelled_at` exists, `deadline_workflow::transition` must refuse every action on a
+  `TODO(#91)`: once `deadlines.cancelled_at` exists, `services::deadline_workflow::transition` must refuse every action on a
   cancelled deadline.
 
 ## 2. Filing: mandatory proof
@@ -118,8 +119,8 @@ means "approve the filing" (the spec of #29 mentioned `/cumprimento`, but the co
 - **Sealed case:** the file bytes are encrypted with the framework encrypter (`APP_KEY`), stored as `{ulid}.bin`; the
   protocol number and the return reason are encrypted too (`is_encrypted = true`). Members read them decrypted.
   Proofs follow their case, like its publications: sealing a case later re-encrypts its existing proofs (new `.bin`
-  file, old plaintext file deleted), and unsealing writes them back in plain (`FilingProof::reseal_for_case`, called
-  from `LegalCase::write_text`).
+  file, old plaintext file deleted), and unsealing writes them back in plain (`filing_proofs::reseal_for_case`, which
+  `services::case_sealing` runs in the transaction of `LegalCase::write_text`).
 - **Download:** `GET /erp/juridico/prazos/{id}/comprovantes/{proof_id}` (policy `FilingProofPolicy::view`,
   `law.cases.view`, plus case visibility). The proof must belong to that deadline and firm, otherwise 404. The response
   is `Content-Disposition: attachment` with a neutral name (`comprovante-protocolo-{deadline}-{proof}.pdf`),
