@@ -58,12 +58,13 @@ pub(super) async fn audit_contact_classification_tx(
     firm_id: i64,
     user_id: i64,
     contact_id: i64,
+    kind: &str,
 ) -> laravel::Result<()> {
     tx.query("INSERT INTO activity_log (firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES ($1,$2,'finance.invoice.client_classified','Contact',$3,$4,now())")
         .bind(firm_id)
         .bind(user_id)
         .bind(contact_id)
-        .bind(json!({"kind":"company_type"}))
+        .bind(json!({"kind":kind}))
         .insert()
         .await?;
     Ok(())

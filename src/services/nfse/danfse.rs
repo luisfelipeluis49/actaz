@@ -177,12 +177,12 @@ fn append_rounding_note(body: &mut Html, note_payable: i64, invoice_net: Option<
     let Some(invoice_net) = invoice_net.filter(|&net| net != note_payable) else {
         return;
     };
-    let diff = (invoice_net - note_payable).abs();
+    let diff = invoice_net.abs_diff(note_payable);
     if diff > 2 {
         return;
     }
     body.markup("<p class=\"foot\">Diferença de arredondamento de ")
-        .text(&Money::brl(diff).format_pt_br())
+        .text(&Money::brl(diff as i64).format_pt_br())
         .markup(" em relação à fatura (valor líquido a pagar na fatura: ")
         .text(&Money::brl(invoice_net).format_pt_br())
         .markup(").</p>");

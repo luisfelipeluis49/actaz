@@ -22,7 +22,7 @@ pub(super) async fn store_draft(
     let client_id = resolve_client(&ctx, &input).await?;
     let (client_id, parsed, parsed_expenses) = selected_items(&user, &ctx, client_id, &input).await?;
     let fields = draft_fields(&input)?;
-    let _ = invoicing::create_draft_with_expenses(
+    let _ = invoicing::create_draft_with_fiscal(
         ctx.firm.id,
         client_id,
         &parsed,
@@ -30,20 +30,17 @@ pub(super) async fn store_draft(
         &fields.month,
         fields.public_body_payer,
         fields.client_is_company,
+        fields.client_is_simples_nacional,
         fields.free_text.filter(|text| !text.trim().is_empty()),
         user.id,
     )
     .await?;
-    if let Some(is_simples) = fields.client_is_simples_nacional
-        && fields.client_is_company != Some(false)
-    {
-        invoicing::set_client_simples_nacional(ctx.firm.id, client_id, is_simples, user.id).await?;
-    }
     Ok(Redirect::to(PATH))
 }
 
 #[laravel::input]
 #[validate(authenticated)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ClientSimplesInput {
     is_simples_nacional: bool,
 }

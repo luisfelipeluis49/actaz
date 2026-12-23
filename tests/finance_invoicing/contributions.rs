@@ -179,20 +179,27 @@ async fn database_triggers_refuse_invoice_wrong_only_by_csll(_: Application) -> 
     let cat = category(firm.id, "honorarios_contratuais").await?;
     let member = member_id(firm.id, admin.id).await?;
     let draft = draft_with_snapshot(firm.id, admin.id, client.id, case.id).await?;
+    let title_975 = create_fee_title(firm.id, cat, client.id, member, admin.id, 975_000).await?;
     let title_985 = create_fee_title(firm.id, cat, client.id, member, admin.id, 985_000).await?;
 
-    // Case 1: `net_cents` ignores `csll_cents = 10_000` (985_000 instead of 975_000).
-    let wrong_net = emit_raw_with_csll(firm.id, draft, title_985, 985_000).await;
+    // Case 1: fee title is right (975_000), but `net_cents` ignores `csll_cents = 10_000` (985_000).
+    let wrong_net = emit_raw_with_csll(firm.id, draft, title_975, 985_000)
+        .await
+        .expect_err("guard_invoice must refuse net wrong only by csll_cents");
+    let net_msg = format!("{wrong_net:?}");
     assert!(
-        wrong_net.is_err(),
-        "guard_invoice must refuse net wrong only by csll_cents"
+        net_msg.contains("invoice net amount does not match fee and expense subtotals"),
+        "{net_msg}"
     );
 
     // Case 2: `net_cents` is right (975_000), but linked fee title is wrong ONLY by `csll_cents` (985_000).
-    let wrong_title = emit_raw_with_csll(firm.id, draft, title_985, 975_000).await;
+    let wrong_title = emit_raw_with_csll(firm.id, draft, title_985, 975_000)
+        .await
+        .expect_err("guard_invoice_expense_receivable must refuse fee title wrong only by csll_cents");
+    let title_msg = format!("{wrong_title:?}");
     assert!(
-        wrong_title.is_err(),
-        "guard_invoice_expense_receivable must refuse fee title wrong only by csll_cents"
+        title_msg.contains("invoice fee title does not match its fee subtotal"),
+        "{title_msg}"
     );
     Ok(())
 }

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::services::mail_outbox::{self, CATEGORY_COLLECTION_REMINDER, NewOutboxMail};
 
-use super::super::reminders::{CONTRIBUTIONS_NOT_CALCULATED_REMINDER, build_email_content};
+use super::super::reminders::build_email_content;
 use super::super::window::{
     effective_timezone, is_backlog_expired, is_within_send_window, local_time, next_window_timestamp,
 };
@@ -64,17 +64,14 @@ async fn enqueue_email_tx(
         report.failed += 1;
         return Ok(());
     };
-    let (subject, mut body) = build_email_content(
+    let (subject, body) = build_email_content(
         row.title_id,
         row.due_on,
         row.outstanding_cents,
         &row.firm_name,
         row.firm_phone.as_deref(),
+        row.contributions_not_calculated,
     );
-    if row.contributions_not_calculated {
-        body.push('\n');
-        body.push_str(CONTRIBUTIONS_NOT_CALCULATED_REMINDER);
-    }
     let mail_id = enqueue_or_find_mail_id_tx(tx, row, email, &subject, &body).await?;
     if mark_enqueued_tx(tx, row, mail_id, &subject, &body, now).await? > 0 {
         report.email_enqueued += 1;

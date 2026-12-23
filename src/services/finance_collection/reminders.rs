@@ -70,6 +70,7 @@ pub fn build_email_content(
     amount_cents: i64,
     firm_name: &str,
     firm_phone: Option<&str>,
+    contributions_not_calculated: bool,
 ) -> (String, String) {
     let subject = format!(
         "Honorários advocatícios — Fatura/Título nº {title_id} — Ref. {:02}/{:04}",
@@ -80,8 +81,13 @@ pub fn build_email_content(
         Some(phone) => format!("{firm_name} — {phone}"),
         None => firm_name.to_string(),
     };
+    let note = if contributions_not_calculated {
+        format!("\n{CONTRIBUTIONS_NOT_CALCULATED_REMINDER}")
+    } else {
+        String::new()
+    };
     let body = format!(
-        "Honorários advocatícios. Título nº {title_id}. Valor: R$ {}, vencimento em {:02}/{:02}/{:04}.\n{contact_line}",
+        "Honorários advocatícios. Título nº {title_id}. Valor: R$ {}, vencimento em {:02}/{:02}/{:04}.{note}\n{contact_line}",
         format_cents(amount_cents),
         due_on.day(),
         due_on.month(),

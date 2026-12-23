@@ -53,7 +53,13 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
                 {preview.missing_answer === null && <WithheldAmounts preview={preview} />}
             </dl>
             {preview.missing_answer !== null && <p className="mt-2 text-warning-emphasis">{preview.missing_answer}</p>}
-            {preview.public_body_payer && <p className="mt-2 text-warning-emphasis">{text.publicPayerClientNotice}</p>}
+            {preview.public_body_payer && (
+                <p className="mt-2 text-warning-emphasis">
+                    {preview.contributions_from !== null
+                        ? text.publicPayerLegacyClientNotice
+                        : text.publicPayerClientNotice}
+                </p>
+            )}
             {preview.contributions_from !== null && (
                 <p className="mt-2 text-warning-emphasis">
                     {labels.contributionsFrom(brDate(preview.contributions_from))}
@@ -78,7 +84,11 @@ export function ClientSimplesForm({ clientId, value }: { clientId: number; value
     }
     return (
         <form className="grid gap-2 rounded-control border border-border bg-surface-subtle p-3" onSubmit={submit}>
-            <FormField label={text.clientSimplesLabel} hint={text.clientSimplesHint}>
+            <FormField
+                label={text.clientSimplesLabel}
+                hint={text.clientSimplesHint}
+                error={form.errors.is_simples_nacional}
+            >
                 <Select
                     value={form.data.is_simples_nacional}
                     onChange={(event) => form.setData('is_simples_nacional', event.target.value)}

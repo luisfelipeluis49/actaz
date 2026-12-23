@@ -58,12 +58,11 @@ function ClassificationField({ create }: { create: DraftCreateForm }) {
             <Select
                 className={tall}
                 value={value}
-                onChange={(event) =>
-                    create.setData(
-                        'client_is_company',
-                        event.target.value === '' ? null : event.target.value === 'true',
-                    )
-                }
+                onChange={(event) => {
+                    const next = event.target.value === '' ? null : event.target.value === 'true';
+                    create.setData('client_is_company', next);
+                    if (next === false) create.setData('client_is_simples_nacional', null);
+                }}
             >
                 <option value="">{text.keepClassification}</option>
                 <option value="false">{text.individual}</option>
@@ -118,7 +117,7 @@ function DraftOptions({ create, canAddManual }: { create: DraftCreateForm; canAd
                 </span>
             </label>
             {canAddManual && <ClassificationField create={create} />}
-            <SimplesField create={create} />
+            {create.data.client_is_company !== false && <SimplesField create={create} />}
             <FormField
                 label={text.freeTextLabel}
                 hint={<span className="text-warning-emphasis">{text.freeTextNotice}</span>}

@@ -99,7 +99,7 @@ function DraftActions({ invoice, props }: ActionsProps) {
                 canAddManual={props.canAddManual}
             />
             {preview ? <WithholdingPreviewBox preview={preview} /> : null}
-            {invoice.client_is_company && (
+            {invoice.client_is_company && !preview?.public_body_payer && (
                 <ClientSimplesForm
                     clientId={invoice.client_contact_id}
                     value={invoice.client_is_simples_nacional ?? null}
