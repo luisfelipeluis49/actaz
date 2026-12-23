@@ -1,7 +1,8 @@
 //! Per-`(court_code, channel)` token-bucket rate limiter with injectable clock (#359, ADR 0079).
 //!
-//! Enforces tribunal rate caps without sleeping or multi-IP evasion: burst exhaustion immediately
-//! returns `CourtFilerError { code: "court_rate_limited", handoff_required: true, retryable: true }`.
+//! Enforces tribunal rate caps before anything leaves the server: burst exhaustion immediately
+//! returns a pre-send retryable failure (`CourtFilerError::failure("court_rate_limited", true)`),
+//! never `handoff_required`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -90,11 +91,7 @@ impl CourtFilingRateLimiter {
         });
         refill_bucket(bucket, now, self.capacity, self.refill_interval_ms);
         if bucket.tokens == 0 {
-            return Err(CourtFilerError {
-                code: "court_rate_limited",
-                handoff_required: true,
-                retryable: true,
-            });
+            return Err(CourtFilerError::failure("court_rate_limited", true));
         }
         bucket.tokens -= 1;
         Ok(())
@@ -130,7 +127,7 @@ mod tests {
         assert!(limiter.try_acquire("TJSP", "pje_mni").is_ok());
         let err = limiter.try_acquire("TJSP", "pje_mni").unwrap_err();
         assert_eq!(err.code, "court_rate_limited");
-        assert!(err.handoff_required);
+        assert!(!err.handoff_required);
         assert!(err.retryable);
 
         // Separate court or channel has its own bucket.

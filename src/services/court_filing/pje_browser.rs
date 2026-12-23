@@ -13,8 +13,9 @@ use crate::services::court_filing::{BoxFuture, CourtFiler, CourtFilerError, Fili
 
 pub const PJE_BROWSER_CHANNEL: &str = "pje_browser";
 
+/// Controlled browser RPA runner is not implemented yet (#436, ADR 0079); always returns `false`.
 pub fn pje_rpa_enabled() -> bool {
-    matches!(std::env::var("PJE_RPA_ENABLED").as_deref(), Ok("true" | "1" | "TRUE"))
+    false
 }
 
 pub enum BrowserAuthMaterial {
@@ -286,10 +287,11 @@ fn map_browser_outcome(outcome: BrowserFilingOutcome) -> Result<FilingSubmission
     }
 }
 
+/// Anything unclear after submission becomes `handoff_required`, never a retry (#436).
 fn map_browser_error(err: BrowserFilingError) -> CourtFilerError {
     match err {
         BrowserFilingError::Disabled => CourtFilerError::validation("channel_disabled"),
         BrowserFilingError::TimeoutAfterSubmit => CourtFilerError::handoff("timeout_after_submit"),
-        BrowserFilingError::PortalError(code) => CourtFilerError::failure(code, true),
+        BrowserFilingError::PortalError(code) => CourtFilerError::handoff(code),
     }
 }

@@ -1,19 +1,22 @@
 use std::sync::Arc;
 
-use app::models::VaultDocument;
+use app::models::{FilingAttempt, FilingPackage, VaultDocument};
 use app::services::court_filing::{
-    BrowserFilingOutcome, CourtFilerError, CourtFilingRateLimiter, FakeBrowserFilingRunner, FakeClock,
-    FakeCloudA3Signer, FakeMniTransport, MniResponse, MniTransportError, PjeBrowserCourtFiler, PjeMniCourtFiler,
-    SubmitOutcome, credentials, mni_endpoint_for_court, submit_filing,
+    BrowserFilingOutcome, ChannelCapabilities, CourtFilerError, CourtFilingRateLimiter, FakeBrowserFilingRunner,
+    FakeClock, FakeCloudA3Signer, FakeMniTransport, MniResponse, MniTransportError, PJE_MNI_CHANNEL,
+    PjeBrowserCourtFiler, PjeMniCourtFiler, SubmitOutcome, credentials, evaluate_availability, mni_endpoint_for_court,
+    pje_mni, runnable_channels_for, submit_filing,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
 use super::{
-    AutoFilingFixture, enroll_test_a1, enroll_test_cloud_a3, minimal_pdf, minimal_png, prepare_confirmed_package,
-    setup_fixture,
+    AutoFilingFixture, enroll_test_a1, enroll_test_cloud_a3, fixture_with_new_case, minimal_pdf, minimal_png,
+    prepare_confirmed_package, setup_fixture,
 };
+
+const MOCK_MNI_URL: &str = "https://mock-pje.example.test/pje/intercomunicacao";
 
 #[laravel::test]
 async fn pje_mni_prefers_cloud_a3_and_stores_receipt_and_sealed_evidence(_app: Application) -> laravel::Result<()> {
@@ -25,7 +28,8 @@ async fn pje_mni_prefers_cloud_a3_and_stores_receipt_and_sealed_evidence(_app: A
 
     let transport = Arc::new(FakeMniTransport::accept(sample_mni_response("MNI-2026-0001", true)));
     let signer = Arc::new(FakeCloudA3Signer::succeeding());
-    let filer = PjeMniCourtFiler::new(fx.lawyer.id, None, transport.clone(), signer.clone(), limiter(5));
+    let filer = PjeMniCourtFiler::new(fx.lawyer.id, None, transport.clone(), signer.clone(), limiter(5))
+        .with_test_endpoint(MOCK_MNI_URL);
 
     let outcome = submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?;
     let SubmitOutcome::Filed { package: filed, .. } = outcome else {
@@ -56,14 +60,22 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
         transport_ok.clone(),
         Arc::new(FakeCloudA3Signer::succeeding()),
         limiter(1),
-    );
+    )
+    .with_test_endpoint(MOCK_MNI_URL);
     let pkg1 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote A1").await?;
     let out1 = submit_filing(&pkg1, &fx.legal_case, &fx.lawyer, pkg1.revision, None, &filer_ok).await?;
     assert!(matches!(out1, SubmitOutcome::Filed { .. }));
     assert_eq!(transport_ok.recorded_calls()[0].auth_kind, "a1_pfx");
 
     let pkg2 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Rate Limit").await?;
-    assert_handoff(&fx, &pkg2, &filer_ok, "court_rate_limited").await?;
+    let rate_out = submit_filing(&pkg2, &fx.legal_case, &fx.lawyer, pkg2.revision, None, &filer_ok).await?;
+    assert!(matches!(
+        rate_out,
+        SubmitOutcome::Failed { ref error_code, ref package, .. }
+            if error_code == "court_rate_limited"
+                && package.status == "confirmed"
+                && !package.handoff_requires_court_check
+    ));
 
     let pkg3 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Block").await?;
     let filer_block = PjeMniCourtFiler::new(
@@ -72,7 +84,8 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
         Arc::new(FakeMniTransport::fail(MniTransportError::CaptchaOrBlock)),
         Arc::new(FakeCloudA3Signer::succeeding()),
         limiter(5),
-    );
+    )
+    .with_test_endpoint(MOCK_MNI_URL);
     assert_handoff(&fx, &pkg3, &filer_block, "captcha_or_block").await
 }
 
@@ -94,19 +107,122 @@ async fn pje_browser_succeeds_and_strictly_hands_off_on_captcha_or_block(_app: A
     assert!(matches!(out1, SubmitOutcome::Filed { .. }));
     assert_evidence_and_usage_log(&fx, pkg1.id, "rpa_auth").await?;
 
-    assert_browser_handoff(&fx, BrowserFilingOutcome::CaptchaDetected, "Pacote Captcha").await?;
-    assert_browser_handoff(&fx, BrowserFilingOutcome::CourtBlocked, "Pacote Blocked").await
+    let fx_captcha = fixture_with_new_case(&fx, false).await?;
+    assert_browser_handoff(&fx_captcha, BrowserFilingOutcome::CaptchaDetected, "Pacote Captcha").await?;
+    let fx_blocked = fixture_with_new_case(&fx, false).await?;
+    assert_browser_handoff(&fx_blocked, BrowserFilingOutcome::CourtBlocked, "Pacote Blocked").await
 }
 
 #[laravel::test]
-async fn bot_endpoint_rejects_disabled_channel(app: Application) -> laravel::Result<()> {
+async fn bot_endpoint_refuses_unrunnable_channels_before_entering_submitting(app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
+    let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
+    let a3 = enroll_test_cloud_a3(firm.id, &fx.lawyer).await?;
     let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Disabled").await?;
-    app.post(format!("/erp/juridico/peticionamento/{}/protocolar-bot", pkg.id))
-        .acting_as(&fx.lawyer)
-        .json(json!({ "channel": "pje_mni", "revision": pkg.revision }))
-        .await
-        .assert_status(422);
+
+    for payload in [
+        json!({ "channel": "pje_mni", "credential_id": a1.id, "revision": pkg.revision }),
+        json!({ "channel": "pje_mni", "credential_id": a3.id, "revision": pkg.revision }),
+        json!({ "channel": "pje_browser", "credential_id": a1.id, "revision": pkg.revision }),
+    ] {
+        app.post(format!("/erp/juridico/peticionamento/{}/protocolar-bot", pkg.id))
+            .acting_as(&fx.lawyer)
+            .json(payload)
+            .await
+            .assert_status(422);
+    }
+
+    let after = FilingPackage::find_or_fail(pkg.id).await?;
+    assert_eq!(after.status, "confirmed");
+    assert_eq!(after.revision, pkg.revision);
+    let attempts = FilingAttempt::query()
+        .filter(FilingAttempt::filing_package_id.eq(pkg.id))
+        .count()
+        .await?;
+    assert_eq!(attempts, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn post_send_unclear_mni_errors_become_handoff_required_never_retryable(
+    _app: Application,
+) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    let _a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
+
+    let unclear_errors = [
+        (MniTransportError::TimeoutAfterSubmit, "timeout_after_submit"),
+        (MniTransportError::ConnectionLost, "connection_lost_after_submit"),
+        (MniTransportError::UnreadableReply, "unreadable_court_reply"),
+        (MniTransportError::ResponseTooLarge, "court_reply_too_large"),
+        (MniTransportError::MissingProtocolNumber, "missing_protocol_number"),
+        (MniTransportError::Fault("soap_server_fault"), "soap_server_fault"),
+        (MniTransportError::RateLimited, "court_rate_limited"),
+    ];
+    for (err, expected_code) in unclear_errors {
+        let case_fx = fixture_with_new_case(&fx, false).await?;
+        assert_unclear_mni_error_hands_off(&case_fx, err, expected_code).await?;
+    }
+
+    let pre_send = pje_mni::map_transport_error(MniTransportError::PreSend {
+        code: "dns_failed_before_send",
+        retryable: true,
+    });
+    assert!(!pre_send.handoff_required);
+    assert!(pre_send.retryable);
+    Ok(())
+}
+
+async fn assert_unclear_mni_error_hands_off(
+    fx: &AutoFilingFixture,
+    err: MniTransportError,
+    expected_code: &str,
+) -> laravel::Result<()> {
+    let mapped = pje_mni::map_transport_error(err.clone());
+    assert!(mapped.handoff_required, "{expected_code} must require handoff");
+    assert!(!mapped.retryable, "{expected_code} must never be retryable");
+    let pkg = prepare_confirmed_package(fx, &fx.lawyer, expected_code).await?;
+    let filer = PjeMniCourtFiler::new(
+        fx.lawyer.id,
+        None,
+        Arc::new(FakeMniTransport::fail(err)),
+        Arc::new(FakeCloudA3Signer::succeeding()),
+        limiter(10),
+    )
+    .with_test_endpoint(MOCK_MNI_URL);
+    assert_handoff(fx, &pkg, &filer, expected_code).await
+}
+
+#[laravel::test]
+async fn runnable_channels_evaluates_firm_opt_in_and_excludes_cloud_a3(_app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
+    let a3 = enroll_test_cloud_a3(firm.id, &fx.lawyer).await?;
+
+    // Runtime check in PR 1 never offers MNI because transport is still unimplemented/unverified.
+    let runtime = runnable_channels_for("5.02", "pje", &firm, fx.lawyer.id).await?;
+    assert!(runtime.channels.is_empty());
+
+    let caps = ChannelCapabilities {
+        mni_switch_on: true,
+        mni_implemented: true,
+        mni_endpoint_verified: true,
+        cloud_a3_available: false,
+        browser_implemented: false,
+        firm_a1_custody_enabled: true,
+    };
+    let now = laravel::now().timestamp();
+    let only_a3 = evaluate_availability("pje", &caps, vec![a3.clone()], now);
+    assert!(only_a3.channels.is_empty());
+    assert_eq!(only_a3.unavailable_reason, Some("cloud_a3_unavailable"));
+
+    let with_a1 = evaluate_availability("pje", &caps, vec![a3, a1.clone()], now);
+    assert_eq!(with_a1.channels, vec![PJE_MNI_CHANNEL]);
+    assert_eq!(with_a1.runnable_credentials.len(), 1);
+    assert_eq!(with_a1.runnable_credentials[0].id, a1.id);
     Ok(())
 }
 
@@ -129,14 +245,11 @@ async fn bot_endpoint_rejects_non_pje_court_system_and_mni_allowlist_blocks_unkn
     resp.assert_status(422);
     assert!(resp.text().contains("court_system"));
 
-    assert_eq!(
-        mni_endpoint_for_court("5.02"),
-        Ok("https://pje.trt2.jus.br/primeirograu/intercomunicacao")
-    );
-    for bad in ["8.26", "evil.example#", "5.02.attacker.test", ""] {
+    // Unverified and unknown court codes fail before sending (never handoff_required).
+    for bad in ["5.02", "8.26", "evil.example#", "5.02.attacker.test", ""] {
         assert_eq!(
             mni_endpoint_for_court(bad),
-            Err(CourtFilerError::handoff("unsupported_court_endpoint"))
+            Err(CourtFilerError::failure("unsupported_court_endpoint", false))
         );
     }
     Ok(())

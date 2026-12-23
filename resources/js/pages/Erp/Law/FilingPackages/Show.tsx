@@ -20,7 +20,7 @@ import type {
     PackageDetail,
 } from '../../../../components/law/filing/types';
 import WorkflowSteps from '../../../../components/law/filing/WorkflowSteps';
-import { type FilingAccess, isEditable } from '../../../../components/law/filing/workflow';
+import { canCancel, type FilingAccess, isEditable } from '../../../../components/law/filing/workflow';
 import { Badge } from '../../../../components/ui';
 import { FILING_BASE, filingText as t } from '../../../../i18n/filingPackages';
 import ErpLayout from '../../../../layouts/ErpLayout';
@@ -111,7 +111,7 @@ export default function Show(props: Props) {
                 </Link>
             }
             description={<PackageIdentity pkg={pkg} />}
-            actions={editable && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
+            actions={canCancel(pkg, access) && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
         >
             <Head title={`${pkg.title} — ActaZ`} />
             <FilingNotices />

@@ -1,14 +1,15 @@
-import { router, useForm } from '@inertiajs/react';
+import { Link, router, useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
-import { formatDateTime, shortSha, filingText as t } from '../../../i18n/filingPackages';
+import { FILING_BASE, formatDateTime, shortSha, filingText as t } from '../../../i18n/filingPackages';
 import { Button } from '../../ui';
-import { choiceClass, Detail, InlineError, Notice, SectionCard } from '../../deadlines/surface';
+import { choiceClass, Detail, InlineError, linkClass, Notice, SectionCard } from '../../deadlines/surface';
 import type { PackageDetail } from './types';
 import {
     awaitingDoubleCheck,
     canApproveDoubleCheck,
     canConfirm,
+    canRecordManualReceipt,
     type FilingAccess,
     isConfirmer,
     isTerminal,
@@ -164,8 +165,29 @@ function DoubleCheckSection({ pkg, access }: { pkg: PackageDetail; access: Filin
     );
 }
 
-function Guidance({ pkg }: { pkg: PackageDetail }) {
-    if (pkg.status === 'handoff_required') return <Notice tone="warning">{t.confirmation.handoff}</Notice>;
+function CourtCheckRecord({ pkg }: { pkg: PackageDetail }) {
+    return (
+        <dl className="grid gap-4 sm:grid-cols-2" data-filing="court-check-record">
+            <Detail term={t.confirmation.courtCheckedBy}>{pkg.court_checked_by_name ?? t.unknown}</Detail>
+            <Detail term={t.confirmation.courtCheckedAt}>{formatDateTime(pkg.court_checked_at)}</Detail>
+        </dl>
+    );
+}
+
+function Guidance({ pkg, hasReceiptForm }: { pkg: PackageDetail; hasReceiptForm: boolean }) {
+    if (!isTerminal(pkg.status) && pkg.case_unresolved_handoff) {
+        return (
+            <Notice tone="warning" data-filing="case-unresolved-handoff">
+                {t.confirmation.caseUnresolvedHandoff}{' '}
+                <Link href={`${FILING_BASE}/${pkg.case_unresolved_handoff.package_id}`} className={linkClass}>
+                    {t.confirmation.openUnresolvedPackage}
+                </Link>
+            </Notice>
+        );
+    }
+    if (pkg.status === 'handoff_required') {
+        return <Notice tone="warning">{hasReceiptForm ? t.confirmation.handoff : t.confirmation.handoffNoForm}</Notice>;
+    }
     if (!pkg.preflight_passed && !isTerminal(pkg.status))
         return <Notice tone="neutral">{t.confirmation.needsPreflight}</Notice>;
     return null;
@@ -174,6 +196,8 @@ function Guidance({ pkg }: { pkg: PackageDetail }) {
 /** Human confirmation (AGENTS.md §5.6) and the two-person double check (ADR 0015). */
 export default function ConfirmationPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
     const showDouble = pkg.double_check_required && (awaitingDoubleCheck(pkg) || Boolean(pkg.double_checked_at));
+    const allowConfirm = canConfirm(pkg, access) && !pkg.case_unresolved_handoff;
+    const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard
             id="filing-confirmation"
@@ -181,9 +205,10 @@ export default function ConfirmationPanel({ pkg, access }: { pkg: PackageDetail;
             description={t.confirmation.description}
             className="space-y-4"
         >
-            <Guidance pkg={pkg} />
+            <Guidance pkg={pkg} hasReceiptForm={hasReceiptForm} />
             {pkg.confirmed_at && <ConfirmationRecord pkg={pkg} />}
-            {canConfirm(pkg, access) && <ConfirmForm pkg={pkg} />}
+            {pkg.court_checked_at && <CourtCheckRecord pkg={pkg} />}
+            {allowConfirm && <ConfirmForm pkg={pkg} />}
             {showDouble && <DoubleCheckSection pkg={pkg} access={access} />}
         </SectionCard>
     );

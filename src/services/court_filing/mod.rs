@@ -10,6 +10,7 @@ use std::pin::Pin;
 use laravel::db;
 use laravel::time::Timestamp;
 
+pub mod availability;
 pub mod checklist;
 pub mod cloud_a3;
 pub mod credentials;
@@ -21,10 +22,19 @@ pub mod rate_limiter;
 pub mod reseal;
 pub mod rotation;
 pub mod workflow;
+mod workflow_claim;
+mod workflow_errors;
 mod workflow_helpers;
 mod workflow_receipt;
+pub mod workflow_recovery;
+mod workflow_storage;
 mod workflow_submit;
 
+pub use availability::{
+    CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, ChannelCapabilitySource, PJE_BROWSER_IMPLEMENTED,
+    PJE_MNI_IMPLEMENTED, RuntimeChannelCapabilities, ensure_channel_runnable, ensure_credential_runnable,
+    evaluate_availability, is_pje_court_system, runnable_channels_for, runnable_channels_with_caps,
+};
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
 pub use manual::ManualCourtFiler;
@@ -35,13 +45,20 @@ pub use pje_browser::{
 pub use pje_mni::{
     FakeMniTransport, LiveMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
     PjeMniCourtFiler, build_mni_manifestacao_soap, mni_endpoint_for_court, pje_mni_enabled,
+    verified_mni_endpoint_for_court,
 };
 pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, shared_rate_limiter};
 pub use reseal::reseal_for_case;
 pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
-    AttachDocumentInput, CreatePackageInput, SubmitOutcome, attach_document, cancel_package, confirm_package,
-    create_package, double_check_package, remove_attachment, run_preflight, submit_filing,
+    AttachDocumentInput, CreatePackageInput, RECEIPT_STORAGE_TIMEOUT_SECS, ReceiptStorage, SUBMIT_TIMEOUT_SECS,
+    SubmitOutcome, VaultReceiptStorage, attach_document, cancel_package, confirm_package, create_package,
+    double_check_package, remove_attachment, run_preflight, submit_filing, submit_filing_with_storage,
+    submit_filing_with_timeout, submit_filing_with_timeouts,
+};
+pub use workflow_recovery::{
+    STALE_SUBMITTING_MINUTES, UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,
+    recover_stale_submitting_packages,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -138,10 +155,12 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
              confirmed_by_user_id = CASE WHEN confirmed_by_user_id = {user_id} THEN NULL ELSE confirmed_by_user_id END,
              double_checked_by_user_id = CASE WHEN double_checked_by_user_id = {user_id} THEN NULL ELSE double_checked_by_user_id END,
              filed_by_user_id = CASE WHEN filed_by_user_id = {user_id} THEN NULL ELSE filed_by_user_id END,
+             court_checked_by_user_id = CASE WHEN court_checked_by_user_id = {user_id} THEN NULL ELSE court_checked_by_user_id END,
              updated_at = NOW()
          WHERE firm_id = {firm_id}
            AND (created_by_user_id = {user_id} OR confirmed_by_user_id = {user_id}
-                OR double_checked_by_user_id = {user_id} OR filed_by_user_id = {user_id})"
+                OR double_checked_by_user_id = {user_id} OR filed_by_user_id = {user_id}
+                OR court_checked_by_user_id = {user_id})"
     )
     .update()
     .await?;

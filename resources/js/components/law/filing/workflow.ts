@@ -14,9 +14,24 @@ export function isTerminal(status: string): boolean {
     return status === 'filed' || status === 'cancelled';
 }
 
-/** Attach, detach, pre-check and cancel: refused by the server once terminal or while submitting. */
+/** Attach, detach and pre-check: refused by the server once terminal or while submitting. */
 export function isEditable(pkg: PackageDetail, access: FilingAccess): boolean {
     return access.canManage && !isTerminal(pkg.status) && pkg.status !== 'submitting';
+}
+
+/** Recovery escape hatch: any flagged package holding a court protocol (except filed/submitting) accepts manual receipt. */
+export function isFlaggedProtocolRecovery(pkg: PackageDetail): boolean {
+    return (
+        Boolean(pkg.handoff_requires_court_check) &&
+        Boolean(pkg.protocol_number) &&
+        pkg.status !== 'filed' &&
+        pkg.status !== 'submitting'
+    );
+}
+
+/** Cancelling a flagged package that already received a court protocol is refused by the server. */
+export function canCancel(pkg: PackageDetail, access: FilingAccess): boolean {
+    return isEditable(pkg, access) && !(pkg.handoff_requires_court_check && Boolean(pkg.protocol_number));
 }
 
 /** `ensure_confirmable`: pre-check passed and ready for confirmation (or re-confirming after a hand-off). */
@@ -49,6 +64,18 @@ export function readyForReceipt(pkg: PackageDetail): boolean {
 
 export function canFile(pkg: PackageDetail, access: FilingAccess): boolean {
     return access.canManage && readyForReceipt(pkg) && !isReviewer(pkg, access);
+}
+
+/** Manual receipt upload is available on confirmed, handoff_required (confirmed), or any flagged+protocol package. */
+export function readyForManualReceipt(pkg: PackageDetail): boolean {
+    if (isFlaggedProtocolRecovery(pkg)) return true;
+    const allowedStatus =
+        pkg.status === 'confirmed' || (pkg.status === 'handoff_required' && Boolean(pkg.confirmed_at));
+    return allowedStatus && (!pkg.double_check_required || Boolean(pkg.double_checked_at));
+}
+
+export function canRecordManualReceipt(pkg: PackageDetail, access: FilingAccess): boolean {
+    return access.canManage && readyForManualReceipt(pkg) && !isReviewer(pkg, access);
 }
 
 function confirmationDone(pkg: PackageDetail): boolean {

@@ -37,11 +37,11 @@ export const usageOutcomeLabels: Record<string, string> = {
 const security = {
     title: 'Como protegemos seus certificados',
     items: [
-        'Certificado A3 em nuvem (BirdID, VIDaaS, SafeID) é o caminho recomendado: a chave privada nunca sai do provedor e o ActaZ só solicita a assinatura do hash (signHash).',
+        'Certificado A3 em nuvem (BirdID, VIDaaS, SafeID) ainda não está disponível porque exige conta de integrador em um provedor credenciado; quando habilitado, apenas o hash (signHash) sairá do ActaZ.',
         'A custódia de certificado A1 é opcional: exige habilitação pelo administrador do escritório e consentimento expresso do próprio advogado titular.',
         'Cada escritório tem sua própria chave de criptografia (envelope encryption); arquivo e senha nunca são exibidos nem registrados em log.',
         'Ao revogar, o material criptográfico é eliminado imediatamente e de forma definitiva.',
-        'Nenhum CAPTCHA é resolvido ou contornado. Em caso de bloqueio, o pacote volta automaticamente para o Peticionamento Assistido.',
+        'Nenhum CAPTCHA é resolvido ou contornado. Em caso de bloqueio ou dúvida após o envio, o pacote segue para conferência manual no tribunal.',
     ],
 };
 
@@ -51,9 +51,8 @@ const optIn = {
     disabled: 'Desabilitada para o escritório',
     since: 'Habilitada em',
     adminDescription:
-        'Ao habilitar, advogados do escritório poderão guardar o próprio certificado A1 (e-CPF) em custódia criptografada para o protocolo automatizado.',
-    readOnly:
-        'Somente o administrador do escritório pode habilitar ou desabilitar a custódia de certificado A1. Recomendamos o certificado A3 em nuvem.',
+        'Ao habilitar, advogados do escritório poderão guardar o próprio certificado A1 (e-CPF) em custódia criptografada. O protocolo automatizado no PJe ainda não está disponível; um certificado guardado agora não será usado até que o canal seja habilitado.',
+    readOnly: 'Somente o administrador do escritório pode habilitar ou desabilitar a custódia de certificado A1.',
     enable: 'Habilitar custódia A1',
     disable: 'Desabilitar custódia A1',
     enableTitle: 'Habilitar custódia de certificado A1',
@@ -89,12 +88,15 @@ const fields = {
 
 const enroll = {
     title: 'Cadastrar certificado',
-    description: 'Cadastre o seu próprio certificado digital para o protocolo automatizado no PJe.',
+    description: 'Cadastre o seu próprio certificado digital para uso nos canais de protocolo habilitados.',
     recommended: 'Recomendado',
+    unavailable: 'Indisponível no momento',
     optional: 'Opcional',
     cloudTitle: 'Certificado A3 em nuvem (signHash)',
     cloudDescription:
-        'A chave privada permanece no provedor. O ActaZ apenas solicita a assinatura do hash de cada petição, com sua autorização.',
+        'A chave privada permanece no provedor (BirdID, VIDaaS ou SafeID) e o ActaZ solicita apenas a assinatura do hash de cada petição.',
+    cloudUnavailable:
+        'Ainda não está disponível porque exige conta de integrador em um provedor de certificado A3 em nuvem.',
     cloudOpen: 'Cadastrar A3 em nuvem',
     cloudConsent:
         'Autorizo o ActaZ a solicitar ao meu provedor de certificado em nuvem a assinatura (signHash) dos documentos que eu confirmar para protocolo, e declaro que este certificado é meu (e-CPF pessoal).',
@@ -154,22 +156,43 @@ const usage = {
 };
 
 const bot = {
-    title: 'Protocolo automatizado (PJe)',
-    description: 'Envie o pacote confirmado diretamente ao PJe com o seu próprio certificado.',
+    title: 'Protocolo automatizado (PJe MNI)',
+    description: 'Envie o pacote confirmado diretamente ao PJe via MNI 2.2.2 com o seu próprio certificado.',
+    assistedTitle: 'Protocolo assistido',
+    assistedDescription:
+        'O protocolo automatizado não está disponível para este pacote no momento. Protocole a petição diretamente no portal do tribunal e registre o número do protocolo e o comprovante abaixo para arquivá-los no Cofre.',
+    assistedDescriptionNoForm:
+        'O protocolo automatizado não está disponível para este pacote no momento. Após confirmar o pacote, protocole a petição no portal do tribunal e registre o comprovante para arquivá-lo no Cofre.',
+    handoffTitle: 'Conferência no tribunal necessária',
+    handoffDescription:
+        'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
+    handoffDescriptionNoForm:
+        'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo.',
+    submittingTitle: 'Protocolo em andamento',
+    submittingDescription:
+        'O envio está em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
+    courtCheckBlocked:
+        'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre que o protocolo não consta nos autos para liberar novo envio automático.',
+    protocolAlreadyReturned: (protocol: string, hasReceiptForm: boolean) =>
+        hasReceiptForm
+            ? `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`
+            : `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo; não é possível declarar ausência de protocolo.`,
+    caseUnresolvedHandoff:
+        'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal: confira no tribunal antes de protocolar de novo.',
+    courtCheckLabel: 'Confirmo que conferi os autos no portal do tribunal e o protocolo não consta',
+    courtCheckRequired: 'Marque a confirmação de que conferiu no tribunal antes de registrar.',
+    courtCheckSubmit: 'Registrar conferência no tribunal',
     channels: 'Canais disponíveis',
     channel: 'Canal',
-    mni: 'PJe MNI 2.2.2/3.0',
-    browser: 'PJe Navegador Controlado',
-    channelsDisabled:
-        'O protocolo automatizado está desabilitado neste ambiente. Use o Peticionamento Assistido abaixo para registrar o protocolo e o comprovante.',
+    mni: 'PJe MNI 2.2.2',
     credential: 'Certificado',
     credentials: 'Seus certificados ativos',
     recommended: 'Recomendado',
     optIn: 'Opt-in',
-    noCredentials: 'Você não tem certificado ativo. Cadastre um certificado A3 em nuvem ou A1 opt-in em',
+    noCredentials: 'Você não tem certificado válido para protocolo automatizado. Gerencie seus certificados em',
     noCredentialsLink: 'Certificados (Peticionamento)',
     guardrail:
-        'Nenhum CAPTCHA é resolvido automaticamente; em caso de bloqueio ou desafio, o pacote retorna automaticamente para o Peticionamento Assistido.',
+        'Nenhum CAPTCHA é resolvido automaticamente; em caso de bloqueio ou resposta inconclusiva, confira no tribunal antes de tentar de novo.',
     notReady: 'Disponível depois da confirmação do pacote (e da dupla checagem, quando exigida).',
     notConfirmer: 'Somente o advogado que confirmou o pacote pode executar o protocolo automatizado (Súmula 115 STJ).',
     expires: 'validade',
@@ -179,7 +202,7 @@ const bot = {
 export const credentialsText = {
     navLabel: 'Certificados (Peticionamento)',
     pageTitle: 'Certificados para peticionamento',
-    intro: 'Cofre de certificados digitais para o protocolo automatizado no PJe. Apenas metadados são exibidos; chaves, arquivos e senhas nunca saem do cofre.',
+    intro: 'Cofre de certificados digitais para peticionamento. O protocolo automatizado no PJe ainda não está disponível; certificados cadastrados agora ficam guardados criptografados e não serão usados até que o canal seja habilitado. Apenas metadados são exibidos; chaves, arquivos e senhas nunca saem do cofre.',
     unknown: '—',
     security,
     optIn,
@@ -196,7 +219,6 @@ export function credentialStatusTone(status: string): BadgeTone {
 
 export function botChannelLabel(channel: string): string {
     if (channel === 'pje_mni') return bot.mni;
-    if (channel === 'pje_browser') return bot.browser;
     return channel;
 }
 
