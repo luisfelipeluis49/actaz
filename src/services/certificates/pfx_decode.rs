@@ -162,6 +162,12 @@ fn decode_safe_content_info(
     })
 }
 
+struct EncryptedDataFields<'a> {
+    alg_oid: ObjectIdentifier,
+    params_der: &'a [u8],
+    ciphertext: Option<&'a [u8]>,
+}
+
 fn decode_encrypted_safe(
     enc_data_value: &[u8],
     password: &str,
@@ -170,12 +176,13 @@ fn decode_encrypted_safe(
     bag_count: &mut usize,
     out: &mut DecodedPkcs12,
 ) -> Result<(), DecodeErr> {
-    let (alg_oid, params_der, ciphertext) = parse_encrypted_data_fields(enc_data_value)?;
-    let Some(ct) = ciphertext else {
-        super::pfx_pbe::validate_pbe_algorithm_only(alg_oid, params_der).map_err(DecodeErr::Cert)?;
+    let fields = parse_encrypted_data_fields(enc_data_value)?;
+    let Some(ct) = fields.ciphertext else {
+        super::pfx_pbe::validate_pbe_algorithm_only(fields.alg_oid, fields.params_der).map_err(DecodeErr::Cert)?;
         return Ok(());
     };
-    let plain = decrypt_pbe_budgeted(alg_oid, params_der, ct, password, budget).map_err(DecodeErr::Cert)?;
+    let plain =
+        decrypt_pbe_budgeted(fields.alg_oid, fields.params_der, ct, password, budget).map_err(DecodeErr::Cert)?;
     if plain.len() > MAX_PFX_BYTES {
         return Err(DecodeErr::Cert(CertificateError::PfxTooLarge {
             max_bytes: MAX_PFX_BYTES,
@@ -187,9 +194,7 @@ fn decode_encrypted_safe(
     }
 }
 
-fn parse_encrypted_data_fields<'a>(
-    bytes: &'a [u8],
-) -> Result<(ObjectIdentifier, &'a [u8], Option<&'a [u8]>), DecodeErr> {
+fn parse_encrypted_data_fields<'a>(bytes: &'a [u8]) -> Result<EncryptedDataFields<'a>, DecodeErr> {
     let mut reader = SliceReader::new(bytes)?;
     let version: UintRef<'_> = reader.decode()?;
     if version.as_bytes() != [0] {
@@ -210,7 +215,11 @@ fn parse_encrypted_data_fields<'a>(
             }
             Some(ct_any.value())
         };
-        Ok((alg_oid, params_der, ciphertext))
+        Ok(EncryptedDataFields {
+            alg_oid,
+            params_der,
+            ciphertext,
+        })
     })
 }
 
