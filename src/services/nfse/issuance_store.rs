@@ -1,468 +1,440 @@
-//! Atomic database persistence and state transitions for `nfse_documents` (#439, ADR 0086).
+//! Atomic claim, stale in-flight recovery (B5), preview confirmation binding (H5),
+//! and stored-XML same-ID resend (H3, H4) for `nfse_documents` (#439, ADR 0086).
 
-use laravel::crypt;
+use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
-use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
-use crate::models::record_activity;
 
-use super::errors::explain_rejection;
-use super::issuance::build_emission_payload;
+use super::issuance::{PreviewConfirmation, build_emission_payload};
+use super::issuance_queries::STALE_INFLIGHT_SECS;
 use super::preview::InvoiceForNfse;
-use super::provider::{AuthorizedNote, NfseEmissionPayload, NfseProvider};
+use super::provider::{NfseEmissionPayload, NfseProvider};
+use super::routing::NfseProviderKind;
 use super::settings::FirmNfseSettings;
+use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
 
 #[derive(db::FromRow)]
-pub(super) struct UncertainDocRow {
-    pub id: i64,
-    pub environment: String,
-    pub status: String,
-    pub dps_series: String,
-    pub dps_number: i64,
-    pub dps_id: String,
+struct ActiveDocRow {
+    id: i64,
+    provider: String,
+    environment: String,
+    status: String,
+    dps_series: String,
+    dps_number: i64,
+    dps_id: String,
+    issuer_cnpj: String,
+    taker_document_digits: Option<String>,
+    service_gross_cents: i64,
+    dps_xml_encrypted: Option<Encrypted<String>>,
+    revision: i64,
+    is_stale: bool,
+}
+
+pub(super) struct ClaimInput<'a> {
+    pub firm_id: i64,
+    pub invoice_id: i64,
+    pub actor_id: i64,
+    pub cert_id: i64,
+    pub cert_cnpj: &'a str,
+    pub inv: &'a InvoiceForNfse,
+    pub settings: &'a FirmNfseSettings,
+    pub taker: Option<super::xml::TakerData>,
+    pub confirm: &'a PreviewConfirmation,
+    pub provider_kind: NfseProviderKind,
+    pub provider: &'a dyn NfseProvider,
 }
 
 pub(super) struct ClaimedSlot {
     pub doc_id: i64,
     pub dps_id: String,
+    pub environment: String,
+    pub issuer_cnpj: String,
+    pub taker_document_digits: Option<String>,
+    pub service_gross_cents: i64,
+    pub revision: i64,
     pub payload: NfseEmissionPayload,
+    /// When resending after `nao_localizada`, holds the exact previously signed XML (H4).
+    pub preexisting_signed_xml: Option<String>,
 }
 
-pub(super) async fn load_uncertain_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<UncertainDocRow> {
-    let doc = db::query!(
-        "SELECT id, environment, status, dps_series, dps_number, dps_id
-         FROM nfse_documents WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
-         ORDER BY id DESC LIMIT 1"
-    )
-    .select_one_as::<UncertainDocRow>()
-    .await?
-    .ok_or_else(|| laravel::abort(404))?;
-    if doc.status != "incerta" {
+pub(super) async fn claim_emission_slot(req: ClaimInput<'_>) -> laravel::Result<ClaimedSlot> {
+    db::transaction(async |tx| claim_in_tx(tx, &req).await).await
+}
+
+async fn claim_in_tx(tx: &mut Transaction<'_>, req: &ClaimInput<'_>) -> laravel::Result<ClaimedSlot> {
+    verify_invoice_and_preview_tx(tx, req.firm_id, req.invoice_id, req.confirm, &req.settings.environment).await?;
+    let locked = lock_and_verify_settings_tx(tx, req.firm_id, req.confirm).await?;
+    check_tax_and_ibscbs_before_claim(req.inv, req.settings, req.provider_kind)?;
+    if let Some(reused) = try_resume_or_resend_active_tx(tx, req, &locked.env).await? {
+        return Ok(reused);
+    }
+    allocate_new_doc_tx(tx, req, &locked).await
+}
+
+fn check_tax_and_ibscbs_before_claim(
+    inv: &InvoiceForNfse,
+    settings: &FirmNfseSettings,
+    provider_kind: NfseProviderKind,
+) -> laravel::Result<()> {
+    let mut issues = Vec::new();
+    collect_tax_consistency_issues(inv, settings, &mut issues);
+    collect_ibscbs_issues(inv, settings, Some(provider_kind), &mut issues);
+    if let Some(first) = issues.first() {
+        return Err(invalid("nfse", first));
+    }
+    Ok(())
+}
+
+fn ensure_preview_amounts_match(actual: (i64, i64, i64, i64), confirm: &PreviewConfirmation) -> laravel::Result<()> {
+    let expected = (
+        confirm.service_gross_cents,
+        confirm.iss_cents,
+        confirm.irrf_cents,
+        confirm.csrf_cents,
+    );
+    if actual != expected {
         return Err(invalid(
-            "nfse",
-            "A consulta de resultado só se aplica a notas em estado 'incerta'.",
+            "preview",
+            "Os valores fiscais da fatura mudaram após a prévia. Revise a nova prévia antes de confirmar.",
         ));
     }
-    Ok(doc)
-}
-
-pub(super) async fn claim_emission_slot(
-    firm_id: i64,
-    invoice_id: i64,
-    actor_id: i64,
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-    taker: Option<super::xml::TakerData>,
-    provider: &dyn NfseProvider,
-) -> laravel::Result<ClaimedSlot> {
-    db::transaction(async |tx| {
-        lock_invoice_and_check_active_tx(tx, firm_id, invoice_id).await?;
-        if let Some(reused) =
-            try_reuse_not_found_doc_tx(tx, firm_id, invoice_id, actor_id, inv, settings, taker.clone()).await?
-        {
-            return Ok(reused);
-        }
-        allocate_new_doc_tx(tx, firm_id, invoice_id, actor_id, inv, settings, taker, provider).await
-    })
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn allocate_new_doc_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
-    actor_id: i64,
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-    taker: Option<super::xml::TakerData>,
-    provider: &dyn NfseProvider,
-) -> laravel::Result<ClaimedSlot> {
-    let (series, next_num, env) = allocate_dps_number_tx(tx, firm_id).await?;
-    let payload = build_emission_payload(inv, settings, &series, next_num, &env, taker)?;
-    let dps_id = provider
-        .deterministic_document_id(&payload)
-        .map_err(|_| laravel::abort(422))?;
-    let doc_id = insert_prepared_doc_tx(
-        tx,
-        firm_id,
-        invoice_id,
-        provider.code(),
-        &env,
-        &series,
-        next_num,
-        &dps_id,
-        actor_id,
-    )
-    .await?;
-    Ok(ClaimedSlot {
-        doc_id,
-        dps_id,
-        payload,
-    })
-}
-
-/// After an `incerta` lookup returns 404 (`NAO_LOCALIZADA`), the first POST may still be in flight.
-/// Reuses the exact same `(dps_series, dps_number, dps_id)` so the tax authority rejects any duplicate
-/// instead of authorizing two NFS-e for one invoice (ADR 0086).
-#[allow(clippy::too_many_arguments)]
-async fn try_reuse_not_found_doc_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
-    actor_id: i64,
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-    taker: Option<super::xml::TakerData>,
-) -> laravel::Result<Option<ClaimedSlot>> {
-    let prior = tx
-        .query(
-            "SELECT id, status, rejection_code, dps_series, dps_number, dps_id, environment
-             FROM nfse_documents WHERE firm_id = $1 AND invoice_id = $2
-             ORDER BY id DESC LIMIT 1 FOR UPDATE",
-        )
-        .bind(firm_id)
-        .bind(invoice_id)
-        .select_one_as::<(i64, String, Option<String>, String, i64, String, String)>()
-        .await?;
-    let Some((doc_id, status, code, series, number, dps_id, env)) = prior else {
-        return Ok(None);
-    };
-    if status != "rejeitada" || code.as_deref() != Some("NAO_LOCALIZADA") {
-        return Ok(None);
-    }
-    let payload = build_emission_payload(inv, settings, &series, number, &env, taker)?;
-    reopen_not_found_doc_tx(tx, firm_id, doc_id, actor_id).await?;
-    Ok(Some(ClaimedSlot {
-        doc_id,
-        dps_id,
-        payload,
-    }))
-}
-
-async fn reopen_not_found_doc_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    doc_id: i64,
-    actor_id: i64,
-) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE nfse_documents
-         SET status = 'preparada', rejection_code = NULL, rejection_message = NULL,
-             rejection_guidance = NULL, issued_by_user_id = $1, revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = $2 AND id = $3 AND status = 'rejeitada' AND rejection_code = 'NAO_LOCALIZADA'",
-    )
-    .bind(actor_id)
-    .bind(firm_id)
-    .bind(doc_id)
-    .update()
-    .await?;
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn insert_prepared_doc_tx(
+async fn verify_invoice_and_preview_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     invoice_id: i64,
-    provider_code: &str,
-    env: &str,
-    series: &str,
-    next_num: i64,
-    dps_id: &str,
-    actor_id: i64,
-) -> laravel::Result<i64> {
-    tx.query(
-        "INSERT INTO nfse_documents (
-            firm_id, invoice_id, provider, environment, status, dps_series, dps_number, dps_id,
-            issued_by_user_id, created_at, updated_at
-         ) VALUES ($1,$2,$3,$4,'preparada',$5,$6,$7,$8,NOW(),NOW()) RETURNING id",
-    )
-    .bind(firm_id)
-    .bind(invoice_id)
-    .bind(provider_code)
-    .bind(env)
-    .bind(series)
-    .bind(next_num)
-    .bind(dps_id)
-    .bind(actor_id)
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::abort(500))
-}
-
-async fn lock_invoice_and_check_active_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
+    confirm: &PreviewConfirmation,
+    target_env: &str,
 ) -> laravel::Result<()> {
-    let status = tx
-        .query("SELECT status FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(invoice_id)
-        .scalar::<String>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    if status != "emitida" {
-        return Err(invalid("nfse", "Apenas faturas emitidas podem gerar NFS-e."));
-    }
-    let existing = tx
-        .query(
-            "SELECT status FROM nfse_documents
-             WHERE firm_id = $1 AND invoice_id = $2
-               AND status IN ('preparada', 'enviando', 'autorizada', 'incerta')
-             LIMIT 1 FOR UPDATE",
-        )
-        .bind(firm_id)
-        .bind(invoice_id)
-        .scalar::<String>()
-        .await?;
-    if let Some(st) = existing {
-        let msg = format!("Já existe uma NFS-e em estado '{st}' para esta fatura.");
-        return Err(invalid("nfse", &msg));
-    }
-    Ok(())
-}
-
-async fn allocate_dps_number_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<(String, i64, String)> {
     let row = tx
         .query(
-            "SELECT enabled, dps_series, next_dps_number, environment
+            "SELECT status, gross_cents, iss_cents, irrf_cents, csrf_cents,
+                    (nsfe_number IS NOT NULL OR nsfe_issued_on IS NOT NULL OR nsfe_xml_encrypted IS NOT NULL)
+             FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(invoice_id)
+        .select_one_as::<(String, i64, i64, i64, i64, bool)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if row.0 != "emitida" {
+        return Err(invalid("nfse", "Apenas faturas emitidas podem gerar NFS-e."));
+    }
+    ensure_preview_amounts_match((row.1, row.2, row.3, row.4), confirm)?;
+    if target_env == "producao" && row.5 {
+        return Err(invalid(
+            "nfse",
+            "Esta fatura já possui uma NFS-e registrada. Cancele primeiro a nota anterior ou utilize o registro existente.",
+        ));
+    }
+    Ok(())
+}
+
+struct LockedSettingsRow {
+    series: String,
+    next_num: i64,
+    env: String,
+}
+
+async fn lock_and_verify_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    confirm: &PreviewConfirmation,
+) -> laravel::Result<LockedSettingsRow> {
+    let row = tx
+        .query(
+            "SELECT enabled, dps_series, next_dps_number, environment, revision
              FROM firm_nfse_settings WHERE firm_id = $1 FOR UPDATE",
         )
         .bind(firm_id)
-        .select_one_as::<(bool, Option<String>, i64, String)>()
+        .select_one_as::<(bool, Option<String>, i64, String, i64)>()
         .await?
         .ok_or_else(|| invalid("nfse", "Configure a emissão de NFS-e antes de emitir."))?;
     if !row.0 {
         return Err(invalid("nfse", "A emissão eletrônica de NFS-e está desativada."));
     }
+    if row.4 != confirm.settings_revision || row.3 != confirm.environment {
+        return Err(invalid(
+            "preview",
+            "As configurações ou o ambiente de NFS-e mudaram após a prévia. Revise a nova prévia antes de confirmar.",
+        ));
+    }
     let series = row
         .1
         .filter(|v| !v.is_empty())
         .ok_or_else(|| invalid("dps_series", "Informe a série da DPS/RPS nas configurações de NFS-e."))?;
-    tx.query(
-        "UPDATE firm_nfse_settings SET next_dps_number = next_dps_number + 1, updated_at = NOW() WHERE firm_id = $1",
-    )
-    .bind(firm_id)
-    .update()
-    .await?;
-    Ok((series, row.2, row.3))
+    Ok(LockedSettingsRow {
+        series,
+        next_num: row.2,
+        env: row.3,
+    })
 }
 
-pub(super) async fn store_signed_dps_and_mark_sending(
+async fn try_resume_or_resend_active_tx(
+    tx: &mut Transaction<'_>,
+    req: &ClaimInput<'_>,
+    target_env: &str,
+) -> laravel::Result<Option<ClaimedSlot>> {
+    let Some(doc) = lock_active_doc_for_env_tx(tx, req.firm_id, req.invoice_id, target_env).await? else {
+        return Ok(None);
+    };
+    match doc.status.as_str() {
+        "nao_localizada" => Ok(Some(reopen_not_found_with_stored_xml_tx(tx, req, doc).await?)),
+        "preparada" if doc.is_stale => Ok(Some(resume_stale_prepared_tx(tx, req, doc).await?)),
+        "enviando" if doc.is_stale => {
+            promote_stale_sending_tx(tx, req.firm_id, doc.id, doc.revision).await?;
+            Err(invalid(
+                "nfse",
+                "O envio anterior ficou pendente e foi movido para 'incerta'. Consulte o resultado antes de tentar novamente.",
+            ))
+        }
+        other => Err(invalid(
+            "nfse",
+            &format!("Já existe uma NFS-e em estado '{other}' neste ambiente para esta fatura."),
+        )),
+    }
+}
+
+async fn lock_active_doc_for_env_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+    env: &str,
+) -> laravel::Result<Option<ActiveDocRow>> {
+    tx.query(
+        "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
+                issuer_cnpj, taker_document_digits, service_gross_cents, dps_xml_encrypted, revision,
+                (updated_at < NOW() - make_interval(secs => $4::double precision)) AS is_stale
+         FROM nfse_documents
+         WHERE firm_id = $1 AND invoice_id = $2 AND environment = $3
+           AND status IN ('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')
+         ORDER BY id DESC LIMIT 1 FOR UPDATE",
+    )
+    .bind(firm_id)
+    .bind(invoice_id)
+    .bind(env)
+    .bind(STALE_INFLIGHT_SECS)
+    .select_one_as::<ActiveDocRow>()
+    .await
+}
+
+/// Resends the EXACT stored signed XML for a `nao_localizada` attempt; refuses if provider,
+/// environment, or issuer CNPJ changed (H3, H4, M1).
+async fn reopen_not_found_with_stored_xml_tx(
+    tx: &mut Transaction<'_>,
+    req: &ClaimInput<'_>,
+    doc: ActiveDocRow,
+) -> laravel::Result<ClaimedSlot> {
+    if doc.provider != req.provider.code()
+        || doc.environment != req.settings.environment
+        || doc.issuer_cnpj != req.cert_cnpj
+    {
+        return Err(invalid(
+            "nfse",
+            "Não é possível reenviar com o mesmo número de DPS após alterar provedor, ambiente ou CNPJ emissor.",
+        ));
+    }
+    let stored_xml = doc
+        .dps_xml_encrypted
+        .as_ref()
+        .map(|enc| enc.as_str().to_owned())
+        .ok_or_else(|| laravel::abort(500))?;
+    mark_not_found_sending_tx(tx, req.firm_id, doc.id, doc.revision, req.actor_id).await?;
+    let payload = build_emission_payload(
+        req.inv,
+        req.settings,
+        &doc.dps_series,
+        doc.dps_number,
+        &doc.environment,
+        req.taker.clone(),
+    )?;
+    Ok(slot_from_active(doc, payload, Some(stored_xml)))
+}
+
+async fn mark_not_found_sending_tx(
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     doc_id: i64,
-    signed_xml: &str,
+    expected_rev: i64,
+    actor_id: i64,
 ) -> laravel::Result<()> {
-    let enc = crypt::encrypt_string(signed_xml)?;
-    let updated = db::query!(
-        "UPDATE nfse_documents
-         SET status = 'enviando', dps_xml_encrypted = {enc}, revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'preparada'"
-    )
-    .update()
-    .await?;
+    let updated = tx
+        .query(
+            "UPDATE nfse_documents
+             SET status = 'enviando', rejection_code = NULL, rejection_message = NULL,
+                 rejection_guidance = NULL, issued_by_user_id = $1, revision = revision + 1, updated_at = NOW()
+             WHERE firm_id = $2 AND id = $3 AND status = 'nao_localizada' AND revision = $4",
+        )
+        .bind(actor_id)
+        .bind(firm_id)
+        .bind(doc_id)
+        .bind(expected_rev)
+        .update()
+        .await?;
     if updated == 0 {
         return Err(laravel::abort(409));
     }
     Ok(())
 }
 
-pub(super) async fn finalize_authorized(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    actor_id: i64,
-    note: &AuthorizedNote,
-) -> laravel::Result<()> {
-    let enc_xml = crypt::encrypt_string(&note.xml)?;
-    let issued_on = note
-        .issued_at
-        .in_tz("America/Sao_Paulo")
-        .map(|zdt| zdt.date().to_string())
-        .unwrap_or_else(|_| "2026-12-22".to_owned());
-    db::transaction(async |tx| {
-        mark_doc_authorized_tx(tx, firm_id, doc_id, note, &enc_xml).await?;
-        sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, &note.nfse_number, &issued_on, &enc_xml).await
-    })
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.authorized",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id }),
-    )
-    .await?;
-    Ok(())
+fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml: Option<String>) -> ClaimedSlot {
+    ClaimedSlot {
+        doc_id: doc.id,
+        dps_id: doc.dps_id,
+        environment: doc.environment,
+        issuer_cnpj: doc.issuer_cnpj,
+        taker_document_digits: doc.taker_document_digits,
+        service_gross_cents: doc.service_gross_cents,
+        revision: doc.revision + 1,
+        payload,
+        preexisting_signed_xml: stored_xml,
+    }
 }
 
-async fn mark_doc_authorized_tx(
+/// Resumes a stale `preparada` row (never marked `enviando`) using the same deterministic DPS ID (B5).
+async fn resume_stale_prepared_tx(
     tx: &mut Transaction<'_>,
-    firm_id: i64,
-    doc_id: i64,
-    note: &AuthorizedNote,
-    enc_xml: &str,
-) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE nfse_documents
-         SET status = 'autorizada', access_key = $1, nfse_number = $2, issued_at = $3,
-             authorized_xml_encrypted = $4, rejection_code = NULL, rejection_message = NULL,
-             rejection_guidance = NULL, last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = $5 AND id = $6 AND status IN ('enviando', 'incerta')",
-    )
-    .bind(note.access_key.as_deref())
-    .bind(&note.nfse_number)
-    .bind(note.issued_at)
-    .bind(enc_xml)
-    .bind(firm_id)
-    .bind(doc_id)
-    .update()
-    .await?;
-    Ok(())
-}
-
-async fn sync_authorized_to_invoice_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
-    nfse_number: &str,
-    issued_on: &str,
-    enc_xml: &str,
-) -> laravel::Result<()> {
-    tx.query("SELECT set_config('actaz.invoice_nsfe_write','on',true)")
-        .statement()
-        .await?;
-    tx.query(
-        "UPDATE invoices
-         SET nsfe_number = $1, nsfe_issued_on = $2::date, nsfe_xml_encrypted = $3
-         WHERE firm_id = $4 AND id = $5",
-    )
-    .bind(nfse_number)
-    .bind(issued_on)
-    .bind(enc_xml)
-    .bind(firm_id)
-    .bind(invoice_id)
-    .update()
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn finalize_validated_only(
-    firm_id: i64,
-    doc_id: i64,
-    actor_id: i64,
-    summary: &str,
-    raw_xml: &str,
-) -> laravel::Result<()> {
-    let enc_xml = crypt::encrypt_string(raw_xml)?;
-    db::query!(
-        "UPDATE nfse_documents
-         SET status = 'validada_teste', authorized_xml_encrypted = {enc_xml},
-             rejection_code = 'VALIDADA_TESTE', rejection_message = {summary},
-             rejection_guidance = 'Modo de validação em teste: nenhuma nota fiscal foi criada. Para emitir uma nota real, ative o ambiente de Produção após conferência.',
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'enviando'"
-    )
-    .update()
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.validated_only",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "nfse_document_id": doc_id }),
-    )
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn finalize_rejected(
-    firm_id: i64,
-    doc_id: i64,
-    actor_id: i64,
-    code: &str,
-    raw_message: &str,
-) -> laravel::Result<()> {
-    let plain = explain_rejection(code, raw_message);
-    db::query!(
-        "UPDATE nfse_documents
-         SET status = 'rejeitada', rejection_code = {plain.code}, rejection_message = {plain.message},
-             rejection_guidance = {plain.guidance}, last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta')"
-    )
-    .update()
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.rejected",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "nfse_document_id": doc_id, "code": plain.code }),
-    )
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn mark_uncertain(firm_id: i64, doc_id: i64, actor_id: i64) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE nfse_documents
-         SET status = 'incerta', last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'enviando'"
-    )
-    .update()
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.uncertain",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "nfse_document_id": doc_id }),
-    )
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn touch_last_checked(firm_id: i64, doc_id: i64) -> laravel::Result<()> {
-    db::query!("UPDATE nfse_documents SET last_checked_at = NOW(), updated_at = NOW() WHERE firm_id = {firm_id} AND id = {doc_id}")
+    req: &ClaimInput<'_>,
+    doc: ActiveDocRow,
+) -> laravel::Result<ClaimedSlot> {
+    let updated = tx
+        .query(
+            "UPDATE nfse_documents
+             SET issued_by_user_id = $1, certificate_id = $2, revision = revision + 1, updated_at = NOW()
+             WHERE firm_id = $3 AND id = $4 AND status = 'preparada' AND revision = $5",
+        )
+        .bind(req.actor_id)
+        .bind(req.cert_id)
+        .bind(req.firm_id)
+        .bind(doc.id)
+        .bind(doc.revision)
         .update()
         .await?;
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    let payload = build_emission_payload(
+        req.inv,
+        req.settings,
+        &doc.dps_series,
+        doc.dps_number,
+        &doc.environment,
+        req.taker.clone(),
+    )?;
+    Ok(slot_from_active(doc, payload, None))
+}
+
+async fn promote_stale_sending_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE nfse_documents
+         SET status = 'incerta',
+             rejection_code = 'ENVIO_INTERROMPIDO',
+             rejection_message = 'A transmissão anterior foi interrompida antes da resposta. Consulte o resultado na autoridade fiscal.',
+             revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = $1 AND id = $2 AND status = 'enviando' AND revision = $3",
+    )
+    .bind(firm_id)
+    .bind(doc_id)
+    .bind(expected_rev)
+    .update()
+    .await?;
     Ok(())
 }
 
-pub(super) async fn mark_cancelled(
+async fn allocate_new_doc_tx(
+    tx: &mut Transaction<'_>,
+    req: &ClaimInput<'_>,
+    locked: &LockedSettingsRow,
+) -> laravel::Result<ClaimedSlot> {
+    let taker_doc = req.taker.as_ref().map(|t| t.document_digits.clone());
+    let payload = build_emission_payload(
+        req.inv,
+        req.settings,
+        &locked.series,
+        locked.next_num,
+        &locked.env,
+        req.taker.clone(),
+    )?;
+    let dps_id = req
+        .provider
+        .deterministic_document_id(&payload)
+        .map_err(|_| laravel::abort(422))?;
+    tx.query(
+        "UPDATE firm_nfse_settings SET next_dps_number = next_dps_number + 1, updated_at = NOW() WHERE firm_id = $1",
+    )
+    .bind(req.firm_id)
+    .update()
+    .await?;
+    let doc_id = insert_prepared_doc_tx(tx, req, locked, &dps_id, &payload, taker_doc.as_deref()).await?;
+    Ok(ClaimedSlot {
+        doc_id,
+        dps_id,
+        environment: locked.env.clone(),
+        issuer_cnpj: payload.issuer_cnpj.clone(),
+        taker_document_digits: taker_doc,
+        service_gross_cents: payload.service_gross_cents,
+        revision: 0,
+        payload,
+        preexisting_signed_xml: None,
+    })
+}
+
+const INSERT_PREPARED_DOC_SQL: &str = "INSERT INTO nfse_documents (
+    firm_id, invoice_id, provider, environment, status, dps_series, dps_number, dps_id,
+    issuer_cnpj, taker_document_digits, service_gross_cents, certificate_id,
+    issued_by_user_id, created_at, updated_at
+) VALUES ($1,$2,$3,$4,'preparada',$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW()) RETURNING id";
+
+async fn insert_prepared_doc_tx(
+    tx: &mut Transaction<'_>,
+    req: &ClaimInput<'_>,
+    locked: &LockedSettingsRow,
+    dps_id: &str,
+    payload: &NfseEmissionPayload,
+    taker_doc: Option<&str>,
+) -> laravel::Result<i64> {
+    tx.query(INSERT_PREPARED_DOC_SQL)
+        .bind(req.firm_id)
+        .bind(req.invoice_id)
+        .bind(req.provider.code())
+        .bind(&locked.env)
+        .bind(&locked.series)
+        .bind(locked.next_num)
+        .bind(dps_id)
+        .bind(&payload.issuer_cnpj)
+        .bind(taker_doc)
+        .bind(payload.service_gross_cents)
+        .bind(req.cert_id)
+        .bind(req.actor_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))
+}
+
+pub(super) async fn store_signed_dps_and_mark_sending(
     firm_id: i64,
     doc_id: i64,
-    actor_id: i64,
-    reason_code: &str,
-    reason_text: &str,
-    event_xml: &str,
-) -> laravel::Result<()> {
-    let enc_xml = crypt::encrypt_string(event_xml)?;
-    let enc_reason = crypt::encrypt_string(reason_text)?;
-    db::query!(
+    expected_rev: i64,
+    signed_xml: &str,
+) -> laravel::Result<i64> {
+    let enc = crypt::encrypt_string(signed_xml)?;
+    let updated = db::query!(
         "UPDATE nfse_documents
-         SET status = 'cancelada', cancellation_reason_code = {reason_code},
-             cancellation_reason_encrypted = {enc_reason}, cancellation_xml_encrypted = {enc_xml},
-             cancelled_at = NOW(), cancelled_by_user_id = {actor_id}, revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'autorizada'"
+         SET status = 'enviando', dps_xml_encrypted = {enc}, revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'preparada' AND revision = {expected_rev}"
     )
     .update()
     .await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.cancelled",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "nfse_document_id": doc_id, "reason_code": reason_code }),
-    )
-    .await?;
-    Ok(())
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    Ok(expected_rev + 1)
 }

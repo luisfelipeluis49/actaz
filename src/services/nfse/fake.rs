@@ -9,9 +9,10 @@ use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, 
 
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
-    NfseEmissionPayload, NfseProvider, NfseTransportError, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
+    NfseEmissionPayload, NfseProvider, NfseTransportError, QueryCancellationOutcome, QueryCancellationRequest,
+    QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
 };
-use super::xml::{DpsPayload, build_dps_id, build_dps_xml};
+use super::xml::{DpsPayload, build_dps_id, build_dps_xml, format_cents_decimal};
 
 #[derive(Clone, Debug)]
 pub struct RecordedEmit {
@@ -23,7 +24,7 @@ pub struct RecordedEmit {
 #[derive(Clone, Debug)]
 pub struct RecordedCancel {
     pub access_key: Option<String>,
-    pub nfse_number: String,
+    pub nfse_number: Option<String>,
     pub reason_code: String,
     pub reason_text: String,
 }
@@ -33,9 +34,11 @@ struct FakeState {
     emit_queue: VecDeque<Result<EmitDpsOutcome, NfseTransportError>>,
     query_queue: VecDeque<Result<QueryDpsOutcome, NfseTransportError>>,
     cancel_queue: VecDeque<Result<CancelNfseOutcome, NfseTransportError>>,
+    cancel_query_queue: VecDeque<Result<QueryCancellationOutcome, NfseTransportError>>,
     emits: Vec<RecordedEmit>,
     queries: Vec<String>,
     cancels: Vec<RecordedCancel>,
+    cancel_queries: Vec<String>,
 }
 
 /// Queue-driven fake NFS-e provider used in integration tests; never opens a socket.
@@ -81,6 +84,14 @@ impl FakeNfseProvider {
         self.state.lock().expect("fake lock").cancel_queue.push_back(result);
     }
 
+    pub fn push_cancel_query(&self, result: Result<QueryCancellationOutcome, NfseTransportError>) {
+        self.state
+            .lock()
+            .expect("fake lock")
+            .cancel_query_queue
+            .push_back(result);
+    }
+
     pub fn recorded_emits(&self) -> Vec<RecordedEmit> {
         self.state.lock().expect("fake lock").emits.clone()
     }
@@ -93,21 +104,51 @@ impl FakeNfseProvider {
         self.state.lock().expect("fake lock").cancels.clone()
     }
 
+    pub fn recorded_cancel_queries(&self) -> Vec<String> {
+        self.state.lock().expect("fake lock").cancel_queries.clone()
+    }
+
     pub fn sample_authorized(dps_id: &str, nfse_number: &str, issued_at: Timestamp) -> AuthorizedNote {
+        Self::sample_authorized_full(
+            dps_id,
+            nfse_number,
+            "11222333000181",
+            "19131243000197",
+            100_000,
+            issued_at,
+        )
+    }
+
+    pub fn sample_authorized_full(
+        dps_id: &str,
+        nfse_number: &str,
+        issuer_cnpj: &str,
+        taker_doc: &str,
+        gross_cents: i64,
+        issued_at: Timestamp,
+    ) -> AuthorizedNote {
         let num_pad = format!(
             "{:0>13}",
             nfse_number.chars().filter(char::is_ascii_digit).collect::<String>()
         );
-        let access_key = format!("35503082211222333000181{num_pad}26120000000010");
+        let access_key = format!("355030822{issuer_cnpj}{num_pad}26120000000010");
+        let v_serv = format_cents_decimal(gross_cents);
+        let taker_tag = if taker_doc.len() == 11 { "CPF" } else { "CNPJ" };
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
-<infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe><xDescServ>Servicos advocaticios</xDescServ>\
-<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"/></DPS></infNFSe></NFSe>"
+<infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe><dhProc>2026-12-22T14:31:00-03:00</dhProc>\
+<emit><CNPJ>{issuer_cnpj}</CNPJ><xNome>Escritorio Modelo</xNome></emit>\
+<valores><vLiq>{v_serv}</vLiq></valores>\
+<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"><tpAmb>2</tpAmb><dCompet>2026-12-01</dCompet>\
+<cLocEmi>3550308</cLocEmi><prest><CNPJ>{issuer_cnpj}</CNPJ><regTrib><opSimpNac>3</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>\
+<toma><{taker_tag}>{taker_doc}</{taker_tag}><xNome>Cliente Modelo Ltda</xNome></toma>\
+<serv><cServ><cTribNac>171401</cTribNac><xDescServ>Servicos advocaticios</xDescServ></cServ></serv>\
+<valores><vServPrest><vServ>{v_serv}</vServ></vServPrest></valores></infDPS></DPS></infNFSe></NFSe>"
         );
         AuthorizedNote {
             access_key: Some(access_key),
-            nfse_number: nfse_number.to_owned(),
+            nfse_number: Some(nfse_number.to_owned()),
             issued_at,
             xml,
         }
@@ -139,7 +180,7 @@ impl NfseProvider for FakeNfseProvider {
         cert: &LoadedA1Certificate,
     ) -> Result<String, NfseTransportError> {
         let dps = DpsPayload::from_emission(payload, document_id)?;
-        let unsigned = build_dps_xml(&dps);
+        let unsigned = build_dps_xml(&dps)?;
         sign_xml_enveloped(cert, &unsigned, document_id, XmlSignatureAlgorithm::RsaSha256)
             .map_err(|_| NfseTransportError::Config("failed to sign DPS XML".to_owned()))
     }
@@ -181,7 +222,7 @@ impl NfseProvider for FakeNfseProvider {
         let mut state = self.state.lock().expect("fake lock");
         state.cancels.push(RecordedCancel {
             access_key: request.access_key.map(str::to_owned),
-            nfse_number: request.nfse_number.to_owned(),
+            nfse_number: request.nfse_number.map(str::to_owned),
             reason_code: request.reason_code.to_owned(),
             reason_text: request.reason_text.to_owned(),
         });
@@ -189,11 +230,30 @@ impl NfseProvider for FakeNfseProvider {
             Ok(CancelNfseOutcome::Cancelled {
                 event_xml: format!(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\"><infEvento Id=\"EVT{}\"/></evento>",
-                    request.access_key.unwrap_or(request.nfse_number)
+<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\"><infEvento Id=\"EVT{}\"><e101101/></infEvento></evento>",
+                    request.access_key.or(request.nfse_number).unwrap_or("0")
                 ),
             })
         });
+        Box::pin(async move { resp })
+    }
+
+    fn query_cancellation_event<'a>(
+        &'a self,
+        request: QueryCancellationRequest<'a>,
+    ) -> BoxFuture<'a, Result<QueryCancellationOutcome, NfseTransportError>> {
+        let mut state = self.state.lock().expect("fake lock");
+        state.cancel_queries.push(
+            request
+                .access_key
+                .or(request.nfse_number)
+                .unwrap_or_default()
+                .to_owned(),
+        );
+        let resp = state
+            .cancel_query_queue
+            .pop_front()
+            .unwrap_or(Ok(QueryCancellationOutcome::NotFound));
         Box::pin(async move { resp })
     }
 }

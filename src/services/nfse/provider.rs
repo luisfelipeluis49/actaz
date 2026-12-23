@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::services::certificates::LoadedA1Certificate;
 
-use super::xml::TakerData;
+use super::xml::{IbsCbsClassification, TakerData};
 
 /// Target tax-authority environment (`homologacao` = test mode, `producao` = real legal validity).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -72,6 +72,8 @@ pub struct NfseEmissionPayload {
     pub national_service_code: Option<String>,
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
+    pub ibscbs: Option<IbsCbsClassification>,
+    pub public_body_payer: bool,
     pub service_description: String,
     pub service_gross_cents: i64,
     pub iss_retained: bool,
@@ -87,10 +89,12 @@ pub struct EmitDpsRequest<'a> {
     pub cert: &'a LoadedA1Certificate,
 }
 
+/// Authorized NFS-e returned by the tax authority. `nfse_number` stays `None` when the XML lacks
+/// `<nNFSe>` (never falls back to the 50-char `access_key` inside a `VARCHAR(40)` column).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorizedNote {
     pub access_key: Option<String>,
-    pub nfse_number: String,
+    pub nfse_number: Option<String>,
     pub issued_at: Timestamp,
     pub xml: String,
 }
@@ -101,7 +105,7 @@ pub enum EmitDpsOutcome {
     Authorized(AuthorizedNote),
     /// Provider test mode validated the submission without creating a note (e.g. São Paulo `TesteEnvioLoteRPS`).
     ValidatedOnly { summary: String, raw_xml: String },
-    /// Provider explicitly rejected the submission.
+    /// Provider explicitly rejected the submission with a business error (never duplicate/transport errors).
     Rejected { code: String, message: String },
 }
 
@@ -124,7 +128,7 @@ pub enum QueryDpsOutcome {
 pub struct CancelNfseRequest<'a> {
     pub environment: NfseEnvironment,
     pub access_key: Option<&'a str>,
-    pub nfse_number: &'a str,
+    pub nfse_number: Option<&'a str>,
     pub issuer_cnpj: &'a str,
     pub issuer_im: Option<&'a str>,
     pub reason_code: &'a str,
@@ -139,7 +143,22 @@ pub enum CancelNfseOutcome {
     Rejected { code: String, message: String },
 }
 
-/// Transport/network failure modes. Timeouts and ambiguous responses MUST put the note in `incerta`.
+pub struct QueryCancellationRequest<'a> {
+    pub environment: NfseEnvironment,
+    pub access_key: Option<&'a str>,
+    pub nfse_number: Option<&'a str>,
+    pub issuer_cnpj: &'a str,
+    pub issuer_im: Option<&'a str>,
+    pub cert: &'a LoadedA1Certificate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryCancellationOutcome {
+    Cancelled { event_xml: String },
+    NotFound,
+}
+
+/// Transport/network/ambiguous failure modes. Timeouts and ambiguous responses MUST put the note in `incerta` / `cancelando`.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NfseTransportError {
     #[error("provider request timed out")]
@@ -181,4 +200,10 @@ pub trait NfseProvider: Send + Sync {
         &'a self,
         request: CancelNfseRequest<'a>,
     ) -> BoxFuture<'a, Result<CancelNfseOutcome, NfseTransportError>>;
+
+    /// Queries the provider for a previously submitted cancellation whose response was lost.
+    fn query_cancellation_event<'a>(
+        &'a self,
+        request: QueryCancellationRequest<'a>,
+    ) -> BoxFuture<'a, Result<QueryCancellationOutcome, NfseTransportError>>;
 }

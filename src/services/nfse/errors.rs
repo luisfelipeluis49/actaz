@@ -8,6 +8,13 @@ pub struct PlainRejection {
     pub guidance: String,
 }
 
+/// Returns true for provider error codes meaning the deterministic DPS/RPS identifier already exists
+/// at the tax authority — MUST transition to `incerta` and look up, NEVER allocate a new number (B1).
+pub fn is_duplicate_rejection_code(code: &str) -> bool {
+    let trimmed = code.trim();
+    trimmed.eq_ignore_ascii_case("E0014")
+}
+
 /// Maps a provider error code and raw message to plain Brazilian Portuguese guidance.
 pub fn explain_rejection(code: &str, raw_message: &str) -> PlainRejection {
     let trimmed = code.trim();
@@ -34,7 +41,15 @@ pub fn explain_rejection(code: &str, raw_message: &str) -> PlainRejection {
 }
 
 fn lookup_known_code(code: &str) -> Option<(&'static str, &'static str)> {
+    lookup_tax_and_schema_code(code).or_else(|| lookup_auth_and_routing_code(code))
+}
+
+fn lookup_tax_and_schema_code(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
+        "E0014" => Some((
+            "Já existe uma NFS-e ou DPS registrada com este número na autoridade fiscal.",
+            "Consulte o resultado pelo identificador original para recuperar a nota; não gere novo número antes de confirmar.",
+        )),
         "E0175" => Some((
             "Regime especial incompatível com a apuração pelo Simples Nacional.",
             "Ajuste o Regime Especial para 'Nenhum' nas configurações de NFS-e quando os tributos forem apurados integralmente no DAS.",
@@ -47,6 +62,24 @@ fn lookup_known_code(code: &str) -> Option<(&'static str, &'static str)> {
             "Alíquota de ISS não deve ser informada para prestador com regime especial.",
             "Zere a alíquota de ISS ou confirme o enquadramento de Sociedade de Profissionais com seu contador.",
         )),
+        "E0712" | "E0713" => Some((
+            "Indicador de totais aproximados de tributos incompatível com o regime do escritório.",
+            "Atualize a versão do layout ou confira o enquadramento do Simples Nacional com o suporte técnico.",
+        )),
+        "E0720" | "E0724" => Some((
+            "Inconsistência nos campos de retenção de PIS/COFINS/CSLL (NT 007).",
+            "Confira os valores de CSRF retidos na fatura antes de tentar novamente.",
+        )),
+        "E0958" | "E0959" => Some((
+            "A classificação tributária de IBS/CBS (CST / cClassTrib) foi recusada.",
+            "Confirme com seu contador os códigos cIndOp, CST e cClassTrib nas configurações de NFS-e (os 3 primeiros dígitos do cClassTrib devem coincidir com o CST).",
+        )),
+        _ => None,
+    }
+}
+
+fn lookup_auth_and_routing_code(code: &str) -> Option<(&'static str, &'static str)> {
+    match code {
         "E0714" | "E1630" => Some((
             "A assinatura digital do XML foi recusada pela Sefin Nacional.",
             "Verifique se o certificado e-CNPJ A1 ativo pertence ao mesmo CNPJ do escritório e tente novamente.",

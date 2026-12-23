@@ -178,8 +178,9 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
     Ok(())
 }
 
-/// Blocks cancelling an invoice while an automated NFS-e is active (`autorizada`, `enviando`, or `incerta`)
-/// so accounting and fiscal records never drift apart (ADR 0086 amending ADR 0039).
+/// Blocks cancelling an invoice while a PRODUCTION automated NFS-e is active (`preparada`, `enviando`,
+/// `autorizada`, `incerta`, `nao_localizada`, or `cancelando`) so accounting and fiscal records never drift (B4, H2, H3).
+/// Test-environment (`homologacao`) notes have no fiscal validity and never block cancelling a real invoice.
 pub async fn ensure_invoice_cancellable_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -188,8 +189,8 @@ pub async fn ensure_invoice_cancellable_tx(
     let active_status = tx
         .query(
             "SELECT status FROM nfse_documents
-             WHERE firm_id = $1 AND invoice_id = $2
-               AND status IN ('preparada', 'enviando', 'autorizada', 'incerta')
+             WHERE firm_id = $1 AND invoice_id = $2 AND environment = 'producao'
+               AND status IN ('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')
              ORDER BY id DESC LIMIT 1 FOR UPDATE",
         )
         .bind(firm_id)
@@ -199,17 +200,21 @@ pub async fn ensure_invoice_cancellable_tx(
     match active_status.as_deref() {
         Some("autorizada") => Err(field_error(
             "reason",
-            "Esta fatura possui NFS-e autorizada. Cancele primeiro a NFS-e na autoridade fiscal para evitar divergência contábil e fiscal.",
+            "Esta fatura possui NFS-e autorizada em Produção. Cancele primeiro a NFS-e na autoridade fiscal para evitar divergência contábil e fiscal.",
         )),
-        Some("enviando" | "incerta" | "preparada") => Err(field_error(
+        Some("cancelando") => Err(field_error(
             "reason",
-            "Há uma transmissão de NFS-e em andamento ou incerta para esta fatura. Consulte o resultado na Sefin antes de cancelar a fatura.",
+            "Há um cancelamento de NFS-e pendente de confirmação. Consulte o resultado antes de cancelar a fatura.",
+        )),
+        Some("enviando" | "incerta" | "preparada" | "nao_localizada") => Err(field_error(
+            "reason",
+            "Há uma transmissão de NFS-e em andamento ou pendente de resolução para esta fatura. Consulte o resultado na autoridade fiscal antes de cancelar a fatura.",
         )),
         _ => Ok(()),
     }
 }
 
-/// Blocks manual ADR 0039 `PATCH .../nsfe` recording while an automated NFS-e is active or authorized.
+/// Blocks manual ADR 0039 `PATCH .../nsfe` recording while a PRODUCTION automated NFS-e is active (B4, H2, H3).
 pub async fn ensure_manual_nsfe_allowed_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -218,8 +223,8 @@ pub async fn ensure_manual_nsfe_allowed_tx(
     let exists = tx
         .query(
             "SELECT id FROM nfse_documents
-             WHERE firm_id = $1 AND invoice_id = $2
-               AND status IN ('preparada', 'enviando', 'autorizada', 'incerta')
+             WHERE firm_id = $1 AND invoice_id = $2 AND environment = 'producao'
+               AND status IN ('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')
              LIMIT 1 FOR SHARE",
         )
         .bind(firm_id)
@@ -230,7 +235,7 @@ pub async fn ensure_manual_nsfe_allowed_tx(
     if exists {
         return Err(field_error(
             "nsfe_number",
-            "Esta fatura possui emissão eletrônica de NFS-e ativa ou autorizada pelo ActaZ e não aceita registro manual paralelo.",
+            "Esta fatura possui emissão eletrônica de NFS-e em Produção ativa ou autorizada pelo ActaZ e não aceita registro manual paralelo.",
         ));
     }
     Ok(())

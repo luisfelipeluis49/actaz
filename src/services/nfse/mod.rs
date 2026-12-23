@@ -7,13 +7,19 @@ pub mod danfse;
 pub mod errors;
 pub mod fake;
 pub mod issuance;
+mod issuance_actions;
+mod issuance_finalize;
+mod issuance_queries;
 mod issuance_store;
 pub mod lifecycle;
+pub mod note_verify;
 pub mod preview;
 pub mod provider;
 pub mod routing;
 pub mod sefin;
 pub mod settings;
+mod settings_store;
+mod tax_checks;
 pub mod xml;
 
 use std::collections::HashMap;
@@ -24,9 +30,10 @@ pub use custody::{
     list_firm_certificates, revoke_firm_certificate, set_firm_cert_custody,
 };
 pub use danfse::{DanfseView, build_danfse_pdf_document};
-pub use errors::{PlainRejection, explain_rejection};
+pub use errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
 pub use fake::FakeNfseProvider;
-pub use issuance::{cancel_authorized, issue_for_invoice, reconcile_uncertain};
+pub use issuance::{PreviewConfirmation, issue_for_invoice};
+pub use issuance_actions::{cancel_authorized, reconcile_uncertain};
 pub use lifecycle::{
     ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx, pseudonymize_member_in, rotate_encrypted_fields,
 };
@@ -36,7 +43,7 @@ pub use preview::{
 };
 pub use provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseEmissionPayload, NfseEnvironment, NfseProvider,
-    NfseTransportError, QueryDpsOutcome, TestModeCapability,
+    NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome, TestModeCapability,
 };
 pub use routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
@@ -63,6 +70,19 @@ pub fn resolve_provider_instance(firm_id: i64, kind: NfseProviderKind) -> Option
     match kind {
         NfseProviderKind::SefinNacional => Some(Arc::new(SefinNacionalProvider::new())),
         NfseProviderKind::SaoPaulo => None,
+    }
+}
+
+/// Resolves the `NfseProvider` matching a stored `nfse_documents.provider` code (M2).
+pub fn resolve_provider_by_code(firm_id: i64, provider_code: &str) -> Option<Arc<dyn NfseProvider>> {
+    if let Ok(guard) = provider_overrides().read()
+        && let Some(provider) = guard.get(&firm_id)
+    {
+        return Some(Arc::clone(provider));
+    }
+    match provider_code {
+        "sefin_nacional" => Some(Arc::new(SefinNacionalProvider::new())),
+        _ => None,
     }
 }
 
