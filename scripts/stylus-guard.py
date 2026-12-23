@@ -59,7 +59,7 @@ MAX_FN_LINES = 40
 MAX_DEPTH = 3
 COUNTERS = ("long_fns", "deep_fns")
 BASELINE_NAME = ".stylus-baseline.json"
-ROOTS = {"src": (".rs",), "tests": (".rs",), "database": (".rs",),
+ROOTS = {"src": (".rs",), "crates": (".rs",), "tests": (".rs",), "database": (".rs",),
          "resources/js": (".ts", ".tsx")}
 
 RUST_TOKENS = re.compile(r"""
@@ -357,6 +357,9 @@ def run(args):
     root = Path(args.root)
     path = root / BASELINE_NAME
     scan = scan_repo(root)
+    if not scan:
+        print("FAIL: found no file to check", file=sys.stderr)
+        return 1
     baseline = load_baseline(path)
     if args.update:
         baseline = lower_baseline(baseline, scan)

@@ -3,7 +3,7 @@
 > Issue #30. Code:
 > - Models: `src/models/hearing.rs` and `src/models/expert_examination.rs`.
 > - Handlers: `src/http/handlers/law/{court_events,hearings,expert_examinations,expert_examination_deadlines}.rs`.
-> - Agenda union: `src/http/handlers/agenda/items.rs`.
+> - Agenda union: `src/services/agenda/items.rs`.
 > - UI: `resources/js/components/hearings/`, `resources/js/pages/Erp/Law/Hearings/Index.tsx`.
 >
 > Tests: `tests/hearings.rs`.

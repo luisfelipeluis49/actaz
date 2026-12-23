@@ -16,7 +16,7 @@ Consult the installed framework docs (locate via `.agents/skills/writing-laravel
 
 ## Critical Footguns & Conventions
 
-- Laravel discovers `#[job]`, `#[workflow]`, `#[listener]`, `#[command]`, and `#[schedule]` automatically across your crate, **only** in modules that Rust compiles. Always declare new modules in `src/lib.rs` and submodules in `mod.rs`—if you forget a `mod` line, Rust skips the file without a warning and nothing in it runs.
+- Laravel discovers `#[job]`, `#[workflow]`, `#[listener]`, `#[command]`, and `#[schedule]` automatically in the crate `app`, and in `actaz-core` because `src/app.rs` registers it, **only** in modules that Rust compiles. Always declare new modules in the parent `mod.rs`, or in the crate root (`src/lib.rs`, `crates/core/src/lib.rs`)—if you forget a `mod` line, Rust skips the file without a warning and nothing in it runs.
 - Store owned values or IDs (never borrowed references) in job, workflow, and event structs. Derive `Queueable` on jobs and workflows, and `Event` on events.
 - When using database-backed queues or workflows, add migrations using `laravel::queue::tables!()` or `laravel::workflow::tables!()` (new applications do not include workflow tables by default).
 - In workflows, keep `handle` deterministic across replays: wrap every side effect or non-deterministic read inside `run.step("name", ...)` and suspend with `run.sleep(...)` or waits—never block a worker thread with `tokio::time::sleep`.

@@ -76,7 +76,7 @@ pub trait GeminiTransport: Send + Sync {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct ReqwestGeminiTransport;
+pub struct ReqwestGeminiTransport;
 
 impl GeminiTransport for ReqwestGeminiTransport {
     fn send<'a>(&'a self, request: ProviderHttpRequest) -> GeminiTransportFuture<'a> {
@@ -121,7 +121,7 @@ impl GeminiTransport for ReqwestGeminiTransport {
 /// offline network. It returns an error rather than panicking, so the outcome does not depend on a
 /// `catch_unwind` (Cranelift dev builds abort on panic). It never logs: this module must not log.
 #[derive(Clone, Default)]
-pub(crate) struct NoNetworkGeminiTransport;
+pub struct NoNetworkGeminiTransport;
 
 impl GeminiTransport for NoNetworkGeminiTransport {
     fn send<'a>(&'a self, _request: ProviderHttpRequest) -> GeminiTransportFuture<'a> {

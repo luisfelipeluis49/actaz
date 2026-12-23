@@ -135,7 +135,8 @@ pub fn query_for(number: &CnjNumber) -> MovementQuery {
     }
 }
 
-pub(crate) fn invalid(field: &str, message: &str) -> laravel::Error {
+/// The answer for one wrong form field. It reads and changes nothing.
+pub fn invalid(field: &str, message: &str) -> laravel::Error {
     let mut errors = laravel::validation::InvalidInput::new();
     errors.add(field, message);
     errors.into()

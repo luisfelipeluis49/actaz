@@ -249,8 +249,10 @@ impl LegalCase {
         LegalCase::firm_id.eq(firm_id) & (unsealed_visible | sealed_visible)
     }
 
-    /// Visibility for disclosing case details where the caller has not separately checked the Law policy.
-    pub(crate) fn disclosure_visibility(user_id: i64, firm_id: i64) -> Condition {
+    /// Visibility for disclosing case details where the caller has not separately checked the Law policy. It is what
+    /// [`LegalCase::visible_to`] allows, sealed cases included, and only with `law.cases.view`. The caller passes the
+    /// signed-in user and the firm resolved for them.
+    pub fn disclosure_visibility(user_id: i64, firm_id: i64) -> Condition {
         Self::visible_to(user_id, firm_id)
             & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, "law.cases.view"))
     }

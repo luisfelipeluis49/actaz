@@ -65,7 +65,8 @@ impl TaskPolicy {
     }
 }
 
-pub(crate) async fn has_permission(user_id: i64, firm_id: i64, key: &str) -> bool {
+/// Whether the user has the permission in this firm. An error counts as no.
+pub async fn has_permission(user_id: i64, firm_id: i64, key: &str) -> bool {
     FirmUser::user_has_permission(user_id, firm_id, key)
         .await
         .unwrap_or(false)

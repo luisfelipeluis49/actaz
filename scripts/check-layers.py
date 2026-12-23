@@ -7,7 +7,11 @@ below it. The layers become crates later, and Cargo does not allow circles betwe
 Every `crate::`, `super::` and `self::` path counts: in `use` lines (groups included), in code, in macros
 and attributes, and in strings that hold only a path (`#[serde(with = "crate::...")]`). Comments do not.
 A file or folder directly in src/ without a layer fails too, so a new one has to be placed first. There
-is no list of exceptions: move the shared code down, or the caller up. Python stdlib only.
+is no list of exceptions: move the shared code down, or the caller up.
+
+Two more checks belong to the crate line. The modules of crates/core/src/lib.rs are exactly the layers up
+to CORE_TOP. A `#[job]` needs a `name`: without one its name in the queue is the path of the function,
+which changes when the file or the crate does, and the jobs already in the queue are lost. Python stdlib only.
 """
 import re
 import sys
@@ -25,6 +29,11 @@ LAYERS = [
 ]
 RANK = {name: rank for rank, names in enumerate(LAYERS) for name in names}
 TOP = len(LAYERS) - 1
+# The highest layer of the crate `actaz-core`. Every layer above it is in the crate `app`.
+CORE_TOP = RANK["services"]
+CORE_ROOT = "crates/core/src/lib.rs"
+# The only Rust files outside src/. Many guards and tests read src/ alone and would miss code in crates/.
+CRATE_FILES = {CORE_ROOT, "crates/cli/main.rs"}
 
 TOKEN = re.compile(
     r"""(?P<skip>\s+|//[^\n]*)
@@ -38,6 +47,7 @@ TOKEN = re.compile(
 )
 PATH_TEXT = re.compile(r"(?:crate|super|self)(?:::\w+)+")
 ROOTS = ("crate", "super", "self")
+CORE_MODULE = re.compile(r'^#\[path = "\.\./\.\./\.\./src/(\w+)/mod\.rs"\]\s+pub mod (\w+);', re.M)
 
 
 class Token(NamedTuple):
@@ -98,15 +108,15 @@ class Scanner:
                 self.modules.append((*self.modules[-1], self.text(1)))
                 self.braces.append(True)
                 self.at += 3
-            elif text in ROOTS and self.text(-1) != "::" and self.starts_path(text):
-                yield from self.tree(())
+            elif text in ROOTS and self.text(-1) != "::" and self.starts_path():
+                yield from self.tree(None)
             else:
                 self.track_brace(text)
                 self.at += 1
 
-    def starts_path(self, text: str) -> bool:
-        """`crate` also counts alone in `use crate as root`; `pub(crate)` and `self.field` are no paths."""
-        return self.text(1) == "::" or (text == "crate" and self.text(1) == "as")
+    def starts_path(self) -> bool:
+        """A root also counts alone in `use super as root`; `pub(crate)` and `self.field` are no paths."""
+        return self.text(1) in ("::", "as")
 
     def track_brace(self, text: str) -> None:
         if text == "{":
@@ -114,8 +124,8 @@ class Scanner:
         elif text == "}" and self.braces and self.braces.pop():
             self.modules.pop()
 
-    def tree(self, prefix: tuple[str, ...]) -> Iterator[Link]:
-        """One path, or each path of a `{...}` group, joined to `prefix`."""
+    def tree(self, prefix: tuple[str, ...] | None) -> Iterator[Link]:
+        """One path, or each path of a `{...}` group, joined to `prefix`. `None` is no prefix; `()` is the crate root."""
         line = self.tokens[self.at].line
         path = prefix
         while True:
@@ -142,14 +152,14 @@ class Scanner:
                 yield from self.tree(path)
         self.at += 1
 
-    def join(self, path: tuple[str, ...], text: str) -> tuple[str, ...]:
+    def join(self, path: tuple[str, ...] | None, text: str) -> tuple[str, ...]:
         if text == "crate":
             return ()
         if text == "self":
-            return path or self.modules[-1]
+            return self.modules[-1] if path is None else path
         if text == "super":
-            return (path or self.modules[-1])[:-1]
-        return (*path, text)
+            return (self.modules[-1] if path is None else path)[:-1]
+        return (*(path or ()), text)
 
 
 def module_of(file: Path, src: Path) -> tuple[str, ...]:
@@ -170,17 +180,68 @@ def file_failures(file: Path, name: str, module: tuple[str, ...]) -> list[str]:
     return failures
 
 
+def unnamed_jobs(source: str) -> list[int]:
+    """The lines of the `#[job]` attributes without `name = `, by whatever path the attribute is written."""
+    texts, lines = tokens(source) if re.search(r"\bjob\s*[\](]", source) else [], []
+    for at, token in enumerate(texts):
+        if token.text != "#" or [t.text for t in texts[at + 1 : at + 2]] != ["["]:
+            continue
+        end = next((i for i in range(at, len(texts)) if texts[i].text == "]"), len(texts))
+        words = [t.text for t in texts[at + 2 : end]]
+        path = words[: words.index("(")] if "(" in words else words
+        named = any(pair == ("name", "=") for pair in zip(words, words[1:]))
+        if path[-1:] == ["job"] and not named:
+            lines.append(token.line)
+    return lines
+
+
+def job_failures(file: Path, name: str) -> list[str]:
+    return [
+        f"FAIL {name}:{line}: this `#[job]` has no `name`. Give it one that stays when the file moves"
+        for line in unnamed_jobs(file.read_text())
+    ]
+
+
+def self_alias_failures(file: Path, name: str) -> list[str]:
+    """`extern crate self as root;` gives the crate a second name, and `root::http::x` is no path that Scanner reads."""
+    texts = tokens(file.read_text())
+    return [
+        f"FAIL {name}:{first.line}: `extern crate self` hides links to higher layers. Write `crate::` instead"
+        for first, second, third in zip(texts, texts[1:], texts[2:])
+        if (first.text, second.text, third.text) == ("extern", "crate", "self")
+    ]
+
+
+def core_failures(root: Path) -> list[str]:
+    file = root / CORE_ROOT
+    modules = CORE_MODULE.findall(file.read_text()) if file.is_file() else []
+    expected = {name for name, rank in RANK.items() if rank <= CORE_TOP}
+    found = {name for folder, name in modules if folder == name}
+    extra = sorted({f.relative_to(root).as_posix() for f in (root / "crates").rglob("*.rs")} - CRATE_FILES)
+    failures = [f"FAIL {name}:1: code belongs in src/, where every guard reads it" for name in extra]
+    for name in sorted(CRATE_FILES):
+        failures += self_alias_failures(root / name, name) if (root / name).is_file() else []
+    if found == expected and len(modules) == len(expected):
+        return failures
+    return failures + [f"FAIL {CORE_ROOT}:1: has the modules {sorted(found)}, but the layers up to `services` are {sorted(expected)}"]
+
+
 def main(root: Path) -> int:
     src = root / "src"
-    failures = [
+    files = sorted(src.rglob("*.rs"))
+    if not files:
+        print("FAIL src/: found no Rust file to check")
+        return 1
+    failures = core_failures(root) + [
         f"FAIL src/{entry.name}:1: no layer. Add it to LAYERS in scripts/check-layers.py and to the ADR"
         for entry in sorted(src.iterdir())
         if (entry.is_dir() or entry.suffix == ".rs") and entry.stem not in RANK
     ]
-    for file in sorted(src.rglob("*.rs")):
-        module = module_of(file, src)
+    for file in files:
+        module, name = module_of(file, src), file.relative_to(root).as_posix()
+        failures += job_failures(file, name) + self_alias_failures(file, name)
         if module[0] in RANK:
-            failures += file_failures(file, file.relative_to(root).as_posix(), module)
+            failures += file_failures(file, name, module)
     print("\n".join(failures), end="\n" if failures else "")
     return 1 if failures else 0
 

@@ -32,6 +32,8 @@ mod outbound_webhooks;
 mod public_api;
 #[path = "../record_options.rs"]
 mod record_options;
+#[path = "../registration.rs"]
+mod registration;
 #[path = "../reports.rs"]
 mod reports;
 #[path = "../retention/mod.rs"]
