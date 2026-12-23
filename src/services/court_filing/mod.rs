@@ -17,6 +17,7 @@ pub mod credentials;
 pub mod fake;
 pub mod manual;
 pub mod mni_cert;
+pub mod mni_contract;
 pub mod mni_endpoints;
 pub mod mni_homologation;
 mod mni_mtom;
