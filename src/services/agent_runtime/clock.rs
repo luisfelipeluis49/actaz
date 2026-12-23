@@ -3,7 +3,7 @@
 use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Weekday};
 
-use crate::http::handlers::agenda::TIMEZONE;
+use crate::support::local_time::TIMEZONE;
 
 pub fn weekday_pt(date: Date) -> &'static str {
     match date.weekday() {

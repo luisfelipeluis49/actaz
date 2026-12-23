@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
-use crate::http::handlers::agenda::local_today;
 use crate::models::{Deadline, DeadlinePolicy, PublicationReview};
 use crate::services::agent_runtime::case_context::{open_case_ids, visible_case_titles};
+use crate::support::local_time::local_today;
 
 use super::*;
 

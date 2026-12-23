@@ -41,7 +41,7 @@ struct EncryptedTripleRow {
     approved_text_encrypted: Option<Encrypted<String>>,
 }
 
-/// Immediately hides and revokes all explanations when a case is sealed (`LegalCase::follow_sealing`).
+/// Immediately hides and revokes all explanations when a case is sealed (`services::case_sealing`).
 pub async fn revoke_for_sealed_case(firm_id: i64, case_id: i64) -> laravel::Result<u64> {
     db::query!(
         "UPDATE case_act_explanations

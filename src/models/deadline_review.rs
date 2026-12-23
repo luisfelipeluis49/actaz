@@ -1,5 +1,6 @@
 use laravel::auth::policy;
 use laravel::db::Condition;
+use laravel::event::Event;
 use laravel::model::{create, model, update};
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::InvalidInput;
@@ -39,6 +40,20 @@ pub struct DeadlineReview {
     pub resolved_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// A calendar change led to a proposal for this deadline. The deadline's lawyer is notified in the same transaction.
+#[derive(Clone, Debug, Event)]
+pub struct CalendarProposalMade {
+    pub deadline: Deadline,
+    pub review: DeadlineReview,
+}
+
+impl CalendarProposalMade {
+    fn of(deadline: &Deadline, review: DeadlineReview) -> Self {
+        let deadline = deadline.clone();
+        Self { deadline, review }
+    }
 }
 
 pub struct DeadlineReviewPolicy;
@@ -260,7 +275,7 @@ async fn engine_calculation(deadline: &Deadline) -> laravel::Result<Option<Calcu
     Ok(calendar.calculate(&request).ok())
 }
 
-/// Stores the pending proposal and logs its creation.
+/// Stores the pending proposal, logs its creation and announces it.
 async fn record_proposal(
     deadline: &Deadline,
     entry: &CalendarEntry,
@@ -298,8 +313,7 @@ async fn record_proposal(
         }),
     )
     .await?;
-    crate::services::notifications::events::notify_calendar_proposal(deadline, &review).await?;
-    Ok(())
+    CalendarProposalMade::of(deadline, review).dispatch().await
 }
 
 /// A review can only be accepted while the deadline is still open.

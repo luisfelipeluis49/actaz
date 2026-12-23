@@ -1,10 +1,10 @@
 //! Funil and Follow-ups: the CRM board in numbers, and whom to get back to.
 
-use crate::http::handlers::erp::follow_ups;
-use crate::http::handlers::erp::funnel::{BOARD, RECENT_OUTCOME_DAYS, StageTotals, stage_totals};
-use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::firm_context::FirmContext;
 use crate::models::follow_up::{FollowUpPolicy, STATUS_DUE};
 use crate::models::opportunity::OpportunityPolicy;
+use crate::services::follow_ups::listing;
+use crate::services::funnel_board::{BOARD, RECENT_OUTCOME_DAYS, StageTotals, stage_totals};
 
 use super::*;
 
@@ -109,7 +109,7 @@ async fn open_follow_ups(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     }
     let limit = limit_arg(args, FOLLOW_UP_LIMIT, FOLLOW_UP_LIMIT) as usize;
     let firm = FirmContext::resolve_in_firm(ctx.user, ctx.firm_id).await?;
-    let rows = follow_ups::open_for(ctx.user, &firm).await?;
+    let rows = listing::open_for(ctx.user, &firm).await?;
 
     let listed = &rows[..rows.len().min(limit)];
     let mut output = ToolExecutionOutput::bare("ok", Value::Null);
@@ -127,7 +127,7 @@ async fn open_follow_ups(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     Ok(output)
 }
 
-fn follow_up_entry(row: &follow_ups::Row) -> Value {
+fn follow_up_entry(row: &listing::Row) -> Value {
     json!({
         "source_ref": format!("contato:{}", row.contact_id),
         "contact": { "id": row.contact_id, "name": row.contact_name },

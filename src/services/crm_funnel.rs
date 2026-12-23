@@ -1,21 +1,16 @@
 use laravel::db::{Transaction, query};
 use laravel::time::civil::Date;
-use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::Opportunity;
+pub use crate::models::opportunity::find_opportunity;
 use crate::models::{User, record_activity};
 use crate::services::{crm_conflicts, follow_ups};
+pub use crate::support::validation::field_error;
 
 pub const INTAKE_TITLE: &str = "Atendimento inicial";
-
-pub fn field_error(field: &str, message: &str) -> laravel::Error {
-    let mut errors = InvalidInput::new();
-    errors.add(field, message);
-    errors.into()
-}
 
 /// Serialize stage configuration and writes that place opportunities into stages.
 pub async fn lock_funnel(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
@@ -51,13 +46,6 @@ pub async fn lock_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportun
         .select_one_as::<Opportunity>()
         .await?
         .ok_or_else(|| laravel::abort(404))
-}
-
-pub async fn find_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
-    Opportunity::query()
-        .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
-        .first_or_fail()
-        .await
 }
 
 pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {

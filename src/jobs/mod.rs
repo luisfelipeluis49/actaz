@@ -1,3 +1,6 @@
+//! The queued jobs of the app. A job that a service dispatches lives with that service, because `services` is a layer
+//! below; it is listed here all the same.
+
 mod check_court_calendar_coverage;
 mod import_tjsp_calendar;
 
@@ -66,18 +69,16 @@ pub use sweep_collection_reminders::SweepCollectionReminders;
 mod process_payment_webhooks;
 
 pub use process_payment_webhooks::ProcessPaymentWebhooks;
-mod index_rag_source;
 
-pub use index_rag_source::IndexRagSource;
+pub use crate::services::rag::jobs::IndexRagSource;
 mod run_agent_session;
 
 pub use run_agent_session::RunAgentSession;
 mod sweep_stalled_agent_runs;
 
 pub use sweep_stalled_agent_runs::SweepStalledAgentRuns;
-mod transcribe_vault_document;
 
-pub use transcribe_vault_document::TranscribeVaultDocument;
+pub use crate::services::rag::jobs::TranscribeVaultDocument;
 mod validate_document_requirement;
 
 pub use validate_document_requirement::ValidateDocumentRequirement;
@@ -90,20 +91,18 @@ pub use process_whatsapp_webhook::ProcessWhatsappWebhook;
 mod sweep_whatsapp;
 
 pub use sweep_whatsapp::SweepWhatsapp;
-mod generate_lgpd_export;
 
-pub use generate_lgpd_export::GenerateLgpdExport;
+pub use crate::services::lgpd_requests::GenerateLgpdExport;
 mod deliver_outbound_webhooks;
 
 pub use deliver_outbound_webhooks::DeliverOutboundWebhooks;
 
 // Notifications & durable mail outbox (#101)
-mod deliver_mail_outbox;
 mod send_daily_notification_digests;
 mod sweep_deadline_reminders;
 mod sweep_hearing_reminders;
 
-pub use deliver_mail_outbox::DeliverMailOutbox;
+pub use crate::services::mail_outbox::DeliverMailOutbox;
 pub use send_daily_notification_digests::SendDailyNotificationDigests;
 pub use sweep_deadline_reminders::SweepDeadlineReminders;
 pub use sweep_hearing_reminders::SweepHearingReminders;
@@ -127,3 +126,47 @@ pub use refresh_federal_legislation::RefreshFederalLegislation;
 mod sweep_stalled_filing_submissions;
 
 pub use sweep_stalled_filing_submissions::SweepStalledFilingSubmissions;
+
+#[cfg(test)]
+mod tests {
+    use laravel::queue::Job;
+
+    use super::*;
+
+    /// These jobs were first queued under the path of their type, and that name is in every stored payload. It stays
+    /// the same wherever the code moves.
+    #[test]
+    fn names_taken_from_a_path_do_not_follow_the_code() {
+        let names = [
+            CheckCourtCalendarCoverage::NAME,
+            DeliverMailOutbox::NAME,
+            DetectStagnation::NAME,
+            ImportTjspCalendar::NAME,
+            IndexRagSource::NAME,
+            RefreshFederalLegislation::NAME,
+            RefreshLegalAuthorities::NAME,
+            SendDailyNotificationDigests::NAME,
+            SendScheduledReports::NAME,
+            SweepDeadlineReminders::NAME,
+            SweepHearingReminders::NAME,
+            TranscribeVaultDocument::NAME,
+        ];
+        assert_eq!(
+            names,
+            [
+                "app::jobs::check_court_calendar_coverage::CheckCourtCalendarCoverage",
+                "app::jobs::deliver_mail_outbox::DeliverMailOutbox",
+                "app::jobs::detect_stagnation::DetectStagnation",
+                "app::jobs::import_tjsp_calendar::ImportTjspCalendar",
+                "app::jobs::index_rag_source::IndexRagSource",
+                "app::jobs::refresh_federal_legislation::RefreshFederalLegislation",
+                "app::jobs::refresh_legal_authorities::RefreshLegalAuthorities",
+                "app::jobs::send_daily_notification_digests::SendDailyNotificationDigests",
+                "app::jobs::send_scheduled_reports::SendScheduledReports",
+                "app::jobs::sweep_deadline_reminders::SweepDeadlineReminders",
+                "app::jobs::sweep_hearing_reminders::SweepHearingReminders",
+                "app::jobs::transcribe_vault_document::TranscribeVaultDocument",
+            ]
+        );
+    }
+}

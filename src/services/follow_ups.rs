@@ -6,6 +6,8 @@
 //! responsible lawyer, who contacts the lead by hand. Nothing here sends anything to the lead (automatic messages are
 //! #101).
 
+pub mod listing;
+
 use laravel::db::{self, query};
 use laravel::time::civil::{Date, Weekday};
 use laravel::time::{Timestamp, ToSpan};

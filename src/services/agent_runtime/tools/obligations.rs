@@ -6,12 +6,12 @@ use laravel::db::FromRow;
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
-use crate::http::handlers::agenda::local_today;
 use crate::models::document_obligation::DocumentObligationPolicy;
 use crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT;
 use crate::models::{LEVEL_SIGILOSO, VaultDocument};
 use crate::services::agent_runtime::case_context::visible_case_titles;
 use crate::services::document_obligations::{ObligationView, views_for};
+use crate::support::local_time::local_today;
 
 use super::*;
 

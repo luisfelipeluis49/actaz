@@ -1,8 +1,12 @@
+use std::collections::HashMap;
+
 use laravel::auth::policy;
 use laravel::crypt::Encrypted;
+use laravel::db;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
+use crate::models::firm_context::FirmContext;
 use crate::models::{FirmUser, Profile, User};
 
 #[model]
@@ -27,6 +31,31 @@ pub struct Contact {
     pub anonymized_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+pub async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact> {
+    Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// The names of these contacts of the firm, by id.
+pub async fn contact_names(firm_id: i64, ids: impl Iterator<Item = i64>) -> laravel::Result<HashMap<i64, String>> {
+    let ids: Vec<i64> = ids.collect();
+    Ok(db::table("contacts")
+        .select(["id", "name"])
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.is_in(ids))
+        .get::<(i64, String)>()
+        .await?
+        .into_iter()
+        .collect())
+}
+
+pub async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
+    let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
+    Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
 }
 
 pub struct ContactPolicy;

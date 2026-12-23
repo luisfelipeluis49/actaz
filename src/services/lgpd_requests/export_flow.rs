@@ -31,7 +31,7 @@ pub async fn enqueue_export(
         let _ = vault::discard_object(&path).await;
     }
 
-    let _ = laravel::queue::dispatch(crate::jobs::GenerateLgpdExport { firm_id, request_id }).await;
+    let _ = laravel::queue::dispatch(super::GenerateLgpdExport { firm_id, request_id }).await;
 
     find_for_firm(firm_id, request_id).await
 }

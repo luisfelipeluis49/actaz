@@ -3,12 +3,12 @@ use laravel::db::{self, query};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use super::funnel::BOARD;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::funnel_stage::{FunnelStage, FunnelStagePolicy};
 use crate::models::opportunity::Opportunity;
 use crate::models::{User, record_activity};
 use crate::services::crm_funnel::{field_error, find_stage, lock_funnel};
+use crate::services::funnel_board::BOARD;
 
 pub(super) fn routes(route: &mut Router) {
     route.post("/erp/crm/funil/etapas", store);

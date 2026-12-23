@@ -8,6 +8,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::find_visible;
 use crate::models::sealed_case_view::SURFACE_FILING_PROOF;
 use crate::models::{FilingProof, FilingProofPolicy, SealedCaseView, User};
+use crate::services::filing_proofs::FilingProofFiles;
 
 /// Another firm's deadline or proof, a proof of another deadline, or a sealed case the user may not see: 404.
 pub async fn show(

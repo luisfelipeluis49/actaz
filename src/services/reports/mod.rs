@@ -10,6 +10,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::Value;
 
+pub use crate::models::report::{FINANCE_PERMISSION, JURIMETRICS_PERMISSION, PERMISSION, TABS};
 use crate::services::crm_reports::{self, Filters, RawFilters};
 
 mod finance;
@@ -20,15 +21,6 @@ pub mod schedules;
 use finance::finance;
 use funnel::{conversion, losses, success_rate};
 use operational::{kpis, tasks};
-
-/// Permission for every report tab (seeded; Administrator holds it).
-pub const PERMISSION: &str = "relatorios.ver";
-/// The Financeiro tab also needs the finance read permission.
-pub const FINANCE_PERMISSION: &str = "finance.view";
-/// The Taxa de êxito tab also needs the jurimetrics permission, since it shows the same aggregation (#71).
-pub const JURIMETRICS_PERMISSION: &str = "jurimetria.ver";
-/// Tabs in display order. `exito` is the Taxa de êxito tab (#71, ADR 0071).
-pub const TABS: [&str; 6] = ["kpis", "tarefas", "financeiro", "conversao", "perdas", "exito"];
 
 /// Raw query-string values. Blank values arrive as `None`.
 #[laravel::query]

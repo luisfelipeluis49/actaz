@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::services::publications::rate_limiter::Clock;
+pub use crate::support::model_tier::ModelTier;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentMessage {
@@ -144,14 +145,6 @@ impl AgentCompletion {
             Ok(self)
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelTier {
-    Fast,
-    Balanced,
-    Reasoning,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

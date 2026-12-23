@@ -50,12 +50,14 @@ src/
   config/               # Typed configuration structs (cors, database, services)
   console/              # Console commands & scheduler (src/console/mod.rs)
   events/               # Domain events
+  mail/                 # Mail messages
+  jobs/                 # Queued jobs; a job that a service dispatches lives with that service
   listeners/            # Event listeners (e.g. activity_log)
   http/
     handlers/           # Resource-oriented handlers grouped by area: crm/, law/, adm/, site/, shared/
     middleware/         # HandleInertiaRequests, ResolveFirm (tenancy), etc.
   models/               # Models, enums, #[policy], and factories in one file per model
-  services/             # External integrations behind traits (agents/, whatsapp/)
+  services/             # What the app does, shared by handlers, jobs and agents; external integrations behind traits
   support/              # Typed i18n/pt-BR helpers, money cents, tenancy scope helpers
 database/
   migrations/           # Forward-only SQL/Rust migrations compiled via build.rs
@@ -75,6 +77,8 @@ docs/
   roadmap.md            # Milestones M0–M11 (live source: issue #77)
   owner-decisions.md    # Dated log of owner product decisions
 ```
+
+**Layers, lowest first:** `support`, `config` → `models` → `events`, `mail` → `services` → `jobs`, `listeners` → `http` → `routes`, `console`, `seeders`, `app.rs`, `testing.rs`. A layer never uses a higher one (`scripts/check-layers.py`). Move the shared function down, or the caller up; see [ADR 0089](docs/adr/0089-layers-and-crates.md). Every `#[job]` needs a `name = "..."`: without one, the name stored in the queue follows the file.
 
 **Critical Rust Module Rule:** Every new module under `src/` MUST be declared in `src/lib.rs` (and submodules in their parent `mod.rs`). Missing `mod` declarations fail silently—jobs, listeners, routes, and commands in uncompiled files will never run.
 

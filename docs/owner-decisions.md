@@ -51,3 +51,9 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - Forge (non-LLVM rustc backend with a shared build cache) was evaluated against Cranelift + kache and rejected. Measured on the integration binary: cold 374 s vs 355 s, new worktree 284 s vs 182 s, one-file edit 136 s vs 246 s; all tests pass on both. Dev builds stay on Cranelift + kache.
 - Stored procedures are not used for application logic; database functions and triggers stay limited to invariants (tenancy, append-only tables). The suggested SQL clean-up (query builder for plain CRUD, one helper per repeated statement such as the firm lock) was not scheduled.
 - The codebase optimization (Go revert, Cranelift + kache, test seeding, style conformance #231/#341, foreign-key indexes #339) is complete. Work returns to the remaining M7 issues.
+
+## 2026-12-23 — PDF engine, no AWS, crate split, NFS-e tax rules
+- **PDF:** [blood-pdf](https://github.com/luisfelipeluis49/blood-pdf) replaces lambda-pdf as soon as it has a published release ([#467](https://github.com/luisfelipeluis49/actaz/issues/467), ADR [0088](adr/0088-pdf-engine.md)).
+- **AWS is not used**, neither for PDFs nor for storage. This replaces "AWS S3 otherwise" of 2026-12-05: the Vault uses Laravel Cloud object storage or another S3-compatible store.
+- **The `app` crate is split into several** in small steps. If a step does not make builds clearly faster, the work stops and is discussed again ([#466](https://github.com/luisfelipeluis49/actaz/issues/466)).
+- **NFS-e:** the owner supplied Gemini's answers on the tax rules for 2026 and 2027. They are implemented in [#459](https://github.com/luisfelipeluis49/actaz/issues/459) after a check against the official documents, which win where they differ.

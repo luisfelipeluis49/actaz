@@ -6,6 +6,7 @@
 //! pending the Gemini round in #81 and are shown to the user as assumptions.
 
 pub mod fixed;
+pub mod input;
 pub mod severance;
 
 use laravel::time::civil::Date;
@@ -31,7 +32,7 @@ pub const COMMERCIAL_MONTH_DAYS: i64 = 30;
 /// Error for any intermediate overflow while computing a schedule from the principal.
 const PRINCIPAL_OVERFLOW: CalcError = CalcError::new("principal", "overflow");
 
-/// A validation failure. `field` names the input and `reason` is a stable key that the HTTP layer translates to pt-BR.
+/// A validation failure. `field` names the input and `reason` is a stable key that [`input`] translates to pt-BR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalcError {
     pub field: &'static str,

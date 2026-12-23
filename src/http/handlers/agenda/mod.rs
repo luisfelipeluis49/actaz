@@ -1,8 +1,6 @@
 //! Shared Agenda & Tasks board used by CRM, Jurídico and ADM (`docs/domain/agenda.md`).
 
 pub mod appointments;
-pub mod court;
-pub mod items;
 pub mod task_statuses;
 pub mod tasks;
 
@@ -12,15 +10,14 @@ use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil};
-use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::task::{CASES_VIEW_PERMISSION, has_permission};
 use crate::models::{FirmUser, LegalCase, Task, TaskPolicy, User};
+use crate::services::agenda::{AgendaScope, items};
+use crate::support::local_time::local_today;
 
-/// Every agenda date and time is shown in the firm's local time; storage stays in UTC.
-pub const TIMEZONE: &str = "America/Sao_Paulo";
 /// Default length of the list view when no range is given.
 const DEFAULT_LIST_DAYS: i64 = 30;
 /// Longest range a single agenda request may cover.
@@ -112,34 +109,6 @@ struct CaseOption {
 struct AgendaPermissions {
     can_manage: bool,
     can_view_cases: bool,
-}
-
-/// What the current request may see; shared by the board and the merged agenda items.
-pub struct AgendaScope {
-    pub firm_id: i64,
-    /// The viewer, for the sealed-case visibility helper (`LegalCase::visible_ids`, #28).
-    pub user_id: i64,
-    pub area: Option<String>,
-    pub assignee_id: Option<i64>,
-    pub legal_case_id: Option<i64>,
-    pub can_view_cases: bool,
-    pub member_names: HashMap<i64, String>,
-    pub case_titles: HashMap<i64, String>,
-}
-
-impl AgendaScope {
-    fn member_name(&self, user_id: Option<i64>) -> Option<String> {
-        user_id.and_then(|id| self.member_names.get(&id).cloned())
-    }
-
-    fn case_title(&self, legal_case_id: Option<i64>) -> Option<String> {
-        legal_case_id.and_then(|id| self.case_titles.get(&id).cloned())
-    }
-
-    /// IDs of the cases this viewer may see (sealed cases only for their allow-list, #28).
-    pub fn visible_case_ids(&self) -> laravel::db::Builder {
-        LegalCase::visible_ids(self.user_id, self.firm_id)
-    }
 }
 
 pub async fn crm(user: Authenticated<User>, Query(filters): Query<AgendaFilters>) -> laravel::Result<Page> {
@@ -355,10 +324,6 @@ async fn firm_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<CaseOptio
     Ok(options)
 }
 
-pub fn local_today() -> laravel::Result<civil::Date> {
-    Ok(laravel::now().in_tz(TIMEZONE)?.date())
-}
-
 /// Monday to Sunday of the week that contains `anchor`.
 pub fn week_of(anchor: civil::Date) -> (civil::Date, civil::Date) {
     let offset = i64::from(anchor.weekday().to_monday_zero_offset());
@@ -372,39 +337,4 @@ fn list_range(from: Option<civil::Date>, to: Option<civil::Date>, today: civil::
     let default_end = start.saturating_add(laravel::time::Span::new().days(DEFAULT_LIST_DAYS));
     let end = to.unwrap_or(default_end).max(start).min(longest);
     (start, end)
-}
-
-/// The first instant of `date` in São Paulo, as UTC.
-pub fn local_day_start(date: civil::Date) -> laravel::Result<Timestamp> {
-    Ok(date.at(0, 0, 0, 0).in_tz(TIMEZONE)?.timestamp())
-}
-
-/// Rejects an assignee who is not an active member of the firm.
-pub async fn ensure_member(firm_id: i64, user_id: Option<i64>, field: &str) -> laravel::Result<()> {
-    let Some(user_id) = user_id else {
-        return Ok(());
-    };
-    if FirmUser::active_in_firm(user_id, firm_id).await?.is_none() {
-        return Err(field_error(field, "Selecione um membro ativo do escritório."));
-    }
-    Ok(())
-}
-
-/// Rejects a case from another firm, a sealed case the user is not authorised for (#28), or any case when the
-/// user may not view cases (`law.cases.view`). All get the same message, so it can't probe for sealed cases.
-pub async fn ensure_linkable_case(user: &User, firm_id: i64, legal_case_id: Option<i64>) -> laravel::Result<()> {
-    if legal_case_id.is_none() {
-        return Ok(());
-    }
-    let visible = LegalCase::can_view_id(user.id, firm_id, legal_case_id).await?;
-    if !visible || !has_permission(user.id, firm_id, CASES_VIEW_PERMISSION).await {
-        return Err(field_error("legal_case_id", "Selecione um processo do escritório."));
-    }
-    Ok(())
-}
-
-fn field_error(field: &str, message: &str) -> laravel::Error {
-    let mut errors = InvalidInput::new();
-    errors.add(field.to_string(), message.to_string());
-    errors.into()
 }

@@ -8,7 +8,7 @@ use crate::services::tjsp_calendar;
 #[derive(Queueable)]
 pub struct ImportTjspCalendar;
 
-#[job]
+#[job(name = "app::jobs::import_tjsp_calendar::ImportTjspCalendar")]
 impl ImportTjspCalendar {
     pub async fn handle(self) -> laravel::Result<()> {
         let config = laravel::config().section::<TjspCalendar>().clone();

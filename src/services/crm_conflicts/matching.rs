@@ -25,7 +25,7 @@ pub fn normalize_name(name: &str) -> String {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum MatchKind {
+pub enum MatchKind {
     Document,
     ExactName,
     SimilarName,

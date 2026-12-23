@@ -1,9 +1,9 @@
 //! Publicações: court publications and intimations.
 
-use crate::http::handlers::law::publications::{scope, show_path};
 use crate::models::rag_chunk::SOURCE_PUBLICATION;
 use crate::models::{Publication, PublicationPolicy};
 use crate::services::agent_runtime::case_context::{open_case_ids, visible_case_titles};
+use crate::services::publications::inbox::{scope, show_path};
 
 use super::*;
 

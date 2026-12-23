@@ -18,19 +18,18 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 **After upgrading, each existing firm must complete ADM → Identificação pública do site before its contact form, booking form, and assistant reopen.** An Administrator must save the responsible lawyer's or society's name, at least one OAB registration with UF, and a public email or phone that receives requests to revoke consent. The public Privacy page lists the configured channels. The migration leaves this setting empty. Verify the published details and all three intake surfaces after saving. See [ADR 0026](adr/0026-public-site-identity-gate.md).
 
-## PDF files (#440, #452)
+## PDF files (#440, #467)
 
-Invoices and drafts are drawn by a separate PDF renderer running `@pdfs/lambda-pdf` ([ADR 0088](adr/0088-pdf-engine.md)):
+Invoices and drafts are drawn by the `actaz-pdf` Cloudflare Worker (`deploy/cloudflare-pdf`, [ADR 0088](adr/0088-pdf-engine.md)), deployed as described in [its README](../deploy/cloudflare-pdf/README.md).
 
-- **Production:** AWS Lambda (`deploy/aws-pdf`), deployed as described in [its README](../deploy/aws-pdf/README.md).
-- **Trials and the demo:** the `actaz-pdf` Cloudflare Worker (`deploy/cloudflare-pdf`), deployed as described in [its README](../deploy/cloudflare-pdf/README.md). The Workers Free plan allows 10 ms of CPU per request and refuses larger or concurrent documents, so it is not for production.
+**Not ready for production yet.** The Workers Free plan allows 10 ms of CPU per request, and the current engine, lambda-pdf, needs more for larger or concurrent documents. Its replacement, [blood-pdf](https://github.com/luisfelipeluis49/blood-pdf), is in development ([#467](https://github.com/luisfelipeluis49/actaz/issues/467)).
 
 Set on the web server:
 
-- `PDF_SERVICE_URL`: the Lambda Function URL or Worker address, without a path. It must be `https`; `http` is accepted only for this machine.
+- `PDF_SERVICE_URL`: the Worker address, without a path. It must be `https`; `http` is accepted only for this machine.
 - `PDF_SERVICE_TOKEN`: the same value stored in the renderer's token secret.
 
-Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong. Switching between AWS Lambda and Cloudflare changes only these two variables; nothing changes in the app.
+Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong.
 
 ## CRM consent migration
 
@@ -66,7 +65,7 @@ The release with `2026_12_21_004550_add_contact_and_run_control_to_agents` and `
 Container disks on Laravel Cloud are wiped on each deploy, so the `vault`, `public_site_assets`, `filing_proofs`, and `case_expense_receipts` disks must not stay local in production. The app logs a warning at startup when any of them resolves to a local disk. Pick one option per disk:
 
 - **Laravel Cloud bucket:** attach a bucket and name its disk `vault`, `public_site_assets`, `filing_proofs`, or `case_expense_receipts`. It takes priority over the variables below.
-- **AWS S3 (or another S3-compatible store):** set the variables below.
+- **Another S3-compatible store:** set the variables below. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
 
 | Disk | Driver variable | Bucket variable |
 | --- | --- | --- |
@@ -77,9 +76,9 @@ Container disks on Laravel Cloud are wiped on each deploy, so the `vault`, `publ
 
 All four S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT`. Any value other than `s3` for a driver keeps the local disk.
 
-**Region.** Create each AWS S3 bucket in the project's selected AWS Region, and set `AWS_DEFAULT_REGION` to it. `AWS_DEFAULT_REGION` is required when a driver is `s3`: an empty value gives an empty region. Confirm it in AWS Settings > View all projects > Overview > Additional Info > Region.
+**Region and address.** `AWS_DEFAULT_REGION` is required when a driver is `s3`: an empty value gives an empty region. Use the region name and the `AWS_ENDPOINT` address that the store documents.
 
-**All four buckets stay private (keep Block Public Access on):** `vault`, `filing_proofs`, and `case_expense_receipts` hold confidential legal evidence and encrypted client files served only through authorised handlers; for `public_site_assets`, the app streams each logo and favicon itself, so no public-read policy or public URL is needed (the database stores only the relative key `firms/{firm_id}/{logo|favicon}-{uuid}.png`).
+**All four buckets stay private:** `vault`, `filing_proofs`, and `case_expense_receipts` hold confidential legal evidence and encrypted client files served only through authorised handlers; for `public_site_assets`, the app streams each logo and favicon itself, so no public-read policy or public URL is needed (the database stores only the relative key `firms/{firm_id}/{logo|favicon}-{uuid}.png`).
 
 **`FILESYSTEM_DISK`.** It only sets the default disk. None of the dedicated disks (`vault`, `public_site_assets`, `filing_proofs`, `case_expense_receipts`) follow it, so `FILESYSTEM_DISK=s3` does not move them; configure each one with a Laravel Cloud bucket or its `*_STORAGE_DRIVER=s3` and `*_S3_BUCKET` variables above.
 
@@ -90,8 +89,8 @@ Do this once, after the bucket exists and before pointing production at it. Copy
 Run the command on a machine that still holds the old files. A Laravel Cloud container disk is wiped on each deploy, so copy before the next deploy; if nothing remains there, there is nothing to copy. First preview with `--dryrun`, then run it for real. The sync never deletes (no `--delete`), so it is safe to rerun.
 
 ```sh
-aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --region <selected-region> --dryrun
-aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --region <selected-region>
+aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --endpoint-url <store-address> --region <region> --dryrun
+aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --endpoint-url <store-address> --region <region>
 ```
 
 The database paths need no change. Then set the two `PUBLIC_SITE_ASSETS_*` variables, redeploy, and open a firm's public site and ADM site settings to check the logo and favicon load.

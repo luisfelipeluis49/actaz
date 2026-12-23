@@ -13,12 +13,12 @@ use serde_json::json;
 use super::{PublicationSource, RawPublication, SourceQuery};
 use crate::models::deadline::court_calendar;
 use crate::models::publication::{MATCH_CNJ_NUMBER, MATCH_OAB, STATUS_MATCHED, STATUS_UNMATCHED};
-use crate::models::publication_review::flag_derived_deadlines;
 use crate::models::{
     Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision,
     publication::{PublicationContent, SealedPayload},
     record_activity,
 };
+use crate::services::publication_reviews::flag_derived_deadlines;
 use crate::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NationalCalendar, TriggerKind, is_excluded,
 };

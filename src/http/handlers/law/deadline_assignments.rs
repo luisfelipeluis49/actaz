@@ -4,8 +4,9 @@ use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline_workflow::{assign, find_visible};
+use crate::models::deadline_workflow::find_visible;
 use crate::models::{DeadlinePolicy, User};
+use crate::services::deadline_workflow::assign;
 
 #[laravel::input]
 #[validate(authenticated)]

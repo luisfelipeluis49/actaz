@@ -42,7 +42,7 @@ pub(super) async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) ->
         finals: FINAL_STATUSES,
     };
     for (proof_firm_id, proof_id) in pending_vault_proofs(scope.cutoff, case).await? {
-        crate::console::vault::migrate_one(proof_firm_id, proof_id).await?;
+        crate::services::filing_proofs::migration::migrate_one(proof_firm_id, proof_id).await?;
     }
     let (report, vault_objects) = with_erasure(async || erase_in_transaction(&scope).await).await?;
     for (disk_name, path) in vault_objects {

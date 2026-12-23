@@ -74,6 +74,7 @@ impl Gemini {
     pub const DEFAULT_FAST_MODEL: &str = "gemini-3.5-flash-lite";
     pub const DEFAULT_BALANCED_MODEL: &str = "gemini-3.8-flash";
     pub const DEFAULT_REASONING_MODEL: &str = "gemini-3.8-flash";
+    pub const DEFAULT_EMBEDDING_MODEL: &str = "gemini-embedding-001";
 
     fn env_model(value: Option<&String>, default: &str) -> String {
         value
@@ -115,7 +116,7 @@ impl Gemini {
             .as_deref()
             .map(str::trim)
             .filter(|model| !model.is_empty())
-            .unwrap_or(crate::services::agents::gemini::DEFAULT_EMBEDDING_MODEL)
+            .unwrap_or(Self::DEFAULT_EMBEDDING_MODEL)
             .to_string()
     }
 

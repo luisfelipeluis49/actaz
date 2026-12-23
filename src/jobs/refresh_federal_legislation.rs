@@ -17,7 +17,7 @@ impl RefreshFederalLegislation {
     }
 }
 
-#[job]
+#[job(name = "app::jobs::refresh_federal_legislation::RefreshFederalLegislation")]
 impl RefreshFederalLegislation {
     pub async fn handle(self) -> laravel::Result<()> {
         let config = laravel::config().section::<FederalLegislation>().clone();

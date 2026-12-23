@@ -14,14 +14,6 @@ pub async fn purge_source_in(
         .await
 }
 
-pub async fn purge_source(firm_id: i64, source_type: &str, source_id: i64) -> laravel::Result<u64> {
-    db::query!(
-        "DELETE FROM rag_chunks WHERE firm_id = {firm_id} AND source_type = {source_type} AND source_id = {source_id}"
-    )
-    .delete()
-    .await
-}
-
 /// Purges all chunks for a case and any Vault documents, publications, or firm memories
 /// linked to that case, and clears any stored Vault transcripts for that case.
 pub async fn purge_case_in(tx: &mut Transaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {

@@ -4,8 +4,8 @@ use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Time};
 
 use super::*;
-use crate::http::handlers::agenda::local_today;
 use crate::services::agent_runtime::runner::without_citation_tokens;
+use crate::support::local_time::local_today;
 
 pub(super) fn str_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key)

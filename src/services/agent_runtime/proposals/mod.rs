@@ -22,7 +22,6 @@ pub const MAX_PROPOSALS_PER_RUN: i64 = 10;
 
 use crate::config::filesystems::VAULT_DISK;
 use crate::config::services::MicrosoftConnector;
-use crate::jobs::IndexRagSource;
 use crate::models::agent_runtime::{
     PROPOSAL_KIND_CREATE_APPOINTMENT, PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_IMPORT_EXTERNAL_FILE,
     PROPOSAL_KIND_LOG_TIME_ENTRY, PROPOSAL_KIND_PROPOSE_MEMORY, PROPOSAL_KIND_REGISTER_INTERACTION,
@@ -42,6 +41,7 @@ use crate::services::connectors::{
     ConnectorError, ConnectorTransport, DocumentConnector, NoNetworkConnectorTransport, ReqwestConnectorTransport,
     effective_microsoft_enabled, oauth,
 };
+use crate::services::rag::jobs::IndexRagSource;
 use crate::services::vault::{self, DOCUMENT_KINDS, ExternalSource, MAX_DOCUMENT_BYTES, NewDocument};
 
 use super::case_context::{CaseAccess, can_view_cases, resolve_case};

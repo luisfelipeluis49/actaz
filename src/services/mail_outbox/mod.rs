@@ -1,9 +1,11 @@
 //! Durable, encrypted e-mail outbox (#101), reusable by #176 (portal) and #222 (scheduled reports).
 
 mod delivery;
+mod job;
 mod rotation;
 
 pub use delivery::{ClaimedRow, DeliveryReport, claim_rows, deliver_batch, deliver_one};
+pub use job::DeliverMailOutbox;
 pub use rotation::rotate_encrypted_fields;
 
 use laravel::crypt;
@@ -107,11 +109,11 @@ pub async fn enqueue_in_tx(tx: &mut Transaction<'_>, mail: NewOutboxMail) -> lar
     .await
 }
 
-/// Enqueues an e-mail and dispatches [`crate::jobs::DeliverMailOutbox`] if a new row was inserted.
+/// Enqueues an e-mail and dispatches [`DeliverMailOutbox`] if a new row was inserted.
 pub async fn enqueue_and_dispatch(mail: NewOutboxMail) -> laravel::Result<Option<i64>> {
     let id = enqueue(mail).await?;
     if id.is_some() {
-        let _ = laravel::queue::dispatch(crate::jobs::DeliverMailOutbox::default()).await;
+        let _ = laravel::queue::dispatch(DeliverMailOutbox::default()).await;
     }
     Ok(id)
 }

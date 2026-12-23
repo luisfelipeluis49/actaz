@@ -3,7 +3,11 @@
 //! (inscrição suplementar) in other sections where the lawyer habitually practises.
 //! There is one section per state and one for the Distrito Federal: 27 in all.
 
-use crate::models::legal_case::BRAZILIAN_STATES;
+/// Federative units (UF).
+pub const BRAZILIAN_STATES: &[&str] = &[
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ",
+    "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+];
 
 /// The 27 OAB sections (seccionais), identified by their state code.
 pub const OAB_SECTIONS: &[&str] = BRAZILIAN_STATES;

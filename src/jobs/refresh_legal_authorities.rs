@@ -17,7 +17,7 @@ impl RefreshLegalAuthorities {
     }
 }
 
-#[job]
+#[job(name = "app::jobs::refresh_legal_authorities::RefreshLegalAuthorities")]
 impl RefreshLegalAuthorities {
     pub async fn handle(self) -> laravel::Result<()> {
         let config = laravel::config().section::<LegalAuthorities>().clone();

@@ -19,7 +19,7 @@ npx wrangler@4.177.0 secret put PDF_SERVICE_TOKEN < ~/pdf-service.token
 
 Give the app the Worker's address and the same token: see "PDF files" in [docs/deploy.md](../../docs/deploy.md). Without the secret the Worker refuses every request.
 
-Plan: the Free plan is for trials and the demo. It allows 10 ms of CPU per request and tolerates more only now and then, so larger or frequent documents answer 503. Production uses [AWS Lambda](../aws-pdf/README.md).
+Plan: Free. It allows 10 ms of CPU per request and tolerates more only now and then, so with this engine larger or frequent documents answer 503. That is enough for trials and the demo. For production the engine is replaced by blood-pdf ([#467](https://github.com/luisfelipeluis49/actaz/issues/467)).
 
 ## Run it locally
 

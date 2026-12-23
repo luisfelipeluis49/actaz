@@ -2,8 +2,7 @@ use laravel::auth::policy;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::User;
-use crate::services::reports;
+use crate::models::{User, report};
 
 #[model]
 pub struct Profile {
@@ -100,7 +99,7 @@ impl FirmUserPolicy {
 
     /// Management reports (#73): the page and its CSV exports need `relatorios.ver`.
     pub async fn view_reports(user: &User, firm_id: i64) -> bool {
-        FirmUser::user_has_permission(user.id, firm_id, reports::PERMISSION)
+        FirmUser::user_has_permission(user.id, firm_id, report::PERMISSION)
             .await
             .unwrap_or(false)
     }
@@ -108,14 +107,14 @@ impl FirmUserPolicy {
     /// The Financeiro tab (#73) also needs the finance read permission.
     pub async fn view_finance_reports(user: &User, firm_id: i64) -> bool {
         Self::view_reports(user, firm_id).await
-            && FirmUser::user_has_permission(user.id, firm_id, reports::FINANCE_PERMISSION)
+            && FirmUser::user_has_permission(user.id, firm_id, report::FINANCE_PERMISSION)
                 .await
                 .unwrap_or(false)
     }
 
     /// Jurimetrics (#71): the page and the Taxa de êxito report tab need `jurimetria.ver`.
     pub async fn view_jurimetrics(user: &User, firm_id: i64) -> bool {
-        FirmUser::user_has_permission(user.id, firm_id, reports::JURIMETRICS_PERMISSION)
+        FirmUser::user_has_permission(user.id, firm_id, report::JURIMETRICS_PERMISSION)
             .await
             .unwrap_or(false)
     }

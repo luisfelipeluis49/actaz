@@ -12,12 +12,8 @@ use serde_json::json;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::stagnation_alert::STATUS_OPEN;
 use crate::models::{LegalCase, LegalCasePolicy, StagnationAlert, StagnationAlertPolicy, User, record_activity};
-use crate::services::stagnation::{facts_of, sao_paulo_date};
+use crate::services::stagnation::{STALL_PERIODS_UPDATED_ACTION, facts_of, sao_paulo_date};
 use crate::services::stall_periods::{self, EnforcementDates, RegimeNote};
-
-/// Logged when these fields change. Excluded from the movement definition (`services::stagnation`): recording a
-/// milestone or a pending act is bookkeeping, not movement of the case, and must not reset the Art. 485 II count.
-pub const UPDATED_ACTION: &str = "legal_case.stall_periods_updated";
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -107,7 +103,7 @@ pub async fn update(
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),
-        UPDATED_ACTION,
+        STALL_PERIODS_UPDATED_ACTION,
         Some("LegalCase"),
         Some(legal_case.id),
         json!({ "fields": changed }),

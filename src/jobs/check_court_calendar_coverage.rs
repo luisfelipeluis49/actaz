@@ -8,7 +8,7 @@ use crate::services::calendar_refresh;
 #[derive(Queueable)]
 pub struct CheckCourtCalendarCoverage;
 
-#[job]
+#[job(name = "app::jobs::check_court_calendar_coverage::CheckCourtCalendarCoverage")]
 impl CheckCourtCalendarCoverage {
     pub async fn handle(self) -> laravel::Result<()> {
         let today = laravel::now().in_tz("America/Sao_Paulo")?.date();

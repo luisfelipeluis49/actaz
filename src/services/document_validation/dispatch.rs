@@ -1,4 +1,5 @@
 use super::*;
+use crate::events::DocumentValidationRequested;
 
 pub(super) fn content_part_for_document(mime_type: &str, bytes: &[u8]) -> Option<ContentPart> {
     if bytes.is_empty() || bytes.len() > DEFAULT_MAX_INLINE_BYTES {
@@ -142,15 +143,24 @@ async fn dispatch_if_ai_enabled(
     })
     .await?;
 
-    laravel::queue::dispatch(crate::jobs::ValidateDocumentRequirement {
+    request_validation(requirement, vault_document_id, user_id).await?;
+    Ok(ValidateDispatchOutcome::Queued)
+}
+
+/// The listener of this event queues the job.
+async fn request_validation(
+    requirement: &DocumentRequirement,
+    vault_document_id: i64,
+    user_id: Option<i64>,
+) -> laravel::Result<()> {
+    DocumentValidationRequested {
         firm_id: requirement.firm_id,
         user_id,
         requirement_id: requirement.id,
         vault_document_id,
-    })
-    .await?;
-
-    Ok(ValidateDispatchOutcome::Queued)
+    }
+    .dispatch()
+    .await
 }
 
 /// A validation result to persist together with the requirement status change.

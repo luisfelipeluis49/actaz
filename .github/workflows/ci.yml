@@ -113,6 +113,9 @@ jobs:
             - name: Every tests/*.rs is in the integration binary
               run: python3 scripts/check-test-modules.py
 
+            - name: No layer of src/ uses a higher one
+              run: python3 scripts/check-layers.py
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest

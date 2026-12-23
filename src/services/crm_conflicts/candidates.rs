@@ -4,20 +4,20 @@ use laravel::db::{self, query};
 use crate::models::legal_case::CaseText;
 
 #[derive(db::FromRow)]
-pub(super) struct Candidate {
-    pub(super) id: i64,
+pub struct Candidate {
+    pub id: i64,
     pub(super) contact_id: Option<i64>,
-    pub(super) name: Option<String>,
+    pub name: Option<String>,
     pub(super) name_key: Option<String>,
     pub(super) document_index: Option<String>,
-    pub(super) sealed: bool,
+    pub sealed: bool,
     former_name: Option<Encrypted<String>>,
     is_client: bool,
     sealed_text: Option<Encrypted<CaseText>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Source {
+pub enum Source {
     Contact,
     LeadOpponent,
     CaseOpponent,
@@ -71,7 +71,7 @@ impl Source {
     }
 }
 
-pub(super) async fn candidate_page(
+pub async fn candidate_page(
     source: Source,
     firm_id: i64,
     contact_id: i64,

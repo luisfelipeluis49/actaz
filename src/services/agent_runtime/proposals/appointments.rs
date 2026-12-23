@@ -1,8 +1,8 @@
 use laravel::validation::Validate;
 
 use super::*;
-use crate::http::handlers::agenda::appointments::{self, AppointmentForm};
 use crate::models::AppointmentPolicy;
+use crate::services::agenda::appointments::{self, AppointmentForm};
 
 /// An appointment for the person who approves it: one São Paulo day and two times of it.
 #[derive(Clone, Debug, Serialize, Deserialize)]

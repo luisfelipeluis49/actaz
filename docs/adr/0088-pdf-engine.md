@@ -1,6 +1,6 @@
 # ADR 0088: One PDF Module, Drawn by a lambda-pdf Worker, and Font-Aware PDF Text
 
-- **Status:** Accepted
+- **Status:** Accepted; engine and hosting replaced by the decision of 2026-12-23 (section 8)
 - **Date:** 2026-12-22
 - **Issue:** [#440](https://github.com/luisfelipeluis49/actaz/issues/440)
 - **Related:** [ADR 0066](0066-document-templates-clause-library.md) (drafts, amended here), [ADR 0047](0047-vault.md) (Vault), [ADR 0079](0079-court-filing-automation.md) (court filing)
@@ -111,13 +111,25 @@ Measured on 2026-12-22 against the deployed Worker on the Free plan, from Brazil
 | 530 to 630 Ki characters, two series at once | 2 of 6 answered; the others "exceeded resource limits" |
 
 The Cloudflare Free plan allows 10 ms of CPU per request and tolerates more only now and then, so it is for trials and
-the demo. On 2026-12-22 the owner decided against the Cloudflare Paid plan. Production runs the same handler on AWS
-Lambda (`deploy/aws-pdf`, #452) with a streaming Function URL on `arm64`, using the same published package and no change
-in the app.
+the demo. On 2026-12-22 the owner decided against the Cloudflare Paid plan. A version for AWS Lambda (#452) was built,
+never deployed, and removed on 2026-12-23 (section 8).
 
 If the renderer is down, invoices still have their print view and drafts can be generated later. To switch between
 hosts, change only `PDF_SERVICE_URL` and `PDF_SERVICE_TOKEN` on the web server: the handler uses standard `Request` and
 `Response`.
+
+### 8. 2026-12-23: blood-pdf replaces lambda-pdf, and no AWS
+
+The owner decided to use neither lambda-pdf nor AWS any more. The next engine is
+[blood-pdf](https://github.com/luisfelipeluis49/blood-pdf), which is in development. It has the same API, and its README
+reports about 1 ms of CPU for an invoice and 3 ms for a 12-page report, measured on a laptop. That would fit the 10 ms of
+the Cloudflare Free plan, so one Worker is enough. Nothing of this has been checked with ActaZ's documents yet.
+
+- **The change waits for a published release.** Until then the Worker runs the pinned lambda-pdf, for trials and the demo.
+- **The seam stays:** one module, the `PdfRenderer` trait, and the Worker's `POST /render`. The app does not change.
+- **To check before the switch** ([#467](https://github.com/luisfelipeluis49/actaz/issues/467)): a font for the Worker, since the engine brings none and PDF/A needs an
+  embedded one; PDF/A-2b with veraPDF; page numbers in the footer; long tables; reading the new files back for search;
+  and the markup limits of section 6.
 
 ## Consequences
 

@@ -11,6 +11,7 @@ use laravel::db;
 use crate::models::filing_proof::NewFilingProof;
 use crate::models::{Deadline, FilingProof, LegalCase, User};
 use crate::services::court_filing::{BoxFuture, FilingSubmissionResult};
+use crate::services::filing_proofs::FilingProofFiles;
 use crate::services::vault::{self, NewDocument};
 
 const MAX_SCREENSHOT_BYTES: usize = 5 * 1024 * 1024;

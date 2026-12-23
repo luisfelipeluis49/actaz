@@ -6,7 +6,8 @@ sent to LLMs or exposed in error messages. Architecture: ADR 0014, amended by AD
 and ADR 0019 (retention and erasure). Retention periods: [retention.md](retention.md); processing activities:
 [ropa.md](ropa.md).
 
-Code: `src/models/legal_case.rs` (visibility helper, `CaseText`, sealing), `src/models/case_member.rs`,
+Code: `src/models/legal_case.rs` (visibility helper, `CaseText`, sealing), `src/services/case_sealing.rs` (everything
+else that follows a sealed case), `src/models/case_member.rs`,
 `src/models/court_credential.rs`, `src/models/sealed_case_view.rs`, `src/support/blind_index.rs`,
 `src/http/handlers/law/{cases, case_members, confidentiality, strict_seals, secrecy_liftings, case_releases,
 erasure_requests, court_credentials, court_credential_reveals}.rs`, `src/services/{retention, member_removal}.rs`, `src/console/sealed_keys.rs`, `resources/js/components/law/`,
