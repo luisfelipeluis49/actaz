@@ -13,9 +13,9 @@ use app::services::nfse::{
 use app::services::pdf::{self, FakePdfRenderer};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db;
+use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use serde_json::json;
 
 use super::lifecycle_and_http::{
     TAKER_CNPJ, current_confirmation, sao_paulo_simples_settings, setup_sao_paulo_simples_firm_and_emitted_invoice,
@@ -41,13 +41,10 @@ async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<
 #[laravel::test]
 async fn manual_http_form_allows_xml_only_without_number_and_date(app: Application) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let xml = b"<NFSe><infNFSe><nNFSe>900</nNFSe></infNFSe></NFSe>";
     app.patch(format!("/erp/financeiro/faturamento/{}/nsfe", fx.invoice_id))
         .acting_as(&fx.admin)
-        .json(json!({
-            "nsfe_number": "",
-            "nsfe_issued_on": "",
-            "nsfe_xml": "<NFSe><infNFSe><nNFSe>900</nNFSe></infNFSe></NFSe>"
-        }))
+        .attach("nsfe_xml", Attachment::from_data(xml.to_vec(), "nfse.xml"))
         .await
         .assert_redirect();
 
@@ -378,7 +375,7 @@ async fn assert_custody_gate_and_prod_env_on_lookup(
 #[tokio::test]
 async fn danfse_footer_matches_ptottrib_and_never_claims_ind_tot_trib_zero() {
     let renderer = FakePdfRenderer::new();
-    let _ = pdf::render(&renderer, build_danfse_pdf_document(&sample_danfse_view()))
+    let _ = pdf::render(&*renderer, build_danfse_pdf_document(&sample_danfse_view()))
         .await
         .expect("pdf");
     let html = &renderer.pages()[0].html;

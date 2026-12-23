@@ -2,11 +2,13 @@
 
 use std::sync::Arc;
 
-use app::models::{FirmUser, User};
+use crate::common::finance;
+use app::models::{Contact, FirmUser, LegalCase, User};
 use app::services::nfse::{
     self, FakeNfseProvider, NfseTransportError, QueryDpsOutcome, UpdateNfseSettingsInput,
     install_test_provider_for_firm,
 };
+use app::services::{invoicing, payments, timesheets};
 use laravel::crypt::{self, Encrypted};
 use laravel::db;
 use laravel::model::create;
@@ -15,7 +17,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::lifecycle_and_http::{
-    TAKER_CNPJ, TEST_CNPJ, current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
+    TAKER_CNPJ, TEST_CNPJ, current_confirmation, sao_paulo_simples_settings,
     setup_sao_paulo_simples_firm_and_emitted_invoice,
 };
 
@@ -266,28 +268,89 @@ async fn iss_rate_required_when_iss_positive_and_must_match_invoice_rounding(_ap
     )
     .update()
     .await?;
-    let inv_id = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2026-12-01", false).await?;
+    let inv_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id).await?;
+    let iss = db::query!("SELECT iss_cents FROM invoices WHERE id = {inv_id}")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(iss, Some(2_000), "2% ISS on R$ 1.000,00 must be R$ 20,00");
 
-    let mut base = non_simples_with_ibscbs(None);
-    nfse::save_settings(&fx.firm, &fx.admin, base.clone()).await?;
+    nfse::save_settings(&fx.firm, &fx.admin, non_simples_with_ibscbs(None)).await?;
     let p_missing = nfse::preview_for_invoice(fx.firm.id, inv_id).await?;
     assert!(!p_missing.can_issue);
     assert!(p_missing.blocking_issues.iter().any(|m| m.contains("alíquota de ISS")));
 
-    assert_iss_rate_change_blocks_and_realigns(&fx.firm, &fx.admin, inv_id, &mut base).await
+    assert_iss_rate_change_blocks_and_realigns(&fx.firm, &fx.admin, inv_id).await
+}
+
+async fn emit_company_invoice_for_iss_test(firm_id: i64, admin_id: i64) -> laravel::Result<i64> {
+    let (client_id, case_id) = create_company_client_and_case(firm_id, admin_id).await?;
+    let member_id = finance::member_id(firm_id, admin_id).await?;
+    payments::save_payer_document(firm_id, client_id, "cnpj", TAKER_CNPJ, member_id, admin_id).await?;
+    let entry_id = insert_company_time_entry(firm_id, member_id, case_id).await?;
+    let cat_id = finance::category(firm_id, "honorarios_contratuais").await?;
+    let draft_id = invoicing::create_draft(
+        firm_id,
+        client_id,
+        &[entry_id],
+        "2026-12-01",
+        false,
+        None,
+        None,
+        admin_id,
+    )
+    .await?;
+    invoicing::emit_with_input(
+        firm_id,
+        draft_id,
+        Some(cat_id),
+        Some("2026-12-30"),
+        Some("2026-12-22"),
+        admin_id,
+    )
+    .await?;
+    Ok(draft_id)
+}
+
+async fn create_company_client_and_case(firm_id: i64, admin_id: i64) -> laravel::Result<(i64, i64)> {
+    let client = create!(Contact::factory() {
+        firm_id: firm_id,
+        contact_type: "client",
+        status: "active",
+        name: "Empresa Tomadora Ltda",
+    })
+    .await?;
+    db::query!("UPDATE contacts SET is_company = TRUE WHERE id = {client.id}")
+        .update()
+        .await?;
+    let case = create!(LegalCase::factory() {
+        firm_id: firm_id,
+        contact_id: Some(client.id),
+        responsible_user_id: Some(admin_id),
+    })
+    .await?;
+    Ok((client.id, case.id))
+}
+
+async fn insert_company_time_entry(firm_id: i64, member_id: i64, case_id: i64) -> laravel::Result<i64> {
+    let desc = timesheets::encrypt_description("Honorarios empresariais")?;
+    Ok(db::query!(
+        "INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
+         VALUES ({firm_id},{member_id},{case_id},'2026-12-05',60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .expect("entry"))
 }
 
 async fn assert_iss_rate_change_blocks_and_realigns(
     firm: &app::models::Firm,
     admin: &User,
     inv_id: i64,
-    base: &mut UpdateNfseSettingsInput,
 ) -> laravel::Result<()> {
     db::query!("UPDATE firms SET iss_retention_bps = 500 WHERE id = {firm.id}")
         .update()
         .await?;
-    base.iss_rate_bps = Some(500);
-    nfse::save_settings(firm, admin, base.clone()).await?;
+    nfse::save_settings(firm, admin, non_simples_with_ibscbs(Some(500))).await?;
     let p_mismatch = nfse::preview_for_invoice(firm.id, inv_id).await?;
     assert!(!p_mismatch.can_issue, "#5: 2% invoice vs 5% settings must block");
     assert!(
@@ -299,8 +362,7 @@ async fn assert_iss_rate_change_blocks_and_realigns(
     db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {firm.id}")
         .update()
         .await?;
-    base.iss_rate_bps = Some(200);
-    nfse::save_settings(firm, admin, base.clone()).await?;
+    nfse::save_settings(firm, admin, non_simples_with_ibscbs(Some(200))).await?;
     assert!(nfse::preview_for_invoice(firm.id, inv_id).await?.can_issue);
     Ok(())
 }
@@ -348,13 +410,14 @@ async fn b2_claim_tx_refuses_manual_nsfe_recorded_after_preview_passed(_app: App
 
     let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
     let (commit_tx, commit_rx) = tokio::sync::oneshot::channel();
-    let holder = tokio::spawn(lock_invoice_then_write_manual_nsfe(fx.invoice_id, locked_tx, commit_rx));
+    let holder = laravel::task::spawn(lock_invoice_then_write_manual_nsfe(fx.invoice_id, locked_tx, commit_rx));
     locked_rx.await.expect("locked");
 
     let fake_c = fake.clone();
     let admin = fx.admin.clone();
     let (firm_id, inv_id) = (fx.firm.id, fx.invoice_id);
-    let issuer = tokio::spawn(async move { nfse::issue_for_invoice(firm_id, inv_id, &admin, &confirm, &fake_c).await });
+    let issuer =
+        laravel::task::spawn(async move { nfse::issue_for_invoice(firm_id, inv_id, &admin, &confirm, &fake_c).await });
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     let _ = commit_tx.send(());
 
