@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
-import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
+import { invoicingProps } from './support/invoicing-props.mjs';
 
 installDom();
 const React = await import('react');
