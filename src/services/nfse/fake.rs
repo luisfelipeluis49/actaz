@@ -9,8 +9,8 @@ use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, 
 
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
-    NfseEmissionPayload, NfseProvider, NfseTransportError, QueryCancellationOutcome, QueryCancellationRequest,
-    QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
+    NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
+    QueryCancellationRequest, QueryDpsOutcome, QueryDpsRequest, TestModeCapability,
 };
 use super::xml::{DpsPayload, build_dps_id, build_dps_xml, format_cents_decimal};
 
@@ -109,7 +109,8 @@ impl FakeNfseProvider {
     }
 
     pub fn sample_authorized(dps_id: &str, nfse_number: &str, issued_at: Timestamp) -> AuthorizedNote {
-        Self::sample_authorized_full(
+        Self::sample_authorized_for_env(
+            NfseEnvironment::Homologacao,
             dps_id,
             nfse_number,
             "11222333000181",
@@ -127,6 +128,26 @@ impl FakeNfseProvider {
         gross_cents: i64,
         issued_at: Timestamp,
     ) -> AuthorizedNote {
+        Self::sample_authorized_for_env(
+            NfseEnvironment::Homologacao,
+            dps_id,
+            nfse_number,
+            issuer_cnpj,
+            taker_doc,
+            gross_cents,
+            issued_at,
+        )
+    }
+
+    pub fn sample_authorized_for_env(
+        environment: NfseEnvironment,
+        dps_id: &str,
+        nfse_number: &str,
+        issuer_cnpj: &str,
+        taker_doc: &str,
+        gross_cents: i64,
+        issued_at: Timestamp,
+    ) -> AuthorizedNote {
         let num_pad = format!(
             "{:0>13}",
             nfse_number.chars().filter(char::is_ascii_digit).collect::<String>()
@@ -134,13 +155,14 @@ impl FakeNfseProvider {
         let access_key = format!("355030822{issuer_cnpj}{num_pad}26120000000010");
         let v_serv = format_cents_decimal(gross_cents);
         let taker_tag = if taker_doc.len() == 11 { "CPF" } else { "CNPJ" };
+        let tp_amb = environment.tp_amb();
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
 <infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe><dhProc>2026-12-22T14:31:00-03:00</dhProc>\
 <emit><CNPJ>{issuer_cnpj}</CNPJ><xNome>Escritorio Modelo</xNome></emit>\
 <valores><vLiq>{v_serv}</vLiq></valores>\
-<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"><tpAmb>2</tpAmb><dCompet>2026-12-01</dCompet>\
+<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"><tpAmb>{tp_amb}</tpAmb><dCompet>2026-12-01</dCompet>\
 <cLocEmi>3550308</cLocEmi><prest><CNPJ>{issuer_cnpj}</CNPJ><regTrib><opSimpNac>3</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>\
 <toma><{taker_tag}>{taker_doc}</{taker_tag}><xNome>Cliente Modelo Ltda</xNome></toma>\
 <serv><cServ><cTribNac>171401</cTribNac><xDescServ>Servicos advocaticios</xDescServ></cServ></serv>\
@@ -195,10 +217,15 @@ impl NfseProvider for FakeNfseProvider {
             environment: request.environment.as_db().to_owned(),
             signed_xml: request.signed_xml.to_owned(),
         });
+        let default_num = format!("{}", 1000 + state.emits.len());
         let resp = state.emit_queue.pop_front().unwrap_or_else(|| {
-            Ok(EmitDpsOutcome::Authorized(Self::sample_authorized(
+            Ok(EmitDpsOutcome::Authorized(Self::sample_authorized_for_env(
+                request.environment,
                 request.dps_id,
-                "1001",
+                &default_num,
+                "11222333000181",
+                "19131243000197",
+                100_000,
                 laravel::now().timestamp(),
             )))
         });

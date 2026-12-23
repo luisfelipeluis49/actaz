@@ -385,6 +385,10 @@ fn validate_enroll_input(input: &EnrollFirmCertInput) -> laravel::Result<()> {
 fn map_cert_open_error(err: CertificateError) -> laravel::Error {
     match err {
         CertificateError::WrongPassword => invalid("pin", "Senha do certificado .pfx/.p12 incorreta."),
+        CertificateError::Busy => invalid(
+            "pfx",
+            "O servidor está ocupado validando outros certificados no momento. Tente novamente em alguns segundos.",
+        ),
         CertificateError::PfxTooLarge { .. } => invalid("pfx", "Arquivo .pfx/.p12 excede o limite de 64 KB."),
         CertificateError::UnsupportedPfxAlgorithm => {
             invalid("pfx", "Algoritmo de criptografia do arquivo .pfx/.p12 não suportado.")

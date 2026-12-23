@@ -2,6 +2,7 @@
 //! validate-only mode, key rotation, and member-removal tests for NFS-e (#439, ADR 0086).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use app::services::certificates::SecretBytes;
@@ -29,17 +30,20 @@ pub(super) struct NfseFixture {
     pub cert_id: i64,
 }
 
-pub(super) async fn seeded_firm_and_admin() -> laravel::Result<(Firm, User)> {
-    let firm = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await?;
-    let admin = finance::user("admin").await?;
-    Ok((firm, admin))
-}
+static NEXT_TEST_FIRM_ID: AtomicI64 = AtomicI64::new(10_000);
 
-async fn create_other_firm_admin() -> laravel::Result<(Firm, User)> {
+pub(super) async fn seeded_firm_and_admin() -> laravel::Result<(Firm, User)> {
+    let next_id = NEXT_TEST_FIRM_ID.fetch_add(1, Ordering::Relaxed);
+    db::query!("SELECT setval('firms_id_seq', {next_id}, false)")
+        .statement()
+        .await?;
     let firm = create!(Firm::factory() {}).await?;
+    db::query!(
+        "UPDATE firms SET legal_form = 'sociedade', tax_regime = 'simples_nacional', iss_fixo = FALSE WHERE id = {firm.id}"
+    )
+    .update()
+    .await?;
+    let firm = Firm::query().filter(Firm::id.eq(firm.id)).first_or_fail().await?;
     let admin = create!(User::factory() {}).await?;
     let profile_id = db::query!("SELECT id FROM profiles WHERE name = 'Administrator' LIMIT 1")
         .scalar::<i64>()
@@ -52,10 +56,32 @@ async fn create_other_firm_admin() -> laravel::Result<(Firm, User)> {
         active: true,
     })
     .await?;
+    db::query!(
+        "INSERT INTO finance_categories (firm_id, code, name, nature)
+         VALUES ({firm.id}, 'honorarios_contratuais', 'Honorários Contratuais', 'receita')"
+    )
+    .insert()
+    .await?;
     Ok((firm, admin))
 }
 
-async fn emit_test_invoice(firm_id: i64, admin_id: i64) -> laravel::Result<i64> {
+async fn insert_billable_time_entry(firm_id: i64, member_id: i64, case_id: i64) -> laravel::Result<i64> {
+    let desc = timesheets::encrypt_description("Honorarios advocaticios")?;
+    Ok(db::query!(
+        "INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
+         VALUES ({firm_id},{member_id},{case_id},'2026-12-05',60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .expect("time entry"))
+}
+
+pub(super) async fn emit_test_invoice_with_opts(
+    firm_id: i64,
+    admin_id: i64,
+    competence_month: &str,
+    public_body_payer: bool,
+) -> laravel::Result<i64> {
     let client = create!(Contact::factory() {
         firm_id: firm_id,
         contact_type: "client",
@@ -71,21 +97,14 @@ async fn emit_test_invoice(firm_id: i64, admin_id: i64) -> laravel::Result<i64> 
     .await?;
     let member_id = finance::member_id(firm_id, admin_id).await?;
     payments::save_payer_document(firm_id, client.id, "cnpj", TAKER_CNPJ, member_id, admin_id).await?;
-    let desc = timesheets::encrypt_description("Honorarios advocaticios")?;
-    let entry_id = db::query!(
-        "INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
-         VALUES ({firm_id},{member_id},{case.id},'2026-12-05',60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?
-    .expect("time entry");
+    let entry_id = insert_billable_time_entry(firm_id, member_id, case.id).await?;
     let category_id = finance::category(firm_id, "honorarios_contratuais").await?;
     let draft_id = invoicing::create_draft(
         firm_id,
         client.id,
         &[entry_id],
-        "2026-12-01",
-        false,
+        competence_month,
+        public_body_payer,
         None,
         None,
         admin_id,
@@ -138,7 +157,7 @@ pub(super) async fn current_confirmation(firm_id: i64, invoice_id: i64) -> larav
 
 pub(super) async fn setup_sao_paulo_simples_firm_and_emitted_invoice() -> laravel::Result<NfseFixture> {
     let (firm, admin) = seeded_firm_and_admin().await?;
-    let invoice_id = emit_test_invoice(firm.id, admin.id).await?;
+    let invoice_id = emit_test_invoice_with_opts(firm.id, admin.id, "2026-12-01", false).await?;
     nfse::save_settings(&firm, &admin, sao_paulo_simples_settings()).await?;
     nfse::set_firm_cert_custody(&firm, &admin, true, true).await?;
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "FirmSecret#2026");
@@ -212,7 +231,7 @@ async fn firm_ecnpj_revocation_purges_secrets_blocks_cross_tenant_and_keeps_logs
     _app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin) = seeded_firm_and_admin().await?;
-    let (other_firm, other_admin) = create_other_firm_admin().await?;
+    let (other_firm, other_admin) = seeded_firm_and_admin().await?;
     nfse::set_firm_cert_custody(&firm, &admin, true, true).await?;
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "Pin#1");
     let enrolled = nfse::enroll_firm_ecnpj(&firm, &admin, cert_input("e-CNPJ", pfx.pfx_bytes, "Pin#1")).await?;
@@ -347,7 +366,7 @@ async fn assert_danfse_xml_and_cross_tenant(app: &Application, admin: &User, inv
     xml_resp.assert_ok();
     assert!(xml_resp.text().contains("<NFSe "));
 
-    let (_, other_admin) = create_other_firm_admin().await?;
+    let (_, other_admin) = seeded_firm_and_admin().await?;
     app.get(format!("/erp/financeiro/faturamento/{invoice_id}/nfse/xml"))
         .acting_as(&other_admin)
         .await

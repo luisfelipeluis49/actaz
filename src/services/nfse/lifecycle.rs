@@ -178,6 +178,26 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
     Ok(())
 }
 
+/// Scrubs personal taker data and XML payloads on `nfse_documents` once a contact passes fiscal
+/// retention and is erased by `crm_retention::process` (L3).
+pub async fn scrub_contact_on_erasure(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE nfse_documents d
+         SET taker_document_digits = NULL,
+             dps_xml_encrypted = NULL,
+             authorized_xml_encrypted = NULL,
+             cancellation_xml_encrypted = NULL,
+             cancellation_reason_encrypted = NULL,
+             updated_at = NOW()
+         FROM invoices i
+         WHERE d.firm_id = {firm_id} AND i.firm_id = d.firm_id
+           AND i.id = d.invoice_id AND i.client_contact_id = {contact_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 /// Blocks cancelling an invoice while a PRODUCTION automated NFS-e is active (`preparada`, `enviando`,
 /// `autorizada`, `incerta`, `nao_localizada`, or `cancelando`) so accounting and fiscal records never drift (B4, H2, H3).
 /// Test-environment (`homologacao`) notes have no fiscal validity and never block cancelling a real invoice.

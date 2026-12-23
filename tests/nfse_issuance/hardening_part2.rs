@@ -14,7 +14,8 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 use super::lifecycle_and_http::{
-    current_confirmation, sao_paulo_simples_settings, setup_sao_paulo_simples_firm_and_emitted_invoice,
+    current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
+    setup_sao_paulo_simples_firm_and_emitted_invoice,
 };
 
 async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
@@ -118,18 +119,12 @@ async fn tax_consistency_and_ibscbs_guards_block_contradictions_and_open_2027_or
     nfse::save_settings(&fx.firm, &fx.admin, non_simples_settings(true)).await?;
     assert!(nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?.can_issue);
 
-    db::query!("UPDATE invoices SET public_body_payer = TRUE WHERE id = {fx.invoice_id}")
-        .update()
-        .await?;
-    let p_gov = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    let gov_inv = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2026-12-01", true).await?;
+    let p_gov = nfse::preview_for_invoice(fx.firm.id, gov_inv).await?;
     assert!(!p_gov.can_issue && p_gov.blocking_issues.iter().any(|m| m.contains("E0903")));
 
-    db::query!(
-        "UPDATE invoices SET public_body_payer = FALSE, competence_month = '2027-01-01' WHERE id = {fx.invoice_id}"
-    )
-    .update()
-    .await?;
-    let p_2027 = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    let inv_2027 = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2027-01-01", false).await?;
+    let p_2027 = nfse::preview_for_invoice(fx.firm.id, inv_2027).await?;
     assert!(!p_2027.can_issue && p_2027.blocking_issues.iter().any(|m| m.contains("2027")));
     Ok(())
 }

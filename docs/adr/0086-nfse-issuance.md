@@ -72,6 +72,8 @@ Every claim below cites its official source, URL, and access date (`2026-12-22`)
 - Portal da NFS-e, *Documentação Atual (Produção)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (modified 2026-12-18).
 - Portal da NFS-e, *Esquemas XSD v1.01* (`esquemas-xsd-v1.01-20260209.zip`) and *v1.02* (`esquemas-xsd-v1.02-20261208.zip`): `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip` and `.../esquemas-xsd-v1.02-20261208.zip`.
 - Portal da NFS-e, *Anexo I (DPS/NFS-e v1.01)*, *Anexo II (Eventos v1.01)*, *Anexo B (NBS2/Lista Nacional v1.01)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/`.
+- SE/CGNFS-e, *Nota Técnica nº 007 — Reforma Tributária / PIS, COFINS, CSLL e IBS/CBS, v1.0 (2026-02-07)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-007-se-cgnfse-v1-0.pdf/@@download/file` (accessed 2026-12-22) — governs withheld federal contributions (`<vRetCSLL>` holds the summed withheld PIS/COFINS/CSLL when paired with `<piscofins><CST>00</CST><tpRetPisCofins>3</tpRetPisCofins></piscofins>`; `<vPis>`/`<vCofins>` are strictly own-tax debits and must never carry withheld taxes).
+- SE/CGNFS-e, *Nota Técnica nº 009 — Layout v1.02 / IBS-CBS (2026)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (accessed 2026-12-22) — together with `Anexo I` rules `E0712`/`E0713`, `E0959` (`cClassTrib` prefix matches `CST`), and `E0903` (government purchases require `tpEnteGov`/`tpOper`).
 - SE/CGNFS-e, *Nota Técnica nº 008 — Especificações Técnicas do DANFSe, v1.03.01 (2026-12-15)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf`.
 - Portal da NFS-e, *Manual dos Contribuintes — API ADN v1.1 (2026-11-03)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf`.
 - Prefeitura de São Paulo, *Manual de Utilização Web Service NFS-e, Versão 3.4.2 (2026-12-18)*: `https://notadomilhao.sf.prefeitura.sp.gov.br/manuais-reforma-tributaria/` (`https://notadomilhao.sf.prefeitura.sp.gov.br/wp-content/uploads/2026/12/NFe_Web_Service-1.pdf`).
@@ -113,7 +115,7 @@ Both initial providers sit behind the same provider-agnostic `NfseProvider` trai
 
 Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate operations, ActaZ introduces a pure-Rust shared module `src/services/certificates/` (no OpenSSL; Cranelift-compatible; sharing `SecretBytes` / `SecretKey32` / volatile wiping with `src/services/court_filing/credentials/crypto.rs`):
 - Open PKCS#12 (`.pfx`/`.p12`) in a single pass with our own budgeted decoder (`pfx_decode.rs` + `pfx_pbe.rs`, replacing `p12-keystore::Pkcs12Archive::from_pkcs12` in production so no bag is decrypted twice and inner bags cannot bypass limits):
-  - **Pre-queue size cap & backpressure:** checks the 64 KiB file cap before waiting, bounds waiting callers (`MAX_PFX_WAITERS = 4`, returning `Busy` when full), and moves an owned 1-at-a-time per-process semaphore permit into `spawn_blocking` so cancelling a caller request never releases the permit while CPU work is still running (synchronous `open_sync` is private to the module).
+  - **Pre-queue size cap & backpressure:** checks the 64 KiB file cap before waiting, bounds waiting callers (`MAX_PFX_WAITERS = 8`, returning `Busy` when full), and moves an owned 1-at-a-time per-process semaphore permit into `spawn_blocking` so cancelling a caller request never releases the permit while CPU work is still running (synchronous `open_sync` is private to the module).
   - **Strict allowlist & single cumulative KDF budget:** accepts only `Data` / `EncryptedData` in `AuthenticatedSafe` and only `keyBag`, `pkcs8ShroudedKeyBag`, X.509 `certBag`, and zero-cost `crlBag` in `SafeContents` (refusing `secretBag`, nested `safeContentsBag`, and unknown OIDs at top level and inside decrypted `EncryptedData`); allows only PBES2+PBKDF2 and legacy ICP-Brasil PKCS#12 PBES1 (refusing `scrypt` and other algorithms); charges every derivation (MAC, outer `EncryptedData`, and inner `pkcs8ShroudedKeyBag`, with PBES1 charged twice for key+IV) against a single cumulative budget (300,000 per derivation, 600,000 total per file).
   - **Key/chain/shape verification:** matches the RSA private key's SPKI against the leaf certificate's SPKI, orders `chain_der` by `issuer -> subject` (`intermediate(s) -> root`) while omitting unrelated certificates, checks X.509 v3 end-entity shape (`BasicConstraints.ca = false`, `KeyUsage::DigitalSignature`), validity dates, and ICP-Brasil SAN OtherName CPF (`2.16.76.1.3.1`) / numeric or alphanumeric CNPJ (`2.16.76.1.3.3`); returns typed errors carrying only kind/position (never passwords, XML text, or Ids).
   - **Scope of check:** ActaZ validates shape, key match, owner tax ID, and validity dates — it does **not** verify the ICP-Brasil CA signature chain or CRL/OCSP revocation, which are verified by the receiving tax authority or court portal.
@@ -136,22 +138,47 @@ Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate ope
 - **Human-only after preview:** Only an authorized human with `finance.manage` may issue an NFS-e from an emitted (`status = 'emitida'`) invoice after reviewing a tax-field preview (gross fees excluding reimbursable expenses, service code, regime, ISS fixed/retention status, IRRF/CSRF, customer CPF/CNPJ). Never automatic; never exposed to `src/services/agents/`.
 - **Deterministic DPS identifier & state machine (`nfse_documents`):**
   - Each invoice receives a deterministic, firm-scoped sequential `(dps_series, dps_number)` and 45-char `dps_id` (`DPS` + 7-digit IBGE + `2` + 14-digit firm CNPJ + 5-digit series + 15-digit number), unique per `(firm_id, dps_id)`.
-  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `cancelada`.
-  - Atomic claims under `SELECT ... FOR UPDATE` prevent concurrent double-sending.
-  - On network timeout, ambiguous transport error, non-business HTTP 4xx (401/408/409/429), or a **duplicate-identifier rejection** (e.g. Sefin `E0014` or São Paulo duplicate RPS), the document transitions to **`incerta`** — re-issuing with a new number is blocked; the only permitted remote action is **consulting the provider by `dps_id`** (`GET /dps/{id}` → `GET /nfse/{chaveAcesso}`, or `ConsultaNFe` by `ChaveRPS` for São Paulo) to resolve the outcome:
-    - If the provider returns the authorized note (and its signed XML matches our `dps_id`, issuer, taker, and amount), the document transitions to `autorizada`.
-    - If the provider returns `404 NotFound` on `/dps/{id}` (or not found in `ConsultaNFe`), the first POST may still be in flight; allocating a new DPS/RPS number would risk issuing two NFS-e for one invoice. Therefore, `404 NotFound` keeps the attempt active for a **same-identifier resend** of the exact stored signed XML (`(dps_series, dps_number, dps_id)` / `ChaveRPS`); if the first POST succeeds late, the resend receives a duplicate-identifier response and returns to `incerta` + lookup to adopt that single authorized note.
+  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `nao_localizada`, `cancelando`, `cancelada`, `validada_teste`.
+  - The active uniqueness index is scoped per `(firm_id, invoice_id, environment)` across `('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')`, so test-environment (`homologacao`) notes never block a production note and never write to `invoices.nsfe_*`.
+  - Atomic claims under `SELECT ... FOR UPDATE` bind the human confirmation snapshot (`environment`, `settings_revision`, and invoice tax amounts) and enforce optimistic `revision` checks on every state transition.
+  - Stale in-flight recovery: `enviando` rows older than 120s auto-promote to `incerta` for provider lookup; stale `preparada` rows resume with the exact same `dps_id`.
+  - On network timeout, ambiguous transport error, non-business HTTP 4xx (401/403/408/409/429), or a **duplicate-identifier rejection** (e.g. Sefin `E0014` or São Paulo duplicate RPS), the document transitions to **`incerta`** — re-issuing with a new number is blocked; the only permitted remote action is **consulting the provider by `dps_id`** using the document's own `provider`, `environment`, and `issuer_cnpj`:
+    - If the provider returns an authorized note, ActaZ verifies its XML matches `dps_id`, `issuer_cnpj`, taker CPF/CNPJ, and exact `vServ` cents before adopting (`autorizada`); a mismatch keeps `incerta` with `CONFLITO_NOTA` so another system's note is never adopted.
+    - If the provider returns `404 NotFound` on `/dps/{id}` (or not found in `ConsultaNFe`), the attempt moves to **`nao_localizada`** (still active in guards and unique index). The human may resend the **exact stored signed XML** (`(dps_series, dps_number, dps_id)`) only while provider, environment, and issuer CNPJ are unchanged; if the first POST succeeded late, the duplicate response returns to `incerta` + lookup.
     - If the lookup itself times out or `/nfse/{chave}` returns 404 after `/dps` returned a key, the document stays `incerta`.
-  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection returned by the tax authority (never after a timeout, `404 NotFound`, or duplicate-identifier error). Same rule applies to São Paulo RPS numbers.
-  - Authorized NFS-e XML and cancellation event XML are stored encrypted (`Encrypted<String>`, rotated by `sealed:rotate-keys`). Rejections are mapped to plain pt-BR messages with actionable fix guidance.
+  - Cancellation moves `autorizada -> cancelando` before calling the provider; a lost cancellation response stays in `cancelando` and reconciles via `GET /nfse/{chave}/eventos` (`Cancelled -> cancelada`, `NotFound -> autorizada`).
+  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection (`rejeitada`), a validate-only dry run (`validada_teste`), or a confirmed cancellation (`cancelada`).
+  - Authorized NFS-e XML and cancellation event XML are stored encrypted (`Encrypted<String>`, rotated by `sealed:rotate-keys`), and the printable DANFSe is parsed directly from the stored authorized XML. Rejections are mapped to plain pt-BR messages with actionable fix guidance.
 
-### 6. Amendment to ADR 0039 (Recording & Cancellation Coordination)
+```mermaid
+stateDiagram-v2
+    [*] --> preparada : claim_emission_slot (FOR UPDATE)
+    preparada --> preparada : stale (>120s) resume same dps_id
+    preparada --> enviando : store signed XML
+    enviando --> autorizada : 200 + XML identity verified
+    enviando --> validada_teste : ValidateOnly dry-run OK
+    enviando --> rejeitada : explicit business 4xx (not E0014)
+    enviando --> incerta : timeout / 5xx / 401-429 / E0014 / stale >120s
+    incerta --> autorizada : query Found + XML identity verified
+    incerta --> incerta : query timeout / 404 on /nfse / identity conflict
+    incerta --> nao_localizada : query 404 on /dps
+    nao_localizada --> enviando : human resends exact stored signed XML
+    autorizada --> cancelando : begin_cancellation
+    cancelando --> cancelada : cancel OK or event e101101 found
+    cancelando --> autorizada : cancel rejected or event not found
+    rejeitada --> [*] : new dps_id allowed
+    validada_teste --> [*] : new dps_id allowed
+    cancelada --> [*] : reissue allowed (history preserved)
+```
 
-This ADR amends [ADR 0039](0039-consolidated-invoicing.md) in two narrow ways:
-1. **Authorized NFS-e synchronization to `invoices`:** While manual `PATCH /erp/financeiro/faturamento/{id}/nsfe` remains write-once (blocking changes once any manual or authorized NFS-e is recorded), ActaZ's own issuance service writes the authorized `nsfe_number`, `nsfe_issued_on`, and encrypted `nsfe_xml_encrypted` into `invoices` atomically when `nfse_documents` transitions to `autorizada` (inside `actaz.invoice_nsfe_write = 'on'`), and blocks manual `PATCH .../nsfe` while an automated NFS-e is active (`enviando`, `incerta`, `autorizada`).
-2. **Invoice + NFS-e cancellation alignment (no silent drift):**
-   - An emitted invoice with an NFS-e in `enviando` or `incerta` **cannot be cancelled** until the uncertain submission is resolved via provider lookup.
-   - An emitted invoice with an **`autorizada`** NFS-e **cannot be cancelled independently** in ActaZ without first cancelling the NFS-e at the tax authority (via `e101101` with `cMotivo` + `xMotivo`, 15–255 chars) — or, if the municipal cancellation deadline has expired (`E0822`), recording the administrative fiscal-analysis/substitution workflow explicitly so accounting and fiscal records never drift silently.
+### 6. Amendment to ADR 0039 (Recording, Production Mirror & Cancellation Coordination)
+
+This ADR amends [ADR 0039](0039-consolidated-invoicing.md) in three narrow ways:
+1. **Production-only synchronization to `invoices`:** `homologacao` notes are tagged **"SEM VALOR FISCAL"** everywhere (UI and PDF) and **never** touch `invoices.nsfe_*`. For `producao` notes, while manual `PATCH /erp/financeiro/faturamento/{id}/nsfe` remains write-once (and refuses if a manual note or active production automated NFS-e exists — symmetrically, automated preview and claim refuse if `invoices.nsfe_*` is already occupied), ActaZ's issuance service mirrors the authorized `nsfe_number`, `nsfe_issued_on`, and encrypted `nsfe_xml_encrypted` into `invoices` atomically when a `producao` row in `nfse_documents` transitions to `autorizada` (inside `actaz.invoice_nsfe_write = 'on'`).
+2. **Guarded cancel-then-reissue mirror replacement:** `nfse_documents` is the immutable history table; `invoices.nsfe_*` mirrors only the current valid production note. The `guard_invoice_immutable()` trigger allows clearing `invoices.nsfe_*` ONLY inside `actaz.invoice_nsfe_replace = 'on'` when a confirmed `cancelada` production row exists in `nfse_documents` for that invoice and old note number and no `autorizada` production row remains with that number — enabling safe cancel-then-reissue while keeping manual ADR 0039 records strictly write-once.
+3. **Invoice + NFS-e cancellation alignment (no silent drift):**
+   - An emitted invoice with a `producao` NFS-e in `preparada`, `enviando`, `incerta`, `nao_localizada`, or `cancelando` **cannot be cancelled** until resolved via provider lookup.
+   - An emitted invoice with an **`autorizada`** `producao` NFS-e **cannot be cancelled independently** in ActaZ without first cancelling the NFS-e at the tax authority (via `e101101` with `cMotivo` + `xMotivo`, 15–255 chars) — or, if the municipal cancellation deadline has expired (`E0822`), recording the administrative fiscal-analysis/substitution workflow explicitly so accounting and fiscal records never drift silently.
    - Once the NFS-e reaches `cancelada`, cancelling the ActaZ invoice proceeds under ADR 0039's existing guards (no active settlements, cancelling linked receivables, releasing time/expense reservations).
    - The invoicing UI explains the municipal deadline rule, valid statutory reasons (`Erro na Emissão`, `Serviço não Prestado`, `Outros`), and replacement (`Substituição`) before cancellation.
 

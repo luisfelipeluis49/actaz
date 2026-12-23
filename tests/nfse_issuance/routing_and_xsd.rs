@@ -187,7 +187,7 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
 
     let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1);
     assert_eq!(sn_id.len(), 45);
-    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0)));
+    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0))).expect("sn xml");
     let sn_signed = sign_xml_enveloped(&cert, &sn_xml, &sn_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sn");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sn_signed);
 
@@ -203,7 +203,7 @@ fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
         cst: "000".to_owned(),
         c_class_trib: "000001".to_owned(),
     });
-    let lp_xml = build_dps_xml(&lp_payload);
+    let lp_xml = build_dps_xml(&lp_payload).expect("lp xml");
     assert!(
         lp_xml.contains("<vRetCSLL>465.00</vRetCSLL>"),
         "H7: CSRF sum in vRetCSLL"
@@ -215,7 +215,7 @@ fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &lp_signed);
 
     let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3);
-    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0)));
+    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0))).expect("sup xml");
     assert!(!sup_xml.contains("<pAliq>") && sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
     let sup_signed = sign_xml_enveloped(cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sup_signed);

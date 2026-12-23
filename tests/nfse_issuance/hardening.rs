@@ -95,7 +95,15 @@ async fn recovered_note_with_mismatched_identity_is_refused_with_conflito_nota(
 async fn manual_recorded_nsfe_blocks_preview_and_claim_in_production(_app: Application) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
     enable_production(&fx.firm, &fx.admin).await?;
-    invoicing::record_nsfe(fx.firm.id, fx.invoice_id, "MANUAL-77", "2026-12-22", None, fx.admin.id).await?;
+    invoicing::update_nsfe(
+        fx.firm.id,
+        fx.invoice_id,
+        Some("MANUAL-77"),
+        Some("2026-12-22"),
+        None,
+        fx.admin.id,
+    )
+    .await?;
 
     let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     assert!(!preview.can_issue, "B2: preview must block when manual NFS-e exists");

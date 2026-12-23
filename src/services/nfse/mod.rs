@@ -36,6 +36,7 @@ pub use issuance::{PreviewConfirmation, issue_for_invoice};
 pub use issuance_actions::{cancel_authorized, reconcile_uncertain};
 pub use lifecycle::{
     ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx, pseudonymize_member_in, rotate_encrypted_fields,
+    scrub_contact_on_erasure,
 };
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,

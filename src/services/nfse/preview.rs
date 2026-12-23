@@ -11,7 +11,7 @@ use crate::support::br_documents::format_cnpj;
 
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::danfse::DanfseView;
-use super::issuance_queries::recover_stale_sending_for_invoice;
+use super::issuance_queries::{STALE_INFLIGHT_SECS, recover_stale_sending_for_invoice};
 use super::note_verify::parse_danfse_from_authorized_xml;
 use super::provider::TestModeCapability;
 use super::routing::{NfseProviderKind, ProviderRoute};
@@ -81,7 +81,6 @@ pub(crate) struct InvoiceForNfse {
     pub client_contact_id: i64,
     pub status: String,
     pub invoice_number: Option<String>,
-    pub issued_on: Option<String>,
     pub competence_month: String,
     pub service_description: Option<Encrypted<String>>,
     pub public_body_payer: bool,
@@ -133,8 +132,10 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     )
     .await?;
     let env_doc = latest_doc_for_invoice_env(firm_id, invoice_id, &settings.environment).await?;
-    let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada");
-    let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), env_doc.as_ref());
+    let stale_prepared = is_stale_prepared_doc(firm_id, env_doc.as_ref()).await?;
+    let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada") || stale_prepared;
+    let doc_for_guard = if stale_prepared { None } else { env_doc.as_ref() };
+    let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
     Ok(assemble_preview(
         &inv,
         &settings,
@@ -271,7 +272,7 @@ pub(crate) async fn load_emitted_invoice(firm_id: i64, invoice_id: i64) -> larav
 async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> laravel::Result<InvoiceForNfse> {
     db::query!(
         "SELECT i.id, i.client_contact_id, i.status, i.invoice_number,
-                i.issued_on::text AS issued_on, i.competence_month::text AS competence_month,
+                i.competence_month::text AS competence_month,
                 i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
                 i.irrf_cents, i.csrf_cents, i.iss_cents,
                 (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
@@ -342,6 +343,19 @@ pub(crate) async fn latest_doc_for_invoice_env(
     )
     .select_one_as::<NfseDocumentSummary>()
     .await
+}
+
+async fn is_stale_prepared_doc(firm_id: i64, doc: Option<&NfseDocumentSummary>) -> laravel::Result<bool> {
+    let Some(existing) = doc.filter(|d| d.status == "preparada") else {
+        return Ok(false);
+    };
+    let stale = db::query!(
+        "SELECT (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision))
+         FROM nfse_documents WHERE firm_id = {firm_id} AND id = {existing.id}"
+    )
+    .scalar::<bool>()
+    .await?;
+    Ok(stale.unwrap_or(false))
 }
 
 pub(crate) fn resolved_service_description(inv: &InvoiceForNfse) -> String {
