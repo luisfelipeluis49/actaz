@@ -11,7 +11,7 @@ pub struct TranscribeVaultDocument {
     pub document_id: i64,
 }
 
-#[job]
+#[job(name = "app::jobs::transcribe_vault_document::TranscribeVaultDocument")]
 impl TranscribeVaultDocument {
     pub async fn handle(self) -> laravel::Result<()> {
         let config = laravel::config();

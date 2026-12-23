@@ -17,7 +17,7 @@ impl Default for DeliverMailOutbox {
     }
 }
 
-#[job]
+#[job(name = "app::jobs::deliver_mail_outbox::DeliverMailOutbox")]
 impl DeliverMailOutbox {
     pub async fn handle(self) -> laravel::Result<()> {
         mail_outbox::deliver_batch(self.limit.clamp(1, 200)).await?;

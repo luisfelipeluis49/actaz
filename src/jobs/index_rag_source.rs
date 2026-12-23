@@ -13,7 +13,7 @@ pub struct IndexRagSource {
     pub source_id: i64,
 }
 
-#[job]
+#[job(name = "app::jobs::index_rag_source::IndexRagSource")]
 impl IndexRagSource {
     pub async fn handle(self) -> laravel::Result<()> {
         let config = laravel::config();

@@ -127,3 +127,47 @@ pub use refresh_federal_legislation::RefreshFederalLegislation;
 mod sweep_stalled_filing_submissions;
 
 pub use sweep_stalled_filing_submissions::SweepStalledFilingSubmissions;
+
+#[cfg(test)]
+mod tests {
+    use laravel::queue::Job;
+
+    use super::*;
+
+    /// These jobs were first queued under the path of their type, and that name is in every stored payload. It stays
+    /// the same wherever the code moves.
+    #[test]
+    fn names_taken_from_a_path_do_not_follow_the_code() {
+        let names = [
+            CheckCourtCalendarCoverage::NAME,
+            DeliverMailOutbox::NAME,
+            DetectStagnation::NAME,
+            ImportTjspCalendar::NAME,
+            IndexRagSource::NAME,
+            RefreshFederalLegislation::NAME,
+            RefreshLegalAuthorities::NAME,
+            SendDailyNotificationDigests::NAME,
+            SendScheduledReports::NAME,
+            SweepDeadlineReminders::NAME,
+            SweepHearingReminders::NAME,
+            TranscribeVaultDocument::NAME,
+        ];
+        assert_eq!(
+            names,
+            [
+                "app::jobs::check_court_calendar_coverage::CheckCourtCalendarCoverage",
+                "app::jobs::deliver_mail_outbox::DeliverMailOutbox",
+                "app::jobs::detect_stagnation::DetectStagnation",
+                "app::jobs::import_tjsp_calendar::ImportTjspCalendar",
+                "app::jobs::index_rag_source::IndexRagSource",
+                "app::jobs::refresh_federal_legislation::RefreshFederalLegislation",
+                "app::jobs::refresh_legal_authorities::RefreshLegalAuthorities",
+                "app::jobs::send_daily_notification_digests::SendDailyNotificationDigests",
+                "app::jobs::send_scheduled_reports::SendScheduledReports",
+                "app::jobs::sweep_deadline_reminders::SweepDeadlineReminders",
+                "app::jobs::sweep_hearing_reminders::SweepHearingReminders",
+                "app::jobs::transcribe_vault_document::TranscribeVaultDocument",
+            ]
+        );
+    }
+}
