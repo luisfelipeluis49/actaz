@@ -158,6 +158,7 @@ function buildEmitPayload(preview: NfsePreview) {
         iss_cents: preview.iss_cents,
         irrf_cents: preview.irrf_cents,
         csrf_cents: preview.csrf_cents,
+        taker_digest: preview.taker_digest,
     };
 }
 

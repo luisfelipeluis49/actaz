@@ -231,7 +231,7 @@ fn expected_from_doc(doc: &StoredDocRow) -> ExpectedNoteIdentity<'_> {
     ExpectedNoteIdentity {
         dps_id: &doc.dps_id,
         issuer_cnpj: &doc.issuer_cnpj,
-        taker_document_digits: doc.taker_document_digits.as_deref(),
+        taker_document_digits: doc.taker_document_encrypted.as_ref().map(|v| v.as_str()),
         service_gross_cents: doc.service_gross_cents,
     }
 }

@@ -130,13 +130,14 @@ async fn insert_stale_doc(
     num: i64,
     dps_id: &str,
 ) -> laravel::Result<()> {
+    let enc_taker = laravel::crypt::encrypt_string(TAKER_CNPJ)?;
     db::query!(
         "INSERT INTO nfse_documents (
             firm_id, invoice_id, provider, environment, status, dps_series, dps_number, dps_id,
-            issuer_cnpj, taker_document_digits, service_gross_cents, created_at, updated_at
+            issuer_cnpj, taker_document_encrypted, service_gross_cents, created_at, updated_at
          ) VALUES (
             {firm_id}, {invoice_id}, 'sefin_nacional', {env}, {status}, '00001', {num}, {dps_id},
-            {TEST_CNPJ}, {TAKER_CNPJ}, 100000, NOW() - interval '5 minutes', NOW() - interval '5 minutes'
+            {TEST_CNPJ}, {enc_taker}, 100000, NOW() - interval '5 minutes', NOW() - interval '5 minutes'
          )"
     )
     .insert()

@@ -7,12 +7,13 @@ use laravel::db::{self, Transaction};
 use crate::models::deadline_workflow::invalid;
 
 use super::issuance::{PreviewConfirmation, build_emission_payload};
-use super::issuance_queries::STALE_INFLIGHT_SECS;
-use super::preview::InvoiceForNfse;
+use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
+use super::preview::{InvoiceForNfse, compute_taker_digest};
 use super::provider::{NfseEmissionPayload, NfseProvider};
 use super::routing::NfseProviderKind;
 use super::settings::FirmNfseSettings;
 use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
+use super::xml::TakerData;
 
 #[derive(db::FromRow)]
 struct ActiveDocRow {
@@ -24,7 +25,7 @@ struct ActiveDocRow {
     dps_number: i64,
     dps_id: String,
     issuer_cnpj: String,
-    taker_document_digits: Option<String>,
+    taker_document_encrypted: Option<Encrypted<String>>,
     service_gross_cents: i64,
     dps_xml_encrypted: Option<Encrypted<String>>,
     revision: i64,
@@ -111,23 +112,61 @@ async fn verify_invoice_and_preview_tx(
 ) -> laravel::Result<()> {
     let row = tx
         .query(
-            "SELECT status, gross_cents, iss_cents, irrf_cents, csrf_cents,
+            "SELECT status, client_contact_id, gross_cents, iss_cents, irrf_cents, csrf_cents,
                     (nsfe_number IS NOT NULL OR nsfe_issued_on IS NOT NULL OR nsfe_xml_encrypted IS NOT NULL)
              FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(firm_id)
         .bind(invoice_id)
-        .select_one_as::<(String, i64, i64, i64, i64, bool)>()
+        .select_one_as::<(String, i64, i64, i64, i64, i64, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     if row.0 != "emitida" {
         return Err(invalid("nfse", "Apenas faturas emitidas podem gerar NFS-e."));
     }
-    ensure_preview_amounts_match((row.1, row.2, row.3, row.4), confirm)?;
-    if target_env == "producao" && row.5 {
+    ensure_preview_amounts_match((row.2, row.3, row.4, row.5), confirm)?;
+    ensure_preview_taker_matches_tx(tx, firm_id, row.1, confirm).await?;
+    if target_env == "producao" && row.6 {
         return Err(invalid(
             "nfse",
             "Esta fatura já possui uma NFS-e registrada. Cancele primeiro a nota anterior ou utilize o registro existente.",
+        ));
+    }
+    Ok(())
+}
+
+async fn ensure_preview_taker_matches_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    confirm: &PreviewConfirmation,
+) -> laravel::Result<()> {
+    let name = tx
+        .query("SELECT name FROM contacts WHERE firm_id = $1 AND id = $2")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let doc_row = tx
+        .query(
+            "SELECT document_kind, document_encrypted FROM finance_contact_documents
+             WHERE firm_id = $1 AND contact_id = $2",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .select_one_as::<(String, Encrypted<String>)>()
+        .await?;
+    let taker = doc_row.map(|(kind, doc)| TakerData {
+        document_kind: kind,
+        document_digits: doc.as_str().to_owned(),
+        name: name.clone(),
+        email: None,
+    });
+    if compute_taker_digest(&name, taker.as_ref()) != confirm.taker_digest {
+        return Err(invalid(
+            "preview",
+            "Os dados do tomador (nome ou CPF/CNPJ) mudaram após a prévia. Revise a nova prévia antes de confirmar.",
         ));
     }
     Ok(())
@@ -206,7 +245,7 @@ async fn lock_active_doc_for_env_tx(
 ) -> laravel::Result<Option<ActiveDocRow>> {
     tx.query(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_digits, service_gross_cents, dps_xml_encrypted, revision,
+                issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted, revision,
                 (updated_at < NOW() - make_interval(secs => $4::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = $1 AND invoice_id = $2 AND environment = $3
@@ -286,7 +325,7 @@ fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml:
         dps_id: doc.dps_id,
         environment: doc.environment,
         issuer_cnpj: doc.issuer_cnpj,
-        taker_document_digits: doc.taker_document_digits,
+        taker_document_digits: doc.taker_document_encrypted.as_ref().map(|v| v.as_str().to_owned()),
         service_gross_cents: doc.service_gross_cents,
         revision: doc.revision + 1,
         payload,
@@ -337,16 +376,17 @@ async fn update_prepared_snapshot_tx(
     payload: &NfseEmissionPayload,
     taker_doc: Option<&str>,
 ) -> laravel::Result<()> {
+    let enc_taker = taker_doc.map(crypt::encrypt_string).transpose()?;
     let updated = tx
         .query(
             "UPDATE nfse_documents
-             SET dps_id = $1, issuer_cnpj = $2, taker_document_digits = $3, service_gross_cents = $4,
+             SET dps_id = $1, issuer_cnpj = $2, taker_document_encrypted = $3, service_gross_cents = $4,
                  issued_by_user_id = $5, certificate_id = $6, revision = revision + 1, updated_at = NOW()
              WHERE firm_id = $7 AND id = $8 AND status = 'preparada' AND revision = $9",
         )
         .bind(dps_id)
         .bind(&payload.issuer_cnpj)
-        .bind(taker_doc)
+        .bind(enc_taker.as_deref())
         .bind(payload.service_gross_cents)
         .bind(req.actor_id)
         .bind(req.cert_id)
@@ -358,28 +398,6 @@ async fn update_prepared_snapshot_tx(
     if updated == 0 {
         return Err(laravel::abort(409));
     }
-    Ok(())
-}
-
-async fn promote_stale_sending_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE nfse_documents
-         SET status = 'incerta',
-             rejection_code = 'ENVIO_INTERROMPIDO',
-             rejection_message = 'A transmissão anterior foi interrompida antes da resposta. Consulte o resultado na autoridade fiscal.',
-             revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = $1 AND id = $2 AND status = 'enviando' AND revision = $3",
-    )
-    .bind(firm_id)
-    .bind(doc_id)
-    .bind(expected_rev)
-    .update()
-    .await?;
     Ok(())
 }
 
@@ -423,7 +441,7 @@ async fn allocate_new_doc_tx(
 
 const INSERT_PREPARED_DOC_SQL: &str = "INSERT INTO nfse_documents (
     firm_id, invoice_id, provider, environment, status, dps_series, dps_number, dps_id,
-    issuer_cnpj, taker_document_digits, service_gross_cents, certificate_id,
+    issuer_cnpj, taker_document_encrypted, service_gross_cents, certificate_id,
     issued_by_user_id, created_at, updated_at
 ) VALUES ($1,$2,$3,$4,'preparada',$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW()) RETURNING id";
 
@@ -435,6 +453,7 @@ async fn insert_prepared_doc_tx(
     payload: &NfseEmissionPayload,
     taker_doc: Option<&str>,
 ) -> laravel::Result<i64> {
+    let enc_taker = taker_doc.map(crypt::encrypt_string).transpose()?;
     tx.query(INSERT_PREPARED_DOC_SQL)
         .bind(req.firm_id)
         .bind(req.invoice_id)
@@ -444,31 +463,11 @@ async fn insert_prepared_doc_tx(
         .bind(locked.next_num)
         .bind(dps_id)
         .bind(&payload.issuer_cnpj)
-        .bind(taker_doc)
+        .bind(enc_taker.as_deref())
         .bind(payload.service_gross_cents)
         .bind(req.cert_id)
         .bind(req.actor_id)
         .scalar::<i64>()
         .await?
         .ok_or_else(|| laravel::abort(500))
-}
-
-pub(super) async fn store_signed_dps_and_mark_sending(
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    signed_xml: &str,
-) -> laravel::Result<i64> {
-    let enc = crypt::encrypt_string(signed_xml)?;
-    let updated = db::query!(
-        "UPDATE nfse_documents
-         SET status = 'enviando', dps_xml_encrypted = {enc}, revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'preparada' AND revision = {expected_rev}"
-    )
-    .update()
-    .await?;
-    if updated == 0 {
-        return Err(laravel::abort(409));
-    }
-    Ok(expected_rev + 1)
 }

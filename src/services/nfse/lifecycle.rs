@@ -19,6 +19,7 @@ struct FirmCertRotationRow {
 struct NfseDocRotationRow {
     id: i64,
     firm_id: i64,
+    taker_document_encrypted: Option<Encrypted<String>>,
     dps_xml_encrypted: Option<Encrypted<String>>,
     authorized_xml_encrypted: Option<Encrypted<String>>,
     cancellation_xml_encrypted: Option<Encrypted<String>>,
@@ -85,7 +86,7 @@ async fn rotate_nfse_documents_tx(tx: &mut Transaction<'_>) -> laravel::Result<u
     loop {
         let rows = tx
             .query(
-                "SELECT id, firm_id, dps_xml_encrypted, authorized_xml_encrypted,
+                "SELECT id, firm_id, taker_document_encrypted, dps_xml_encrypted, authorized_xml_encrypted,
                         cancellation_xml_encrypted, cancellation_reason_encrypted
                  FROM nfse_documents WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
             )
@@ -105,22 +106,25 @@ async fn rotate_nfse_documents_tx(tx: &mut Transaction<'_>) -> laravel::Result<u
 }
 
 async fn rotate_doc_row(tx: &mut Transaction<'_>, row: NfseDocRotationRow) -> laravel::Result<bool> {
+    let taker_doc = rewrap_if_stale(row.taker_document_encrypted)?;
     let dps = rewrap_if_stale(row.dps_xml_encrypted)?;
     let auth = rewrap_if_stale(row.authorized_xml_encrypted)?;
     let cancel_xml = rewrap_if_stale(row.cancellation_xml_encrypted)?;
     let cancel_reason = rewrap_if_stale(row.cancellation_reason_encrypted)?;
-    if dps.is_none() && auth.is_none() && cancel_xml.is_none() && cancel_reason.is_none() {
+    if taker_doc.is_none() && dps.is_none() && auth.is_none() && cancel_xml.is_none() && cancel_reason.is_none() {
         return Ok(false);
     }
     tx.query(
         "UPDATE nfse_documents
-         SET dps_xml_encrypted = COALESCE($1, dps_xml_encrypted),
-             authorized_xml_encrypted = COALESCE($2, authorized_xml_encrypted),
-             cancellation_xml_encrypted = COALESCE($3, cancellation_xml_encrypted),
-             cancellation_reason_encrypted = COALESCE($4, cancellation_reason_encrypted),
+         SET taker_document_encrypted = COALESCE($1, taker_document_encrypted),
+             dps_xml_encrypted = COALESCE($2, dps_xml_encrypted),
+             authorized_xml_encrypted = COALESCE($3, authorized_xml_encrypted),
+             cancellation_xml_encrypted = COALESCE($4, cancellation_xml_encrypted),
+             cancellation_reason_encrypted = COALESCE($5, cancellation_reason_encrypted),
              updated_at = NOW()
-         WHERE firm_id = $5 AND id = $6",
+         WHERE firm_id = $6 AND id = $7",
     )
+    .bind(taker_doc)
     .bind(dps)
     .bind(auth)
     .bind(cancel_xml)
@@ -183,11 +187,13 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
 pub async fn scrub_contact_on_erasure(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     db::query!(
         "UPDATE nfse_documents d
-         SET taker_document_digits = NULL,
+         SET taker_document_encrypted = NULL,
              dps_xml_encrypted = NULL,
              authorized_xml_encrypted = NULL,
              cancellation_xml_encrypted = NULL,
              cancellation_reason_encrypted = NULL,
+             rejection_message = NULL,
+             rejection_guidance = NULL,
              updated_at = NOW()
          FROM invoices i
          WHERE d.firm_id = {firm_id} AND i.firm_id = d.firm_id

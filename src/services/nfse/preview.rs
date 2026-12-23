@@ -3,6 +3,7 @@
 use laravel::crypt::Encrypted;
 use laravel::db;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::support::br_documents::format_cnpj;
 
@@ -44,6 +45,7 @@ pub struct NfsePreview {
     pub taker_name: String,
     pub taker_document_kind: Option<String>,
     pub taker_document_masked: Option<String>,
+    pub taker_digest: String,
     pub service_gross_cents: String,
     pub expense_excluded_cents: String,
     pub iss_cents: String,
@@ -141,6 +143,7 @@ fn assemble_preview(
     preview.blocking_issues = blocking;
     preview.taker_document_kind = taker_kind;
     preview.taker_document_masked = taker_masked;
+    preview.taker_digest = compute_taker_digest(&inv.client_name, taker);
     preview.service_gross_cents = inv.gross_cents.to_string();
     preview.expense_excluded_cents = inv.expense_cents.to_string();
     preview.iss_cents = inv.iss_cents.to_string();
@@ -176,6 +179,7 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         taker_name: inv.client_name.clone(),
         taker_document_kind: None,
         taker_document_masked: None,
+        taker_digest: String::new(),
         service_gross_cents: String::new(),
         expense_excluded_cents: String::new(),
         iss_cents: String::new(),
@@ -360,6 +364,19 @@ fn regime_label(settings: &FirmNfseSettings) -> String {
         (Some("1"), _) => "Não Optante (Lucro Presumido / Real)".to_owned(),
         _ => "Não configurado".to_owned(),
     }
+}
+
+/// Deterministic SHA-256 hex digest binding the previewed taker name and CPF/CNPJ to confirmation (H5, #9).
+pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(taker_name.trim().as_bytes());
+    hasher.update(b"\0");
+    if let Some(t) = taker {
+        hasher.update(t.document_kind.trim().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(t.document_digits.trim().as_bytes());
+    }
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn mask_tax_id(kind: &str, digits: &str) -> String {

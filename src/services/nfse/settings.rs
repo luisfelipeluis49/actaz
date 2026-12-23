@@ -2,15 +2,15 @@
 
 use laravel::db::{self, Transaction};
 use serde::Serialize;
-use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
-use crate::models::{Firm, FirmPolicy, User, record_activity};
+use crate::models::{Firm, FirmPolicy, User};
 use crate::support::br_documents::parse_cnpj;
 
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
 use super::settings_store::{
-    insert_new_settings_tx, load_settings_row, lock_existing_settings_tx, update_existing_settings_tx,
+    SequenceAdjustmentAudit, insert_new_settings_tx, load_settings_row, lock_existing_settings_tx,
+    max_used_dps_number_tx, record_settings_audits, update_existing_settings_tx,
 };
 use super::xml::IbsCbsClassification;
 
@@ -139,13 +139,6 @@ pub async fn save_settings(
     get_settings(firm.id).await
 }
 
-struct SequenceAdjustmentAudit {
-    previous_series: Option<String>,
-    new_series: Option<String>,
-    previous_next_number: i64,
-    new_next_number: i64,
-}
-
 async fn persist_settings_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -155,47 +148,14 @@ async fn persist_settings_tx(
     let existing = lock_existing_settings_tx(tx, firm_id).await?;
     let current = existing.clone().unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id));
     let (prod_at, prod_by) = resolve_production_gate(&current, v, actor_id)?;
-    let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, existing.is_some(), v)?;
+    let max_used = max_used_dps_number_tx(tx, firm_id, &v.environment, v.dps_series.as_deref()).await?;
+    let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, existing.is_some(), v, max_used)?;
     if existing.is_some() {
         update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
     } else {
         insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
     }
     Ok(seq_audit)
-}
-
-async fn record_settings_audits(
-    firm_id: i64,
-    actor_id: i64,
-    v: &ValidatedSettings,
-    seq_audit: Option<SequenceAdjustmentAudit>,
-) -> laravel::Result<()> {
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.settings_updated",
-        Some("Firm"),
-        Some(firm_id),
-        json!({ "enabled": v.enabled, "environment": v.environment }),
-    )
-    .await?;
-    if let Some(adj) = seq_audit {
-        record_activity(
-            Some(firm_id),
-            Some(actor_id),
-            "finance.nfse.sequence_adjusted",
-            Some("Firm"),
-            Some(firm_id),
-            json!({
-                "previous_series": adj.previous_series,
-                "new_series": adj.new_series,
-                "previous_next_number": adj.previous_next_number,
-                "new_next_number": adj.new_next_number
-            }),
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 pub(super) struct ValidatedSettings {
@@ -464,11 +424,13 @@ fn resolve_production_gate(
     Ok((Some(laravel::now().timestamp()), Some(actor_id)))
 }
 
-/// Allows an administrator to advance `next_dps_number` upward only (or switch series) with audit trail (M6).
+/// Allows an administrator to advance `next_dps_number` upward only (or switch series) with audit
+/// trail (M6), and always compares against the highest number ever used in `(series, environment)` (#10).
 fn resolve_sequence_adjustment(
     existing: &FirmNfseSettings,
     has_existing_row: bool,
     v: &ValidatedSettings,
+    max_used_in_series_env: i64,
 ) -> laravel::Result<(i64, Option<SequenceAdjustmentAudit>)> {
     let series_changed = existing.dps_series != v.dps_series;
     let target = v.next_dps_number.unwrap_or(existing.next_dps_number);
@@ -476,6 +438,15 @@ fn resolve_sequence_adjustment(
         return Err(invalid(
             "next_dps_number",
             "O próximo número da DPS/RPS só pode ser ajustado para cima na mesma série para evitar colisões.",
+        ));
+    }
+    if target <= max_used_in_series_env {
+        return Err(invalid(
+            "next_dps_number",
+            &format!(
+                "Esta série já utilizou até o número {max_used_in_series_env} neste ambiente. Informe um próximo número igual ou superior a {}.",
+                max_used_in_series_env + 1
+            ),
         ));
     }
     let changed = has_existing_row && (series_changed || target != existing.next_dps_number);

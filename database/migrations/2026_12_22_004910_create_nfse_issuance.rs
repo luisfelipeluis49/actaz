@@ -67,7 +67,7 @@ async fn create_nfse_documents_table(tx: &mut Transaction<'_>) -> laravel::Resul
             dps_number BIGINT NOT NULL CHECK (dps_number >= 1),
             dps_id VARCHAR(64) NOT NULL,
             issuer_cnpj VARCHAR(14) NOT NULL,
-            taker_document_digits VARCHAR(14) NULL,
+            taker_document_encrypted TEXT NULL,
             service_gross_cents BIGINT NOT NULL DEFAULT 0,
             certificate_id BIGINT NULL REFERENCES firm_certificates(id) ON DELETE SET NULL,
             access_key VARCHAR(50) NULL,
@@ -187,7 +187,8 @@ async fn amend_invoice_immutability_trigger_for_nfse_reissue(tx: &mut Transactio
                         );
                     IF (old_has_nsfe AND NOT can_replace_cancelled)
                        OR (NEW.nsfe_number IS NULL)<>(NEW.nsfe_issued_on IS NULL)
-                       OR (NEW.nsfe_number IS NULL AND NEW.nsfe_xml_encrypted IS NOT NULL)
+                       OR (COALESCE(current_setting('actaz.invoice_nsfe_replace',true),'')='on'
+                           AND NEW.nsfe_number IS NULL AND NEW.nsfe_xml_encrypted IS NOT NULL)
                        OR ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.status,NEW.invoice_number,NEW.issued_on,NEW.due_on,NEW.competence_month,
                         NEW.service_description,NEW.free_text_encrypted,NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.csrf_cents,NEW.iss_cents,
                         NEW.net_cents,NEW.csrf_cumulative_cents,NEW.cancellation_reason_encrypted,NEW.receivable_title_id,NEW.expense_receivable_title_id,NEW.cancellation_txid,NEW.created_by,NEW.created_at)

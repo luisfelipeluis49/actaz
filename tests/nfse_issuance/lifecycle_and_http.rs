@@ -141,6 +141,7 @@ pub(super) fn confirm_from_preview(p: &nfse::NfsePreview) -> PreviewConfirmation
         iss_cents: p.iss_cents.parse().expect("iss"),
         irrf_cents: p.irrf_cents.parse().expect("irrf"),
         csrf_cents: p.csrf_cents.parse().expect("csrf"),
+        taker_digest: p.taker_digest.clone(),
     }
 }
 
@@ -324,7 +325,8 @@ pub(super) fn preview_confirm_json(prev: &serde_json::Value) -> serde_json::Valu
         "service_gross_cents": prev["service_gross_cents"],
         "iss_cents": prev["iss_cents"],
         "irrf_cents": prev["irrf_cents"],
-        "csrf_cents": prev["csrf_cents"]
+        "csrf_cents": prev["csrf_cents"],
+        "taker_digest": prev["taker_digest"]
     })
 }
 

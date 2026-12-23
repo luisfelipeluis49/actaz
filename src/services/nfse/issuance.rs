@@ -8,7 +8,8 @@ use super::errors::is_duplicate_rejection_code;
 use super::issuance_finalize::{
     finalize_authorized, finalize_rejected, finalize_validated_only, mark_identity_conflict, mark_uncertain,
 };
-use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot, store_signed_dps_and_mark_sending};
+use super::issuance_queries::store_signed_dps_and_mark_sending;
+use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
 use super::note_verify::{ExpectedNoteIdentity, verify_authorized_note_matches_doc};
 use super::preview::{
     InvoiceForNfse, NfseDocumentSummary, latest_doc_for_invoice, load_emitted_invoice, load_taker_data,
@@ -30,6 +31,7 @@ pub struct PreviewConfirmation {
     pub iss_cents: i64,
     pub irrf_cents: i64,
     pub csrf_cents: i64,
+    pub taker_digest: String,
 }
 
 /// Human-confirmed emission of an NFS-e for an emitted invoice via the resolved provider.

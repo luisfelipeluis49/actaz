@@ -1,8 +1,18 @@
 //! Database persistence for `firm_nfse_settings` with atomic sequence locking (#439, ADR 0086).
 
 use laravel::db::{self, Transaction};
+use serde_json::json;
+
+use crate::models::record_activity;
 
 use super::settings::{FirmNfseSettings, ValidatedSettings};
+
+pub(super) struct SequenceAdjustmentAudit {
+    pub previous_series: Option<String>,
+    pub new_series: Option<String>,
+    pub previous_next_number: i64,
+    pub new_next_number: i64,
+}
 
 pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<FirmNfseSettings>> {
     db::query!(
@@ -124,5 +134,61 @@ pub(super) async fn update_existing_settings_tx(
         .bind(firm_id)
         .update()
         .await?;
+    Ok(())
+}
+
+pub(super) async fn max_used_dps_number_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    environment: &str,
+    series: Option<&str>,
+) -> laravel::Result<i64> {
+    let Some(series) = series else {
+        return Ok(0);
+    };
+    let max = tx
+        .query(
+            "SELECT COALESCE(MAX(dps_number), 0)::bigint FROM nfse_documents
+             WHERE firm_id = $1 AND environment = $2 AND dps_series = $3",
+        )
+        .bind(firm_id)
+        .bind(environment)
+        .bind(series)
+        .scalar::<i64>()
+        .await?;
+    Ok(max.unwrap_or(0))
+}
+
+pub(super) async fn record_settings_audits(
+    firm_id: i64,
+    actor_id: i64,
+    v: &ValidatedSettings,
+    seq_audit: Option<SequenceAdjustmentAudit>,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_id),
+        "finance.nfse.settings_updated",
+        Some("Firm"),
+        Some(firm_id),
+        json!({ "enabled": v.enabled, "environment": v.environment }),
+    )
+    .await?;
+    if let Some(adj) = seq_audit {
+        record_activity(
+            Some(firm_id),
+            Some(actor_id),
+            "finance.nfse.sequence_adjusted",
+            Some("Firm"),
+            Some(firm_id),
+            json!({
+                "previous_series": adj.previous_series,
+                "new_series": adj.new_series,
+                "previous_next_number": adj.previous_next_number,
+                "new_next_number": adj.new_next_number
+            }),
+        )
+        .await?;
+    }
     Ok(())
 }

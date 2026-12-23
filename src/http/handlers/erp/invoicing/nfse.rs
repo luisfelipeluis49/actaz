@@ -71,6 +71,7 @@ pub(super) struct IssueNfseInput {
     pub iss_cents: String,
     pub irrf_cents: String,
     pub csrf_cents: String,
+    pub taker_digest: String,
 }
 
 #[laravel::input]
@@ -296,6 +297,7 @@ fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<Preview
         iss_cents: parse(&input.iss_cents)?,
         irrf_cents: parse(&input.irrf_cents)?,
         csrf_cents: parse(&input.csrf_cents)?,
+        taker_digest: input.taker_digest.trim().to_owned(),
     })
 }
 

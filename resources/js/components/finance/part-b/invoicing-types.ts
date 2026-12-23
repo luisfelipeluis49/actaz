@@ -148,6 +148,7 @@ export type NfsePreview = {
     taker_name: string;
     taker_document_kind: string | null;
     taker_document_masked: string | null;
+    taker_digest: string;
     service_gross_cents: string;
     expense_excluded_cents: string;
     iss_cents: string;
