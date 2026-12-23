@@ -38,8 +38,27 @@ opt-level = 3
 # The two large crates and their tests are checked on four threads (nightly only). Checking is most of their build time and
 # Cranelift does not touch it: 61 s on one thread, 15 s on four. The threads take jobserver slots, so
 # `CARGO_BUILD_JOBS` below four slows the checking down again.
+#
+# The other flags make the files smaller, because an edit waits mostly for the disk (docs/dev-builds.md). `legacy` names leave
+# out the generic arguments: a third of a test program was names. `-no-pie` drops the table of addresses to fix at start, and
+# `-X` the nameless local labels that Cranelift emits. Backtraces keep function names, files and lines.
 [profile.dev.package.app]
-rustflags = ["-Zthreads=4"]
+rustflags = [
+    "-Zthreads=4",
+    "-Zunstable-options",
+    "-Csymbol-mangling-version=legacy",
+    "-Clink-arg=-no-pie",
+    "-Clink-arg=-Wl,-X",
+]
 
 [profile.dev.package.actaz-core]
-rustflags = ["-Zthreads=4"]
+rustflags = [
+    "-Zthreads=4",
+    "-Zunstable-options",
+    "-Csymbol-mangling-version=legacy",
+    "-Clink-arg=-no-pie",
+    "-Clink-arg=-Wl,-X",
+]
+
+[profile.dev.package.actaz-server]
+rustflags = ["-Clink-arg=-no-pie", "-Clink-arg=-Wl,-X"]
