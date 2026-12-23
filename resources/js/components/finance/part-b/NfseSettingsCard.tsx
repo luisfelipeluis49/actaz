@@ -8,6 +8,8 @@ import { FormErrorsList, NfseCertCustodySection } from './NfseCertCustodySection
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 const t = text.nfse;
+const SAO_PAULO_IBGE = '3550308';
+const percent = (bps: number | null) => (bps === null ? '' : (bps / 100).toFixed(2));
 
 type Props = {
     settings: FirmNfseSettings;
@@ -36,7 +38,10 @@ function useSettingsForm(settings: FirmNfseSettings) {
         ibscbs_c_ind_op: settings.ibscbs_c_ind_op ?? '',
         ibscbs_cst: settings.ibscbs_cst ?? '',
         ibscbs_c_class_trib: settings.ibscbs_c_class_trib ?? '',
-        iss_rate_percent: settings.iss_rate_bps !== null ? (settings.iss_rate_bps / 100).toFixed(2) : '',
+        iss_rate_percent: percent(settings.iss_rate_bps),
+        rps_taxation: settings.rps_taxation ?? '',
+        own_pis_rate_percent: percent(settings.own_pis_rate_bps),
+        own_cofins_rate_percent: percent(settings.own_cofins_rate_bps),
         dps_series: settings.dps_series ?? '',
         next_dps_number: settings.next_dps_number,
     });
@@ -221,6 +226,41 @@ function IssAndSeriesFields({ form }: { form: SettingsForm }) {
     );
 }
 
+/** The firm issues through the city itself: outside Simples in São Paulo, unless it left Simples recently. */
+function issuesThroughSaoPaulo(data: SettingsForm['data']) {
+    return data.op_simp_nac === '1' && data.municipality_ibge === SAO_PAULO_IBGE && !data.formerly_simples_migrated;
+}
+
+function SaoPauloTaxFields({ form }: { form: SettingsForm }) {
+    const rates = [
+        { key: 'own_pis_rate_percent', label: t.ownPisLabel },
+        { key: 'own_cofins_rate_percent', label: t.ownCofinsLabel },
+    ] as const;
+    return (
+        <>
+            <p className="text-xs text-foreground-muted sm:col-span-2">{t.cityTaxNote}</p>
+            <FormField label={t.rpsTaxationLabel} error={form.errors.rps_taxation}>
+                <Select value={form.data.rps_taxation} onChange={(e) => form.setData('rps_taxation', e.target.value)}>
+                    <option value="">{t.rpsTaxationUnset}</option>
+                    <option value="T">{t.rpsTaxationInCity}</option>
+                </Select>
+            </FormField>
+            {rates.map(({ key, label }) => (
+                <FormField key={key} label={label} error={form.errors[key]}>
+                    <Input
+                        type="number"
+                        min="0"
+                        max="9.99"
+                        step="0.01"
+                        value={form.data[key]}
+                        onChange={(e) => form.setData(key, e.target.value)}
+                    />
+                </FormField>
+            ))}
+        </>
+    );
+}
+
 function EmitterConfirmChecks({ form }: { form: SettingsForm }) {
     return (
         <>
@@ -277,6 +317,7 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
                 <ServiceCodeFields form={form} />
                 {form.data.op_simp_nac === '1' && <IbsCbsFields form={form} />}
                 <IssAndSeriesFields form={form} />
+                {issuesThroughSaoPaulo(form.data) && <SaoPauloTaxFields form={form} />}
             </div>
             <EmitterConfirmChecks form={form} />
             <FormErrorsList errors={form.errors} />

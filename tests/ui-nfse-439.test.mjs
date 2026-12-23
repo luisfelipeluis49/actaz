@@ -164,7 +164,7 @@ await test('a conflict is explained to everybody and resolved only by an adminis
     assert.equal(button(QUERY, admin.container), undefined);
     await press('Resolver conflito', admin.container);
     assert.match(open().textContent, /nova nota receberá um novo número/);
-    assert.match(open().textContent, /série de DPS que nenhum outro sistema utilize/);
+    assert.match(open().textContent, /série de DPS\/RPS que nenhum outro sistema utilize/);
     await change(open().querySelector('input[maxlength="255"]'), 'Nota de outro sistema, conferida.');
     assert.match(open().textContent, /Nota encontrada nº77/);
     assert.match(open().textContent, new RegExp('3'.repeat(50)));
@@ -190,7 +190,7 @@ await test('an invoice left behind is updated, and a closed conflict says what c
     await behind.unmount();
 
     const closed = await render(nfsePage({ status: 'encerrada_conflito' }));
-    assert.match(closed.container.textContent, /série exclusiva de DPS/);
+    assert.match(closed.container.textContent, /série exclusiva de DPS\/RPS/);
     assert.ok(button(PREVIEW_BUTTON, closed.container));
     await closed.unmount();
 });

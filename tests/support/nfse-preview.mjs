@@ -13,6 +13,8 @@ export const PREVIEW = {
     irrf_cents: '1500',
     csrf_cents: '0',
     net_cents: '98500',
+    provider_lines: [],
+    client_details: null,
     blocking_issues: [],
     can_issue: true,
 };

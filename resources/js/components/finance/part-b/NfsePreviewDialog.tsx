@@ -5,7 +5,7 @@ import { Button, Dialog, Notice } from '../../ui';
 import type { NfseDocumentSummary, NfsePreview } from './invoicing-types';
 import { resendOf } from './nfse-resend';
 import { PreviewAmounts, PreviewFacts } from './NfsePreviewFields';
-import { TakerDocumentForm } from './NfseTakerForm';
+import { ClientDetailsSection, TakerDocumentForm } from './NfseTakerForm';
 import { type PreviewState, useNfsePreview } from './useNfsePreview';
 
 const t = text.nfse;
@@ -67,6 +67,14 @@ function PreviewContent({ invoiceId, preview, previous, onSaved }: BodyContentPr
             <BlockingIssues issues={preview.blocking_issues} />
             <PreviewAmounts preview={preview} />
             {!preview.taker_document_masked && <TakerDocumentForm invoiceId={invoiceId} onSaved={onSaved} />}
+            {preview.client_details && (
+                <ClientDetailsSection
+                    invoiceId={invoiceId}
+                    details={preview.client_details}
+                    needsAddress={preview.taker_document_kind === 'cnpj'}
+                    onSaved={onSaved}
+                />
+            )}
             <PreviewFacts preview={preview} />
         </>
     );
