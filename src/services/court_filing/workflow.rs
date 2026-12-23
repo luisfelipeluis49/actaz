@@ -18,9 +18,10 @@ use super::workflow_helpers::{
     resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
+pub use super::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
 pub use super::workflow_submit::{
-    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_timeout,
-    submit_filing_with_timeouts,
+    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_storage,
+    submit_filing_with_timeout, submit_filing_with_timeouts,
 };
 
 pub struct CreatePackageInput {

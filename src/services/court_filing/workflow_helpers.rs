@@ -5,9 +5,8 @@ use laravel::db::Transaction;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
-    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_CANCELLED, STATUS_DRAFT,
-    STATUS_FILED, STATUS_HANDOFF_REQUIRED, STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING,
-    SealedFilingPackageMetadata,
+    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_FILED,
+    STATUS_HANDOFF_REQUIRED, STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
 };
 use crate::models::{
     Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
@@ -103,12 +102,29 @@ pub(super) async fn lock_package(
         .ok_or_else(|| laravel::abort(404))
 }
 
-/// Legacy recovery escape hatch: a package that was cancelled while still holding a court-returned
-/// protocol number and pending court check may still record its manual receipt to unblock the case.
-pub(super) fn is_cancelled_protocol_recovery(package: &FilingPackage) -> bool {
-    package.status == STATUS_CANCELLED
-        && package.handoff_requires_court_check
+/// Recovery escape hatch: any flagged package holding a court-returned protocol number that is
+/// not `filed` or `submitting` may record its manual receipt even without a valid confirmation,
+/// preventing two flagged packages on the same case from deadlocking each other (#436).
+pub(super) fn is_flagged_protocol_recovery(package: &FilingPackage) -> bool {
+    package.handoff_requires_court_check
         && package.protocol_number_encrypted.is_some()
+        && !matches!(package.status.as_str(), STATUS_FILED | STATUS_SUBMITTING)
+}
+
+/// Computes the SHA-256 hex digest of a plaintext protocol number for audit logs (never logs plaintext).
+pub(super) fn protocol_sha256(plain: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(plain.trim().as_bytes()))
+}
+
+/// Returns `Some(sha256(incoming))` when `existing_plain` (decrypted from `Encrypted<String>`)
+/// holds a different protocol than `incoming_plain`.
+pub(super) fn conflicting_protocol_sha256(existing_plain: Option<&String>, incoming_plain: &str) -> Option<String> {
+    let existing = existing_plain?;
+    if existing.trim() == incoming_plain.trim() {
+        return None;
+    }
+    Some(protocol_sha256(incoming_plain))
 }
 
 pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {

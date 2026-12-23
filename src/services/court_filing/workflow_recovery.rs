@@ -14,9 +14,11 @@ use crate::models::filing_package::{
 use crate::models::{FilingAttempt, FilingPackage, LegalCase, User, record_activity};
 use crate::services::court_filing::FilingSubmissionResult;
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, lock_package, log_package_event, reject_submitting,
+    check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, log_package_event, protocol_sha256,
+    reject_submitting,
 };
-use crate::services::court_filing::workflow_receipt::{insert_attempt, store_receipt_files};
+use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
+use crate::services::court_filing::workflow_storage::ReceiptStorage;
 use crate::services::court_filing::workflow_submit::SubmitOutcome;
 
 /// Packages stuck in `submitting` longer than this threshold are moved to `handoff_required`.
@@ -25,6 +27,7 @@ pub const STALE_SUBMITTING_MINUTES: i64 = 5;
 const SYSTEM_RECOVERY_CHANNEL: &str = "system";
 const STALLED_ERROR_CODE: &str = "submitting_stalled_timeout";
 const LATE_REPLY_ERROR_CODE: &str = "late_reply_after_sweep";
+const LATE_REPLY_ALREADY_FILED_CODE: &str = "late_reply_on_filed_package";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct UnresolvedCaseHandoff {
@@ -216,90 +219,70 @@ async fn mark_stalled_handoff_tx(tx: &mut Transaction<'_>, firm_id: i64, package
 
 pub(super) struct LateReplyInput<'a> {
     pub channel: &'static str,
+    pub protocol_plain: &'a str,
     pub protocol_encrypted: &'a str,
     pub receipt_sha256: &'a str,
     pub result: Option<&'a FilingSubmissionResult>,
-    pub allow_deadline_proof: bool,
-    pub stored_ids: Option<(Option<i64>, Option<i64>)>,
     pub storage_timeout: Duration,
 }
 
-/// Saves a late court reply's encrypted protocol number, receipt file (best-effort, bounded),
-/// and attempt onto ANY unfiled row (even if swept, cancelled, or cleared & reconfirmed),
-/// re-flagging `handoff_requires_court_check = TRUE` without marking the package or deadline `filed`.
-pub(super) async fn record_late_reply_for_unfiled(
+enum LateReplyTxResult {
+    AlreadyFiled {
+        package: FilingPackage,
+        attempt: FilingAttempt,
+    },
+    Recorded {
+        package: FilingPackage,
+        attempt: FilingAttempt,
+        persisted_protocol_plain: String,
+    },
+}
+
+/// Persists a late court reply in two strict phases:
+/// 1. First transaction immediately saves `protocol_number_encrypted` (never overwriting an existing
+///    protocol), sets `handoff_requires_court_check = TRUE`, and records the attempt + audit entry.
+///    If the row is already `filed`, logs the conflict and returns `AlreadyFiledLateReply` without
+///    storing any file or touching the package.
+/// 2. Only for unfiled rows, archives the court receipt in Vault only (NEVER creating a deadline
+///    `filing_proof`), then attaches the Vault document ID in a short second transaction if the row
+///    is still unfiled and holds the same protocol.
+pub(super) async fn record_late_reply(
     package: &FilingPackage,
     legal_case: &LegalCase,
     actor: &User,
     input: LateReplyInput<'_>,
-) -> laravel::Result<Option<SubmitOutcome>> {
-    let stored_ids = resolve_late_reply_receipt_ids(package, legal_case, actor, &input).await;
-    let maybe_attempt = db::transaction(async |tx| {
-        record_late_reply_tx(tx, package.firm_id, package.id, actor.id, &input, stored_ids).await
-    })
-    .await?;
-    let Some(attempt_id) = maybe_attempt else {
-        return Ok(None);
+    storage: &dyn ReceiptStorage,
+) -> laravel::Result<SubmitOutcome> {
+    let tx1 = db::transaction(async |tx| record_late_reply_tx(tx, package.firm_id, package.id, actor.id, &input).await)
+        .await?;
+    let (mut saved_pkg, attempt, expected_proto) = match tx1 {
+        LateReplyTxResult::AlreadyFiled { package, attempt } => {
+            return Ok(SubmitOutcome::AlreadyFiledLateReply {
+                package,
+                attempt,
+                error_code: LATE_REPLY_ALREADY_FILED_CODE.to_string(),
+            });
+        }
+        LateReplyTxResult::Recorded {
+            package,
+            attempt,
+            persisted_protocol_plain,
+        } => (package, attempt, persisted_protocol_plain),
     };
-    log_late_reply_event(package, actor.id, attempt_id, input.channel, stored_ids).await?;
-    Ok(Some(SubmitOutcome::HandoffRequired {
-        package: FilingPackage::find_or_fail(package.id).await?,
-        attempt: FilingAttempt::find_or_fail(attempt_id).await?,
+    if let Some(result) = input.result
+        && let Ok(doc_id) = storage
+            .store_late_reply_vault_receipt(legal_case, actor, result, input.storage_timeout)
+            .await
+    {
+        saved_pkg = attach_late_reply_vault_doc(package.firm_id, package.id, doc_id, &expected_proto)
+            .await
+            .unwrap_or(saved_pkg);
+    }
+    Ok(SubmitOutcome::HandoffRequired {
+        package: saved_pkg,
+        attempt,
         error_code: LATE_REPLY_ERROR_CODE.to_string(),
-    }))
-}
-
-async fn log_late_reply_event(
-    package: &FilingPackage,
-    actor_id: i64,
-    attempt_id: i64,
-    channel: &'static str,
-    (proof_id, vault_doc_id): (Option<i64>, Option<i64>),
-) -> laravel::Result<()> {
-    log_package_event(
-        package.firm_id,
-        actor_id,
-        "filing_package.late_reply_recorded",
-        package.id,
-        json!({
-            "attempt_id": attempt_id,
-            "channel": channel,
-            "error_code": LATE_REPLY_ERROR_CODE,
-            "filing_proof_id": proof_id,
-            "receipt_vault_document_id": vault_doc_id,
-        }),
-    )
-    .await
-}
-
-async fn resolve_late_reply_receipt_ids(
-    package: &FilingPackage,
-    legal_case: &LegalCase,
-    actor: &User,
-    input: &LateReplyInput<'_>,
-) -> (Option<i64>, Option<i64>) {
-    if let Some(ids) = input.stored_ids {
-        return ids;
-    }
-    let Some(result) = input.result else {
-        return (None, None);
-    };
-    let deadline_id = if input.allow_deadline_proof {
-        package.deadline_id
-    } else {
-        None
-    };
-    let future = Box::pin(store_receipt_files(
-        package.firm_id,
-        deadline_id,
-        legal_case,
-        actor,
-        result,
-    ));
-    match tokio::time::timeout(input.storage_timeout, future).await {
-        Ok(Ok(ids)) => ids,
-        _ => (None, None),
-    }
+    })
 }
 
 async fn record_late_reply_tx(
@@ -308,13 +291,13 @@ async fn record_late_reply_tx(
     package_id: i64,
     actor_id: i64,
     input: &LateReplyInput<'_>,
-    stored_ids: (Option<i64>, Option<i64>),
-) -> laravel::Result<Option<i64>> {
+) -> laravel::Result<LateReplyTxResult> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     if locked.status == STATUS_FILED {
-        return Ok(None);
+        return record_late_reply_on_filed_tx(tx, locked, actor_id, input).await;
     }
-    let att_id = insert_attempt(
+    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain);
+    let attempt = insert_attempt_returning(
         tx,
         locked.firm_id,
         locked.id,
@@ -325,36 +308,139 @@ async fn record_late_reply_tx(
         Some(input.receipt_sha256),
     )
     .await?;
-    update_package_late_reply_tx(tx, &locked, input.protocol_encrypted, stored_ids).await?;
-    Ok(Some(att_id))
+    let updated = update_package_late_reply_tx(tx, &locked, input.protocol_encrypted).await?;
+    log_late_reply_recorded_tx(tx, &locked, actor_id, attempt.id, input, conflict_sha).await?;
+    let persisted = updated
+        .protocol_number_text()
+        .unwrap_or_else(|| input.protocol_plain.to_string());
+    Ok(LateReplyTxResult::Recorded {
+        package: updated,
+        attempt,
+        persisted_protocol_plain: persisted,
+    })
+}
+
+async fn log_late_reply_recorded_tx(
+    tx: &mut Transaction<'_>,
+    locked: &FilingPackage,
+    actor_id: i64,
+    attempt_id: i64,
+    input: &LateReplyInput<'_>,
+    second_protocol_sha256: Option<String>,
+) -> laravel::Result<()> {
+    insert_activity_tx(
+        tx,
+        locked.firm_id,
+        actor_id,
+        "filing_package.late_reply_recorded",
+        "filing_package",
+        locked.id,
+        json!({
+            "attempt_id": attempt_id,
+            "channel": input.channel,
+            "error_code": LATE_REPLY_ERROR_CODE,
+            "receipt_sha256": input.receipt_sha256,
+            "second_protocol_sha256": second_protocol_sha256,
+        }),
+    )
+    .await
+}
+
+async fn record_late_reply_on_filed_tx(
+    tx: &mut Transaction<'_>,
+    locked: FilingPackage,
+    actor_id: i64,
+    input: &LateReplyInput<'_>,
+) -> laravel::Result<LateReplyTxResult> {
+    let attempt = insert_attempt_returning(
+        tx,
+        locked.firm_id,
+        locked.id,
+        input.channel,
+        actor_id,
+        ATTEMPT_STATUS_HANDOFF_REQUIRED,
+        Some(LATE_REPLY_ALREADY_FILED_CODE),
+        Some(input.receipt_sha256),
+    )
+    .await?;
+    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain);
+    insert_activity_tx(
+        tx,
+        locked.firm_id,
+        actor_id,
+        "filing_package.late_reply_on_filed_package",
+        "filing_package",
+        locked.id,
+        json!({
+            "attempt_id": attempt.id,
+            "channel": input.channel,
+            "error_code": LATE_REPLY_ALREADY_FILED_CODE,
+            "receipt_sha256": input.receipt_sha256,
+            "protocol_sha256": protocol_sha256(input.protocol_plain),
+            "second_protocol_sha256": conflict_sha,
+        }),
+    )
+    .await?;
+    Ok(LateReplyTxResult::AlreadyFiled {
+        package: locked,
+        attempt,
+    })
 }
 
 async fn update_package_late_reply_tx(
     tx: &mut Transaction<'_>,
     locked: &FilingPackage,
     protocol_encrypted: &str,
-    (filing_proof_id, receipt_vault_document_id): (Option<i64>, Option<i64>),
-) -> laravel::Result<()> {
+) -> laravel::Result<FilingPackage> {
     tx.query(
         "UPDATE filing_packages
          SET status = $1,
              handoff_requires_court_check = TRUE,
              court_checked_by_user_id = NULL,
              court_checked_at = NULL,
-             protocol_number_encrypted = COALESCE($2, protocol_number_encrypted),
-             filing_proof_id = COALESCE($3, filing_proof_id),
-             receipt_vault_document_id = COALESCE($4, receipt_vault_document_id),
+             protocol_number_encrypted = COALESCE(protocol_number_encrypted, $2),
              revision = revision + 1,
              updated_at = NOW()
-         WHERE firm_id = $5 AND id = $6",
+         WHERE firm_id = $3 AND id = $4
+         RETURNING *",
     )
     .bind(STATUS_HANDOFF_REQUIRED)
     .bind(protocol_encrypted)
-    .bind(filing_proof_id)
-    .bind(receipt_vault_document_id)
     .bind(locked.firm_id)
     .bind(locked.id)
-    .update()
-    .await?;
-    Ok(())
+    .select_as::<FilingPackage>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(500))
+}
+
+async fn attach_late_reply_vault_doc(
+    firm_id: i64,
+    package_id: i64,
+    vault_doc_id: i64,
+    expected_protocol_plain: &str,
+) -> laravel::Result<FilingPackage> {
+    db::transaction(async |tx| {
+        let locked = lock_package(tx, firm_id, package_id).await?;
+        if locked.status == STATUS_FILED || locked.protocol_number_text().as_deref() != Some(expected_protocol_plain) {
+            return Ok(locked);
+        }
+        tx.query(
+            "UPDATE filing_packages
+             SET receipt_vault_document_id = COALESCE(receipt_vault_document_id, $1),
+                 updated_at = NOW()
+             WHERE firm_id = $2 AND id = $3
+             RETURNING *",
+        )
+        .bind(vault_doc_id)
+        .bind(firm_id)
+        .bind(package_id)
+        .select_as::<FilingPackage>()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| laravel::abort(500))
+    })
+    .await
 }

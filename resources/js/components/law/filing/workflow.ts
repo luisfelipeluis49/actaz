@@ -19,9 +19,14 @@ export function isEditable(pkg: PackageDetail, access: FilingAccess): boolean {
     return access.canManage && !isTerminal(pkg.status) && pkg.status !== 'submitting';
 }
 
-/** Legacy recovery escape hatch: a cancelled flagged package that already holds a court protocol. */
-export function isCancelledProtocolRecovery(pkg: PackageDetail): boolean {
-    return pkg.status === 'cancelled' && Boolean(pkg.handoff_requires_court_check) && Boolean(pkg.protocol_number);
+/** Recovery escape hatch: any flagged package holding a court protocol (except filed/submitting) accepts manual receipt. */
+export function isFlaggedProtocolRecovery(pkg: PackageDetail): boolean {
+    return (
+        Boolean(pkg.handoff_requires_court_check) &&
+        Boolean(pkg.protocol_number) &&
+        pkg.status !== 'filed' &&
+        pkg.status !== 'submitting'
+    );
 }
 
 /** Cancelling a flagged package that already received a court protocol is refused by the server. */
@@ -61,9 +66,9 @@ export function canFile(pkg: PackageDetail, access: FilingAccess): boolean {
     return access.canManage && readyForReceipt(pkg) && !isReviewer(pkg, access);
 }
 
-/** Manual receipt upload is available on confirmed, handoff_required (confirmed), or legacy cancelled+protocol rows. */
+/** Manual receipt upload is available on confirmed, handoff_required (confirmed), or any flagged+protocol package. */
 export function readyForManualReceipt(pkg: PackageDetail): boolean {
-    if (isCancelledProtocolRecovery(pkg)) return true;
+    if (isFlaggedProtocolRecovery(pkg)) return true;
     const allowedStatus =
         pkg.status === 'confirmed' || (pkg.status === 'handoff_required' && Boolean(pkg.confirmed_at));
     return allowedStatus && (!pkg.double_check_required || Boolean(pkg.double_checked_at));

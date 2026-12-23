@@ -148,7 +148,10 @@ async fn late_reply_after_sweep_keeps_protocol_and_never_marks_deadline_filed(
     };
     assert_eq!(error_code, "late_reply_after_sweep");
     assert_eq!(late_pkg.protocol_number_text().as_deref(), Some("MNI-LATE-44"));
-    assert!(late_pkg.filing_proof_id.is_some());
+    assert!(
+        late_pkg.filing_proof_id.is_none(),
+        "late reply must never create a deadline filing_proof"
+    );
     assert!(late_pkg.receipt_vault_document_id.is_some());
     assert_eq!(
         Deadline::find_or_fail(deadline.id).await?.workflow(),

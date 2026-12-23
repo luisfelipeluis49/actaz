@@ -9,7 +9,7 @@ import {
     awaitingDoubleCheck,
     canRecordManualReceipt,
     type FilingAccess,
-    isCancelledProtocolRecovery,
+    isFlaggedProtocolRecovery,
     isReviewer,
     readyForManualReceipt,
 } from './workflow';
@@ -167,7 +167,7 @@ function receiptDescription(pkg: PackageDetail, hasReceiptForm: boolean): string
 
 /** Assisted filing: records the protocol number and receipt in the Vault (also directly after handoff). */
 export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (pkg.status === 'cancelled' && !isCancelledProtocolRecovery(pkg)) return null;
+    if (pkg.status === 'cancelled' && !isFlaggedProtocolRecovery(pkg)) return null;
     const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard

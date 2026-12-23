@@ -12,6 +12,7 @@ mod mni_transport;
 mod pje_filers;
 mod review_hardening;
 mod review_round2;
+mod review_round3_late;
 mod review_round3_locks;
 mod review_round3_recovery;
 mod revocation_and_lifecycle;

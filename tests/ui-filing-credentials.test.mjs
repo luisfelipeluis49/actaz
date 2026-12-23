@@ -402,13 +402,20 @@ await test('review round 3: hides cancel with saved protocol, allows legacy canc
     assert.ok(Boolean($('[data-filing="receipt-form"]')));
     assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-LEGACY-2/);
 
-    // When no receipt form is drawn (draft, awaiting double check, or read-only), "abaixo" receipt cues never appear.
+    // S4: draft + flagged + saved protocol renders receipt form for managers so two flagged packages never deadlock.
+    await renderShow(
+        { ...READY, status: 'draft', handoff_requires_court_check: true, protocol_number: 'MNI-DRAFT-3' },
+        { bot_filing: noChannels },
+    );
+    assert.ok(Boolean($('[data-filing="receipt-form"]')));
+
+    // When no receipt form is drawn (draft without protocol, or read-only), "abaixo" receipt cues never appear.
     for (const [label, pkg, extra] of [
         ['draft-flagged', { ...READY, status: 'draft', handoff_requires_court_check: true }, {}],
         [
-            'draft-protocol',
+            'draft-protocol-readonly',
             { ...READY, status: 'draft', handoff_requires_court_check: true, protocol_number: 'MNI-DRAFT-3' },
-            {},
+            { can_manage: false },
         ],
         [
             'handoff-readonly',

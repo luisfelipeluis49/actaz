@@ -260,7 +260,14 @@ pub async fn file(
     let time_zone = court_time_zone(&deadline, legal_case).await?;
     let late = filed_after(new.filed_at, deadline.fatal_deadline, &time_zone)?;
     let proof = Box::pin(FilingProof::store(&deadline, legal_case, actor, new)).await?;
-    let deadline = commit_filed(deadline, legal_case, actor, from, to, proof.id, late, &time_zone).await?;
+    let meta = FiledDeadlineMeta {
+        from,
+        to,
+        proof_id: proof.id,
+        late,
+        time_zone: &time_zone,
+    };
+    let deadline = commit_filed(deadline, legal_case, actor, meta).await?;
     Ok(Filing {
         deadline,
         proof,
@@ -269,29 +276,27 @@ pub async fn file(
     })
 }
 
-async fn commit_filed(
-    mut deadline: Deadline,
-    legal_case: &LegalCase,
-    actor: &User,
+struct FiledDeadlineMeta<'a> {
     from: WorkflowStatus,
     to: WorkflowStatus,
     proof_id: i64,
     late: bool,
-    time_zone: &str,
+    time_zone: &'a str,
+}
+
+async fn commit_filed(
+    mut deadline: Deadline,
+    legal_case: &LegalCase,
+    actor: &User,
+    meta: FiledDeadlineMeta<'_>,
 ) -> laravel::Result<Deadline> {
     update!(deadline {
-        workflow_status: Some(to)
+        workflow_status: Some(meta.to)
     })
     .await?;
-    log(
-        &deadline,
-        actor,
-        "deadline.filed",
-        from,
-        to,
-        json!({ "filing_proof_id": proof_id, "after_fatal_deadline": late, "time_zone": time_zone }),
-    )
-    .await?;
+    let extra =
+        json!({ "filing_proof_id": meta.proof_id, "after_fatal_deadline": meta.late, "time_zone": meta.time_zone });
+    log(&deadline, actor, "deadline.filed", meta.from, meta.to, extra).await?;
     crate::services::notifications::events::notify_deadline_filed(&deadline, legal_case, actor.id).await?;
     Ok(deadline)
 }

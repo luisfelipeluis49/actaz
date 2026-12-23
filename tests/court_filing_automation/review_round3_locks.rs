@@ -1,4 +1,6 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use app::models::FilingPackage;
 use app::services::court_filing::{
@@ -11,7 +13,9 @@ use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{AutoFilingFixture, enroll_test_a1, minimal_pdf, prepare_confirmed_package, setup_fixture};
+use super::{
+    AutoFilingFixture, enroll_test_a1, fixture_with_new_case, minimal_pdf, prepare_confirmed_package, setup_fixture,
+};
 
 const MOCK_MNI_URL: &str = "https://mock-pje.example.test/pje/intercomunicacao";
 
@@ -42,6 +46,37 @@ impl CourtFiler for BadReceiptFiler {
     }
 }
 
+struct SlowRaceFiler {
+    calls: Arc<AtomicUsize>,
+    protocol: &'static str,
+}
+
+impl CourtFiler for SlowRaceFiler {
+    fn channel(&self) -> &'static str {
+        PJE_MNI_CHANNEL
+    }
+
+    fn submit<'a>(
+        &'a self,
+        _request: &'a FilingRequest,
+    ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>> {
+        let calls = self.calls.clone();
+        let protocol = self.protocol;
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            Ok(FilingSubmissionResult {
+                protocol_number: protocol.to_string(),
+                filed_at: laravel::now().timestamp(),
+                receipt_bytes: minimal_pdf(),
+                receipt_mime: "application/pdf".to_string(),
+                external_reference: None,
+                evidence_screenshots: Vec::new(),
+            })
+        })
+    }
+}
+
 #[laravel::test]
 async fn send_time_case_guard_blocks_confirmed_second_package_when_first_is_submitting_or_flagged(
     _app: Application,
@@ -58,19 +93,18 @@ async fn send_time_case_guard_blocks_confirmed_second_package_when_first_is_subm
     db::query!("UPDATE filing_packages SET status = 'submitting' WHERE id = {p1.id}")
         .update()
         .await?;
-    assert!(
-        confirm_package(&p3_ready, &fx.lawyer, p3_ready.revision, true, None)
-            .await
-            .is_err()
-    );
-    assert_send_blocked(&fx, &p2, &filer, &ok_transport).await?;
+    let err_confirm = confirm_package(&p3_ready, &fx.lawyer, p3_ready.revision, true, None)
+        .await
+        .unwrap_err();
+    assert!(err_confirm.to_string().contains("outro pacote em protocolo"));
+    assert_send_blocked(&fx, &p2, &filer, &ok_transport, "outro pacote em protocolo").await?;
 
     db::query!(
         "UPDATE filing_packages SET status = 'handoff_required', handoff_requires_court_check = TRUE WHERE id = {p1.id}"
     )
     .update()
     .await?;
-    assert_send_blocked(&fx, &p2, &filer, &ok_transport).await
+    assert_send_blocked(&fx, &p2, &filer, &ok_transport, "envio inconclusivo").await
 }
 
 async fn assert_send_blocked(
@@ -78,46 +112,51 @@ async fn assert_send_blocked(
     pkg: &FilingPackage,
     filer: &PjeMniCourtFiler,
     transport: &FakeMniTransport,
+    expected_reason: &str,
 ) -> laravel::Result<()> {
+    let err = submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, filer)
+        .await
+        .err()
+        .expect("send must be blocked by case guard");
     assert!(
-        submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, filer)
-            .await
-            .is_err()
+        err.to_string().contains(expected_reason),
+        "expected reason '{expected_reason}', got: {err}"
     );
     assert_eq!(transport.recorded_calls().len(), 0);
     Ok(())
 }
 
 #[laravel::test]
-async fn concurrent_confirmations_serialize_under_case_lock_without_deadlock(_app: Application) -> laravel::Result<()> {
+async fn concurrent_sends_on_same_case_prove_case_lock_exactly_one_wins(_app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
-    let r1 = prepare_ready_package_on_case(&fx, "Concorrente 1").await?;
-    let r2 = prepare_ready_package_on_case(&fx, "Concorrente 2").await?;
+    let p1 = prepare_confirmed_package(&fx, &fx.lawyer, "Race 1").await?;
+    let p2 = prepare_confirmed_package(&fx, &fx.lawyer, "Race 2").await?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let f1 = SlowRaceFiler {
+        calls: calls.clone(),
+        protocol: "MNI-RACE-1",
+    };
+    let f2 = SlowRaceFiler {
+        calls: calls.clone(),
+        protocol: "MNI-RACE-2",
+    };
 
-    let (res1, res2) = tokio::join!(
-        confirm_package(&r1, &fx.lawyer, r1.revision, true, None),
-        confirm_package(&r2, &fx.lawyer, r2.revision, true, None),
+    let (r1, r2) = tokio::join!(
+        submit_filing(&p1, &fx.legal_case, &fx.lawyer, p1.revision, None, &f1),
+        submit_filing(&p2, &fx.legal_case, &fx.lawyer, p2.revision, None, &f2),
     );
-    let (c1, c2) = (res1?, res2?);
-    assert_eq!((c1.status.as_str(), c2.status.as_str()), ("confirmed", "confirmed"));
-
-    db::query!(
-        "UPDATE filing_packages SET status = 'handoff_required', handoff_requires_court_check = TRUE WHERE id = {c1.id}"
-    )
-    .update()
-    .await?;
-    let r3 = prepare_ready_package_on_case(&fx, "Concorrente 3").await?;
-    let r4 = prepare_ready_package_on_case(&fx, "Concorrente 4").await?;
-    let (res3, res4) = tokio::join!(
-        confirm_package(&r3, &fx.lawyer, r3.revision, true, None),
-        confirm_package(&r4, &fx.lawyer, r4.revision, true, None),
-    );
-    assert!(res3.is_err() && res4.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "exactly one send may enter filer");
+    let (ok_count, err_msg) = match (r1, r2) {
+        (Ok(SubmitOutcome::Filed { .. }), Err(e)) | (Err(e), Ok(SubmitOutcome::Filed { .. })) => (1, e.to_string()),
+        _ => panic!("expected exactly one winner and one blocked loser"),
+    };
+    assert_eq!(ok_count, 1);
+    assert!(err_msg.contains("outro pacote em protocolo"), "got: {err_msg}");
     Ok(())
 }
 
 #[laravel::test]
-async fn cancel_refused_on_flagged_package_with_protocol_and_legacy_cancelled_recovery_unblocks_case(
+async fn cancel_refused_on_flagged_package_with_protocol_and_two_unconfirmed_flagged_packages_unblock(
     app: Application,
 ) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
@@ -129,22 +168,53 @@ async fn cancel_refused_on_flagged_package_with_protocol_and_legacy_cancelled_re
         .await
         .assert_status(422);
 
-    db::query!("UPDATE filing_packages SET status = 'cancelled' WHERE id = {flagged.id}")
-        .update()
-        .await?;
-    let legacy = FilingPackage::find_or_fail(flagged.id).await?;
-    let p2_ready = prepare_ready_package_on_case(&fx, "Pacote Novo Desbloqueado").await?;
+    // S4: two packages on the same case, both flagged with saved protocols and NO valid confirmation
+    // (one cancelled, one draft), must both be recoverable via manual receipt without deadlocking.
+    let fx_s4 = fixture_with_new_case(&fx, false).await?;
+    let p1 = prepare_unconfirmed_flagged_protocol(&fx_s4, "Pacote S4 A", "cancelled", "MNI-S4-A").await?;
+    let p2 = prepare_unconfirmed_flagged_protocol(&fx_s4, "Pacote S4 B", "draft", "MNI-S4-B").await?;
+    let p3_ready = prepare_ready_package_on_case(&fx_s4, "Pacote S4 Livre").await?;
     assert!(
-        confirm_package(&p2_ready, &fx.lawyer, p2_ready.revision, true, None)
+        confirm_package(&p3_ready, &fx_s4.lawyer, p3_ready.revision, true, None)
             .await
             .is_err()
     );
     assert!(
-        record_handoff_court_check(&legacy, &fx.lawyer, legacy.revision, true)
+        record_handoff_court_check(&p1, &fx_s4.lawyer, p1.revision, true)
             .await
             .is_err()
     );
-    assert_legacy_manual_recovery_unblocks(&fx, &legacy, &p2_ready, "MNI-LOCK-77").await
+    assert!(
+        record_handoff_court_check(&p2, &fx_s4.lawyer, p2.revision, true)
+            .await
+            .is_err()
+    );
+
+    finalize_manual_recovery(&fx_s4, &p1, "MNI-S4-A").await?;
+    finalize_manual_recovery(&fx_s4, &p2, "MNI-S4-B").await?;
+    let confirmed_p3 = confirm_package(&p3_ready, &fx_s4.lawyer, p3_ready.revision, true, None).await?;
+    assert_eq!(confirmed_p3.status, "confirmed");
+    Ok(())
+}
+
+async fn prepare_unconfirmed_flagged_protocol(
+    fx: &AutoFilingFixture,
+    title: &str,
+    status: &str,
+    protocol: &str,
+) -> laravel::Result<FilingPackage> {
+    let pkg = prepare_ready_package_on_case(fx, title).await?;
+    let enc = laravel::crypt::encrypt_string(protocol)?;
+    db::query!(
+        "UPDATE filing_packages
+         SET status = {status}, handoff_requires_court_check = TRUE,
+             protocol_number_encrypted = {enc},
+             confirmed_by_user_id = NULL, confirmed_at = NULL, confirmation_sha256 = NULL
+         WHERE id = {pkg.id}"
+    )
+    .update()
+    .await?;
+    FilingPackage::find_or_fail(pkg.id).await
 }
 
 async fn trigger_flagged_with_protocol(
@@ -162,33 +232,26 @@ async fn trigger_flagged_with_protocol(
     Ok(package)
 }
 
-async fn assert_legacy_manual_recovery_unblocks(
-    fx: &AutoFilingFixture,
-    legacy: &FilingPackage,
-    p2_ready: &FilingPackage,
-    protocol: &str,
-) -> laravel::Result<()> {
+async fn finalize_manual_recovery(fx: &AutoFilingFixture, pkg: &FilingPackage, protocol: &str) -> laravel::Result<()> {
     let manual = ManualReceiptInput {
         protocol_number: protocol.to_string(),
         filed_at: laravel::now().timestamp(),
         receipt_bytes: minimal_pdf(),
     };
     let SubmitOutcome::Filed { package: recovered, .. } = submit_filing(
-        legacy,
+        pkg,
         &fx.legal_case,
         &fx.lawyer,
-        legacy.revision,
+        pkg.revision,
         Some(manual),
         &ManualCourtFiler,
     )
     .await?
     else {
-        panic!("expected manual receipt recovery to finalize legacy cancelled row");
+        panic!("expected manual receipt recovery to finalize flagged package");
     };
     assert_eq!(recovered.status, "filed");
     assert!(!recovered.handoff_requires_court_check);
-    let confirmed_p2 = confirm_package(p2_ready, &fx.lawyer, p2_ready.revision, true, None).await?;
-    assert_eq!(confirmed_p2.status, "confirmed");
     Ok(())
 }
 

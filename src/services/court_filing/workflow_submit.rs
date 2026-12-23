@@ -2,29 +2,27 @@
 
 use std::time::Duration;
 
-use laravel::crypt;
 use laravel::db;
-use laravel::time::{Timestamp, ToSpan};
 use sha2::{Digest, Sha256};
 
-use crate::models::deadline_workflow::invalid;
-use crate::models::filing_package::STATUS_SUBMITTING;
 use crate::models::{FilingAttempt, FilingPackage, LegalCase, User};
-use crate::services::court_filing::workflow_claim::{ClaimedSubmission, prepare_filing_request};
-use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, handle_filer_error, revert_submitting_status};
-use crate::services::court_filing::workflow_helpers::lock_package;
-use crate::services::court_filing::workflow_receipt::{
-    DeadlineFilingPlan, FiledRecord, FinalizedFiling, finalize_filed_tx, prepare_deadline_filing_plan,
-    store_receipt_files,
+use crate::services::court_filing::workflow_claim::{
+    ClaimedSubmission, ProtocolSaveState, persist_claimed_protocol, prepare_filing_request,
+    validate_and_encrypt_protocol, validate_filed_at,
 };
-use crate::services::court_filing::workflow_recovery::{LateReplyInput, record_late_reply_for_unfiled};
+use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, handle_filer_error, revert_submitting_status};
+use crate::services::court_filing::workflow_receipt::{
+    DeadlineFilingPlan, FiledRecord, FinalizedFiling, finalize_filed_tx, prepare_deadline_precheck,
+};
+use crate::services::court_filing::workflow_recovery::{LateReplyInput, record_late_reply};
+use crate::services::court_filing::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
 use crate::services::court_filing::{CourtFiler, CourtFilerError, FilingSubmissionResult, ManualReceiptInput};
 
 /// Upper bound for `filer.submit(...)` — well below `STALE_SUBMITTING_MINUTES` (5 min = 300 s)
 /// so a stalled call transitions to `handoff_required` cleanly instead of racing the sweep.
 pub const SUBMIT_TIMEOUT_SECS: u64 = 90;
 
-/// Upper bound for persisting the court's receipt files in Vault after a valid protocol is saved.
+/// Upper bound for uploading the court's receipt object to storage after a valid protocol is saved.
 pub const RECEIPT_STORAGE_TIMEOUT_SECS: u64 = 30;
 
 pub enum SubmitOutcome {
@@ -39,6 +37,11 @@ pub enum SubmitOutcome {
         attempt: FilingAttempt,
         error_code: String,
     },
+    AlreadyFiledLateReply {
+        package: FilingPackage,
+        attempt: FilingAttempt,
+        error_code: String,
+    },
     Failed {
         package: FilingPackage,
         attempt: FilingAttempt,
@@ -46,16 +49,19 @@ pub enum SubmitOutcome {
     },
 }
 
-enum ProtocolSaveState {
-    Saved(i64),
-    ClaimLost,
-}
-
 struct SubmissionCtx<'a> {
     package: &'a FilingPackage,
     legal_case: &'a LegalCase,
     actor: &'a User,
     storage_timeout: Duration,
+    storage: &'a dyn ReceiptStorage,
+}
+
+struct VerifiedReply<'a> {
+    result: &'a FilingSubmissionResult,
+    protocol_plain: &'a str,
+    protocol_encrypted: String,
+    receipt_sha256: String,
 }
 pub async fn submit_filing(
     package: &FilingPackage,
@@ -65,7 +71,7 @@ pub async fn submit_filing(
     manual_receipt: Option<ManualReceiptInput>,
     filer: &dyn CourtFiler,
 ) -> laravel::Result<SubmitOutcome> {
-    submit_filing_with_timeouts(
+    submit_filing_with_storage(
         package,
         legal_case,
         actor,
@@ -74,6 +80,7 @@ pub async fn submit_filing(
         filer,
         Duration::from_secs(SUBMIT_TIMEOUT_SECS),
         Duration::from_secs(RECEIPT_STORAGE_TIMEOUT_SECS),
+        &VaultReceiptStorage,
     )
     .await
 }
@@ -87,7 +94,7 @@ pub async fn submit_filing_with_timeout(
     filer: &dyn CourtFiler,
     submit_timeout: Duration,
 ) -> laravel::Result<SubmitOutcome> {
-    submit_filing_with_timeouts(
+    submit_filing_with_storage(
         package,
         legal_case,
         actor,
@@ -96,6 +103,7 @@ pub async fn submit_filing_with_timeout(
         filer,
         submit_timeout,
         Duration::from_secs(RECEIPT_STORAGE_TIMEOUT_SECS),
+        &VaultReceiptStorage,
     )
     .await
 }
@@ -110,6 +118,32 @@ pub async fn submit_filing_with_timeouts(
     filer: &dyn CourtFiler,
     submit_timeout: Duration,
     storage_timeout: Duration,
+) -> laravel::Result<SubmitOutcome> {
+    submit_filing_with_storage(
+        package,
+        legal_case,
+        actor,
+        expected_revision,
+        manual_receipt,
+        filer,
+        submit_timeout,
+        storage_timeout,
+        &VaultReceiptStorage,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn submit_filing_with_storage(
+    package: &FilingPackage,
+    legal_case: &LegalCase,
+    actor: &User,
+    expected_revision: i64,
+    manual_receipt: Option<ManualReceiptInput>,
+    filer: &dyn CourtFiler,
+    submit_timeout: Duration,
+    storage_timeout: Duration,
+    storage: &dyn ReceiptStorage,
 ) -> laravel::Result<SubmitOutcome> {
     if let Some(ref receipt) = manual_receipt {
         validate_filed_at(receipt.filed_at)?;
@@ -128,191 +162,167 @@ pub async fn submit_filing_with_timeouts(
         legal_case,
         actor,
         storage_timeout,
+        storage,
     };
     match tokio::time::timeout(submit_timeout, filer.submit(&claimed.request)).await {
         Ok(Ok(result)) => Box::pin(complete_filed_submission(&ctx, claimed, result)).await,
-        Ok(Err(err)) => handle_filer_error(package, actor, error_ctx(&claimed, None), err).await,
+        Ok(Err(err)) => handle_filer_error(package, actor, error_ctx(&claimed, None, None), err).await,
         Err(_) => {
             let err = CourtFilerError::handoff("submit_timeout");
-            handle_filer_error(package, actor, error_ctx(&claimed, None), err).await
+            handle_filer_error(package, actor, error_ctx(&claimed, None, None), err).await
         }
     }
 }
 
-fn error_ctx<'a>(claimed: &'a ClaimedSubmission, protocol_encrypted: Option<&'a str>) -> ErrorAttemptCtx<'a> {
+fn error_ctx<'a>(
+    claimed: &'a ClaimedSubmission,
+    protocol_plain: Option<&'a str>,
+    protocol_encrypted: Option<&'a str>,
+) -> ErrorAttemptCtx<'a> {
     ErrorAttemptCtx {
         claimed_revision: claimed.claimed_revision,
         previous_status: &claimed.previous_status,
         channel: claimed.channel,
+        protocol_plain,
         protocol_encrypted,
     }
 }
 
-fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
-    if filed_at > laravel::now().timestamp() + 1.minute() {
-        return Err(invalid(
-            "filed_at",
-            "A data e hora do protocolo não podem estar no futuro.",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_protocol_number(raw: &str) -> laravel::Result<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 120 {
-        return Err(invalid(
-            "protocol_number",
-            "Informe um número de protocolo válido (até 120 caracteres).",
-        ));
-    }
-    Ok(trimmed)
-}
 async fn complete_filed_submission(
     ctx: &SubmissionCtx<'_>,
     mut claimed: ClaimedSubmission,
     result: FilingSubmissionResult,
 ) -> laravel::Result<SubmitOutcome> {
-    let protocol_encrypted = match validate_and_encrypt_protocol(&result.protocol_number) {
-        Ok(enc) => enc,
-        Err((code, err)) => return handle_post_submit_failure(ctx, &claimed, code, err, None).await,
+    let (protocol_plain, protocol_encrypted) = match validate_and_encrypt_protocol(&result.protocol_number) {
+        Ok(pair) => pair,
+        Err((code, err)) => return handle_post_submit_failure(ctx, &claimed, code, err, None, None).await,
     };
-    let receipt_sha256 = hex::encode(Sha256::digest(&result.receipt_bytes));
-    let filed_at_res = validate_filed_at(result.filed_at);
-
-    if let Some(late) = save_claimed_protocol_or_late_reply(
-        ctx,
-        &mut claimed,
-        &result,
-        &protocol_encrypted,
-        &receipt_sha256,
-        filed_at_res.is_ok(),
-    )
-    .await?
-    {
+    let reply = VerifiedReply {
+        result: &result,
+        protocol_plain,
+        protocol_encrypted,
+        receipt_sha256: hex::encode(Sha256::digest(&result.receipt_bytes)),
+    };
+    if let Some(late) = save_claimed_protocol_or_late_reply(ctx, &mut claimed, &reply).await? {
         return Ok(late);
     }
-    if let Err(err) = filed_at_res {
-        let code = "invalid_court_timestamp";
-        return handle_post_submit_failure(ctx, &claimed, code, err, Some(&protocol_encrypted)).await;
+    if let Err(err) = validate_filed_at(result.filed_at) {
+        return fail_with_reply(ctx, &claimed, "invalid_court_timestamp", err, &reply).await;
     }
-    persist_and_finalize(ctx, &claimed, &result, &protocol_encrypted, &receipt_sha256).await
+    persist_and_finalize(ctx, &claimed, &reply).await
 }
 
 async fn save_claimed_protocol_or_late_reply(
     ctx: &SubmissionCtx<'_>,
     claimed: &mut ClaimedSubmission,
-    result: &FilingSubmissionResult,
-    protocol_encrypted: &str,
-    receipt_sha256: &str,
-    allow_deadline_proof: bool,
+    reply: &VerifiedReply<'_>,
 ) -> laravel::Result<Option<SubmitOutcome>> {
     if claimed.channel == "manual" {
         return Ok(None);
     }
-    let state = persist_claimed_protocol(
+    let res = persist_claimed_protocol(
         ctx.package.firm_id,
         ctx.package.id,
+        ctx.actor.id,
         claimed.claimed_revision,
-        protocol_encrypted,
+        reply.protocol_plain,
+        &reply.protocol_encrypted,
     )
-    .await?;
-    match state {
-        ProtocolSaveState::Saved(new_rev) => {
+    .await;
+    match res {
+        Ok(ProtocolSaveState::Saved(new_rev)) => {
             claimed.claimed_revision = new_rev;
             Ok(None)
         }
-        ProtocolSaveState::ClaimLost => {
-            let input = LateReplyInput {
-                channel: claimed.channel,
-                protocol_encrypted,
-                receipt_sha256,
-                result: Some(result),
-                allow_deadline_proof,
-                stored_ids: None,
-                storage_timeout: ctx.storage_timeout,
-            };
-            record_late_reply_for_unfiled(ctx.package, ctx.legal_case, ctx.actor, input).await
-        }
+        Ok(ProtocolSaveState::ClaimLost) => Ok(Some(record_late_from_reply(ctx, claimed, reply).await?)),
+        Err(db_err) => match record_late_from_reply(ctx, claimed, reply).await {
+            Ok(outcome) => Ok(Some(outcome)),
+            Err(_) => Err(db_err),
+        },
     }
 }
 
-fn validate_and_encrypt_protocol(raw: &str) -> Result<String, (&'static str, laravel::Error)> {
-    let protocol_trimmed = validate_protocol_number(raw).map_err(|err| ("missing_protocol_number", err))?;
-    crypt::encrypt_string(protocol_trimmed).map_err(|err| ("protocol_encrypt_failed", err))
-}
-
-/// Persists `protocol_number_encrypted` on the claimed `submitting` row in its own transaction
-/// BEFORE any receipt storage runs, so a crash or timeout during storage never loses the protocol.
-async fn persist_claimed_protocol(
-    firm_id: i64,
-    package_id: i64,
-    claimed_revision: i64,
-    protocol_encrypted: &str,
-) -> laravel::Result<ProtocolSaveState> {
-    db::transaction(async |tx| {
-        let locked = lock_package(tx, firm_id, package_id).await?;
-        if locked.status != STATUS_SUBMITTING || locked.revision != claimed_revision {
-            return Ok(ProtocolSaveState::ClaimLost);
-        }
-        tx.query(
-            "UPDATE filing_packages
-             SET protocol_number_encrypted = $1, revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $2 AND id = $3",
-        )
-        .bind(protocol_encrypted)
-        .bind(firm_id)
-        .bind(package_id)
-        .update()
-        .await?;
-        Ok(ProtocolSaveState::Saved(claimed_revision + 1))
-    })
-    .await
+async fn record_late_from_reply(
+    ctx: &SubmissionCtx<'_>,
+    claimed: &ClaimedSubmission,
+    reply: &VerifiedReply<'_>,
+) -> laravel::Result<SubmitOutcome> {
+    let input = LateReplyInput {
+        channel: claimed.channel,
+        protocol_plain: reply.protocol_plain,
+        protocol_encrypted: &reply.protocol_encrypted,
+        receipt_sha256: &reply.receipt_sha256,
+        result: Some(reply.result),
+        storage_timeout: ctx.storage_timeout,
+    };
+    record_late_reply(ctx.package, ctx.legal_case, ctx.actor, input, ctx.storage).await
 }
 
 async fn persist_and_finalize(
     ctx: &SubmissionCtx<'_>,
     claimed: &ClaimedSubmission,
-    result: &FilingSubmissionResult,
-    protocol_encrypted: &str,
-    receipt_sha256: &str,
+    reply: &VerifiedReply<'_>,
 ) -> laravel::Result<SubmitOutcome> {
-    let (filing_proof_id, receipt_vault_document_id) = match store_receipt_bounded(ctx, result).await {
-        Ok(ids) => ids,
-        Err(err) => {
-            let code = "receipt_storage_failed_after_submit";
-            return handle_post_submit_failure(ctx, claimed, code, err, Some(protocol_encrypted)).await;
-        }
-    };
-    let record = FiledRecord {
-        channel: claimed.channel,
-        protocol_encrypted,
-        receipt_sha256,
-        filed_at: result.filed_at,
-        filing_proof_id,
-        receipt_vault_document_id,
-    };
-    finalize_filed_outcome(ctx, claimed, record).await
-}
-
-async fn store_receipt_bounded(
-    ctx: &SubmissionCtx<'_>,
-    result: &FilingSubmissionResult,
-) -> laravel::Result<(Option<i64>, Option<i64>)> {
-    let future = Box::pin(store_receipt_files(
+    let precheck = match prepare_deadline_precheck(
         ctx.package.firm_id,
         ctx.package.deadline_id,
         ctx.legal_case,
-        ctx.actor,
-        result,
-    ));
-    match tokio::time::timeout(ctx.storage_timeout, future).await {
-        Ok(res) => res,
-        Err(_) => Err(laravel::abort_with(
-            504,
-            "Tempo esgotado ao arquivar o comprovante de protocolo.",
-        )),
-    }
+        reply.result.filed_at,
+    )
+    .await
+    {
+        Ok(pre) => pre,
+        Err(err) => return fail_with_reply(ctx, claimed, "finalize_filed_failed_after_submit", err, reply).await,
+    };
+    let (proof_id, vault_doc_id) = match store_filing_receipt_for(ctx, reply.result).await {
+        Ok(ids) => ids,
+        Err(err) => return fail_with_reply(ctx, claimed, "receipt_storage_failed_after_submit", err, reply).await,
+    };
+    let plan = precheck.and_then(|pre| proof_id.map(|pid| pre.into_plan(pid)));
+    let record = FiledRecord {
+        channel: claimed.channel,
+        protocol_plain: reply.protocol_plain,
+        protocol_encrypted: &reply.protocol_encrypted,
+        receipt_sha256: &reply.receipt_sha256,
+        filed_at: reply.result.filed_at,
+        filing_proof_id: proof_id,
+        receipt_vault_document_id: vault_doc_id,
+    };
+    finalize_filed_outcome(ctx, claimed, record, plan.as_ref()).await
+}
+
+async fn store_filing_receipt_for(
+    ctx: &SubmissionCtx<'_>,
+    result: &FilingSubmissionResult,
+) -> laravel::Result<(Option<i64>, Option<i64>)> {
+    ctx.storage
+        .store_filing_receipt(
+            ctx.package.firm_id,
+            ctx.package.deadline_id,
+            ctx.legal_case,
+            ctx.actor,
+            result,
+            ctx.storage_timeout,
+        )
+        .await
+}
+
+async fn fail_with_reply(
+    ctx: &SubmissionCtx<'_>,
+    claimed: &ClaimedSubmission,
+    code: &'static str,
+    err: laravel::Error,
+    reply: &VerifiedReply<'_>,
+) -> laravel::Result<SubmitOutcome> {
+    handle_post_submit_failure(
+        ctx,
+        claimed,
+        code,
+        err,
+        Some(reply.protocol_plain),
+        Some(&reply.protocol_encrypted),
+    )
+    .await
 }
 
 async fn handle_post_submit_failure(
@@ -320,6 +330,7 @@ async fn handle_post_submit_failure(
     claimed: &ClaimedSubmission,
     handoff_code: &'static str,
     manual_err: laravel::Error,
+    protocol_plain: Option<&str>,
     protocol_encrypted: Option<&str>,
 ) -> laravel::Result<SubmitOutcome> {
     if claimed.channel == "manual" {
@@ -335,7 +346,7 @@ async fn handle_post_submit_failure(
     handle_filer_error(
         ctx.package,
         ctx.actor,
-        error_ctx(claimed, protocol_encrypted),
+        error_ctx(claimed, protocol_plain, protocol_encrypted),
         CourtFilerError::handoff(handoff_code),
     )
     .await
@@ -345,15 +356,9 @@ async fn finalize_filed_outcome(
     ctx: &SubmissionCtx<'_>,
     claimed: &ClaimedSubmission,
     record: FiledRecord<'_>,
+    plan: Option<&DeadlineFilingPlan>,
 ) -> laravel::Result<SubmitOutcome> {
-    let plan = match prepare_plan(ctx, &record).await {
-        Ok(plan) => plan,
-        Err(err) => {
-            let code = "finalize_filed_failed_after_submit";
-            return handle_post_submit_failure(ctx, claimed, code, err, Some(record.protocol_encrypted)).await;
-        }
-    };
-    let finalized = match run_finalize_tx(ctx, claimed.claimed_revision, &record, plan.as_ref()).await {
+    let finalized = match run_finalize_tx(ctx, claimed.claimed_revision, &record, plan).await {
         Ok(done) => done,
         Err(err) => return recover_finalize_failure(ctx, claimed, &record, err).await,
     };
@@ -366,20 +371,6 @@ async fn finalize_filed_outcome(
         filing_proof_id: record.filing_proof_id,
         receipt_vault_document_id: record.receipt_vault_document_id,
     })
-}
-
-async fn prepare_plan(
-    ctx: &SubmissionCtx<'_>,
-    record: &FiledRecord<'_>,
-) -> laravel::Result<Option<DeadlineFilingPlan>> {
-    prepare_deadline_filing_plan(
-        ctx.package.firm_id,
-        ctx.package.deadline_id,
-        ctx.legal_case,
-        record.filing_proof_id,
-        record.filed_at,
-    )
-    .await
 }
 
 async fn run_finalize_tx(
@@ -409,18 +400,24 @@ async fn recover_finalize_failure(
     record: &FiledRecord<'_>,
     err: laravel::Error,
 ) -> laravel::Result<SubmitOutcome> {
+    if claimed.channel == "manual" {
+        return handle_post_submit_failure(
+            ctx,
+            claimed,
+            "finalize_filed_failed_after_submit",
+            err,
+            Some(record.protocol_plain),
+            Some(record.protocol_encrypted),
+        )
+        .await;
+    }
     let input = LateReplyInput {
         channel: claimed.channel,
+        protocol_plain: record.protocol_plain,
         protocol_encrypted: record.protocol_encrypted,
         receipt_sha256: record.receipt_sha256,
         result: None,
-        allow_deadline_proof: false,
-        stored_ids: Some((record.filing_proof_id, record.receipt_vault_document_id)),
         storage_timeout: ctx.storage_timeout,
     };
-    if let Some(late) = record_late_reply_for_unfiled(ctx.package, ctx.legal_case, ctx.actor, input).await? {
-        return Ok(late);
-    }
-    let code = "finalize_filed_failed_after_submit";
-    handle_post_submit_failure(ctx, claimed, code, err, Some(record.protocol_encrypted)).await
+    record_late_reply(ctx.package, ctx.legal_case, ctx.actor, input, ctx.storage).await
 }
