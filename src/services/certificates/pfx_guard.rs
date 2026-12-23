@@ -12,7 +12,7 @@
 
 use const_oid::ObjectIdentifier;
 use der::asn1::{OctetStringRef, UintRef};
-use der::{Reader, SliceReader, Tag, TagMode, TagNumber};
+use der::{AnyRef, Reader, SliceReader, TagNumber, Tagged};
 
 use super::error::CertificateError;
 
@@ -54,15 +54,23 @@ pub(crate) fn validate_before_kdf(pfx_bytes: &[u8]) -> Result<(), CertificateErr
     Ok(())
 }
 
+fn read_explicit_tag0<'a>(reader: &mut SliceReader<'a>) -> Result<AnyRef<'a>, GuardErr> {
+    let wrapper: AnyRef<'a> = reader.decode()?;
+    if wrapper.tag() != TagNumber(0).context_specific(true) {
+        return Err(GuardErr::Malformed);
+    }
+    let mut inner = SliceReader::new(wrapper.value())?;
+    Ok(inner.decode()?)
+}
+
 fn read_data_content_info<'a>(reader: &mut SliceReader<'a>) -> Result<&'a [u8], GuardErr> {
     reader.sequence(|ci| {
         let oid: ObjectIdentifier = ci.decode()?;
         if oid != OID_DATA {
             return Err(GuardErr::Malformed);
         }
-        let octets: OctetStringRef<'a> = ci
-            .context_specific::<OctetStringRef<'a>>(TagNumber::N0, TagMode::Explicit)?
-            .ok_or(GuardErr::Malformed)?;
+        let inner = read_explicit_tag0(ci)?;
+        let octets: &'a OctetStringRef = inner.try_into()?;
         Ok(octets.as_bytes())
     })
 }
@@ -70,7 +78,7 @@ fn read_data_content_info<'a>(reader: &mut SliceReader<'a>) -> Result<&'a [u8], 
 fn check_mac_data(reader: &mut SliceReader<'_>, total_iters: &mut u64) -> Result<(), GuardErr> {
     reader.sequence(|mac| {
         let _digest_info = mac.tlv_bytes()?;
-        let _salt: OctetStringRef<'_> = mac.decode()?;
+        let _salt: &OctetStringRef = mac.decode()?;
         let iters = if mac.is_finished() { 1 } else { decode_u64(mac)? };
         add_iterations(iters, total_iters)
     })
@@ -92,13 +100,11 @@ fn inspect_safe_content_info(reader: &mut SliceReader<'_>, total_iters: &mut u64
         if ci.is_finished() {
             return Ok(());
         }
-        let inner = ci
-            .context_specific::<der::AnyRef<'_>>(TagNumber::N0, TagMode::Explicit)?
-            .ok_or(GuardErr::Malformed)?;
+        let inner = read_explicit_tag0(ci)?;
         if oid == OID_ENCRYPTED_DATA {
             inspect_encrypted_data(inner.value(), total_iters)?;
         } else if oid == OID_DATA {
-            let octets = OctetStringRef::try_from(inner)?;
+            let octets: &OctetStringRef = inner.try_into()?;
             inspect_safe_contents(octets.as_bytes(), total_iters)?;
         }
         Ok(())
@@ -131,9 +137,7 @@ fn inspect_safe_contents(bytes: &[u8], total_iters: &mut u64) -> Result<(), Guar
 fn inspect_safe_bag(reader: &mut SliceReader<'_>, total_iters: &mut u64) -> Result<(), GuardErr> {
     reader.sequence(|bag| {
         let bag_id: ObjectIdentifier = bag.decode()?;
-        let val = bag
-            .context_specific::<der::AnyRef<'_>>(TagNumber::N0, TagMode::Explicit)?
-            .ok_or(GuardErr::Malformed)?;
+        let val = read_explicit_tag0(bag)?;
         if bag_id == OID_PKCS8_SHROUDED_KEY_BAG {
             let mut epki = SliceReader::new(val.value())?;
             check_pbe_algorithm_id(&mut epki, total_iters)?;
@@ -193,7 +197,7 @@ fn check_pbkdf2_params(reader: &mut SliceReader<'_>, total_iters: &mut u64) -> R
 
 fn check_pkcs12_pbe_params(reader: &mut SliceReader<'_>, total_iters: &mut u64) -> Result<(), GuardErr> {
     reader.sequence(|params| {
-        let _salt: OctetStringRef<'_> = params.decode()?;
+        let _salt: &OctetStringRef = params.decode()?;
         let iters = decode_u64(params)?;
         add_iterations(iters, total_iters)
     })
@@ -227,23 +231,18 @@ enum GuardErr {
     Malformed,
     UnsupportedAlg,
     ExcessiveKdf,
-    Der(der::Error),
 }
 
 impl From<der::Error> for GuardErr {
-    fn from(err: der::Error) -> Self {
-        Self::Der(err)
+    fn from(_: der::Error) -> Self {
+        Self::Malformed
     }
-}
-
-impl der::FixedTag for GuardErr {
-    const TAG: Tag = Tag::Sequence;
 }
 
 fn map_der_or_cert_err(err: GuardErr) -> CertificateError {
     match err {
         GuardErr::UnsupportedAlg => CertificateError::UnsupportedPfxAlgorithm,
         GuardErr::ExcessiveKdf => CertificateError::ExcessiveKdfWork,
-        GuardErr::Malformed | GuardErr::Der(_) => CertificateError::MalformedPfx,
+        GuardErr::Malformed => CertificateError::MalformedPfx,
     }
 }
