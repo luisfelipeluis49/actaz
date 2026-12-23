@@ -414,9 +414,9 @@ async fn assert_court_message_shown_on_public_and_stripped_on_sealed() -> larave
          <tip:protocoloRecebimento>0</tip:protocoloRecebimento>",
     );
     let parsed_err = parse_entregar_manifestacao_reply(rejection.as_bytes()).unwrap_err();
-    let pub_pkg = prepare_confirmed_package(&fx, false).await?;
+    let pub_pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Público com mensagem").await?;
     let pub_filer = build_fake_failing_filer(fx.lawyer.id, a1.id, parsed_err.clone());
-    let pub_out = submit_filing(&pub_pkg, &fx.case, &fx.lawyer, pub_pkg.revision, None, &pub_filer).await?;
+    let pub_out = submit_filing(&pub_pkg, &fx.legal_case, &fx.lawyer, pub_pkg.revision, None, &pub_filer).await?;
     let SubmitOutcome::HandoffRequired { court_message, .. } = pub_out else {
         panic!("expected HandoffRequired");
     };
@@ -425,12 +425,12 @@ async fn assert_court_message_shown_on_public_and_stripped_on_sealed() -> larave
         Some("Processo baixado em definitivo <script>")
     );
 
-    let sealed_fx = fixture_with_new_case(&fx, "00044118020245020001", true).await?;
-    let sealed_pkg = prepare_confirmed_package(&sealed_fx, false).await?;
+    let sealed_fx = fixture_with_new_case(&fx, true).await?;
+    let sealed_pkg = prepare_confirmed_package(&sealed_fx, &fx.lawyer, "Sigiloso sem mensagem").await?;
     let sealed_filer = build_fake_failing_filer(fx.lawyer.id, a1.id, parsed_err);
     let sealed_out = submit_filing(
         &sealed_pkg,
-        &sealed_fx.case,
+        &sealed_fx.legal_case,
         &fx.lawyer,
         sealed_pkg.revision,
         None,

@@ -72,7 +72,7 @@ pub use mni_schema::{
     format_mni_datetime, parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, parse_mni_datetime,
     tpu_document_code,
 };
-pub use mni_transport::{LiveMniTransport, MAX_MNI_RESPONSE_BYTES};
+pub use mni_transport::{LiveMniTransport, LoopbackTlsTestConfig, MAX_MNI_RESPONSE_BYTES};
 pub use pje_browser::{
     BrowserAuthMaterial, BrowserFilingError, BrowserFilingInput, BrowserFilingOutcome, BrowserFilingRunner,
     FakeBrowserFilingRunner, LiveBrowserFilingRunner, PJE_BROWSER_CHANNEL, PjeBrowserCourtFiler, pje_rpa_enabled,

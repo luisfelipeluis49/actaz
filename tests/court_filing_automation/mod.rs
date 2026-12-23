@@ -13,6 +13,7 @@ use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user
 
 mod a1_enrollment_inspect;
 mod homologation_isolation;
+mod mni_local_tls;
 mod mni_transport;
 mod pje_filers;
 mod pre_launch_guards;
