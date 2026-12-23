@@ -182,6 +182,11 @@ class EndToEndTests(unittest.TestCase):
         data = {"exemptions": {}, "files": files}
         Path(root, ".stylus-baseline.json").write_text(guard.format_baseline(data))
 
+    def test_no_files_at_all_fail(self):
+        root = self.make_repo({"README.md": ""})
+        self.write_baseline(root, {})
+        self.assertEqual(self.run_guard(root), 1)
+
     def test_check_then_regress(self):
         root = self.make_repo({"src/big.rs": filler(520), "src/a.rs": long_rust_fn()})
         self.write_baseline(root, {"src/big.rs": {"max_lines": 520},

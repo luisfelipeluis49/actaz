@@ -98,6 +98,10 @@ jobs:
             - name: Test
               run: cargo --config .cargo/cranelift.toml test
 
+            # No test starts the server program, so `cargo test` does not link it.
+            - name: Build the server program
+              run: cargo --config .cargo/cranelift.toml build
+
     stylus:
         name: Stylus guard
         runs-on: ubuntu-latest

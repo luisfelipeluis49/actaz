@@ -136,6 +136,10 @@ fn register_pdf_renderer(services: &mut Registrar, testing: bool) {
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
+        // laravel-rust searches only this crate by itself (ADR 0089).
+        .with_providers(|providers| {
+            providers.add(actaz_core::CoreServiceProvider);
+        })
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {

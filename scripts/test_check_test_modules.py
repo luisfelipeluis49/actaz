@@ -35,6 +35,11 @@ class CheckTestModules(unittest.TestCase):
         areas = {"law.rs": "mod common;\nmod agenda;\n", "platform.rs": "mod common;\nmod vault;\n"}
         self.assertEqual(run(self.main_rs, areas, self.files), (0, ""))
 
+    def test_no_test_files_at_all_fail(self):
+        code, out = run("", {}, [])
+        self.assertEqual(code, 1)
+        self.assertIn("found no test file", out)
+
     def test_a_file_missing_from_the_main_program_fails(self):
         areas = {"law.rs": "mod agenda;\nmod vault;\n"}
         code, out = run(self.main_rs, areas, [*self.files, "new.rs"])

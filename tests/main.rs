@@ -95,6 +95,7 @@ mod publications;
 mod publications_import;
 mod rag_memory;
 mod record_options;
+mod registration;
 mod reports;
 mod retention;
 mod scheduled_reports;

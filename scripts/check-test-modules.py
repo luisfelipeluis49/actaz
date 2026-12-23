@@ -33,6 +33,8 @@ def main(root: Path) -> int:
         f"FAIL tests/main.rs declares `mod {name};` but neither tests/{name}.rs nor tests/{name}/mod.rs exists"
         for name in sorted(declared - files)
     ]
+    if not files:
+        failures.append("FAIL tests/: found no test file to check")
     failures += area_failures(tests / "areas", declared - {"common"})
     print("\n".join(failures), end="\n" if failures else "")
     return 1 if failures else 0

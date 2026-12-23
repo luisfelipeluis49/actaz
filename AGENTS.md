@@ -44,8 +44,8 @@ ActaZ is built on **Laravel for Rust (`laravel-rust`)**, NOT Laravel PHP. There 
 ```text
 src/
   app.rs                # Application::configure(), migrations, auth, routing, middleware
-  lib.rs                # Crate root — EVERY module MUST be declared here (`mod ...`)
-  main.rs               # Binary entrypoint
+  lib.rs                # Root of the crate `app`: jobs, listeners, http, routes, console, seeders, testing
+  main.rs               # Entrypoint of the server, in the package `actaz-server`
   testing.rs            # Test application builder with refresh_database()
   config/               # Typed configuration structs (cors, database, services)
   console/              # Console commands & scheduler (src/console/mod.rs)
@@ -59,6 +59,10 @@ src/
   models/               # Models, enums, #[policy], and factories in one file per model
   services/             # What the app does, shared by handlers, jobs and agents; external integrations behind traits
   support/              # Typed i18n/pt-BR helpers, money cents, tenancy scope helpers
+crates/
+  core/src/lib.rs       # Root of the crate `actaz-core`: config, events, mail, models, services, support (files in src/)
+  server/               # Package of the server program, target/debug/app
+  cli/                  # Small program that lets the `laravel` command start the server
 database/
   migrations/           # Forward-only SQL/Rust migrations compiled via build.rs
   seeders/              # Baseline seeders (demo firm, profiles, permissions, FAQ)
@@ -80,7 +84,9 @@ docs/
 
 **Layers, lowest first:** `support`, `config` → `models` → `events`, `mail` → `services` → `jobs`, `listeners` → `http` → `routes`, `console`, `seeders`, `app.rs`, `testing.rs`. A layer never uses a higher one (`scripts/check-layers.py`). Move the shared function down, or the caller up; see [ADR 0089](docs/adr/0089-layers-and-crates.md). Every `#[job]` needs a `name = "..."`: without one, the name stored in the queue follows the file.
 
-**Critical Rust Module Rule:** Every new module under `src/` MUST be declared in `src/lib.rs` (and submodules in their parent `mod.rs`). Missing `mod` declarations fail silently—jobs, listeners, routes, and commands in uncompiled files will never run.
+**Critical Rust Module Rule:** Every new module MUST be declared in its parent `mod.rs`; a new folder in `src/` in `src/lib.rs` or, for a layer up to `services`, in `crates/core/src/lib.rs`. Missing `mod` declarations fail silently—jobs, listeners, routes, and commands in uncompiled files will never run.
+
+**Two crates, one set of paths:** the layers up to `services` are the crate `actaz-core`, so an edit in `http`, `jobs` or `console` does not rebuild them. `crate::services::…` and `app::services::…` stay the paths to use everywhere. An item that a job, listener or handler uses must be `pub`, not `pub(crate)`. `tests/registration.rs` fails when a job, listener, command, schedule or config section is not registered. A new dependency goes in `[workspace.dependencies]` of the root `Cargo.toml` and then, as `<name>.workspace = true`, in the crate that uses it: `crates/core/Cargo.toml` for the layers up to `services`, the root for the others. A plain `cargo add` puts it in the wrong place.
 
 **Tenancy Rule:** Every tenant-owned table has `firm_id BIGINT NOT NULL REFERENCES firms(id)`. Every tenant-owned query MUST scope by the resolved `Firm` (`CurrentFirm` extractor/middleware). Public website routes resolve `Firm` by host/domain with a config fallback (`ACTAZ_DEFAULT_FIRM_SLUG`) for local development.
 
@@ -203,7 +209,7 @@ docs/
 - **Never build with LLVM in dev** (owner rule, 2026-12-17): use `make test`/`make check` (Cranelift). LLVM is for milestone releases only.
 - The owner adds **API keys** to `.env`; follow the Secrets rule above and §5 for commits.
 - Run **only the relevant tests** while iterating. Run `make check` once before opening the PR (§7).
-- For the **local app**, run `./target/debug/app migrate` followed by `./target/debug/app db:seed` (use `$CARGO_TARGET_DIR/debug/app` with a custom target directory). Use `db:seed --force` on deploy.
+- For the **local app**, run `make dev-build` first (`cargo test` and `make test` do not build the program), then `./target/debug/app migrate` followed by `./target/debug/app db:seed` (use `$CARGO_TARGET_DIR/debug/app` with a custom target directory). Use `db:seed --force` on deploy.
   - The local demo password is `password` for `admin@gammarogoncalves.com.br`, `autonomo@gammarogoncalves.com.br`, `supervisionado@gammarogoncalves.com.br`, and `colaborador@gammarogoncalves.com.br`.
   - Give UI changes a quick browser check with axe for WCAG 2.1 AA.
 - For **legal review** (§6), collect the questions in a Portuguese Gemini prompt asking for code-ready rules and hand-checked date examples. Verify Gemini's citations against official sources and its date examples against court holidays. Bump `rule_version` for each deadline rule change ([ADR 0011](docs/adr/0011-deterministic-deadline-engine.md)).
