@@ -10,7 +10,17 @@ pub(super) fn value_i64(value: &Value) -> Option<i64> {
         .or_else(|| value.as_str().and_then(|raw| raw.trim().parse().ok()))
 }
 
-pub(super) fn parse_iss_retention_percent(value: &str) -> Option<i32> {
+/// A typed percentage in basis points; `None` for an empty field.
+pub(super) fn parse_optional_rate(raw: Option<&str>, field: &str) -> laravel::Result<Option<i32>> {
+    let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    parse_percent(raw)
+        .map(Some)
+        .ok_or_else(|| field_error(field, "Informe uma alíquota válida (ex.: 2.00)."))
+}
+
+fn parse_percent(value: &str) -> Option<i32> {
     let value = value.trim();
     let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
     if whole.is_empty()

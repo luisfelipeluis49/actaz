@@ -160,8 +160,8 @@ async fn assert_expense_item_added(firm_id: i64, draft: i64) -> laravel::Result<
 }
 
 async fn assert_mixed_invoice_titles(firm_id: i64, draft: i64) -> laravel::Result<()> {
-    assert_eq!(query!("SELECT gross_cents,expense_cents,irrf_cents,csrf_cents,net_cents FROM invoices WHERE firm_id={firm_id} AND id={draft}")
-        .select_one_as::<(i64,i64,i64,i64,i64)>().await?.unwrap(),(1_000_000,25_000,15_000,46_500,963_500));
+    assert_eq!(query!("SELECT gross_cents,expense_cents,irrf_cents,csll_cents,net_cents FROM invoices WHERE firm_id={firm_id} AND id={draft}")
+        .select_one_as::<(i64,i64,i64,i64,i64)>().await?.unwrap(),(1_000_000,25_000,15_000,0,1_010_000));
     let titles=query!("SELECT i.receivable_title_id,i.expense_receivable_title_id FROM invoices i WHERE i.firm_id={firm_id} AND i.id={draft}")
         .select_one_as::<(Option<i64>,Option<i64>)>().await?.unwrap();
     let (fee_title, expense_title) = (titles.0.unwrap(), titles.1.unwrap());
@@ -169,7 +169,7 @@ async fn assert_mixed_invoice_titles(firm_id: i64, draft: i64) -> laravel::Resul
         query!("SELECT amount_cents FROM finance_titles WHERE firm_id={firm_id} AND id={fee_title}")
             .scalar::<i64>()
             .await?,
-        Some(938_500)
+        Some(985_000)
     );
     assert_eq!(
         query!("SELECT amount_cents FROM finance_titles WHERE firm_id={firm_id} AND id={expense_title}")

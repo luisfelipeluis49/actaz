@@ -3,62 +3,29 @@ use super::*;
 mod steps;
 use steps::*;
 
-#[test]
-fn withholding_uses_integer_rounding_and_the_month_threshold() {
-    let calc = |gross, prior| {
-        invoicing::calculate_withholding(gross, prior, 0, "sociedade", "lucro_presumido", true, 0, false)
-    };
-    let ten_thousand = calc(1_000_000, 0);
-    assert_eq!((ten_thousand.irrf_cents, ten_thousand.csrf_cents), (15_000, 46_500));
-    assert_eq!(1_000_000 - ten_thousand.irrf_cents - ten_thousand.csrf_cents, 938_500);
-    let five_hundred = calc(50_000, 0);
-    assert_eq!((five_hundred.irrf_cents, five_hundred.csrf_cents), (0, 2_325));
-    assert_eq!(50_000 - five_hundred.irrf_cents - five_hundred.csrf_cents, 47_675);
-    let two_hundred = calc(20_000, 0);
-    assert_eq!((two_hundred.irrf_cents, two_hundred.csrf_cents), (0, 0));
-    assert_eq!(20_000 - two_hundred.irrf_cents - two_hundred.csrf_cents, 20_000);
-    let first_month_invoice = calc(15_000, 0);
-    assert_eq!(
-        (
-            first_month_invoice.csrf_cumulative_cents,
-            first_month_invoice.csrf_cents
-        ),
-        (698, 0)
-    );
-    let second_month_invoice =
-        invoicing::calculate_withholding(15_000, 15_000, 0, "sociedade", "lucro_presumido", true, 0, false);
-    assert_eq!(
-        (
-            second_month_invoice.csrf_cumulative_cents,
-            second_month_invoice.csrf_cents
-        ),
-        (1_395, 1_395)
-    );
-    assert_withholding_exemptions();
-}
-
-fn assert_withholding_exemptions() {
-    assert_eq!(
-        invoicing::calculate_withholding(1_000_000, 0, 0, "sociedade", "simples_nacional", true, 500, false).iss_cents,
-        0
-    );
-    assert_eq!(
-        invoicing::calculate_withholding(1_000_000, 0, 0, "sociedade", "lucro_real", false, 500, false).irrf_cents,
-        0
-    );
-    let autonomous = invoicing::calculate_withholding(1_000_000, 0, 0, "autonomo_pf", "lucro_real", true, 500, false);
-    assert_eq!(
-        (autonomous.irrf_cents, autonomous.csrf_cents, autonomous.iss_cents),
-        (0, 0, 0)
-    );
-    assert_eq!(
-        invoicing::calculate_withholding(1_000_000, 0, 0, "sociedade", "lucro_real", true, 500, true).iss_cents,
-        0
-    );
-    assert_eq!(
-        invoicing::calculate_withholding(1_000_000, 0, 0, "sociedade", "lucro_real", true, 500, false).iss_cents,
-        50_000
-    );
+/// Each withheld tax is judged on its own, invoice by invoice: up to R$ 10,00 it is waived.
+#[laravel::test]
+async fn withholding_rounds_to_the_cent_and_waives_ten_reais(_: Application) -> laravel::Result<()> {
+    let start = nfse::tax_start().await?;
+    // Fee, IRRF (1.5%) and CSLL (1%).
+    for (gross, irrf, csll) in [
+        (1_000_000, 15_000, 10_000),
+        (100_050, 1_501, 1_001),
+        (100_049, 1_501, 0),
+        (100_000, 1_500, 0),
+        (66_700, 1_001, 0),
+        (66_600, 0, 0),
+        (0, 0, 0),
+    ] {
+        let tax = invoicing::federal_withholding(gross, start.date(), start);
+        assert_eq!((tax.irrf_cents, tax.csll_cents), (irrf, csll), "{gross}");
+        assert!(tax.contributions_calculated);
+        assert_eq!(tax.total_cents(), irrf + csll);
+    }
+    let before = invoicing::federal_withholding(1_000_000, "2026-12-31", start);
+    assert_eq!((before.irrf_cents, before.csll_cents), (15_000, 0));
+    assert!(!before.contributions_calculated);
+    Ok(())
 }
 
 async fn make_company_presumido(firm_id: i64, client_id: i64) -> laravel::Result<()> {

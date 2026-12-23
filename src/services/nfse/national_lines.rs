@@ -51,7 +51,7 @@ fn ibscbs_lines(check: &EmissionCheck<'_>, lines: &mut Vec<PreviewLine>) {
 
 fn tax_lines(check: &EmissionCheck<'_>, fields: &NationalFields, lines: &mut Vec<PreviewLine>) {
     if let Some(split) = &fields.split {
-        lines.push(line("ISS da nota", iss_text(check, split)));
+        lines.push(line("ISS da nota", iss_text(split)));
     }
     if let Some(shares) = &fields.approximate {
         let text = format!(
@@ -66,24 +66,17 @@ fn tax_lines(check: &EmissionCheck<'_>, fields: &NationalFields, lines: &mut Vec
 }
 
 /// The rate ActaZ knows, because the split depends on it. The national system applies the city's own one.
-fn iss_text(check: &EmissionCheck<'_>, split: &FeeSplit) -> String {
+fn iss_text(split: &FeeSplit) -> String {
     let brl = |cents: i64| Money::brl(cents).format_pt_br();
     let Some(rate) = split.iss_rate_bps else {
         return "ISS fixo: a nota não traz valor de ISS.".to_owned();
     };
-    let mut text = format!(
+    format!(
         "{} ({} sobre {}). O Sistema Nacional calcula com a alíquota da prefeitura; confira se é a mesma.",
         brl(split.iss_cents),
         percent(rate),
         brl(split.service_cents)
-    );
-    if check.withheld.iss_cents > 0 && check.withheld.iss_cents != split.iss_cents {
-        text.push_str(&format!(
-            " A fatura retém {}, calculado sobre o valor combinado.",
-            brl(check.withheld.iss_cents)
-        ));
-    }
-    text
+    )
 }
 
 fn source_text(check: &EmissionCheck<'_>) -> String {

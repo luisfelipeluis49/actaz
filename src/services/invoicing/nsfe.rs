@@ -246,35 +246,3 @@ pub async fn nsfe_xml(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<S
         .scalar::<Option<Encrypted<String>>>().await?.flatten();
     Ok(value.map(|value| value.as_str().to_owned()))
 }
-
-pub async fn update_iss_settings(
-    firm_id: i64,
-    iss_retention_bps: i32,
-    iss_fixo: bool,
-    audit_user_id: i64,
-) -> laravel::Result<()> {
-    if !(0..=10_000).contains(&iss_retention_bps) {
-        return Err(field_error(
-            "iss_retention_percent",
-            "Informe uma alíquota entre 0% e 100%.",
-        ));
-    }
-    db::transaction(async |tx| {
-        lock_firm(tx, firm_id).await?;
-        tx.query("UPDATE firms SET iss_retention_bps=$1,iss_fixo=$2,updated_at=now() WHERE id=$3")
-            .bind(iss_retention_bps)
-            .bind(iss_fixo)
-            .bind(firm_id)
-            .update()
-            .await?;
-        tx.query("INSERT INTO activity_log (firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES ($1,$2,'finance.invoice.iss_settings_updated','Firm',$3,$4,now())")
-            .bind(firm_id)
-            .bind(audit_user_id)
-            .bind(firm_id)
-            .bind(json!({"kind":"iss_retention"}))
-            .insert()
-            .await?;
-        Ok(())
-    })
-    .await
-}

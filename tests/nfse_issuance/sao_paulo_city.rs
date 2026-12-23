@@ -329,6 +329,7 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
         iss_retained: true,
         iss_rate_bps: Some(200),
         irrf_cents: 1_500,
+        csll_cents: 0,
         csrf_cents: 4_650,
         municipal_tax: MunicipalTaxSettings {
             rps_taxation: Some("T".to_owned()),

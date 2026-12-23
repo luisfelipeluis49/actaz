@@ -1,4 +1,4 @@
-use super::{date, fixture, issue_invoice, set_regime};
+use super::{date, fixture, issue_old_invoice, set_regime};
 use app::models::{Firm, FirmUser, Profile, User};
 use app::services::taxes::{self};
 use laravel::db::query;
@@ -105,7 +105,7 @@ async fn assert_conferir_over_http(app: &Application, admin: &User, revision: i6
 async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
 
     // A member without the permissions sees nothing and changes nothing.
     assert_without_permissions_is_blocked(&app, &f.colaborador).await;
@@ -141,7 +141,7 @@ async fn second_firm_admin() -> laravel::Result<(Firm, User)> {
 async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     let month = date(2026, 10, 1);
     let live = taxes::compute(f.firm.id, month).await?;
     let revision = taxes::profile(f.firm.id).await?.revision;
@@ -170,7 +170,7 @@ async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> lara
 async fn csv_is_guarded_neutralised_and_audited(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     let response = app
         .get("/erp/adm/impostos/exportacao?month=2026-10")
         .acting_as(&f.admin)

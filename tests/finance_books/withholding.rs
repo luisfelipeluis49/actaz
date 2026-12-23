@@ -1,0 +1,33 @@
+use super::{issue_invoice, reports::lucro_presumido_client_case, setup};
+use crate::common::finance::category;
+use app::services::finance_books;
+use laravel::testing::prelude::*;
+
+/// An invoice whose contributions were not calculated is listed as such, in the books and in the file.
+#[laravel::test]
+async fn the_books_say_which_invoices_have_no_calculated_contributions(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let (client_id, case_id) = lucro_presumido_client_case(&firm, "Pagador PJ", "Livro fiscal").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    issue_invoice(firm.id, &admin, client_id, case_id, revenue, "2027-06-05", 1_000_000).await?;
+    // Nothing at all is withheld from R$ 500,00, and it still has to be listed.
+    issue_invoice(firm.id, &admin, client_id, case_id, revenue, "2026-12-05", 50_000).await?;
+    let report = finance_books::books_report(firm.id, admin.id, "2026-12", "2027-06").await?;
+    let listed: Vec<_> = report
+        .withholding
+        .iter()
+        .map(|row| (row.csll_cents.as_deref(), row.total_cents.as_str()))
+        .collect();
+    assert_eq!(listed, [(None, "0"), (Some("10000"), "25000")]);
+    let totals: Vec<_> = report.withholding_totals.iter().map(|row| row.not_calculated).collect();
+    assert_eq!(totals, [1, 0]);
+
+    let csv = finance_books::accountant_csv(firm.id, admin.id, "withholding", "2026-12", "2027-06").await?;
+    let lines: Vec<_> = csv.trim_end().lines().collect();
+    assert!(
+        lines[0].ends_with("bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos")
+    );
+    assert!(lines[1].ends_with(",50000,0,,0,0,50000"), "{csv}");
+    assert!(lines[2].ends_with(",1000000,15000,10000,0,0,975000"), "{csv}");
+    Ok(())
+}

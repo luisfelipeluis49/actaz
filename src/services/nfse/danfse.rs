@@ -39,6 +39,8 @@ pub struct NoteAmounts {
     pub iss_cents: i64,
     /// Withheld by the client.
     pub irrf_cents: i64,
+    /// Withheld by the client.
+    pub csll_cents: i64,
 }
 
 impl NoteAmounts {
@@ -162,7 +164,8 @@ fn append_service_and_totals(body: &mut Html, view: &DanfseView) {
     money_row(body, "Total com CBS e IBS (honorários)", amounts.total_cents(), true);
     money_row(body, "ISS retido", amounts.iss_cents, false);
     money_row(body, "IRRF retido", amounts.irrf_cents, false);
-    let payable = amounts.total_cents() - amounts.iss_cents - amounts.irrf_cents;
+    money_row(body, "CSLL retida", amounts.csll_cents, false);
+    let payable = amounts.total_cents() - amounts.iss_cents - amounts.irrf_cents - amounts.csll_cents;
     money_row(body, "Valor a pagar", payable, true);
     body.markup("</table>");
 }

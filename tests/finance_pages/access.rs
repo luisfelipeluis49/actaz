@@ -33,7 +33,7 @@ async fn a_supervised_lawyer_who_only_views_sees_no_unbilled_or_restricted_data(
     assert_eq!(listing["case_count"], 2);
     // The sealed case and the confidential one, summed together.
     assert_eq!(listing["restricted"]["count"], 2);
-    assert_eq!(listing["restricted"]["figures"]["open_cents"], "415400");
+    assert_eq!(listing["restricted"]["figures"]["open_cents"], "430000");
     for key in ["minutes", "time_cents", "expense_cents"] {
         assert_eq!(listing["totals"][key], Value::Null, "{key}");
         assert_eq!(listing["rows"][0]["figures"][key], Value::Null, "{key}");

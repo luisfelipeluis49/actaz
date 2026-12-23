@@ -9,7 +9,8 @@ use serde_json::json;
 async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
-    // Today's date decides the preview; emit with today's date so the CSRF accumulation month matches.
+    app.travel_to("2027-06-10T15:00:00Z".parse::<laravel::time::Timestamp>()?);
+    // Today's date decides which rules the preview has, so emit on the same day.
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let competence = format!("{}-01", &today[..7]);
     let draft = draft_for(&f, 1_000_000, &competence).await?;
@@ -45,26 +46,18 @@ async fn assert_preview_equals_stored(f: &Fixture, draft: i64, today: &str) -> l
     let category_id = category(f.firm.id, "honorarios_contratuais").await?;
     invoicing::emit(f.firm.id, draft, category_id, "2099-12-31", today, f.admin.id).await?;
     let stored = query!(
-        "SELECT gross_cents,irrf_cents,csrf_cents,iss_cents FROM invoices WHERE firm_id = {f.firm.id} AND id = {draft}"
+        "SELECT gross_cents,irrf_cents,csll_cents,iss_cents FROM invoices WHERE firm_id = {f.firm.id} AND id = {draft}"
     )
     .select_one_as::<(i64, i64, i64, i64)>()
     .await?
     .expect("invoice");
+    let text = |cents: i64| Some(cents.to_string());
+    assert_eq!(preview.gross_cents, stored.0.to_string());
     assert_eq!(
-        (
-            preview.gross_cents.as_str(),
-            preview.irrf_cents.as_str(),
-            preview.csrf_cents.as_str(),
-            preview.iss_cents.as_str()
-        ),
-        (
-            stored.0.to_string().as_str(),
-            stored.1.to_string().as_str(),
-            stored.2.to_string().as_str(),
-            stored.3.to_string().as_str()
-        )
+        (preview.irrf_cents, preview.csll_cents, preview.iss_cents),
+        (text(stored.1), text(stored.2), text(stored.3))
     );
-    assert_eq!((stored.1, stored.2), (15_000, 46_500));
+    assert_eq!((stored.1, stored.2), (15_000, 10_000));
     Ok(())
 }
 

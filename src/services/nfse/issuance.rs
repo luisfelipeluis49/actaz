@@ -21,6 +21,7 @@ use super::provider::{
     NfseTransportError,
 };
 use super::settings::{FirmNfseSettings, get_settings};
+use super::tax_start::tax_start;
 
 /// Snapshot echoed by the human confirmation form to prove it matches the preview shown (H5).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub struct PreviewConfirmation {
     pub service_gross_cents: i64,
     pub iss_cents: i64,
     pub irrf_cents: i64,
+    pub csll_cents: i64,
     pub csrf_cents: i64,
     pub taker_digest: String,
     /// Answer to `ClientQuestions::purchase`, when the preview asked for it.
@@ -56,6 +58,7 @@ pub async fn issue_for_invoice(
         taker,
         confirm: confirmation,
         provider,
+        start: tax_start().await?,
     })
     .await?;
     transmit_claimed_dps(firm_id, invoice_id, actor.id, cert_id, &loaded_cert, &claimed, provider).await?;
@@ -359,6 +362,7 @@ pub(super) fn build_emission_payload(
         iss_retained,
         iss_rate_bps: resolve_payload_iss_rate(settings.iss_rate_bps, iss_retained)?,
         irrf_cents: inv.irrf_cents,
+        csll_cents: inv.csll_cents,
         csrf_cents: inv.csrf_cents,
         municipal_tax: settings.municipal_tax(),
         national,
@@ -366,9 +370,10 @@ pub(super) fn build_emission_payload(
 }
 
 fn payload_national_fields(req: &ClaimInput<'_>, description: &str, issued_at_iso: &str) -> NationalFields {
+    let dates = (issued_at_iso, req.start);
     national_fields(&EmissionCheck {
         purchase: req.confirm.purchase.as_ref(),
-        ..emission_check(req.inv, req.settings, req.taker.as_ref(), description, issued_at_iso)
+        ..emission_check(req.inv, req.settings, req.taker.as_ref(), description, dates)
     })
 }
 
@@ -407,7 +412,7 @@ fn resolve_payload_iss_rate(configured: Option<i32>, iss_retained: bool) -> lara
     if iss_retained && configured.is_none_or(|r| r <= 0) {
         return Err(invalid(
             "iss_rate_bps",
-            "Informe a alíquota de ISS nas configurações de NFS-e quando houver ISS retido.",
+            "Informe a alíquota de ISS na \"Configuração de ISS\" do faturamento quando houver ISS retido.",
         ));
     }
     Ok(configured)

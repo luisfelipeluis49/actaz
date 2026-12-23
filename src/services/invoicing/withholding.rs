@@ -1,163 +1,247 @@
+//! What a company withholds from the fee it pays (#45, #473, ADR 0039).
+
 use laravel::db::{self, Transaction};
 use serde::Serialize;
+
+use crate::services::nfse::{self, TaxStart, fee_rules::FeeFacts, fee_rules::MissingAnswer};
+
+/// IRRF of professional services: 1.5% (RIR/2018, art. 714; IN RFB 2.356/2026, art. 3).
+const IRRF_BPS: i32 = 150;
+/// CSLL, the only social contribution left: 1% (Lei 10.833/2003, art. 31, as in LC 214/2025, art. 509).
+const CSLL_BPS: i32 = 100;
+/// A withheld tax of up to R$ 10.00 is waived, for each payment (IN RFB 2.356/2026, art. 135).
+const WAIVED_CENTS: i64 = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Withholding {
     pub irrf_cents: i64,
-    pub csrf_cents: i64,
+    pub csll_cents: i64,
     pub iss_cents: i64,
-    pub csrf_cumulative_cents: i64,
     /// Rate behind `iss_cents`; `None` when no ISS was withheld.
     pub iss_rate_bps: Option<i32>,
+    /// `false` when the invoice is older than the new rules, so PIS, COFINS and CSLL were not calculated.
+    pub contributions_calculated: bool,
 }
 
-// Keep the fiscal facts explicit: callers should be able to audit the exact inputs to each rule.
-#[allow(clippy::too_many_arguments)]
-pub fn calculate_withholding(
-    gross_cents: i64,
-    previous_month_gross_cents: i64,
-    previous_month_csrf_cents: i64,
-    legal_form: &str,
-    tax_regime: &str,
-    client_is_company: bool,
-    iss_retention_bps: i32,
-    iss_fixo: bool,
-) -> Withholding {
-    // TODO(#50): autonomous-lawyer IRPF/INSS calculations remain with the tomador and RPA workflow.
-    if gross_cents <= 0 || legal_form == "autonomo_pf" || tax_regime == "simples_nacional" || !client_is_company {
-        return Withholding {
-            irrf_cents: 0,
-            csrf_cents: 0,
-            iss_cents: 0,
-            csrf_cumulative_cents: 0,
-            iss_rate_bps: None,
-        };
-    }
-    let irrf = round_bps(gross_cents, 150);
-    let irrf_cents = if irrf > 1_000 { irrf } else { 0 };
-    let cumulative = round_bps(previous_month_gross_cents.saturating_add(gross_cents), 465);
-    let csrf_cents = if cumulative > 1_000 {
-        cumulative.saturating_sub(previous_month_csrf_cents).max(0)
-    } else {
-        0
+impl Withholding {
+    const NONE: Self = Self {
+        irrf_cents: 0,
+        csll_cents: 0,
+        iss_cents: 0,
+        iss_rate_bps: None,
+        contributions_calculated: true,
     };
-    let iss_cents = round_bps(gross_cents, if iss_fixo { 0 } else { iss_retention_bps });
-    Withholding {
-        irrf_cents,
-        csrf_cents,
-        iss_cents,
-        csrf_cumulative_cents: cumulative,
-        iss_rate_bps: (iss_cents > 0).then_some(iss_retention_bps),
+
+    pub const fn total_cents(&self) -> i64 {
+        self.irrf_cents + self.csll_cents + self.iss_cents
     }
 }
 
-/// Withholding of an invoice of `gross_cents` issued on `issued_on`: the exact inputs emission uses (the firm's fiscal
-/// facts, whether the client is a company, and the client's gross and CSRF already issued that month). Shared with the
-/// read-only preview (#72) so the preview can never drift from what `emit` stores.
+/// IRRF and CSLL of a fee that a company pays to a firm outside Simples, before ISS.
+///
+/// Until the new rules start, the client withholds PIS, COFINS and CSLL together (4.65%). ActaZ does not have that
+/// rule, so it calculates none of them and says so.
+// TODO(legal): no official text says whether the base has the CBS and IBS that the note states apart ("valor bruto da
+// nota", IN RFB 2.356/2026, arts. 3 and 6). The full fee never withholds too little, and the firm takes the tax off
+// its own. It is also open whether the agreement in the ADIs 8053 and 8071 moves this CSLL rule to the same day; the
+// decision keeps "the regime of 2026-12-31" until then, so ActaZ reads it that way.
+pub fn federal_withholding(gross_cents: i64, issued_on: &str, start: TaxStart) -> Withholding {
+    let above_waiver = |bps: i32| Some(round_bps(gross_cents, bps)).filter(|tax| *tax > WAIVED_CENTS);
+    let contributions_calculated = start.covers(issued_on);
+    Withholding {
+        irrf_cents: above_waiver(IRRF_BPS).unwrap_or(0),
+        csll_cents: above_waiver(CSLL_BPS).filter(|_| contributions_calculated).unwrap_or(0),
+        contributions_calculated,
+        ..Withholding::NONE
+    }
+}
+
+/// The fee of one invoice, and what decides its taxes.
+pub(super) struct TaxedFee<'a> {
+    pub(super) firm_id: i64,
+    pub(super) client_contact_id: i64,
+    pub(super) gross_cents: i64,
+    /// First day of the month of the services (`YYYY-MM-DD`).
+    pub(super) competence_month: &'a str,
+    pub(super) issued_on: &'a str,
+    pub(super) public_body_payer: bool,
+}
+
+#[derive(db::FromRow)]
+struct FirmFiscal {
+    legal_form: String,
+    tax_regime: String,
+    iss_withheld: bool,
+    iss_fixo: bool,
+}
+
+#[derive(db::FromRow)]
+struct PayerFiscal {
+    is_company: bool,
+    public_body_level: Option<String>,
+}
+
+/// Withholding of an invoice. Shared with the read-only preview (#72) so the preview can never drift from what `emit`
+/// stores. The inner error is what a person must answer first, in Portuguese: ActaZ never falls back to another base.
 pub(super) async fn withholding_for(
     tx: &mut Transaction<'_>,
-    firm_id: i64,
-    client_contact_id: i64,
-    gross_cents: i64,
-    issued_on: &str,
-) -> laravel::Result<Withholding> {
-    let fiscal = tx
-        .query("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id=$1")
-        .bind(firm_id)
-        .select_one_as::<(String, String, i32, bool)>()
+    fee: &TaxedFee<'_>,
+) -> laravel::Result<Result<Withholding, String>> {
+    let (firm, payer) = load_parties(tx, fee).await?;
+    // TODO(#50): autonomous-lawyer IRPF/INSS calculations remain with the tomador and RPA workflow.
+    let withholds = fee.gross_cents > 0 && firm.legal_form != "autonomo_pf" && firm.tax_regime != "simples_nacional";
+    let Some(payer) = payer.filter(|payer| withholds && payer.is_company) else {
+        return Ok(Ok(Withholding::NONE));
+    };
+    let start = nfse::tax_start().await?;
+    let mut tax = federal_withholding(fee.gross_cents, fee.issued_on, start);
+    if !firm.iss_withheld || firm.iss_fixo {
+        return Ok(Ok(tax));
+    }
+    let settings = nfse::load_settings_tx(tx, fee.firm_id).await?;
+    let facts = FeeFacts {
+        settings: &settings,
+        fixed_iss: false,
+        public_level: public_level(&payer, fee.public_body_payer),
+        competence_date: fee.competence_month,
+        start,
+    };
+    Ok(match facts.withheld_iss(fee.gross_cents) {
+        Ok(iss_cents) => {
+            tax.iss_cents = iss_cents;
+            tax.iss_rate_bps = settings.iss_rate_bps.filter(|_| iss_cents > 0);
+            Ok(tax)
+        }
+        Err(missing) => Err(missing_text(missing, fee.competence_month)),
+    })
+}
+
+async fn load_parties(
+    tx: &mut Transaction<'_>,
+    fee: &TaxedFee<'_>,
+) -> laravel::Result<(FirmFiscal, Option<PayerFiscal>)> {
+    let firm = tx
+        .query("SELECT legal_form,tax_regime,iss_withheld,iss_fixo FROM firms WHERE id=$1")
+        .bind(fee.firm_id)
+        .select_one_as::<FirmFiscal>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let is_company = tx
-        .query("SELECT is_company FROM contacts WHERE firm_id=$1 AND id=$2")
-        .bind(firm_id)
-        .bind(client_contact_id)
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
-    let month_prior=tx.query("SELECT COALESCE(sum(gross_cents) FILTER (WHERE status='emitida'),0)::bigint,
-            COALESCE(sum(csrf_cents),0)::bigint FROM invoices
-            WHERE firm_id=$1 AND client_contact_id=$2 AND status IN ('emitida','cancelada')
-              AND issued_on >= date_trunc('month',$3::date) AND issued_on < date_trunc('month',$3::date)+interval '1 month'")
-            .bind(firm_id).bind(client_contact_id).bind(issued_on).select_one_as::<(i64,i64)>().await?.unwrap_or((0,0));
-    Ok(calculate_withholding(
-        gross_cents,
-        month_prior.0,
-        month_prior.1,
-        &fiscal.0,
-        &fiscal.1,
-        is_company,
-        fiscal.2,
-        fiscal.3,
-    ))
+    let payer = tx
+        .query(
+            "SELECT c.is_company,d.public_body_level FROM contacts c
+             LEFT JOIN finance_contact_documents d ON d.firm_id=c.firm_id AND d.contact_id=c.id
+             WHERE c.firm_id=$1 AND c.id=$2",
+        )
+        .bind(fee.firm_id)
+        .bind(fee.client_contact_id)
+        .select_one_as::<PayerFiscal>()
+        .await?;
+    Ok((firm, payer))
+}
+
+/// The government that pays. The answer about the client is asked for a note, so an invoice may be older than it; then
+/// the payer box of the draft decides. Which government it is moves the ISS by one cent at most, and the note refuses
+/// an invoice whose ISS is not its own.
+fn public_level(payer: &PayerFiscal, public_body_payer: bool) -> Option<&str> {
+    match payer.public_body_level.as_deref() {
+        Some("0") => None,
+        Some(level) => Some(level),
+        None => public_body_payer.then_some("2"),
+    }
+}
+
+fn missing_text(missing: MissingAnswer, competence_month: &str) -> String {
+    match missing {
+        MissingAnswer::IssRate => "Informe a alíquota de ISS da prefeitura na \"Configuração de ISS\". Sem ela o ActaZ não calcula o ISS retido desta fatura.".to_owned(),
+        MissingAnswer::Reduction => "Informe nas configurações de NFS-e o CST e o cClassTrib de IBS e CBS: alíquota cheia ou redução de 30% confirmada. Eles mudam o valor do serviço, e sem eles o ActaZ não calcula o ISS retido desta fatura.".to_owned(),
+        MissingAnswer::YearRates => format!(
+            "O ActaZ ainda não tem as alíquotas de CBS e IBS de {}, e sem elas não calcula o ISS retido desta fatura.",
+            competence_month.get(..4).unwrap_or_default()
+        ),
+    }
 }
 
 /// Read-only withholding preview of a draft invoice, as it would be issued today (#72). Changes nothing.
 pub async fn preview_withholding(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<WithholdingPreview>> {
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    let start = nfse::tax_start().await?;
     db::transaction(async |tx| {
-        let Some(client_contact_id) = tx
-            .query("SELECT client_contact_id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho'")
+        let Some((client_contact_id, competence_month, public_body_payer)) = tx
+            .query(
+                "SELECT client_contact_id,competence_month::text,public_body_payer FROM invoices
+                 WHERE firm_id=$1 AND id=$2 AND status='rascunho'",
+            )
             .bind(firm_id)
             .bind(invoice_id)
-            .scalar::<i64>()
+            .select_one_as::<(i64, String, bool)>()
             .await?
         else {
             return Ok(None);
         };
-        // Same items as emission: manual items and reserved time entries are fees; expense items are reimbursements.
-        let gross = tx
-            .query(
-                "SELECT COALESCE(sum(amount_cents),0)::bigint FROM invoice_items
-                 WHERE firm_id=$1 AND invoice_id=$2 AND kind<>'despesa' AND (kind='manual' OR reservation_active)",
-            )
-            .bind(firm_id)
-            .bind(invoice_id)
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0);
-        let tax = withholding_for(tx, firm_id, client_contact_id, gross, &today).await?;
-        Ok(Some(WithholdingPreview {
-            gross_cents: gross.to_string(),
-            irrf_cents: tax.irrf_cents.to_string(),
-            csrf_cents: tax.csrf_cents.to_string(),
-            iss_cents: tax.iss_cents.to_string(),
-            net_cents: (gross - tax.irrf_cents - tax.csrf_cents - tax.iss_cents).to_string(),
-        }))
+        let fee = TaxedFee {
+            firm_id,
+            client_contact_id,
+            gross_cents: draft_gross_tx(tx, firm_id, invoice_id).await?,
+            competence_month: &competence_month,
+            issued_on: &today,
+            public_body_payer,
+        };
+        let tax = withholding_for(tx, &fee).await?;
+        Ok(Some(WithholdingPreview::new(fee.gross_cents, tax, start)))
     })
     .await
 }
 
-#[derive(Debug, Serialize)]
+/// Same items as emission: manual items and reserved time entries are fees; expense items are reimbursements.
+async fn draft_gross_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<i64> {
+    let gross = tx
+        .query(
+            "SELECT COALESCE(sum(amount_cents),0)::bigint FROM invoice_items
+             WHERE firm_id=$1 AND invoice_id=$2 AND kind<>'despesa' AND (kind='manual' OR reservation_active)",
+        )
+        .bind(firm_id)
+        .bind(invoice_id)
+        .scalar::<i64>()
+        .await?;
+    Ok(gross.unwrap_or(0))
+}
+
+#[derive(Debug, Default, Serialize)]
 pub struct WithholdingPreview {
     pub gross_cents: String,
-    pub irrf_cents: String,
-    pub csrf_cents: String,
-    pub iss_cents: String,
-    pub net_cents: String,
+    pub irrf_cents: Option<String>,
+    /// `None` when it is not calculated.
+    pub csll_cents: Option<String>,
+    pub iss_cents: Option<String>,
+    pub net_cents: Option<String>,
+    /// What must be answered before this draft can be issued.
+    pub missing_answer: Option<String>,
+    /// First day from which PIS, COFINS and CSLL are calculated, when that is still to come (`YYYY-MM-DD`).
+    pub contributions_from: Option<String>,
+}
+
+impl WithholdingPreview {
+    fn new(gross_cents: i64, tax: Result<Withholding, String>, start: TaxStart) -> Self {
+        let gross = gross_cents.to_string();
+        match tax {
+            Err(missing) => Self {
+                gross_cents: gross,
+                missing_answer: Some(missing),
+                ..Self::default()
+            },
+            Ok(tax) => Self {
+                gross_cents: gross,
+                irrf_cents: Some(tax.irrf_cents.to_string()),
+                csll_cents: tax.contributions_calculated.then(|| tax.csll_cents.to_string()),
+                iss_cents: Some(tax.iss_cents.to_string()),
+                net_cents: Some((gross_cents - tax.total_cents()).to_string()),
+                missing_answer: None,
+                contributions_from: (!tax.contributions_calculated).then(|| start.date().to_owned()),
+            },
+        }
+    }
 }
 
 pub fn round_bps(cents: i64, basis_points: i32) -> i64 {
     ((i128::from(cents) * i128::from(basis_points) + 5_000) / 10_000) as i64
-}
-
-#[cfg(test)]
-mod tests {
-    use super::calculate_withholding;
-
-    #[test]
-    fn invoice_tax_thresholds_and_cumulative_month_are_exact() {
-        let calc =
-            |gross, previous| calculate_withholding(gross, previous, 0, "sociedade", "lucro_presumido", true, 0, false);
-        assert_eq!(calc(1_000_000, 0).irrf_cents, 15_000);
-        assert_eq!(calc(1_000_000, 0).csrf_cents, 46_500);
-        assert_eq!(
-            1_000_000 - calc(1_000_000, 0).irrf_cents - calc(1_000_000, 0).csrf_cents,
-            938_500
-        );
-        assert_eq!(calc(50_000, 0).irrf_cents, 0);
-        assert_eq!(calc(50_000, 0).csrf_cents, 2_325);
-        assert_eq!(calc(20_000, 0).irrf_cents, 0);
-        assert_eq!(calc(20_000, 0).csrf_cents, 0);
-        assert_eq!(calc(15_000, 15_000).csrf_cents, 1_395);
-    }
 }

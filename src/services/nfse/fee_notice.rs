@@ -3,12 +3,11 @@
 use laravel::db;
 use serde::Serialize;
 
-use super::fee_split::{SplitRules, split_fee};
+use super::fee_rules::FeeFacts;
+use super::fee_split::split_fee;
 use super::issuance::current_sao_paulo_iso;
-use super::national_fields::{FIRST_NOTE_DATE, usable_iss_rate};
-use super::settings::{FirmNfseSettings, get_settings};
-use super::tax_rates::rates_on;
-use super::tax_rules::usable_reduction_bps;
+use super::settings::get_settings;
+use super::tax_start::tax_start;
 
 const EXAMPLE_FEE_CENTS: i64 = 100_000;
 
@@ -31,23 +30,19 @@ pub async fn fee_tax_notice(firm_id: i64) -> laravel::Result<Option<FeeTaxNotice
     }
     let settings = get_settings(firm_id).await?;
     let now = current_sao_paulo_iso();
-    let date = now.get(..10).unwrap_or_default().max(FIRST_NOTE_DATE);
-    Ok(example(&settings, iss_fixo, date))
+    let start = tax_start().await?;
+    Ok(example(FeeFacts {
+        settings: &settings,
+        fixed_iss: iss_fixo || settings.reg_esp_trib == "6",
+        public_level: None,
+        competence_date: now.get(..10).unwrap_or_default().max(start.date()),
+        start,
+    }))
 }
 
-fn example(settings: &FirmNfseSettings, iss_fixo: bool, date: &str) -> Option<FeeTaxNotice> {
-    settings.op_simp_nac.as_deref().filter(|regime| *regime == "1")?;
-    let iss_rate_bps = match iss_fixo || settings.reg_esp_trib == "6" {
-        true => None,
-        false => Some(usable_iss_rate(settings)?),
-    };
-    let rules = SplitRules {
-        rates: rates_on(date)?,
-        iss_rate_bps,
-        reduction_bps: usable_reduction_bps(settings)?,
-        public_level: None,
-    };
-    let split = split_fee(EXAMPLE_FEE_CENTS, &rules);
+fn example(facts: FeeFacts<'_>) -> Option<FeeTaxNotice> {
+    facts.settings.op_simp_nac.as_deref().filter(|regime| *regime == "1")?;
+    let split = split_fee(EXAMPLE_FEE_CENTS, &facts.split_rules().ok()?);
     Some(FeeTaxNotice {
         fee_cents: EXAMPLE_FEE_CENTS.to_string(),
         tax_cents: (split.cbs_cents + split.ibs_cents()).to_string(),

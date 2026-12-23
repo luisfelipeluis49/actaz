@@ -236,7 +236,6 @@ fn tax_values(settings: &FirmNfseSettings) -> Map<String, Value> {
         ("op_simp_nac", json!(settings.op_simp_nac)),
         ("reg_ap_trib_sn", json!(settings.reg_ap_trib_sn)),
         ("reg_esp_trib", json!(settings.reg_esp_trib)),
-        ("iss_rate_bps", json!(settings.iss_rate_bps)),
         ("ibscbs_c_ind_op", json!(settings.ibscbs_c_ind_op)),
         ("ibscbs_cst", json!(settings.ibscbs_cst)),
         ("ibscbs_c_class_trib", json!(settings.ibscbs_c_class_trib)),

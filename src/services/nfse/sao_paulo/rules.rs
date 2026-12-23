@@ -99,6 +99,13 @@ fn unsupported_cases(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
                 .to_owned(),
         );
     }
+    if check.withheld.csll_cents > 0 {
+        // The layout is only known for PIS, COFINS and CSLL withheld together.
+        issues.push(
+            "O ActaZ ainda não emite em São Paulo com retenção só de CSLL. Emita no portal da prefeitura e registre a nota manualmente."
+                .to_owned(),
+        );
+    }
     if check.public_body_payer {
         // TODO(legal): government purchases need tpEnteGov and tpOper (refusals 240 and 642).
         issues.push(

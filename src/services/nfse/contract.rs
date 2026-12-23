@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::national_fields::GovernmentPurchase;
 use super::settings::FirmNfseSettings;
+use super::tax_start::TaxStart;
 use super::xml::TakerData;
 
 /// Expected identity stored on `nfse_documents` at claim time to validate any recovered note (B1).
@@ -31,6 +32,8 @@ pub struct EmissionCheck<'a> {
     pub competence_date: &'a str,
     /// Today in São Paulo time (`YYYY-MM-DD`).
     pub issue_date: &'a str,
+    /// First day of the new rules.
+    pub start: TaxStart,
     /// The invoice or the client says that a public-law body pays.
     pub public_body_payer: bool,
     pub service_description: &'a str,
@@ -50,6 +53,8 @@ pub struct EmissionCheck<'a> {
 pub struct WithheldTaxes {
     pub iss_cents: i64,
     pub irrf_cents: i64,
+    pub csll_cents: i64,
+    /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub csrf_cents: i64,
 }
 

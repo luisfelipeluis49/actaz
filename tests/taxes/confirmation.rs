@@ -1,4 +1,4 @@
-use super::{Fixture, date, fixture, issue_invoice, profile_update, set_regime};
+use super::{Fixture, date, fixture, issue_old_invoice, profile_update, set_regime};
 use app::services::retention::with_erasure;
 use app::services::taxes::calc::{self};
 use app::services::taxes::{self};
@@ -9,7 +9,7 @@ use laravel::testing::prelude::*;
 async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     let month = date(2026, 10, 1);
     let live = taxes::compute(f.firm.id, month).await?;
     let revision = taxes::profile(f.firm.id).await?.revision;
@@ -33,7 +33,7 @@ async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> la
     assert_snapshot_is_immutable(id).await;
 
     // New data makes the live values differ; a second conferência adds sequence 2 and keeps the first.
-    issue_invoice(&f, 500_000, "2026-10-20").await?;
+    issue_old_invoice(&f, 500_000, "2026-10-20").await?;
     let changed = taxes::compute(f.firm.id, month).await?;
     assert_ne!(changed.digest(), live.digest());
     taxes::confirm(f.firm.id, f.admin.id, month, revision, &changed.digest()).await?;
@@ -96,7 +96,7 @@ async fn assert_snapshot_is_immutable(id: i64) {
 async fn member_removal_keeps_the_snapshots_and_drops_the_user_id(_: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     let month = date(2026, 10, 1);
     let live = taxes::compute(f.firm.id, month).await?;
     let revision = taxes::profile(f.firm.id).await?.revision;

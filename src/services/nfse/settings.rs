@@ -6,9 +6,10 @@ use serde::Serialize;
 use crate::models::deadline_workflow::invalid;
 use crate::models::{Firm, FirmPolicy, User};
 
+use super::contract::SettingsIssue;
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
 use super::settings_store::{
-    ProductionGate, SequenceAdjustmentAudit, SettingsAudit, insert_new_settings_tx, load_settings_row,
+    ProductionGate, SequenceAdjustmentAudit, SettingsAudit, insert_new_settings_tx, load_settings_tx,
     lock_existing_settings_tx, max_used_dps_number_tx, record_settings_audits, update_existing_settings_tx,
 };
 use super::settings_validation::{ValidatedSettings, validate_settings_input};
@@ -36,6 +37,7 @@ pub struct FirmNfseSettings {
     pub ibscbs_c_ind_op: Option<String>,
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
+    /// The rate of the city, kept once for the firm (`invoicing::save_iss_settings`).
     pub iss_rate_bps: Option<i32>,
     pub rps_taxation: Option<String>,
     pub own_pis_rate_bps: Option<i32>,
@@ -140,7 +142,6 @@ pub struct UpdateNfseSettingsInput {
     pub ibscbs_c_ind_op: Option<String>,
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
-    pub iss_rate_bps: Option<i32>,
     pub rps_taxation: Option<String>,
     pub own_pis_rate_bps: Option<i32>,
     pub own_cofins_rate_bps: Option<i32>,
@@ -150,8 +151,7 @@ pub struct UpdateNfseSettingsInput {
 }
 
 pub async fn get_settings(firm_id: i64) -> laravel::Result<FirmNfseSettings> {
-    let row = load_settings_row(firm_id).await?;
-    Ok(row.unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id)))
+    db::transaction(async |tx| load_settings_tx(tx, firm_id).await).await
 }
 
 /// Administrator-only update of NFS-e issuer settings.
@@ -176,19 +176,34 @@ pub async fn save_settings(
 
 /// The provider that will issue for these settings refuses values its layout cannot carry.
 async fn ensure_provider_accepts(firm_id: i64, validated: &ValidatedSettings) -> laravel::Result<()> {
+    let mut settings = validated.as_settings(firm_id);
+    settings.iss_rate_bps = get_settings(firm_id).await?.iss_rate_bps;
+    match provider_issues(&settings).await?.into_iter().next() {
+        Some(issue) => Err(invalid(issue.field, &issue.message)),
+        None => Ok(()),
+    }
+}
+
+/// What the firm's provider says against an ISS rate that is about to be saved.
+pub(crate) async fn iss_rate_refusal(firm_id: i64, rate_bps: i32) -> laravel::Result<Option<String>> {
+    let mut settings = get_settings(firm_id).await?;
+    settings.iss_rate_bps = Some(rate_bps);
+    let issues = provider_issues(&settings).await?;
+    let about_the_rate = issues.into_iter().find(|issue| issue.field == "iss_rate_percent");
+    Ok(about_the_rate.map(|issue| issue.message))
+}
+
+async fn provider_issues(settings: &FirmNfseSettings) -> laravel::Result<Vec<SettingsIssue>> {
+    let firm_id = settings.firm_id;
     let legal_form = db::query!("SELECT legal_form FROM firms WHERE id = {firm_id}")
         .scalar::<String>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let settings = validated.as_settings(firm_id);
     let route = settings.resolve_route(&legal_form, super::SAO_PAULO_PROVIDER_AVAILABLE);
     let provider = route
         .provider()
         .and_then(|kind| super::resolve_provider_instance(firm_id, kind));
-    match provider.and_then(|provider| provider.settings_issues(&settings).into_iter().next()) {
-        Some(issue) => Err(invalid(issue.field, &issue.message)),
-        None => Ok(()),
-    }
+    Ok(provider.map_or_else(Vec::new, |provider| provider.settings_issues(settings)))
 }
 
 async fn persist_settings_tx(

@@ -13,7 +13,7 @@ async fn assert_simples_public_payer_view(app: &Application, admin: &User, draft
     assert_eq!(simples_view.prop("invoice.simples_nacional").unwrap(), true);
     assert!(simples_view.prop("invoice.nsfe_number").unwrap().is_null());
     assert_eq!(simples_view.prop("invoice.irrf_cents").unwrap(), "0");
-    assert_eq!(simples_view.prop("invoice.csrf_cents").unwrap(), "0");
+    assert_eq!(simples_view.prop("invoice.csll_cents").unwrap(), "0");
 }
 
 async fn assert_rpa_view(app: &Application, admin: &User, rpa_draft: i64) {
@@ -26,7 +26,7 @@ async fn assert_rpa_view(app: &Application, admin: &User, rpa_draft: i64) {
     assert_eq!(rpa_view.prop("invoice.autonomous").unwrap(), true);
     assert_eq!(rpa_view.prop("invoice.status").unwrap(), "emitida");
     assert_eq!(rpa_view.prop("invoice.irrf_cents").unwrap(), "0");
-    assert_eq!(rpa_view.prop("invoice.csrf_cents").unwrap(), "0");
+    assert_eq!(rpa_view.prop("invoice.csll_cents").unwrap(), "0");
 }
 
 #[laravel::test]
@@ -99,35 +99,6 @@ async fn concurrent_emissions_receive_gapless_firm_year_numbers(_: Application) 
     let mut numbers = [first_result?, second_result?];
     numbers.sort();
     assert_eq!(numbers, ["2027/000001", "2027/000002"]);
-    Ok(())
-}
-
-#[laravel::test]
-async fn csrf_waiver_accumulates_across_emitted_invoices_in_the_same_month(_: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup().await?;
-    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
-        .update()
-        .await?;
-    query!("UPDATE firms SET tax_regime='lucro_real' WHERE id={firm.id}")
-        .update()
-        .await?;
-    let category = category(firm.id, "honorarios_contratuais").await?;
-    let mut invoice_ids = Vec::new();
-    for _ in 0..2 {
-        let entry = approved_entry(firm.id, admin.id, case.id, 15_000).await?;
-        let draft =
-            invoicing::create_draft(firm.id, client.id, &[entry], "2027-03-01", false, None, None, admin.id).await?;
-        invoicing::emit(firm.id, draft, category, "2027-03-31", "2027-03-01", admin.id).await?;
-        invoice_ids.push(draft);
-    }
-    let first_invoice = invoice_ids[0];
-    let second_invoice = invoice_ids[1];
-    let taxes = query!("SELECT csrf_cumulative_cents,csrf_cents,irrf_cents,net_cents FROM invoices WHERE firm_id={firm.id} AND id={first_invoice}")
-        .select_one_as::<(i64,i64,i64,i64)>().await?.unwrap();
-    assert_eq!(taxes, (698, 0, 0, 15_000));
-    let taxes = query!("SELECT csrf_cumulative_cents,csrf_cents,irrf_cents,net_cents FROM invoices WHERE firm_id={firm.id} AND id={second_invoice}")
-        .select_one_as::<(i64,i64,i64,i64)>().await?.unwrap();
-    assert_eq!(taxes, (1_395, 1_395, 0, 13_605));
     Ok(())
 }
 
@@ -340,33 +311,5 @@ async fn finance_authorization_hides_routes_and_limits_mutations_to_managers_and
         .json(json!({"description":"Item administrativo","amount_brl":"10,00"}))
         .await
         .assert_status(403);
-    Ok(())
-}
-
-#[laravel::test]
-async fn iss_settings_store_basis_points_and_audit_only_the_setting_kind(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup().await?;
-    app.patch("/erp/financeiro/faturamento/configuracoes")
-        .acting_as(&admin)
-        .json(json!({"iss_retention_percent":"5.25","iss_fixo":true}))
-        .await
-        .assert_redirect();
-    assert_eq!(
-        query!("SELECT iss_retention_bps,iss_fixo FROM firms WHERE id={firm.id}")
-            .select_one_as::<(i32, bool)>()
-            .await?
-            .unwrap(),
-        (525, true)
-    );
-    assert_eq!(
-        query!("SELECT subject_type,metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.invoice.iss_settings_updated'")
-            .select_one_as::<(String,serde_json::Value)>().await?.unwrap(),
-        ("Firm".to_owned(),json!({"kind":"iss_retention"}))
-    );
-    app.patch("/erp/financeiro/faturamento/configuracoes")
-        .acting_as(&admin)
-        .json(json!({"iss_retention_percent":"100.01","iss_fixo":false}))
-        .await
-        .assert_status(422);
     Ok(())
 }

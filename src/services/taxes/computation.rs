@@ -34,6 +34,9 @@ pub struct Credits {
     pub irrf_cents: i64,
     #[serde(with = "cents_str")]
     pub csrf_cents: i64,
+    /// CSLL withheld alone. Absent from snapshots older than this field.
+    #[serde(with = "cents_str", default)]
+    pub csll_cents: i64,
     #[serde(with = "cents_str")]
     pub iss_cents: i64,
 }
@@ -380,14 +383,15 @@ fn tribute(name: &str, base_cents: i64, bps: i32, estimated_cents: i64, due_on: 
     line(name, base_cents, bps_to_ppm(bps), estimated_cents, due_on)
 }
 
-/// Withholdings are credits: IRRF against IRPJ, CSRF split into CSLL / PIS / COFINS, ISS against ISS.
+/// Withholdings are credits: IRRF against IRPJ, CSLL against CSLL, CSRF split into CSLL / PIS / COFINS, ISS against
+/// ISS.
 /// The excess is shown on the first line of its tribute; it is not carried to the next month (known gap).
 fn apply_presumido_credits(lines: &mut [TaxLine; 6], credits: &Credits) {
     let [irpj, additional, csll, pis, cofins, iss] = lines;
     let rest = credit_line(irpj, credits.irrf_cents);
     let irrf_excess = credit_line(additional, rest);
     let (csll_part, pis_part, cofins_part) = calc::split_csrf(credits.csrf_cents);
-    let csll_excess = credit_line(csll, csll_part);
+    let csll_excess = credit_line(csll, csll_part + credits.csll_cents);
     let pis_excess = credit_line(pis, pis_part);
     let cofins_excess = credit_line(cofins, cofins_part);
     let iss_excess = credit_line(iss, credits.iss_cents);

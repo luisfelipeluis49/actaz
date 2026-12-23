@@ -1,6 +1,6 @@
 //! Groups of the national DPS, in the order of `tiposComplexos_v1.02.xsd` (#439, #459, ADR 0086).
 //!
-//! PIS and COFINS ended on 2026-12-31 (ADCT, art. 126, II), so no note carries them, the firm's own or withheld.
+//! PIS and COFINS end where these notes start (`tax_start`), so no note carries them, the firm's own or withheld.
 
 use super::client_details::ClientAddress;
 use super::national_fields::{ApproximateTaxes, PublicSale};
@@ -108,13 +108,28 @@ pub(super) fn write_valores(xml: &mut String, payload: &DpsPayload) {
     push_tag(xml, "vServ", &format_cents_decimal(payload.service_cents));
     xml.push_str("</vServPrest><trib>");
     write_trib_mun(xml, payload);
-    if payload.irrf_cents > 0 {
-        xml.push_str("<tribFed>");
-        push_tag(xml, "vRetIRRF", &format_cents_decimal(payload.irrf_cents));
-        xml.push_str("</tribFed>");
-    }
+    write_federal_withholding(xml, payload);
     write_total_taxes(xml, &payload.approximate);
     xml.push_str("</trib></valores>");
+}
+
+/// CSLL withheld alone is type 8, and the type goes in the group of PIS and COFINS, whose code 00 is "none" (NT 007;
+/// E0720, E0724).
+fn write_federal_withholding(xml: &mut String, payload: &DpsPayload) {
+    if payload.irrf_cents <= 0 && payload.csll_cents <= 0 {
+        return;
+    }
+    xml.push_str("<tribFed>");
+    if payload.csll_cents > 0 {
+        xml.push_str("<piscofins><CST>00</CST><tpRetPisCofins>8</tpRetPisCofins></piscofins>");
+    }
+    if payload.irrf_cents > 0 {
+        push_tag(xml, "vRetIRRF", &format_cents_decimal(payload.irrf_cents));
+    }
+    if payload.csll_cents > 0 {
+        push_tag(xml, "vRetCSLL", &format_cents_decimal(payload.csll_cents));
+    }
+    xml.push_str("</tribFed>");
 }
 
 /// The rate (`pAliq`) never goes: the national system applies the city's own one. It is refused where the city has an

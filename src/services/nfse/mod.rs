@@ -9,6 +9,7 @@ pub mod danfse;
 pub mod errors;
 pub mod fake;
 mod fee_notice;
+pub(crate) mod fee_rules;
 pub mod fee_split;
 pub mod issuance;
 mod issuance_actions;
@@ -44,6 +45,7 @@ mod state_notes;
 mod tax_checks;
 pub mod tax_rates;
 mod tax_rules;
+mod tax_start;
 mod wire;
 pub mod xml;
 mod xml_dps;
@@ -90,8 +92,11 @@ pub use routing::{
 };
 pub use sao_paulo::SaoPauloNfseProvider;
 pub use sefin::SefinNacionalProvider;
+pub(crate) use settings::iss_rate_refusal;
 pub use settings::{FirmNfseSettings, MunicipalTaxSettings, UpdateNfseSettingsInput, get_settings, save_settings};
+pub(crate) use settings_store::load_settings_tx;
 pub use tax_rules::{TaxRules, TaxRulesInput};
+pub use tax_start::{TaxStart, TaxStartOverride, tax_start};
 
 /// `SaoPauloNfseProvider` is built. Real notes still wait for `NFSE_PRODUCTION_RELEASED`.
 pub const SAO_PAULO_PROVIDER_AVAILABLE: bool = true;

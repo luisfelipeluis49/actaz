@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use super::client::{ClientDocument, ClientInvoice, client_document};
 
+const CONTRIBUTIONS_NOT_CALCULATED: &str = "A retenção de PIS, COFINS e CSLL não está calculada nesta fatura. Se ela se aplicar ao pagamento, o valor líquido será menor.";
+
 const STYLE: &str = "body{font-size:10.5pt;line-height:1.4}h1{text-align:left;font-size:18pt;margin:14pt 0 4pt}\
     .firm{border-bottom:2px solid #000;padding-bottom:8pt}.name{font-size:13pt;font-weight:bold}\
     .void{font-weight:bold;font-size:14pt;color:#a00000;margin:4pt 0}.note{border:1px solid #000;padding:6pt;margin:8pt 0}\
@@ -92,7 +94,12 @@ fn heading(body: &mut Html, document: &ClientDocument, title: &str) {
         .text(&dates)
         .markup("</p>");
     if invoice.public_body_payer {
-        body.markup("<p class=\"note\">Conferir retenções aplicáveis a órgão público pagador (IN RFB 1.234/2012).</p>");
+        body.markup("<p class=\"note\">Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026).</p>");
+    }
+    if invoice.csll_cents.is_none() {
+        body.markup("<p class=\"note\">")
+            .text(CONTRIBUTIONS_NOT_CALCULATED)
+            .markup("</p>");
     }
     if invoice.autonomous {
         body.markup("<p class=\"note\">Retenções de IRPF/INSS calculadas pelo tomador.</p>");
@@ -123,16 +130,18 @@ fn services(body: &mut Html, lines: &[Value]) {
 
 fn summary(body: &mut Html, invoice: &ClientInvoice) {
     let less = |cents: &str| format!("− {}", money(cents));
+    let old_contributions = (invoice.csrf_cents != "0").then(|| less(&invoice.csrf_cents));
+    let csll = invoice.csll_cents.as_deref().filter(|_| old_contributions.is_none());
     let rows = [
-        ("Honorários brutos", money(&invoice.gross_cents)),
-        ("IRRF retido (1,5%)", less(&invoice.irrf_cents)),
-        ("CSRF acumulada no mês (4,65%)", money(&invoice.csrf_cumulative_cents)),
-        ("CSRF retida nesta fatura", less(&invoice.csrf_cents)),
-        ("ISS retido", less(&invoice.iss_cents)),
-        ("Reembolso de despesas", money(&invoice.expense_cents)),
+        ("Honorários brutos", Some(money(&invoice.gross_cents))),
+        ("IRRF retido (1,5%)", Some(less(&invoice.irrf_cents))),
+        ("CSLL retida (1%)", csll.map(less)),
+        ("PIS, COFINS e CSLL retidos (4,65%)", old_contributions),
+        ("ISS retido", Some(less(&invoice.iss_cents))),
+        ("Reembolso de despesas", Some(money(&invoice.expense_cents))),
     ];
     body.markup("<table class=\"sum\">");
-    for (label, value) in rows {
+    for (label, value) in rows.into_iter().filter_map(|(label, value)| Some((label, value?))) {
         body.markup("<tr><td>")
             .text(label)
             .markup("</td><td class=\"n\">")
@@ -195,7 +204,7 @@ mod tests {
                 expense_cents: "0".to_string(),
                 irrf_cents: "1852".to_string(),
                 csrf_cents: "0".to_string(),
-                csrf_cumulative_cents: "0".to_string(),
+                csll_cents: text("0"),
                 iss_cents: "0".to_string(),
                 net_cents: "121604".to_string(),
                 nsfe_number: None,

@@ -70,7 +70,7 @@ pub(super) async fn client_document(user: &User, ctx: &FirmContext, id: i64) -> 
 
 async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoice> {
     let invoice=db::query!("SELECT id,status,invoice_number,issued_on::text AS issued_on,due_on::text AS due_on,competence_month::text AS competence_month,
-        gross_cents::text,expense_cents::text,irrf_cents::text,csrf_cents::text,csrf_cumulative_cents::text,iss_cents::text,net_cents::text,nsfe_number,nsfe_issued_on::text,
+        gross_cents::text,expense_cents::text,irrf_cents::text,CASE WHEN contributions_calculated THEN csll_cents::text END AS csll_cents,csrf_cents::text,iss_cents::text,net_cents::text,nsfe_number,nsfe_issued_on::text,
         public_body_payer, (SELECT legal_form FROM firms WHERE id=invoices.firm_id)='autonomo_pf' AS autonomous,
         (SELECT tax_regime FROM firms WHERE id=invoices.firm_id)='simples_nacional' AS simples_nacional
         FROM invoices WHERE firm_id={ctx.firm.id} AND id={id} AND status IN ('emitida','cancelada')").select_as::<ClientInvoice>().await?.into_iter().next().ok_or_else(||laravel::abort(404))?;
@@ -309,8 +309,8 @@ fn push_masked_summary(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
 
 fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, lines: &[Value]) -> Value {
     json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
-        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
-        "csrf_cumulative_cents":invoice.csrf_cumulative_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
+        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
+        "csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
         "public_body_payer":invoice.public_body_payer,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")})
 }
@@ -326,8 +326,10 @@ pub(super) struct ClientInvoice {
     pub(super) gross_cents: String,
     pub(super) expense_cents: String,
     pub(super) irrf_cents: String,
+    /// `None` when it was not calculated.
+    pub(super) csll_cents: Option<String>,
+    /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub(super) csrf_cents: String,
-    pub(super) csrf_cumulative_cents: String,
     pub(super) iss_cents: String,
     pub(super) net_cents: String,
     pub(super) nsfe_number: Option<String>,

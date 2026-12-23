@@ -39,6 +39,9 @@ pub struct InvoiceRow {
     pub gross_cents: String,
     pub expense_cents: String,
     pub irrf_cents: String,
+    /// `None` when it was not calculated.
+    pub csll_cents: Option<String>,
+    /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub csrf_cents: String,
     pub iss_cents: String,
     pub net_cents: String,

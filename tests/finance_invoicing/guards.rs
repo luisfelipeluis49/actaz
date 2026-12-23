@@ -22,14 +22,6 @@ impl Scene {
         })
     }
 
-    fn payer(self, client_id: i64, case_id: i64) -> Self {
-        Self {
-            client_id,
-            case_id,
-            ..self
-        }
-    }
-
     async fn issue(&self, month: &str, day: &str, amount_cents: i64) -> laravel::Result<(i64, String)> {
         issue_invoice(
             self.firm_id,
@@ -42,18 +34,6 @@ impl Scene {
             amount_cents,
         )
         .await
-    }
-
-    async fn issue_expecting_csrf(
-        &self,
-        month: &str,
-        day: &str,
-        amount_cents: i64,
-        expected_csrf: i64,
-    ) -> laravel::Result<i64> {
-        let (invoice_id, _) = self.issue(month, day, amount_cents).await?;
-        assert_eq!(csrf_cents(self.firm_id, invoice_id).await?, Some(expected_csrf));
-        Ok(invoice_id)
     }
 
     async fn draft(&self, entry: i64, month: &str) -> laravel::Result<i64> {
@@ -69,79 +49,11 @@ impl Scene {
         )
         .await
     }
-
-    async fn company_payer(&self, name: &str) -> laravel::Result<Self> {
-        let firm_id = self.firm_id;
-        let client = create!(Contact::factory(){firm_id:firm_id,contact_type:"client",status:"active",name:name,is_company:true}).await?;
-        let case = create!(LegalCase::factory(){firm_id:firm_id,contact_id:Some(client.id),responsible_user_id:Some(self.admin_id)}).await?;
-        Ok(self.payer(client.id, case.id))
-    }
 }
 
-async fn csrf_cents(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<i64>> {
-    query!("SELECT csrf_cents FROM invoices WHERE firm_id={firm_id} AND id={invoice_id}")
-        .scalar::<i64>()
-        .await
-}
-
-async fn assert_same_payer_month_withholding(scene: &Scene) -> laravel::Result<()> {
-    let waived = scene
-        .issue_expecting_csrf("2027-03-01", "2027-03-01", 15_000, 0)
-        .await?;
-    invoicing::cancel(scene.firm_id, waived, "fatura dispensada", scene.admin_id).await?;
-    scene
-        .issue_expecting_csrf("2027-03-01", "2027-03-02", 15_000, 0)
-        .await?;
-    let withheld = scene
-        .issue_expecting_csrf("2027-03-01", "2027-03-03", 50_000, 3_023)
-        .await?;
-    invoicing::cancel(scene.firm_id, withheld, "fatura substituída", scene.admin_id).await?;
-    scene
-        .issue_expecting_csrf("2027-03-01", "2027-03-04", 50_000, 0)
-        .await?;
-    Ok(())
-}
-
-async fn assert_other_month_and_payer_withholding(scene: &Scene) -> laravel::Result<()> {
-    scene
-        .issue_expecting_csrf("2027-04-01", "2027-04-01", 15_000, 0)
-        .await?;
-    let other = scene.company_payer("Outro cliente PJ").await?;
-    other
-        .issue_expecting_csrf("2027-03-01", "2027-03-05", 50_000, 2_325)
-        .await?;
-    Ok(())
-}
-
-async fn assert_concurrent_emits_serialize_same_payer(scene: &Scene) -> laravel::Result<()> {
-    let concurrent = scene.company_payer("Cliente concorrente PJ").await?;
-    let first_entry = approved_entry(scene.firm_id, scene.admin_id, concurrent.case_id, 15_000).await?;
-    let second_entry = approved_entry(scene.firm_id, scene.admin_id, concurrent.case_id, 15_000).await?;
-    let first = concurrent.draft(first_entry, "2027-05-01").await?;
-    let second = concurrent.draft(second_entry, "2027-05-01").await?;
-    let (firm_id, admin_id, category) = (scene.firm_id, scene.admin_id, scene.category);
-    let (first_result, second_result) = tokio::join!(
-        invoicing::emit(firm_id, first, category, "2027-05-31", "2027-05-01", admin_id),
-        invoicing::emit(firm_id, second, category, "2027-05-31", "2027-05-01", admin_id)
-    );
-    first_result?;
-    second_result?;
-    let withheld = query!(
-        "SELECT csrf_cents FROM invoices WHERE firm_id={firm_id} AND id IN ({first},{second}) ORDER BY csrf_cents"
-    )
-    .select_as::<(i64,)>()
-    .await?
-    .into_iter()
-    .map(|row| row.0)
-    .collect::<Vec<_>>();
-    assert_eq!(withheld, vec![0, 1_395]);
-    Ok(())
-}
-
+/// The waiver counts each invoice alone, so an earlier one of the same client and month changes nothing.
 #[laravel::test]
-async fn cancelled_invoice_tax_is_never_refunded_and_month_locks_serialize_same_payer(
-    _: Application,
-) -> laravel::Result<()> {
+async fn invoices_of_the_same_client_and_month_are_not_added_up(_: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()
@@ -150,9 +62,18 @@ async fn cancelled_invoice_tax_is_never_refunded_and_month_locks_serialize_same_
         .update()
         .await?;
     let scene = Scene::new(&firm, &admin, &client, &case).await?;
-    assert_same_payer_month_withholding(&scene).await?;
-    assert_other_month_and_payer_withholding(&scene).await?;
-    assert_concurrent_emits_serialize_same_payer(&scene).await
+    for (amount, expected) in [
+        (100_000, (1_500, 0, 98_500)),
+        (100_000, (1_500, 0, 98_500)),
+        (200_000, (3_000, 2_000, 195_000)),
+    ] {
+        let (invoice_id, _) = scene.issue("2027-06-01", "2027-06-02", amount).await?;
+        let stored = query!("SELECT irrf_cents,csll_cents,net_cents FROM invoices WHERE id={invoice_id}")
+            .select_one_as::<(i64, i64, i64)>()
+            .await?;
+        assert_eq!(stored, Some(expected));
+    }
+    Ok(())
 }
 
 async fn assert_numbers_restart_per_year(scene: &Scene) -> laravel::Result<()> {

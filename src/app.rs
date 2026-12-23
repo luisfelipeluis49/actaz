@@ -119,6 +119,7 @@ fn register_services(services: &mut Registrar) {
     services.instance_as(webhook_transport);
     services.instance(WebhookTransportOverride::default());
     services.instance(PublicApiRateLimitOverride::default());
+    services.instance(crate::services::nfse::TaxStartOverride::default());
     services.instance_as(Arc::new(RuntimeChannelCapabilities) as Arc<dyn ChannelCapabilitySource>);
     services.instance_as(Arc::new(LiveFilerSource) as Arc<dyn AutomatedFilerSource>);
     register_pdf_renderer(services, testing);

@@ -52,7 +52,8 @@ async fn assert_issue_refuses_production(app: &Application, fx: &NfseFixture) ->
             "environment": confirm.environment, "settings_revision": confirm.settings_revision,
             "service_gross_cents": confirm.service_gross_cents.to_string(),
             "iss_cents": confirm.iss_cents.to_string(), "irrf_cents": confirm.irrf_cents.to_string(),
-            "csrf_cents": confirm.csrf_cents.to_string(), "taker_digest": confirm.taker_digest
+            "csll_cents": confirm.csll_cents.to_string(), "csrf_cents": confirm.csrf_cents.to_string(),
+            "taker_digest": confirm.taker_digest
         }))
         .await
         .assert_invalid_messages(&[("nfse", PRODUCTION_NOT_RELEASED_MESSAGE)]);

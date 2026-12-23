@@ -416,6 +416,7 @@ fn sample_danfse_view() -> DanfseView {
             ibs_cents: 86,
             iss_cents: 0,
             irrf_cents: 0,
+            csll_cents: 0,
         },
         tax_regime_label: "Não Optante (Lucro Presumido / Real)".to_owned(),
         iss_fixo: false,

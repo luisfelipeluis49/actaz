@@ -1,4 +1,7 @@
-use super::{Fixture, account, category, date, fixture, issue_invoice, line, profile_update, set_regime, settle};
+use super::{
+    Fixture, account, category, date, fixture, issue_invoice, issue_old_invoice, line, profile_update, set_regime,
+    settle,
+};
 use app::services::finance;
 use app::services::taxes::{self};
 use laravel::db::query;
@@ -9,7 +12,7 @@ async fn presumido_on_cash_basis_adds_back_the_withholding_and_credits_it(_: App
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
     // R$ 10.000,00 invoice: IRRF 1,5 % = 150,00 and CSRF 4,65 % = 465,00 are withheld, so R$ 9.385,00 is received.
-    let (_, title) = issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    let (_, title) = issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     let bank = account(&f).await?;
     settle(&f, bank, title, 938_500, "2026-10-15").await?;
 
@@ -76,7 +79,7 @@ fn assert_presumido_breakdown(computation: &taxes::TaxComputation) {
 async fn partial_settlements_carry_a_proportional_share_that_adds_up(_: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
-    let (_, title) = issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    let (_, title) = issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     let bank = account(&f).await?;
     // Half in October, half in November.
     settle(&f, bank, title, 469_250, "2026-10-15").await?;
@@ -127,7 +130,7 @@ async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding
 ) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     record_reimbursement_title(&f).await?;
 
     let computation = taxes::compute(f.firm.id, date(2026, 10, 1)).await?;
@@ -155,7 +158,7 @@ async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding
 async fn excess_credit_is_shown_but_never_makes_a_tribute_negative(_: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
     // Zero out the rates that the credits are applied to: the credit has nothing to absorb.
     let current = taxes::profile(f.firm.id).await?;
     let mut update = profile_update(&current);
@@ -168,5 +171,28 @@ async fn excess_credit_is_shown_but_never_makes_a_tribute_negative(_: Applicatio
     assert_eq!((irpj.estimated_cents, irpj.credit_cents, irpj.net_due_cents), (0, 0, 0));
     assert_eq!(irpj.excess_credit_cents, 15_000);
     assert_eq!(computation.excess_credit_cents, 15_000);
+    Ok(())
+}
+
+/// Under the new rules only CSLL is withheld, and it is taken off the CSLL of the firm.
+#[laravel::test]
+async fn csll_withheld_alone_is_a_credit_against_csll(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    let (_, title) = issue_invoice(&f, 1_000_000, "2027-06-01").await?;
+    let bank = account(&f).await?;
+    settle(&f, bank, title, 975_000, "2027-06-15").await?;
+    let computation = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
+    assert_eq!(computation.gross_revenue_cents, 1_000_000);
+    let credits = &computation.credits;
+    assert_eq!(
+        (credits.irrf_cents, credits.csll_cents, credits.csrf_cents),
+        (15_000, 10_000, 0)
+    );
+    assert_eq!(line(&computation, "csll").credit_cents, 10_000);
+
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    let accrual = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
+    assert_eq!(accrual.credits.csll_cents, 10_000);
     Ok(())
 }

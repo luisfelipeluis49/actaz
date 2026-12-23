@@ -117,7 +117,7 @@ async fn accrual_books(books: &Books) -> laravel::Result<()> {
     let cancelled = add_title(books, dated("receber", 7_000)).await?;
     finance::cancel_title(firm, cancelled, "Lançado em duplicidade", books.admin.id).await?;
 
-    let issued = approved_hour_on(books, books.case_a, 200_000, &day).await?;
+    let issued = approved_hour_on(books, books.case_a, 100_000, &day).await?;
     let draft =
         invoicing::create_draft(firm, books.client, &[issued], &month, false, None, None, books.admin.id).await?;
     let fees = category(firm, "honorarios_contratuais").await?;
@@ -132,12 +132,12 @@ async fn accrual_basis_counts_what_is_due_this_month_once(app: Application) -> l
     let books = office().await?;
     accrual_books(&books).await?;
 
-    // The invoice counts gross (R$ 2.000,00); the cancelled title and the draft do not count.
-    let overview = assert_month(&app, &books, [300_000, 40_000, 260_000]).await?;
+    // The invoice counts gross (R$ 1.000,00); the cancelled title and the draft do not count.
+    let overview = assert_month(&app, &books, [200_000, 40_000, 160_000]).await?;
     assert_eq!(overview["month"]["recognition"], "competencia");
-    // IRRF R$ 30,00 and CSRF R$ 93,00 are withheld from what the client owes.
+    // IRRF R$ 15,00 is withheld from what the client owes; CSLL (R$ 10,00) is under the minimum on any date.
     let listing = page(&app, &books.admin, BILLING).await?["listing"].clone();
-    assert_eq!(listing["totals"]["invoiced_cents"], "287700");
+    assert_eq!(listing["totals"]["invoiced_cents"], "198500");
     // Hours in a draft invoice are neither to bill nor billed.
     assert_eq!(listing["totals"]["time_cents"], "0");
     Ok(())

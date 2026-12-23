@@ -128,12 +128,12 @@ pub(super) async fn assert_invoice_listing_flags_free_text(app: &Application, ad
 pub(super) async fn assert_invoice_amounts_and_texts(f: &Flow, draft: i64) -> laravel::Result<()> {
     let firm_id = f.firm_id;
     let invoice = query!(
-        "SELECT gross_cents,irrf_cents,csrf_cents,net_cents FROM invoices WHERE firm_id={firm_id} AND id={draft}"
+        "SELECT gross_cents,irrf_cents,csll_cents,net_cents FROM invoices WHERE firm_id={firm_id} AND id={draft}"
     )
     .select_one_as::<(i64, i64, i64, i64)>()
     .await?
     .unwrap();
-    assert_eq!(invoice, (1_000_000, 15_000, 46_500, 938_500));
+    assert_eq!(invoice, (1_000_000, 15_000, 0, 985_000));
     let description = query!("SELECT service_description FROM invoices WHERE firm_id={firm_id} AND id={draft}")
         .scalar::<Encrypted<String>>()
         .await?
@@ -176,7 +176,7 @@ pub(super) async fn assert_title_and_billing_state(f: &Flow, number: &str) -> la
         query!("SELECT t.amount_cents FROM finance_titles t WHERE t.firm_id={firm_id} AND t.document_number={number}")
             .scalar::<i64>()
             .await?;
-    assert_eq!(title, Some(938_500));
+    assert_eq!(title, Some(985_000));
     let invoice_title_id = title_id_for_number(firm_id, number).await?;
     assert_eq!(
         query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.title.created' AND subject_id={invoice_title_id}")

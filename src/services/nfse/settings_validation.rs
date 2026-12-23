@@ -24,7 +24,6 @@ pub(super) struct ValidatedSettings {
     pub ibscbs_c_ind_op: Option<String>,
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
-    pub iss_rate_bps: Option<i32>,
     pub rps_taxation: Option<String>,
     pub own_pis_rate_bps: Option<i32>,
     pub own_cofins_rate_bps: Option<i32>,
@@ -54,7 +53,8 @@ impl ValidatedSettings {
             ibscbs_c_ind_op: self.ibscbs_c_ind_op.clone(),
             ibscbs_cst: self.ibscbs_cst.clone(),
             ibscbs_c_class_trib: self.ibscbs_c_class_trib.clone(),
-            iss_rate_bps: self.iss_rate_bps,
+            // Kept for the firm and not saved here.
+            iss_rate_bps: None,
             rps_taxation: self.rps_taxation.clone(),
             own_pis_rate_bps: self.own_pis_rate_bps,
             own_cofins_rate_bps: self.own_cofins_rate_bps,
@@ -82,7 +82,7 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
     let (op_simp_nac, reg_ap_trib_sn, reg_esp_trib) = validate_regime(&input)?;
     let (national_service_code, nbs_code, dps_series) = validate_codes(&input)?;
     let (ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib) = validate_ibscbs(&input)?;
-    validate_iss_and_sequence(input.iss_rate_bps, input.next_dps_number)?;
+    validate_sequence(input.next_dps_number)?;
     validate_own_rate("own_pis_rate_percent", input.own_pis_rate_bps)?;
     validate_own_rate("own_cofins_rate_percent", input.own_cofins_rate_bps)?;
     let tax_rules = validate_tax_rules(&input.tax_rules)?;
@@ -104,7 +104,6 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
         ibscbs_c_ind_op,
         ibscbs_cst,
         ibscbs_c_class_trib,
-        iss_rate_bps: input.iss_rate_bps,
         rps_taxation: clean_opt(input.rps_taxation.as_deref(), 1),
         own_pis_rate_bps: input.own_pis_rate_bps,
         own_cofins_rate_bps: input.own_cofins_rate_bps,
@@ -115,15 +114,7 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
     })
 }
 
-fn validate_iss_and_sequence(iss_rate_bps: Option<i32>, next_dps_number: Option<i64>) -> laravel::Result<()> {
-    if let Some(bps) = iss_rate_bps
-        && !(0..=999).contains(&bps)
-    {
-        return Err(invalid(
-            "iss_rate_bps",
-            "Informe uma alíquota de ISS entre 0,00% e 9,99% (limite TSDec1V2 do layout oficial).",
-        ));
-    }
+fn validate_sequence(next_dps_number: Option<i64>) -> laravel::Result<()> {
     if let Some(num) = next_dps_number
         && num < 1
     {

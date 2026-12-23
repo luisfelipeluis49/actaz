@@ -88,6 +88,8 @@ pub struct NfseEmissionPayload {
     pub iss_retained: bool,
     pub iss_rate_bps: Option<i32>,
     pub irrf_cents: i64,
+    pub csll_cents: i64,
+    /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub csrf_cents: i64,
     pub municipal_tax: MunicipalTaxSettings,
     pub national: NationalFields,
