@@ -144,6 +144,7 @@ async fn credential_reveals_are_deleted_five_years_after_each_reveal(_: Applicat
     assert_eq!(report.reveal_logs_deleted, 1);
     let remaining: Vec<i64> = ActivityLog::query()
         .filter(ActivityLog::id.is_in(&ids))
+        .order_by(ActivityLog::id.asc())
         .get()
         .await?
         .into_iter()

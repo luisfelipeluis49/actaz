@@ -109,7 +109,7 @@ CPU time went from 17.6 s to 15.9 s, which is within the noise. With `--test fil
 
 `legacy` names leave out the generic arguments, so backtraces get shorter lines and still name every function. `hashed` names and the linker flag `-x` save more, but backtraces then show no function names.
 
-**Crates by page area were measured and not built.** With `erp`, `adm` and the migrations deleted from `app`, a `law` edit saved 3.9 s of CPU and 265 MB: 24% and 20% of the edit above. The code was only deleted for the test, no crate was built; a real split saves less, because `app` still depends on every area and is built again. The limit for going on was 25% of both. `law` is the largest area: an edit in `erp` or `adm` could gain more, which was not measured.
+**Crates by page area were measured and not built.** With `erp`, `adm` and the migrations deleted from `app`, a `law` edit saved 3.9 s of CPU and 265 MB: 24% and 20% of the edit above with the smaller files (15.9 s and 1,293 MB). The code was only deleted for the test, no crate was built; a real split saves less, because `app` still depends on every area and is built again. The limit for going on was 25% of both. `law` is the largest area: an edit in `erp` or `adm` could gain more, which was not measured.
 
 **Memory.** `cargo test --no-run` with four jobs, no incremental state and dependencies from kache used at least 10.5 GB of rustc memory at its peak (summed over the processes, so shared pages count twice; the first seconds of that compile were not sampled). That is `actaz-core` (5.7 GB) next to its own unit tests (4.8 GB). `app` next to its unit tests needs 8.7 GB, the `integration` program 6.9 GB.
 
