@@ -67,6 +67,10 @@ function uncertainNote(doc: NfseDocumentSummary, { isAdmin }: Context): Note {
 
 /** What the cell says about a note: an invoice left behind by an authorized note comes first. */
 function noteFor(doc: NfseDocumentSummary, context: Context): Note | undefined {
+    /* No issue date can be read from the XML: the invoice cannot be repaired from it. */
+    if (doc.invoice_out_of_sync && doc.rejection_code === 'DATA_EMISSAO_AUSENTE') {
+        return explained(t.issueDateMissingLine, t.outOfSyncLine, [doc.rejection_message, doc.rejection_guidance]);
+    }
     if (doc.invoice_out_of_sync && context.canManage) {
         return { line: t.outOfSyncLine, tone: WARNING, action: 'sync' };
     }
@@ -91,13 +95,13 @@ const NOTES: Record<string, (doc: NfseDocumentSummary, context: Context) => Note
 };
 
 /** The same request both looks a note up and, without any network call, repairs the invoice. */
-function QueryButton({ invoiceId, label }: { invoiceId: number; label: string }) {
+function QueryButton({ doc, label }: { doc: NfseDocumentSummary; label: string }) {
     const { run, sending } = useSingleFlight();
     const query = () =>
         void run((done) =>
             router.post(
-                `/erp/financeiro/faturamento/${invoiceId}/nfse/consulta`,
-                {},
+                `/erp/financeiro/faturamento/${doc.invoice_id}/nfse/consulta`,
+                { document_id: doc.id },
                 { preserveScroll: true, preserveState: 'errors', onFinish: done },
             ),
         );
@@ -149,12 +153,12 @@ function NoteAction({ doc, action, retry, onClosed }: ActionProps) {
         );
     }
     if (action === 'conflict') return <ConflictResolve doc={doc} onClosed={onClosed} />;
-    if (action === 'sync') return <QueryButton invoiceId={doc.invoice_id} label={t.updateInvoice} />;
-    if (action === 'query') return <QueryButton invoiceId={doc.invoice_id} label={t.queryButton} />;
+    if (action === 'sync') return <QueryButton doc={doc} label={t.updateInvoice} />;
+    if (action === 'query') return <QueryButton doc={doc} label={t.queryButton} />;
     if (action !== 'stuckCancel') return null;
     return (
         <>
-            <QueryButton invoiceId={doc.invoice_id} label={t.queryButton} />
+            <QueryButton doc={doc} label={t.queryButton} />
             {retry && <CancelRetry invoiceId={doc.invoice_id} onClosed={onClosed} />}
         </>
     );
@@ -162,25 +166,24 @@ function NoteAction({ doc, action, retry, onClosed }: ActionProps) {
 
 type StatusProps = Context & {
     doc: NfseDocumentSummary;
-    /** Off when the server would act on another note of this invoice: no button is offered. */
-    actions?: boolean;
-    retry?: boolean;
+    /** A test note beside a production one: only the lookup names its note, so no retry or conflict. */
+    lookupOnly?: boolean;
     onClosed?: () => void;
 };
 
-export function NfseStatusNote({ doc, actions = true, retry = true, onClosed, ...context }: StatusProps) {
+export function NfseStatusNote({ doc, lookupOnly = false, onClosed, ...context }: StatusProps) {
     const note = noteFor(doc, context);
     if (!note) return null;
     const hasDetails = note.details?.texts.some(Boolean);
-    const allowed = note.action === 'reload' || (actions && context.canManage);
+    const allowed = note.action === 'reload' || (context.canManage && note.action !== 'conflict');
     /* Resolving a conflict is the administrator's, whether or not they also manage finance. */
-    const shown = allowed || (actions && note.action === 'conflict');
+    const shown = allowed || (!lookupOnly && note.action === 'conflict');
     return (
         <div className="grid gap-2">
             <p role="status" className={cn('text-xs', note.tone ?? 'text-foreground-muted')}>
                 {note.line}
             </p>
-            {shown && <NoteAction doc={doc} action={note.action} retry={retry} onClosed={onClosed} />}
+            {shown && <NoteAction doc={doc} action={note.action} retry={!lookupOnly} onClosed={onClosed} />}
             {note.details && hasDetails && <Details {...note.details} />}
         </div>
     );

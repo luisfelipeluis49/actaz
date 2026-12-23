@@ -68,21 +68,15 @@ function blocksPreview(doc: NfseDocumentSummary | undefined) {
 
 const OPEN = ['preparada', 'enviando', 'incerta', 'nao_localizada', 'cancelando'];
 
-/** The server takes the production note first: while that one can be looked up, the test note cannot. */
-function serverWouldPickAnother(doc: NfseDocumentSummary) {
-    if (doc.invoice_out_of_sync || ['incerta', 'cancelando'].includes(doc.status)) return true;
-    return doc.status === 'enviando' && doc.is_stale;
-}
-
 type NoteContext = { enabled: boolean; environment: string; canManage: boolean; isAdmin: boolean };
 
 /** A test note still open beside a production one. It never gets cancellation or downloads. */
-function TestNote({ doc, actions, context }: { doc: NfseDocumentSummary; actions: boolean; context: NoteContext }) {
+function TestNote({ doc, context }: { doc: NfseDocumentSummary; context: NoteContext }) {
     return (
         <section aria-label={t.testNoteTitle} className="grid gap-2 border-t border-border pt-2">
             <p className="text-xs font-semibold text-foreground">{t.testNoteTitle}</p>
             <StatusBadges doc={doc} />
-            <NfseStatusNote doc={doc} actions={actions} retry={false} {...context} />
+            <NfseStatusNote doc={doc} lookupOnly {...context} />
         </section>
     );
 }
@@ -114,7 +108,7 @@ export function NfseInvoicePanel({
                 canCancel={doc?.status === 'autorizada' && canManage}
                 onClosed={onClosed}
             />
-            {doc && beside && <TestNote doc={beside} actions={!serverWouldPickAnother(doc)} context={context} />}
+            {doc && beside && <TestNote doc={beside} context={context} />}
             <NfsePreviewSection invoiceId={invoice.id} previous={target} canStart={canStart} onClosed={onClosed} />
         </div>
     );

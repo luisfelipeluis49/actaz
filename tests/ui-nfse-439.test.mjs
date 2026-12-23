@@ -107,6 +107,7 @@ await test('an abandoned NFS-e attempt has a way forward and a live one can be r
     assert.match(sending.container.textContent, /Resultado desconhecido/);
     await press(QUERY, sending.container);
     assert.deepEqual(calls(), [['post', '/erp/financeiro/faturamento/42/nfse/consulta']]);
+    assert.deepEqual(globalThis.__INERTIA_DATA__, { document_id: 1 });
     await sending.unmount();
     globalThis.fetch = realFetch;
 });
@@ -185,6 +186,7 @@ await test('an invoice left behind is updated, and a closed conflict says what c
     const behind = await render(nfsePage({ status: 'autorizada', environment: 'producao', invoice_out_of_sync: true }));
     await press('Atualizar fatura', behind.container);
     assert.deepEqual(calls(), [['post', '/erp/financeiro/faturamento/42/nfse/consulta']]);
+    assert.deepEqual(globalThis.__INERTIA_DATA__, { document_id: 1 });
     await behind.unmount();
 
     const closed = await render(nfsePage({ status: 'encerrada_conflito' }));
@@ -206,8 +208,49 @@ await test('an open test note beside a production one is marked and can neither 
 
     const uncertain = await render(nfsePage({ status: 'incerta', environment: 'producao' }, beside));
     const section = uncertain.container.querySelector('section[aria-label^="Nota de teste"]');
-    assert.equal(button(QUERY, section), undefined);
+    await press(QUERY, section);
+    assert.deepEqual(globalThis.__INERTIA_DATA__, { document_id: 2 });
     await uncertain.unmount();
+});
+
+await test('a test note beside a production one is offered a lookup, never a retry or a conflict', async () => {
+    const production = { status: 'autorizada', environment: 'producao' };
+    const states = [
+        [{ status: 'enviando', is_stale: true }, true],
+        [{ status: 'cancelando', is_stale: true }, true],
+        [{ status: 'incerta', rejection_code: 'CONFLITO_NOTA' }, false],
+        [{ status: 'nao_localizada' }, false],
+    ];
+    for (const [fields, lookup] of states) {
+        const beside = { nfse_test_documents: { 42: note({ id: 2, ...fields }) } };
+        const view = await render(nfsePage(production, beside));
+        const section = view.container.querySelector('section[aria-label^="Nota de teste"]');
+        assert.equal(Boolean(button(QUERY, section)), lookup, fields.status);
+        for (const label of ['Tentar cancelar novamente', 'Resolver conflito']) {
+            assert.equal(button(label, section), undefined);
+        }
+        await view.unmount();
+    }
+});
+
+await test('a note with no readable issue date offers its XML and the reason, not the update', async () => {
+    const view = await render(
+        nfsePage({
+            status: 'autorizada',
+            environment: 'producao',
+            invoice_out_of_sync: true,
+            has_authorized_xml: true,
+            rejection_code: 'DATA_EMISSAO_AUSENTE',
+            rejection_message: 'Data de emissão ausente no XML.',
+            rejection_guidance: 'Baixe o XML e confira a data no portal.',
+        }),
+    );
+    assert.equal(button('Atualizar fatura', view.container), undefined);
+    assert.ok(view.container.querySelector('a[href="/erp/financeiro/faturamento/42/nfse/xml"]'));
+    await press('Ver detalhes', view.container);
+    assert.match(open().textContent, /Data de emissão ausente no XML\./);
+    assert.match(open().textContent, /confira a data no portal/);
+    await view.unmount();
 });
 
 await test('manual registration and invoice cancellation open in dialogs with the same requests', async () => {

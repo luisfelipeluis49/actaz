@@ -336,6 +336,7 @@ export const invoicingText = {
         retryCancelNotice:
             'Antes de reenviar, o ActaZ consulta os eventos da nota; o pedido só é reenviado se ela ainda não estiver cancelada.',
         outOfSyncLine: 'A nota foi autorizada, mas a fatura não foi atualizada.',
+        issueDateMissingLine: 'Nota autorizada, mas sem data de emissão legível: a fatura não foi atualizada.',
         updateInvoice: 'Atualizar fatura',
         testNoteTitle: 'Nota de teste (sem valor fiscal)',
         statuses: {
