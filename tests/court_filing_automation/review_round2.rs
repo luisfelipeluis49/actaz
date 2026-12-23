@@ -5,10 +5,10 @@ use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{Deadline, FilingAttempt, FilingPackage, Firm};
 use app::services::court_filing::{
     BoxFuture, ChannelCapabilities, ChannelCapabilitySource, CourtFiler, CourtFilerError, CourtFilingRateLimiter,
-    CreatePackageInput, DisabledCloudA3Signer, FakeClock, FakeMniTransport, FilingRequest, FilingSubmissionResult,
-    MniTransportError, PJE_MNI_CHANNEL, PjeMniCourtFiler, SubmitOutcome, attach_document, cancel_package,
-    confirm_package, create_package, credentials, recover_stale_submitting_packages, run_preflight, submit_filing,
-    submit_filing_with_timeout,
+    CreatePackageInput, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FakeMniTransport, FilingRequest,
+    FilingSubmissionResult, MniTransportError, PJE_MNI_CHANNEL, PjeMniCourtFiler, SubmitOutcome, attach_document,
+    cancel_package, confirm_package, create_package, credentials, recover_stale_submitting_packages, run_preflight,
+    submit_filing, submit_filing_with_timeout,
 };
 use laravel::db;
 use laravel::model::create;
@@ -306,6 +306,7 @@ async fn trigger_handoff_and_cancel(fx: &AutoFilingFixture, cred_id: i64) -> lar
         Arc::new(DisabledCloudA3Signer),
         Arc::new(CourtFilingRateLimiter::new(10, 60_000, Arc::new(FakeClock::new(10)))),
     )
+    .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
     .with_test_endpoint(MOCK_MNI_URL);
     let SubmitOutcome::HandoffRequired { package, .. } =
         submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?

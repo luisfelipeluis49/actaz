@@ -64,7 +64,6 @@ struct VerifiedReply<'a> {
     protocol_encrypted: String,
     receipt_sha256: String,
 }
-
 pub async fn submit_filing(
     package: &FilingPackage,
     legal_case: &LegalCase,
@@ -150,7 +149,15 @@ pub async fn submit_filing_with_storage(
     if let Some(ref receipt) = manual_receipt {
         validate_filed_at(receipt.filed_at)?;
     }
-    let claimed = prepare_filing_request(package, actor, expected_revision, filer.channel(), manual_receipt).await?;
+    let claimed = prepare_filing_request(
+        package,
+        legal_case.is_sealed,
+        actor,
+        expected_revision,
+        filer.channel(),
+        manual_receipt,
+    )
+    .await?;
     let ctx = SubmissionCtx {
         package,
         legal_case,

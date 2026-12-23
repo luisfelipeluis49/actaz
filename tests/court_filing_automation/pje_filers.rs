@@ -3,9 +3,9 @@ use std::sync::Arc;
 use app::models::{FilingAttempt, FilingPackage, VaultDocument};
 use app::services::court_filing::{
     BrowserFilingOutcome, ChannelCapabilities, CourtFilerError, CourtFilingRateLimiter, FakeBrowserFilingRunner,
-    FakeClock, FakeCloudA3Signer, FakeMniTransport, MniResponse, MniTransportError, PJE_MNI_CHANNEL,
-    PjeBrowserCourtFiler, PjeMniCourtFiler, SubmitOutcome, credentials, evaluate_availability, mni_endpoint_for_court,
-    pje_mni, runnable_channels_for, submit_filing,
+    FakeClock, FakeCloudA3Signer, FakeMniCertificateProvider, FakeMniTransport, MniResponse, MniTransportError,
+    PJE_MNI_CHANNEL, PjeBrowserCourtFiler, PjeMniCourtFiler, SubmitOutcome, credentials, evaluate_availability,
+    mni_endpoint_for_court, pje_mni, runnable_channels_for, submit_filing,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -44,6 +44,7 @@ async fn pje_mni_prefers_cloud_a3_and_stores_receipt_and_sealed_evidence(_app: A
             .soap_xml
             .contains("entregarManifestacaoProcessual")
     );
+    assert!(transport.recorded_calls()[0].soap_xml.contains("nivelSigilo=\"1\""));
     assert_evidence_and_usage_log(&fx, pkg.id, "signed_hash").await
 }
 
@@ -54,14 +55,7 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
     let _a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
 
     let transport_ok = Arc::new(FakeMniTransport::accept(sample_mni_response("MNI-A1-002", false)));
-    let filer_ok = PjeMniCourtFiler::new(
-        fx.lawyer.id,
-        None,
-        transport_ok.clone(),
-        Arc::new(FakeCloudA3Signer::succeeding()),
-        limiter(1),
-    )
-    .with_test_endpoint(MOCK_MNI_URL);
+    let filer_ok = make_mni_filer(fx.lawyer.id, transport_ok.clone(), 1);
     let pkg1 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote A1").await?;
     let out1 = submit_filing(&pkg1, &fx.legal_case, &fx.lawyer, pkg1.revision, None, &filer_ok).await?;
     assert!(matches!(out1, SubmitOutcome::Filed { .. }));
@@ -78,15 +72,24 @@ async fn pje_mni_falls_back_to_a1_and_hands_off_on_block_or_rate_limit(_app: App
     ));
 
     let pkg3 = prepare_confirmed_package(&fx, &fx.lawyer, "Pacote Block").await?;
-    let filer_block = PjeMniCourtFiler::new(
+    let filer_block = make_mni_filer(
         fx.lawyer.id,
-        None,
         Arc::new(FakeMniTransport::fail(MniTransportError::CaptchaOrBlock)),
-        Arc::new(FakeCloudA3Signer::succeeding()),
-        limiter(5),
-    )
-    .with_test_endpoint(MOCK_MNI_URL);
+        5,
+    );
     assert_handoff(&fx, &pkg3, &filer_block, "captcha_or_block").await
+}
+
+fn make_mni_filer(user_id: i64, transport: Arc<FakeMniTransport>, capacity: u32) -> PjeMniCourtFiler {
+    PjeMniCourtFiler::new(
+        user_id,
+        None,
+        transport,
+        Arc::new(FakeCloudA3Signer::succeeding()),
+        limiter(capacity),
+    )
+    .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
+    .with_test_endpoint(MOCK_MNI_URL)
 }
 
 #[laravel::test]
@@ -191,6 +194,7 @@ async fn assert_unclear_mni_error_hands_off(
         Arc::new(FakeCloudA3Signer::succeeding()),
         limiter(10),
     )
+    .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
     .with_test_endpoint(MOCK_MNI_URL);
     assert_handoff(fx, &pkg, &filer, expected_code).await
 }
@@ -202,7 +206,7 @@ async fn runnable_channels_evaluates_firm_opt_in_and_excludes_cloud_a3(_app: App
     let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
     let a3 = enroll_test_cloud_a3(firm.id, &fx.lawyer).await?;
 
-    // Runtime check in PR 1 never offers MNI because transport is still unimplemented/unverified.
+    // Runtime check never offers MNI while switch is off / court endpoints remain unhomologated.
     let runtime = runnable_channels_for("5.02", "pje", &firm, fx.lawyer.id).await?;
     assert!(runtime.channels.is_empty());
 
@@ -245,10 +249,10 @@ async fn bot_endpoint_rejects_non_pje_court_system_and_mni_allowlist_blocks_unkn
     resp.assert_status(422);
     assert!(resp.text().contains("court_system"));
 
-    // Unverified and unknown court codes fail before sending (never handoff_required).
-    for bad in ["5.02", "8.26", "evil.example#", "5.02.attacker.test", ""] {
+    // Unverified/unhomologated entries and non-PJe courts (including TJSP 8.26) fail before sending.
+    for code in ["5.02", "8.26", "evil.example#", "5.02.attacker.test", ""] {
         assert_eq!(
-            mni_endpoint_for_court(bad),
+            mni_endpoint_for_court(code),
             Err(CourtFilerError::failure("unsupported_court_endpoint", false))
         );
     }

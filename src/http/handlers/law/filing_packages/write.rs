@@ -274,7 +274,7 @@ fn build_mni_filer(actor_id: i64, credential_id: i64) -> Box<dyn CourtFiler> {
     Box::new(PjeMniCourtFiler::new(
         actor_id,
         Some(credential_id),
-        Arc::new(LiveMniTransport),
+        Arc::new(LiveMniTransport::default()),
         Arc::new(DisabledCloudA3Signer),
         shared_rate_limiter(),
     ))

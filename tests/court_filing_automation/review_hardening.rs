@@ -3,10 +3,11 @@ use std::sync::Arc;
 use app::jobs::SweepStalledFilingSubmissions;
 use app::models::{FilingAttempt, FilingPackage};
 use app::services::court_filing::{
-    BoxFuture, CourtFiler, CourtFilerError, CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeMniTransport,
-    FilingRequest, FilingSubmissionResult, LiveMniTransport, ManualCourtFiler, ManualReceiptInput, MniClientAuth,
-    MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL, PjeMniCourtFiler, SubmitOutcome, confirm_package,
-    credentials, mni_endpoint_for_court, pje_mni, submit_filing, verified_mni_endpoint_for_court,
+    BoxFuture, CourtFiler, CourtFilerError, CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock,
+    FakeMniCertificateProvider, FakeMniTransport, FilingRequest, FilingSubmissionResult, LiveMniTransport,
+    ManualCourtFiler, ManualReceiptInput, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
+    PjeMniCourtFiler, SubmitOutcome, confirm_package, credentials, mni_endpoint_for_court, pje_mni, submit_filing,
+    verified_mni_endpoint_for_court,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -301,7 +302,7 @@ async fn pre_send_errors_do_not_handoff_and_single_endpoint_source_is_used(_app:
     let filer = PjeMniCourtFiler::new(
         fx.lawyer.id,
         Some(a1.id),
-        Arc::new(LiveMniTransport),
+        Arc::new(LiveMniTransport::default()),
         Arc::new(DisabledCloudA3Signer),
         limiter(),
     );
@@ -319,8 +320,9 @@ async fn pre_send_errors_do_not_handoff_and_single_endpoint_source_is_used(_app:
         provider: "birdid".to_string(),
         signature_b64: "sig".to_string(),
     };
-    let live_err = LiveMniTransport
-        .send_manifestacao(MOCK_MNI_URL, "<soap/>", auth)
+    let soap = credentials::SecretBytes::from_string("<soap/>".to_string());
+    let live_err = LiveMniTransport::default()
+        .send_manifestacao(MOCK_MNI_URL, &soap, auth)
         .await
         .unwrap_err();
     assert!(!pje_mni::map_transport_error(live_err).handoff_required);
@@ -339,6 +341,7 @@ fn build_mni_filer_arc(user_id: i64, cred_id: i64, transport: Arc<FakeMniTranspo
         Arc::new(DisabledCloudA3Signer),
         limiter(),
     )
+    .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
     .with_test_endpoint(MOCK_MNI_URL)
 }
 

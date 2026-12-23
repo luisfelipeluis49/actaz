@@ -59,7 +59,7 @@ Issues: #101 notifications & encrypted `mail_outbox` (#350), #175 WhatsApp `pt_B
 ## M10 — Courts & Filing Automation *(in progress — #436)*
 - **Working today:** #211 filing spike & ADR 0079 (#358), #198 case polo & Jurimetria split (#364), #204 sealed-case monitoring admin opt-in (#365), #212 assisted filing packages, pre-flight checklist, per-act human confirmation, two-person double-check & Vault/FilingProof receipt capture (#366), #217 DJEN party-name & custom-term watchlists (#367), #102 expanded court calendars & municipal holidays (#368), and the encrypted A1 Certificate Custody Vault, rate limiter & append-only usage audit from #359.
 - **Not live / not built yet:**
-  - **PJe MNI 2.2.2 automated filing (#436):** gated off until the official CNJ MNI 2.2.2 transport, Vault byte loading, endpoint verification, and per-court homologation are completed; never offered on the page while unavailable.
+  - **PJe MNI 2.2.2 automated filing (#436):** official CNJ MNI 2.2.2 SOAP builder/parser, in-memory SHA-256-verified Vault document loading, HTTPS transport (TLS on, redirects off, timeouts, response size cap), ICP-Brasil A1 mTLS & detached CMS signing via `src/services/certificates/` (#439), audited endpoint table, and per-court homologation checklist (`docs/domain/pje-mni-homologation.md`) are built and tested against local mocks. Kept **off by default** and never offered on the page until each target court passes manual homologation and is enabled.
   - **Controlled browser RPA (`pje_browser`):** not built and never offered.
   - **Cloud A3 `signHash` (BirdID / VIDaaS / SafeID):** not available yet (requires a provider integrator account).
   - **e-SAJ & eproc (#363), Projudi (#360), local desktop signer (#361):** not built.

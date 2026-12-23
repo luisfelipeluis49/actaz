@@ -8,9 +8,7 @@ use crate::models::filing_package::{
     PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_FILED,
     STATUS_HANDOFF_REQUIRED, STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
 };
-use crate::models::{
-    Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
-};
+use crate::models::{Deadline, FilingPackage, LegalCase, User, VaultDocument, record_activity};
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, profile_for_cnj};
 use crate::services::court_filing::workflow::CreatePackageInput;
 use crate::support::cnj::CnjNumber;
@@ -192,16 +190,7 @@ pub(super) async fn load_preflight_attachments(
     firm_id: i64,
     package_id: i64,
 ) -> laravel::Result<Vec<PreflightAttachmentInput>> {
-    let rows = tx
-        .query(
-            "SELECT * FROM filing_package_attachments
-             WHERE firm_id = $1 AND filing_package_id = $2
-             ORDER BY position ASC, id ASC",
-        )
-        .bind(firm_id)
-        .bind(package_id)
-        .select_as::<FilingPackageAttachment>()
-        .await?;
+    let rows = super::workflow_claim::load_attachment_rows(tx, firm_id, package_id).await?;
     Ok(rows
         .into_iter()
         .map(|row| PreflightAttachmentInput {
