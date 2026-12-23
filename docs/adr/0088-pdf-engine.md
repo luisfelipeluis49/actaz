@@ -110,11 +110,14 @@ Measured on 2026-12-22 against the deployed Worker on the Free plan, from Brazil
 | 520 KiB of source, 6 requests in a row | all answered, median 1.0 s |
 | 530 to 630 Ki characters, two series at once | 2 of 6 answered; the others "exceeded resource limits" |
 
-The Free plan allows 10 ms of CPU per request and tolerates more only now and then, so it is for trials. Production needs
-the Paid plan: US$ 5 a month for the account, 30 s of CPU per request. Nothing changes in the code.
+The Cloudflare Free plan allows 10 ms of CPU per request and tolerates more only now and then, so it is for trials and
+the demo. On 2026-12-22 the owner decided against the Cloudflare Paid plan. Production runs the same handler on AWS
+Lambda (`deploy/aws-pdf`, #452) with a streaming Function URL on `arm64`, using the same published package and no change
+in the app.
 
-If the Worker is down, invoices still have their print view and drafts can be generated later. To move to another host,
-run the same handler there (it uses only standard `Request` and `Response`) and change `PDF_SERVICE_URL`.
+If the renderer is down, invoices still have their print view and drafts can be generated later. To switch between
+hosts, change only `PDF_SERVICE_URL` and `PDF_SERVICE_TOKEN` on the web server: the handler uses standard `Request` and
+`Response`.
 
 ## Consequences
 
