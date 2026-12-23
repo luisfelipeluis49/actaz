@@ -1,20 +1,23 @@
-use super::candidates::candidate_page;
-use super::disclose::disclose_hits;
-use super::*;
-use crate::models::legal_case::CaseText;
-use crate::models::{Contact, Firm, LegalCase};
+use std::collections::HashSet;
+
+use app::models::legal_case::CaseText;
+use app::models::opportunity::Opportunity;
+use app::models::{Contact, Firm, LegalCase, User};
+use app::services::crm_conflicts::candidates::{Candidate, Source, candidate_page};
+use app::services::crm_conflicts::{Hit, MatchKind, MatchedCandidate, disclose_hits};
+use laravel::db::{self, query};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 async fn create_opportunity(firm: &Firm, contact: &Contact) -> laravel::Result<Opportunity> {
     db::transaction(async |tx| {
-        super::super::crm_funnel::lock_funnel(tx, firm.id).await?;
+        app::services::crm_funnel::lock_funnel(tx, firm.id).await?;
         let firm_id = firm.id;
         let contact_id = contact.id;
         query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
             .scalar::<i64>()
             .await?;
-        super::super::crm_funnel::create_initial_opportunity(
+        app::services::crm_funnel::create_initial_opportunity(
             tx,
             firm_id,
             contact_id,
@@ -52,7 +55,7 @@ async fn seal_case(legal_case: &mut LegalCase, opposing_party: &str) -> laravel:
     legal_case.write_text(text, true).await
 }
 
-fn matched_fixture(candidate: &candidates::Candidate) -> MatchedCandidate {
+fn matched_fixture(candidate: &Candidate) -> MatchedCandidate {
     MatchedCandidate {
         id: candidate.id,
         source: Source::CaseOpponent,
@@ -67,9 +70,8 @@ fn matched_fixture(candidate: &candidates::Candidate) -> MatchedCandidate {
     }
 }
 
-#[laravel::test(app = crate::testing::create)]
-async fn sealing_after_candidate_load_redacts_before_disclosure(app: Application) -> laravel::Result<()> {
-    app.seed(crate::seeders::database).await;
+#[laravel::test]
+async fn sealing_after_candidate_load_redacts_before_disclosure(_: Application) -> laravel::Result<()> {
     let (firm, actor) = firm_and_actor().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
     let opportunity = create_opportunity(&firm, &contact).await?;

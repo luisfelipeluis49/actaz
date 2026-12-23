@@ -1,10 +1,9 @@
 //! CED arts. 19–21 and LGPD art. 6º III. Screening is a firm-scoped point-in-time check.
-mod candidates;
+#[doc(hidden)]
+pub mod candidates;
 mod disclose;
 mod matching;
 mod screening;
-#[cfg(test)]
-mod tests;
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -20,7 +19,10 @@ use crate::models::{SealedCaseView, User, record_activity};
 use crate::support::blind_index::firm_index;
 
 use candidates::Source;
-use matching::MatchKind;
+#[doc(hidden)]
+pub use disclose::disclose_hits;
+#[doc(hidden)]
+pub use matching::MatchKind;
 pub use matching::normalize_name;
 use screening::run_screening;
 
@@ -52,10 +54,11 @@ struct PartyKey {
     document_index: Option<String>,
 }
 
-struct Hit {
-    fingerprints: Vec<String>,
-    kind: MatchKind,
-    cleared: bool,
+#[doc(hidden)]
+pub struct Hit {
+    pub fingerprints: Vec<String>,
+    pub kind: MatchKind,
+    pub cleared: bool,
 }
 
 #[derive(Serialize)]
@@ -75,22 +78,27 @@ pub struct Report {
     similar_names_available: bool,
     pub can_clear: bool,
     pub message: Option<&'static str>,
+    #[doc(hidden)]
     #[serde(skip)]
-    sealed_disclosures: HashSet<i64>,
+    pub sealed_disclosures: HashSet<i64>,
 }
 
 pub struct Screening {
     pub report: Report,
-    fingerprints: Vec<String>,
+    #[doc(hidden)]
+    pub fingerprints: Vec<String>,
 }
 
-struct MatchedCandidate {
-    id: i64,
-    source: Source,
-    label: &'static str,
-    was_sealed: bool,
-    name: String,
-    hits: Vec<Hit>,
+/// A match whose case may be sealed between its loading and its disclosure. Public with its parts for the test of
+/// exactly that moment (`tests/crm_conflicts/sealing.rs`).
+#[doc(hidden)]
+pub struct MatchedCandidate {
+    pub id: i64,
+    pub source: Source,
+    pub label: &'static str,
+    pub was_sealed: bool,
+    pub name: String,
+    pub hits: Vec<Hit>,
 }
 
 pub async fn parties(firm_id: i64, opportunity_id: i64) -> laravel::Result<Vec<PartySummary>> {

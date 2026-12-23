@@ -8,7 +8,7 @@ use crate::models::{LegalCase, User};
 
 use super::{Hit, MatchedCandidate, Report, Screening, VisibleHit};
 
-pub(super) async fn disclose_hits(
+pub async fn disclose_hits(
     opportunity: &Opportunity,
     actor: &User,
     matched: Vec<MatchedCandidate>,
