@@ -17,19 +17,25 @@ fn token_digest(user: &User) -> Option<String> {
     Some(hex::encode(Sha256::digest(token.as_str())))
 }
 
-/// True when a remember cookie opened this session and its token was replaced since. A session seen for the first time
-/// gets its note here; `user` must be the user that this request was signed in with.
+/// Notes the remember token on a session that a remember cookie opened.
+///
+/// Runs where a request loads its user for the first time, before anything can answer: a session that is stored without
+/// the note would take the token of its next request, which after a logout is the new one. `user` must be the user that
+/// this request was signed in with.
 ///
 /// Every sign-in with a form sets `current_firm_id`, so a session without it came from the remember cookie.
-pub fn outlived_its_remember_token(session: &Session, user: &User) -> bool {
-    let current = token_digest(user);
-    if let Some(opened_by) = session.get::<String>(REMEMBERED_BY) {
-        return current != Some(opened_by);
+pub fn note_remember_token(session: &Session, user: &User) {
+    if session.exists(REMEMBERED_BY) || session.exists("current_firm_id") {
+        return;
     }
-    if !session.exists("current_firm_id")
-        && let Some(token) = current
-    {
+    if let Some(token) = token_digest(user) {
         session.put(REMEMBERED_BY, token);
     }
-    false
+}
+
+/// True when a remember cookie opened this session and its token was replaced since.
+pub fn outlived_its_remember_token(session: &Session, user: &User) -> bool {
+    session
+        .get::<String>(REMEMBERED_BY)
+        .is_some_and(|opened_by| token_digest(user) != Some(opened_by))
 }

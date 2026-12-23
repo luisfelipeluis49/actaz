@@ -86,9 +86,10 @@ An earlier run counted 4 of 47 for `file`: it checks that the file exists and th
 2. In production the web server refuses to start with `cookie`, `file` or `memory` (`services::session_driver_check`).
 3. **"Remember me".** A request with only the remember cookie opens a new session, so the driver alone does not help against a page that
    answers after the logout. Such a session now stores a SHA-256 of its remember token and ends when the user's token is replaced
-   (`security_hardening::outlived_its_remember_token`, in `ensure_active_membership`). A logout replaces the token for all devices,
+   (`security_hardening::{note_remember_token, outlived_its_remember_token}`, the check runs in `ensure_active_membership`). A logout replaces the token for all devices,
    so it also ends the sessions that a remember cookie opened on other devices. Sessions opened there with the password stay.
-   Portal pages make the same note, because they load a signed-in member too.
+   The note is made where a request first loads its user (`HandleInertiaRequests`), before anything can answer. An answer that left before
+   the note (409 for an old page version, 403 for an API token) stored a session that a later logout did not end.
 4. Turning 2FA on or off also removes the remember token. Before, another device came back in with its remember cookie and
    without the second factor. "Remember me" must be ticked again afterwards.
 5. A password change uses `Auth::update_password`. Before, it also signed out the device that made the change.

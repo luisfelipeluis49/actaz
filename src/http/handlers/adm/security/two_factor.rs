@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use laravel::validation::{InvalidInput, ValidRequest};
 use serde_json::json;
 
-use crate::models::{FirmSecurityPolicy, User, UserTwoFactor, record_activity};
+use crate::models::{FirmSecurityPolicy, FirmUser, User, UserTwoFactor, record_activity};
 use crate::services::security_hardening::{
     REMEMBERED_BY, generate_recovery_codes, generate_totp_secret, is_admin_in_firm, revoke_other_sessions, totp_uri,
     verify_totp_code,
@@ -190,6 +190,12 @@ async fn sign_out_other_devices(request: &Request, user_id: i64) -> laravel::Res
     let session = request.session()?;
     revoke_other_sessions(user_id, &session.id()).await?;
     session.forget(REMEMBERED_BY);
+    // Without a current firm, the session would take the next remember token, which belongs to another device.
+    if !session.exists("current_firm_id")
+        && let Some(member) = FirmUser::active_for_user(user_id).await?
+    {
+        session.put("current_firm_id", member.firm_id);
+    }
     Ok(())
 }
 

@@ -157,8 +157,8 @@ async fn enforce_session_limits(request: &Request, firm_id: i64, now_secs: i64) 
     Ok(None)
 }
 
-/// The client portal has its own sign-in, so its pages go on. But they also load a member who is signed in, which can
-/// open a session from the remember cookie, and that session needs its note like any other.
+/// The client portal has its own sign-in, so its pages go on. But they also show a member who is signed in, so an
+/// outlived session ends here too.
 async fn end_outlived_staff_session(request: &Request) {
     if let Some(user) = request.user::<User>().await.ok().flatten()
         && token_replaced(request, &user)

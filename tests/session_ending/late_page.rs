@@ -3,6 +3,7 @@
 
 use std::future::IntoFuture;
 use std::sync::Arc;
+use std::time::Duration;
 
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
@@ -28,7 +29,11 @@ async fn page_around_logout(app: &Application, login: &TestResponse, name: &str,
             .assert_redirect_to("/login");
         pause.go.notify_one();
     };
-    let (answer, ()) = tokio::join!(page.into_future(), logout);
+    // Without the limit, a page that never reaches its handler would hang the test instead of failing it.
+    let both = async { tokio::join!(page.into_future(), logout) };
+    let (answer, ()) = tokio::time::timeout(Duration::from_secs(60), both)
+        .await
+        .expect("the slow page and the logout finish");
     answer.assert_ok();
     answer
 }
@@ -79,4 +84,42 @@ async fn a_late_page_with_the_remember_cookie_does_not_sign_in_again(app: Applic
 #[laravel::test(app = default_sessions)]
 async fn a_late_portal_page_with_the_remember_cookie_does_not_sign_in_again(app: Application) {
     assert_late_remembered_page_stays_signed_out(&app, SLOW_PORTAL_PAGE).await;
+}
+
+/// Two answers leave before the staff checks run, but after the shared props loaded the user and opened a session.
+async fn assert_page_cut_short_stays_signed_out(
+    app: &Application,
+    headers: &[(&str, &str)],
+    status: u16,
+) -> laravel::Result<()> {
+    let login = sign_in(app, true).await;
+    let mut page = app
+        .get("/erp")
+        .with_cookies_from(&login)
+        .cookie(&session_cookie(app), "");
+    for (name, value) in headers {
+        page = page.header(*name, *value);
+    }
+    let page = page.await;
+    page.assert_status(status);
+    assert_eq!(stored_sessions(user().await?.id).await?, 2);
+
+    app.post("/logout").with_cookies_from(&login).await.assert_redirect();
+
+    assert_signed_out(app, &page).await;
+    Ok(())
+}
+
+#[laravel::test(app = default_sessions)]
+async fn a_version_reload_with_the_remember_cookie_does_not_outlive_a_logout(app: Application) -> laravel::Result<()> {
+    let old_page = [("x-inertia", "true"), ("x-inertia-version", "versao-antiga")];
+    assert_page_cut_short_stays_signed_out(&app, &old_page, 409).await
+}
+
+#[laravel::test(app = default_sessions)]
+async fn a_refused_api_token_with_the_remember_cookie_does_not_outlive_a_logout(
+    app: Application,
+) -> laravel::Result<()> {
+    let api_token = [("authorization", "Bearer actaz_pat_x")];
+    assert_page_cut_short_stays_signed_out(&app, &api_token, 403).await
 }
