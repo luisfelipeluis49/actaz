@@ -5,7 +5,8 @@
 //! archive, oversized (> 64 KB) archive, member CPF mismatch, and swapped files, and never
 //! leaks passwords, raw CPFs, or uploaded file names.
 
-use app::models::{DomicilioRepresentative, FilingCredential};
+use app::models::domicilio::{DomicilioClient, DomicilioRepresentative};
+use app::models::{Contact, FilingCredential};
 use app::services::court_filing::credentials::{self, MAX_PFX_BYTES};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -160,11 +161,26 @@ async fn assert_wrong_pin_corrupt_and_oversized_refused(
 
 async fn assert_profile_cpf_mismatch_refused(app: &Application, fx: &AutoFilingFixture) -> laravel::Result<()> {
     let profile_cpf = "11144477735";
+    let contact = create!(Contact::factory() {
+        firm_id: fx.firm.id,
+        contact_type: "client",
+        name: "Empresa Perfil CPF",
+    })
+    .await?;
+    let client = create!(DomicilioClient {
+        firm_id: fx.firm.id,
+        contact_id: contact.id,
+        cnpj: "11222333000181",
+        legal_name: "Empresa Perfil CPF Ltda.",
+        monitoring_enabled: false,
+    })
+    .await?;
     create!(DomicilioRepresentative {
         firm_id: fx.firm.id,
+        domicilio_client_id: client.id,
         user_id: fx.lawyer.id,
-        cpf: laravel::crypt::Encrypted::new(profile_cpf.to_string()),
-        oab_number: Some("SP123456".to_string()),
+        cpf: profile_cpf.to_string(),
+        cpf_hint: "35",
     })
     .await?;
 
