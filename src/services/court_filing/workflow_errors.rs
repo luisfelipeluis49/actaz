@@ -1,24 +1,25 @@
-//! Filer error persistence and `submitting` status rollback helpers (#436).
+//! Filer error persistence, late-error re-flagging, and `submitting` rollback helpers (#436).
 
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
-    ATTEMPT_STATUS_FAILED, ATTEMPT_STATUS_HANDOFF_REQUIRED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING,
+    ATTEMPT_STATUS_FAILED, ATTEMPT_STATUS_HANDOFF_REQUIRED, STATUS_FILED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING,
 };
 use crate::models::{FilingAttempt, FilingPackage, User};
 use crate::services::court_filing::CourtFilerError;
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, lock_package, log_package_event, reject_terminal,
+    check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, reject_terminal,
 };
-use crate::services::court_filing::workflow_receipt::insert_attempt;
+use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 use crate::services::court_filing::workflow_submit::SubmitOutcome;
 
 pub(super) struct ErrorAttemptCtx<'a> {
     pub claimed_revision: i64,
     pub previous_status: &'a str,
     pub channel: &'static str,
+    pub protocol_plain: Option<&'a str>,
     pub protocol_encrypted: Option<&'a str>,
 }
 
@@ -52,27 +53,26 @@ pub(super) async fn handle_filer_error(
     ctx: ErrorAttemptCtx<'_>,
     err: CourtFilerError,
 ) -> laravel::Result<SubmitOutcome> {
-    let attempt_id = db::transaction(async |tx| {
+    let (updated_pkg, attempt) = db::transaction(async |tx| {
         record_error_attempt_tx(tx, package.firm_id, package.id, actor.id, &ctx, &err).await
     })
     .await?;
     if let Some(validation_err) = map_manual_validation_error(&err) {
         return Err(validation_err);
     }
-    let action = if err.handoff_required {
-        "filing_package.handoff_required"
-    } else {
-        "filing_package.failed"
-    };
-    log_package_event(
-        package.firm_id,
-        actor.id,
-        action,
-        package.id,
-        json!({ "attempt_id": attempt_id, "channel": ctx.channel, "error_code": err.code }),
-    )
-    .await?;
-    build_error_outcome(package.id, attempt_id, &err).await
+    let error_code = err.code.to_string();
+    if err.handoff_required {
+        return Ok(SubmitOutcome::HandoffRequired {
+            package: updated_pkg,
+            attempt,
+            error_code,
+        });
+    }
+    Ok(SubmitOutcome::Failed {
+        package: updated_pkg,
+        attempt,
+        error_code,
+    })
 }
 
 async fn record_error_attempt_tx(
@@ -82,16 +82,18 @@ async fn record_error_attempt_tx(
     actor_id: i64,
     ctx: &ErrorAttemptCtx<'_>,
     err: &CourtFilerError,
-) -> laravel::Result<i64> {
+) -> laravel::Result<(FilingPackage, FilingAttempt)> {
     let locked = lock_package(tx, firm_id, package_id).await?;
-    reject_terminal(&locked)?;
-    check_revision(&locked, ctx.claimed_revision)?;
+    if !err.handoff_required {
+        reject_terminal(&locked)?;
+        check_revision(&locked, ctx.claimed_revision)?;
+    }
     let attempt_status = if err.handoff_required {
         ATTEMPT_STATUS_HANDOFF_REQUIRED
     } else {
         ATTEMPT_STATUS_FAILED
     };
-    let att_id = insert_attempt(
+    let attempt = insert_attempt_returning(
         tx,
         locked.firm_id,
         locked.id,
@@ -102,77 +104,100 @@ async fn record_error_attempt_tx(
         None,
     )
     .await?;
-    update_package_after_error_tx(
+    let conflict_sha = ctx
+        .protocol_plain
+        .and_then(|plain| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), plain));
+    let updated = update_package_after_error_tx(tx, &locked, ctx, err.handoff_required).await?;
+    log_error_activity_tx(tx, &updated, actor_id, attempt.id, ctx, err, conflict_sha).await?;
+    Ok((updated, attempt))
+}
+
+async fn log_error_activity_tx(
+    tx: &mut Transaction<'_>,
+    package: &FilingPackage,
+    actor_id: i64,
+    attempt_id: i64,
+    ctx: &ErrorAttemptCtx<'_>,
+    err: &CourtFilerError,
+    second_protocol_sha256: Option<String>,
+) -> laravel::Result<()> {
+    let action = if err.handoff_required {
+        "filing_package.handoff_required"
+    } else {
+        "filing_package.failed"
+    };
+    insert_activity_tx(
         tx,
-        &locked,
-        ctx.previous_status,
-        err.handoff_required,
-        ctx.protocol_encrypted,
+        package.firm_id,
+        actor_id,
+        action,
+        "filing_package",
+        package.id,
+        json!({
+            "attempt_id": attempt_id,
+            "channel": ctx.channel,
+            "error_code": err.code,
+            "second_protocol_sha256": second_protocol_sha256,
+        }),
     )
-    .await?;
-    Ok(att_id)
+    .await
 }
 
 async fn update_package_after_error_tx(
     tx: &mut Transaction<'_>,
     locked: &FilingPackage,
-    previous_status: &str,
+    ctx: &ErrorAttemptCtx<'_>,
     handoff_required: bool,
-    protocol_encrypted: Option<&str>,
-) -> laravel::Result<()> {
+) -> laravel::Result<FilingPackage> {
+    if handoff_required && locked.status == STATUS_FILED {
+        return Ok(locked.clone());
+    }
     if handoff_required {
-        tx.query(
-            "UPDATE filing_packages
-             SET status = $1,
-                 handoff_requires_court_check = TRUE,
-                 court_checked_by_user_id = NULL,
-                 court_checked_at = NULL,
-                 protocol_number_encrypted = COALESCE($2, protocol_number_encrypted),
-                 revision = revision + 1,
-                 updated_at = NOW()
-             WHERE firm_id = $3 AND id = $4",
-        )
-        .bind(STATUS_HANDOFF_REQUIRED)
-        .bind(protocol_encrypted)
-        .bind(locked.firm_id)
-        .bind(locked.id)
-        .update()
-        .await?;
-        return Ok(());
+        return flag_handoff_keeping_protocol_tx(tx, locked.firm_id, locked.id, ctx.protocol_encrypted).await;
     }
     tx.query(
         "UPDATE filing_packages
          SET status = $1, revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = $2 AND id = $3",
+         WHERE firm_id = $2 AND id = $3
+         RETURNING *",
     )
-    .bind(previous_status)
+    .bind(ctx.previous_status)
     .bind(locked.firm_id)
     .bind(locked.id)
-    .update()
-    .await?;
-    Ok(())
+    .select_as::<FilingPackage>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(500))
 }
 
-async fn build_error_outcome(
+async fn flag_handoff_keeping_protocol_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
     package_id: i64,
-    attempt_id: i64,
-    err: &CourtFilerError,
-) -> laravel::Result<SubmitOutcome> {
-    let package = FilingPackage::find_or_fail(package_id).await?;
-    let attempt = FilingAttempt::find_or_fail(attempt_id).await?;
-    let error_code = err.code.to_string();
-    if err.handoff_required {
-        return Ok(SubmitOutcome::HandoffRequired {
-            package,
-            attempt,
-            error_code,
-        });
-    }
-    Ok(SubmitOutcome::Failed {
-        package,
-        attempt,
-        error_code,
-    })
+    protocol_encrypted: Option<&str>,
+) -> laravel::Result<FilingPackage> {
+    tx.query(
+        "UPDATE filing_packages
+         SET status = $1,
+             handoff_requires_court_check = TRUE,
+             court_checked_by_user_id = NULL,
+             court_checked_at = NULL,
+             protocol_number_encrypted = COALESCE(protocol_number_encrypted, $2),
+             revision = revision + 1,
+             updated_at = NOW()
+         WHERE firm_id = $3 AND id = $4
+         RETURNING *",
+    )
+    .bind(STATUS_HANDOFF_REQUIRED)
+    .bind(protocol_encrypted)
+    .bind(firm_id)
+    .bind(package_id)
+    .select_as::<FilingPackage>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(500))
 }
 
 fn map_manual_validation_error(err: &CourtFilerError) -> Option<laravel::Error> {

@@ -344,6 +344,10 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
             "warning",
             "Ação manual necessária: confira no tribunal antes de tentar de novo.",
         ),
+        SubmitOutcome::AlreadyFiledLateReply { .. } => redirect.with(
+            "warning",
+            "Atenção: o tribunal respondeu tardiamente com outro protocolo para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade.",
+        ),
         SubmitOutcome::Failed { .. } => redirect.with("warning", "Não foi possível concluir o protocolo."),
     }
 }

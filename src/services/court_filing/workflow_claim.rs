@@ -1,15 +1,18 @@
 //! Atomic filing-package claim transaction and confirmation verification (#212, #436, ADR 0079).
 
+use laravel::crypt;
 use laravel::db::{self, Transaction};
+use laravel::time::{Timestamp, ToSpan};
+use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{STATUS_CONFIRMED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING};
 use crate::models::{FilingPackage, User};
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, compute_manifest_sha256};
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, is_cancelled_protocol_recovery, load_preflight_attachments,
-    lock_case_and_package_checking_blockers_tx, lock_package, parse_package_cnj_digits, reject_submitting,
-    reject_terminal,
+    check_revision, conflicting_protocol_sha256, insert_activity_tx, is_flagged_protocol_recovery,
+    load_preflight_attachments, lock_case_and_package_checking_blockers_tx, lock_package, parse_package_cnj_digits,
+    reject_submitting, reject_terminal,
 };
 use crate::services::court_filing::{FilingAttachmentSpec, FilingRequest, ManualReceiptInput};
 
@@ -47,14 +50,14 @@ async fn prepare_filing_request_tx(
     } else {
         lock_case_and_package_checking_blockers_tx(tx, package.firm_id, package.legal_case_id, package.id).await?
     };
-    let legacy_recovery = is_manual && is_cancelled_protocol_recovery(&locked);
-    if !legacy_recovery {
+    let protocol_recovery = is_manual && is_flagged_protocol_recovery(&locked);
+    if !protocol_recovery {
         reject_terminal(&locked)?;
     }
     reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
     let (confirmed_by, confirmation_sha, cnj_digits, attachments) =
-        verify_and_load_manifest_tx(tx, &locked, actor, is_manual, legacy_recovery).await?;
+        verify_and_load_manifest_tx(tx, &locked, actor, is_manual, protocol_recovery).await?;
     let previous_status = locked.status.clone();
     let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
     let request = build_filing_request(
@@ -194,4 +197,98 @@ fn verify_double_check(package: &FilingPackage, confirmed_by: i64, actor_id: i64
         ));
     }
     Ok(())
+}
+
+pub(super) enum ProtocolSaveState {
+    Saved(i64),
+    ClaimLost,
+}
+
+pub(super) fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
+    if filed_at > laravel::now().timestamp() + 1.minute() {
+        return Err(invalid(
+            "filed_at",
+            "A data e hora do protocolo não podem estar no futuro.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_and_encrypt_protocol(raw: &str) -> Result<(&str, String), (&'static str, laravel::Error)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 120 {
+        let err = invalid(
+            "protocol_number",
+            "Informe um número de protocolo válido (até 120 caracteres).",
+        );
+        return Err(("missing_protocol_number", err));
+    }
+    let enc = crypt::encrypt_string(trimmed).map_err(|err| ("protocol_encrypt_failed", err))?;
+    Ok((trimmed, enc))
+}
+
+/// Persists `protocol_number_encrypted` on the claimed `submitting` row in its own transaction
+/// BEFORE any receipt storage runs (never overwriting an already-saved protocol).
+pub(super) async fn persist_claimed_protocol(
+    firm_id: i64,
+    package_id: i64,
+    actor_id: i64,
+    claimed_revision: i64,
+    protocol_plain: &str,
+    protocol_encrypted: &str,
+) -> laravel::Result<ProtocolSaveState> {
+    db::transaction(async |tx| {
+        persist_claimed_protocol_tx(
+            tx,
+            firm_id,
+            package_id,
+            actor_id,
+            claimed_revision,
+            protocol_plain,
+            protocol_encrypted,
+        )
+        .await
+    })
+    .await
+}
+
+async fn persist_claimed_protocol_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+    actor_id: i64,
+    claimed_revision: i64,
+    protocol_plain: &str,
+    protocol_encrypted: &str,
+) -> laravel::Result<ProtocolSaveState> {
+    let locked = lock_package(tx, firm_id, package_id).await?;
+    if locked.status != STATUS_SUBMITTING || locked.revision != claimed_revision {
+        return Ok(ProtocolSaveState::ClaimLost);
+    }
+    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), protocol_plain);
+    tx.query(
+        "UPDATE filing_packages
+         SET protocol_number_encrypted = COALESCE(protocol_number_encrypted, $1),
+             revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = $2 AND id = $3",
+    )
+    .bind(protocol_encrypted)
+    .bind(firm_id)
+    .bind(package_id)
+    .update()
+    .await?;
+    if let Some(sha) = conflict_sha {
+        let meta = json!({ "second_protocol_sha256": sha });
+        insert_activity_tx(
+            tx,
+            firm_id,
+            actor_id,
+            "filing_package.conflicting_protocol_received",
+            "filing_package",
+            package_id,
+            meta,
+        )
+        .await?;
+    }
+    Ok(ProtocolSaveState::Saved(claimed_revision + 1))
 }

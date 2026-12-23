@@ -2,24 +2,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::models::deadline_workflow::WorkflowStatus;
-use app::models::{ActivityLog, Deadline, FilingCredential, FilingPackage, Firm};
+use app::models::{
+    ActivityLog, Deadline, FilingCredential, FilingPackage, FilingProof, Firm, LegalCase, User, VaultDocument,
+};
 use app::services::court_filing::{
     BoxFuture, ChannelCapabilities, ChannelCapabilitySource, CourtFiler, CourtFilerError, FilingRequest,
-    FilingSubmissionResult, PJE_MNI_CHANNEL, SubmitOutcome, cancel_package, confirm_package,
-    ensure_credential_runnable, evaluate_availability, record_handoff_court_check, recover_stale_submitting_packages,
-    submit_filing, submit_filing_with_timeouts,
+    FilingSubmissionResult, ManualCourtFiler, ManualReceiptInput, PJE_MNI_CHANNEL, ReceiptStorage, SubmitOutcome,
+    VaultReceiptStorage, confirm_package, ensure_credential_runnable, evaluate_availability,
+    record_handoff_court_check, submit_filing, submit_filing_with_storage,
 };
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::{ToSpan, civil};
+use laravel::time::civil;
 use serde_json::json;
+use tokio::sync::Notify;
 
 use super::review_round3_locks::prepare_ready_package_on_case;
-use super::{AutoFilingFixture, fixture_with_new_case, minimal_pdf, prepare_confirmed_package, setup_fixture};
+use super::{AutoFilingFixture, minimal_pdf, prepare_confirmed_package, setup_fixture};
 
-struct StubOkFiler {
-    protocol: &'static str,
+pub(super) struct StubOkFiler {
+    pub protocol: &'static str,
 }
 
 impl CourtFiler for StubOkFiler {
@@ -45,72 +48,62 @@ impl CourtFiler for StubOkFiler {
     }
 }
 
-#[derive(Clone, Copy)]
-enum MidFlightAction {
-    SweepThenCancel,
-    SweepClearAndReconfirm,
+/// Deterministic `ReceiptStorage` test double: notifies `entered` when storage begins, then awaits
+/// `release` up to `upload_timeout` without holding any database connection or transaction.
+pub(super) struct ControlledReceiptStorage {
+    pub entered: Arc<Notify>,
+    pub release: Arc<Notify>,
 }
 
-struct MidFlightMutatingFiler {
-    package_id: i64,
-    actor: app::models::User,
-    action: MidFlightAction,
-    protocol: &'static str,
-}
-
-impl CourtFiler for MidFlightMutatingFiler {
-    fn channel(&self) -> &'static str {
-        PJE_MNI_CHANNEL
+impl ControlledReceiptStorage {
+    pub fn new() -> Self {
+        Self {
+            entered: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
+        }
     }
+}
 
-    fn submit<'a>(
+impl ReceiptStorage for ControlledReceiptStorage {
+    fn store_filing_receipt<'a>(
         &'a self,
-        _request: &'a FilingRequest,
-    ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>> {
-        let (package_id, actor, action, protocol) = (self.package_id, self.actor.clone(), self.action, self.protocol);
+        firm_id: i64,
+        deadline_id: Option<i64>,
+        legal_case: &'a LegalCase,
+        actor: &'a User,
+        result: &'a FilingSubmissionResult,
+        upload_timeout: Duration,
+    ) -> BoxFuture<'a, laravel::Result<(Option<i64>, Option<i64>)>> {
+        let (entered, release) = (self.entered.clone(), self.release.clone());
         Box::pin(async move {
-            run_midflight_mutation(package_id, &actor, action).await?;
-            Ok(FilingSubmissionResult {
-                protocol_number: protocol.to_string(),
-                filed_at: laravel::now().timestamp(),
-                receipt_bytes: minimal_pdf(),
-                receipt_mime: "application/pdf".to_string(),
-                external_reference: None,
-                evidence_screenshots: Vec::new(),
-            })
+            entered.notify_one();
+            tokio::time::timeout(upload_timeout, release.notified())
+                .await
+                .map_err(|_| laravel::abort_with(504, "Tempo esgotado ao arquivar o comprovante."))?;
+            VaultReceiptStorage
+                .store_filing_receipt(firm_id, deadline_id, legal_case, actor, result, upload_timeout)
+                .await
         })
     }
-}
 
-async fn run_midflight_mutation(
-    package_id: i64,
-    actor: &app::models::User,
-    action: MidFlightAction,
-) -> Result<(), CourtFilerError> {
-    let cutoff = laravel::now().timestamp() + 10.minutes();
-    let recovered = recover_stale_submitting_packages(cutoff)
-        .await
-        .map_err(|_| CourtFilerError::handoff("sweep_failed"))?;
-    assert!(recovered >= 1);
-    let swept = FilingPackage::find_or_fail(package_id)
-        .await
-        .map_err(|_| CourtFilerError::handoff("reload_failed"))?;
-    match action {
-        MidFlightAction::SweepThenCancel => {
-            cancel_package(&swept, actor, swept.revision)
+    fn store_late_reply_vault_receipt<'a>(
+        &'a self,
+        legal_case: &'a LegalCase,
+        actor: &'a User,
+        result: &'a FilingSubmissionResult,
+        upload_timeout: Duration,
+    ) -> BoxFuture<'a, laravel::Result<i64>> {
+        let (entered, release) = (self.entered.clone(), self.release.clone());
+        Box::pin(async move {
+            entered.notify_one();
+            tokio::time::timeout(upload_timeout, release.notified())
                 .await
-                .map_err(|_| CourtFilerError::handoff("cancel_failed"))?;
-        }
-        MidFlightAction::SweepClearAndReconfirm => {
-            let cleared = record_handoff_court_check(&swept, actor, swept.revision, true)
+                .map_err(|_| laravel::abort_with(504, "Tempo esgotado ao arquivar o comprovante."))?;
+            VaultReceiptStorage
+                .store_late_reply_vault_receipt(legal_case, actor, result, upload_timeout)
                 .await
-                .map_err(|_| CourtFilerError::handoff("check_failed"))?;
-            confirm_package(&cleared, actor, cleared.revision, true, None)
-                .await
-                .map_err(|_| CourtFilerError::handoff("reconfirm_failed"))?;
-        }
+        })
     }
-    Ok(())
 }
 
 struct CloudA3EnabledCaps;
@@ -162,11 +155,9 @@ async fn storage_timeout_keeps_pre_persisted_protocol_and_refuses_absent_check(
     let filer = StubOkFiler {
         protocol: "MNI-STORAGE-TIMEOUT-9",
     };
-    let SubmitOutcome::HandoffRequired {
-        package: handed,
-        error_code,
-        ..
-    } = submit_filing_with_timeouts(
+    let storage = ControlledReceiptStorage::new();
+    let entered = storage.entered.clone();
+    let submit_fut = submit_filing_with_storage(
         &pkg,
         &fx.legal_case,
         &fx.lawyer,
@@ -174,17 +165,57 @@ async fn storage_timeout_keeps_pre_persisted_protocol_and_refuses_absent_check(
         None,
         &filer,
         Duration::from_secs(10),
-        Duration::from_nanos(1),
-    )
-    .await?
+        Duration::from_millis(80),
+        &storage,
+    );
+    let (outcome, check_res) = tokio::join!(
+        submit_fut,
+        assert_protocol_persisted_during_wait(entered, pkg.id, &fx.lawyer, "MNI-STORAGE-TIMEOUT-9")
+    );
+    check_res?;
+    assert_storage_timeout_handoff(outcome?, &fx.lawyer, "MNI-STORAGE-TIMEOUT-9").await
+}
+
+async fn assert_protocol_persisted_during_wait(
+    entered: Arc<Notify>,
+    package_id: i64,
+    lawyer: &User,
+    expected_proto: &str,
+) -> laravel::Result<()> {
+    entered.notified().await;
+    let during = FilingPackage::find_or_fail(package_id).await?;
+    assert_eq!(during.status, "submitting");
+    assert_eq!(
+        during.protocol_number_text().as_deref(),
+        Some(expected_proto),
+        "protocol must already be saved in DB while storage is still waiting"
+    );
+    assert!(
+        record_handoff_court_check(&during, lawyer, during.revision, true)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+async fn assert_storage_timeout_handoff(
+    outcome: SubmitOutcome,
+    lawyer: &User,
+    expected_proto: &str,
+) -> laravel::Result<()> {
+    let SubmitOutcome::HandoffRequired {
+        package: handed,
+        error_code,
+        ..
+    } = outcome
     else {
         panic!("expected HandoffRequired on storage timeout");
     };
     assert_eq!(error_code, "receipt_storage_failed_after_submit");
     assert!(handed.handoff_requires_court_check);
-    assert_eq!(handed.protocol_number_text().as_deref(), Some("MNI-STORAGE-TIMEOUT-9"));
+    assert_eq!(handed.protocol_number_text().as_deref(), Some(expected_proto));
     assert!(
-        record_handoff_court_check(&handed, &fx.lawyer, handed.revision, true)
+        record_handoff_court_check(&handed, lawyer, handed.revision, true)
             .await
             .is_err()
     );
@@ -192,56 +223,52 @@ async fn storage_timeout_keeps_pre_persisted_protocol_and_refuses_absent_check(
 }
 
 #[laravel::test]
-async fn late_reply_keeps_protocol_and_receipt_when_package_was_cancelled_or_reconfirmed(
-    _app: Application,
-) -> laravel::Result<()> {
-    let fx1 = setup_fixture(false).await?;
-    let dl1 = create_in_progress_deadline(fx1.firm.id, fx1.legal_case.id).await?;
-    let pkg1 = prepare_confirmed_deadline_package(&fx1, dl1.id).await?;
-    let after1 = run_late_mutation(&fx1, &pkg1, MidFlightAction::SweepThenCancel, "MNI-LATE-CANCELLED").await?;
-    assert_eq!(
-        Deadline::find_or_fail(dl1.id).await?.workflow(),
-        WorkflowStatus::InProgress
+async fn failed_timezone_lookup_before_storage_leaves_no_orphan_filing_proof(_app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let dl = create_in_progress_deadline(fx.firm.id, fx.legal_case.id).await?;
+    let pkg = prepare_confirmed_deadline_package(&fx, dl.id).await?;
+    // `Timestamp::MIN` is in the past (passes `validate_filed_at`) but underflows `in_tz("America/Sao_Paulo")`
+    // inside `prepare_deadline_precheck` -> `filed_after`, proving storage never runs on precheck error.
+    let manual = ManualReceiptInput {
+        protocol_number: "MANUAL-TZ-FAIL-1".to_string(),
+        filed_at: laravel::time::Timestamp::MIN,
+        receipt_bytes: minimal_pdf(),
+    };
+    assert!(
+        submit_filing(
+            &pkg,
+            &fx.legal_case,
+            &fx.lawyer,
+            pkg.revision,
+            Some(manual),
+            &ManualCourtFiler
+        )
+        .await
+        .is_err()
     );
-    assert!(after1.filing_proof_id.is_some());
-
-    let fx2 = fixture_with_new_case(&fx1, false).await?;
-    let pkg2 = prepare_confirmed_package(&fx2, &fx2.lawyer, "Pacote Late Reconfirmado").await?;
-    let after2 = run_late_mutation(
-        &fx2,
-        &pkg2,
-        MidFlightAction::SweepClearAndReconfirm,
-        "MNI-LATE-RECONFIRMED",
-    )
-    .await?;
-    assert!(after2.court_checked_at.is_none());
-    Ok(())
+    assert_no_orphan_proof_or_receipt(dl.id, fx.legal_case.id, pkg.id).await
 }
 
-async fn run_late_mutation(
-    fx: &AutoFilingFixture,
-    pkg: &FilingPackage,
-    action: MidFlightAction,
-    protocol: &'static str,
-) -> laravel::Result<FilingPackage> {
-    let filer = MidFlightMutatingFiler {
-        package_id: pkg.id,
-        actor: fx.lawyer.clone(),
-        action,
-        protocol,
-    };
-    let SubmitOutcome::HandoffRequired {
-        package, error_code, ..
-    } = submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?
-    else {
-        panic!("expected HandoffRequired(late_reply_after_sweep)");
-    };
-    assert_eq!(error_code, "late_reply_after_sweep");
-    assert_eq!(package.status, "handoff_required");
-    assert!(package.handoff_requires_court_check);
-    assert_eq!(package.protocol_number_text().as_deref(), Some(protocol));
-    assert!(package.receipt_vault_document_id.is_some());
-    Ok(package)
+async fn assert_no_orphan_proof_or_receipt(deadline_id: i64, case_id: i64, package_id: i64) -> laravel::Result<()> {
+    let proof_count = FilingProof::query()
+        .filter(FilingProof::deadline_id.eq(deadline_id))
+        .count()
+        .await?;
+    let receipt_docs = VaultDocument::query()
+        .filter(VaultDocument::legal_case_id.eq(Some(case_id)) & VaultDocument::kind.eq("receipt"))
+        .count()
+        .await?;
+    assert_eq!(
+        proof_count, 0,
+        "failed precheck must leave zero orphan FilingProof rows"
+    );
+    assert_eq!(receipt_docs, 0, "failed precheck must leave zero orphan Vault receipts");
+    assert_eq!(
+        Deadline::find_or_fail(deadline_id).await?.workflow(),
+        WorkflowStatus::InProgress
+    );
+    assert_eq!(FilingPackage::find_or_fail(package_id).await?.status, "confirmed");
+    Ok(())
 }
 
 #[laravel::test]
@@ -283,7 +310,12 @@ async fn injected_capability_source_is_single_gate_for_cloud_a3_enrollment_and_r
     Ok(())
 }
 
-async fn count_audit(firm_id: i64, subject_type: &str, subject_id: i64, action: &str) -> laravel::Result<u64> {
+pub(super) async fn count_audit(
+    firm_id: i64,
+    subject_type: &str,
+    subject_id: i64,
+    action: &str,
+) -> laravel::Result<u64> {
     ActivityLog::query()
         .filter(
             ActivityLog::firm_id.eq(firm_id)
@@ -295,7 +327,7 @@ async fn count_audit(firm_id: i64, subject_type: &str, subject_id: i64, action: 
         .await
 }
 
-async fn prepare_confirmed_deadline_package(
+pub(super) async fn prepare_confirmed_deadline_package(
     fx: &AutoFilingFixture,
     deadline_id: i64,
 ) -> laravel::Result<FilingPackage> {
@@ -307,7 +339,7 @@ async fn prepare_confirmed_deadline_package(
     confirm_package(&reloaded, &fx.lawyer, reloaded.revision, true, None).await
 }
 
-async fn create_in_progress_deadline(firm_id: i64, case_id: i64) -> laravel::Result<Deadline> {
+pub(super) async fn create_in_progress_deadline(firm_id: i64, case_id: i64) -> laravel::Result<Deadline> {
     create!(Deadline::factory() {
         firm_id: firm_id,
         legal_case_id: case_id,
