@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::http::Download;
@@ -7,6 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
+use crate::services::finance::FinanceTitle;
 use crate::services::sod::{self, SodRule};
 use crate::services::{crm_funnel::field_error, finance, finance_collection};
 
@@ -62,11 +65,10 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
     let kind = kind.as_str();
-    let mut titles = masked_titles(&user, ctx.firm.id, kind).await?;
-    apply_title_filters(&mut titles, &filters);
+    let (titles, case_label) = filtered_titles(&user, ctx.firm.id, kind, &filters).await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let categories = finance::categories(ctx.firm.id).await?;
-    let settlements = finance::title_settlements(ctx.firm.id, kind).await?;
+    let settlements = listed_settlements(ctx.firm.id, kind, &titles, filters.legal_case_id.is_some()).await?;
     let charge_settings = finance_collection::charge_settings(ctx.firm.id).await?;
     let reminders = visible_reminders(ctx.firm.id, &titles).await?;
     let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
@@ -78,8 +80,8 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
         props! {
             firm => ctx.firm,
             kind => kind,
-            filters => json!({"status":filters.status,"overdue":filters.overdue,"due_from":filters.due_from,
-                "due_until":filters.due_until,"category_id":filters.category_id,"contact_id":filters.contact_id}),
+            filters => filters,
+            case_label => case_label,
             accounts => accounts,
             categories => categories,
             titles => titles,
@@ -96,6 +98,22 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Payments of the kind's titles. With a case filter, only the listed titles' are sent: the rest would tell
+/// what a title left out of the list was paid.
+async fn listed_settlements(
+    firm_id: i64,
+    kind: &str,
+    titles: &[FinanceTitle],
+    listed_only: bool,
+) -> laravel::Result<Vec<finance::TitleSettlement>> {
+    let mut settlements = finance::title_settlements(firm_id, kind).await?;
+    if listed_only {
+        let listed: HashSet<i64> = titles.iter().map(|title| title.id).collect();
+        settlements.retain(|row| listed.contains(&row.title_id));
+    }
+    Ok(settlements)
 }
 
 /// Excludes reminders belonging to titles masked as restricted sealed cases.
@@ -164,8 +182,7 @@ pub(super) async fn export_titles(
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
-    let mut titles = masked_titles(&user, ctx.firm.id, &kind).await?;
-    apply_title_filters(&mut titles, &filters);
+    let (titles, _) = filtered_titles(&user, ctx.firm.id, &kind, &filters).await?;
     let row_count = titles.len();
     let mut csv = vec!["id,tipo,categoria,descricao,documento,vencimento,competencia,valor_centavos,pago_centavos,saldo_centavos,status,contato,processo".to_owned()];
     for title in titles {
@@ -407,9 +424,9 @@ async fn finance_title_kind(firm_id: i64, title_id: i64) -> laravel::Result<Stri
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result<Vec<finance::FinanceTitle>> {
-    let mut titles = finance::titles(firm_id, kind).await?;
-    for title in &mut titles {
+/// Hides what a title says of a case the user may not open.
+pub(super) async fn mask_titles(user: &User, firm_id: i64, titles: &mut [FinanceTitle]) -> laravel::Result<()> {
+    for title in titles {
         let Some(case_id) = title.legal_case_id else { continue };
         if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
             title.case_reference = Some("Processo restrito".to_owned());
@@ -443,7 +460,7 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
             title.document_number = None;
         }
     }
-    Ok(titles)
+    Ok(())
 }
 
 pub(super) async fn ensure_title_case_visible(user: &User, firm_id: i64, title_id: i64) -> laravel::Result<()> {

@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ActaZ PDF renderer on AWS Lambda with a streaming Function URL (ADR 0088).
+
+Parameters:
+    FunctionName:
+        Type: String
+        Default: actaz-pdf
+        Description: Lambda function name.
+    TokenParameterName:
+        Type: String
+        Default: /actaz/pdf-service/token
+        AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+        Description: SSM Parameter Store SecureString name holding PDF_SERVICE_TOKEN. Create it before deploying.
+    MemorySize:
+        Type: Number
+        Default: 1769
+        MinValue: 512
+        MaxValue: 10240
+        Description: Memory in MB (1769 MB gives one full vCPU on AWS Lambda).
+    Timeout:
+        Type: Number
+        Default: 20
+        MinValue: 5
+        MaxValue: 25
+        Description: Function timeout in seconds (kept below the app's 30 s deadline).
+    ReservedConcurrency:
+        Type: Number
+        Default: 0
+        MinValue: 0
+        Description: Optional cap on concurrent executions (0 leaves concurrency unreserved for accounts with a low quota).
+
+Conditions:
+    HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+
+Resources:
+    PdfFunctionRole:
+        Type: AWS::IAM::Role
+        Properties:
+            AssumeRolePolicyDocument:
+                Version: '2012-10-17'
+                Statement:
+                    - Effect: Allow
+                      Principal:
+                          Service: lambda.amazonaws.com
+                      Action: sts:AssumeRole
+            # No CloudWatch Logs permissions: requests carry client documents, so Lambda keeps no logs.
+            Policies:
+                - PolicyName: ReadPdfServiceToken
+                  PolicyDocument:
+                      Version: '2012-10-17'
+                      Statement:
+                          - Sid: ReadTokenParameter
+                            Effect: Allow
+                            Action: ssm:GetParameter
+                            Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenParameterName}'
+                          - Sid: DecryptTokenViaSsm
+                            Effect: Allow
+                            Action: kms:Decrypt
+                            Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                            Condition:
+                                StringEquals:
+                                    kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
+
+    PdfFunction:
+        Type: AWS::Lambda::Function
+        Properties:
+            FunctionName: !Ref FunctionName
+            Description: Draws PDF/A-2b files for ActaZ (ADR 0088).
+            Runtime: nodejs24.x
+            Architectures:
+                - arm64
+            Handler: index.handler
+            Role: !GetAtt PdfFunctionRole.Arn
+            Code: ./build/bundle
+            MemorySize: !Ref MemorySize
+            Timeout: !Ref Timeout
+            ReservedConcurrentExecutions: !If
+                - HasReservedConcurrency
+                - !Ref ReservedConcurrency
+                - !Ref AWS::NoValue
+            Environment:
+                Variables:
+                    PDF_SERVICE_TOKEN_PARAM: !Ref TokenParameterName
+
+    PdfFunctionUrl:
+        Type: AWS::Lambda::Url
+        Properties:
+            TargetFunctionArn: !GetAtt PdfFunction.Arn
+            AuthType: NONE
+            InvokeMode: RESPONSE_STREAM
+
+    # Public Function URLs (AuthType: NONE) require both InvokeFunctionUrl and InvokeFunction
+    # scoped to InvokedViaFunctionUrl; the bearer token check in handler.ts protects the function.
+    PdfFunctionUrlPermission:
+        Type: AWS::Lambda::Permission
+        Properties:
+            FunctionName: !Ref PdfFunction
+            Action: lambda:InvokeFunctionUrl
+            Principal: '*'
+            FunctionUrlAuthType: NONE
+
+    PdfFunctionInvokeViaUrlPermission:
+        Type: AWS::Lambda::Permission
+        Properties:
+            FunctionName: !Ref PdfFunction
+            Action: lambda:InvokeFunction
+            Principal: '*'
+            InvokedViaFunctionUrl: true
+
+Outputs:
+    PdfServiceUrl:
+        Description: Base URL to set as PDF_SERVICE_URL on the ActaZ web server.
+        Value: !GetAtt PdfFunctionUrl.FunctionUrl

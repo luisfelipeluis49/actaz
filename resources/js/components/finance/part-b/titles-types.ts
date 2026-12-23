@@ -69,6 +69,8 @@ export type TitleFilters = {
     due_until: string | null;
     category_id: number | null;
     contact_id: number | null;
+    legal_case_id: number | null;
+    forecast: boolean | null;
 };
 export type TitleTotals = { open_cents: string; overdue_cents: string; paid_period_cents: string };
 /** What the server sends to the page of titles. */
@@ -76,6 +78,8 @@ export type TitlesPage = {
     firm: { name: string };
     kind: TitleKind;
     filters: TitleFilters;
+    /** The name of the case filtered by, when the person may open it. */
+    case_label: string | null;
     accounts: TitleAccount[];
     categories: TitleCategory[];
     titles: FinanceTitle[];

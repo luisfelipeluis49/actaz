@@ -101,7 +101,7 @@ function TitlesBody({ page, filters, categories, canManage, onCreate, onTask }: 
                 <AutoSendBanner enabled={page.collection_reminders_auto_send} canManage={canManage} />
             )}
             <TitlesTiles kind={kind} totals={page.totals} titles={titles} today={today} />
-            <TitlesFilterBar filters={filters} categories={categories} titles={titles} />
+            <TitlesFilterBar filters={filters} categories={categories} titles={titles} caseLabel={page.case_label} />
             {titles.length === 0 ? (
                 <NoTitles kind={kind} filters={filters} onCreate={onCreate} />
             ) : (

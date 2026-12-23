@@ -19,7 +19,7 @@ npx wrangler@4.177.0 secret put PDF_SERVICE_TOKEN < ~/pdf-service.token
 
 Give the app the Worker's address and the same token: see "PDF files" in [docs/deploy.md](../../docs/deploy.md). Without the secret the Worker refuses every request.
 
-Plan: the Free plan works for trying it out. It allows 10 ms of CPU per request and tolerates more only now and then, so larger or frequent documents answer 503. Production needs the Workers Paid plan (30 s of CPU).
+Plan: the Free plan is for trials and the demo. It allows 10 ms of CPU per request and tolerates more only now and then, so larger or frequent documents answer 503. Production uses [AWS Lambda](../aws-pdf/README.md).
 
 ## Run it locally
 
