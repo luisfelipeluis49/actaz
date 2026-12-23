@@ -1,12 +1,11 @@
 use laravel::auth::{Auth, Authenticated};
 use laravel::hash::Password;
-use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, ValidRequest};
 use serde_json::json;
 
 use crate::models::{User, record_activity};
-use crate::services::security_hardening::{revoke_other_sessions, validate_password_for_user_firms};
+use crate::services::security_hardening::validate_password_for_user_firms;
 
 mod policy;
 mod two_factor;
@@ -28,7 +27,7 @@ pub struct ChangePasswordInput {
 
 pub async fn change_password(
     auth: Auth<User>,
-    Authenticated(mut user): Authenticated<User>,
+    Authenticated(user): Authenticated<User>,
     input: ValidRequest<ChangePasswordInput>,
 ) -> laravel::Result<Redirect> {
     if auth.validate(&user.email, &input.current_password).await?.is_none() {
@@ -43,13 +42,8 @@ pub async fn change_password(
         return Err(errors.into());
     }
 
-    update!(user {
-        password: input.new_password.as_str(),
-    })
-    .await?;
-
-    let current_sid = input.request().session().ok().map(|s| s.id().to_string());
-    let _ = revoke_other_sessions(user.id, current_sid.as_deref()).await?;
+    // Ends the other sessions and remember cookies, and gives this device a new session for the new password.
+    auth.update_password(&input.new_password).await?;
 
     record_activity(
         None,

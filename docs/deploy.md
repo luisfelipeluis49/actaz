@@ -50,6 +50,15 @@ The release with `2026_12_21_004550_add_contact_and_run_control_to_agents` and `
 
 `DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. If the role query fails, the app logs it and keeps booting. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
 
+## Sessions (#472)
+
+Set nothing: sessions live in the `sessions` table, with their content encrypted ([ADR 0062](adr/0062-user-lifecycle-revocation-sod.md), amendment of 2026-12-23). In production the web server refuses to start with `SESSION_DRIVER=cookie`, `file` or `memory`, because a logout does not end such a session safely. `migrate`, `db:seed` and the workers skip this check.
+
+- **First deploy with this change:** the table already exists, so there is no migration. Sessions in old cookies stop working, so everybody signs in once. A browser with "remember me" is signed in again by itself.
+- `SESSION_DRIVER=redis` starts, but turning 2FA on or off does not end the open sessions of other devices there. The same happens with another `SESSION_TABLE` or `SESSION_CONNECTION`. Leave all three unset.
+- `SESSION_LIFETIME` (minutes without a request, 120 by default) also decides when a row counts as expired. The `retention.apply` job deletes expired rows daily, so it needs the scheduler and a queue worker.
+- Leave `SESSION_ENCRYPT` unset. `false` stores the session content as readable text.
+
 ## Required Laravel Cloud Resources
 
 1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.

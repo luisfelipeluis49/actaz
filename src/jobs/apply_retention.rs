@@ -13,6 +13,7 @@ impl ApplyRetention {
     pub async fn handle(self) -> laravel::Result<()> {
         let report = retention::purge(retention::today()?).await?;
         let oauth_states_swept = crate::services::connectors::oauth::sweep_expired_oauth_states().await?;
+        let sessions_swept = crate::services::security_hardening::sweep_expired_sessions().await?;
 
         tracing::info!(
             publications_scrubbed = report.publications_scrubbed,
@@ -26,6 +27,7 @@ impl ApplyRetention {
             signers_scrubbed = report.signers_scrubbed,
             watchlist_hits_purged = report.watchlist_hits_purged,
             oauth_states_swept,
+            sessions_swept,
             "retention run finished"
         );
 

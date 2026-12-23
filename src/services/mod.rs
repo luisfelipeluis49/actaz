@@ -74,6 +74,7 @@ pub mod public_api;
 pub mod rag;
 pub mod reports;
 pub mod security_hardening;
+pub mod session_driver_check;
 pub mod timesheets;
 pub mod user_lifecycle;
 pub mod vault;
