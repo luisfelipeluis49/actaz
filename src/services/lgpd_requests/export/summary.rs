@@ -37,6 +37,11 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     write_signatures(&mut out, pkg);
     write_movements(&mut out, pkg);
     write_watchlist_hits(&mut out, pkg);
+    let _ = writeln!(
+        out,
+        "16. NOTAS FISCAIS ELETRÔNICAS (NFS-e): {}",
+        pkg.nfse_documents.len()
+    );
     let _ = writeln!(out);
     let _ = writeln!(
         out,

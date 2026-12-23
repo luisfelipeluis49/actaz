@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
+import { invoicingProps } from './support/invoicing-props.mjs';
 
 installDom();
 const React = await import('react');
@@ -64,23 +65,6 @@ const HEADERS = [
 const headerPages = [];
 for (const [path, props] of HEADERS) {
     headerPages.push([path, await load(path, path.replace('/', '-').toLowerCase()), props]);
-}
-
-function invoicingProps() {
-    const lists = ['queue', 'expense_queue', 'restricted', 'restricted_expenses', 'invoices', 'categories'];
-    return {
-        ...Object.fromEntries(lists.map((name) => [name, []])),
-        drafts: {},
-        can_manage: true,
-        can_add_manual: true,
-        month: '2026-12-01',
-        today: '2026-12-22',
-        legal_form: 'sociedade',
-        tax_regime: 'lucro_presumido',
-        iss_retention_bps: 0,
-        iss_fixo: false,
-        filters: { status: null, client_id: null, month: null },
-    };
 }
 
 function reportProps() {

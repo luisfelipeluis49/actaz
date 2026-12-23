@@ -54,6 +54,7 @@ export function useForm(initial) {
         (url, options = {}) => {
             globalThis.__INERTIA_CALLS__.push([method, url, transformRef.current(data)]);
             const failure = globalThis.__INERTIA_ERRORS__;
+            globalThis.__INERTIA_FORM_OPTIONS__ = options;
             if (failure) setErrors(failure);
             else options.onSuccess?.();
         };

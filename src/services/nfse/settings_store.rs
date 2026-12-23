@@ -1,0 +1,209 @@
+//! Database persistence for `firm_nfse_settings` with atomic sequence locking (#439, ADR 0086).
+
+use laravel::db::{self, Transaction};
+use serde_json::json;
+
+use crate::models::record_activity;
+
+use super::settings::{FirmNfseSettings, ValidatedSettings};
+
+pub(super) enum ProductionGate {
+    Clear,
+    PreserveExisting,
+    RecordNew(laravel::time::Timestamp, i64),
+}
+
+pub(super) struct SequenceAdjustmentAudit {
+    pub previous_series: Option<String>,
+    pub new_series: Option<String>,
+    pub previous_next_number: i64,
+    pub new_next_number: i64,
+}
+
+pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<FirmNfseSettings>> {
+    db::query!(
+        "SELECT firm_id, enabled, environment, production_confirmed_at::text AS production_confirmed_at,
+                cnpj, municipal_registration, municipality_ibge, municipality_convenio,
+                formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
+                national_service_code, municipal_service_code, nbs_code,
+                ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
+                iss_rate_bps, dps_series, next_dps_number, revision
+         FROM firm_nfse_settings WHERE firm_id = {firm_id}"
+    )
+    .select_one_as::<FirmNfseSettings>()
+    .await
+}
+
+pub(super) async fn lock_existing_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+) -> laravel::Result<Option<FirmNfseSettings>> {
+    tx.query(
+        "SELECT firm_id, enabled, environment, production_confirmed_at::text AS production_confirmed_at,
+                cnpj, municipal_registration, municipality_ibge, municipality_convenio,
+                formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
+                national_service_code, municipal_service_code, nbs_code,
+                ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
+                iss_rate_bps, dps_series, next_dps_number, revision
+         FROM firm_nfse_settings WHERE firm_id = $1 FOR UPDATE",
+    )
+    .bind(firm_id)
+    .select_one_as::<FirmNfseSettings>()
+    .await
+}
+
+const INSERT_SETTINGS_SQL: &str = "INSERT INTO firm_nfse_settings (
+    firm_id, enabled, environment, production_confirmed_at, production_confirmed_by,
+    cnpj, municipal_registration, municipality_ibge, municipality_convenio,
+    formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
+    national_service_code, municipal_service_code, nbs_code,
+    ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
+    iss_rate_bps, dps_series, next_dps_number, revision, created_at, updated_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,1,NOW(),NOW())";
+
+const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
+ SET enabled = $1, environment = $2,
+     production_confirmed_at = CASE WHEN $23 THEN production_confirmed_at ELSE $3 END,
+     production_confirmed_by = CASE WHEN $23 THEN production_confirmed_by ELSE $4 END,
+     cnpj = $5, municipal_registration = $6, municipality_ibge = $7, municipality_convenio = $8,
+     formerly_simples_migrated = $9, op_simp_nac = $10, reg_ap_trib_sn = $11, reg_esp_trib = $12,
+     national_service_code = $13, municipal_service_code = $14, nbs_code = $15,
+     ibscbs_c_ind_op = $16, ibscbs_cst = $17, ibscbs_c_class_trib = $18,
+     iss_rate_bps = $19, dps_series = $20, next_dps_number = $21,
+     revision = revision + 1, updated_at = NOW()
+ WHERE firm_id = $22";
+
+fn unpack_production_gate(gate: ProductionGate) -> (bool, Option<laravel::time::Timestamp>, Option<i64>) {
+    match gate {
+        ProductionGate::Clear => (false, None, None),
+        ProductionGate::PreserveExisting => (true, None, None),
+        ProductionGate::RecordNew(at, by) => (false, Some(at), Some(by)),
+    }
+}
+
+pub(super) async fn insert_new_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    v: &ValidatedSettings,
+    next_dps_number: i64,
+    gate: ProductionGate,
+) -> laravel::Result<()> {
+    let (_, prod_at, prod_by) = unpack_production_gate(gate);
+    tx.query(INSERT_SETTINGS_SQL)
+        .bind(firm_id)
+        .bind(v.enabled)
+        .bind(&v.environment)
+        .bind(prod_at)
+        .bind(prod_by)
+        .bind(v.cnpj.as_deref())
+        .bind(v.municipal_registration.as_deref())
+        .bind(v.municipality_ibge.as_deref())
+        .bind(&v.municipality_convenio)
+        .bind(v.formerly_simples_migrated)
+        .bind(v.op_simp_nac.as_deref())
+        .bind(v.reg_ap_trib_sn.as_deref())
+        .bind(&v.reg_esp_trib)
+        .bind(v.national_service_code.as_deref())
+        .bind(v.municipal_service_code.as_deref())
+        .bind(v.nbs_code.as_deref())
+        .bind(v.ibscbs_c_ind_op.as_deref())
+        .bind(v.ibscbs_cst.as_deref())
+        .bind(v.ibscbs_c_class_trib.as_deref())
+        .bind(v.iss_rate_bps)
+        .bind(v.dps_series.as_deref())
+        .bind(next_dps_number)
+        .insert()
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn update_existing_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    v: &ValidatedSettings,
+    next_dps_number: i64,
+    gate: ProductionGate,
+) -> laravel::Result<()> {
+    let (preserve, prod_at, prod_by) = unpack_production_gate(gate);
+    tx.query(UPDATE_SETTINGS_SQL)
+        .bind(v.enabled)
+        .bind(&v.environment)
+        .bind(prod_at)
+        .bind(prod_by)
+        .bind(v.cnpj.as_deref())
+        .bind(v.municipal_registration.as_deref())
+        .bind(v.municipality_ibge.as_deref())
+        .bind(&v.municipality_convenio)
+        .bind(v.formerly_simples_migrated)
+        .bind(v.op_simp_nac.as_deref())
+        .bind(v.reg_ap_trib_sn.as_deref())
+        .bind(&v.reg_esp_trib)
+        .bind(v.national_service_code.as_deref())
+        .bind(v.municipal_service_code.as_deref())
+        .bind(v.nbs_code.as_deref())
+        .bind(v.ibscbs_c_ind_op.as_deref())
+        .bind(v.ibscbs_cst.as_deref())
+        .bind(v.ibscbs_c_class_trib.as_deref())
+        .bind(v.iss_rate_bps)
+        .bind(v.dps_series.as_deref())
+        .bind(next_dps_number)
+        .bind(firm_id)
+        .bind(preserve)
+        .update()
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn max_used_dps_number_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    series: Option<&str>,
+) -> laravel::Result<i64> {
+    let Some(series) = series else {
+        return Ok(0);
+    };
+    let max = tx
+        .query(
+            "SELECT COALESCE(MAX(dps_number), 0)::bigint FROM nfse_documents
+             WHERE firm_id = $1 AND dps_series = $2",
+        )
+        .bind(firm_id)
+        .bind(series)
+        .scalar::<i64>()
+        .await?;
+    Ok(max.unwrap_or(0))
+}
+
+pub(super) async fn record_settings_audits(
+    firm_id: i64,
+    actor_id: i64,
+    v: &ValidatedSettings,
+    seq_audit: Option<SequenceAdjustmentAudit>,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_id),
+        "finance.nfse.settings_updated",
+        Some("Firm"),
+        Some(firm_id),
+        json!({ "enabled": v.enabled, "environment": v.environment }),
+    )
+    .await?;
+    if let Some(adj) = seq_audit {
+        record_activity(
+            Some(firm_id),
+            Some(actor_id),
+            "finance.nfse.sequence_adjusted",
+            Some("Firm"),
+            Some(firm_id),
+            json!({
+                "previous_series": adj.previous_series,
+                "new_series": adj.new_series,
+                "previous_next_number": adj.previous_next_number,
+                "new_next_number": adj.new_next_number
+            }),
+        )
+        .await?;
+    }
+    Ok(())
+}
