@@ -6,6 +6,7 @@ struct RotatedRows {
     credentials: Encrypted<String>,
     token: Encrypted<String>,
     document: Encrypted<String>,
+    address: Encrypted<String>,
     payload: Encrypted<String>,
     inbox: Encrypted<String>,
 }
@@ -27,7 +28,8 @@ async fn seed_previous_key_rows(
     let old_document = previous.encrypt_string("52998224725")?;
     let old_payload = previous.encrypt_string("pix-copy-paste-private")?;
     query!("UPDATE payment_provider_connections SET credentials_encrypted={old_credentials},webhook_token_encrypted={old_token} WHERE firm_id={firm_id} AND id={connection_id}").update().await?;
-    query!("UPDATE finance_contact_documents SET document_encrypted={old_document} WHERE firm_id={firm_id} AND contact_id={contact_id}").update().await?;
+    let old_address = previous.encrypt_string("{\"street\":\"Rua Inventada\"}")?;
+    query!("UPDATE finance_contact_documents SET document_encrypted={old_document},address_encrypted={old_address} WHERE firm_id={firm_id} AND contact_id={contact_id}").update().await?;
     query!(
         "UPDATE finance_charges SET payment_payload_encrypted={old_payload} WHERE firm_id={firm_id} AND id={charge_id}"
     )
@@ -57,6 +59,12 @@ async fn read_rotated_rows(
     .scalar::<Encrypted<String>>()
     .await?
     .unwrap();
+    let address = query!(
+        "SELECT address_encrypted FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={contact_id}"
+    )
+    .scalar::<Encrypted<String>>()
+    .await?
+    .unwrap();
     let payload =
         query!("SELECT payment_payload_encrypted FROM finance_charges WHERE firm_id={firm_id} AND id={charge_id}")
             .scalar::<Encrypted<String>>()
@@ -67,6 +75,7 @@ async fn read_rotated_rows(
         credentials,
         token,
         document,
+        address,
         payload,
         inbox,
     })
@@ -94,12 +103,14 @@ async fn sealed_key_rotation_rewraps_provider_credentials_webhook_token_payer_an
     );
     assert_eq!(rows.token.as_str(), token);
     assert_eq!(rows.document.as_str(), "52998224725");
+    assert_eq!(rows.address.as_str(), "{\"street\":\"Rua Inventada\"}");
     assert_eq!(rows.payload.as_str(), "pix-copy-paste-private");
     assert_eq!(rows.inbox.as_str(), "{\"id\":\"rotation-event\"}");
     assert!(
         !rows.credentials.uses_previous_key()
             && !rows.token.uses_previous_key()
             && !rows.document.uses_previous_key()
+            && !rows.address.uses_previous_key()
             && !rows.payload.uses_previous_key()
             && !rows.inbox.uses_previous_key()
     );

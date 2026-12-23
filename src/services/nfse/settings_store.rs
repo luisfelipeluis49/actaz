@@ -5,7 +5,8 @@ use serde_json::json;
 
 use crate::models::record_activity;
 
-use super::settings::{FirmNfseSettings, ValidatedSettings};
+use super::settings::FirmNfseSettings;
+use super::settings_validation::ValidatedSettings;
 
 pub(super) enum ProductionGate {
     Clear,
@@ -27,7 +28,8 @@ pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<Fi
                 formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
                 national_service_code, municipal_service_code, nbs_code,
                 ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
-                iss_rate_bps, dps_series, next_dps_number, revision
+                iss_rate_bps, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+                dps_series, next_dps_number, revision
          FROM firm_nfse_settings WHERE firm_id = {firm_id}"
     )
     .select_one_as::<FirmNfseSettings>()
@@ -44,7 +46,8 @@ pub(super) async fn lock_existing_settings_tx(
                 formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
                 national_service_code, municipal_service_code, nbs_code,
                 ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
-                iss_rate_bps, dps_series, next_dps_number, revision
+                iss_rate_bps, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+                dps_series, next_dps_number, revision
          FROM firm_nfse_settings WHERE firm_id = $1 FOR UPDATE",
     )
     .bind(firm_id)
@@ -58,8 +61,9 @@ const INSERT_SETTINGS_SQL: &str = "INSERT INTO firm_nfse_settings (
     formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
     national_service_code, municipal_service_code, nbs_code,
     ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
-    iss_rate_bps, dps_series, next_dps_number, revision, created_at, updated_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,1,NOW(),NOW())";
+    iss_rate_bps, dps_series, next_dps_number, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+    revision, created_at, updated_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,1,NOW(),NOW())";
 
 const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
  SET enabled = $1, environment = $2,
@@ -70,6 +74,7 @@ const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
      national_service_code = $13, municipal_service_code = $14, nbs_code = $15,
      ibscbs_c_ind_op = $16, ibscbs_cst = $17, ibscbs_c_class_trib = $18,
      iss_rate_bps = $19, dps_series = $20, next_dps_number = $21,
+     rps_taxation = $24, own_pis_rate_bps = $25, own_cofins_rate_bps = $26,
      revision = revision + 1, updated_at = NOW()
  WHERE firm_id = $22";
 
@@ -112,6 +117,9 @@ pub(super) async fn insert_new_settings_tx(
         .bind(v.iss_rate_bps)
         .bind(v.dps_series.as_deref())
         .bind(next_dps_number)
+        .bind(v.rps_taxation.as_deref())
+        .bind(v.own_pis_rate_bps)
+        .bind(v.own_cofins_rate_bps)
         .insert()
         .await?;
     Ok(())
@@ -149,6 +157,9 @@ pub(super) async fn update_existing_settings_tx(
         .bind(next_dps_number)
         .bind(firm_id)
         .bind(preserve)
+        .bind(v.rps_taxation.as_deref())
+        .bind(v.own_pis_rate_bps)
+        .bind(v.own_cofins_rate_bps)
         .update()
         .await?;
     Ok(())

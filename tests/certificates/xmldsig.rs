@@ -114,16 +114,12 @@ async fn enveloped_xmldsig_verified_independently_by_libxml2_c14n_and_openssl() 
 </DPS>"
     );
 
-    for (alg, openssl_flag) in [
-        (XmlSignatureAlgorithm::RsaSha256, "sha256"),
-        (XmlSignatureAlgorithm::RsaSha1, "sha1"),
-    ] {
-        let signed = sign_xml_enveloped(&loaded, &dps_xml, dps_id, alg).expect("sign xml");
-        assert!(signed.contains("<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\">"));
-        assert!(!signed.contains("<ds:Signature"));
-        assert!(signed.contains("</infDPS><Signature"));
-        verify_xmldsig_independently(&signed, dps_id, openssl_flag);
-    }
+    // The same document signed with SHA-1 is checked in `tests/nfse_issuance/sao_paulo_xml.rs`.
+    let signed = sign_xml_enveloped(&loaded, &dps_xml, dps_id, XmlSignatureAlgorithm::RsaSha256).expect("sign xml");
+    assert!(signed.contains("<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\">"));
+    assert!(!signed.contains("<ds:Signature"));
+    assert!(signed.contains("</infDPS><Signature"));
+    verify_xmldsig_independently(&signed, dps_id, "sha256");
 }
 
 #[tokio::test]
@@ -136,8 +132,8 @@ xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
 xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\
 <Cabecalho Versao=\"1\"><CPFCNPJRemetente><CNPJ>11222333000181</CNPJ></CPFCNPJRemetente></Cabecalho>\
 </PedidoEnvioLoteRPS>";
-    let signed_root = sign_xml_enveloped(&loaded, sp_batch, "", XmlSignatureAlgorithm::RsaSha1).expect("sign sp");
-    verify_xmldsig_independently(&signed_root, "", "sha1");
+    let signed_root = sign_xml_enveloped(&loaded, sp_batch, "", XmlSignatureAlgorithm::RsaSha256).expect("sign root");
+    verify_xmldsig_independently(&signed_root, "", "sha256");
 
     // Both <Payload Id="p1"> AND <SignedInfo> must inherit ancestor xml:lang="pt-BR" and xmlns:xsi!
     let with_lang = "<Envelope xmlns=\"urn:env\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xml:lang=\"pt-BR\" xml:space=\"preserve\">\
@@ -278,7 +274,7 @@ async fn rejects_bad_id_malformed_xml_and_outside_pi_without_leaking_values() {
     );
 }
 
-fn verify_xmldsig_independently(signed_xml: &str, target_id: &str, hash_alg: &str) {
+pub(crate) fn verify_xmldsig_independently(signed_xml: &str, target_id: &str, hash_alg: &str) {
     let mut child = Command::new("python3")
         .args(["-c", XMLDSIG_VERIFY_PY, target_id, hash_alg])
         .stdin(Stdio::piped())

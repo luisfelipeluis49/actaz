@@ -9,6 +9,7 @@ use app::services::nfse::{
     self, CancelNfseOutcome, FakeNfseProvider, NfseTransportError, QueryCancellationOutcome, UpdateNfseSettingsInput,
     install_test_provider_for_firm,
 };
+use app::services::pdf::{self, FakePdfRenderer};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -30,6 +31,8 @@ fn non_simples_settings(with_ibscbs: bool) -> UpdateNfseSettingsInput {
     let mut s = sao_paulo_simples_settings();
     s.op_simp_nac = Some("1".to_owned());
     s.reg_ap_trib_sn = None;
+    // São Paulo issues for firms outside Simples itself; this city uses the national system.
+    s.municipality_ibge = Some("4106902".to_owned());
     s.municipality_convenio = "emissor_nacional".to_owned();
     if with_ibscbs {
         s.ibscbs_c_ind_op = Some("030101".to_owned());
@@ -224,12 +227,11 @@ async fn danfse_reads_authorized_xml_sequence_is_upward_only_and_lgpd_exports_nf
     db::query!("UPDATE contacts SET name = 'Nome Alterado Depois Ltda' WHERE id = {contact_id}")
         .update()
         .await?;
-    assert_eq!(
-        nfse::danfse_view_for_invoice(fx.firm.id, fx.invoice_id)
-            .await?
-            .taker_name,
-        "Cliente Modelo Ltda"
-    );
+    let renderer = FakePdfRenderer::new();
+    let printable = nfse::printable_document_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    pdf::render(&*renderer, printable).await?;
+    let html = &renderer.pages()[0].html;
+    assert!(html.contains("Cliente Modelo Ltda") && !html.contains("Nome Alterado Depois"));
 
     assert_sequence_upward_only(&fx.firm, &fx.admin).await?;
     let pkg = build_contact_export_package(fx.firm.id, contact_id).await?;

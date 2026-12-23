@@ -120,6 +120,26 @@ const ROUTING_TABLE: &[RoutingRow<'static>] = &[
         true,
         Some(NfseProviderKind::SaoPaulo),
     ),
+    // São Paulo signed the convênio too, and still issues for non-Simples firms: the convênio field must
+    // not send them to Sefin, except the ones that migrated from Simples.
+    (
+        "sociedade",
+        Some(IBGE_SAO_PAULO),
+        Some("1"),
+        MunicipalityConvenio::EmissorNacional,
+        false,
+        true,
+        Some(NfseProviderKind::SaoPaulo),
+    ),
+    (
+        "sociedade",
+        Some(IBGE_SAO_PAULO),
+        Some("1"),
+        MunicipalityConvenio::EmissorNacional,
+        true,
+        true,
+        Some(NfseProviderKind::SefinNacional),
+    ),
     // Belo Horizonte non-Simples with unknown convenio -> Unsupported
     (
         "sociedade",
@@ -266,7 +286,7 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
         issuer_im: Some("12345678".to_owned()),
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
         taker_name: "Cliente Modelo Ltda".to_owned(),
-        taker_document: "19.131.243/0001-97".to_owned(),
+        taker_document: "99.999.999/0001-91".to_owned(),
         service_code: "171401".to_owned(),
         service_description: "Honorarios advocaticios".to_owned(),
         gross_cents: 1_000_000,
@@ -291,6 +311,17 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
     assert!(!html.contains("<thead"));
 }
 
+fn sample_taker() -> TakerData {
+    TakerData {
+        document_kind: "cnpj".to_owned(),
+        document_digits: "99999999000191".to_owned(),
+        name: "Cliente Modelo Ltda".to_owned(),
+        email: Some("financeiro@cliente.test".to_owned()),
+        address: None,
+        personal_use: None,
+    }
+}
+
 fn sample_dps(
     dps_id: &str,
     op_simp_nac: &str,
@@ -311,12 +342,7 @@ fn sample_dps(
         op_simp_nac: op_simp_nac.to_owned(),
         reg_ap_trib_sn: reg_ap.map(str::to_owned),
         reg_esp_trib: reg_esp_trib.to_owned(),
-        taker: Some(TakerData {
-            document_kind: "cnpj".to_owned(),
-            document_digits: "19131243000197".to_owned(),
-            name: "Cliente Modelo Ltda".to_owned(),
-            email: Some("financeiro@cliente.test".to_owned()),
-        }),
+        taker: Some(sample_taker()),
         national_service_code: "171401".to_owned(),
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),

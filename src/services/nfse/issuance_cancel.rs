@@ -5,6 +5,7 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use super::contract::StateText;
 use super::issuance_finalize::{audit_nfse_event, lock_invoice_has_mirror_tx};
 use super::issuance_queries::STALE_INFLIGHT_SECS;
 
@@ -87,9 +88,9 @@ pub(super) async fn keep_cancelling_after_not_found(
     firm_id: i64,
     doc_id: i64,
     expected_rev: i64,
+    text: StateText,
 ) -> laravel::Result<()> {
-    let msg = "O evento de cancelamento ainda não foi localizado na autoridade fiscal (404), o que não comprova que o cancelamento tenha falhado.";
-    let guidance = "Aguarde a janela de espera e consulte novamente ou verifique o portal da NFS-e. A nota permanece em 'cancelando' até confirmação ou recusa explícita.";
+    let (msg, guidance) = (text.message, text.guidance);
     let updated = db::query!(
         "UPDATE nfse_documents
          SET rejection_code = 'CANCELAMENTO_NAO_LOCALIZADO',

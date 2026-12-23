@@ -49,11 +49,10 @@ export function PreviewFacts({ preview }: { preview: NfsePreview }) {
                     { label: fields.provider, value: preview.provider_label ?? t.unresolvedProvider },
                     { label: fields.municipality, value: preview.municipality_ibge ?? '—' },
                     { label: fields.regime, value: preview.tax_regime_label },
-                    {
-                        label: fields.serviceCode,
-                        value: preview.national_service_code ?? preview.municipal_service_code ?? '—',
-                    },
+                    { label: fields.serviceCode, value: preview.national_service_code },
+                    { label: fields.municipalServiceCode, value: preview.municipal_service_code },
                     { label: fields.nbs, value: preview.nbs_code },
+                    ...preview.provider_lines.map((line) => ({ ...line, wide: true })),
                 ]}
             />
         </section>

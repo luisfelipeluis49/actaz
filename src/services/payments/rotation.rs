@@ -39,15 +39,17 @@ async fn rotate_connections_tx(tx: &mut Transaction<'_>) -> laravel::Result<u64>
 }
 
 async fn rotate_contact_documents_tx(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
-    let documents = tx.query("SELECT firm_id,contact_id,document_encrypted FROM finance_contact_documents ORDER BY firm_id,contact_id FOR UPDATE")
-        .select_as::<(i64,i64,Encrypted<String>)>().await?;
+    let documents = tx.query("SELECT firm_id,contact_id,document_encrypted,address_encrypted FROM finance_contact_documents ORDER BY firm_id,contact_id FOR UPDATE")
+        .select_as::<(i64,i64,Encrypted<String>,Option<Encrypted<String>>)>().await?;
     let mut count = 0;
-    for (firm_id, contact_id, document) in documents {
-        let Some(document) = rotated(Some(document))? else {
+    for (firm_id, contact_id, document, address) in documents {
+        let (document, address) = (rotated(Some(document))?, rotated(address)?);
+        if document.is_none() && address.is_none() {
             continue;
-        };
-        tx.query("UPDATE finance_contact_documents SET document_encrypted=$1 WHERE firm_id=$2 AND contact_id=$3")
+        }
+        tx.query("UPDATE finance_contact_documents SET document_encrypted=COALESCE($1,document_encrypted),address_encrypted=COALESCE($2,address_encrypted) WHERE firm_id=$3 AND contact_id=$4")
             .bind(document)
+            .bind(address)
             .bind(firm_id)
             .bind(contact_id)
             .update()

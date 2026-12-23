@@ -88,6 +88,9 @@ export type FirmNfseSettings = {
     ibscbs_cst: string | null;
     ibscbs_c_class_trib: string | null;
     iss_rate_bps: number | null;
+    rps_taxation: string | null;
+    own_pis_rate_bps: number | null;
+    own_cofins_rate_bps: number | null;
     dps_series: string | null;
     next_dps_number: number;
     revision: number;
@@ -125,6 +128,18 @@ export type NfseDocumentSummary = {
     is_stale: boolean;
 };
 
+export type NfseClientAddress = {
+    street: string;
+    number: string;
+    complement: string;
+    district: string;
+    city_ibge: string;
+    state: string;
+    postal_code: string;
+};
+
+export type NfseClientDetails = { address: NfseClientAddress | null; personal_use: boolean | null };
+
 export type NfsePreview = {
     invoice_id: number;
     invoice_number: string;
@@ -156,6 +171,9 @@ export type NfsePreview = {
     irrf_cents: string;
     csrf_cents: string;
     net_cents: string;
+    provider_lines: { label: string; value: string }[];
+    /** Present only when the issuer asks for the client's address and personal-use answer. */
+    client_details: NfseClientDetails | null;
     blocking_issues: string[];
     can_issue: boolean;
 };

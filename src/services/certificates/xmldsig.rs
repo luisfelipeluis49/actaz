@@ -6,7 +6,6 @@
 
 use base64::Engine;
 use roxmltree::{Document, Node};
-use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use super::c14n::{
@@ -20,29 +19,38 @@ const C14N_URI: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const ENVELOPED_URI: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 
-/// Supported XMLDSig signature + digest pairs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum XmlSignatureAlgorithm {
-    /// RSA-SHA256 + SHA-256 (default for Sistema Nacional NFS-e / ICP-Brasil).
-    #[default]
-    RsaSha256,
-    /// RSA-SHA1 + SHA-1 (for legacy municipal specs such as São Paulo NFS-e v3.4.2).
-    RsaSha1,
+/// One XMLDSig signature + digest pair. An authority that still demands an older pair implements it in
+/// its own module, so this shared module offers nothing weaker than SHA-256.
+pub trait XmlSigner {
+    fn signature_method_uri(&self) -> &'static str;
+    fn digest_method_uri(&self) -> &'static str;
+    fn digest(&self, bytes: &[u8]) -> Vec<u8>;
+    fn sign(&self, cert: &LoadedA1Certificate, bytes: &[u8]) -> Result<Vec<u8>, CertificateError>;
 }
 
-impl XmlSignatureAlgorithm {
-    pub const fn signature_method_uri(self) -> &'static str {
-        match self {
-            Self::RsaSha256 => "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
-            Self::RsaSha1 => "http://www.w3.org/2000/09/xmldsig#rsa-sha1",
-        }
+/// Signature pairs offered to every caller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum XmlSignatureAlgorithm {
+    /// RSA-SHA256 + SHA-256 (Sistema Nacional NFS-e / ICP-Brasil).
+    #[default]
+    RsaSha256,
+}
+
+impl XmlSigner for XmlSignatureAlgorithm {
+    fn signature_method_uri(&self) -> &'static str {
+        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
     }
 
-    pub const fn digest_method_uri(self) -> &'static str {
-        match self {
-            Self::RsaSha256 => "http://www.w3.org/2001/04/xmlenc#sha256",
-            Self::RsaSha1 => "http://www.w3.org/2000/09/xmldsig#sha1",
-        }
+    fn digest_method_uri(&self) -> &'static str {
+        "http://www.w3.org/2001/04/xmlenc#sha256"
+    }
+
+    fn digest(&self, bytes: &[u8]) -> Vec<u8> {
+        Sha256::digest(bytes).to_vec()
+    }
+
+    fn sign(&self, cert: &LoadedA1Certificate, bytes: &[u8]) -> Result<Vec<u8>, CertificateError> {
+        cert.sign_rsa_sha256(bytes)
     }
 }
 
@@ -56,19 +64,20 @@ pub fn sign_xml_enveloped(
     cert: &LoadedA1Certificate,
     xml: &str,
     target_id: &str,
-    algorithm: XmlSignatureAlgorithm,
+    signer: impl XmlSigner,
 ) -> Result<String, CertificateError> {
     let doc = parse_xml_safe(xml)?;
     let target = find_unique_target_element(&doc, target_id)?;
     let expected_uri = expected_reference_uri(target_id);
     let insertion_offset = resolve_insertion_offset(xml, &doc, target, &expected_uri)?;
     let canonical_target = canonicalize_node(target, None);
-    let digest_b64 = compute_digest_b64(canonical_target.as_bytes(), algorithm);
-    let signed_info_inner = build_signed_info(&expected_uri, &digest_b64, algorithm);
+    let engine = base64::engine::general_purpose::STANDARD;
+    let digest_b64 = engine.encode(signer.digest(canonical_target.as_bytes()));
+    let signed_info_inner = build_signed_info(&expected_uri, &digest_b64, &signer);
     let canonical_signed_info = canonicalize_signed_info_in_context(xml, insertion_offset, &signed_info_inner)?;
-    let signature_bytes = sign_bytes(cert, canonical_signed_info.as_bytes(), algorithm)?;
-    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature_bytes);
-    let cert_b64 = base64::engine::general_purpose::STANDARD.encode(&cert.info().leaf_der);
+    let signature_bytes = signer.sign(cert, canonical_signed_info.as_bytes())?;
+    let signature_b64 = engine.encode(signature_bytes);
+    let cert_b64 = engine.encode(&cert.info().leaf_der);
     let signature_block = format!(
         "<Signature xmlns=\"{XMLDSIG_NS}\">{signed_info_inner}<SignatureValue>{signature_b64}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo></Signature>"
     );
@@ -130,28 +139,9 @@ fn root_already_signed(root: Node<'_, '_>, expected_uri: &str) -> bool {
     false
 }
 
-fn compute_digest_b64(bytes: &[u8], algorithm: XmlSignatureAlgorithm) -> String {
-    let engine = base64::engine::general_purpose::STANDARD;
-    match algorithm {
-        XmlSignatureAlgorithm::RsaSha256 => engine.encode(Sha256::digest(bytes)),
-        XmlSignatureAlgorithm::RsaSha1 => engine.encode(Sha1::digest(bytes)),
-    }
-}
-
-fn sign_bytes(
-    cert: &LoadedA1Certificate,
-    bytes: &[u8],
-    algorithm: XmlSignatureAlgorithm,
-) -> Result<Vec<u8>, CertificateError> {
-    match algorithm {
-        XmlSignatureAlgorithm::RsaSha256 => cert.sign_rsa_sha256(bytes),
-        XmlSignatureAlgorithm::RsaSha1 => cert.sign_rsa_sha1(bytes),
-    }
-}
-
-fn build_signed_info(reference_uri: &str, digest_b64: &str, algorithm: XmlSignatureAlgorithm) -> String {
-    let sig_uri = algorithm.signature_method_uri();
-    let dig_uri = algorithm.digest_method_uri();
+fn build_signed_info(reference_uri: &str, digest_b64: &str, signer: &impl XmlSigner) -> String {
+    let sig_uri = signer.signature_method_uri();
+    let dig_uri = signer.digest_method_uri();
     format!(
         "<SignedInfo><CanonicalizationMethod Algorithm=\"{C14N_URI}\"></CanonicalizationMethod>\
 <SignatureMethod Algorithm=\"{sig_uri}\"></SignatureMethod>\

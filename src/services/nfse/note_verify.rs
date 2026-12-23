@@ -2,17 +2,10 @@
 
 use roxmltree::{Document, Node};
 
+pub use super::contract::ExpectedNoteIdentity;
+use super::contract::PrintableSource;
 use super::danfse::DanfseView;
-use super::preview::NfseDocumentSummary;
 use super::provider::{AuthorizedNote, NfseEnvironment};
-
-/// Expected identity stored on `nfse_documents` at claim time to validate any recovered note (B1).
-pub struct ExpectedNoteIdentity<'a> {
-    pub dps_id: &'a str,
-    pub issuer_cnpj: &'a str,
-    pub taker_document_digits: Option<&'a str>,
-    pub service_gross_cents: i64,
-}
 
 /// Verifies that an authorized note returned by the provider actually belongs to our claimed DPS,
 /// issuer, taker, and gross amount before adopting it (prevents adopting another system's note, B1).
@@ -84,13 +77,9 @@ fn mismatch_msg(detail: &str) -> String {
 
 /// Builds `DanfseView` directly from the stored authorized XML so the printable note reflects the
 /// exact document authorized by the tax authority even if settings or contact data changed later (M5).
-pub fn parse_danfse_from_authorized_xml(
-    xml: &str,
-    doc_summary: &NfseDocumentSummary,
-    fallback_issuer_name: &str,
-    fallback_taker_name: &str,
-) -> Result<DanfseView, String> {
-    let xml_doc = Document::parse(xml).map_err(|_| "XML autorizado inválido para geração do DANFSe".to_owned())?;
+pub fn parse_danfse_from_authorized_xml(source: &PrintableSource<'_>) -> Result<DanfseView, String> {
+    let xml_doc =
+        Document::parse(source.xml).map_err(|_| "XML autorizado inválido para geração do DANFSe".to_owned())?;
     let gross_cents = first_tag_text(&xml_doc, "vServ")
         .and_then(|v| parse_decimal_cents(&v))
         .ok_or_else(|| "XML autorizado sem valor dos serviços (<vServ>)".to_owned())?;
@@ -107,9 +96,7 @@ pub fn parse_danfse_from_authorized_xml(
 
     Ok(assemble_xml_danfse_view(
         &xml_doc,
-        doc_summary,
-        fallback_issuer_name,
-        fallback_taker_name,
+        source,
         (gross_cents, iss_cents, irrf_cents, csrf_cents, net_cents),
     ))
 }
@@ -135,10 +122,10 @@ struct XmlMeta {
     reg_esp: String,
 }
 
-fn extract_xml_meta(xml_doc: &Document<'_>, doc_summary: &NfseDocumentSummary) -> XmlMeta {
-    let (env, issued_on_br, competence_br) = extract_xml_env_and_dates(xml_doc, doc_summary);
+fn extract_xml_meta(xml_doc: &Document<'_>, source: &PrintableSource<'_>) -> XmlMeta {
+    let (env, issued_on_br, competence_br) = extract_xml_env_and_dates(xml_doc, source);
     let nfse_number = first_tag_text(xml_doc, "nNFSe")
-        .or_else(|| doc_summary.nfse_number.clone())
+        .or_else(|| source.nfse_number.map(str::to_owned))
         .unwrap_or_else(|| "—".to_owned());
     let service_code = first_tag_text(xml_doc, "cTribNac")
         .or_else(|| first_tag_text(xml_doc, "cTribMun"))
@@ -156,26 +143,24 @@ fn extract_xml_meta(xml_doc: &Document<'_>, doc_summary: &NfseDocumentSummary) -
 
 fn assemble_xml_danfse_view(
     xml_doc: &Document<'_>,
-    doc_summary: &NfseDocumentSummary,
-    fallback_issuer_name: &str,
-    fallback_taker_name: &str,
+    source: &PrintableSource<'_>,
     amounts: (i64, i64, i64, i64, i64),
 ) -> DanfseView {
-    let meta = extract_xml_meta(xml_doc, doc_summary);
-    let (issuer_name, issuer_cnpj, issuer_im) = extract_xml_issuer_fields(xml_doc, fallback_issuer_name);
+    let meta = extract_xml_meta(xml_doc, source);
+    let (issuer_name, issuer_cnpj, issuer_im) = extract_xml_issuer_fields(xml_doc, source.fallback_issuer_name);
     DanfseView {
         environment: meta.env,
-        status: doc_summary.status.clone(),
+        status: source.status.to_owned(),
         nfse_number: meta.nfse_number,
-        access_key: doc_summary.access_key.clone().unwrap_or_default(),
-        dps_id: xml_dps_id(xml_doc).unwrap_or_else(|| doc_summary.dps_id.clone()),
+        access_key: source.access_key.unwrap_or_default().to_owned(),
+        dps_id: xml_dps_id(xml_doc).unwrap_or_else(|| source.document_id.to_owned()),
         issued_on_br: meta.issued_on_br,
         competence_br: meta.competence_br,
         issuer_name,
         issuer_cnpj,
         issuer_im,
         municipality_ibge: first_tag_text(xml_doc, "cLocEmi").unwrap_or_default(),
-        taker_name: child_text_under(xml_doc, "toma", "xNome").unwrap_or_else(|| fallback_taker_name.to_owned()),
+        taker_name: child_text_under(xml_doc, "toma", "xNome").unwrap_or_else(|| source.fallback_taker_name.to_owned()),
         taker_document: format_xml_taker_doc(xml_doc),
         service_code: meta.service_code,
         service_description: first_tag_text(xml_doc, "xDescServ").unwrap_or_default(),
@@ -191,16 +176,16 @@ fn assemble_xml_danfse_view(
 
 fn extract_xml_env_and_dates(
     xml_doc: &Document<'_>,
-    doc_summary: &NfseDocumentSummary,
+    source: &PrintableSource<'_>,
 ) -> (NfseEnvironment, String, String) {
     let env = match first_tag_text(xml_doc, "tpAmb").as_deref() {
         Some("1") => NfseEnvironment::Producao,
         Some("2") => NfseEnvironment::Homologacao,
-        _ => NfseEnvironment::from_db(&doc_summary.environment),
+        _ => NfseEnvironment::from_db(source.environment),
     };
     let issued_iso = first_tag_text(xml_doc, "dhProc")
         .or_else(|| first_tag_text(xml_doc, "dhEmi"))
-        .or_else(|| doc_summary.issued_at.clone())
+        .or_else(|| source.issued_at.map(str::to_owned))
         .unwrap_or_default();
     let comp_iso = first_tag_text(xml_doc, "dCompet").unwrap_or_default();
     (

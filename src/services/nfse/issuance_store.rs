@@ -7,14 +7,15 @@ use subtle::ConstantTimeEq;
 
 use crate::models::deadline_workflow::invalid;
 
+use super::client_details::client_row_tx;
 use super::issuance::{PreviewConfirmation, build_emission_payload};
 use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
-use super::preview::{InvoiceForNfse, compute_taker_digest, nfse_status_label_pt_br};
+use super::preview::{
+    InvoiceForNfse, collect_provider_issues, compute_taker_digest, nfse_status_label_pt_br, taker_from_row,
+};
 use super::provider::{NfseEmissionPayload, NfseProvider};
-use super::routing::NfseProviderKind;
 use super::settings::FirmNfseSettings;
-use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
-use super::xml::TakerData;
+use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
 
 #[derive(db::FromRow)]
 struct ActiveDocRow {
@@ -43,7 +44,6 @@ pub(super) struct ClaimInput<'a> {
     pub settings: &'a FirmNfseSettings,
     pub taker: Option<super::xml::TakerData>,
     pub confirm: &'a PreviewConfirmation,
-    pub provider_kind: NfseProviderKind,
     pub provider: &'a dyn NfseProvider,
 }
 
@@ -67,21 +67,27 @@ pub(super) async fn claim_emission_slot(req: ClaimInput<'_>) -> laravel::Result<
 async fn claim_in_tx(tx: &mut Transaction<'_>, req: &ClaimInput<'_>) -> laravel::Result<ClaimedSlot> {
     verify_invoice_and_preview_tx(tx, req.firm_id, req.invoice_id, req.confirm, &req.settings.environment).await?;
     let locked = lock_and_verify_settings_tx(tx, req.firm_id, req.confirm).await?;
-    check_tax_and_ibscbs_before_claim(req.inv, req.settings, req.provider_kind)?;
-    if let Some(reused) = try_resume_or_resend_active_tx(tx, req, &locked.env).await? {
-        return Ok(reused);
+    let active = lock_active_doc_for_env_tx(tx, req.firm_id, req.invoice_id, &locked.env).await?;
+    let resends_stored = active.as_ref().is_some_and(|doc| doc.status == "nao_localizada");
+    check_tax_rules_before_claim(req, resends_stored)?;
+    match active {
+        Some(doc) => resume_or_resend_active_tx(tx, req, doc).await,
+        None => allocate_new_doc_tx(tx, req, &locked).await,
     }
-    allocate_new_doc_tx(tx, req, &locked).await
 }
 
-fn check_tax_and_ibscbs_before_claim(
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-    provider_kind: NfseProviderKind,
-) -> laravel::Result<()> {
+fn check_tax_rules_before_claim(req: &ClaimInput<'_>, resends_stored: bool) -> laravel::Result<()> {
     let mut issues = Vec::new();
-    collect_tax_consistency_issues(inv, settings, &mut issues);
-    collect_ibscbs_issues(inv, settings, Some(provider_kind), &mut issues);
+    collect_tax_consistency_issues(req.inv, req.settings, &mut issues);
+    collect_competence_issues(req.inv, &mut issues);
+    collect_provider_issues(
+        req.inv,
+        req.settings,
+        req.taker.as_ref(),
+        req.provider,
+        resends_stored,
+        &mut issues,
+    );
     if let Some(first) = issues.first() {
         return Err(invalid("nfse", first));
     }
@@ -149,27 +155,15 @@ async fn ensure_preview_taker_matches_tx(
         .scalar::<String>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let doc_row = tx
-        .query(
-            "SELECT document_kind, document_encrypted FROM finance_contact_documents
-             WHERE firm_id = $1 AND contact_id = $2",
-        )
-        .bind(firm_id)
-        .bind(contact_id)
-        .select_one_as::<(String, Encrypted<String>)>()
-        .await?;
-    let taker = doc_row.map(|(kind, doc)| TakerData {
-        document_kind: kind,
-        document_digits: doc.as_str().to_owned(),
-        name: name.clone(),
-        email: None,
-    });
+    let taker = client_row_tx(tx, firm_id, contact_id)
+        .await?
+        .map(|row| taker_from_row(row, &name, None));
     let expected_digest = compute_taker_digest(&name, taker.as_ref())?;
     let matches: bool = expected_digest.as_bytes().ct_eq(confirm.taker_digest.as_bytes()).into();
     if !matches {
         return Err(invalid(
             "preview",
-            "Os dados do tomador (nome ou CPF/CNPJ) mudaram após a prévia. Revise a nova prévia antes de confirmar.",
+            "Os dados do tomador (nome, CPF/CNPJ ou endereço) mudaram após a prévia. Revise a nova prévia antes de confirmar.",
         ));
     }
     Ok(())
@@ -215,17 +209,14 @@ async fn lock_and_verify_settings_tx(
     })
 }
 
-async fn try_resume_or_resend_active_tx(
+async fn resume_or_resend_active_tx(
     tx: &mut Transaction<'_>,
     req: &ClaimInput<'_>,
-    target_env: &str,
-) -> laravel::Result<Option<ClaimedSlot>> {
-    let Some(doc) = lock_active_doc_for_env_tx(tx, req.firm_id, req.invoice_id, target_env).await? else {
-        return Ok(None);
-    };
+    doc: ActiveDocRow,
+) -> laravel::Result<ClaimedSlot> {
     match doc.status.as_str() {
-        "nao_localizada" => Ok(Some(reopen_not_found_with_stored_xml_tx(tx, req, doc).await?)),
-        "preparada" if doc.is_stale => Ok(Some(resume_stale_prepared_tx(tx, req, doc).await?)),
+        "nao_localizada" => reopen_not_found_with_stored_xml_tx(tx, req, doc).await,
+        "preparada" if doc.is_stale => resume_stale_prepared_tx(tx, req, doc).await,
         "enviando" if doc.is_stale => {
             promote_stale_sending_tx(tx, req.firm_id, doc.id, doc.revision).await?;
             Err(invalid(
@@ -277,10 +268,7 @@ async fn reopen_not_found_with_stored_xml_tx(
         || doc.environment != req.settings.environment
         || doc.issuer_cnpj != req.cert_cnpj
     {
-        return Err(invalid(
-            "nfse",
-            "Não é possível reenviar com o mesmo número de DPS após alterar provedor, ambiente ou CNPJ emissor.",
-        ));
+        return Err(invalid("nfse", req.provider.texts().resend_after_change_refused));
     }
     let stored_xml = doc
         .dps_xml_encrypted
@@ -341,7 +329,8 @@ fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml:
 
 /// Resumes a stale `preparada` row (never marked `enviando`): nothing was sent yet, so we refresh
 /// the stored `dps_id`, issuer, taker, and gross amount from today's invoice/settings in the same
-/// transaction before signing (B5, H4-resume).
+/// transaction before signing (B5, H4-resume). The provider follows too: the settings may route the
+/// firm to another authority by now, and every later lookup asks the stored one.
 async fn resume_stale_prepared_tx(
     tx: &mut Transaction<'_>,
     req: &ClaimInput<'_>,
@@ -387,8 +376,8 @@ async fn update_prepared_snapshot_tx(
         .query(
             "UPDATE nfse_documents
              SET dps_id = $1, issuer_cnpj = $2, taker_document_encrypted = $3, service_gross_cents = $4,
-                 issued_by_user_id = $5, certificate_id = $6, revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $7 AND id = $8 AND status = 'preparada' AND revision = $9",
+                 issued_by_user_id = $5, certificate_id = $6, provider = $7, revision = revision + 1, updated_at = NOW()
+             WHERE firm_id = $8 AND id = $9 AND status = 'preparada' AND revision = $10",
         )
         .bind(dps_id)
         .bind(&payload.issuer_cnpj)
@@ -396,6 +385,7 @@ async fn update_prepared_snapshot_tx(
         .bind(payload.service_gross_cents)
         .bind(req.actor_id)
         .bind(req.cert_id)
+        .bind(req.provider.code())
         .bind(req.firm_id)
         .bind(doc.id)
         .bind(doc.revision)

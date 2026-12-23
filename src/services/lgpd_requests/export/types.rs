@@ -27,6 +27,8 @@ pub struct ExportPackage {
     pub watchlist_hits: Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
     pub case_act_explanations: Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
     pub nfse_documents: Vec<ExportedNfseDocument>,
+    /// Billing address and personal-use answer kept for the client's tax notes.
+    pub nfse_client_details: Option<crate::services::nfse::ClientDetails>,
 }
 
 /// Non-secret metadata of electronic service tax notes (NFS-e) linked to the contact's invoices (#439, L3).

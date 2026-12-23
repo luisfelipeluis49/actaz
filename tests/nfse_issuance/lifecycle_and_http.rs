@@ -21,7 +21,7 @@ use crate::common::certs::{TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_
 use crate::common::finance;
 
 pub(super) const TEST_CNPJ: &str = "11222333000181";
-pub(super) const TAKER_CNPJ: &str = "19131243000197";
+pub(super) const TAKER_CNPJ: &str = "99999999000191";
 
 pub(super) struct NfseFixture {
     pub firm: Firm,
@@ -128,6 +128,9 @@ pub(super) fn sao_paulo_simples_settings() -> UpdateNfseSettingsInput {
         ibscbs_cst: None,
         ibscbs_c_class_trib: None,
         iss_rate_bps: Some(0),
+        rps_taxation: None,
+        own_pis_rate_bps: None,
+        own_cofins_rate_bps: None,
         dps_series: Some("00001".to_owned()),
         next_dps_number: None,
     }

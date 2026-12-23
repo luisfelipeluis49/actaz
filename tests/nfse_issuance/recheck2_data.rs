@@ -220,6 +220,8 @@ fn assert_xml_builder_refuses_alphanum() {
             document_digits: ALPHANUM_CNPJ.to_owned(),
             name: "Cliente Alfa".to_owned(),
             email: None,
+            address: None,
+            personal_use: None,
         }),
         national_service_code: "171401".to_owned(),
         municipal_service_code: None,
@@ -252,6 +254,7 @@ fn assert_note_verify_preserves_alphanum_letters() {
         issuer_cnpj: TEST_CNPJ,
         taker_document_digits: Some(ALPHANUM_CNPJ),
         service_gross_cents: 100_000,
+        signed_request_xml: None,
     };
     let exp_diff = ExpectedNoteIdentity {
         taker_document_digits: Some("12XYZ34501DE35"),

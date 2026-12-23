@@ -46,9 +46,11 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         reg_esp_trib: "0".to_owned(),
         taker: Some(TakerData {
             document_kind: "cnpj".to_owned(),
-            document_digits: "19131243000197".to_owned(),
+            document_digits: "99999999000191".to_owned(),
             name: "Cliente Modelo Ltda".to_owned(),
             email: Some("financeiro@cliente.test".to_owned()),
+            address: None,
+            personal_use: None,
         }),
         national_service_code: Some("171401".to_owned()),
         municipal_service_code: None,
@@ -61,6 +63,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         iss_rate_bps: None,
         irrf_cents: 0,
         csrf_cents: 0,
+        municipal_tax: Default::default(),
     }
 }
 
@@ -130,6 +133,7 @@ async fn assert_cancel_and_event_query_round_trip(provider: &SefinNacionalProvid
     let cancel_out = provider
         .cancel_nfse(CancelNfseRequest {
             environment: NfseEnvironment::Homologacao,
+            dps_id: "DPS355030821122233300018100001000000000000001",
             access_key: Some(ACCESS_KEY),
             nfse_number: Some("20260001"),
             issuer_cnpj: TEST_CNPJ,
@@ -146,6 +150,7 @@ async fn assert_cancel_and_event_query_round_trip(provider: &SefinNacionalProvid
     let ev_out = provider
         .query_cancellation_event(QueryCancellationRequest {
             environment: NfseEnvironment::Homologacao,
+            dps_id: "DPS355030821122233300018100001000000000000001",
             access_key: Some(ACCESS_KEY),
             nfse_number: Some("20260001"),
             issuer_cnpj: TEST_CNPJ,
@@ -246,7 +251,7 @@ pub(super) async fn spawn_scripted_sefin_server(
     (port, handle)
 }
 
-fn build_tls_acceptor(ca_der: &[u8], ca_key_pem: &str) -> TlsAcceptor {
+pub(super) fn build_tls_acceptor(ca_der: &[u8], ca_key_pem: &str) -> TlsAcceptor {
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(ca_der.to_vec())).expect("add root");
     let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
@@ -286,7 +291,7 @@ async fn spawn_mock_sefin_server(
     (port, handle)
 }
 
-async fn read_http_request<S: AsyncReadExt + Unpin>(stream: &mut S) -> String {
+pub(super) async fn read_http_request<S: AsyncReadExt + Unpin>(stream: &mut S) -> String {
     let mut data = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {

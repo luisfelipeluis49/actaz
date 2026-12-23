@@ -3,14 +3,12 @@
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 
+use super::contract::ExpectedNoteIdentity;
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
-use super::errors::is_duplicate_rejection_code;
-use super::issuance_finalize::{
-    finalize_authorized, finalize_rejected, finalize_validated_only, mark_identity_conflict, mark_uncertain,
-};
+use super::issuance_finalize::{finalize_authorized, finalize_rejected, finalize_validated_only};
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
-use super::note_verify::{ExpectedNoteIdentity, verify_authorized_note_matches_doc};
+use super::issuance_unsettled::{mark_identity_conflict, mark_uncertain};
 use super::preview::{
     InvoiceForNfse, NfseDocumentSummary, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
     preview_for_invoice, resolved_service_description,
@@ -19,7 +17,6 @@ use super::provider::{
     AuthorizedNote, EmitDpsOutcome, EmitDpsRequest, NfseEmissionPayload, NfseEnvironment, NfseProvider,
     NfseTransportError,
 };
-use super::routing::NfseProviderKind;
 use super::settings::{FirmNfseSettings, get_settings};
 
 /// Snapshot echoed by the human confirmation form to prove it matches the preview shown (H5).
@@ -42,8 +39,7 @@ pub async fn issue_for_invoice(
     confirmation: &PreviewConfirmation,
     provider: &dyn NfseProvider,
 ) -> laravel::Result<NfseDocumentSummary> {
-    let (provider_kind, inv, settings, taker, cert_id, cert_cnpj, loaded_cert) =
-        load_emission_context(firm_id, invoice_id).await?;
+    let (inv, settings, taker, cert_id, cert_cnpj, loaded_cert) = load_emission_context(firm_id, invoice_id).await?;
     let claimed = claim_emission_slot(ClaimInput {
         firm_id,
         invoice_id,
@@ -54,7 +50,6 @@ pub async fn issue_for_invoice(
         settings: &settings,
         taker,
         confirm: confirmation,
-        provider_kind,
         provider,
     })
     .await?;
@@ -69,7 +64,6 @@ async fn load_emission_context(
     firm_id: i64,
     invoice_id: i64,
 ) -> laravel::Result<(
-    NfseProviderKind,
     InvoiceForNfse,
     FirmNfseSettings,
     Option<super::xml::TakerData>,
@@ -77,7 +71,7 @@ async fn load_emission_context(
     String,
     crate::services::certificates::LoadedA1Certificate,
 )> {
-    let provider_kind = ensure_preview_can_issue(firm_id, invoice_id).await?;
+    ensure_preview_can_issue(firm_id, invoice_id).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
     let settings = get_settings(firm_id).await?;
     let taker = load_taker_data(
@@ -89,7 +83,7 @@ async fn load_emission_context(
     .await?;
     let (cert_id, cert_cnpj, loaded_cert) = load_active_firm_certificate(firm_id).await?;
     ensure_cert_matches_settings(&settings, &cert_cnpj)?;
-    Ok((provider_kind, inv, settings, taker, cert_id, cert_cnpj, loaded_cert))
+    Ok((inv, settings, taker, cert_id, cert_cnpj, loaded_cert))
 }
 
 async fn prepare_signed_xml_for_send(
@@ -128,7 +122,13 @@ async fn transmit_claimed_dps(
         .await;
     let outcome = if send_res.is_ok() { "ok" } else { "error" };
     // B5: persist provider outcome BEFORE usage log so an authorized note can never be lost.
-    let save_res = apply_emit_outcome(firm_id, invoice_id, actor_id, claimed, sending_rev, send_res).await;
+    let sent = SentRequest {
+        claimed,
+        sending_rev,
+        signed_xml: &signed_xml,
+        provider,
+    };
+    let save_res = apply_emit_outcome(firm_id, invoice_id, actor_id, &sent, send_res).await;
     best_effort_usage_log(
         firm_id,
         Some(cert_id),
@@ -141,7 +141,7 @@ async fn transmit_claimed_dps(
     save_res
 }
 
-async fn ensure_preview_can_issue(firm_id: i64, invoice_id: i64) -> laravel::Result<NfseProviderKind> {
+async fn ensure_preview_can_issue(firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
     let preview = preview_for_invoice(firm_id, invoice_id).await?;
     if !preview.can_issue {
         let msg = preview
@@ -151,66 +151,76 @@ async fn ensure_preview_can_issue(firm_id: i64, invoice_id: i64) -> laravel::Res
             .unwrap_or_else(|| "Não é possível emitir a NFS-e para esta fatura.".to_owned());
         return Err(invalid("nfse", &msg));
     }
-    preview
-        .route
-        .provider()
-        .ok_or_else(|| invalid("nfse", "Nenhum provedor de NFS-e resolvido para este escritório."))
+    if preview.route.provider().is_none() {
+        return Err(invalid(
+            "nfse",
+            "Nenhum provedor de NFS-e resolvido para este escritório.",
+        ));
+    }
+    Ok(())
+}
+
+/// One transmitted request: its claimed document, the revision it was sent at, and its exact XML.
+struct SentRequest<'a> {
+    claimed: &'a ClaimedSlot,
+    sending_rev: i64,
+    signed_xml: &'a str,
+    provider: &'a dyn NfseProvider,
 }
 
 async fn apply_emit_outcome(
     firm_id: i64,
     invoice_id: i64,
     actor_id: i64,
-    claimed: &ClaimedSlot,
-    sending_rev: i64,
+    sent: &SentRequest<'_>,
     res: Result<EmitDpsOutcome, NfseTransportError>,
 ) -> laravel::Result<()> {
+    let (claimed, rev, provider) = (sent.claimed, sent.sending_rev, sent.provider);
+    let doc_id = claimed.doc_id;
     match res {
         Ok(EmitDpsOutcome::Authorized(note)) => {
-            let expected = expected_from_claimed(claimed);
+            let expected = expected_from_claimed(claimed, sent.signed_xml);
+            let env = claimed.environment.as_str();
             verify_and_finalize_authorized(
-                firm_id,
-                invoice_id,
-                claimed.doc_id,
-                sending_rev,
-                &claimed.environment,
-                actor_id,
-                &expected,
-                &note,
+                firm_id, invoice_id, doc_id, rev, env, actor_id, &expected, &note, provider,
             )
             .await
         }
         Ok(EmitDpsOutcome::ValidatedOnly { summary, raw_xml }) => {
-            finalize_validated_only(firm_id, claimed.doc_id, sending_rev, actor_id, &summary, &raw_xml).await
+            finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, &raw_xml).await
         }
-        Ok(EmitDpsOutcome::Rejected { code, .. }) if is_duplicate_rejection_code(&code) => {
-            mark_duplicate_uncertain(firm_id, claimed.doc_id, sending_rev, actor_id, &code).await
+        Ok(EmitDpsOutcome::Rejected { code, message }) => apply_refusal(firm_id, actor_id, sent, &code, &message).await,
+        Err(NfseTransportError::UnclearReply { code, message }) => {
+            mark_uncertain(firm_id, doc_id, rev, actor_id, Some(&code), Some(&message)).await
         }
-        Ok(EmitDpsOutcome::Rejected { code, message }) => {
-            finalize_rejected(firm_id, claimed.doc_id, sending_rev, actor_id, &code, &message).await
-        }
-        Err(_) => mark_uncertain(firm_id, claimed.doc_id, sending_rev, actor_id, None, None).await,
+        Err(_) => mark_uncertain(firm_id, doc_id, rev, actor_id, None, None).await,
     }
 }
 
-fn expected_from_claimed(claimed: &ClaimedSlot) -> ExpectedNoteIdentity<'_> {
+/// A refusal that means "this document already exists" is unclear, because our own note may be there.
+async fn apply_refusal(
+    firm_id: i64,
+    actor_id: i64,
+    sent: &SentRequest<'_>,
+    code: &str,
+    message: &str,
+) -> laravel::Result<()> {
+    let (doc_id, rev, provider) = (sent.claimed.doc_id, sent.sending_rev, sent.provider);
+    if provider.is_duplicate_rejection_code(code) {
+        let text = provider.texts().duplicate_document;
+        return mark_uncertain(firm_id, doc_id, rev, actor_id, Some(code), Some(text)).await;
+    }
+    finalize_rejected(firm_id, doc_id, rev, actor_id, code, message, provider).await
+}
+
+fn expected_from_claimed<'a>(claimed: &'a ClaimedSlot, signed_xml: &'a str) -> ExpectedNoteIdentity<'a> {
     ExpectedNoteIdentity {
         dps_id: &claimed.dps_id,
         issuer_cnpj: &claimed.issuer_cnpj,
         taker_document_digits: claimed.taker_document_digits.as_deref(),
         service_gross_cents: claimed.service_gross_cents,
+        signed_request_xml: Some(signed_xml),
     }
-}
-
-async fn mark_duplicate_uncertain(
-    firm_id: i64,
-    doc_id: i64,
-    sending_rev: i64,
-    actor_id: i64,
-    code: &str,
-) -> laravel::Result<()> {
-    let msg = "A autoridade informou que este identificador já existe. Consulte o resultado para recuperar a nota.";
-    mark_uncertain(firm_id, doc_id, sending_rev, actor_id, Some(code), Some(msg)).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -223,11 +233,22 @@ pub(super) async fn verify_and_finalize_authorized(
     actor_id: i64,
     expected: &ExpectedNoteIdentity<'_>,
     note: &AuthorizedNote,
+    provider: &dyn NfseProvider,
 ) -> laravel::Result<()> {
-    if let Err(conflict) = verify_authorized_note_matches_doc(note, expected) {
-        return mark_identity_conflict(firm_id, doc_id, expected_rev, actor_id, note, &conflict).await;
+    if let Err(conflict) = provider.verify_authorized_note(note, expected) {
+        return mark_identity_conflict(firm_id, doc_id, expected_rev, actor_id, note, &conflict, provider).await;
     }
-    finalize_authorized(firm_id, invoice_id, doc_id, expected_rev, environment, actor_id, note).await
+    finalize_authorized(
+        firm_id,
+        invoice_id,
+        doc_id,
+        expected_rev,
+        environment,
+        actor_id,
+        note,
+        provider,
+    )
+    .await
 }
 
 pub(super) async fn best_effort_usage_log(
@@ -313,6 +334,7 @@ pub(super) fn build_emission_payload(
         iss_rate_bps,
         irrf_cents: inv.irrf_cents,
         csrf_cents: inv.csrf_cents,
+        municipal_tax: settings.municipal_tax(),
     })
 }
 
