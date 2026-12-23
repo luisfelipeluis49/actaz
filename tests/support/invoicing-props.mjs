@@ -11,8 +11,8 @@ export function invoicingProps(overrides = {}) {
         today: '2026-12-22',
         legal_form: 'sociedade',
         tax_regime: 'lucro_presumido',
-        iss_retention_bps: 0,
-        iss_fixo: false,
+        iss_settings: { iss_rate_bps: null, iss_withheld: false, iss_fixo: false },
+        iss_rate_options: [],
         filters: { status: null, client_id: null, month: null },
         nfse_settings: {
             firm_id: 1,
@@ -73,6 +73,7 @@ export const EMITTED_INVOICE = {
     gross_cents: '100000',
     expense_cents: '0',
     irrf_cents: '0',
+    csll_cents: '0',
     csrf_cents: '0',
     iss_cents: '0',
     net_cents: '100000',

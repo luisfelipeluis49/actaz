@@ -30,6 +30,8 @@ export type Invoice = {
     gross_cents: string;
     expense_cents: string;
     irrf_cents: string;
+    /** `null` when it was not calculated. */
+    csll_cents: string | null;
     csrf_cents: string;
     iss_cents: string;
     net_cents: string;
@@ -48,11 +50,18 @@ export type DraftItem = {
 };
 export type WithholdingPreview = {
     gross_cents: string;
-    irrf_cents: string;
-    csrf_cents: string;
-    iss_cents: string;
-    net_cents: string;
+    irrf_cents: string | null;
+    /** `null` when it is not calculated. */
+    csll_cents: string | null;
+    iss_cents: string | null;
+    net_cents: string | null;
+    /** What must be answered before the draft can be issued. */
+    missing_answer: string | null;
+    /** First day from which PIS, COFINS and CSLL are calculated, while it is still to come. */
+    contributions_from: string | null;
 };
+/** The one ISS rate of the firm, for the invoice and the note. */
+export type IssSettings = { iss_rate_bps: number | null; iss_withheld: boolean; iss_fixo: boolean };
 export type InvoicingCategory = { id: number; code: string; name: string; nature: string; active: boolean };
 export type RestrictedRow = {
     client_id: number;
@@ -210,8 +219,11 @@ export type NfsePreview = {
     expense_excluded_cents: string;
     iss_cents: string;
     irrf_cents: string;
+    csll_cents: string;
     csrf_cents: string;
     net_cents: string;
+    /** False when nothing says how much CSLL the client withholds. */
+    contributions_calculated: boolean;
     /** Present when the issuer states CBS and IBS apart from the service. */
     fee_split: NfseFeeSplit | null;
     provider_lines: { label: string; value: string }[];

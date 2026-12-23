@@ -21,7 +21,6 @@ export const nfseTaxText = {
         confirm: 'Confirmo, como administrador, que o escritório cumpre os cinco requisitos.',
         confirmed: (date: string) => `Requisitos confirmados em ${date}.`,
     },
-    issRateHint: 'O ActaZ usa esta alíquota para separar CBS e IBS do valor combinado. Use a da prefeitura.',
     simples: {
         title: 'Simples Nacional a partir de 2027',
         note: 'O ActaZ ainda não emite notas de escritórios do Simples: falta o governo publicar o layout com os campos de IBS e CBS.',

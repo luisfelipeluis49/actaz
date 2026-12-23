@@ -15,8 +15,9 @@ type Invoice = {
     gross_cents: string;
     expense_cents: string;
     irrf_cents: string;
+    /** `null` when it was not calculated. */
+    csll_cents: string | null;
     csrf_cents: string;
-    csrf_cumulative_cents: string;
     iss_cents: string;
     net_cents: string;
     nsfe_number: string | null;
@@ -75,6 +76,11 @@ function InvoiceNotices({ invoice }: { invoice: Invoice }) {
             {invoice.public_body_payer && (
                 <p role="status" className={noticeClass}>
                     {text.publicPayerClientNotice}
+                </p>
+            )}
+            {invoice.csll_cents === null && (
+                <p role="status" className={noticeClass}>
+                    {text.contributionsNotCalculated}
                 </p>
             )}
             {invoice.autonomous && (
@@ -164,6 +170,13 @@ function ServicesTable({ items }: { items: Item[] }) {
     );
 }
 
+/** An old invoice has PIS, COFINS and CSLL in one amount. */
+function ContributionRow({ invoice }: { invoice: Invoice }) {
+    if (invoice.csrf_cents !== '0') return <Row label={text.csrfWithheld} value={`− ${money(invoice.csrf_cents)}`} />;
+    if (invoice.csll_cents === null) return null;
+    return <Row label={text.csllWithheld} value={`− ${money(invoice.csll_cents)}`} />;
+}
+
 function TaxSummary({ invoice }: { invoice: Invoice }) {
     return (
         <section aria-labelledby="tax-summary-title" className="mt-6 ml-auto max-w-[420px]">
@@ -173,8 +186,7 @@ function TaxSummary({ invoice }: { invoice: Invoice }) {
             <dl>
                 <Row label={text.feeGrossAmount} value={money(invoice.gross_cents)} />
                 <Row label={text.irrfWithheld} value={`− ${money(invoice.irrf_cents)}`} />
-                <Row label={text.csrfMonthly} value={money(invoice.csrf_cumulative_cents)} />
-                <Row label={text.csrfThisInvoice} value={`− ${money(invoice.csrf_cents)}`} />
+                <ContributionRow invoice={invoice} />
                 <Row label={text.issWithheld} value={`− ${money(invoice.iss_cents)}`} />
                 <Row label={text.reimbursementSubtotalAmount} value={money(invoice.expense_cents)} />
                 {invoice.status === 'cancelada' ? (
