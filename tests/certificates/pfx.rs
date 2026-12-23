@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::services::certificates::{
-    CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES, SecretBytes, SecretKey32,
-    mtls_client_builder, sign_cms_detached_at,
+    CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES, MAX_PFX_WAITERS,
+    PfxOpenGate, SecretBytes, SecretKey32, mtls_client_builder, sign_cms_detached_at,
 };
 use laravel::http::client::reqwest;
 use laravel::time::Timestamp;
@@ -20,8 +20,14 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use crate::common::certs::{
-    TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_localhost_server_cert, generate_mismatched_key_pfx,
-    generate_pfx, generate_pfx_with_high_mac_iters, generate_pfx_with_scrypt_kdf,
+    TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_ecnpj_pfx_with_iters, generate_localhost_server_cert,
+    generate_mismatched_key_pfx, generate_pfx, generate_pfx_with_high_mac_iters, generate_pfx_with_scrypt_kdf,
+};
+
+use super::pfx_fixtures::{
+    pfx_exceeding_cumulative_budget, pfx_with_expensive_bag_inside_cheap_encrypted_data, pfx_with_pbes1_iters,
+    pfx_with_pbkdf2_iters, pfx_with_secret_bag_inside_cheap_encrypted_data, pfx_with_top_level_secret_bag,
+    scrambled_3_cert_chain_pfx,
 };
 
 pub(super) fn fixed_now() -> Timestamp {
@@ -157,6 +163,113 @@ async fn pre_kdf_guard_refuses_scrypt_high_iterations_key_mismatch_and_multibyte
         open_test_pfx(generate_pfx(bad_utf8).pfx_bytes, "pw").await.unwrap_err(),
         CertificateError::NotIcpBrasil(IcpBrasilViolation::MissingTaxIdExtension)
     );
+}
+
+#[tokio::test]
+async fn opens_normal_pfx_across_brazilian_ca_and_openssl_iteration_counts() {
+    for iters in [1, 1024, 2048, 10_000, 100_000] {
+        let bytes = generate_ecnpj_pfx_with_iters("11222333000181", "CaIter#2026", iters, iters);
+        let loaded = open_test_pfx(bytes, "CaIter#2026")
+            .await
+            .unwrap_or_else(|e| panic!("expected valid PFX at {iters} iterations, got {e:?}"));
+        assert_eq!(loaded.info().cnpj(), Some("11222333000181"));
+    }
+}
+
+#[tokio::test]
+async fn refuses_pbkdf2_pbes1_cumulative_limits_secret_bag_and_nested_encrypted_bypasses() {
+    assert_eq!(
+        open_test_pfx(pfx_with_pbkdf2_iters(350_000), "pw").await.unwrap_err(),
+        CertificateError::ExcessiveKdfWork
+    );
+    assert_eq!(
+        open_test_pfx(pfx_with_pbes1_iters(350_000), "pw").await.unwrap_err(),
+        CertificateError::ExcessiveKdfWork
+    );
+    assert_eq!(
+        open_test_pfx(pfx_exceeding_cumulative_budget("pw"), "pw")
+            .await
+            .unwrap_err(),
+        CertificateError::ExcessiveKdfWork
+    );
+    assert_eq!(
+        open_test_pfx(pfx_with_top_level_secret_bag(), "pw").await.unwrap_err(),
+        CertificateError::UnsupportedPfxAlgorithm
+    );
+    assert_eq!(
+        open_test_pfx(pfx_with_expensive_bag_inside_cheap_encrypted_data("pw"), "pw")
+            .await
+            .unwrap_err(),
+        CertificateError::ExcessiveKdfWork
+    );
+    assert_eq!(
+        open_test_pfx(pfx_with_secret_bag_inside_cheap_encrypted_data("pw"), "pw")
+            .await
+            .unwrap_err(),
+        CertificateError::UnsupportedPfxAlgorithm
+    );
+}
+
+#[tokio::test]
+async fn orders_chain_leaf_to_root_and_omits_unrelated_certificates() {
+    let fixture = scrambled_3_cert_chain_pfx("11222333000181", "Chain#2026");
+    let loaded = open_test_pfx(fixture.pfx_bytes, "Chain#2026").await.expect("open");
+    assert_eq!(
+        loaded.info().chain_der,
+        vec![fixture.intermediate_der, fixture.root_der]
+    );
+    assert!(!loaded.info().chain_der.contains(&fixture.unrelated_der));
+}
+
+async fn open_on_gate(
+    gate: Arc<PfxOpenGate>,
+    bytes: Vec<u8>,
+    pw: &'static str,
+) -> Result<LoadedA1Certificate, CertificateError> {
+    LoadedA1Certificate::open_async_with_gate(
+        &gate,
+        SecretBytes::new(bytes),
+        SecretBytes::from_string(pw.to_owned()),
+        fixed_now(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn cancellation_keeps_owned_permit_held_and_waiter_cap_returns_busy() {
+    let gate = Arc::new(PfxOpenGate::new(MAX_PFX_WAITERS));
+    // 250k MAC + 250k enc is within 300k/600k limits yet keeps spawn_blocking occupied long enough to test abort.
+    let slow_pfx = generate_ecnpj_pfx_with_iters("11222333000181", "Slow#2026", 250_000, 250_000);
+    let first = tokio::spawn(open_on_gate(Arc::clone(&gate), slow_pfx.clone(), "Slow#2026"));
+    for _ in 0..50 {
+        if gate.is_busy() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(gate.is_busy(), "first task should hold the single PFX permit");
+    first.abort();
+    let _ = first.await;
+    assert!(
+        gate.is_busy(),
+        "owned permit must stay held inside spawn_blocking after caller future is cancelled"
+    );
+
+    let mut waiters = Vec::new();
+    for _ in 0..(MAX_PFX_WAITERS + 3) {
+        waiters.push(tokio::spawn(open_on_gate(
+            Arc::clone(&gate),
+            slow_pfx.clone(),
+            "WrongPw",
+        )));
+    }
+    let mut saw_busy = false;
+    for handle in waiters {
+        if matches!(handle.await.expect("join"), Err(CertificateError::Busy)) {
+            saw_busy = true;
+        }
+    }
+    assert!(saw_busy, "excess concurrent callers must fail fast with Busy");
 }
 
 #[tokio::test]

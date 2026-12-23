@@ -43,6 +43,7 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/titulos/{id}/encargos", save_title_charges);
     route.get("/erp/financeiro/titulos/{id}/encargos", preview_title_charges);
     route.post("/erp/financeiro/titulos/{id}/lembretes", save_title_reminders);
+    route.patch("/erp/financeiro/lembretes/configuracoes", update_reminder_settings);
     route.get("/erp/financeiro/titulos.csv", export_titles);
     route.post("/erp/financeiro/titulos", create_title);
     route.post("/erp/financeiro/titulos/{id}/baixas", settle_title);

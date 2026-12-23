@@ -161,6 +161,8 @@ pub struct Firm {
     pub mcp_enabled_at: Option<Timestamp>,
     #[default]
     pub mcp_enabled_by: Option<i64>,
+    #[default]
+    pub collection_reminders_auto_send: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -65,6 +65,9 @@ pub(crate) fn find_unique_target_element<'a, 'input>(
     let mut found: Option<Node<'a, 'input>> = None;
     let mut total_matches = 0usize;
     for node in doc.descendants().filter(Node::is_element) {
+        if has_conflicting_xml_id(node, target_id) {
+            return Err(CertificateError::DuplicateXmlId);
+        }
         let count = count_unnamespaced_id_matches(node, target_id);
         if count > 0 {
             total_matches += count;
@@ -78,6 +81,19 @@ pub(crate) fn find_unique_target_element<'a, 'input>(
         1 => Ok(found.expect("single match")),
         _ => Err(CertificateError::DuplicateXmlId),
     }
+}
+
+fn has_conflicting_xml_id(node: Node<'_, '_>, target_id: &str) -> bool {
+    node.attributes()
+        .any(|attr| attr.namespace() == Some(XML_NS) && attr.name() == "id" && attr.value() == target_id)
+}
+
+/// Returns any unnamespaced `Id`/`ID`/`id` values declared directly on `node`.
+pub(crate) fn unnamespaced_id_values<'a>(node: Node<'a, 'a>) -> Vec<&'a str> {
+    node.attributes()
+        .filter(|attr| attr.namespace().is_none() && matches!(attr.name(), "Id" | "ID" | "id"))
+        .map(|attr| attr.value())
+        .collect()
 }
 
 pub(crate) fn expected_reference_uri(target_id: &str) -> String {

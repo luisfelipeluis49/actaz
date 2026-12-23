@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::c14n::{
     canonicalize_node, expected_reference_uri, find_direct_signature_for_uri, find_unique_target_element,
-    parse_xml_safe,
+    parse_xml_safe, unnamespaced_id_values,
 };
 use super::error::CertificateError;
 use super::pfx::LoadedA1Certificate;
@@ -104,7 +104,7 @@ fn resolve_insertion_offset(
     expected_uri: &str,
 ) -> Result<usize, CertificateError> {
     if target == doc.root_element() {
-        if find_direct_signature_for_uri(target, expected_uri).is_some() {
+        if root_already_signed(target, expected_uri) {
             return Err(CertificateError::AlreadySigned);
         }
         return root_closing_tag_offset(xml, target.range().end);
@@ -115,6 +115,19 @@ fn resolve_insertion_offset(
         return Err(CertificateError::AlreadySigned);
     }
     Ok(target.range().end)
+}
+
+fn root_already_signed(root: Node<'_, '_>, expected_uri: &str) -> bool {
+    if find_direct_signature_for_uri(root, expected_uri).is_some() || find_direct_signature_for_uri(root, "").is_some()
+    {
+        return true;
+    }
+    if expected_uri.is_empty() {
+        return unnamespaced_id_values(root)
+            .into_iter()
+            .any(|id| find_direct_signature_for_uri(root, &format!("#{id}")).is_some());
+    }
+    false
 }
 
 fn compute_digest_b64(bytes: &[u8], algorithm: XmlSignatureAlgorithm) -> String {

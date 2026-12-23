@@ -121,7 +121,8 @@ async fn assert_default_schedule_and_validation(firm: &Firm, admin: &User, title
         .scalar::<i64>()
         .await?
         .unwrap();
-    assert_eq!(defaults, 10);
+    // 5 e-mail offsets (D-2..D+30) + 1 WhatsApp offset (D-2 only, per ADR 0057 / #437).
+    assert_eq!(defaults, 6);
     assert_invalid_offsets_rejected(firm, admin, title_id).await;
     let offsets = [-2, 3, 7, 15, 30];
     let channels = vec!["email".to_owned()];
@@ -316,9 +317,10 @@ async fn assert_case_outbox_is_redacted(
         .select_one_as::<(i64,i64,String,String,String,String)>()
         .await?
         .unwrap();
+    // `case_title` was due 2027-02-08 (30 days before 2027-03-10), so sweep records it as backlog_expirado (#437).
     assert_eq!(
         (outbox.0, outbox.1, outbox.2.as_str(), outbox.5.as_str()),
-        (case_title, private_contact, "email", "pendente")
+        (case_title, private_contact, "email", "cancelado")
     );
     assert!(outbox.3.contains(&case_title.to_string()));
     assert!(outbox.3.contains("Ref. 02/2027"));
@@ -374,7 +376,16 @@ async fn assert_outbox_totals(firm: &Firm, title_id: i64) -> laravel::Result<()>
             .unwrap(),
         10
     );
-    assert_eq!(query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id} AND status='pendente'").scalar::<i64>().await?.unwrap(), 5);
+    // Only the D+30 reminder (due 2027-03-10) is within the 48-business-hour window; D-2..D+15 expire as backlog_expirado.
+    assert_eq!(
+        query!(
+            "SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id} AND status='pendente'"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap(),
+        1
+    );
     Ok(())
 }
 

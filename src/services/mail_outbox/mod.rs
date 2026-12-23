@@ -3,7 +3,7 @@
 mod delivery;
 mod rotation;
 
-pub use delivery::{DeliveryReport, deliver_batch};
+pub use delivery::{ClaimedRow, DeliveryReport, claim_rows, deliver_batch, deliver_one};
 pub use rotation::rotate_encrypted_fields;
 
 use laravel::crypt;
@@ -15,12 +15,14 @@ pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_PROCESSING: &str = "processing";
 pub const STATUS_SENT: &str = "sent";
 pub const STATUS_FAILED: &str = "failed";
+pub const STATUS_CANCELLED: &str = "cancelled";
 
 pub const CATEGORY_NOTIFICATION: &str = "notification";
 pub const CATEGORY_NOTIFICATION_DIGEST: &str = "notification_digest";
 pub const CATEGORY_PORTAL_LOGIN: &str = "portal_login";
 pub const CATEGORY_PORTAL_DOCUMENT_REQUEST: &str = "portal_document_request";
 pub const CATEGORY_SCHEDULED_REPORT: &str = "scheduled_report";
+pub const CATEGORY_COLLECTION_REMINDER: &str = "collection_reminder";
 
 pub const DEFAULT_MAX_ATTEMPTS: i32 = 5;
 

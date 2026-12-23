@@ -250,6 +250,16 @@ async fn initialize_receivable_collection(
     let Some(contact_id) = contact_id else {
         return Ok(());
     };
+    insert_default_reminders_tx(tx, firm_id, title_id, due_on, contact_id).await
+}
+
+async fn insert_default_reminders_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    due_on: laravel::time::civil::Date,
+    contact_id: i64,
+) -> laravel::Result<()> {
     let (status, channels, timezone) = reminder_destinations_tx(tx, firm_id, contact_id).await?;
     for offset in crate::services::finance_collection::DEFAULT_REMINDER_OFFSETS {
         let reminder_date = crate::services::finance_collection::next_reminder_date(
@@ -258,6 +268,9 @@ async fn initialize_receivable_collection(
                 .map_err(|_| laravel::abort(500))?,
         );
         for channel in &channels {
+            if *channel == "whatsapp" && offset > 0 {
+                continue;
+            }
             let reminder = Reminder {
                 offset,
                 channel,

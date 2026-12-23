@@ -1,13 +1,15 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { collectionText } from '../../../../i18n/finance-collection';
 import { Lively } from '../../../motion';
-import { Button, FormField, Input, Select } from '../../../ui';
+import { Button, FormField, Input, Notice, Select } from '../../../ui';
 import { CloseIcon } from '../../../ui/icons';
 import { FormDialog, WIDE } from '../forms/FormDialog';
 import { staying } from '../forms/staying';
 import type { FinanceTitle, Reminder } from '../titles-types';
 import { dayLabel, MAX_DISTANCE, MAX_REMINDERS, USUAL_DAYS, withDay, zonesWith } from './reminder-days';
+import { ReminderStatusList } from './ReminderStatusList';
 
 type RemindersData = { offsets: number[]; channels: string[]; timezone: string };
 type RemindersForm = InertiaFormProps<RemindersData>;
@@ -22,11 +24,12 @@ function usualChannels(title: FinanceTitle): string[] {
 }
 
 function useReminders(title: FinanceTitle, saved: Reminder[], onSaved: () => void) {
-    const days = saved.reduce<number[]>((all, { offset_days: day }) => withDay(all, day), []);
+    const active = saved.filter((reminder) => reminder.active);
+    const days = active.reduce<number[]>((all, { offset_days: day }) => withDay(all, day), []);
     const form = useForm<RemindersData>({
         offsets: days.length ? days : USUAL_DAYS,
-        channels: saved.length ? [...new Set(saved.map(({ channel }) => channel))] : usualChannels(title),
-        timezone: saved[0]?.timezone ?? 'America/Sao_Paulo',
+        channels: active.length ? [...new Set(active.map(({ channel }) => channel))] : usualChannels(title),
+        timezone: active[0]?.timezone ?? saved[0]?.timezone ?? 'America/Sao_Paulo',
     });
     const submit = () => {
         /* Without days there is nothing to send, and the server clears the reminders. */
@@ -118,6 +121,9 @@ function Channels({ form }: { form: RemindersForm }) {
                     </label>
                 ))}
             </div>
+            {channels.includes('whatsapp') && (
+                <p className="mt-2 text-xs text-foreground-muted">{collectionText.whatsappDueDateOnlyHint}</p>
+            )}
         </fieldset>
     );
 }
@@ -155,10 +161,15 @@ function Days({ form }: { form: RemindersForm }) {
     );
 }
 
-type RemindersProps = { title: FinanceTitle; reminders: Reminder[]; onClose: () => void };
+type RemindersProps = {
+    title: FinanceTitle;
+    reminders: Reminder[];
+    autoSendEnabled: boolean;
+    onClose: () => void;
+};
 
 /** When and how the client is reminded of a receivable. */
-export function RemindersDialog({ title, reminders, onClose }: RemindersProps) {
+export function RemindersDialog({ title, reminders, autoSendEnabled, onClose }: RemindersProps) {
     const saved = reminders.filter(({ title_id: id }) => id === title.id);
     const { form, submit } = useReminders(title, saved, onClose);
     const { timezone } = form.data;
@@ -171,6 +182,13 @@ export function RemindersDialog({ title, reminders, onClose }: RemindersProps) {
             onClose={onClose}
             submitLabel="Salvar lembretes"
         >
+            {!autoSendEnabled && (
+                <div className={WIDE}>
+                    <Notice tone="warning" title={collectionText.autoSendOffTitle}>
+                        <p className="mt-0.5 text-xs">{collectionText.autoSendOffDescription}</p>
+                    </Notice>
+                </div>
+            )}
             <Days form={form} />
             <Channels form={form} />
             <FormField label="Horário do cliente" hint="Sai às 9h, em dia útil." error={form.errors.timezone}>
@@ -181,6 +199,11 @@ export function RemindersDialog({ title, reminders, onClose }: RemindersProps) {
                 />
             </FormField>
             <MissingContact title={title} saved={saved} />
+            {saved.length > 0 && (
+                <div className={`${WIDE} border-t border-border pt-3`}>
+                    <ReminderStatusList reminders={saved} />
+                </div>
+            )}
         </FormDialog>
     );
 }

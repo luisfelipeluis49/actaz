@@ -68,10 +68,11 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     let categories = finance::categories(ctx.firm.id).await?;
     let settlements = finance::title_settlements(ctx.firm.id, kind).await?;
     let charge_settings = finance_collection::charge_settings(ctx.firm.id).await?;
-    let reminders = finance_collection::reminders_for_titles(ctx.firm.id).await?;
+    let reminders = visible_reminders(ctx.firm.id, &titles).await?;
     let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
     let preview_date = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let (open_total, overdue_total, paid_total) = title_totals(&titles, &settlements)?;
+    let collection_reminders_auto_send = ctx.firm.collection_reminders_auto_send;
     Ok(inertia::render(
         "Erp/Finance/Titles",
         props! {
@@ -85,6 +86,7 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
             settlements => settlements,
             charge_settings => charge_settings,
             reminders => reminders,
+            collection_reminders_auto_send => collection_reminders_auto_send,
             charge_previews => charge_previews,
             preview_date => preview_date,
             collection_note => "Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados (CED arts. 52–54). Antes de cobrança judicial, é necessário renunciar ao mandato.",
@@ -94,6 +96,20 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Excludes reminders belonging to titles masked as restricted sealed cases.
+async fn visible_reminders(
+    firm_id: i64,
+    titles: &[finance::FinanceTitle],
+) -> laravel::Result<Vec<finance_collection::ReminderRow>> {
+    let mut reminders = finance_collection::reminders_for_titles(firm_id).await?;
+    reminders.retain(|reminder| {
+        titles
+            .iter()
+            .any(|t| t.id == reminder.title_id && t.case_reference.as_deref() != Some("Processo restrito"))
+    });
+    Ok(reminders)
 }
 
 /// Charge previews are only computed for receivables.

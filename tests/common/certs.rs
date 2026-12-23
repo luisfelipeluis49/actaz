@@ -107,7 +107,10 @@ pub fn generate_pfx_with_scrypt_kdf() -> Vec<u8> {
     let enc_scheme = der_wrap(0x30, &oid_data);
     let pbes2_params = der_wrap(0x30, &[kdf_alg, enc_scheme].concat());
     let content_alg = der_wrap(0x30, &[oid_pbes2, pbes2_params].concat());
-    let eci = der_wrap(0x30, &[oid_data.clone(), content_alg].concat());
+    let eci = der_wrap(
+        0x30,
+        &[oid_data.clone(), content_alg, der_wrap(0x80, &[0u8; 16])].concat(),
+    );
     let enc_data = der_wrap(0x30, &[vec![0x02, 0x01, 0x00], eci].concat());
     let bag_ci = der_wrap(0x30, &[oid_enc, der_wrap(0xA0, &enc_data)].concat());
     let auth_safe_bytes = der_wrap(0x30, &bag_ci);
@@ -118,16 +121,56 @@ pub fn generate_pfx_with_scrypt_kdf() -> Vec<u8> {
     der_wrap(0x30, &[vec![0x02, 0x01, 0x03], auth_safe_ci].concat())
 }
 
-/// Builds a minimal ASN.1 DER PFX whose MacData declares `iterations` (e.g. 1,000,000) to test pre-KDF rejection.
+/// Builds a minimal canonical-DER PFX whose MacData declares `iterations` (e.g. 1,000,000).
 pub fn generate_pfx_with_high_mac_iters(iterations: u32) -> Vec<u8> {
     let oid_data = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.1").to_der().unwrap();
+    let oid_sha256 = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1").to_der().unwrap();
     let empty_safe = der_wrap(0x30, &[]);
     let auth_safe_ci = der_wrap(0x30, &[oid_data, der_wrap(0xA0, &der_wrap(0x04, &empty_safe))].concat());
-    let digest_info = der_wrap(0x30, &[]);
+    let alg_id = der_wrap(0x30, &oid_sha256);
+    let digest = der_wrap(0x04, &[0u8; 32]);
+    let digest_info = der_wrap(0x30, &[alg_id, digest].concat());
     let salt = der_wrap(0x04, b"12345678");
-    let iters = der_wrap(0x02, &iterations.to_be_bytes());
+    let iters = u64::from(iterations).to_der().unwrap();
     let mac_data = der_wrap(0x30, &[digest_info, salt, iters].concat());
     der_wrap(0x30, &[vec![0x02, 0x01, 0x03], auth_safe_ci, mac_data].concat())
+}
+
+/// Generates a valid e-CNPJ PFX with caller-chosen MAC and encryption iteration counts.
+pub fn generate_ecnpj_pfx_with_iters(cnpj: &str, password: &str, mac_iters: u32, enc_iters: u32) -> Vec<u8> {
+    let keys = cached_rsa_keys();
+    let ca_key_pair = KeyPair::from_pem(&keys.ca_key_pem).expect("ca keypair");
+    let ca_params = build_ca_params();
+    let ca_cert = ca_params.self_signed(&ca_key_pair).expect("ca self signed");
+    let issuer = Issuer::new(ca_params, ca_key_pair);
+    let leaf_key_pair = KeyPair::from_pem(&keys.leaf_key_pem).expect("leaf keypair");
+    let leaf_params = build_leaf_params(&TestCertSpec {
+        common_name: "ESCRITORIO MODELO ADVOGADOS",
+        tax_id_ext: Some(TaxIdExt::Cnpj(cnpj)),
+        not_before: (2026, 1, 1),
+        not_after: (2028, 12, 31),
+        is_ca: false,
+        digital_signature: true,
+        legacy_pbes1: false,
+        password,
+    });
+    let leaf_cert = leaf_params.signed_by(&leaf_key_pair, &issuer).expect("sign leaf");
+    let key = PrivateKey::from_der(&keys.leaf_key_der).expect("p12 key");
+    let chain = PrivateKeyChain::new(
+        b"iter-key-id".to_vec(),
+        key,
+        vec![
+            P12Cert::from_der(leaf_cert.der().as_ref()).expect("leaf"),
+            P12Cert::from_der(ca_cert.der().as_ref()).expect("ca"),
+        ],
+    );
+    let mut ks = KeyStore::new();
+    ks.add_entry("actaz-iter", KeyStoreEntry::PrivateKeyChain(chain));
+    ks.writer(password)
+        .encryption_iterations(enc_iters)
+        .mac_iterations(mac_iters)
+        .write()
+        .expect("write pfx")
 }
 
 pub fn generate_ecnpj_pfx(cnpj: &str, password: &str) -> GeneratedPfx {
