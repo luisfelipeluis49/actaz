@@ -10,6 +10,7 @@ use super::refusals::{is_cancellation_refusal, is_issue_refusal};
 use super::rps_key::RpsKey;
 
 const NOTE_NOT_FOUND: &str = "1106";
+const UNREADABLE_NOTE: &str = "A prefeitura localizou uma nota, mas o ActaZ não conseguiu ler a resposta.";
 /// The city cancelled the note of an earlier sending of the same RPS and issued another one.
 const EARLIER_NOTE_REPLACED: &str = "217";
 const MAX_CODE_CHARS: usize = 16;
@@ -83,22 +84,30 @@ impl LotReply {
         {
             return Ok(LotOutcome::Refused(refusal));
         }
-        if let Some(alert) = self.header.alerts.iter().find(|a| a.code == EARLIER_NOTE_REPLACED) {
-            return Err(alert.as_unclear());
-        }
-        let ([(issued_key, number)], true, true) = (
-            self.issued.as_slice(),
-            self.header.success,
-            self.header.errors.is_empty(),
-        ) else {
-            return Err(self
+        let replaced = self.header.alerts.iter().find(|a| a.code == EARLIER_NOTE_REPLACED);
+        let settled = self.header.success && self.header.errors.is_empty() && replaced.is_none();
+        match (self.issued.as_slice(), replaced) {
+            ([(issued_key, number)], _) if settled && issued_key == key => Ok(LotOutcome::Issued(*number)),
+            ([], None) => Err(self
                 .header
-                .unclear("A prefeitura não confirmou se emitiu a nota deste RPS."));
-        };
-        if issued_key != key {
-            return Err(self.header.unclear("A prefeitura respondeu com a nota de outro RPS."));
+                .unclear("A prefeitura não confirmou se emitiu a nota deste RPS.")),
+            (_, Some(alert)) => Err(self.named_note(&format!(
+                "A prefeitura avisou que substituiu uma nota anterior deste RPS (alerta {}): {}",
+                alert.code, alert.text
+            ))),
+            _ => Err(self.named_note(
+                "A prefeitura informou uma nota na resposta ao envio, mas não confirmou que ela é deste RPS.",
+            )),
         }
-        Ok(LotOutcome::Issued(*number))
+    }
+
+    /// The answer is not a clear "issued", yet it speaks of a note, so a note exists.
+    fn named_note(&self, message: &str) -> NfseTransportError {
+        let number = match self.issued.as_slice() {
+            [(_, number)] => Some(*number),
+            _ => None,
+        };
+        note_seen(number, message)
     }
 }
 
@@ -107,7 +116,7 @@ impl LookupReply {
         let doc = parse_document(xml, "RetornoConsulta")?;
         let header = Header::read(doc.root_element())?;
         let notes = children(doc.root_element(), "NFe")
-            .map(|node| CityNote::from_node(node, xml).ok_or_else(|| unreadable("has an unreadable note")))
+            .map(|node| CityNote::from_node(node, xml).ok_or_else(|| note_seen(None, UNREADABLE_NOTE)))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { header, notes })
     }
@@ -119,6 +128,7 @@ impl LookupReply {
         match (notes.is_empty(), header.success) {
             (true, false) if only_not_found => Ok(notes),
             (false, true) if header.errors.is_empty() => Ok(notes),
+            (false, _) => Err(note_seen(None, UNREADABLE_NOTE)),
             _ => Err(header.unclear("A prefeitura respondeu à consulta sem dizer se a nota existe.")),
         }
     }
@@ -128,13 +138,18 @@ impl LookupReply {
     pub(super) fn settle_by_rps(self, key: &RpsKey) -> Result<Option<CityNote>, NfseTransportError> {
         let mut notes = self.settled_notes()?;
         if notes.iter().any(|note| note.rps.as_ref() != Some(key)) {
-            return Err(unclear("A prefeitura respondeu à consulta com a nota de outro RPS."));
+            // It may be ours after all: the city could write the series in another format.
+            return Err(note_seen(
+                None,
+                "A prefeitura respondeu à consulta com a nota de outro RPS.",
+            ));
         }
         notes.sort_by_key(|note| note.number);
         let live = notes.iter().filter(|note| note.status == NoteStatus::Normal).count();
         if live > 1 {
-            return Err(unclear(
-                "A prefeitura tem mais de uma nota válida para este RPS. Confira no portal da prefeitura.",
+            return Err(note_seen(
+                None,
+                "A prefeitura tem mais de uma nota válida para este RPS.",
             ));
         }
         let position = notes
@@ -214,17 +229,24 @@ impl Header {
 
 impl CityEvent {
     fn as_unclear(&self) -> NfseTransportError {
-        NfseTransportError::UnclearReply {
-            code: self.code.clone(),
-            message: self.text.clone(),
-        }
+        unclear_with(&self.code, &self.text)
     }
 }
 
 pub(super) fn unclear(message: &str) -> NfseTransportError {
+    unclear_with("SEM_CONFIRMACAO", message)
+}
+
+/// The city answered with a note, but it could not be read, chosen or matched to this RPS.
+pub(super) fn note_seen(number: Option<u64>, message: &str) -> NfseTransportError {
+    NfseTransportError::note_seen(number.map(|number| number.to_string()), message)
+}
+
+fn unclear_with(code: &str, message: &str) -> NfseTransportError {
     NfseTransportError::UnclearReply {
-        code: "SEM_CONFIRMACAO".to_owned(),
+        code: code.to_owned(),
         message: message.to_owned(),
+        number: None,
     }
 }
 

@@ -44,6 +44,7 @@ async fn e0014_on_resend_transitions_to_incerta_and_recovers_single_note(_app: A
     }));
     let dup = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
     assert_eq!(dup.status, "incerta");
+    assert_eq!(dup.rejection_code.as_deref(), Some("NOTA_LOCALIZADA"));
     assert_eq!(dup.dps_id, incerta.dps_id);
 
     let recovered = FakeNfseProvider::sample_authorized(&dup.dps_id, "20260099", laravel::now().timestamp());

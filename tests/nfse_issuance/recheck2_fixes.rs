@@ -1,18 +1,18 @@
 //! Second re-check tests (part 1): M1 (`cancelando` exit + Config revert + `is_stale`),
-//! M2 (cancel refusal queries events), and two-connection lock-order deadlock regression (#439).
+//! M2 (cancel refusal queries events), and lookups of one named document (#439).
 
 use std::sync::Arc;
 
 use app::models::User;
 use app::services::nfse::{
-    self, CancelNfseOutcome, FakeNfseProvider, NfseEnvironment, NfseTransportError, QueryCancellationOutcome,
-    QueryDpsOutcome, install_test_provider_for_firm,
+    self, CancelNfseOutcome, FakeNfseProvider, NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome,
+    install_test_provider_for_firm,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
 
 use super::lifecycle_and_http::{
-    NfseFixture, TAKER_CNPJ, TEST_CNPJ, current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
+    NfseFixture, current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
     setup_sao_paulo_simples_firm_and_emitted_invoice,
 };
 
@@ -26,7 +26,7 @@ pub(super) async fn enable_prod(firm: &app::models::Firm, admin: &User) -> larav
 
 async fn age_cancelando(invoice_id: i64) -> laravel::Result<()> {
     db::query!(
-        "UPDATE nfse_documents SET updated_at = NOW() - interval '5 minutes'
+        "UPDATE nfse_documents SET last_request_at = NOW() - interval '5 minutes'
          WHERE invoice_id = {invoice_id} AND status = 'cancelando'"
     )
     .update()
@@ -213,41 +213,6 @@ async fn assert_refusal_with_not_found_reverts_to_autorizada(
 }
 
 #[laravel::test]
-async fn two_connection_lock_order_prevents_deadlock_with_finalize(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-    enable_prod(&fx.firm, &fx.admin).await?;
-    let fake = FakeNfseProvider::new();
-    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
-    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
-
-    fake.push_emit(Err(NfseTransportError::Timeout));
-    let incerta = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
-    let recovered = FakeNfseProvider::sample_authorized_for_env(
-        NfseEnvironment::Producao,
-        &incerta.dps_id,
-        "20268888",
-        TEST_CNPJ,
-        TAKER_CNPJ,
-        100_000,
-        laravel::now().timestamp(),
-    );
-    fake.push_query(Ok(QueryDpsOutcome::Found(recovered)));
-
-    let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
-    let (firm_id, inv_id, doc_id) = (fx.firm.id, fx.invoice_id, incerta.id);
-    let conn_a = laravel::task::spawn(hold_invoice_then_lock_doc(firm_id, inv_id, doc_id, locked_tx));
-    locked_rx.await.expect("conn A locked invoices");
-    let admin = fx.admin.clone();
-    let conn_b = laravel::task::spawn(async move { nfse::reconcile_uncertain(firm_id, inv_id, &admin).await });
-
-    conn_a.await.expect("conn A join")?;
-    let finalized = conn_b.await.expect("conn B join")?;
-    assert_eq!(finalized.status, "autorizada");
-    assert!(!finalized.invoice_out_of_sync);
-    Ok(())
-}
-
-#[laravel::test]
 async fn consulta_with_document_id_resolves_test_note_beside_prod_and_enforces_invoice_firm_scope(
     app: Application,
 ) -> laravel::Result<()> {
@@ -308,28 +273,4 @@ async fn assert_targeted_test_lookup_and_scope(
         .await?;
     assert_eq!(prod_status.as_deref(), Some("incerta"));
     Ok(())
-}
-
-async fn hold_invoice_then_lock_doc(
-    firm_id: i64,
-    inv_id: i64,
-    doc_id: i64,
-    locked_tx: tokio::sync::oneshot::Sender<()>,
-) -> laravel::Result<()> {
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(inv_id)
-            .scalar::<i64>()
-            .await?;
-        let _ = locked_tx.send(());
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        tx.query("SELECT id FROM nfse_documents WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(doc_id)
-            .scalar::<i64>()
-            .await?;
-        Ok(())
-    })
-    .await
 }

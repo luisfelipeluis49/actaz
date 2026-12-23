@@ -41,7 +41,7 @@ use super::settings::FirmNfseSettings;
 use channel::{Channel, Endpoint, REQUEST_TIMEOUT, RealChannel, TestChannel};
 use note::{CityNote, NoteStatus};
 use release::ReleaseGate;
-use replies::{CityEvent, LotOutcome, unclear};
+use replies::{CityEvent, LotOutcome, note_seen, unclear};
 use rps_key::RpsKey;
 
 const CITY_URL: &str = "https://nfews.prefeitura.sp.gov.br/lotenfe.asmx";
@@ -118,21 +118,24 @@ impl SaoPauloNfseProvider {
         let permit = self.gate.permit()?;
         let key = RpsKey::from_document_id(request.dps_id)?;
         let cnpj = certificate_cnpj(request.cert)?;
-        if let Some(note) = find_by_rps(&channel, cnpj, &key, request.cert).await? {
-            return note.into_authorized().map(EmitDpsOutcome::Authorized);
+        let earlier = find_by_rps(&channel, cnpj, &key, request.cert).await;
+        if let Some(note) = earlier.map_err(before_sending)? {
+            let authorized = note.into_authorized().map_err(before_sending)?;
+            return Ok(EmitDpsOutcome::Authorized(authorized));
         }
         let reply = channel.issue_lot(&permit, request.cert, request.signed_xml).await?;
         let number = match reply.settle_issue(&key)? {
             LotOutcome::Refused(refusal) => return Ok(rejected(refusal)),
             LotOutcome::Issued(number) => number,
         };
-        let found = find_by_rps(&channel, cnpj, &key, request.cert).await;
-        match found.map_err(after_sending)? {
-            Some(note) if note.number == number => note.into_authorized().map(EmitDpsOutcome::Authorized),
-            _ => Err(unclear(&format!(
-                "A prefeitura informou a nota nº {number}, mas a consulta ainda não a confirmou. Consulte o resultado de novo."
-            ))),
-        }
+        let confirmed = match find_by_rps(&channel, cnpj, &key, request.cert).await {
+            Ok(Some(note)) if note.number == number => note.into_authorized(),
+            Ok(_) => Err(unclear("A consulta não devolveu esta nota.")),
+            Err(error) => Err(error),
+        };
+        confirmed
+            .map(EmitDpsOutcome::Authorized)
+            .map_err(|error| issued_but_unconfirmed(number, &error))
     }
 
     /// The city confirms a cancellation in the note's own status, so an accepted request is always
@@ -162,6 +165,22 @@ impl SaoPauloNfseProvider {
             )),
         }
     }
+}
+
+/// The lookup before the sending did not settle: the lot itself was never sent. A note the city already has
+/// for this RPS is no such stop, because closing the attempt could then lead to a second note.
+fn before_sending(error: NfseTransportError) -> NfseTransportError {
+    if error.seen_note().is_some() {
+        return error;
+    }
+    NfseTransportError::NotSent(Box::new(error))
+}
+
+/// The city gave the number, so the note exists whatever became of the lookup after it.
+fn issued_but_unconfirmed(number: u64, error: &NfseTransportError) -> NfseTransportError {
+    let unconfirmed = format!("A prefeitura informou a nota nº {number}, mas a consulta ainda não a confirmou.");
+    let message = error.seen_note().map_or(unconfirmed.as_str(), |(_, message)| message);
+    note_seen(Some(number), message)
 }
 
 /// `Config` tells the caller that nothing was transmitted, which is false once the city took a request.

@@ -8,10 +8,12 @@ import type { Invoice } from './invoicing-types';
 import { formFailure } from './request-failure';
 
 type DialogProps = { invoice: Invoice; onClose: () => void };
+/** The number the authority named for this invoice, when it did. */
+type SeenNumber = { seenNumber?: string | null };
 
-function useNsfeForm({ invoice, onClose }: DialogProps) {
+function useNsfeForm({ invoice, seenNumber, onClose }: DialogProps & SeenNumber) {
     const form = useForm({
-        nsfe_number: invoice.nsfe_number ?? '',
+        nsfe_number: invoice.nsfe_number ?? seenNumber ?? '',
         nsfe_issued_on: invoice.nsfe_issued_on ?? '',
         nsfe_xml: null as File | null,
     });
@@ -58,8 +60,8 @@ function NsfeFields({ form }: { form: NsfeFormState }) {
     );
 }
 
-function NsfeDialog({ invoice, onClose }: DialogProps) {
-    const { form, send } = useNsfeForm({ invoice, onClose });
+function NsfeDialog({ invoice, seenNumber, onClose }: DialogProps & SeenNumber) {
+    const { form, send } = useNsfeForm({ invoice, seenNumber, onClose });
     return (
         <FormDialog
             title={text.recordNsfe}
@@ -115,9 +117,10 @@ function CancelInvoiceDialog({ invoice, warning, onClose }: DialogProps & { warn
 /** The manual NFS-e record of a society: what is recorded stays, otherwise the button to record it. */
 export function NsfeRecordSection({
     invoice,
+    seenNumber,
     hasActiveAutomated,
     onClosed,
-}: {
+}: SeenNumber & {
     invoice: Invoice;
     hasActiveAutomated: boolean;
     onClosed: () => void;
@@ -145,7 +148,7 @@ export function NsfeRecordSection({
                     {text.downloadNsfeXml}
                 </a>
             )}
-            {open && <NsfeDialog invoice={invoice} onClose={close} />}
+            {open && <NsfeDialog invoice={invoice} seenNumber={seenNumber} onClose={close} />}
         </>
     );
 }

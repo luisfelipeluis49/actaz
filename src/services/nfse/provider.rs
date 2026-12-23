@@ -15,6 +15,7 @@ use super::contract::{
 };
 use super::errors::PlainRejection;
 use super::settings::{FirmNfseSettings, MunicipalTaxSettings};
+use super::state_notes::CODE_NOTE_SEEN;
 use super::xml::{IbsCbsClassification, TakerData};
 
 /// Target tax-authority environment (`homologacao` = test mode, `producao` = real legal validity).
@@ -169,7 +170,14 @@ pub struct QueryCancellationRequest<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueryCancellationOutcome {
-    Cancelled { event_xml: String },
+    Cancelled {
+        event_xml: String,
+    },
+    /// The note was cancelled because another one, which is valid, took its place.
+    Replaced {
+        event_xml: String,
+        substitute_key: Option<String>,
+    },
     NotFound,
 }
 
@@ -183,9 +191,48 @@ pub enum NfseTransportError {
     /// The authority answered with a code that does not settle whether the note exists. The code
     /// and message are stored for the user, and the document still goes to `incerta`.
     #[error("unclear provider reply {code}")]
-    UnclearReply { code: String, message: String },
+    UnclearReply {
+        code: String,
+        message: String,
+        /// Number of the note, when the authority named one (see `note_seen`).
+        number: Option<String>,
+    },
+    /// Only for an emission: the provider stopped, for the reason inside, before it sent the document.
+    /// ActaZ relies on it to say that nothing left, so it must never cover a failure while sending.
+    #[error("stopped before sending: {0}")]
+    NotSent(Box<Self>),
     #[error("provider transport configuration error: {0}")]
     Config(String),
+}
+
+impl NfseTransportError {
+    /// The authority has a note for this request, but ActaZ could not read, choose or fetch it. No later
+    /// answer takes this back.
+    pub(super) fn note_seen(number: Option<String>, message: impl Into<String>) -> Self {
+        Self::UnclearReply {
+            code: CODE_NOTE_SEEN.to_owned(),
+            message: message.into(),
+            number,
+        }
+    }
+
+    /// Code and message, when the authority answered with one that settles nothing.
+    pub(super) fn unclear_reply(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::UnclearReply { code, message, .. } => Some((code, message)),
+            _ => None,
+        }
+    }
+
+    /// Number, if known, and message of a note the authority showed.
+    pub(super) fn seen_note(&self) -> Option<(Option<&str>, &str)> {
+        match self {
+            Self::UnclearReply { code, message, number } if code == CODE_NOTE_SEEN => {
+                Some((number.as_deref(), message))
+            }
+            _ => None,
+        }
+    }
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

@@ -3,6 +3,9 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+use crate::models::{FirmPolicy, FirmUser};
+use crate::services::nfse::{self, ManualRecord};
+
 use super::{audit_tx, field_error, lock_firm, valid_date};
 
 pub async fn update_nsfe(
@@ -14,8 +17,19 @@ pub async fn update_nsfe(
     audit_user_id: i64,
 ) -> laravel::Result<bool> {
     validate_nsfe_input(number, issued_on, xml)?;
-    db::transaction(async |tx| record_nsfe_tx(tx, firm_id, invoice_id, number, issued_on, xml, audit_user_id).await)
-        .await
+    let record = ManualRecord {
+        number,
+        user_id: audit_user_id,
+        by_administrator: is_administrator(firm_id, audit_user_id).await?,
+    };
+    db::transaction(async |tx| record_nsfe_tx(tx, firm_id, invoice_id, record, issued_on, xml).await).await
+}
+
+async fn is_administrator(firm_id: i64, user_id: i64) -> laravel::Result<bool> {
+    match FirmUser::active_in_firm(user_id, firm_id).await? {
+        Some(member) => FirmPolicy::site_identity_administrator(&member).await,
+        None => Ok(false),
+    }
 }
 
 /// Field-level checks for NFS-e data, run before any encryption or DB access.
@@ -35,44 +49,64 @@ async fn record_nsfe_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     invoice_id: i64,
+    record: ManualRecord<'_>,
+    issued_on: Option<&str>,
+    xml: Option<&str>,
+) -> laravel::Result<bool> {
+    lock_firm(tx, firm_id).await?;
+    let current = locked_nsfe_row(tx, firm_id, invoice_id).await?;
+    let seen = nfse::ensure_manual_nsfe_allowed_tx(tx, firm_id, invoice_id, record).await?;
+    let number = seen.as_ref().map(|note| note.number.as_str()).or(record.number);
+    if already_recorded(&current, number, issued_on, xml)? {
+        return Ok(false);
+    }
+    let encrypted_xml = xml.map(crypt::encrypt_string).transpose()?;
+    write_nsfe(
+        tx,
+        firm_id,
+        invoice_id,
+        number,
+        issued_on,
+        encrypted_xml,
+        record.user_id,
+    )
+    .await?;
+    if let Some(seen) = &seen {
+        nfse::end_with_manual_record_tx(tx, firm_id, invoice_id, seen, record.user_id).await?;
+    }
+    Ok(true)
+}
+
+type NsfeRow = (String, Option<String>, Option<String>, Option<Encrypted<String>>);
+
+/// `true` when these data change nothing on the invoice. What is recorded can never be changed.
+fn already_recorded(
+    current: &NsfeRow,
     number: Option<&str>,
     issued_on: Option<&str>,
     xml: Option<&str>,
-    audit_user_id: i64,
 ) -> laravel::Result<bool> {
-    let current = locked_nsfe_row(tx, firm_id, invoice_id).await?;
-    crate::services::nfse::ensure_manual_nsfe_allowed_tx(tx, firm_id, invoice_id).await?;
-    let submitted_xml = xml
-        .map(str::to_owned)
-        .or_else(|| current.3.as_ref().map(|value| value.as_str().to_owned()));
-    let current_xml = current.3.as_ref().map(|value| value.as_str());
-    if current.1.as_deref() == number && current.2.as_deref() == issued_on && current_xml == submitted_xml.as_deref() {
-        return Ok(false);
+    let (_, stored_number, stored_date, stored_xml) = current;
+    let stored_xml = stored_xml.as_ref().map(|value| value.as_str());
+    let same_xml = xml.is_none() || xml == stored_xml;
+    if same_xml && stored_number.as_deref() == number && stored_date.as_deref() == issued_on {
+        return Ok(true);
     }
-    if current.1.is_some() || current.2.is_some() || current.3.is_some() {
+    if stored_number.is_some() || stored_date.is_some() || stored_xml.is_some() {
         return Err(field_error(
             "nsfe_number",
             "Os dados da NFS-e já foram registrados e não podem ser alterados.",
         ));
     }
-    if number.is_none() && submitted_xml.is_none() {
-        return Err(field_error("nsfe_number", "Informe os dados da NFS-e ou anexe o XML."));
-    }
-    let encrypted_xml = submitted_xml.as_deref().map(crypt::encrypt_string).transpose()?;
-    write_nsfe(tx, firm_id, invoice_id, number, issued_on, encrypted_xml, audit_user_id).await?;
-    Ok(true)
+    Ok(false)
 }
 
 /// Locks an emitted or cancelled invoice and returns `(status, number, issued_on, xml)`.
-async fn locked_nsfe_row(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
-) -> laravel::Result<(String, Option<String>, Option<String>, Option<Encrypted<String>>)> {
+async fn locked_nsfe_row(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<NsfeRow> {
     let current = tx.query("SELECT status,nsfe_number,nsfe_issued_on::text,nsfe_xml_encrypted FROM invoices WHERE firm_id=$1 AND id=$2 FOR UPDATE")
         .bind(firm_id)
         .bind(invoice_id)
-        .select_one_as::<(String,Option<String>,Option<String>,Option<Encrypted<String>>)>()
+        .select_one_as::<NsfeRow>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     if !matches!(current.0.as_str(), "emitida" | "cancelada") {

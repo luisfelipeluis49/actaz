@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { FormDialog, WIDE } from '../../deadlines/FormDialog';
 import { Button, Facts, FormField, Input, Notice } from '../../ui';
+import { CheckField } from './CheckField';
 import type { NfseDocumentSummary } from './invoicing-types';
 import { formFailure } from './request-failure';
 
@@ -25,31 +26,6 @@ function useConflictForm(invoiceId: number, onSent: () => void) {
 
 type ConflictForm = ReturnType<typeof useConflictForm>['form'];
 
-/** Never ticked in advance: the person says they looked at the note that was found. */
-function ConflictCheck({ form }: { form: ConflictForm }) {
-    const { errors, data } = form;
-    return (
-        <div className={WIDE}>
-            <label className="flex items-start gap-3 text-sm text-foreground">
-                <input
-                    className="ax-focus-ring mt-0.5 size-5 shrink-0 accent-primary"
-                    type="checkbox"
-                    checked={data.confirm_not_ours}
-                    aria-invalid={Boolean(errors.confirm_not_ours)}
-                    onChange={(e) => form.setData('confirm_not_ours', e.target.checked)}
-                />
-                {t.conflictConfirm}
-            </label>
-            {errors.confirm_not_ours && (
-                <p role="alert" className="mt-1 text-sm font-medium text-danger">
-                    {errors.confirm_not_ours}
-                </p>
-            )}
-            {!data.confirm_not_ours && <p className="mt-1 text-xs text-foreground-muted">{t.conflictCheckRequired}</p>}
-        </div>
-    );
-}
-
 function ConflictFields({ form, doc }: { form: ConflictForm; doc: NfseDocumentSummary }) {
     return (
         <>
@@ -62,10 +38,16 @@ function ConflictFields({ form, doc }: { form: ConflictForm; doc: NfseDocumentSu
                 ]}
             />
             <Notice tone="warning" className={WIDE}>
-                <p>{t.conflictCheckAdvice}</p>
-                <p className="mt-1">{t.conflictSeriesAdvice}</p>
+                <p>{doc.reopened_late ? t.conflictLateAdvice : t.conflictCheckAdvice}</p>
+                {!doc.reopened_late && <p className="mt-1">{t.conflictSeriesAdvice}</p>}
             </Notice>
-            <ConflictCheck form={form} />
+            <CheckField
+                label={doc.reopened_late ? t.conflictLateConfirm : t.conflictConfirm}
+                hint={t.conflictCheckRequired}
+                checked={form.data.confirm_not_ours}
+                error={form.errors.confirm_not_ours}
+                onChange={(checked) => form.setData('confirm_not_ours', checked)}
+            />
             <FormField label={t.conflictReason} error={form.errors.reason_text} className={WIDE}>
                 <Input
                     maxLength={255}
@@ -82,7 +64,7 @@ function ConflictDialog({ doc, onClose }: { doc: NfseDocumentSummary; onClose: (
     return (
         <FormDialog
             title={t.conflictTitle}
-            description={t.conflictExplain}
+            description={doc.reopened_late ? t.conflictLateExplain : t.conflictExplain}
             form={form}
             busy={form.processing}
             onSubmit={send}

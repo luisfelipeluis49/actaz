@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::{
-    self, FakeNfseProvider, NfseDocumentSummary, NfseProvider, NfseTransportError, UpdateNfseSettingsInput,
+    self, AttemptRef, FakeNfseProvider, NfseDocumentSummary, NfseProvider, NfseTransportError, UpdateNfseSettingsInput,
     install_test_provider_for_firm,
 };
 use laravel::db;
@@ -21,8 +21,8 @@ use super::lifecycle_and_http::{
 };
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::sao_paulo_city::{
-    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lot_accepted,
-    lot_refused, lot_reply, not_found, test_certificate,
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lookup_refused,
+    lot_accepted, lot_refused, lot_reply, not_found, test_certificate,
 };
 
 /// Complete settings of a firm outside Simples in São Paulo.
@@ -208,7 +208,7 @@ async fn an_accepted_lot_without_confirmation_is_recovered_by_a_lookup(app: Appl
     let provider = city.released();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
     assert_eq!(issue(&fx, &provider).await?.status, "incerta");
-    // A note without a readable date stays open, so the next lookup can still settle it.
+    // The number stays while nothing confirms the note. Without a readable date it stays open, so the next lookup can still settle it.
     assert_eq!(
         nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin)
             .await?
@@ -224,6 +224,43 @@ async fn an_accepted_lot_without_confirmation_is_recovered_by_a_lookup(app: Appl
     Ok(())
 }
 
+/// The lookup before the first sending got no clear answer: nothing left, and the page can say so. That ends
+/// as soon as the city shows a note for this RPS, because closing the attempt could lead to a second one.
+#[laravel::test]
+async fn a_first_send_stopped_by_an_unclear_lookup_records_that_nothing_left(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let undated = Note {
+        issued_at: "",
+        ..Note::default()
+    };
+    let (_pfx, city) = city(vec![lookup_refused(&["9999"]), Reply::Http(503), found(&[undated])]).await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", true));
+    assert_eq!(doc.rejection_code.as_deref(), Some("9999"));
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", true));
+
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", false));
+    assert_eq!(doc.rejection_code.as_deref(), Some("NOTA_LOCALIZADA"));
+    assert_eq!(doc.nfse_number.as_deref(), Some("321"));
+    let attempt = AttemptRef {
+        firm_id: fx.firm.id,
+        invoice_id: fx.invoice_id,
+        document_id: doc.id,
+    };
+    let reason = "A consulta nao respondeu e nada foi enviado";
+    assert!(
+        nfse::close_attempt(&fx.firm, attempt, reason, true, &fx.admin)
+            .await
+            .is_err()
+    );
+    assert_eq!(city.actions(), [LOOKUP; 3]);
+    Ok(())
+}
+
 /// Sends the first RPS to a city that never answers, and returns the lot it received.
 async fn send_into_silence(fx: &NfseFixture) -> laravel::Result<String> {
     let (_pfx, city) = city(vec![not_found(), Reply::Silence]).await;
@@ -232,23 +269,45 @@ async fn send_into_silence(fx: &NfseFixture) -> laravel::Result<String> {
     Ok(sent_lots(&city).remove(0))
 }
 
-/// After "not found" the same signed RPS is sent again; after a refusal the next attempt gets a new number.
+/// After "not found" the same signed RPS is sent again. The city refuses it, which says nothing about the
+/// first sending, so no new number is used.
+#[laravel::test]
+async fn a_refused_resend_never_gets_a_new_number(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let first_lot = send_into_silence(&fx).await?;
+    let (_pfx, city) = city(vec![not_found(), not_found(), lot_refused(&["1206"])]).await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(doc.status, "nao_localizada");
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!(doc.status, "incerta");
+    assert_eq!(doc.rejection_code.as_deref(), Some("REENVIO_RECUSADO"));
+    let reason = doc.rejection_message.as_deref().unwrap_or_default();
+    assert!(reason.contains("(1206)"), "{reason}");
+    assert_eq!(
+        sent_lots(&city),
+        [first_lot],
+        "a resend repeats the stored request unchanged"
+    );
+    let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    assert!(!preview.can_issue);
+    Ok(())
+}
+
+/// The refusal of a first sending settles it, and the next attempt gets a new number.
 #[laravel::test]
 async fn a_number_belongs_to_one_request_forever(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "producao").await?;
-    let first_lot = send_into_silence(&fx).await?;
     let second = Note {
         number: 322,
         rps_number: 2,
         ..Note::default()
     };
-    let resent = [not_found(), not_found(), lot_refused(&["1206"])];
-    let renumbered = [not_found(), lot_accepted(2, 322), found(&[second])];
-    let (_pfx, city) = city([resent, renumbered].concat()).await;
+    let refused = vec![not_found(), lot_refused(&["1206"])];
+    let renumbered = vec![not_found(), lot_accepted(2, 322), found(&[second])];
+    let (_pfx, city) = city([refused, renumbered].concat()).await;
     let provider = city.released();
-    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
-    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
-    assert_eq!(doc.status, "nao_localizada");
     let doc = issue(&fx, &provider).await?;
     assert_eq!(doc.status, "rejeitada");
     assert_eq!(doc.rejection_code.as_deref(), Some("1206"));
@@ -257,7 +316,6 @@ async fn a_number_belongs_to_one_request_forever(app: Application) -> laravel::R
     assert_eq!(doc.nfse_number.as_deref(), Some("322"));
 
     let lots = sent_lots(&city);
-    assert_eq!(lots[0], first_lot, "a resend repeats the stored request unchanged");
     assert!(lots[0].contains("<NumeroRPS>1</NumeroRPS>"));
     assert!(lots[1].contains("<NumeroRPS>2</NumeroRPS>"));
     Ok(())

@@ -9,6 +9,8 @@ mod items;
 mod lifecycle;
 mod list;
 mod nfse;
+mod nfse_exits;
+mod nfse_messages;
 use client::*;
 use client_pdf::client_pdf;
 use draft::*;
@@ -40,4 +42,5 @@ pub fn routes(route: &mut Router) {
     route.get("/erp/financeiro/faturamento/{id}/cliente", client_view);
     route.get("/erp/financeiro/faturamento/{id}/cliente.pdf", client_pdf);
     nfse::routes(route);
+    nfse_exits::routes(route);
 }

@@ -5,10 +5,12 @@ use crate::models::deadline_workflow::invalid;
 
 use super::contract::ExpectedNoteIdentity;
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
-use super::issuance_finalize::{finalize_authorized, finalize_rejected, finalize_validated_only};
+use super::issuance_close::AttemptRef;
+use super::issuance_finalize::{finalize_rejected, finalize_validated_only, store_refused_resend};
+use super::issuance_found::{Finding, FoundNote, store_found_note};
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
-use super::issuance_unsettled::{mark_identity_conflict, mark_uncertain};
+use super::issuance_unsettled::{mark_not_sent, mark_uncertain};
 use super::preview::{
     InvoiceForNfse, NfseDocumentSummary, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
     preview_for_invoice, resolved_service_description,
@@ -177,40 +179,50 @@ async fn apply_emit_outcome(
 ) -> laravel::Result<()> {
     let (claimed, rev, provider) = (sent.claimed, sent.sending_rev, sent.provider);
     let doc_id = claimed.doc_id;
+    let attempt = AttemptRef {
+        firm_id,
+        invoice_id,
+        document_id: doc_id,
+    };
     match res {
         Ok(EmitDpsOutcome::Authorized(note)) => {
             let expected = expected_from_claimed(claimed, sent.signed_xml);
-            let env = claimed.environment.as_str();
-            verify_and_finalize_authorized(
-                firm_id, invoice_id, doc_id, rev, env, actor_id, &expected, &note, provider,
-            )
-            .await
+            store_returned_note(attempt, actor_id, &expected, &note, provider).await
         }
         Ok(EmitDpsOutcome::ValidatedOnly { summary, raw_xml }) => {
             finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, &raw_xml).await
         }
-        Ok(EmitDpsOutcome::Rejected { code, message }) => apply_refusal(firm_id, actor_id, sent, &code, &message).await,
-        Err(NfseTransportError::UnclearReply { code, message }) => {
-            mark_uncertain(firm_id, doc_id, rev, actor_id, Some(&code), Some(&message)).await
+        Ok(EmitDpsOutcome::Rejected { code, message }) => apply_refusal(attempt, actor_id, sent, &code, &message).await,
+        Err(NfseTransportError::NotSent(cause)) => {
+            mark_not_sent(firm_id, doc_id, rev, actor_id, &cause, claimed.nothing_sent_before).await
         }
-        Err(_) => mark_uncertain(firm_id, doc_id, rev, actor_id, None, None).await,
+        Err(error) => match error.seen_note() {
+            Some((number, message)) => store_sighting(attempt, actor_id, number, message, provider).await,
+            None => mark_uncertain(firm_id, doc_id, rev, actor_id, error.unclear_reply()).await,
+        },
     }
 }
 
-/// A refusal that means "this document already exists" is unclear, because our own note may be there.
+/// A refusal that means "this document already exists" shows a note, which may be our own. Any other one
+/// settles the attempt only when no earlier request of it had left.
 async fn apply_refusal(
-    firm_id: i64,
+    attempt: AttemptRef,
     actor_id: i64,
     sent: &SentRequest<'_>,
     code: &str,
     message: &str,
 ) -> laravel::Result<()> {
-    let (doc_id, rev, provider) = (sent.claimed.doc_id, sent.sending_rev, sent.provider);
+    let (claimed, rev, provider) = (sent.claimed, sent.sending_rev, sent.provider);
     if provider.is_duplicate_rejection_code(code) {
         let text = provider.texts().duplicate_document;
-        return mark_uncertain(firm_id, doc_id, rev, actor_id, Some(code), Some(text)).await;
+        return store_sighting(attempt, actor_id, None, text, provider).await;
     }
-    finalize_rejected(firm_id, doc_id, rev, actor_id, code, message, provider).await
+    let plain = provider.explain_rejection(code, message);
+    if claimed.nothing_sent_before {
+        finalize_rejected(attempt.firm_id, claimed.doc_id, rev, actor_id, &plain).await
+    } else {
+        store_refused_resend(attempt.firm_id, claimed.doc_id, rev, actor_id, &plain).await
+    }
 }
 
 fn expected_from_claimed<'a>(claimed: &'a ClaimedSlot, signed_xml: &'a str) -> ExpectedNoteIdentity<'a> {
@@ -223,32 +235,43 @@ fn expected_from_claimed<'a>(claimed: &'a ClaimedSlot, signed_xml: &'a str) -> E
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn verify_and_finalize_authorized(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    environment: &str,
+/// A note the authority returned becomes ours only when it matches what was asked for.
+pub(super) async fn store_returned_note(
+    attempt: AttemptRef,
     actor_id: i64,
     expected: &ExpectedNoteIdentity<'_>,
     note: &AuthorizedNote,
     provider: &dyn NfseProvider,
 ) -> laravel::Result<()> {
-    if let Err(conflict) = provider.verify_authorized_note(note, expected) {
-        return mark_identity_conflict(firm_id, doc_id, expected_rev, actor_id, note, &conflict, provider).await;
-    }
-    finalize_authorized(
-        firm_id,
-        invoice_id,
-        doc_id,
-        expected_rev,
-        environment,
+    let mismatch = provider.verify_authorized_note(note, expected).err();
+    let finding = match mismatch.as_deref() {
+        Some(detail) => Finding::Foreign { note, detail },
+        None => Finding::Ours(note),
+    };
+    let found = FoundNote {
+        attempt,
         actor_id,
-        note,
+        finding,
         provider,
-    )
-    .await
+    };
+    store_found_note(&found).await.map(|_| ())
+}
+
+/// The authority has a note that ActaZ could not read, choose or fetch.
+pub(super) async fn store_sighting(
+    attempt: AttemptRef,
+    actor_id: i64,
+    number: Option<&str>,
+    message: &str,
+    provider: &dyn NfseProvider,
+) -> laravel::Result<()> {
+    let found = FoundNote {
+        attempt,
+        actor_id,
+        finding: Finding::Seen { number, message },
+        provider,
+    };
+    store_found_note(&found).await.map(|_| ())
 }
 
 pub(super) async fn best_effort_usage_log(

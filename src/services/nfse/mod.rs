@@ -11,8 +11,15 @@ pub mod fake;
 pub mod issuance;
 mod issuance_actions;
 mod issuance_cancel;
+mod issuance_cancel_request;
+mod issuance_close;
 mod issuance_conflict;
 mod issuance_finalize;
+mod issuance_found;
+mod issuance_found_place;
+mod issuance_history;
+mod issuance_locks;
+mod issuance_mirror;
 mod issuance_queries;
 mod issuance_store;
 mod issuance_unsettled;
@@ -29,6 +36,7 @@ mod sefin_reply;
 pub mod settings;
 mod settings_store;
 mod settings_validation;
+mod state_notes;
 mod tax_checks;
 mod wire;
 pub mod xml;
@@ -48,11 +56,14 @@ pub use danfse::{DanfseView, build_danfse_pdf_document};
 pub use errors::PlainRejection;
 pub use fake::FakeNfseProvider;
 pub use issuance::{PreviewConfirmation, issue_for_invoice};
-pub use issuance_actions::{cancel_authorized, reconcile_uncertain, reconcile_uncertain_for};
+pub use issuance_actions::{reconcile_uncertain, reconcile_uncertain_for};
+pub use issuance_cancel_request::{CancellationOutcome, cancel_authorized, request_cancellation};
+pub use issuance_close::{AttemptRef, ClosedAttempt, close_attempt, discard_prepared};
 pub use issuance_conflict::resolve_identity_conflict;
+pub use issuance_mirror::record_issue_date;
 pub use lifecycle::{
-    ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx, pseudonymize_member_in, rotate_encrypted_fields,
-    scrub_contact_on_erasure,
+    ManualRecord, SeenNote, end_with_manual_record_tx, ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx,
+    pseudonymize_member_in, rotate_encrypted_fields, scrub_contact_on_erasure,
 };
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, latest_documents_by_invoice,

@@ -9,15 +9,16 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::{Firm, FirmPolicy, User, record_activity};
 
 use super::contract::ExpectedNoteIdentity;
-use super::issuance_finalize::finalize_authorized;
+use super::issuance_close::AttemptRef;
+use super::issuance_found::{Finding, FoundNote, store_found_note};
 use super::preview::{NfseDocumentSummary, load_doc_summary_by_id};
 use super::provider::{AuthorizedNote, NfseProvider};
+use super::state_notes::LATE_CONFLICT_CLOSED;
 
 #[derive(db::FromRow)]
 struct ConflictDocRow {
     id: i64,
     provider: String,
-    environment: String,
     dps_id: String,
     issuer_cnpj: String,
     taker_document_encrypted: Option<Encrypted<String>>,
@@ -27,6 +28,7 @@ struct ConflictDocRow {
     nfse_number: Option<String>,
     issued_at: Option<laravel::time::Timestamp>,
     authorized_xml_encrypted: Option<Encrypted<String>>,
+    reopened_late: bool,
     revision: i64,
 }
 
@@ -36,8 +38,8 @@ struct ConflictDocRow {
 /// 2. `confirm_not_ours` is explicitly `true` (422 on `confirm_not_ours` otherwise);
 /// 3. `reason_text` has 15..=255 characters;
 /// 4. Stored XML is present and parseable (otherwise refuses normal conflict closure);
-/// 5. Stored XML does NOT match our DPS id, issuer, taker, and amount (if it DOES match,
-///    refuses conflict closure and finalizes the note as `autorizada` instead).
+/// 5. Stored XML does NOT match our DPS id, issuer, taker, and amount. If it DOES match, the note is
+///    `autorizada` instead and closing is refused, unless the invoice has another note or attempt (#459).
 pub async fn resolve_identity_conflict(
     firm: &Firm,
     invoice_id: i64,
@@ -49,9 +51,13 @@ pub async fn resolve_identity_conflict(
     let doc = load_conflict_doc(firm.id, invoice_id).await?;
     let provider = super::resolve_provider_by_code(firm.id, &doc.provider)
         .ok_or_else(|| invalid("nfse", "O provedor original desta NFS-e não está disponível."))?;
-    verify_stored_xml_is_foreign(firm.id, invoice_id, actor.id, &doc, provider.as_ref()).await?;
+    let doc = conflict_left_to_close(firm.id, invoice_id, actor.id, doc, provider.as_ref()).await?;
     let enc_reason = crypt::encrypt_string(reason_text.trim())?;
-    let guidance = provider.texts().conflict_closed_guidance;
+    let guidance = if doc.reopened_late {
+        LATE_CONFLICT_CLOSED
+    } else {
+        provider.texts().conflict_closed_guidance
+    };
     close_conflict_row_tx(firm.id, invoice_id, &doc, actor.id, &enc_reason, guidance).await?;
     record_conflict_closed_audit(firm.id, invoice_id, actor.id, &doc).await;
     load_doc_summary_by_id(firm.id, doc.id)
@@ -74,7 +80,7 @@ async fn validate_conflict_inputs(
     if !confirm_not_ours {
         return Err(invalid(
             "confirm_not_ours",
-            "Confirme expressamente que conferiu no portal da NFS-e que a nota encontrada não pertence a esta fatura.",
+            "Confirme que conferiu no portal da NFS-e que a nota encontrada não vale para esta fatura.",
         ));
     }
     if !(15..=255).contains(&reason_text.trim().chars().count()) {
@@ -88,12 +94,13 @@ async fn validate_conflict_inputs(
 
 async fn load_conflict_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<ConflictDocRow> {
     db::query!(
-        "SELECT id, provider, environment, dps_id, issuer_cnpj, taker_document_encrypted, service_gross_cents,
-                dps_xml_encrypted, access_key, nfse_number, issued_at, authorized_xml_encrypted, revision
+        "SELECT id, provider, dps_id, issuer_cnpj, taker_document_encrypted, service_gross_cents,
+                dps_xml_encrypted, access_key, nfse_number, issued_at, authorized_xml_encrypted, reopened_late,
+                revision
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
            AND status = 'incerta' AND rejection_code = 'CONFLITO_NOTA'
-         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
+         ORDER BY (environment = 'producao') DESC, reopened_late DESC, id DESC LIMIT 1"
     )
     .select_one_as::<ConflictDocRow>()
     .await?
@@ -105,23 +112,16 @@ async fn load_conflict_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<Con
     })
 }
 
-async fn verify_stored_xml_is_foreign(
+/// The conflict an administrator may close: a foreign note, or our own note that came late, while the invoice
+/// has another one.
+async fn conflict_left_to_close(
     firm_id: i64,
     invoice_id: i64,
     actor_id: i64,
-    doc: &ConflictDocRow,
+    doc: ConflictDocRow,
     provider: &dyn NfseProvider,
-) -> laravel::Result<()> {
-    let xml = doc
-        .authorized_xml_encrypted
-        .as_ref()
-        .map(|v| v.as_str())
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(unreadable_xml_error)?;
-    if roxmltree::Document::parse(xml).is_err() {
-        return Err(unreadable_xml_error());
-    }
-    let note = build_note_from_conflict_row(doc, xml, provider);
+) -> laravel::Result<ConflictDocRow> {
+    let note = build_note_from_conflict_row(&doc, readable_xml(&doc)?, provider);
     let expected = ExpectedNoteIdentity {
         dps_id: &doc.dps_id,
         issuer_cnpj: &doc.issuer_cnpj,
@@ -129,10 +129,31 @@ async fn verify_stored_xml_is_foreign(
         service_gross_cents: doc.service_gross_cents,
         signed_request_xml: doc.dps_xml_encrypted.as_ref().map(|v| v.as_str()),
     };
-    if provider.verify_authorized_note(&note, &expected).is_ok() {
-        return finalize_matching_note_and_refuse(firm_id, invoice_id, actor_id, doc, &note, provider).await;
+    if provider.verify_authorized_note(&note, &expected).is_err() {
+        return Ok(doc);
     }
-    Ok(())
+    let found = FoundNote {
+        attempt: AttemptRef {
+            firm_id,
+            invoice_id,
+            document_id: doc.id,
+        },
+        actor_id,
+        finding: Finding::Ours(&note),
+        provider,
+    };
+    if store_found_note(&found).await? {
+        return Err(invalid("nfse", provider.texts().stored_note_is_ours));
+    }
+    load_conflict_doc(firm_id, invoice_id).await
+}
+
+fn readable_xml(doc: &ConflictDocRow) -> laravel::Result<&str> {
+    doc.authorized_xml_encrypted
+        .as_ref()
+        .map(|xml| xml.as_str())
+        .filter(|xml| roxmltree::Document::parse(xml).is_ok())
+        .ok_or_else(unreadable_xml_error)
 }
 
 fn build_note_from_conflict_row(doc: &ConflictDocRow, xml: &str, provider: &dyn NfseProvider) -> AuthorizedNote {
@@ -143,28 +164,6 @@ fn build_note_from_conflict_row(doc: &ConflictDocRow, xml: &str, provider: &dyn 
         issued_on_date: provider.issued_on_date_from_xml(xml),
         xml: xml.to_owned(),
     }
-}
-
-async fn finalize_matching_note_and_refuse(
-    firm_id: i64,
-    invoice_id: i64,
-    actor_id: i64,
-    doc: &ConflictDocRow,
-    note: &AuthorizedNote,
-    provider: &dyn NfseProvider,
-) -> laravel::Result<()> {
-    finalize_authorized(
-        firm_id,
-        invoice_id,
-        doc.id,
-        doc.revision,
-        &doc.environment,
-        actor_id,
-        note,
-        provider,
-    )
-    .await?;
-    Err(invalid("nfse", provider.texts().stored_note_is_ours))
 }
 
 fn unreadable_xml_error() -> laravel::Error {

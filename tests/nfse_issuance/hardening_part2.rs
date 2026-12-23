@@ -53,7 +53,7 @@ async fn timeout_cancel_once(
 
 async fn age_cancelando_doc(invoice_id: i64) -> laravel::Result<()> {
     db::query!(
-        "UPDATE nfse_documents SET updated_at = NOW() - interval '5 minutes'
+        "UPDATE nfse_documents SET last_request_at = NOW() - interval '5 minutes'
          WHERE invoice_id = {invoice_id} AND status = 'cancelando'"
     )
     .update()

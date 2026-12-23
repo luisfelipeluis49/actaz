@@ -42,6 +42,11 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
         "16. NOTAS FISCAIS ELETRÔNICAS (NFS-e): {}",
         pkg.nfse_documents.len()
     );
+    for doc in &pkg.nfse_documents {
+        if let Some(reason) = doc.ending_reason.as_deref() {
+            let _ = writeln!(out, "    Motivo do encerramento ou cancelamento: {reason}");
+        }
+    }
     if let Some(address) = pkg.nfse_client_details.as_ref().and_then(|d| d.address.as_ref()) {
         let _ = writeln!(out, "    Endereço para nota fiscal: {}", address.one_line());
     }

@@ -461,7 +461,7 @@ async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
 }
 
 #[laravel::test]
-async fn not_found_after_timeout_reuses_same_dps_id_while_explicit_rejection_allocates_new(
+async fn not_found_after_timeout_reuses_same_dps_id_and_a_refused_resend_allocates_nothing(
     _app: Application,
 ) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
@@ -490,9 +490,10 @@ async fn not_found_after_timeout_reuses_same_dps_id_while_explicit_rejection_all
         "H4: resend must send stored XML"
     );
 
-    // Explicit rejection (E0588) -> next retry allocates a NEW dps_id
-    let authorized = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
-    assert_eq!(authorized.status, "autorizada");
-    assert_ne!(authorized.dps_id, uncertain.dps_id);
+    // The refusal (E0588) says nothing about the first request, so no NEW dps_id may follow (#459)
+    assert_eq!(resent.status, "incerta");
+    let again = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await;
+    assert!(again.is_err());
+    assert_eq!(fake.recorded_emits().len(), 2);
     Ok(())
 }

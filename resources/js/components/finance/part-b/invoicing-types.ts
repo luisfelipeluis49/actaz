@@ -126,6 +126,14 @@ export type NfseDocumentSummary = {
     has_authorized_xml: boolean;
     invoice_out_of_sync: boolean;
     is_stale: boolean;
+    /** No request of this document ever left ActaZ. */
+    nothing_sent: boolean;
+    /** A lookup made long enough after the last request found nothing. */
+    not_found_confirmed: boolean;
+    /** Cancelled because another note, which is valid, took its place. */
+    replaced: boolean;
+    /** The note came after the attempt was closed; no other one is issued for this invoice. */
+    reopened_late: boolean;
 };
 
 export type NfseClientAddress = {

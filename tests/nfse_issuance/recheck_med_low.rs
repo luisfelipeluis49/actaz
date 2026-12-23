@@ -97,8 +97,10 @@ async fn rewrap_row_with_previous_key(firm_id: i64, cert_id: i64, doc_id: i64) -
     let old = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?;
     let old_taker = old.encrypt_string(TAKER_CNPJ)?;
     let old_dps = old.encrypt_string("<DPS/>")?;
+    let old_reason = old.encrypt_string("Motivo com o nome de alguem")?;
     db::query!(
-        "UPDATE nfse_documents SET taker_document_encrypted = {old_taker}, dps_xml_encrypted = {old_dps}
+        "UPDATE nfse_documents SET taker_document_encrypted = {old_taker}, dps_xml_encrypted = {old_dps},
+                cancellation_reason_encrypted = {old_reason}
          WHERE id = {doc_id}"
     )
     .update()
@@ -124,15 +126,22 @@ async fn assert_rotated_and_scrubbed(firm_id: i64, cert_id: i64, invoice_id: i64
     assert!(!used_prev, "#8: wrapped_dek must now use current APP_KEY");
     assert_eq!(dek.as_bytes(), &[7u8; 32]);
 
-    let after =
-        db::query!("SELECT taker_document_encrypted, dps_xml_encrypted FROM nfse_documents WHERE id = {doc_id}")
-            .select_one_as::<(Option<Encrypted<String>>, Option<Encrypted<String>>)>()
-            .await?
-            .expect("doc");
+    type Sealed = Option<Encrypted<String>>;
+    let after = db::query!(
+        "SELECT taker_document_encrypted, dps_xml_encrypted, cancellation_reason_encrypted
+         FROM nfse_documents WHERE id = {doc_id}"
+    )
+    .select_one_as::<(Sealed, Sealed, Sealed)>()
+    .await?
+    .expect("doc");
     assert!(!after.0.as_ref().expect("taker").uses_previous_key());
     assert_eq!(after.0.as_ref().expect("taker").as_str(), TAKER_CNPJ);
     assert!(!after.1.as_ref().expect("dps").uses_previous_key());
+    assert!(!after.2.as_ref().expect("reason").uses_previous_key());
+    assert_scrubbed_on_erasure(firm_id, invoice_id, doc_id).await
+}
 
+async fn assert_scrubbed_on_erasure(firm_id: i64, invoice_id: i64, doc_id: i64) -> laravel::Result<()> {
     let contact_id = db::query!("SELECT client_contact_id FROM invoices WHERE id = {invoice_id}")
         .scalar::<i64>()
         .await?
@@ -140,6 +149,7 @@ async fn assert_rotated_and_scrubbed(firm_id: i64, cert_id: i64, invoice_id: i64
     nfse::scrub_contact_on_erasure(firm_id, contact_id).await?;
     let scrubbed = db::query!(
         "SELECT (taker_document_encrypted IS NULL AND dps_xml_encrypted IS NULL
+                 AND cancellation_reason_encrypted IS NULL
                  AND rejection_message IS NULL AND rejection_guidance IS NULL)
          FROM nfse_documents WHERE id = {doc_id}"
     )
@@ -352,7 +362,7 @@ async fn assert_custody_gate_and_prod_env_on_lookup(
     fake: &FakeNfseProvider,
 ) -> laravel::Result<()> {
     db::query!(
-        "UPDATE nfse_documents SET updated_at = NOW() - interval '5 minutes' WHERE invoice_id = {fx.invoice_id}"
+        "UPDATE nfse_documents SET last_request_at = NOW() - interval '5 minutes' WHERE invoice_id = {fx.invoice_id}"
     )
     .update()
     .await?;

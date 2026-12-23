@@ -314,7 +314,7 @@ export const invoicingText = {
             'A autoridade fiscal não confirmou o resultado. Para impedir emissão em duplicidade, o reenvio fica bloqueado; consulte primeiro o resultado pelo identificador registrado.',
         cancelPendingTitle: 'Cancelamento pendente de confirmação',
         cancelPendingExplain:
-            'A resposta do pedido de cancelamento foi perdida. Consulte os eventos da NFS-e na autoridade fiscal antes de cancelar a fatura ou reemitir.',
+            'O resultado do pedido de cancelamento é desconhecido. Consulte o resultado antes de cancelar a fatura ou emitir de novo.',
         notFoundTitle: 'Nota não encontrada na consulta',
         notFoundExplain:
             'Não encontrar a nota não comprova que o envio anterior não foi processado. Abra a prévia para reenviar o mesmo pedido assinado, com o mesmo número; se a nota já existir, o ActaZ a recupera.',
@@ -343,9 +343,17 @@ export const invoicingText = {
         conflictOpen: 'Resolver conflito',
         conflictExplain: 'Encerrar fecha esta tentativa. Uma nova nota receberá um novo número.',
         conflictCheckAdvice:
-            'Antes de encerrar, confira no portal da NFS-e a nota encontrada. Se ela for desta fatura, não encerre.',
+            'Antes de encerrar, confira no portal da NFS-e a nota encontrada. Se ela for a nota válida desta fatura, não encerre.',
         conflictSeriesAdvice: 'Antes de emitir de novo, use uma série de DPS/RPS que nenhum outro sistema utilize.',
-        conflictConfirm: 'Conferi: esta nota não é desta fatura.',
+        conflictConfirm: 'Conferi: esta nota não vale para esta fatura.',
+        conflictLateExplain:
+            'Encerrar fecha esta tentativa. O ActaZ não emite outra nota para esta fatura; se ela precisar de nota, registre a que vale.',
+        conflictLateAdvice:
+            'Esta nota apareceu depois que a tentativa foi encerrada. Antes de encerrar de novo, confira no portal todas as notas desta fatura. Se houver duas válidas, cancele lá a desta tentativa.',
+        conflictLateConfirm: 'Conferi no portal todas as notas desta fatura.',
+        closedLateLine: 'Tentativa encerrada. O ActaZ não emite outra nota para esta fatura.',
+        closedLateCancelNote:
+            'Uma nota desta fatura apareceu depois do encerramento da tentativa. Antes de cancelar a fatura, confira no portal que não existe nota válida.',
         conflictCheckRequired: 'Para encerrar a tentativa, marque a conferência acima.',
         conflictReason: 'Justificativa (15 a 255 caracteres)',
         conflictSubmit: 'Encerrar tentativa',
@@ -364,6 +372,56 @@ export const invoicingText = {
         issueDateMissingLine: 'Nota autorizada, mas sem data de emissão legível: a fatura não foi atualizada.',
         updateInvoice: 'Atualizar fatura',
         testNoteTitle: 'Nota de teste (sem valor fiscal)',
+        nothingSentLine: 'Nada foi enviado: a consulta feita antes do envio não teve uma resposta clara.',
+        nothingSentTitle: 'Nada foi enviado à autoridade fiscal',
+        notFoundNothingSent: 'A consulta não encontrou a nota, e nada foi enviado ainda.',
+        noteSeenLine: (number: string | null) =>
+            number
+                ? `A autoridade fiscal informou a nota nº ${number}, mas o ActaZ não conseguiu confirmá-la.`
+                : 'A autoridade fiscal informou que existe uma nota, mas o ActaZ não conseguiu confirmá-la.',
+        noteSeenTitle: 'Existe uma nota para esta tentativa',
+        noteSeenBlocksCancelNote:
+            'A autoridade fiscal informou uma nota para esta fatura. Consulte o resultado de novo ou registre a nota antes de cancelar a fatura.',
+        noteOfCancelledInvoice: 'Esta fatura está cancelada, mas ainda há uma NFS-e em Produção para resolver.',
+        resendRefusedLine: 'O reenvio foi recusado. O resultado do primeiro envio continua desconhecido.',
+        resendRefusedTitle: 'Reenvio recusado',
+        resendRefusedNotFoundLine: 'O reenvio foi recusado, e a consulta não encontrou a nota do primeiro envio.',
+        registeredByHandLine: 'Tentativa encerrada. A nota foi registrada na fatura.',
+        testKeepsNothing: 'Teste sem registro',
+        testKeepsNothingLine: 'O teste só valida o envio e não guarda nada, então não há nota para consultar.',
+        discardedLine: 'Tentativa encerrada. Nada foi enviado à autoridade fiscal.',
+        closedLine: 'Tentativa encerrada sem nota.',
+        closedForGoodLine: 'Tentativa encerrada sem nota. O ActaZ não emite outra nota para esta fatura.',
+        replacedLine: 'Substituída por outra nota, que continua válida.',
+        replacedTitle: 'Nota substituída',
+        discardOpen: 'Descartar tentativa',
+        discardExplain:
+            'Nada desta tentativa foi enviado à autoridade fiscal. Depois de descartar, você pode emitir com um novo número, registrar uma nota ou cancelar a fatura.',
+        discardFailed: 'A tentativa não foi descartada. Confira a situação da nota antes de repetir.',
+        closeNeedsLookup:
+            'Para encerrar esta tentativa, consulte o resultado de novo pelo menos 2 minutos depois do último envio.',
+        closeNoteMayExist: 'Pode existir uma nota válida na prefeitura ou no Emissor Nacional.',
+        closeWhatToCheck:
+            'A consulta não encontrou a nota, mas isso não prova que ela não existe. Antes de encerrar, entre no portal em que o escritório emite notas e procure pelo cliente, pelo valor e pelo mês desta fatura.',
+        closeIfFound: 'Se encontrar a nota, não encerre: volte e consulte o resultado de novo.',
+        closeRequestId: 'Identificação do pedido (DPS/RPS)',
+        closeConsequence:
+            'Depois de encerrar, o ActaZ não emite outra nota para esta fatura. Você pode registrar uma nota emitida no portal ou cancelar a fatura.',
+        closeConfirm: 'Conferi no portal: não existe nota válida desta fatura.',
+        closeNothingSent:
+            'Nada desta tentativa foi enviado à autoridade fiscal, então ela não gerou nota. Depois de encerrar, você pode emitir com um novo número, registrar uma nota ou cancelar a fatura.',
+        closeTest:
+            'Esta é uma tentativa de teste, sem valor fiscal. Depois de encerrar, você pode fazer um novo teste.',
+        closedCancelNote:
+            'Uma tentativa de NFS-e desta fatura foi encerrada sem nota. Antes de cancelar a fatura, confira no portal que não existe nota válida.',
+        replacedBlocksCancelNote:
+            'A nota desta fatura foi substituída por outra, que continua válida. Registre a nota substituta antes de cancelar a fatura.',
+        issueDateOpen: 'Informar data de emissão',
+        issueDateExplain:
+            'O ActaZ não conseguiu ler a data de emissão no XML da nota. Informe a data que aparece no portal da autoridade fiscal.',
+        issueDateLabel: 'Data de emissão no portal',
+        issueDateSubmit: 'Salvar data',
+        issueDateFailed: 'A data não foi salva. Confira a situação da nota antes de repetir.',
         statuses: {
             preparada: 'NFS-e preparada',
             enviando: 'NFS-e enviando',
@@ -375,6 +433,9 @@ export const invoicingText = {
             cancelada: 'NFS-e cancelada',
             validada_teste: 'Validada em teste (SEM VALOR FISCAL)',
             encerrada_conflito: 'Encerrada por conflito de identidade',
+            descartada: 'Descartada (nada foi enviado)',
+            encerrada_sem_nota: 'Encerrada sem nota',
+            encerrada_nota_manual: 'Encerrada: nota registrada na fatura',
         } as Record<string, string>,
     },
 } as const;

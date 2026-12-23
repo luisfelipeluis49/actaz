@@ -20,7 +20,7 @@ use crate::services::nfse::{
 use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
 
-use super::{PATH, field_error, parse_iss_retention_percent};
+use super::{PATH, field_error, nfse_messages, parse_iss_retention_percent};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -102,12 +102,14 @@ pub(super) struct QueryNfseInput {
 #[validate(authenticated)]
 pub(super) struct CancelNfseInput {
     pub reason_code: String,
+    #[validate(required.message("A justificativa do cancelamento deve ter entre 15 e 255 caracteres."))]
     pub reason_text: String,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub(super) struct ResolveConflictInput {
+    #[validate(required.message("Informe uma justificativa entre 15 e 255 caracteres."))]
     pub reason_text: String,
     pub confirm_not_ours: Option<bool>,
 }
@@ -331,21 +333,7 @@ pub(super) async fn issue_nfse(
     let confirmation = parse_preview_confirmation(&input)?;
     let provider = resolve_firm_provider(ctx.firm.id).await?;
     let doc = nfse::issue_for_invoice(ctx.firm.id, id, &user, &confirmation, provider.as_ref()).await?;
-    let msg = match doc.status.as_str() {
-        "autorizada" if doc.environment == "homologacao" => {
-            "NFS-e de teste autorizada em Homologação (SEM VALOR FISCAL; a fatura real não foi alterada)."
-        }
-        "autorizada" if doc.invoice_out_of_sync => {
-            "NFS-e autorizada e salva, mas o espelho na fatura aguarda sincronização (verifique a data de emissão no XML autorizado)."
-        }
-        "autorizada" => "NFS-e autorizada com sucesso pela autoridade fiscal.",
-        "validada_teste" => "Envio validado em modo de teste (SEM VALOR FISCAL): nenhuma nota fiscal foi criada.",
-        "incerta" => {
-            "Resultado incerto na transmissão. Consulte o resultado na autoridade fiscal antes de qualquer nova ação."
-        }
-        _ => "A autoridade fiscal rejeitou a NFS-e. Veja o motivo e como corrigir na fatura.",
-    };
-    Ok(Redirect::to(PATH).with("status", msg))
+    Ok(Redirect::to(PATH).with("status", nfse_messages::after_issue(&doc)))
 }
 
 fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<PreviewConfirmation> {
@@ -376,24 +364,7 @@ pub(super) async fn query_nfse(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let doc = nfse::reconcile_uncertain_for(ctx.firm.id, id, input.document_id, &user).await?;
-    let msg = match doc.status.as_str() {
-        "autorizada" if doc.invoice_out_of_sync => {
-            "Consulta concluída: a NFS-e autorizada foi salva, mas o espelho na fatura aguarda sincronização (verifique a data de emissão no XML autorizado)."
-        }
-        "autorizada" if doc.environment == "homologacao" => {
-            "Consulta concluída: a NFS-e de teste foi confirmada em Homologação (SEM VALOR FISCAL; a fatura real não foi alterada)."
-        }
-        "autorizada" => "Consulta concluída: a NFS-e autorizada foi confirmada e sincronizada com a fatura.",
-        "cancelada" => "Consulta concluída: o cancelamento foi confirmado pela autoridade fiscal.",
-        "nao_localizada" => {
-            "A consulta não localizou a nota. Isso não comprova que ela não exista. Abra a prévia para reenviar o mesmo pedido assinado."
-        }
-        "cancelando" => {
-            "A autoridade fiscal ainda não confirmou o cancelamento, e isso não comprova recusa. A nota permanece em 'Cancelamento pendente'."
-        }
-        _ => "A autoridade fiscal ainda não confirmou o resultado; a nota permanece em 'NFS-e incerta'.",
-    };
-    Ok(Redirect::to(PATH).with("status", msg))
+    Ok(Redirect::to(PATH).with("status", nfse_messages::after_lookup(&doc)))
 }
 
 pub(super) async fn resolve_nfse_conflict(
@@ -417,13 +388,9 @@ pub(super) async fn cancel_nfse(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let doc = nfse::cancel_authorized(ctx.firm.id, id, &input.reason_code, &input.reason_text, &user).await?;
-    let msg = if doc.status == "cancelando" {
-        "Resposta do cancelamento não recebida. A nota está em 'cancelando'; consulte o resultado antes de cancelar a fatura ou reemitir."
-    } else {
-        "NFS-e cancelada na autoridade fiscal. Agora você pode cancelar a fatura ou emitir nova NFS-e se desejar."
-    };
-    Ok(Redirect::to(PATH).with("status", msg))
+    let (doc, outcome) =
+        nfse::request_cancellation(ctx.firm.id, id, &input.reason_code, &input.reason_text, &user).await?;
+    Ok(Redirect::to(PATH).with("status", nfse_messages::after_cancellation(&doc, outcome)))
 }
 
 pub(super) async fn download_nfse_danfse(

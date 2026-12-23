@@ -3,11 +3,14 @@
 
 use laravel::crypt;
 use laravel::db::{self, Transaction};
+use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::contract::StateText;
+use super::errors::PlainRejection;
 use super::issuance_finalize::{audit_nfse_event, lock_invoice_has_mirror_tx};
 use super::issuance_queries::STALE_INFLIGHT_SECS;
+use super::state_notes::{CODE_REPLACED, REFUSAL_UNCONFIRMED_GUIDANCE, REPLACED_GUIDANCE};
 
 /// Atomically moves `autorizada -> cancelando` before calling the tax authority (H2, M1).
 pub(super) async fn begin_cancellation(
@@ -22,7 +25,8 @@ pub(super) async fn begin_cancellation(
         "UPDATE nfse_documents
          SET status = 'cancelando', cancellation_reason_code = {reason_code},
              cancellation_reason_encrypted = {enc_reason},
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+             rejection_code = NULL, rejection_message = NULL, rejection_guidance = NULL,
+             last_request_at = NOW(), last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'autorizada' AND revision = {expected_rev}"
     )
     .update()
@@ -34,7 +38,7 @@ pub(super) async fn begin_cancellation(
 }
 
 /// Atomically claims a stale `cancelando` (> `STALE_INFLIGHT_SECS`) row for a safe retry after
-/// event query returned `NotFound`, bumping `revision` and `updated_at` to prevent concurrent resends (M1).
+/// event query returned `NotFound`, bumping `revision` and `last_request_at` to prevent concurrent resends (M1).
 pub(super) async fn claim_stale_cancellation_retry(
     firm_id: i64,
     doc_id: i64,
@@ -48,9 +52,9 @@ pub(super) async fn claim_stale_cancellation_retry(
          SET cancellation_reason_code = {reason_code},
              cancellation_reason_encrypted = {enc_reason},
              rejection_code = NULL, rejection_message = NULL, rejection_guidance = NULL,
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+             last_request_at = NOW(), last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}
-           AND updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)"
+           AND COALESCE(last_request_at, updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)"
     )
     .update()
     .await?;
@@ -82,19 +86,19 @@ pub(super) async fn revert_cancellation_to_authorized(
     Ok(())
 }
 
-/// Keeps a `cancelando` document in `cancelando` when an event query returns 404 (a 404 never proves
-/// cancellation failed; only an explicit refusal by the authority reverts to `autorizada`, #3).
-pub(super) async fn keep_cancelling_after_not_found(
+/// Says on a `cancelando` document why it is still pending: not found, no reply, or a failed lookup. None of
+/// them proves that the cancellation failed; only an explicit refusal reverts to `autorizada` (#3).
+pub(super) async fn note_pending_cancellation(
     firm_id: i64,
     doc_id: i64,
     expected_rev: i64,
+    code: &str,
     text: StateText,
 ) -> laravel::Result<()> {
     let (msg, guidance) = (text.message, text.guidance);
     let updated = db::query!(
         "UPDATE nfse_documents
-         SET rejection_code = 'CANCELAMENTO_NAO_LOCALIZADO',
-             rejection_message = {msg}, rejection_guidance = {guidance},
+         SET rejection_code = {code}, rejection_message = {msg}, rejection_guidance = {guidance},
              last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}"
     )
@@ -104,6 +108,57 @@ pub(super) async fn keep_cancelling_after_not_found(
         return Err(laravel::abort(409));
     }
     Ok(())
+}
+
+/// The authority refused the request and the lookup that should confirm it had no answer: the document
+/// stays `cancelando` and keeps the reason of the refusal (#459).
+pub(super) async fn store_unconfirmed_refusal(
+    firm_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    refusal: &PlainRejection,
+) -> laravel::Result<()> {
+    let message = format!("A autoridade fiscal recusou o cancelamento: {}", refusal.message);
+    let guidance = format!("{} {REFUSAL_UNCONFIRMED_GUIDANCE}", refusal.guidance);
+    let updated = db::query!(
+        "UPDATE nfse_documents
+         SET rejection_code = {refusal.code}, rejection_message = {message}, rejection_guidance = {guidance},
+             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}"
+    )
+    .update()
+    .await?;
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    Ok(())
+}
+
+/// A retry that could not be prepared sent nothing, so the wait counts from the earlier request again.
+pub(super) async fn restore_request_time(
+    firm_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    last_request_at: Option<Timestamp>,
+) -> laravel::Result<()> {
+    let updated = db::query!(
+        "UPDATE nfse_documents
+         SET last_request_at = {last_request_at}, revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}"
+    )
+    .update()
+    .await?;
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    Ok(())
+}
+
+/// What proves that the note ended.
+pub(super) struct EndedNote {
+    pub event_xml: String,
+    /// Set when another note took its place: what the page says about the substitute.
+    pub replaced: Option<String>,
 }
 
 /// Marks `cancelando -> cancelada` and clears the `invoices.nsfe_*` mirror in `producao` when
@@ -116,30 +171,33 @@ pub(super) async fn mark_cancelled(
     expected_rev: i64,
     environment: &str,
     actor_id: i64,
-    event_xml: &str,
+    ended: &EndedNote,
 ) -> laravel::Result<()> {
-    let enc_xml = crypt::encrypt_string(event_xml)?;
+    let enc_xml = crypt::encrypt_string(&ended.event_xml)?;
     db::transaction(async |tx| {
         let has_mirror = if environment == "producao" {
             lock_invoice_has_mirror_tx(tx, firm_id, invoice_id).await?
         } else {
             false
         };
-        update_doc_cancelled_tx(tx, firm_id, doc_id, expected_rev, actor_id, &enc_xml).await?;
+        update_doc_cancelled_tx(
+            tx,
+            firm_id,
+            doc_id,
+            expected_rev,
+            actor_id,
+            &enc_xml,
+            ended.replaced.as_deref(),
+        )
+        .await?;
         if has_mirror {
             clear_invoice_nsfe_mirror_tx(tx, firm_id, invoice_id).await?;
         }
         Ok(())
     })
     .await?;
-    audit_nfse_event(
-        firm_id,
-        actor_id,
-        doc_id,
-        "finance.nfse.cancelled",
-        json!({ "nfse_document_id": doc_id }),
-    )
-    .await;
+    let meta = json!({ "nfse_document_id": doc_id });
+    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.cancelled", meta).await;
     Ok(())
 }
 
@@ -150,12 +208,13 @@ async fn update_doc_cancelled_tx(
     expected_rev: i64,
     actor_id: i64,
     enc_xml: &str,
+    replaced: Option<&str>,
 ) -> laravel::Result<()> {
     let updated = tx
         .query(
             "UPDATE nfse_documents
              SET status = 'cancelada', cancellation_xml_encrypted = $1,
-                 rejection_code = NULL, rejection_message = NULL, rejection_guidance = NULL,
+                 rejection_code = $6, rejection_message = $7, rejection_guidance = $8,
                  cancelled_at = NOW(), cancelled_by_user_id = $2,
                  last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
              WHERE firm_id = $3 AND id = $4 AND status = 'cancelando' AND revision = $5",
@@ -165,6 +224,9 @@ async fn update_doc_cancelled_tx(
         .bind(firm_id)
         .bind(doc_id)
         .bind(expected_rev)
+        .bind(replaced.map(|_| CODE_REPLACED))
+        .bind(replaced)
+        .bind(replaced.map(|_| REPLACED_GUIDANCE))
         .update()
         .await?;
     if updated == 0 {

@@ -148,18 +148,46 @@ async fn load_external_law_exports(
     ))
 }
 
+#[derive(FromRow)]
+struct NfseDocumentRow {
+    id: i64,
+    invoice_id: i64,
+    environment: String,
+    status: String,
+    nfse_number: Option<String>,
+    issued_at: Option<i64>,
+    created_at: i64,
+    cancellation_reason_encrypted: Option<Encrypted<String>>,
+}
+
 async fn load_nfse_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedNfseDocument>> {
-    db::query!(
+    let rows = db::query!(
         "SELECT d.id, d.invoice_id, d.environment, d.status, d.nfse_number,
                 EXTRACT(EPOCH FROM d.issued_at)::bigint AS issued_at,
-                EXTRACT(EPOCH FROM d.created_at)::bigint AS created_at
+                EXTRACT(EPOCH FROM d.created_at)::bigint AS created_at,
+                d.cancellation_reason_encrypted
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND i.client_contact_id = {contact_id}
          ORDER BY d.created_at ASC, d.id ASC"
     )
-    .select_as::<ExportedNfseDocument>()
-    .await
+    .select_as::<NfseDocumentRow>()
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ExportedNfseDocument {
+            id: row.id,
+            invoice_id: row.invoice_id,
+            environment: row.environment,
+            status: row.status,
+            nfse_number: row.nfse_number,
+            issued_at: row.issued_at,
+            created_at: row.created_at,
+            ending_reason: row
+                .cancellation_reason_encrypted
+                .map(|reason| reason.as_str().to_owned()),
+        })
+        .collect())
 }
 
 async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {

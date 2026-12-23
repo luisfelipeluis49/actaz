@@ -20,7 +20,13 @@ import {
 } from '../../ui';
 import { DraftEditor } from './DraftEditor';
 import { InvoiceFilterBar, isFiltered } from './InvoiceFilterBar';
-import { EmitForm, IssuedActions, isActiveProductionNfse, WithholdingPreviewBox } from './InvoicingForms';
+import {
+    EmitForm,
+    IssuedActions,
+    isActiveProductionNfse,
+    ManualNsfeRecord,
+    WithholdingPreviewBox,
+} from './InvoicingForms';
 import {
     type DraftItem,
     type ExpenseQueueItem,
@@ -114,26 +120,57 @@ function NsfeWarning({ invoice, props }: { invoice: Invoice; props: InvoiceListP
     );
 }
 
+type ClosableProps = ActionsProps & { onClosed: () => void };
+
+function NfsePanel({ invoice, props, onClosed }: ClosableProps) {
+    return (
+        <NfseInvoicePanel
+            invoice={invoice}
+            doc={props.nfseDocuments[invoice.id]}
+            testDoc={props.nfseTestDocuments[invoice.id]}
+            enabled={props.nfseEnabled}
+            environment={props.nfseEnvironment}
+            canManage={props.canManage}
+            isAdmin={props.isAdmin}
+            onClosed={onClosed}
+        />
+    );
+}
+
 /** Everybody with finance access sees the state of the note; acting on it needs management. */
-function IssuedInvoice({ invoice, props, onClosed }: ActionsProps & { onClosed: () => void }) {
+function IssuedInvoice({ invoice, props, onClosed }: ClosableProps) {
     const autonomous = props.legalForm === 'autonomo_pf';
     const doc = props.nfseDocuments[invoice.id];
     return (
         <>
             {!autonomous && (props.canManage || doc) && (
-                <NfseInvoicePanel
+                <NfsePanel invoice={invoice} props={props} onClosed={onClosed} />
+            )}
+            {props.canManage && (
+                <IssuedActions
                     invoice={invoice}
-                    doc={doc}
-                    testDoc={props.nfseTestDocuments[invoice.id]}
-                    enabled={props.nfseEnabled}
-                    environment={props.nfseEnvironment}
-                    canManage={props.canManage}
+                    autonomous={autonomous}
+                    nfseDoc={doc}
                     isAdmin={props.isAdmin}
                     onClosed={onClosed}
                 />
             )}
+        </>
+    );
+}
+
+/** A note can come back after its invoice was cancelled. It may be valid, so it still has to be settled. */
+function NoteOfCancelledInvoice({ invoice, props, onClosed }: ClosableProps) {
+    const doc = props.nfseDocuments[invoice.id];
+    if (!isActiveProductionNfse(doc)) return null;
+    return (
+        <>
+            <p role="status" className="text-warning-emphasis">
+                {text.nfse.noteOfCancelledInvoice}
+            </p>
+            <NfsePanel invoice={invoice} props={props} onClosed={onClosed} />
             {props.canManage && (
-                <IssuedActions invoice={invoice} autonomous={autonomous} nfseDoc={doc} onClosed={onClosed} />
+                <ManualNsfeRecord invoice={invoice} nfseDoc={doc} isAdmin={props.isAdmin} onClosed={onClosed} />
             )}
         </>
     );
@@ -160,6 +197,9 @@ function InvoiceActions({ invoice, props }: ActionsProps) {
                 <NsfeWarning invoice={invoice} props={props} />
             )}
             {invoice.status === 'emitida' && <IssuedInvoice invoice={invoice} props={props} onClosed={focusCell} />}
+            {invoice.status === 'cancelada' && (
+                <NoteOfCancelledInvoice invoice={invoice} props={props} onClosed={focusCell} />
+            )}
         </div>
     );
 }
