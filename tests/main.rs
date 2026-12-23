@@ -72,6 +72,7 @@ mod finance_client_funds;
 mod finance_core;
 mod finance_expenses;
 mod finance_invoicing;
+mod finance_pages;
 mod finance_payables;
 mod finance_reason_migration;
 mod finance_reconciliation;

@@ -1,5 +1,7 @@
 use laravel::crypt::Encrypted;
+use laravel::db::FromRow;
 use laravel::{crypt, db};
+use serde::Serialize;
 
 use super::Summary;
 
@@ -47,6 +49,29 @@ pub async fn summary(firm_id: i64, account_id: i64, from: &str, until: &str) -> 
     .select_one_as::<Summary>()
     .await?
     .ok_or_else(|| laravel::abort(404))
+}
+
+/// Statement lines still waiting for reconciliation on one account.
+#[derive(Debug, Serialize, FromRow)]
+pub struct PendingAccount {
+    pub account_id: i64,
+    pub account_name: String,
+    pub pending_count: i64,
+    pub first_month: String,
+    pub last_month: String,
+}
+
+/// Every account with pending lines, with the months they cover; [`summary`] counts the same lines.
+pub async fn pending_by_account(firm_id: i64) -> laravel::Result<Vec<PendingAccount>> {
+    db::query!(
+        "SELECT a.id AS account_id, a.name AS account_name, count(*) AS pending_count,
+            to_char(min(l.posted_on), 'YYYY-MM') AS first_month, to_char(max(l.posted_on), 'YYYY-MM') AS last_month
+         FROM bank_statement_lines l JOIN finance_accounts a ON a.firm_id = l.firm_id AND a.id = l.account_id
+         WHERE l.firm_id = {firm_id} AND l.status = 'pendente'
+         GROUP BY a.id, a.name ORDER BY a.name, a.id"
+    )
+    .select_as::<PendingAccount>()
+    .await
 }
 
 pub async fn rotate_memos() -> laravel::Result<u64> {

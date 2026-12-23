@@ -1,4 +1,26 @@
 use super::*;
+use laravel::time::civil::Date;
+
+/// The terms in force for a case: its latest version already effective.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct CurrentTerms {
+    pub legal_case_id: i64,
+    pub fee_kind: String,
+    pub amount_cents: Option<i64>,
+    pub success_bps: Option<i32>,
+    pub minimum_cents: Option<i64>,
+}
+
+/// The terms in force on `on`, one row per case of the firm. No reference or clause is read.
+pub async fn current_terms(firm_id: i64, on: Date) -> laravel::Result<Vec<CurrentTerms>> {
+    db::query!(
+        "SELECT DISTINCT ON (legal_case_id) legal_case_id,fee_kind,amount_cents,success_bps,minimum_cents
+         FROM case_fee_agreements WHERE firm_id={firm_id} AND effective_on<={on}::date
+         ORDER BY legal_case_id,version DESC,id DESC"
+    )
+    .select_as::<CurrentTerms>()
+    .await
+}
 
 pub async fn agreements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeAgreement>> {
     let rows = db::query!(

@@ -259,7 +259,7 @@ const FINANCE: NavSection = {
             icon: 'receipt',
             children: [
                 { label: invoicingText.title, href: '/erp/financeiro/faturamento', permission: 'finance.view' },
-                { label: 'Faturamento por processo', href: '/erp/juridico/faturamento' },
+                { label: 'Faturamento por processo', href: '/erp/juridico/faturamento', permission: 'finance.view' },
                 {
                     label: 'Honorários de sucumbência',
                     href: '/erp/financeiro/honorarios-sucumbencia',
@@ -280,7 +280,7 @@ const FINANCE: NavSection = {
                     href: '/erp/financeiro/valores-de-terceiros',
                     permission: 'finance.view',
                 },
-                { label: 'Finanças', href: '/erp/adm/financas' },
+                { label: 'Finanças', href: '/erp/adm/financas', permission: 'finance.view' },
             ],
         },
         {

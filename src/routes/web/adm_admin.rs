@@ -1,10 +1,8 @@
-use laravel::auth::Authenticated;
 use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, erp, law};
+use crate::http::handlers::{adm, law};
 use crate::http::middleware::secure_upload_csrf;
-use crate::models::User;
 
 pub(super) fn routes(route: &mut Router) {
     adm_taxes_and_identity(route);
@@ -22,16 +20,8 @@ fn adm_taxes_and_identity(route: &mut Router) {
     // ADM (Administrativo) modules
     // Taxes (#72, ADR 0072)
     adm::taxes::routes(route);
-    route.get("/erp/adm/financas", |u: Authenticated<User>| async move {
-        erp::module_placeholder(
-            u,
-            "adm",
-            "financas",
-            "Finanças",
-            "Contas a pagar/receber, fluxo de caixa, conciliação e escrituração.",
-        )
-        .await
-    });
+    // Finance overview (#438)
+    route.get("/erp/adm/financas", adm::finances::index);
     route.get("/adm/site-identity", adm::site_identity::show);
     route.get("/adm/whatsapp", adm::whatsapp::show);
     route.post("/adm/whatsapp/{firm_id}", adm::whatsapp::save);
