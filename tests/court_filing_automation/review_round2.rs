@@ -83,7 +83,7 @@ impl CourtFiler for SweptWhileInFlightFiler {
     }
 }
 
-struct AllMniReadyCaps;
+pub(super) struct AllMniReadyCaps;
 
 impl ChannelCapabilitySource for AllMniReadyCaps {
     fn capabilities(&self, _court_code: &str, firm: &Firm) -> ChannelCapabilities {

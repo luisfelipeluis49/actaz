@@ -1,10 +1,12 @@
 //! Envelope-encrypted Certificate Custody Vault (Cloud A3 preferred + opt-in A1) (#359, ADR 0079).
 
+pub mod a1_inspect;
 pub mod crypto;
 pub mod lifecycle;
 pub mod store;
 pub mod usage;
 
+pub use a1_inspect::{InspectedA1Certificate, inspect_a1_for_member};
 pub use crypto::{SecretBytes, SecretKey32, decrypt_field, encrypt_field, generate_dek, unwrap_dek, wrap_dek};
 pub use lifecycle::{purge_and_pseudonymize_member, rotate_encrypted_fields};
 pub use store::{

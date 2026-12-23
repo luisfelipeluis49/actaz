@@ -13,10 +13,11 @@ use crate::models::{FilingAttempt, FilingPackage, LegalCase, User, record_activi
 use crate::services::court_filing::FilingSubmissionResult;
 use crate::services::court_filing::workflow_helpers::{
     conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256,
+    replaced_unconfirmed_protocol_sha256,
 };
+use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 use crate::services::court_filing::workflow_storage::ReceiptStorage;
-use crate::services::court_filing::workflow_submit::SubmitOutcome;
 
 pub use crate::services::court_filing::workflow_court_check::{
     UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,
@@ -173,6 +174,7 @@ pub(super) async fn record_late_reply(
                 attempt,
                 error_code: LATE_REPLY_ERROR_CODE.to_string(),
                 secondary_protocol: None,
+                court_message: None,
             })
         }
     }
@@ -211,24 +213,23 @@ async fn record_late_reply_tx(
     if locked.status == STATUS_FILED {
         return record_late_reply_on_filed_tx(tx, locked, actor_id, input).await;
     }
-    let conflict_sha = if locked.protocol_unconfirmed {
-        None
-    } else {
-        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain)
-    };
-    let attempt = insert_attempt_returning(
+    let replaced_unconfirmed_sha = replaced_unconfirmed_protocol_sha256(&locked, input.protocol_plain);
+    let conflict_sha = (!locked.protocol_unconfirmed)
+        .then(|| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain))
+        .flatten();
+    let attempt = insert_late_reply_attempt_tx(tx, &locked, actor_id, input).await?;
+    let secondary_enc = conflict_sha.as_ref().map(|_| input.protocol_encrypted);
+    let updated = update_package_late_reply_tx(tx, &locked, input.protocol_encrypted, secondary_enc).await?;
+    log_late_reply_recorded_tx(
         tx,
-        locked.firm_id,
-        locked.id,
-        input.channel,
+        &locked,
         actor_id,
-        ATTEMPT_STATUS_HANDOFF_REQUIRED,
-        Some(LATE_REPLY_ERROR_CODE),
-        Some(input.receipt_sha256),
+        attempt.id,
+        input,
+        conflict_sha,
+        replaced_unconfirmed_sha,
     )
     .await?;
-    let updated = update_package_late_reply_tx(tx, &locked, input.protocol_encrypted).await?;
-    log_late_reply_recorded_tx(tx, &locked, actor_id, attempt.id, input, conflict_sha).await?;
     let persisted = updated
         .protocol_number_text()
         .unwrap_or_else(|| input.protocol_plain.to_string());
@@ -239,6 +240,25 @@ async fn record_late_reply_tx(
     })
 }
 
+async fn insert_late_reply_attempt_tx(
+    tx: &mut Transaction<'_>,
+    locked: &FilingPackage,
+    actor_id: i64,
+    input: &LateReplyInput<'_>,
+) -> laravel::Result<FilingAttempt> {
+    insert_attempt_returning(
+        tx,
+        locked.firm_id,
+        locked.id,
+        input.channel,
+        actor_id,
+        ATTEMPT_STATUS_HANDOFF_REQUIRED,
+        Some(LATE_REPLY_ERROR_CODE),
+        Some(input.receipt_sha256),
+    )
+    .await
+}
+
 async fn log_late_reply_recorded_tx(
     tx: &mut Transaction<'_>,
     locked: &FilingPackage,
@@ -246,6 +266,7 @@ async fn log_late_reply_recorded_tx(
     attempt_id: i64,
     input: &LateReplyInput<'_>,
     second_protocol_sha256: Option<String>,
+    replaced_unconfirmed_protocol_sha256: Option<String>,
 ) -> laravel::Result<()> {
     insert_activity_tx(
         tx,
@@ -260,6 +281,7 @@ async fn log_late_reply_recorded_tx(
             "error_code": LATE_REPLY_ERROR_CODE,
             "receipt_sha256": input.receipt_sha256,
             "second_protocol_sha256": second_protocol_sha256,
+            "replaced_unconfirmed_protocol_sha256": replaced_unconfirmed_protocol_sha256,
         }),
     )
     .await
@@ -336,6 +358,7 @@ async fn update_package_late_reply_tx(
     tx: &mut Transaction<'_>,
     locked: &FilingPackage,
     protocol_encrypted: &str,
+    secondary_encrypted: Option<&str>,
 ) -> laravel::Result<FilingPackage> {
     tx.query(
         "UPDATE filing_packages
@@ -347,14 +370,19 @@ async fn update_package_late_reply_tx(
                  WHEN protocol_unconfirmed THEN $2
                  ELSE COALESCE(protocol_number_encrypted, $2)
              END,
+             secondary_protocol_encrypted = CASE
+                 WHEN protocol_unconfirmed THEN NULL
+                 ELSE COALESCE($3::text, secondary_protocol_encrypted)
+             END,
              protocol_unconfirmed = FALSE,
              revision = revision + 1,
              updated_at = NOW()
-         WHERE firm_id = $3 AND id = $4
+         WHERE firm_id = $4 AND id = $5
          RETURNING *",
     )
     .bind(STATUS_HANDOFF_REQUIRED)
     .bind(protocol_encrypted)
+    .bind(secondary_encrypted)
     .bind(locked.firm_id)
     .bind(locked.id)
     .select_as::<FilingPackage>()

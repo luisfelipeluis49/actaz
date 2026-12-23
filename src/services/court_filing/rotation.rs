@@ -9,6 +9,8 @@ struct PackageEncryptedRow {
     firm_id: i64,
     sealed_metadata_encrypted: Option<Encrypted<String>>,
     protocol_number_encrypted: Option<Encrypted<String>>,
+    secondary_protocol_encrypted: Option<Encrypted<String>>,
+    court_check_reason_encrypted: Option<Encrypted<String>>,
 }
 
 #[derive(db::FromRow)]
@@ -35,9 +37,15 @@ async fn rotate_packages(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     loop {
         let rows = tx
             .query(
-                "SELECT id, firm_id, sealed_metadata_encrypted, protocol_number_encrypted
+                "SELECT id, firm_id, sealed_metadata_encrypted, protocol_number_encrypted,
+                        secondary_protocol_encrypted, court_check_reason_encrypted
                  FROM filing_packages
-                 WHERE id > $1 AND (sealed_metadata_encrypted IS NOT NULL OR protocol_number_encrypted IS NOT NULL)
+                 WHERE id > $1 AND (
+                     sealed_metadata_encrypted IS NOT NULL
+                     OR protocol_number_encrypted IS NOT NULL
+                     OR secondary_protocol_encrypted IS NOT NULL
+                     OR court_check_reason_encrypted IS NOT NULL
+                 )
                  ORDER BY id LIMIT 100 FOR UPDATE",
             )
             .bind(after_id)
@@ -58,17 +66,23 @@ async fn rotate_packages(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
 async fn rotate_package_row(tx: &mut Transaction<'_>, row: PackageEncryptedRow) -> laravel::Result<bool> {
     let meta = rewrap(row.sealed_metadata_encrypted)?;
     let protocol = rewrap(row.protocol_number_encrypted)?;
-    if meta.is_none() && protocol.is_none() {
+    let secondary = rewrap(row.secondary_protocol_encrypted)?;
+    let reason = rewrap(row.court_check_reason_encrypted)?;
+    if meta.is_none() && protocol.is_none() && secondary.is_none() && reason.is_none() {
         return Ok(false);
     }
     tx.query(
         "UPDATE filing_packages
          SET sealed_metadata_encrypted = COALESCE($1, sealed_metadata_encrypted),
-             protocol_number_encrypted = COALESCE($2, protocol_number_encrypted)
-         WHERE firm_id = $3 AND id = $4",
+             protocol_number_encrypted = COALESCE($2, protocol_number_encrypted),
+             secondary_protocol_encrypted = COALESCE($3, secondary_protocol_encrypted),
+             court_check_reason_encrypted = COALESCE($4, court_check_reason_encrypted)
+         WHERE firm_id = $5 AND id = $6",
     )
     .bind(meta)
     .bind(protocol)
+    .bind(secondary)
+    .bind(reason)
     .bind(row.firm_id)
     .bind(row.id)
     .update()

@@ -71,6 +71,20 @@ pub(super) fn conflicting_protocol_sha256(existing_plain: Option<&String>, incom
     Some(protocol_sha256(incoming_plain))
 }
 
+/// Returns `Some(sha256(old_unconfirmed))` ONLY when `locked` holds an UNCONFIRMED protocol that
+/// actually differs from `new_plain` (ignoring formatting/case). Returns `None` when the protocol
+/// is confirmed, absent, or matches `new_plain` (#457).
+pub(super) fn replaced_unconfirmed_protocol_sha256(locked: &FilingPackage, new_plain: &str) -> Option<String> {
+    if !locked.protocol_unconfirmed {
+        return None;
+    }
+    let old = locked.protocol_number_text()?;
+    if normalized_protocol_key(&old) == normalized_protocol_key(new_plain) {
+        return None;
+    }
+    Some(protocol_sha256(&old))
+}
+
 pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {
     if package.is_terminal() {
         return Err(invalid(

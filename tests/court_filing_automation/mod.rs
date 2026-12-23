@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use app::models::{CaseMember, Firm, LegalCase, User};
 use app::services::court_filing::credentials::{self, EnrollA1Input, EnrollCloudA3Input, SecretBytes};
 use app::services::court_filing::{
@@ -6,8 +8,13 @@ use app::services::court_filing::{
 use app::services::vault::{self, NewDocument};
 use laravel::model::create;
 
+use crate::common::certs::{TaxIdExt, TestCertSpec, generate_pfx};
 use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
 
+mod a1_enrollment_inspect;
+mod after_second_review;
+mod homologation_isolation;
+mod mni_local_tls;
 mod mni_transport;
 mod pje_filers;
 mod pre_launch_guards;
@@ -19,6 +26,8 @@ mod review_round2;
 mod review_round3_late;
 mod review_round3_locks;
 mod review_round3_recovery;
+mod review_round4_parser;
+mod review_round4_workflow;
 mod revocation_and_lifecycle;
 mod vault_and_opt_in;
 
@@ -166,36 +175,79 @@ pub async fn enroll_test_cloud_a3(firm_id: i64, user: &User) -> laravel::Result<
     .await
 }
 
+pub const TEST_A1_PIN: &str = "PinSuperSecreto#2026";
+
+pub fn test_ecpf_pfx_bytes() -> &'static [u8] {
+    static CACHED: OnceLock<Vec<u8>> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            generate_pfx(TestCertSpec {
+                common_name: "DR ADVOGADO A1:99988877766",
+                tax_id_ext: Some(TaxIdExt::Cpf("99988877766")),
+                not_before: (2026, 1, 1),
+                not_after: (2028, 12, 31),
+                is_ca: false,
+                digital_signature: true,
+                legacy_pbes1: false,
+                password: TEST_A1_PIN,
+            })
+            .pfx_bytes
+        })
+        .as_slice()
+}
+
 pub async fn enroll_test_a1(firm: &Firm, user: &User) -> laravel::Result<app::models::FilingCredential> {
     credentials::enroll_a1_certificate(
         firm,
         user,
         EnrollA1Input {
             label: "e-CPF A1 Pessoal".to_string(),
-            subject_cn: "DR ADVOGADO A1:99988877766".to_string(),
             oab_masked: Some("SP ***789".to_string()),
-            issuer_cn: Some("AC Certisign RFB G5".to_string()),
-            serial_number: Some("XYZ987654".to_string()),
-            expires_at: None,
-            pfx_bytes: SecretBytes::new(b"FAKE-PFX-BINARY-PAYLOAD-SECRET".to_vec()),
-            pin: SecretBytes::from_string("PinSuperSecreto#2026".to_string()),
+            pfx_bytes: SecretBytes::new(test_ecpf_pfx_bytes().to_vec()),
+            pin: SecretBytes::from_string(TEST_A1_PIN.to_string()),
             consent_accepted: true,
             consent_version: "2026-12-v1".to_string(),
+            confirmed_fingerprint: None,
         },
     )
     .await
 }
 
-pub fn multipart_a1_body(boundary: &str, consent_accepted: &str, pfx_bytes: &[u8], pin: &str) -> Vec<u8> {
+pub fn multipart_a1_inspect_body(boundary: &str, pfx_bytes: &[u8], pin: &str, filename: &str) -> Vec<u8> {
     let mut body = Vec::new();
-    for (k, v) in [
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(format!("Content-Disposition: form-data; name=\"pin\"\r\n\r\n{pin}\r\n").as_bytes());
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!(
+            "Content-Disposition: form-data; name=\"pfx\"; filename=\"{filename}\"\r\nContent-Type: application/x-pkcs12\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(pfx_bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+pub fn multipart_a1_body(
+    boundary: &str,
+    consent_accepted: &str,
+    pfx_bytes: &[u8],
+    pin: &str,
+    confirmed_fingerprint: Option<&str>,
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut fields = vec![
         ("label", "Meu e-CPF A1"),
-        ("subject_cn", "ADVOGADO TESTE:11122233344"),
         ("oab_masked", "SP ***111"),
         ("pin", pin),
         ("consent_accepted", consent_accepted),
         ("consent_version", "2026-12-v1"),
-    ] {
+    ];
+    if let Some(fp) = confirmed_fingerprint {
+        fields.push(("confirmed_fingerprint", fp));
+    }
+    for (k, v) in fields {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
     }

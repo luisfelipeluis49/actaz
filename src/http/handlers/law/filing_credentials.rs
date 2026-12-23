@@ -13,8 +13,13 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
 use crate::models::filing_credential::{action_label, kind_label, provider_label, status_label};
 use crate::models::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy, User};
-use crate::services::court_filing::ChannelCapabilitySource;
-use crate::services::court_filing::credentials::{self, EnrollA1Input, EnrollCloudA3Input, MAX_PFX_BYTES, SecretBytes};
+use crate::services::court_filing::credentials::{
+    self, EnrollA1Input, EnrollCloudA3Input, InspectedA1Certificate, MAX_PFX_BYTES, SecretBytes,
+};
+use crate::services::court_filing::{
+    ChannelCapabilitySource, CourtInstance, HomologationProbeInput, all_homologation_endpoints,
+    pje_mni_homologation_enabled, run_homologation_probe,
+};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -36,6 +41,22 @@ pub struct EnrollCloudA3Request {
     pub credential_ref: String,
     pub consent_accepted: bool,
     pub consent_version: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct HomologationProbeRequest {
+    pub court_code: String,
+    pub instance: String,
+    pub credential_id: i64,
+}
+
+#[derive(Serialize)]
+struct HomologationCourtView {
+    court_code: &'static str,
+    court_name: &'static str,
+    instance: &'static str,
+    enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -92,6 +113,8 @@ pub async fn index(
     let credentials = map_credentials(raw_creds, &names, user.id, is_admin);
     let usage_logs = map_usage_logs(raw_logs, &names);
 
+    let homologation_courts = homologation_court_views();
+
     Ok(inertia::render(
         "Erp/Law/FilingCredentials/Index",
         props! {
@@ -105,11 +128,25 @@ pub async fn index(
             cloud_a3_available => cap.cloud_a3_available,
             pje_mni_enabled => cap.mni_switch_on && cap.mni_implemented,
             pje_rpa_enabled => cap.browser_implemented,
+            homologation_enabled => pje_mni_homologation_enabled(),
+            homologation_courts => homologation_courts,
         },
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+fn homologation_court_views() -> Vec<HomologationCourtView> {
+    all_homologation_endpoints()
+        .iter()
+        .map(|e| HomologationCourtView {
+            court_code: e.court_code,
+            court_name: e.court_name,
+            instance: e.instance.as_str(),
+            enabled: e.is_enabled(),
+        })
+        .collect()
 }
 
 pub async fn update_a1_opt_in(
@@ -162,41 +199,100 @@ pub async fn enroll_cloud_a3(
     Ok(Redirect::to("/erp/juridico/certificados").with("status", "Certificado A3 em nuvem cadastrado com sucesso."))
 }
 
+/// Step 1 of A1 enrollment: reads holder, masked CPF, issuer, serial and validity directly from
+/// the uploaded `.pfx`/`.p12` without storing anything (#457).
+pub async fn inspect_a1(
+    Authenticated(user): Authenticated<User>,
+    request: SecureMultipartRequest,
+) -> laravel::Result<Json<InspectedA1Certificate>> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
+    if !ctx.firm.court_filing_a1_custody_enabled {
+        return Err(invalid(
+            "a1_custody",
+            "Custódia de certificado A1 não habilitada pelo administrador do escritório.",
+        ));
+    }
+    let mut upload = secure_upload::parse(request, "pfx", MAX_PFX_BYTES).await?;
+    let pfx_bytes = SecretBytes::new(std::mem::take(&mut upload.bytes));
+    let pin = SecretBytes::from_string(upload.fields.remove("pin").unwrap_or_default());
+    let inspected = credentials::inspect_a1_for_member(ctx.firm.id, user.id, &pfx_bytes, &pin).await?;
+    Ok(Json(inspected))
+}
+
 pub async fn enroll_a1(
     Authenticated(user): Authenticated<User>,
     request: SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
-    let mut upload = secure_upload::parse(request, "pfx", MAX_PFX_BYTES).await?;
+    let upload = secure_upload::parse(request, "pfx", MAX_PFX_BYTES).await?;
+    let input = parse_enroll_a1_upload(upload)?;
+    credentials::enroll_a1_certificate(&ctx.firm, &user, input).await?;
+
+    Ok(Redirect::to("/erp/juridico/certificados")
+        .with("status", "Certificado A1 cadastrado em custódia criptografada."))
+}
+
+fn parse_enroll_a1_upload(mut upload: secure_upload::SecureUpload) -> laravel::Result<EnrollA1Input> {
     let pfx_bytes = SecretBytes::new(std::mem::take(&mut upload.bytes));
     let pin = SecretBytes::from_string(upload.fields.remove("pin").unwrap_or_default());
-    let expires_at = parse_optional_timestamp(upload.fields.get("expires_at").map(String::as_str))?;
     let consent_accepted = matches!(
         upload.fields.get("consent_accepted").map(|v| v.trim()),
         Some("true" | "1" | "on")
     );
+    let confirmed_fingerprint = upload
+        .fields
+        .remove("confirmed_fingerprint")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            invalid(
+                "pfx",
+                "Leia e confirme os dados extraídos do certificado antes de cadastrar.",
+            )
+        })?;
+    Ok(EnrollA1Input {
+        label: upload.fields.remove("label").unwrap_or_default(),
+        oab_masked: upload.fields.remove("oab_masked"),
+        pfx_bytes,
+        pin,
+        consent_accepted,
+        consent_version: upload.fields.remove("consent_version").unwrap_or_default(),
+        confirmed_fingerprint: Some(confirmed_fingerprint),
+    })
+}
 
-    credentials::enroll_a1_certificate(
+pub async fn homologation_probe(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<HomologationProbeRequest>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let instance = CourtInstance::parse(Some(&input.instance))
+        .ok_or_else(|| invalid("instance", "Selecione uma instância válida para homologação."))?;
+    let outcome = run_homologation_probe(
         &ctx.firm,
         &user,
-        EnrollA1Input {
-            label: upload.fields.remove("label").unwrap_or_default(),
-            subject_cn: upload.fields.remove("subject_cn").unwrap_or_default(),
-            oab_masked: upload.fields.remove("oab_masked"),
-            issuer_cn: upload.fields.remove("issuer_cn"),
-            serial_number: upload.fields.remove("serial_number"),
-            expires_at,
-            pfx_bytes,
-            pin,
-            consent_accepted,
-            consent_version: upload.fields.remove("consent_version").unwrap_or_default(),
+        HomologationProbeInput {
+            court_code: input.court_code,
+            instance,
+            credential_id: input.credential_id,
         },
     )
     .await?;
-
-    Ok(Redirect::to("/erp/juridico/certificados")
-        .with("status", "Certificado A1 cadastrado em custódia criptografada."))
+    let redirect = Redirect::to("/erp/juridico/certificados");
+    if outcome.accepted {
+        let proto = outcome.protocol_number.as_deref().unwrap_or("—");
+        return Ok(redirect.with(
+            "status",
+            format!("[AMBIENTE DE HOMOLOGAÇÃO — TESTE] Resposta recebida (protocolo de teste {proto}). Nenhum processo real foi alterado."),
+        ));
+    }
+    let code = outcome.error_code.as_deref().unwrap_or("erro_desconhecido");
+    Ok(redirect.with(
+        "warning",
+        format!("[AMBIENTE DE HOMOLOGAÇÃO — TESTE] Envio de teste não concluído ({code}). Nenhum processo real foi alterado."),
+    ))
 }
 
 pub async fn revoke(

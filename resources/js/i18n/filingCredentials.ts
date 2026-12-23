@@ -7,8 +7,8 @@ export const CREDENTIALS_BASE = '/erp/juridico/certificados';
 /** Version of the consent term the lawyer accepts on enrollment (sent as `consent_version`). */
 export const CONSENT_VERSION = '2026-12-19.v1';
 
-/** Largest `.pfx`/`.p12` the server accepts (`MAX_PFX_BYTES`, 256 KB). */
-export const MAX_PFX_BYTES = 256 * 1024;
+/** Largest `.pfx`/`.p12` the server accepts (`services::certificates::MAX_PFX_BYTES`, 64 KB). */
+export const MAX_PFX_BYTES = 64 * 1024;
 
 export const CLOUD_A3_PROVIDERS = [
     { value: 'birdid', label: 'BirdID' },
@@ -83,7 +83,7 @@ const fields = {
     pin: 'Senha/PIN do certificado',
     pinHint: 'Gravada criptografada; nunca é exibida nem registrada.',
     pfx: 'Arquivo do certificado (.pfx ou .p12)',
-    pfxHint: 'Até 256 KB.',
+    pfxHint: 'Até 64 KB. Titular, CPF e validade são lidos diretamente do arquivo.',
 };
 
 const enroll = {
@@ -115,7 +115,20 @@ const enroll = {
     refRequired: 'Informe a referência da credencial Cloud A3.',
     pinRequired: 'Informe a senha/PIN do certificado.',
     pfxRequired: 'Selecione o arquivo .pfx ou .p12.',
-    pfxTooLarge: 'O arquivo excede 256 KB.',
+    pfxTooLarge: 'O arquivo excede 64 KB.',
+    inspectAction: 'Ler dados do certificado',
+    inspectLoading: 'Lendo certificado…',
+    inspectRequired: 'Leia e confira os dados do certificado antes de confirmar o cadastro.',
+    inspectError: 'Não foi possível ler o arquivo .pfx/.p12. Verifique o arquivo e a senha.',
+    inspectTooMany: 'Muitas leituras em pouco tempo. Aguarde um minuto e tente novamente.',
+    inspectedTitle: 'Dados lidos do certificado (confira antes de salvar)',
+    inspectedHolder: 'Titular',
+    inspectedCpf: 'CPF',
+    inspectedIssuer: 'Autoridade certificadora',
+    inspectedSerial: 'Número de série',
+    inspectedValidity: 'Vigência',
+    inspectedOwnership:
+        'Confira se o titular e o CPF são os seus. O ActaZ só consegue comparar o CPF quando ele já consta do seu cadastro no escritório.',
     noPermission: 'Seu perfil não permite cadastrar certificados.',
     cancel: 'Cancelar',
     submit: 'Cadastrar',
@@ -185,14 +198,18 @@ const bot = {
         'O envio está em andamento. Esta página atualiza automaticamente; se o envio travar, o status será atualizado em até cerca de 5 minutos. Confira no tribunal antes de protocolar de novo.',
     courtCheckBlocked:
         'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre que o protocolo não consta nos autos para liberar novo envio automático.',
-    protocolAlreadyReturned: (protocol: string, hasReceiptForm: boolean) =>
-        hasReceiptForm
-            ? `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`
-            : `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo; não é possível declarar ausência de protocolo.`,
-    protocolUnconfirmedNotice: (protocol: string, hasReceiptForm: boolean) =>
-        hasReceiptForm
-            ? `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos: registre o comprovante abaixo com o número efetivo encontrado no tribunal ou informe uma justificativa por escrito para descartar este número e declarar que o protocolo não consta.`
-            : `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos antes de protocolar de novo ou informe uma justificativa por escrito para descartar este número e declarar que o protocolo não consta.`,
+    protocolAlreadyReturned: (protocol: string, hasReceiptForm: boolean, secondary?: string | null) => {
+        const nums = secondary ? `${protocol} e ${secondary}` : protocol;
+        return hasReceiptForm
+            ? `O tribunal retornou o protocolo ${nums}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`
+            : `O tribunal retornou o protocolo ${nums}. Confira no tribunal antes de protocolar de novo; não é possível declarar ausência de protocolo.`;
+    },
+    protocolUnconfirmedNotice: (protocol: string, hasReceiptForm: boolean, secondary?: string | null) => {
+        const label = secondary ? `os números ${protocol} e ${secondary}` : `o número ${protocol}`;
+        return hasReceiptForm
+            ? `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos: registre o comprovante abaixo com o número efetivo encontrado no tribunal ou informe uma justificativa por escrito para descartar este número e declarar que o protocolo não consta.`
+            : `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos antes de protocolar de novo ou informe uma justificativa por escrito para descartar este número e declarar que o protocolo não consta.`;
+    },
     caseUnresolvedHandoff:
         'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal: confira no tribunal antes de protocolar de novo.',
     courtCheckLabel: 'Confirmo que conferi os autos no portal do tribunal e o protocolo não consta',
@@ -220,6 +237,21 @@ const bot = {
     submit: 'Protocolar automaticamente',
 };
 
+const homologation = {
+    title: 'Ambiente de homologação (teste)',
+    badge: 'Teste — sem efeito jurídico',
+    description:
+        'Ferramenta restrita a administradores para validar a conectividade MNI 2.2.2 com um tribunal em ambiente de homologação. O documento e o número do processo enviados são inventados.',
+    warning:
+        'Este é um ambiente de teste separado da produção: nenhum processo real, pacote de petição ou prazo é enviado nem marcado como protocolado. O certificado, porém, é o seu de verdade: o tribunal recebe o certificado, uma assinatura feita com ele e o seu CPF.',
+    disabled:
+        'O ambiente de homologação está desabilitado neste servidor ou nenhum tribunal possui endpoint de homologação verificado.',
+    court: 'Tribunal (homologação)',
+    credential: 'Seu certificado A1 (será apresentado ao tribunal)',
+    submit: 'Enviar teste de homologação',
+    noA1: 'Cadastre um certificado A1 pessoal ativo para executar testes de homologação.',
+};
+
 export const credentialsText = {
     navLabel: 'Certificados (Peticionamento)',
     pageTitle: 'Certificados para peticionamento',
@@ -232,6 +264,7 @@ export const credentialsText = {
     table,
     usage,
     bot,
+    homologation,
 };
 
 export function credentialStatusTone(status: string): BadgeTone {

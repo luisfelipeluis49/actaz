@@ -64,6 +64,7 @@ export const filingText = {
         doubleNotRequired: 'Não exigida',
         doubleDone: 'Concluída',
         doublePending: 'Aguardando',
+        unconfirmedProtocol: 'não confirmado',
     },
     create: {
         open: 'Novo pacote de petição',
@@ -195,14 +196,18 @@ export const filingText = {
         handoffDescriptionNoForm: 'Confira no tribunal antes de protocolar de novo.',
         submittingDescription:
             'Envio em andamento. Esta página atualiza automaticamente; se o envio travar, o status será atualizado em até cerca de 5 minutos. Confira no tribunal antes de protocolar de novo.',
-        savedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
-            hasReceiptForm
-                ? `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`
-                : `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo.`,
-        unconfirmedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
-            hasReceiptForm
-                ? `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
-                : `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos antes de protocolar de novo.`,
+        savedProtocolNotice: (protocol: string, hasReceiptForm: boolean, secondary?: string | null) => {
+            const nums = secondary ? `${protocol} e ${secondary}` : protocol;
+            return hasReceiptForm
+                ? `O tribunal retornou o protocolo ${nums}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`
+                : `O tribunal retornou o protocolo ${nums}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo.`;
+        },
+        unconfirmedProtocolNotice: (protocol: string, hasReceiptForm: boolean, secondary?: string | null) => {
+            const label = secondary ? `os números ${protocol} e ${secondary}` : `o número ${protocol}`;
+            return hasReceiptForm
+                ? `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
+                : `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos antes de protocolar de novo.`;
+        },
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
@@ -344,6 +349,7 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     cloud_a3_unconfigured: 'Certificado A3 em nuvem não disponível',
     mni_soap_fault: 'Erro retornado pelo serviço MNI do tribunal',
     mni_rejected_by_court: 'Tribunal recusou a manifestação no serviço MNI',
+    unrecognized_court_status: 'Resposta do tribunal sem confirmação clara do resultado',
     mni_http_server_error: 'Erro interno retornado pelo servidor do tribunal',
     mni_http_client_error: 'Requisição recusada pelo servidor do tribunal',
     mni_auth_rejected: 'Autenticação recusada pelo tribunal',
@@ -363,10 +369,19 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     a1_wrong_pin: 'Senha do certificado A1 incorreta',
     a1_certificate_expired: 'Certificado A1 expirado',
     a1_certificate_not_yet_valid: 'Certificado A1 ainda não vigente',
+    a1_cnpj_not_allowed: 'Certificado de pessoa jurídica (e-CNPJ) não aceito',
     a1_not_icp_brasil: 'Certificado não pertence à cadeia ICP-Brasil',
+    a1_several_private_keys: 'Arquivo do certificado A1 com mais de uma chave privada',
+    a1_missing_mac: 'Arquivo do certificado A1 sem verificação de integridade por senha',
+    a1_pbes2_triple_des: 'Arquivo do certificado A1 com criptografia 3DES não aceita',
     a1_sign_failed: 'Falha ao assinar documento com certificado A1',
     invalid_a1_certificate: 'Certificado A1 inválido',
     invalid_mtls_identity: 'Falha ao montar identidade mTLS do certificado',
+    court_connection_failed: 'Não foi possível conectar ao servidor do tribunal (nada foi enviado)',
+    court_dns_failed: 'Falha na resolução de endereço do tribunal (nada foi enviado)',
+    court_tls_handshake_failed: 'Falha na negociação TLS com o tribunal (nada foi enviado)',
+    certificate_reader_busy: 'Leitor de certificados ocupado (nada foi enviado)',
+    mni_server_busy: 'Limite temporário de envios grandes atingido (nada foi enviado)',
 };
 
 export function attemptErrorLabel(code: string | null | undefined): string {
@@ -380,3 +395,12 @@ export function channelLabel(channel: string): string {
     if (channel === 'pje_mni') return 'PJe MNI 2.2.2';
     return channel;
 }
+
+/** Shown when the court answered and the number could not be saved (#457). */
+export const protocolNotSavedText = {
+    title: 'Anote o número do protocolo',
+    lead: 'O tribunal respondeu com este número, mas o ActaZ não conseguiu salvá-lo. Ele aparece só nesta página.',
+    numberLabel: 'Número informado pelo tribunal',
+    next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente; se ela constar, registre este número e o comprovante no pacote.',
+    open: 'Já anotei, abrir o pacote',
+} as const;

@@ -26,7 +26,8 @@ use crate::services::court_filing::pje_mni::{MniResponse, MniTransportError};
 use crate::services::vault;
 
 pub use crate::services::court_filing::mni_salvage::{
-    is_plausible_protocol, salvage_from_raw_bytes_or, unescape_xml_entities,
+    MAX_COURT_MESSAGE_CHARS, is_plausible_protocol, salvage_from_http_bytes_or, sanitize_court_message,
+    unescape_xml_entities,
 };
 
 pub const NS_XOP: &str = "http://www.w3.org/2004/08/xop/include";
@@ -46,7 +47,14 @@ pub fn parse_entregar_manifestacao_http_reply(
 ) -> Result<MniResponse, MniTransportError> {
     let (xml_text, attachments) = match unpack_http_reply(content_type, body) {
         Ok(pair) => pair,
-        Err(err) => return Err(salvage_from_raw_bytes_or(body, "unreadable_court_reply", err)),
+        Err(err) => {
+            return Err(salvage_from_http_bytes_or(
+                content_type,
+                body,
+                "unreadable_court_reply",
+                err,
+            ));
+        }
     };
     let opts = ParsingOptions {
         allow_dtd: false,
@@ -59,13 +67,18 @@ pub fn parse_entregar_manifestacao_http_reply(
             if let Some(handoff) = salvage_unconfirmed_from_xml(&xml_text, "unreadable_court_reply") {
                 return Err(handoff);
             }
-            if looks_like_captcha_or_html(&xml_text) {
+            if !looks_like_soap_envelope(&xml_text) && looks_like_captcha_or_html(&xml_text) {
                 return Err(MniTransportError::CaptchaOrBlock);
             }
             return Err(MniTransportError::UnreadableReply);
         }
     };
     validate_document_reply(&doc, &xml_text, &attachments)
+}
+
+fn looks_like_soap_envelope(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("schemas.xmlsoap.org/soap/envelope") || lower.contains(":envelope") || lower.contains("<envelope")
 }
 
 fn looks_like_captcha_or_html(text: &str) -> bool {
@@ -106,7 +119,7 @@ fn validate_document_reply(
     if !extracted.is_soap_envelope && !has_plausible_proto && looks_like_captcha_or_html(raw_xml) {
         return Err(MniTransportError::CaptchaOrBlock);
     }
-    finalize_extracted_reply(extracted, attachments)
+    finalize_extracted_reply(extracted, raw_xml, attachments)
 }
 
 fn max_element_depth(root: Node<'_, '_>) -> usize {
@@ -216,7 +229,12 @@ fn extract_response_fields(resp: Node<'_, '_>, out: &mut ExtractedReply) {
 }
 
 fn record_protocol_field(node: Node<'_, '_>, out: &mut ExtractedReply) {
-    let val = collect_strict_text(node, &mut out.structural_error);
+    let mut field_malformed = false;
+    let val = collect_strict_text(node, &mut field_malformed);
+    if field_malformed {
+        out.structural_error = true;
+        return;
+    }
     if out.protocolo.is_none() {
         out.protocolo = Some(val);
         return;
@@ -224,10 +242,12 @@ fn record_protocol_field(node: Node<'_, '_>, out: &mut ExtractedReply) {
     out.structural_error = true;
     let first_norm = normalize_protocol_candidate(out.protocolo.as_deref());
     let second_norm = normalize_protocol_candidate(Some(&val));
-    if let Some(second) = second_norm
-        && first_norm.as_deref() != Some(second.as_str())
-        && out.secondary_protocolo.is_none()
-    {
+    let Some(second) = second_norm else {
+        return;
+    };
+    if first_norm.is_none() {
+        out.protocolo = Some(second);
+    } else if first_norm.as_deref() != Some(second.as_str()) && out.secondary_protocolo.is_none() {
         out.secondary_protocolo = Some(second);
     }
 }
@@ -266,8 +286,8 @@ fn extract_recibo_field(node: Node<'_, '_>, out: &mut ExtractedReply) {
     out.structural_error = true;
 }
 
-/// Collects ONLY text/CDATA children (ignoring XML comments so `<sucesso><!--true--></sucesso>`
-/// never reads as `"true"`), and flags any element children as malformed (#457).
+/// Collects ONLY text/CDATA children and flags any XML comment or element child as malformed (#457)
+/// so `12<!--x-->34`, `<!--x-->true`, and `<!--true-->` are all rejected as malformed XML.
 fn collect_strict_text(node: Node<'_, '_>, structural_error: &mut bool) -> String {
     let mut out = String::new();
     for child in node.children() {
@@ -275,7 +295,7 @@ fn collect_strict_text(node: Node<'_, '_>, structural_error: &mut bool) -> Strin
             if let Some(t) = child.text() {
                 out.push_str(t);
             }
-        } else if child.is_element() {
+        } else if child.is_element() || child.is_comment() {
             *structural_error = true;
         }
     }
@@ -284,11 +304,12 @@ fn collect_strict_text(node: Node<'_, '_>, structural_error: &mut bool) -> Strin
 
 fn finalize_extracted_reply(
     extracted: ExtractedReply,
+    raw_xml: &str,
     attachments: &HashMap<String, Vec<u8>>,
 ) -> Result<MniResponse, MniTransportError> {
     let protocol = normalize_protocol_candidate(extracted.protocolo.as_deref());
     let secondary = extracted.secondary_protocolo.clone();
-    check_reply_status(&extracted, protocol.as_deref(), secondary.as_deref())?;
+    check_reply_status(&extracted, raw_xml, protocol.as_deref(), secondary.as_deref())?;
     let protocol_number = protocol.ok_or(MniTransportError::MissingProtocolNumber)?;
     let Some(filed_at) = extracted.data_operacao.as_deref().and_then(parse_mni_datetime) else {
         return Err(MniTransportError::HandoffWithProtocol {
@@ -296,6 +317,7 @@ fn finalize_extracted_reply(
             protocol_number,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         });
     };
     let Ok(receipt_pdf) = resolve_receipt_bytes(&extracted, attachments) else {
@@ -304,6 +326,7 @@ fn finalize_extracted_reply(
             protocol_number,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         });
     };
     Ok(MniResponse {
@@ -317,35 +340,95 @@ fn finalize_extracted_reply(
 
 fn check_reply_status(
     extracted: &ExtractedReply,
+    raw_xml: &str,
     protocol: Option<&str>,
     secondary: Option<&str>,
 ) -> Result<(), MniTransportError> {
+    let court_msg = sanitize_court_message(extracted.mensagem.as_deref());
     if extracted.has_fault {
-        return Err(unconfirmed_handoff_or(
-            protocol.map(str::to_string),
-            secondary.map(str::to_string),
+        let fallback = fault_with_optional_message("mni_soap_fault", court_msg.clone());
+        return Err(handoff_with_salvage_fallback(
+            protocol,
+            secondary,
+            raw_xml,
             "mni_soap_fault",
-            MniTransportError::Fault("mni_soap_fault"),
+            court_msg,
+            fallback,
         ));
     }
     if !extracted.has_response || extracted.structural_error {
-        return Err(unconfirmed_handoff_or(
-            protocol.map(str::to_string),
-            secondary.map(str::to_string),
+        return Err(handoff_with_salvage_fallback(
+            protocol,
+            secondary,
+            raw_xml,
             "unreadable_court_reply",
+            court_msg,
             MniTransportError::UnreadableReply,
         ));
     }
-    let ok = matches!(extracted.sucesso.as_deref().map(str::trim), Some("true" | "1" | "TRUE"));
-    if !ok {
-        return Err(unconfirmed_handoff_or(
+    check_sucesso_field(extracted.sucesso.as_deref(), raw_xml, protocol, secondary, court_msg)
+}
+
+fn check_sucesso_field(
+    sucesso: Option<&str>,
+    raw_xml: &str,
+    protocol: Option<&str>,
+    secondary: Option<&str>,
+    court_msg: Option<String>,
+) -> Result<(), MniTransportError> {
+    let code = match sucesso.map(str::trim) {
+        Some("true" | "1" | "TRUE") => return Ok(()),
+        Some("false" | "0" | "FALSE") => "mni_rejected_by_court",
+        _ => "unrecognized_court_status",
+    };
+    let fallback = fault_with_optional_message(code, court_msg.clone());
+    Err(handoff_with_salvage_fallback(
+        protocol, secondary, raw_xml, code, court_msg, fallback,
+    ))
+}
+
+fn handoff_with_salvage_fallback(
+    protocol: Option<&str>,
+    secondary: Option<&str>,
+    raw_xml: &str,
+    code: &'static str,
+    court_msg: Option<String>,
+    fallback: MniTransportError,
+) -> MniTransportError {
+    if protocol.is_some() {
+        return unconfirmed_handoff_or(
             protocol.map(str::to_string),
             secondary.map(str::to_string),
-            "mni_rejected_by_court",
-            MniTransportError::Fault("mni_rejected_by_court"),
-        ));
+            code,
+            court_msg,
+            fallback,
+        );
     }
-    Ok(())
+    if let Some(MniTransportError::HandoffWithProtocol {
+        protocol_number,
+        secondary_protocol,
+        ..
+    }) = salvage_unconfirmed_from_xml(raw_xml, code)
+    {
+        return MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            protocol_unconfirmed: true,
+            secondary_protocol,
+            court_message: court_msg,
+        };
+    }
+    fallback
+}
+
+fn fault_with_optional_message(code: &'static str, court_message: Option<String>) -> MniTransportError {
+    match court_message {
+        Some(msg) => MniTransportError::FaultWithMessage {
+            code,
+            court_message: msg,
+        },
+        None => MniTransportError::Fault(code),
+    }
 }
 
 fn resolve_receipt_bytes(

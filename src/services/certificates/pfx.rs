@@ -4,8 +4,9 @@
 //! 1-at-a-time owned semaphore permit held inside `spawn_blocking` for the full decode even if
 //! the caller future is cancelled. Decodes PKCS#12 in a single pass with a strict bag allowlist
 //! and one cumulative KDF iteration budget, then verifies private-key-to-leaf-SPKI match,
-//! issuer->subject chain order (omitting unrelated certificates), X.509 v3 shape, owner
-//! CPF/CNPJ, and validity dates. Chain trust and revocation are checked by the receiving tax
+//! issuer->subject chain order (by name and key identifier, omitting unrelated certificates),
+//! X.509 v3 shape, owner CPF/CNPJ, and validity dates. When the key has several certificates, the
+//! one valid now is used. Chain trust and revocation are checked by the receiving tax
 //! authority or court portal.
 
 use std::fmt;
@@ -23,6 +24,7 @@ use tokio::sync::Semaphore;
 use super::error::CertificateError;
 use super::icp_brasil::{
     CertificateInfo, extract_spki_der, is_ca_certificate, order_certificate_chain, parse_icp_brasil_certificate,
+    preferred_certificate_position,
 };
 use super::pfx_decode::decode_pkcs12_single_pass;
 use super::secret::SecretBytes;
@@ -30,7 +32,10 @@ use super::secret::SecretBytes;
 /// Maximum accepted `.pfx`/`.p12` input size (64 KiB) to bound PBKDF2/ASN.1 CPU work.
 pub const MAX_PFX_BYTES: usize = 64 * 1024;
 /// Maximum concurrent callers allowed to wait for the single PFX decode slot before returning `Busy`.
-pub const MAX_PFX_WAITERS: usize = 8;
+/// A waiter holds its 64 KiB file and, in a filing, up to 1 MiB of petition documents (larger sends have
+/// their own limit in `mni_vault.rs`). A filing that is turned away has to be repeated by the
+/// lawyer, so the queue is long enough for several firms filing at the same moment.
+pub const MAX_PFX_WAITERS: usize = 64;
 
 /// Process-level gate serializing PKCS#12 KDF work to one decode at a time with bounded waiters.
 pub struct PfxOpenGate {
@@ -141,16 +146,11 @@ impl LoadedA1Certificate {
     }
 
     fn open_sync(pfx_bytes: &[u8], password: &str, now: Timestamp) -> Result<Self, CertificateError> {
-        let loaded = Self::open_ignoring_validity(pfx_bytes, password)?;
-        loaded.info.check_validity(now)?;
-        Ok(loaded)
-    }
-
-    fn open_ignoring_validity(pfx_bytes: &[u8], password: &str) -> Result<Self, CertificateError> {
         check_pfx_size(pfx_bytes)?;
-        let extracted = extract_key_and_chain(pfx_bytes, password)?;
+        let extracted = extract_key_and_chain(pfx_bytes, password, now)?;
         verify_rsa_key_matches_leaf(&extracted.key_der, &extracted.leaf_der)?;
         let info = parse_icp_brasil_certificate(extracted.leaf_der, extracted.chain_der)?;
+        info.check_validity(now)?;
         Ok(Self {
             info,
             private_key_pkcs8: extracted.key_der,
@@ -209,21 +209,18 @@ struct ExtractedKeyChain {
     chain_der: Vec<Vec<u8>>,
 }
 
-fn extract_key_and_chain(pfx_bytes: &[u8], password: &str) -> Result<ExtractedKeyChain, CertificateError> {
+fn extract_key_and_chain(
+    pfx_bytes: &[u8],
+    password: &str,
+    now: Timestamp,
+) -> Result<ExtractedKeyChain, CertificateError> {
     let mut decoded = decode_pkcs12_single_pass(pfx_bytes, password)?;
-    let key_der = decoded
-        .keys
-        .into_iter()
-        .next()
-        .ok_or(CertificateError::MissingKeyPair)?;
+    let key_der = decoded.key.ok_or(CertificateError::MissingKeyPair)?;
     let key_spki = rsa_public_spki_der(&key_der)?;
     if decoded.certs.is_empty() {
         return Err(CertificateError::MissingKeyPair);
     }
-    let leaf_pos = decoded
-        .certs
-        .iter()
-        .position(|der| extract_spki_der(der).is_ok_and(|spki| spki == key_spki))
+    let leaf_pos = preferred_certificate_position(&decoded.certs, &key_spki, now)
         .or_else(|| decoded.certs.iter().position(|der| !is_ca_certificate(der)))
         .unwrap_or(0);
     let leaf_der = decoded.certs.remove(leaf_pos);

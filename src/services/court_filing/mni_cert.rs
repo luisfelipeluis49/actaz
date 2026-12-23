@@ -1,15 +1,17 @@
 //! ICP-Brasil A1 certificate bridge for PJe MNI 2.2.2 mTLS identity and document signing (#436, ADR 0079).
 //!
 //! Connects `services::court_filing` directly to the shared `services::certificates` module
-//! (`LoadedA1Certificate::open_async`, `build_reqwest_identity`, `sign_cms_detached`) without
+//! (`LoadedA1Certificate::open_async`, `build_reqwest_identity`, `sign_cms_detached_at`) without
 //! touching disk or exposing key material in logs or errors.
 
 use base64::Engine;
 use laravel::http::client::reqwest;
+use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
 use crate::services::certificates::{
-    CertificateError, LoadedA1Certificate, SecretBytes as CertSecretBytes, build_reqwest_identity, sign_cms_detached,
+    CertificateError, IcpBrasilTaxId, LoadedA1Certificate, MAX_PFX_BYTES, SecretBytes as CertSecretBytes,
+    build_reqwest_identity, sign_cms_detached_at,
 };
 use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
@@ -61,7 +63,10 @@ impl MniCertificateProvider for IcpBrasilA1CertificateProvider {
     ) -> BoxFuture<'a, Result<Option<reqwest::Identity>, &'static str>> {
         Box::pin(async move {
             let cert = open_a1_certificate(pfx, pin).await?;
-            let identity = build_reqwest_identity(&cert).map_err(map_certificate_error)?;
+            let identity = tokio::task::spawn_blocking(move || build_reqwest_identity(&cert))
+                .await
+                .map_err(|_| "invalid_mtls_identity")?
+                .map_err(map_certificate_error)?;
             Ok(Some(identity))
         })
     }
@@ -75,32 +80,56 @@ impl MniCertificateProvider for IcpBrasilA1CertificateProvider {
     ) -> BoxFuture<'a, Result<SignedA1Batch, &'static str>> {
         Box::pin(async move {
             let cert = open_a1_certificate(pfx, pin).await?;
-            let cert_chain_pem = encode_cert_chain_pem(&cert);
-            let manifestante_id = Some(cert.info().tax_id.digits().to_string());
-            let mut signatures = Vec::with_capacity(documents.len());
-            for bytes in documents {
-                let cms_der = sign_cms_detached(&cert, bytes).map_err(map_certificate_error)?;
-                signatures.push(DetachedDocumentSignature {
-                    signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
-                    algorithm: "SHA256withRSA".to_string(),
-                    signed_at_mni: signed_at_mni.to_string(),
-                    cert_chain_pem: cert_chain_pem.clone(),
-                });
-            }
-            Ok(SignedA1Batch {
-                manifestante_id,
-                signatures,
-            })
+            let docs_owned: Vec<SecretBytes> = documents.iter().map(|b| SecretBytes::new(b.to_vec())).collect();
+            let signed_at = signed_at_mni.to_string();
+            // Read here: `laravel::now()` panics on a blocking thread.
+            let signing_time = laravel::now().timestamp();
+            tokio::task::spawn_blocking(move || sign_documents_blocking(cert, docs_owned, signed_at, signing_time))
+                .await
+                .map_err(|_| "a1_sign_failed")?
         })
     }
 }
 
+fn sign_documents_blocking(
+    cert: LoadedA1Certificate,
+    documents: Vec<SecretBytes>,
+    signed_at_mni: String,
+    signing_time: Timestamp,
+) -> Result<SignedA1Batch, &'static str> {
+    let cert_chain_pem = encode_cert_chain_pem(&cert);
+    let manifestante_id = Some(cert.info().tax_id.digits().to_string());
+    let mut signatures = Vec::with_capacity(documents.len());
+    for doc in &documents {
+        let cms_der = sign_cms_detached_at(&cert, doc.as_slice(), signing_time).map_err(map_certificate_error)?;
+        signatures.push(DetachedDocumentSignature {
+            signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
+            algorithm: "SHA256withRSA".to_string(),
+            signed_at_mni: signed_at_mni.clone(),
+            cert_chain_pem: cert_chain_pem.clone(),
+        });
+    }
+    drop(documents);
+    drop(cert);
+    Ok(SignedA1Batch {
+        manifestante_id,
+        signatures,
+    })
+}
+
 async fn open_a1_certificate(pfx: &SecretBytes, pin: &SecretBytes) -> Result<LoadedA1Certificate, &'static str> {
+    if pfx.is_empty() || pfx.len() > MAX_PFX_BYTES {
+        return Err("invalid_a1_certificate");
+    }
     let pfx_buf = CertSecretBytes::from_slice(pfx.as_slice());
     let pin_buf = CertSecretBytes::from_slice(pin.as_slice());
-    LoadedA1Certificate::open_async(pfx_buf, pin_buf, laravel::now().timestamp())
+    let cert = LoadedA1Certificate::open_async(pfx_buf, pin_buf, laravel::now().timestamp())
         .await
-        .map_err(map_certificate_error)
+        .map_err(map_certificate_error)?;
+    if matches!(cert.info().tax_id, IcpBrasilTaxId::Cnpj(_)) {
+        return Err("a1_cnpj_not_allowed");
+    }
+    Ok(cert)
 }
 
 fn encode_cert_chain_pem(cert: &LoadedA1Certificate) -> String {
@@ -124,16 +153,58 @@ fn append_cert_pem(out: &mut String, der: &[u8]) {
     out.push_str("-----END CERTIFICATE-----\n");
 }
 
+/// Every certificate reading slot is taken: nothing is wrong with the certificate and nothing was sent.
+pub const CERTIFICATE_READER_BUSY: &str = "certificate_reader_busy";
+
 fn map_certificate_error(err: CertificateError) -> &'static str {
     match err {
         CertificateError::WrongPassword => "a1_wrong_pin",
         CertificateError::Expired { .. } => "a1_certificate_expired",
         CertificateError::NotYetValid { .. } => "a1_certificate_not_yet_valid",
         CertificateError::NotIcpBrasil(_) => "a1_not_icp_brasil",
+        CertificateError::SeveralPrivateKeys => "a1_several_private_keys",
+        CertificateError::MissingMac => "a1_missing_mac",
+        CertificateError::Pbes2TripleDes => "a1_pbes2_triple_des",
         CertificateError::TlsIdentityFailed => "invalid_mtls_identity",
         CertificateError::SigningFailed => "a1_sign_failed",
+        CertificateError::Busy => CERTIFICATE_READER_BUSY,
         _ => "invalid_a1_certificate",
     }
+}
+
+/// Why the stored A1 certificate could not be used, in words for the lawyer. Nothing was sent in any of these cases.
+pub fn a1_certificate_failure_message(error_code: &str) -> Option<&'static str> {
+    let message = match error_code {
+        "a1_wrong_pin" => {
+            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_expired" => {
+            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_not_yet_valid" => {
+            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
+        }
+        "a1_cnpj_not_allowed" => {
+            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
+        }
+        "a1_several_private_keys" => {
+            "O arquivo do certificado A1 cadastrado tem mais de uma chave privada. Exporte novamente só o seu e-CPF e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_missing_mac" => {
+            "O arquivo do certificado A1 cadastrado não tem a verificação de integridade por senha. Exporte o certificado novamente, com senha, e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_pbes2_triple_des" => {
+            "O arquivo do certificado A1 cadastrado usa um formato de criptografia 3DES que não é aceito. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "invalid_a1_certificate" => {
+            "Não foi possível ler o arquivo do certificado A1 cadastrado. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        CERTIFICATE_READER_BUSY => {
+            "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal."
+        }
+        _ => return None,
+    };
+    Some(message)
 }
 
 /// Deterministic offline test double for tests using synthetic `.pfx` fixtures.

@@ -49,6 +49,51 @@ pub(super) fn decode_bytes_lenient(bytes: &[u8]) -> String {
     decode_windows_1252(bytes)
 }
 
+/// Best-effort text extraction for salvage when an HTTP reply was cut mid-body or failed unpacking:
+/// if the payload is `multipart/related` (even without its closing boundary), extracts the first
+/// part's body, decodes `base64` (tolerating a truncated trailing quartet), and applies lenient
+/// charset decoding (including UTF-16LE/BE) (#457).
+pub(super) fn decode_http_bytes_lenient(content_type: Option<&str>, bytes: &[u8]) -> String {
+    if let Some(ct) = content_type
+        && is_multipart_related(ct)
+        && let Some(part_text) = salvage_cut_multipart_root(ct, bytes)
+    {
+        return part_text;
+    }
+    decode_bytes_lenient(bytes)
+}
+
+fn salvage_cut_multipart_root(content_type: &str, body: &[u8]) -> Option<String> {
+    let boundary = extract_header_param(content_type, "boundary")?;
+    let marker = format!("--{boundary}").into_bytes();
+    let positions = find_line_start_boundaries(body, &marker);
+    let first = *positions.first()?;
+    let start = first + marker.len();
+    if body[start..].starts_with(b"--") {
+        return None;
+    }
+    let end = positions.get(1).copied().unwrap_or(body.len());
+    let chunk = trim_trailing_crlf(trim_leading_crlf(&body[start..end]));
+    let part = parse_single_mime_part(chunk)?;
+    let decoded = decode_part_transfer_lenient(&part.body, part.transfer_encoding.as_deref());
+    Some(decode_bytes_lenient(&decoded))
+}
+
+fn decode_part_transfer_lenient(body: &[u8], encoding: Option<&str>) -> Vec<u8> {
+    let is_b64 = encoding.is_some_and(|e| e.trim().eq_ignore_ascii_case("base64"));
+    if !is_b64 {
+        return body.to_vec();
+    }
+    let compact: Vec<u8> = body.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
+    let aligned_len = compact.len() - (compact.len() % 4);
+    if aligned_len == 0 {
+        return body.to_vec();
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(&compact[..aligned_len])
+        .unwrap_or_else(|_| body.to_vec())
+}
+
 pub(super) fn normalize_cid(raw: &str) -> String {
     let trimmed = raw.trim().trim_start_matches('<').trim_end_matches('>');
     percent_decode_ascii(trimmed)

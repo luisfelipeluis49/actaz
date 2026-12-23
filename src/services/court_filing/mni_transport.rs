@@ -9,6 +9,7 @@
 //! - Fixed endpoint allowlist (`is_allowlisted_endpoint`); never accepts arbitrary URLs.
 //! - Request/response bodies and credentials are never logged or returned in error strings.
 
+use std::error::Error as StdError;
 use std::sync::Arc;
 
 use laravel::http::client::{Client, Error as HttpError, StreamedResponse, reqwest};
@@ -17,24 +18,43 @@ use laravel::stream::TryStreamExt;
 
 use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
-use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
-use crate::services::court_filing::mni_endpoints::is_allowlisted_endpoint;
-use crate::services::court_filing::mni_reply::salvage_from_raw_bytes_or;
+use crate::services::court_filing::mni_cert::{
+    CERTIFICATE_READER_BUSY, IcpBrasilA1CertificateProvider, MniCertificateProvider,
+};
+use crate::services::court_filing::mni_endpoints::{
+    MniEnvironment, is_allowlisted_endpoint, is_allowlisted_homologation_endpoint, pje_mni_homologation_enabled,
+};
+use crate::services::court_filing::mni_gzip::{decompress_gzip_reply, gunzip_capped, is_gzip_encoded};
+use crate::services::court_filing::mni_reply::salvage_from_http_bytes_or;
 use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
 use crate::services::court_filing::pje_mni::{
     MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
 };
 
 pub const MAX_MNI_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
-const CONNECT_TIMEOUT_SECS: i64 = 10;
-const REQUEST_TIMEOUT_SECS: i64 = 60;
+const CONNECT_TIMEOUT_MS: i64 = 10_000;
+const REQUEST_TIMEOUT_MS: i64 = 60_000;
+
+/// Offline loopback TLS test configuration for `LiveMniTransport::for_loopback_tls_test` (#457).
+/// Keeps full TLS verification ON by trusting only the caller-supplied ephemeral CA certificate.
+pub struct LoopbackTlsTestConfig {
+    pub allowed_endpoint: String,
+    pub ca_cert_pem: Option<Vec<u8>>,
+    pub max_response_bytes: usize,
+    pub connect_timeout_ms: i64,
+    pub request_timeout_ms: i64,
+}
 
 /// Config-gated live MNI 2.2.2 HTTPS transport (`PJE_MNI_ENABLED=false` by default).
 pub struct LiveMniTransport {
     cert_provider: Arc<dyn MniCertificateProvider>,
     max_response_bytes: usize,
+    environment: MniEnvironment,
     test_allowed_endpoint: Option<String>,
     allow_loopback_http: bool,
+    extra_ca_pem: Option<Vec<u8>>,
+    connect_timeout_ms: i64,
+    request_timeout_ms: i64,
 }
 
 impl Default for LiveMniTransport {
@@ -48,8 +68,27 @@ impl LiveMniTransport {
         Self {
             cert_provider,
             max_response_bytes: MAX_MNI_RESPONSE_BYTES,
+            environment: MniEnvironment::Production,
             test_allowed_endpoint: None,
             allow_loopback_http: false,
+            extra_ca_pem: None,
+            connect_timeout_ms: CONNECT_TIMEOUT_MS,
+            request_timeout_ms: REQUEST_TIMEOUT_MS,
+        }
+    }
+
+    /// Transport strictly bound to `PJE_MNI_HOMOLOGATION_ENABLED` and `PJE_MNI_HOMOLOGATION_ENDPOINTS`.
+    /// Never accepts any production endpoint URL (#457).
+    pub fn for_homologation(cert_provider: Arc<dyn MniCertificateProvider>) -> Self {
+        Self {
+            cert_provider,
+            max_response_bytes: MAX_MNI_RESPONSE_BYTES,
+            environment: MniEnvironment::Homologation,
+            test_allowed_endpoint: None,
+            allow_loopback_http: false,
+            extra_ca_pem: None,
+            connect_timeout_ms: CONNECT_TIMEOUT_MS,
+            request_timeout_ms: REQUEST_TIMEOUT_MS,
         }
     }
 
@@ -63,8 +102,12 @@ impl LiveMniTransport {
         Self {
             cert_provider,
             max_response_bytes: max_response_bytes.max(1),
+            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(allowed_endpoint.into()),
             allow_loopback_http: false,
+            extra_ca_pem: None,
+            connect_timeout_ms: CONNECT_TIMEOUT_MS,
+            request_timeout_ms: REQUEST_TIMEOUT_MS,
         }
     }
 
@@ -81,8 +124,34 @@ impl LiveMniTransport {
         Self {
             cert_provider,
             max_response_bytes: max_response_bytes.max(1),
+            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(ep),
             allow_loopback_http: true,
+            extra_ca_pem: None,
+            connect_timeout_ms: CONNECT_TIMEOUT_MS,
+            request_timeout_ms: REQUEST_TIMEOUT_MS,
+        }
+    }
+
+    /// Constructs a `LiveMniTransport` pinned strictly to a `https://127.0.0.1:<port>/...` local
+    /// TLS server with full certificate verification ON (using the test CA) and no redirects (#457).
+    pub fn for_loopback_tls_test(
+        config: LoopbackTlsTestConfig,
+        cert_provider: Arc<dyn MniCertificateProvider>,
+    ) -> Self {
+        assert!(
+            config.allowed_endpoint.starts_with("https://127.0.0.1:"),
+            "loopback HTTPS test endpoint only"
+        );
+        Self {
+            cert_provider,
+            max_response_bytes: config.max_response_bytes.max(1),
+            environment: MniEnvironment::Production,
+            test_allowed_endpoint: Some(config.allowed_endpoint),
+            allow_loopback_http: false,
+            extra_ca_pem: config.ca_cert_pem,
+            connect_timeout_ms: config.connect_timeout_ms.max(50),
+            request_timeout_ms: config.request_timeout_ms.max(50),
         }
     }
 
@@ -96,36 +165,34 @@ impl LiveMniTransport {
             });
         }
         if let Some(allowed) = &self.test_allowed_endpoint {
-            if endpoint == allowed {
-                return Ok(());
-            }
-            return Err(MniTransportError::PreSend {
-                code: "unverified_court_endpoint",
-                retryable: false,
-            });
+            return check_test_endpoint(endpoint, allowed);
         }
-        if !pje_mni_enabled() {
-            return Err(MniTransportError::Disabled);
-        }
-        if !is_allowlisted_endpoint(endpoint) {
-            return Err(MniTransportError::PreSend {
-                code: "unverified_court_endpoint",
-                retryable: false,
-            });
-        }
-        Ok(())
+        check_environment_endpoint(self.environment, endpoint)
     }
 
     async fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
         let identity = self.prepare_identity(client_auth).await?;
+        let extra_ca = match &self.extra_ca_pem {
+            Some(pem) => Some(
+                reqwest::Certificate::from_pem(pem).map_err(|_| MniTransportError::PreSend {
+                    code: "invalid_tls_ca",
+                    retryable: false,
+                })?,
+            ),
+            None => None,
+        };
         let https_only = !self.allow_loopback_http;
         let client = Client::new()
-            .connect_timeout(CONNECT_TIMEOUT_SECS.seconds())
-            .timeout(REQUEST_TIMEOUT_SECS.seconds())
+            .connect_timeout(self.connect_timeout_ms.milliseconds())
+            .timeout(self.request_timeout_ms.milliseconds())
             .configure_transport(move |builder| {
-                let b = builder
+                let mut b = builder
                     .https_only(https_only)
+                    .retry(reqwest::retry::never())
                     .redirect(reqwest::redirect::Policy::none());
+                if let Some(ca) = extra_ca.clone() {
+                    b = b.add_root_certificate(ca);
+                }
                 match identity.clone() {
                     Some(id) => b.identity(id),
                     None => b,
@@ -147,7 +214,10 @@ impl LiveMniTransport {
         self.cert_provider
             .prepare_mtls_identity(&pfx, &pin)
             .await
-            .map_err(|code| MniTransportError::PreSend { code, retryable: false })
+            .map_err(|code| MniTransportError::PreSend {
+                code,
+                retryable: code == CERTIFICATE_READER_BUSY,
+            })
     }
 
     async fn execute_request(
@@ -165,7 +235,7 @@ impl LiveMniTransport {
             .body(soap_xml.as_slice().to_vec(), "text/xml; charset=utf-8")
             .stream()
             .await
-            .map_err(map_http_error)?;
+            .map_err(map_send_http_error)?;
         handle_streamed_response(response, self.max_response_bytes).await
     }
 }
@@ -178,6 +248,34 @@ impl MniTransport for LiveMniTransport {
         client_auth: MniClientAuth,
     ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>> {
         Box::pin(self.execute_request(endpoint, soap_xml, client_auth))
+    }
+}
+
+fn check_test_endpoint(endpoint: &str, allowed: &str) -> Result<(), MniTransportError> {
+    if endpoint == allowed {
+        return Ok(());
+    }
+    Err(MniTransportError::PreSend {
+        code: "unverified_court_endpoint",
+        retryable: false,
+    })
+}
+
+fn check_environment_endpoint(environment: MniEnvironment, endpoint: &str) -> Result<(), MniTransportError> {
+    match environment {
+        MniEnvironment::Production if !pje_mni_enabled() => Err(MniTransportError::Disabled),
+        MniEnvironment::Production if !is_allowlisted_endpoint(endpoint) => Err(MniTransportError::PreSend {
+            code: "unverified_court_endpoint",
+            retryable: false,
+        }),
+        MniEnvironment::Homologation if !pje_mni_homologation_enabled() => Err(MniTransportError::Disabled),
+        MniEnvironment::Homologation if !is_allowlisted_homologation_endpoint(endpoint) => {
+            Err(MniTransportError::PreSend {
+                code: "unverified_homologation_endpoint",
+                retryable: false,
+            })
+        }
+        _ => Ok(()),
     }
 }
 
@@ -196,13 +294,7 @@ async fn handle_streamed_response(
     if status == 401 {
         return Err(MniTransportError::Fault("mni_auth_rejected"));
     }
-    let body = match read_capped_body(response, max_bytes).await {
-        Ok(bytes) => bytes,
-        Err((err, partial)) => {
-            let code = read_error_code(&err);
-            return Err(salvage_from_raw_bytes_or(&partial, code, err));
-        }
-    };
+    let body = read_reply_body(response, content_type.as_deref(), max_bytes).await?;
     if status >= 500 {
         return Err(classify_non_2xx_body(
             content_type.as_deref(),
@@ -220,6 +312,29 @@ async fn handle_streamed_response(
     parse_entregar_manifestacao_http_reply(content_type.as_deref(), &body)
 }
 
+/// Reads and unpacks the reply. The request has already left, so when the body is cut, damaged or too
+/// large, whatever was readable is still searched for the protocol number.
+async fn read_reply_body(
+    response: StreamedResponse,
+    content_type: Option<&str>,
+    max_bytes: usize,
+) -> Result<Vec<u8>, MniTransportError> {
+    let gzip = is_gzip_encoded(response.header("content-encoding"));
+    match read_capped_body(response, max_bytes).await {
+        Ok(raw) if gzip => decompress_gzip_reply(content_type, &raw, max_bytes),
+        Ok(raw) => Ok(raw),
+        Err((err, partial)) => {
+            let readable = if gzip {
+                gunzip_capped(&partial, max_bytes).0
+            } else {
+                partial
+            };
+            let code = read_error_code(&err);
+            Err(salvage_from_http_bytes_or(content_type, &readable, code, err))
+        }
+    }
+}
+
 fn read_error_code(err: &MniTransportError) -> &'static str {
     match err {
         MniTransportError::ResponseTooLarge => "court_reply_too_large",
@@ -235,19 +350,26 @@ fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: 
             protocol_number: resp.protocol_number,
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         },
         Err(MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             secondary_protocol,
+            court_message,
             ..
         }) => MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             protocol_unconfirmed: true,
             secondary_protocol,
+            court_message,
         },
-        Err(err @ (MniTransportError::Fault(_) | MniTransportError::CaptchaOrBlock)) => err,
+        Err(
+            err @ (MniTransportError::Fault(_)
+            | MniTransportError::FaultWithMessage { .. }
+            | MniTransportError::CaptchaOrBlock),
+        ) => err,
         Err(_) => MniTransportError::Fault(default_code),
     }
 }
@@ -262,7 +384,7 @@ async fn read_capped_body(
         match chunks.try_next().await {
             Ok(Some(chunk)) => append_capped_chunk(&mut out, &chunk, max_bytes)?,
             Ok(None) => return Ok(out),
-            Err(err) => return Err((map_http_error(err), out)),
+            Err(err) => return Err((map_body_http_error(err), out)),
         }
     }
 }
@@ -277,12 +399,64 @@ fn append_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Res
     Ok(())
 }
 
-fn map_http_error(err: HttpError) -> MniTransportError {
+/// Maps request-send failures. ONLY errors guaranteed to happen in the connector phase before any
+/// HTTP request byte left (DNS, TCP connect refused/timeout, TLS handshake) return `PreSend`
+/// (`retryable = true`); all other errors become `handoff_required` (`TimeoutAfterSubmit` / `ConnectionLost`).
+fn map_send_http_error(err: HttpError) -> MniTransportError {
     match err {
         HttpError::Invalid(_) => MniTransportError::PreSend {
             code: "mni_invalid_request",
             retryable: false,
         },
+        HttpError::Connection(conn) => classify_connect_or_post_send(&conn),
+        other => map_body_http_error(other),
+    }
+}
+
+fn classify_connect_or_post_send(conn: &laravel::http::client::ConnectionError) -> MniTransportError {
+    if let Some(code) = detect_certain_pre_send_connect_error(conn) {
+        return MniTransportError::PreSend { code, retryable: true };
+    }
+    if conn.is_timeout() {
+        return MniTransportError::TimeoutAfterSubmit;
+    }
+    MniTransportError::ConnectionLost
+}
+
+fn detect_certain_pre_send_connect_error(conn: &laravel::http::client::ConnectionError) -> Option<&'static str> {
+    let req_err = conn.source()?.downcast_ref::<reqwest::Error>()?;
+    if !req_err.is_connect() {
+        return None;
+    }
+    if req_err.is_dns() {
+        return Some("court_dns_failed");
+    }
+    if has_tls_cause(req_err) {
+        return Some("court_tls_handshake_failed");
+    }
+    Some("court_connection_failed")
+}
+
+fn has_tls_cause(err: &(dyn StdError + 'static)) -> bool {
+    let mut current: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(cause) = current {
+        let lower = cause.to_string().to_ascii_lowercase();
+        if lower.contains("tls")
+            || lower.contains("certificate")
+            || lower.contains("handshake")
+            || lower.contains("fatal alert")
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
+
+/// Maps errors raised while streaming response headers/body: the request has already left, so
+/// these NEVER return `PreSend`.
+fn map_body_http_error(err: HttpError) -> MniTransportError {
+    match err {
         HttpError::Connection(conn) if conn.is_timeout() => MniTransportError::TimeoutAfterSubmit,
         HttpError::Connection(_) => MniTransportError::ConnectionLost,
         HttpError::Status(resp) => match resp.status().as_u16() {

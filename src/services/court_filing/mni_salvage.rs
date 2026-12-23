@@ -3,12 +3,59 @@
 //! Any protocol extracted through this module is ALWAYS marked `protocol_unconfirmed = true`
 //! because it did not come from a cleanly validated `sucesso=true` SOAP envelope.
 
-use crate::services::court_filing::mni_mtom::decode_bytes_lenient;
+use crate::services::court_filing::mni_mtom::{decode_bytes_lenient, decode_http_bytes_lenient};
 use crate::services::court_filing::mni_schema::strip_invalid_xml_chars;
 use crate::services::court_filing::pje_mni::MniTransportError;
 
 pub(super) const MAX_XML_DEPTH: usize = 64;
+pub const MAX_COURT_MESSAGE_CHARS: usize = 300;
 const PROTOCOL_TAG: &str = "protocoloRecebimento";
+
+/// Sanitizes the court's `<mensagem>` for safe display as quoted text: removes control & BiDi
+/// override and zero-width characters, collapses whitespace runs, trims, and caps length at 300 characters.
+pub fn sanitize_court_message(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let mut cleaned = String::with_capacity(raw.len().min(MAX_COURT_MESSAGE_CHARS + 16));
+    let mut prev_ws = true;
+    for ch in raw.chars() {
+        if is_invisible(ch) || ch.is_whitespace() {
+            if !prev_ws {
+                cleaned.push(' ');
+                prev_ws = true;
+            }
+            continue;
+        }
+        cleaned.push(ch);
+        prev_ws = false;
+    }
+    truncate_court_message(cleaned.trim())
+}
+
+/// Control, soft-hyphen, zero-width and text-direction characters: a reader cannot see them.
+fn is_invisible(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+fn truncate_court_message(trimmed: &str) -> Option<String> {
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().count() <= MAX_COURT_MESSAGE_CHARS {
+        return Some(trimmed.to_string());
+    }
+    let truncated: String = trimmed.chars().take(MAX_COURT_MESSAGE_CHARS).collect();
+    Some(format!("{}…", truncated.trim_end()))
+}
 
 /// Returns `true` iff `raw` is a plausible non-placeholder court protocol (contains at least one
 /// non-zero ASCII digit `'1'..='9'` and is at most 120 chars after trimming).
@@ -30,6 +77,7 @@ pub(super) fn unconfirmed_handoff_or(
     protocol: Option<String>,
     secondary_protocol: Option<String>,
     code: &'static str,
+    court_message: Option<String>,
     fallback: MniTransportError,
 ) -> MniTransportError {
     match protocol {
@@ -38,20 +86,30 @@ pub(super) fn unconfirmed_handoff_or(
             protocol_number,
             protocol_unconfirmed: true,
             secondary_protocol,
+            court_message,
         },
         None => fallback,
     }
 }
 
-/// Salvages up to two distinct plausible protocols from raw (possibly cut, multipart, or mislabelled)
-/// bytes, always marked UNCONFIRMED.
-pub fn salvage_from_raw_bytes_or(
+/// Salvages up to two distinct plausible protocols from raw (possibly cut or mislabelled) bytes, always
+/// marked UNCONFIRMED. Also unwraps cut `multipart/related` root parts (UTF-16/base64).
+pub fn salvage_from_http_bytes_or(
+    content_type: Option<&str>,
     raw_bytes: &[u8],
     code: &'static str,
     fallback: MniTransportError,
 ) -> MniTransportError {
-    let text = decode_bytes_lenient(raw_bytes);
-    salvage_unconfirmed_from_xml(&text, code).unwrap_or(fallback)
+    let text = decode_http_bytes_lenient(content_type, raw_bytes);
+    salvage_unconfirmed_from_xml(&text, code)
+        .or_else(|| {
+            if content_type.is_some() {
+                salvage_unconfirmed_from_xml(&decode_bytes_lenient(raw_bytes), code)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(fallback)
 }
 
 pub(super) fn salvage_unconfirmed_from_xml(xml: &str, code: &'static str) -> Option<MniTransportError> {
@@ -61,6 +119,7 @@ pub(super) fn salvage_unconfirmed_from_xml(xml: &str, code: &'static str) -> Opt
         protocol_number,
         protocol_unconfirmed: true,
         secondary_protocol: second,
+        court_message: None,
     })
 }
 
@@ -131,10 +190,7 @@ fn split_before_protocol_close_tag(after_open: &str) -> Option<(&str, &str)> {
 fn extract_salvage_text(mut inner: &str) -> String {
     let mut out = String::new();
     while !inner.is_empty() {
-        if let Some(rest) = inner.strip_prefix("<!--") {
-            let Some(end) = rest.find("-->") else { break };
-            inner = &rest[end + 3..];
-        } else if let Some(rest) = inner.strip_prefix("<![CDATA[") {
+        if let Some(rest) = inner.strip_prefix("<![CDATA[") {
             let Some(end) = rest.find("]]>") else { break };
             out.push_str(&rest[..end]);
             inner = &rest[end + 3..];
@@ -186,5 +242,28 @@ fn decode_entity(entity: &str) -> Option<char> {
         }
         _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_court_message_strips_controls_bidi_and_caps_length() {
+        assert_eq!(sanitize_court_message(Some("   \r\n\t  ")), None);
+        let raw = "Processo\u{202E}\x07\n\t   baixado   definitivamente";
+        assert_eq!(
+            sanitize_court_message(Some(raw)).as_deref(),
+            Some("Processo baixado definitivamente")
+        );
+        assert_eq!(
+            sanitize_court_message(Some("\u{FEFF}Proto\u{200B}colo\u{00AD}\u{061C}")).as_deref(),
+            Some("Proto colo")
+        );
+        let long = "a".repeat(MAX_COURT_MESSAGE_CHARS + 50);
+        let capped = sanitize_court_message(Some(&long)).expect("capped");
+        assert!(capped.ends_with('…'));
+        assert_eq!(capped.chars().count(), MAX_COURT_MESSAGE_CHARS + 1);
     }
 }

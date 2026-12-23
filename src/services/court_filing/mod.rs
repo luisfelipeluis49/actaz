@@ -15,9 +15,13 @@ pub mod checklist;
 pub mod cloud_a3;
 pub mod credentials;
 pub mod fake;
+mod filer_source;
 pub mod manual;
 pub mod mni_cert;
+pub mod mni_contract;
 pub mod mni_endpoints;
+mod mni_gzip;
+pub mod mni_homologation;
 mod mni_mtom;
 pub mod mni_reply;
 mod mni_salvage;
@@ -36,6 +40,8 @@ mod workflow_detached;
 mod workflow_errors;
 mod workflow_guards;
 mod workflow_helpers;
+mod workflow_outcome;
+mod workflow_protocol;
 mod workflow_receipt;
 pub mod workflow_recovery;
 mod workflow_storage;
@@ -49,22 +55,29 @@ pub use availability::{
 };
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
+pub use filer_source::{AutomatedFilerSource, LiveFilerSource};
 pub use manual::ManualCourtFiler;
 pub use mni_cert::{
     DetachedDocumentSignature, FakeMniCertificateProvider, IcpBrasilA1CertificateProvider, MniCertificateProvider,
     SignedA1Batch,
 };
 pub use mni_endpoints::{
-    CourtInstance, MniEndpointEntry, PJE_MNI_ENDPOINTS, all_mni_endpoints, is_allowlisted_endpoint, mni_endpoint_entry,
-    mni_endpoint_entry_for_instance, mni_endpoint_for_court, mni_endpoint_for_court_instance,
+    CourtInstance, MniEndpointEntry, MniEnvironment, MniHomologationEndpointEntry, PJE_MNI_ENDPOINTS,
+    PJE_MNI_HOMOLOGATION_ENDPOINTS, all_homologation_endpoints, all_mni_endpoints, is_allowlisted_endpoint,
+    is_allowlisted_homologation_endpoint, mni_endpoint_entry, mni_endpoint_entry_for_instance, mni_endpoint_for_court,
+    mni_endpoint_for_court_instance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
     verified_mni_endpoint_for_court, verified_mni_endpoint_for_court_instance,
+};
+pub use mni_homologation::{
+    HomologationProbeInput, HomologationProbeOutcome, run_homologation_probe, run_homologation_probe_with_transport,
+    synthetic_homologation_cnj,
 };
 pub use mni_schema::{
     MNI_SOAP_ACTION, MniDocumentPayload, MniManifestacaoRequest, NS_XOP, build_entregar_manifestacao_soap,
     format_mni_datetime, parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, parse_mni_datetime,
     tpu_document_code,
 };
-pub use mni_transport::{LiveMniTransport, MAX_MNI_RESPONSE_BYTES};
+pub use mni_transport::{LiveMniTransport, LoopbackTlsTestConfig, MAX_MNI_RESPONSE_BYTES};
 pub use pje_browser::{
     BrowserAuthMaterial, BrowserFilingError, BrowserFilingInput, BrowserFilingOutcome, BrowserFilingRunner,
     FakeBrowserFilingRunner, LiveBrowserFilingRunner, PJE_BROWSER_CHANNEL, PjeBrowserCourtFiler, pje_rpa_enabled,
@@ -149,6 +162,7 @@ pub struct CourtFilerError {
     pub protocol_number: Option<String>,
     pub protocol_unconfirmed: bool,
     pub secondary_protocol: Option<String>,
+    pub court_message: Option<String>,
 }
 
 impl CourtFilerError {
@@ -160,6 +174,7 @@ impl CourtFilerError {
             protocol_number: None,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
     }
 
@@ -171,6 +186,7 @@ impl CourtFilerError {
             protocol_number: None,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
     }
 
@@ -187,6 +203,7 @@ impl CourtFilerError {
             protocol_number: Some(protocol_number),
             protocol_unconfirmed,
             secondary_protocol,
+            court_message: None,
         }
     }
 
@@ -198,7 +215,13 @@ impl CourtFilerError {
             protocol_number: None,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
+    }
+
+    pub fn with_court_message(mut self, court_message: Option<String>) -> Self {
+        self.court_message = court_message;
+        self
     }
 }
 

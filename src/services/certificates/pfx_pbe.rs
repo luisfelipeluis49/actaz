@@ -19,13 +19,17 @@ use sha2::{Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256};
 use super::error::CertificateError;
 use super::secret::SecretBytes;
 
-/// Maximum iterations allowed for any single KDF/MAC derivation.
+/// Maximum iteration count that one key derivation (MAC, `EncryptedData` or key bag) may ask for.
 pub const MAX_KDF_ITERATIONS: u64 = 300_000;
-/// Maximum cumulative iterations across all derivations in one PFX archive.
+/// Maximum iterations run for one PFX archive, counting every pass of every derivation.
 pub const MAX_TOTAL_KDF_ITERATIONS: u64 = 600_000;
+
+const SHA1_LEN: usize = 20;
+const PBES1_IV_LEN: usize = 8;
 
 const OID_PBES2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.5.13");
 const OID_PBKDF2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.5.12");
+const OID_DES_EDE3_CBC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.3.7");
 const OID_PBE_SHA1_3DES_CBC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.12.1.3");
 const OID_PBE_SHA1_128BIT_RC2_CBC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.12.1.5");
 const OID_PBE_SHA1_40BIT_RC2_CBC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.12.1.6");
@@ -44,11 +48,13 @@ pub(crate) struct KdfBudget {
 }
 
 impl KdfBudget {
-    pub(crate) fn charge(&mut self, iterations: u64) -> Result<i32, CertificateError> {
+    /// Charges a derivation before it runs. The KDFs repeat all iterations for each hash output that the
+    /// derived bytes need, so `passes` is the sum of `ceil(derived length / hash length)`.
+    fn charge(&mut self, iterations: u64, passes: usize) -> Result<i32, CertificateError> {
         if iterations == 0 || iterations > MAX_KDF_ITERATIONS {
             return Err(CertificateError::ExcessiveKdfWork);
         }
-        self.total = self.total.saturating_add(iterations);
+        self.total = self.total.saturating_add(iterations.saturating_mul(passes as u64));
         if self.total > MAX_TOTAL_KDF_ITERATIONS {
             return Err(CertificateError::ExcessiveKdfWork);
         }
@@ -69,7 +75,8 @@ pub(crate) fn verify_mac_budgeted(
     if !is_supported_mac_digest(digest_oid) {
         return Err(CertificateError::UnsupportedPfxAlgorithm);
     }
-    let rounds = budget.charge(iterations)?;
+    // The MAC key has the length of the digest: one pass.
+    let rounds = budget.charge(iterations, 1)?;
     match digest_oid {
         OID_SHA1 => verify_hmac::<Sha1>(salt, expected_digest, rounds, data, password),
         OID_SHA224 => verify_hmac::<Sha224>(salt, expected_digest, rounds, data, password),
@@ -99,29 +106,42 @@ fn verify_hmac<D>(
 where
     D: hmac::digest::Digest + hmac::digest::FixedOutputReset + hmac::digest::block_api::BlockSizeUser + hmac::EagerHash,
 {
-    let key = SecretBytes::new(
-        kdf::derive_key_utf8::<D>(
-            password,
-            salt,
-            Pkcs12KeyType::Mac,
-            rounds,
-            <D as hmac::digest::Digest>::output_size(),
-        )
-        .map_err(|_| CertificateError::MalformedPfx)?,
-    );
+    let key_len = <D as hmac::digest::Digest>::output_size();
+    let key = derive_pkcs12_key::<D>(password, salt, Pkcs12KeyType::Mac, rounds, key_len)?;
     let mut mac = Hmac::<D>::new_from_slice(key.as_slice()).map_err(|_| CertificateError::MalformedPfx)?;
     mac.update(data);
     mac.verify_slice(expected).map_err(|_| CertificateError::WrongPassword)
 }
 
-/// Validates an encryption algorithm header (including PBES2 KDF allowlist) even when ciphertext is absent.
+/// Runs the PKCS#12 KDF on the password as UTF-16 with a final NUL. Characters outside the Basic Multilingual
+/// Plane take two units, as OpenSSL writes them.
+fn derive_pkcs12_key<D>(
+    password: &str,
+    salt: &[u8],
+    purpose: Pkcs12KeyType,
+    rounds: i32,
+    key_len: usize,
+) -> Result<SecretBytes, CertificateError>
+where
+    D: hmac::digest::Digest + hmac::digest::FixedOutputReset + hmac::digest::block_api::BlockSizeUser,
+{
+    let mut utf16 = SecretBytes::with_capacity(password.len() * 2 + 2);
+    for unit in password.encode_utf16() {
+        utf16.extend_from_slice(&unit.to_be_bytes());
+    }
+    utf16.extend_from_slice(&[0, 0]);
+    kdf::derive_key::<D>(utf16.as_slice(), salt, purpose, rounds, key_len)
+        .map(SecretBytes::new)
+        .map_err(|_| CertificateError::MalformedPfx)
+}
+
+/// Validates an encryption algorithm header (including the PBES2 allowlists) even when ciphertext is absent.
 pub(crate) fn validate_pbe_algorithm_only(
     alg_oid: ObjectIdentifier,
     params_der: &[u8],
 ) -> Result<(), CertificateError> {
     if alg_oid == OID_PBES2 {
-        ensure_pbes2_uses_pbkdf2(params_der)?;
-        return Ok(());
+        return ensure_pbes2_is_supported(params_der);
     }
     if matches!(
         alg_oid,
@@ -132,28 +152,40 @@ pub(crate) fn validate_pbe_algorithm_only(
     Err(CertificateError::UnsupportedPfxAlgorithm)
 }
 
-fn ensure_pbes2_uses_pbkdf2(params_der: &[u8]) -> Result<(), CertificateError> {
+/// Checks the KDF and the cipher by OID, before the `pkcs5` parser reports an unknown one as damaged data.
+fn ensure_pbes2_is_supported(params_der: &[u8]) -> Result<(), CertificateError> {
     let mut reader = SliceReader::new(params_der).map_err(|_| CertificateError::MalformedPfx)?;
-    let kdf_oid = reader
-        .sequence(|pbes2| {
-            let oid = pbes2.sequence(|kdf| {
-                let oid: ObjectIdentifier = kdf.decode()?;
-                while !kdf.is_finished() {
-                    let _ = kdf.tlv_bytes()?;
-                }
-                Ok::<_, der::Error>(oid)
-            })?;
-            let _enc = pbes2.tlv_bytes()?;
-            Ok(oid)
-        })
+    let (kdf_oid, cipher_oid) = reader
+        .sequence(|pbes2| Ok((parse_alg_oid_only(pbes2)?, parse_alg_oid_only(pbes2)?)))
         .map_err(|_: der::Error| CertificateError::MalformedPfx)?;
     if kdf_oid != OID_PBKDF2 {
         return Err(CertificateError::UnsupportedPfxAlgorithm);
     }
-    Ok(())
+    match cipher_oid {
+        pbes2::AES_128_CBC_OID
+        | pbes2::AES_192_CBC_OID
+        | pbes2::AES_256_CBC_OID
+        | pbes2::AES_128_GCM_OID
+        | pbes2::AES_256_GCM_OID => Ok(()),
+        OID_DES_EDE3_CBC => Err(CertificateError::Pbes2TripleDes),
+        _ => Err(CertificateError::UnsupportedPfxAlgorithm),
+    }
+}
+
+/// Reads an `AlgorithmIdentifier` and returns its OID without looking at the parameters.
+pub(crate) fn parse_alg_oid_only(reader: &mut SliceReader<'_>) -> Result<ObjectIdentifier, der::Error> {
+    reader.sequence(|alg| {
+        let oid: ObjectIdentifier = alg.decode()?;
+        while !alg.is_finished() {
+            let _ = alg.tlv_bytes()?;
+        }
+        Ok(oid)
+    })
 }
 
 /// Decrypts an `EncryptedData` or `EncryptedPrivateKeyInfo` payload strictly inside `budget`.
+///
+/// The MAC already proved the password, so a payload that does not decrypt is a damaged file.
 pub(crate) fn decrypt_pbe_budgeted(
     alg_oid: ObjectIdentifier,
     params_der: &[u8],
@@ -178,16 +210,28 @@ fn decrypt_pbes2(
     password: &str,
     budget: &mut KdfBudget,
 ) -> Result<SecretBytes, CertificateError> {
-    ensure_pbes2_uses_pbkdf2(params_der)?;
+    ensure_pbes2_is_supported(params_der)?;
     let params = pbes2::Parameters::from_der(params_der).map_err(|_| CertificateError::MalformedPfx)?;
     let pbes2::Kdf::Pbkdf2(pbkdf2) = &params.kdf else {
         return Err(CertificateError::UnsupportedPfxAlgorithm);
     };
-    let _ = budget.charge(u64::from(pbkdf2.iteration_count))?;
+    let passes = params.encryption.key_size().div_ceil(prf_output_len(pbkdf2.prf)?);
+    let _ = budget.charge(u64::from(pbkdf2.iteration_count), passes)?;
     let plain = params
         .decrypt(password.as_bytes(), ciphertext)
-        .map_err(|_| CertificateError::WrongPassword)?;
+        .map_err(|_| CertificateError::MalformedPfx)?;
     Ok(SecretBytes::new(plain))
+}
+
+fn prf_output_len(prf: pbes2::Pbkdf2Prf) -> Result<usize, CertificateError> {
+    match prf {
+        pbes2::Pbkdf2Prf::HmacWithSha1 => Ok(SHA1_LEN),
+        pbes2::Pbkdf2Prf::HmacWithSha224 => Ok(28),
+        pbes2::Pbkdf2Prf::HmacWithSha256 => Ok(32),
+        pbes2::Pbkdf2Prf::HmacWithSha384 => Ok(48),
+        pbes2::Pbkdf2Prf::HmacWithSha512 => Ok(64),
+        _ => Err(CertificateError::UnsupportedPfxAlgorithm),
+    }
 }
 
 fn decrypt_pbes1<C>(
@@ -201,23 +245,20 @@ where
     C: KeyInit + BlockCipherDecrypt,
 {
     let (salt, iterations) = parse_pkcs12_pbe_params(params_der)?;
-    // PKCS#12 PBES1 invokes the KDF twice (encryption key + IV); charge both honestly.
-    let rounds = budget.charge(iterations)?;
-    let _ = budget.charge(iterations)?;
-    let key = SecretBytes::new(
-        kdf::derive_key_utf8::<Sha1>(password, salt, Pkcs12KeyType::EncryptionKey, rounds, key_len)
-            .map_err(|_| CertificateError::MalformedPfx)?,
-    );
-    let iv = SecretBytes::new(
-        kdf::derive_key_utf8::<Sha1>(password, salt, Pkcs12KeyType::Iv, rounds, 8)
-            .map_err(|_| CertificateError::MalformedPfx)?,
-    );
+    let rounds = budget.charge(iterations, pbes1_passes(key_len))?;
+    let key = derive_pkcs12_key::<Sha1>(password, salt, Pkcs12KeyType::EncryptionKey, rounds, key_len)?;
+    let iv = derive_pkcs12_key::<Sha1>(password, salt, Pkcs12KeyType::Iv, rounds, PBES1_IV_LEN)?;
     let cipher = cbc::Decryptor::<C>::new_from_slices(key.as_slice(), iv.as_slice())
         .map_err(|_| CertificateError::MalformedPfx)?;
     let plain = cipher
         .decrypt_padded_vec::<Pkcs7>(ciphertext)
-        .map_err(|_| CertificateError::WrongPassword)?;
+        .map_err(|_| CertificateError::MalformedPfx)?;
     Ok(SecretBytes::new(plain))
+}
+
+/// Three passes for 3DES (a 24-byte key takes two SHA-1 outputs, the IV one) and two for RC2.
+fn pbes1_passes(key_len: usize) -> usize {
+    key_len.div_ceil(SHA1_LEN) + PBES1_IV_LEN.div_ceil(SHA1_LEN)
 }
 
 fn parse_pkcs12_pbe_params(params_der: &[u8]) -> Result<(&[u8], u64), CertificateError> {
@@ -242,4 +283,41 @@ pub(crate) fn decode_u64_der(reader: &mut SliceReader<'_>) -> Result<u64, der::E
         val = (val << 8) | u64::from(b);
     }
     Ok(val)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No PBES1 file can exceed the limit per derivation alone: PBES1 takes at least two passes, and two passes of
+    /// 300,001 iterations also exceed the total. The untouched total shows which limit refused the charge.
+    #[test]
+    fn pbes1_over_the_iteration_limit_is_refused_by_that_limit_and_not_by_the_total() {
+        for key_len in [5, 16, 24] {
+            let mut budget = KdfBudget::default();
+            assert_eq!(
+                budget.charge(MAX_KDF_ITERATIONS + 1, pbes1_passes(key_len)),
+                Err(CertificateError::ExcessiveKdfWork)
+            );
+            assert_eq!(budget.total, 0);
+        }
+    }
+
+    #[test]
+    fn pbes1_charges_three_passes_for_3des_and_two_for_rc2() {
+        assert_eq!([24, 16, 5].map(pbes1_passes), [3, 2, 2]);
+    }
+
+    #[test]
+    fn the_total_limit_is_inclusive_and_covers_every_charge() {
+        let mut budget = KdfBudget::default();
+        assert_eq!(budget.charge(MAX_KDF_ITERATIONS, 1), Ok(300_000));
+        assert_eq!(budget.charge(100_000, 3), Ok(100_000));
+        assert_eq!(budget.total, MAX_TOTAL_KDF_ITERATIONS);
+        assert_eq!(budget.charge(1, 1), Err(CertificateError::ExcessiveKdfWork));
+        assert_eq!(
+            KdfBudget::default().charge(0, 1),
+            Err(CertificateError::ExcessiveKdfWork)
+        );
+    }
 }
