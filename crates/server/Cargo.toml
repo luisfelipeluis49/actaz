@@ -1,0 +1,19 @@
+# The program itself, in a package of its own: Cargo builds the programs of a package for every integration test in it.
+[package]
+name = "actaz-server"
+description = "The ActaZ server and command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+# `cargo run` in the root of the repository starts this program.
+default-run = "app"
+
+[[bin]]
+name = "app"
+path = "../../src/main.rs"
+test = false
+
+[dependencies]
+app.workspace = true
+mimalloc.workspace = true

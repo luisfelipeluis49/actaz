@@ -65,7 +65,10 @@ impl SealedCaseView {
     }
 
     /// Records a disclosure after a query has verified that the case is sealed and visible.
-    pub(crate) async fn record_disclosure(
+    ///
+    /// This checks nothing itself. The caller has read the case through `LegalCase::visible_to` or
+    /// `disclosure_visibility` for this user and firm, and has seen `is_sealed`. Otherwise use [`Self::record`].
+    pub async fn record_disclosure(
         firm_id: i64,
         legal_case_id: i64,
         user_id: i64,

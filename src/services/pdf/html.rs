@@ -42,8 +42,8 @@ impl Html {
         self.0.is_empty()
     }
 
-    #[cfg(test)]
-    pub(crate) fn as_str(&self) -> &str {
+    /// The escaped markup.
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 

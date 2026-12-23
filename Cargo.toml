@@ -1,11 +1,71 @@
-[package]
-name = "app"
+# `cargo build`, `cargo run` and `cargo test` in this folder cover every package, because of `default-members`.
+[workspace]
+members = ["crates/core", "crates/server"]
+default-members = [".", "crates/core", "crates/server"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
+
+[workspace.dependencies]
+actaz-core = { path = "crates/core" }
+app = { path = "." }
+aes-gcm = "0.11"
+axum = "0.8"
+base64 = "0.23"
+cbc = { version = "0.2", features = ["block-padding", "alloc"] }
+const-oid = "0.10"
+der = { version = "0.8", features = ["oid", "pem", "alloc", "std"] }
+des = "0.9"
+flate2 = "1"
+hex = "0.4"
+hmac = "0.13"
+http = "1"
+http-body-util = "0.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+laravel-rust = { version = "=0.3.0", features = ["database-postgres", "redis", "sqs", "s3"] }
+mimalloc = "0.1"
+multer = "3.1"
+num-bigint = "=0.5.1"
+num-integer = "=0.1.47"
+p12-keystore = "0.4"
+pkcs12 = { version = "0.2.0-rc.0", features = ["kdf"] }
+pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "sha1-insecure"] }
+pkcs8 = { version = "0.11", features = ["pem"] }
+rc2 = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+regex = "1"
+roxmltree = "0.21"
+rsa = { version = "0.10", features = ["pkcs1v15", "sha1"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+subtle = "2.6"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
+tracing = "0.1"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
+x509-cert = "0.3"
+xmlparser = "0.13.6"
+
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 # One integration-test binary (tests/main.rs) instead of one per file: one link of the app, not 92.
 autotests = false
+# src/main.rs is the program of the package `actaz-server`. Here Cargo would build it again for every test run.
+autobins = false
 
 # Keep `app` as the library name when renaming the package.
 [lib]
@@ -13,10 +73,10 @@ name = "app"
 # The only doctest is `ignore`d; skipping rustdoc saves a pass on every `cargo test`.
 doctest = false
 
-# main.rs has no tests: do not build a test harness for it on every edit.
+# Not the server: a small program for the `laravel` command, which starts only a program of this package.
 [[bin]]
-name = "app"
-path = "src/main.rs"
+name = "actaz"
+path = "crates/cli/main.rs"
 test = false
 
 [[test]]
@@ -56,51 +116,40 @@ path = "tests/areas/platform.rs"
 test = false
 
 [dependencies]
-aes-gcm = "0.11"
-axum = "0.8"
-base64 = "0.23"
-cbc = { version = "0.2", features = ["block-padding", "alloc"] }
-const-oid = "0.10"
-der = { version = "0.8", features = ["oid", "pem", "alloc", "std"] }
-des = "0.9"
-flate2 = "1"
-hex = "0.4"
-hmac = "0.13"
-http-body-util = "0.1"
-http = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-laravel-rust = { version = "=0.3.0", features = ["database-postgres", "redis", "sqs", "s3"] }
-mimalloc = "0.1"
-multer = "3.1"
-num-bigint = "=0.5.1"
-num-integer = "=0.1.47"
-pkcs12 = { version = "0.2.0-rc.0", features = ["kdf"] }
-pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "sha1-insecure"] }
-pkcs8 = { version = "0.11", features = ["pem"] }
-rc2 = "0.9"
-regex = "1"
-roxmltree = "0.21"
-rsa = { version = "0.10", features = ["pkcs1v15", "sha1"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.11"
-sha1 = "0.11"
-subtle = "2.6"
-thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
-tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
-unicode-normalization = "0.1"
-tracing = "0.1"
-x509-cert = "0.3"
-xmlparser = "0.13.6"
-uuid = { version = "1", features = ["v4"] }
+actaz-core.workspace = true
+axum.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+laravel-rust.workspace = true
+multer.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+subtle.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
-p12-keystore = "0.4"
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-rustls-pki-types = "1"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+base64.workspace = true
+const-oid.workspace = true
+der.workspace = true
+flate2.workspace = true
+image.workspace = true
+p12-keystore.workspace = true
+pkcs12.workspace = true
+pkcs5.workspace = true
+pkcs8.workspace = true
+rcgen.workspace = true
+roxmltree.workspace = true
+rsa.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
