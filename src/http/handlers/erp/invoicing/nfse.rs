@@ -315,9 +315,9 @@ pub(super) async fn query_nfse(
             "Consulta retornou 404 (não localizada). Isso não comprova ausência de emissão; reenvie o mesmo XML assinado."
         }
         "cancelando" => {
-            "O evento de cancelamento ainda não foi confirmado pela autoridade fiscal (404 não comprova recusa). A nota permanece em 'cancelando'."
+            "O evento de cancelamento ainda não foi confirmado pela autoridade fiscal (404 não comprova recusa). A nota permanece em 'Cancelamento pendente'."
         }
-        _ => "A autoridade fiscal ainda não confirmou o resultado; a nota permanece em estado 'incerta'.",
+        _ => "A autoridade fiscal ainda não confirmou o resultado; a nota permanece em 'NFS-e incerta'.",
     };
     Ok(Redirect::to(PATH).with("status", msg))
 }

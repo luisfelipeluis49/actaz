@@ -122,6 +122,7 @@ export type NfseDocumentSummary = {
     cancellation_reason_code: string | null;
     has_authorized_xml: boolean;
     invoice_out_of_sync?: boolean;
+    is_stale: boolean;
 };
 
 export type NfsePreview = {

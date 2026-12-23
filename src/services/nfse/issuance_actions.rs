@@ -154,7 +154,7 @@ async fn lock_conflict_doc_tx(
     .ok_or_else(|| {
         invalid(
             "nfse",
-            "Não há tentativa em estado 'incerta' com conflito de identidade (CONFLITO_NOTA) nesta fatura.",
+            "Não há tentativa em 'NFS-e incerta' com conflito de identidade (CONFLITO_NOTA) nesta fatura.",
         )
     })
 }

@@ -253,6 +253,30 @@ async fn stale_enviando_auto_promotes_to_incerta_and_stale_preparada_resumes_sam
 }
 
 #[laravel::test]
+async fn summary_marks_only_abandoned_inflight_rows_as_stale(_app: Application) -> laravel::Result<()> {
+    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let dps_id = "DPS355030821122233300018100001000000000000091";
+    insert_stale_doc(fx.firm.id, fx.invoice_id, "homologacao", "preparada", 91, dps_id).await?;
+    for status in ["preparada", "enviando"] {
+        for (age_secs, expected) in [(0_i64, false), (121, true)] {
+            db::query!(
+                "UPDATE nfse_documents SET status = {status},
+                        updated_at = NOW() - make_interval(secs => {age_secs}::double precision)
+                 WHERE firm_id = {fx.firm.id} AND invoice_id = {fx.invoice_id}"
+            )
+            .update()
+            .await?;
+            let documents = nfse::latest_documents_by_invoice(fx.firm.id).await?;
+            assert_eq!(
+                documents[&fx.invoice_id].is_stale, expected,
+                "{status} aged {age_secs}s"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[laravel::test]
 async fn two_concurrent_issue_clicks_produce_at_most_one_emission(_app: Application) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
     let fake = FakeNfseProvider::new();

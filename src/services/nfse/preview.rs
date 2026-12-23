@@ -8,10 +8,10 @@ use sha2::{Digest, Sha256};
 use crate::support::br_documents::format_cnpj;
 
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
-use super::issuance_queries::{STALE_INFLIGHT_SECS, recover_stale_sending_for_invoice};
+use super::issuance_queries::recover_stale_sending_for_invoice;
 pub use super::preview_docs::{
     NfseDocumentSummary, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
-    latest_test_documents_by_invoice,
+    latest_test_documents_by_invoice, nfse_status_label_pt_br,
 };
 pub(crate) use super::preview_docs::{latest_doc_for_invoice_env, load_doc_summary_by_id};
 use super::provider::TestModeCapability;
@@ -96,7 +96,7 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     )
     .await?;
     let env_doc = latest_doc_for_invoice_env(firm_id, invoice_id, &settings.environment).await?;
-    let stale_prepared = is_stale_prepared_doc(firm_id, env_doc.as_ref()).await?;
+    let stale_prepared = env_doc.as_ref().is_some_and(|d| d.status == "preparada" && d.is_stale);
     let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada") || stale_prepared;
     let doc_for_guard = if stale_prepared { None } else { env_doc.as_ref() };
     let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
@@ -241,19 +241,6 @@ pub(crate) async fn load_taker_data(
     }))
 }
 
-async fn is_stale_prepared_doc(firm_id: i64, doc: Option<&NfseDocumentSummary>) -> laravel::Result<bool> {
-    let Some(existing) = doc.filter(|d| d.status == "preparada") else {
-        return Ok(false);
-    };
-    let stale = db::query!(
-        "SELECT (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision))
-         FROM nfse_documents WHERE firm_id = {firm_id} AND id = {existing.id}"
-    )
-    .scalar::<bool>()
-    .await?;
-    Ok(stale.unwrap_or(false))
-}
-
 pub(crate) fn resolved_service_description(inv: &InvoiceForNfse) -> String {
     if let Some(desc) = inv.service_description.as_ref().map(|v| v.as_str().trim())
         && !desc.is_empty()
@@ -315,8 +302,8 @@ fn check_cert_taker_and_doc(
         )
     {
         issues.push(format!(
-            "Já existe uma NFS-e em estado '{}' neste ambiente para esta fatura.",
-            existing.status
+            "Já existe uma NFS-e com situação '{}' neste ambiente para esta fatura.",
+            nfse_status_label_pt_br(&existing.status)
         ));
     }
 }

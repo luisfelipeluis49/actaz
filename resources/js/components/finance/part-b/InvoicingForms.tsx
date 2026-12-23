@@ -265,7 +265,7 @@ function NsfeBlock({ invoice, hasActiveAutomated }: { invoice: Invoice; hasActiv
     );
 }
 
-function isActiveProductionNfse(doc: NfseDocumentSummary | undefined): boolean {
+export function isActiveProductionNfse(doc: NfseDocumentSummary | undefined): boolean {
     return Boolean(
         doc &&
         doc.environment === 'producao' &&

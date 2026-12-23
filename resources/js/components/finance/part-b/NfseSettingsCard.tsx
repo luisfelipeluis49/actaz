@@ -275,7 +275,7 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
                 <LocationCoreFields form={form} />
                 <RegimeFields form={form} />
                 <ServiceCodeFields form={form} />
-                <IbsCbsFields form={form} />
+                {form.data.op_simp_nac === '1' && <IbsCbsFields form={form} />}
                 <IssAndSeriesFields form={form} />
             </div>
             <EmitterConfirmChecks form={form} />

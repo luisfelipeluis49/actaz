@@ -76,7 +76,7 @@ pub(super) async fn load_reconcilable_doc(firm_id: i64, invoice_id: i64) -> lara
     .ok_or_else(|| {
         invalid(
             "nfse",
-            "Não há NFS-e em estado 'incerta' ou 'cancelando' para consultar nesta fatura.",
+            "Não há NFS-e em situação 'NFS-e incerta' ou 'Cancelamento pendente' para consultar nesta fatura.",
         )
     })?;
     if doc.status == "cancelando" && !doc.is_stale {

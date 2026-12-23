@@ -8,7 +8,7 @@ use crate::models::deadline_workflow::invalid;
 
 use super::issuance::{PreviewConfirmation, build_emission_payload};
 use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
-use super::preview::{InvoiceForNfse, compute_taker_digest};
+use super::preview::{InvoiceForNfse, compute_taker_digest, nfse_status_label_pt_br};
 use super::provider::{NfseEmissionPayload, NfseProvider};
 use super::routing::NfseProviderKind;
 use super::settings::FirmNfseSettings;
@@ -232,7 +232,10 @@ async fn try_resume_or_resend_active_tx(
         }
         other => Err(invalid(
             "nfse",
-            &format!("Já existe uma NFS-e em estado '{other}' neste ambiente para esta fatura."),
+            &format!(
+                "Já existe uma NFS-e com situação '{}' neste ambiente para esta fatura.",
+                nfse_status_label_pt_br(other)
+            ),
         )),
     }
 }

@@ -32,6 +32,8 @@ export type FormDialogProps = {
     title: string;
     description?: ReactNode;
     size?: DialogSize;
+    /** While sending: the dialog cannot be dismissed. */
+    busy?: boolean;
     form: FormState;
     onSubmit: () => void;
     onClose: () => void;

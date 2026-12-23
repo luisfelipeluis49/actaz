@@ -136,6 +136,23 @@ function CertUploadForm() {
     );
 }
 
+function CertStatus({ cert }: { cert: FirmCertificateSummary }) {
+    const revoke = () =>
+        router.delete(`/erp/financeiro/faturamento/nfse/certificado/${cert.id}`, { preserveScroll: true });
+    return (
+        <div className="flex items-center gap-2">
+            <Badge tone={cert.status === 'active' ? 'success' : 'neutral'}>
+                {t.certStatuses[cert.status] ?? cert.status}
+            </Badge>
+            {cert.status === 'active' && (
+                <Button type="button" variant="danger" onClick={revoke}>
+                    {t.revokeCert}
+                </Button>
+            )}
+        </div>
+    );
+}
+
 function CertList({ certificates }: { certificates: FirmCertificateSummary[] }) {
     if (certificates.length === 0) {
         return <p className="text-sm text-foreground-muted">{t.noCerts}</p>;
@@ -155,22 +172,7 @@ function CertList({ certificates }: { certificates: FirmCertificateSummary[] }) 
                             {cert.subject_cn} · Validade: {cert.expires_at.slice(0, 10)}
                         </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                        <Badge tone={cert.status === 'active' ? 'success' : 'neutral'}>{cert.status}</Badge>
-                        {cert.status === 'active' && (
-                            <Button
-                                type="button"
-                                variant="danger"
-                                onClick={() =>
-                                    router.delete(`/erp/financeiro/faturamento/nfse/certificado/${cert.id}`, {
-                                        preserveScroll: true,
-                                    })
-                                }
-                            >
-                                {t.revokeCert}
-                            </Button>
-                        )}
-                    </div>
+                    <CertStatus cert={cert} />
                 </li>
             ))}
         </ul>

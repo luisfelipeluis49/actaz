@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
+import { PREVIEW } from './support/nfse-preview.mjs';
 
 installDom();
 const React = await import('react');
@@ -416,4 +417,81 @@ await test('invoicing page shows NFS-e preview button only when NFS-e is enabled
     assert.ok(button('Prévia e emissão de NFS-e', onView.container));
     assert.match(onView.container.textContent, /Ativa · Homologação/);
     await onView.unmount();
+});
+
+function nfsePage(document = {}) {
+    const base = invoicingProps();
+    const nfse_documents = document.status
+        ? { 42: { id: 1, invoice_id: 42, environment: 'homologacao', is_stale: false, ...document } }
+        : {};
+    return invoicingProps({
+        invoices: [EMITTED_INVOICE],
+        nfse_settings: { ...base.nfse_settings, enabled: true },
+        nfse_documents,
+    });
+}
+
+await test('an abandoned NFS-e attempt has a way forward and a live one can be reloaded', async () => {
+    const realFetch = globalThis.fetch;
+    for (const status of ['preparada', 'enviando']) {
+        const view = await render(Invoicing(), nfsePage({ status }));
+        assert.match(view.container.textContent, /Envio em andamento\./);
+        assert.equal(button('Prévia e emissão de NFS-e', view.container), undefined);
+        await act(() => button('Atualizar', view.container).click());
+        assert.deepEqual(calls(), [['reload']]);
+        await view.unmount();
+    }
+
+    const prepared = await render(Invoicing(), nfsePage({ status: 'preparada', is_stale: true }));
+    assert.match(prepared.container.textContent, /nada foi transmitido\. Abra a prévia para continuar/);
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ ...PREVIEW, is_same_id_resend: true }) });
+    await act(() => button('Prévia e emissão de NFS-e', prepared.container).click());
+    assert.match(document.querySelector('dialog[open]').textContent, /nada foi transmitido, e será usado o mesmo/);
+    assert.ok(button('Confirmar e emitir NFS-e', document.querySelector('dialog[open]')));
+    await prepared.unmount();
+
+    const sending = await render(Invoicing(), nfsePage({ status: 'enviando', is_stale: true }));
+    assert.match(sending.container.textContent, /Resultado desconhecido/);
+    await act(() => button('Consultar resultado na autoridade fiscal', sending.container).click());
+    assert.deepEqual(calls(), [['post', '/erp/financeiro/faturamento/42/nfse/consulta']]);
+    await sending.unmount();
+    globalThis.fetch = realFetch;
+});
+
+await test('NFS-e preview opens in a dialog that stays put while sending and after a refusal', async () => {
+    let loads = 0;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+        loads += 1;
+        return { ok: true, json: async () => PREVIEW };
+    };
+    const view = await render(Invoicing(), nfsePage());
+    await act(() => button('Prévia e emissão de NFS-e', view.container).click());
+    const dialog = document.querySelector('dialog[open]');
+    assert.match(dialog.textContent, /R\$\s985,00/);
+    assert.match(dialog.textContent, /19\.131\.243\/0001-97/);
+
+    const confirm = dialog.querySelector('footer button:last-child');
+    await act(() => confirm.click());
+    await act(() => confirm.click());
+    assert.deepEqual(calls(), [['post', '/erp/financeiro/faturamento/42/nfse/emissao']]);
+    await act(() => dialog.querySelector('[aria-label="Fechar"]').click());
+    await act(() => dialog.click());
+    await act(() => dialog.dispatchEvent(new window.Event('cancel', { cancelable: true })));
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(escape);
+    assert.equal(escape.defaultPrevented, true);
+    assert.equal(asking(), true);
+
+    const options = globalThis.__INERTIA_POST_OPTIONS__;
+    await act(() => {
+        options.onError({ preview: 'As configurações mudaram.' });
+        options.onFinish();
+    });
+    assert.match(dialog.textContent, /As configurações mudaram\./);
+    assert.equal(loads, 2);
+    await inDialog('Fechar prévia');
+    assert.equal(asking(), false);
+    globalThis.fetch = realFetch;
+    await view.unmount();
 });

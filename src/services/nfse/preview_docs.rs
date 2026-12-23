@@ -1,5 +1,5 @@
-//! Document summary queries, encrypted authorized XML download, and XML-sourced DANFSe view
-//! assembly for `nfse_documents` (#439, ADR 0086).
+//! Document summary queries, badge labels, encrypted authorized XML download, and XML-sourced
+//! DANFSe view assembly for `nfse_documents` (#439, ADR 0086).
 
 use std::collections::BTreeMap;
 
@@ -8,8 +8,26 @@ use laravel::db;
 use serde::Serialize;
 
 use super::danfse::DanfseView;
+use super::issuance_queries::STALE_INFLIGHT_SECS;
 use super::note_verify::parse_danfse_from_authorized_xml;
 use super::preview::load_invoice_any_issued;
+
+/// User-facing pt-BR label for every `nfse_documents.status`, matching the UI badges in `invoicing.ts`.
+pub fn nfse_status_label_pt_br(status: &str) -> &'static str {
+    match status {
+        "preparada" => "NFS-e preparada",
+        "enviando" => "NFS-e enviando",
+        "autorizada" => "NFS-e autorizada",
+        "rejeitada" => "NFS-e rejeitada",
+        "incerta" => "NFS-e incerta",
+        "nao_localizada" => "Não localizada (reenvio mesmo número)",
+        "cancelando" => "Cancelamento pendente",
+        "cancelada" => "NFS-e cancelada",
+        "validada_teste" => "Validada em teste (SEM VALOR FISCAL)",
+        "encerrada_conflito" => "Encerrada por conflito de identidade",
+        _ => "Em processamento",
+    }
+}
 
 /// Latest NFS-e document summary attached to an invoice row in the invoicing list.
 #[derive(Clone, Debug, Serialize, db::FromRow)]
@@ -30,6 +48,8 @@ pub struct NfseDocumentSummary {
     pub cancellation_reason_code: Option<String>,
     pub has_authorized_xml: bool,
     pub invoice_out_of_sync: bool,
+    /// A `preparada` or `enviando` row older than `STALE_INFLIGHT_SECS`: its request died.
+    pub is_stale: bool,
 }
 
 /// Returns a map of `invoice_id -> primary NfseDocumentSummary` for all firm invoices.
@@ -44,7 +64,9 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
             d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
             (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
             (d.environment = 'producao' AND d.status = 'autorizada'
-             AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync
+             AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
+            (d.status IN ('preparada', 'enviando')
+             AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id}
@@ -68,7 +90,9 @@ pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<B
             d.issued_at::text AS issued_at, d.rejection_code, d.rejection_message, d.rejection_guidance,
             d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
             (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
-            FALSE AS invoice_out_of_sync
+            FALSE AS invoice_out_of_sync,
+            (d.status IN ('preparada', 'enviando')
+             AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.environment = 'homologacao'
@@ -86,7 +110,9 @@ pub(crate) async fn load_doc_summary_by_id(firm_id: i64, doc_id: i64) -> laravel
                 d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
                 (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
                 (d.environment = 'producao' AND d.status = 'autorizada'
-                 AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync
+                 AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
+                (d.status IN ('preparada', 'enviando')
+                 AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.id = {doc_id}"
@@ -105,7 +131,9 @@ pub(crate) async fn latest_doc_for_invoice(
                 d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
                 (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
                 (d.environment = 'producao' AND d.status = 'autorizada'
-                 AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync
+                 AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
+                (d.status IN ('preparada', 'enviando')
+                 AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id}
@@ -126,7 +154,9 @@ pub(crate) async fn latest_doc_for_invoice_env(
                 d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
                 (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
                 (d.environment = 'producao' AND d.status = 'autorizada'
-                 AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync
+                 AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
+                (d.status IN ('preparada', 'enviando')
+                 AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id} AND d.environment = {environment}
