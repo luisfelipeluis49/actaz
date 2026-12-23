@@ -69,8 +69,8 @@ Issues: #214 NER redaction gate spike (`docs/spikes/0214-ner-redaction-gate.md`,
 
 ## Ready for real use *(in progress)*
 Work after M11 that turns the finished modules into something a firm can rely on.
-- **Done:** #437 billing reminders are sent, #438 the two empty finance pages, #430 city holidays in deadlines created from a publication, #440 and #452 PDF module and its AWS Lambda version, #439 NFS-e through the national system and São Paulo - SP (tested against local fakes and the official schemas only).
+- **Done:** #437 billing reminders are sent, #438 the two empty finance pages, #430 city holidays in deadlines created from a publication, #440 PDF module, #455 certificate reader, #439 NFS-e through the national system and São Paulo - SP (tested against local fakes and the official schemas only).
 - **Before the first real note:** #459. The server refuses production notes until then.
-- **Before customers upload certificates:** #455.
 - **Before the first court is switched on:** #457.
-- **Also open:** #450 production configuration warnings, #428 local tests with `public/build`.
+- **Before customers rely on PDF files:** #467, blood-pdf replaces lambda-pdf; AWS is not used (the Lambda version from #452 was removed).
+- **Also open:** #450 production configuration warnings, #428 local tests with `public/build`, #466 splitting the app into several crates for faster builds.
