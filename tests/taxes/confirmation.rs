@@ -1,9 +1,10 @@
 use super::{Fixture, date, fixture, issue_old_invoice, profile_update, set_regime};
 use app::services::retention::with_erasure;
 use app::services::taxes::calc::{self};
-use app::services::taxes::{self};
+use app::services::taxes::{self, TaxComputation};
 use laravel::db::query;
 use laravel::testing::prelude::*;
+use sha2::Digest;
 
 #[laravel::test]
 async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> laravel::Result<()> {
@@ -138,4 +139,13 @@ async fn assert_profile_editor_is_erased(f: &Fixture) -> laravel::Result<()> {
         .flatten();
     assert_eq!(editor, None);
     Ok(())
+}
+
+/// A month confirmed before the CSLL had its own credit must not look changed.
+#[test]
+fn an_old_snapshot_keeps_its_digest() {
+    let old = r#"{"rule_version":"2026-12-09.1","period":"2026-10","regime":"lucro_presumido","basis":"competencia","profile_revision":1,"gross_revenue_cents":"1000000","rbt12":null,"simples":null,"lines":[],"credits":{"irrf_cents":"15000","csrf_cents":"46500","iss_cents":"0"},"estimated_cents":"0","credits_applied_cents":"0","net_due_cents":"0","excess_credit_cents":"0","warnings":[]}"#;
+    let snapshot: TaxComputation = serde_json::from_str(old).expect("old snapshot");
+    assert_eq!(snapshot.credits.csll_cents, 0);
+    assert_eq!(snapshot.digest(), hex::encode(sha2::Sha256::digest(old)));
 }

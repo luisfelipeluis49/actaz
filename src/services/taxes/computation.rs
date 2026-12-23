@@ -34,11 +34,15 @@ pub struct Credits {
     pub irrf_cents: i64,
     #[serde(with = "cents_str")]
     pub csrf_cents: i64,
-    /// CSLL withheld alone. Absent from snapshots older than this field.
-    #[serde(with = "cents_str", default)]
+    /// CSLL withheld alone. Left out when zero, so that a month confirmed before this field existed keeps its digest.
+    #[serde(with = "cents_str", default, skip_serializing_if = "is_zero")]
     pub csll_cents: i64,
     #[serde(with = "cents_str")]
     pub iss_cents: i64,
+}
+
+fn is_zero(cents: &i64) -> bool {
+    *cents == 0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
