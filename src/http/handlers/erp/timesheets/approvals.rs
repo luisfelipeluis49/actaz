@@ -5,13 +5,14 @@ use laravel::prelude::*;
 use laravel::{db, inertia};
 
 use super::EntryRow;
-use super::entries::{find_entry_for_update, log_activity, visible_entries};
+use super::entries::{find_entry_for_update, visible_entries};
 use super::support::{is_admin, require_permission};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_TIMESHEET;
 use crate::models::{FirmUser, LegalCase, SealedCaseView, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::timesheets;
+use crate::services::timesheets::entries::log_activity;
 
 pub async fn approvals(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;

@@ -122,8 +122,11 @@ pub const ERASURE_REQUESTS_PERMISSION: &str = "law.erasure_requests.manage";
 
 mod policy;
 mod sealing;
+mod search;
 mod text;
+
 pub use policy::*;
+pub use search::search_condition;
 pub use text::*;
 
 pub const CASE_TYPE_JUDICIAL: &str = "judicial";

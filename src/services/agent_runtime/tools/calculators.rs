@@ -1,7 +1,7 @@
 //! Calculadoras Jurídicas: the deterministic calculators (ADR 0070). The model chooses the inputs, never the result.
 
-use crate::http::handlers::law::calculators::{calc_error, date, money, optional_money, percent};
 use crate::models::FirmUser;
+use crate::services::calculators::input::{calc_error, date, money, optional_money, percent};
 use crate::services::calculators::severance::{SeveranceInput, SeveranceItem, severance};
 use crate::services::calculators::{AmortizationSystem, Installment, USE_PERMISSION, installment_plan, percentage_fee};
 use crate::support::money::Money;

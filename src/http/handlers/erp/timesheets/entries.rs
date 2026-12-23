@@ -1,21 +1,21 @@
 use laravel::auth::Authenticated;
-use laravel::db::{col, query};
+use laravel::db::query;
 use laravel::inertia::{Page, props};
 use laravel::prelude::*;
-use laravel::time::civil::Date;
 use laravel::{db, inertia};
 use serde_json::{Value, json};
 
-use super::support::{
-    is_admin, membership_id, parse_billable, parse_date, parse_description, parse_minutes, parse_optional_id, raw_text,
-    require_permission,
-};
+use super::support::{is_admin, parse_optional_id, raw_text, require_permission};
 use super::{CaseOption, EntryRow, INDEX};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_TIMESHEET;
-use crate::models::{FirmUser, LegalCase, SealedCaseView, User};
+use crate::models::{LegalCase, SealedCaseView, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::timesheets;
+use crate::services::timesheets::entries::{
+    NewEntry, create_entry, lock_member_days, log_activity, membership_id, parse_billable, parse_date,
+    parse_description, parse_minutes, require_entry_access,
+};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
@@ -46,48 +46,6 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
-}
-
-/// Logging and viewing timesheets both require their permissions.
-async fn require_entry_access(user: &User, firm_id: i64) -> laravel::Result<()> {
-    match can_access_entries(user, firm_id).await? {
-        true => Ok(()),
-        false => Err(laravel::abort(403)),
-    }
-}
-
-/// Whether the user may open their own timesheet (`/erp/horas`).
-pub async fn can_access_entries(user: &User, firm_id: i64) -> laravel::Result<bool> {
-    Ok(FirmUser::user_has_permission(user.id, firm_id, "timesheet.log").await?
-        && FirmUser::user_has_permission(user.id, firm_id, "law.cases.view").await?)
-}
-
-/// The minutes a member logged on each day from `from` to `to`, on cases the user may see, as on their timesheet.
-/// Days without entries are left out.
-pub async fn minutes_by_day(member: &FirmUser, from: Date, to: Date) -> laravel::Result<Vec<(Date, i64)>> {
-    db::table("time_entries")
-        .filter(col("firm_id").eq(member.firm_id) & col("membership_id").eq(member.id))
-        .filter(col("worked_on").between(from, to))
-        .filter(col("legal_case_id").is_in(LegalCase::visible_ids(member.user_id, member.firm_id)))
-        .select(("worked_on", col("minutes").sum().alias("minutes")))
-        .group_by(["worked_on"])
-        .get()
-        .await
-}
-
-/// Same as [`minutes_by_day`], excluding sealed cases unconditionally (used by MCP, #397).
-pub async fn minutes_by_day_unsealed(member: &FirmUser, from: Date, to: Date) -> laravel::Result<Vec<(Date, i64)>> {
-    let unsealed_visible = LegalCase::query()
-        .filter(LegalCase::is_sealed.eq(false) & LegalCase::visible_to(member.user_id, member.firm_id))
-        .select_column(LegalCase::id);
-    db::table("time_entries")
-        .filter(col("firm_id").eq(member.firm_id) & col("membership_id").eq(member.id))
-        .filter(col("worked_on").between(from, to))
-        .filter(col("legal_case_id").is_in(unsealed_visible))
-        .select(("worked_on", col("minutes").sum().alias("minutes")))
-        .group_by(["worked_on"])
-        .get()
-        .await
 }
 
 /// Entries whose case the user may see; each visible case is recorded once as viewed.
@@ -161,75 +119,6 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     let firm_id = ctx.firm.id;
     db::transaction(async |_| create_entry(&user, firm_id, &entry).await).await?;
     Ok(Redirect::to(INDEX))
-}
-
-/// A new entry whose fields passed the form's rules. Whoever builds one checks the case first.
-pub struct NewEntry {
-    pub legal_case_id: i64,
-    pub worked_on: Date,
-    pub minutes: i32,
-    pub description: String,
-    pub billable: bool,
-}
-
-impl NewEntry {
-    /// Reads the fields as the form sends them: an ISO date and a duration in minutes, "1h30" or "1:30".
-    pub fn parse(
-        legal_case_id: i64,
-        worked_on: Option<&str>,
-        duration: Option<&str>,
-        description: Option<&str>,
-        billable: Option<&Value>,
-    ) -> laravel::Result<Self> {
-        Ok(Self {
-            legal_case_id,
-            worked_on: parse_date(worked_on, "worked_on")?,
-            minutes: parse_minutes(duration)?,
-            description: parse_description(description)?,
-            billable: parse_billable(billable, true)?,
-        })
-    }
-}
-
-/// The rules beyond the fields: the user may log hours and the day still has room for the entry. The assistant asks
-/// this before it proposes one (#393), so nobody approves an entry that would be refused.
-pub async fn check_new(user: &User, firm_id: i64, entry: &NewEntry) -> laravel::Result<()> {
-    require_entry_access(user, firm_id).await?;
-    let membership_id = membership_id(user, firm_id).await?;
-    check_day_total(firm_id, membership_id, entry).await
-}
-
-/// Logs the entry as `user`'s draft and returns its id. Runs in the caller's transaction.
-pub async fn create_entry(user: &User, firm_id: i64, entry: &NewEntry) -> laravel::Result<i64> {
-    let membership_id = membership_id(user, firm_id).await?;
-    let encrypted = timesheets::encrypt_description(&entry.description)?;
-    // The trigger takes the same transaction advisory lock and is the final concurrency guard.
-    lock_member_day(firm_id, membership_id, &entry.worked_on).await?;
-    check_day_total(firm_id, membership_id, entry).await?;
-    let id = query!(
-        "INSERT INTO time_entries (firm_id, membership_id, legal_case_id, worked_on, minutes, description, billable)
-         VALUES ({firm_id}, {membership_id}, {entry.legal_case_id}, {entry.worked_on}, {entry.minutes}, {encrypted},
-                 {entry.billable}) RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::abort(500))?;
-    log_activity(firm_id, user.id, "time_entry.created", id, "rascunho").await?;
-    Ok(id)
-}
-
-async fn check_day_total(firm_id: i64, membership_id: i64, entry: &NewEntry) -> laravel::Result<()> {
-    let current: i64 = query!(
-        "SELECT COALESCE(SUM(minutes), 0) FROM time_entries
-         WHERE firm_id = {firm_id} AND membership_id = {membership_id} AND worked_on = {entry.worked_on}"
-    )
-    .scalar()
-    .await?
-    .unwrap_or_default();
-    if current + i64::from(entry.minutes) > 1440 {
-        return Err(field_error("duration", "O total diário não pode ultrapassar 24 horas."));
-    }
-    Ok(())
 }
 
 pub async fn update(
@@ -399,44 +288,4 @@ pub(super) async fn find_entry_for_update(firm_id: i64, id: i64) -> laravel::Res
     .into_iter()
     .next()
     .ok_or_else(|| laravel::abort(404))
-}
-
-pub(super) async fn log_activity(
-    firm_id: i64,
-    user_id: i64,
-    action: &str,
-    entry_id: i64,
-    status: &str,
-) -> laravel::Result<()> {
-    let metadata = json!({"id": entry_id, "status": status});
-    query!(
-        "INSERT INTO activity_log (firm_id, user_id, action, subject_type, subject_id, metadata, created_at)
-         VALUES ({firm_id}, {user_id}, {action}, 'time_entry', {entry_id}, {metadata}, now())"
-    )
-    .insert()
-    .await?;
-    Ok(())
-}
-
-async fn lock_member_day(firm_id: i64, membership_id: i64, date: &Date) -> laravel::Result<()> {
-    lock_member_days(firm_id, membership_id, date, date).await
-}
-
-async fn lock_member_days(
-    firm_id: i64,
-    membership_id: i64,
-    first_date: &Date,
-    second_date: &Date,
-) -> laravel::Result<()> {
-    let first_key = format!("{firm_id}:{membership_id}:{first_date}");
-    let second_key = format!("{firm_id}:{membership_id}:{second_date}");
-    query!("SELECT pg_advisory_xact_lock(LEAST(hashtextextended({first_key}, 0), hashtextextended({second_key}, 0)))")
-        .statement()
-        .await?;
-    query!(
-        "SELECT pg_advisory_xact_lock(GREATEST(hashtextextended({first_key}, 0), hashtextextended({second_key}, 0)))"
-    )
-    .statement()
-    .await?;
-    Ok(())
 }

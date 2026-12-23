@@ -1,4 +1,7 @@
 //! Time entry rules shared by the HTTP handlers and reports.
+
+pub mod entries;
+
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, query};
 

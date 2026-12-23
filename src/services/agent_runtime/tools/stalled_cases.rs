@@ -1,9 +1,9 @@
 //! Processos parados: the open stagnation alerts, as the daily job stored them.
 
-use crate::http::handlers::law::stagnation_alerts::visible_alerts;
 use crate::models::stagnation_alert::STATUS_OPEN;
 use crate::models::{StagnationAlert, StagnationAlertPolicy};
 use crate::services::agent_runtime::case_context::{open_case_ids, visible_case_titles};
+use crate::services::stagnation::visible_alerts;
 
 use super::*;
 

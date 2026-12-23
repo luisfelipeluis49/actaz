@@ -7,18 +7,17 @@
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{Firm, FirmUser, User};
 use crate::services::calculators::fixed::Ratio;
+use crate::services::calculators::input::{calc_error, date, money, optional_money, percent};
 use crate::services::calculators::severance::{self as severance_calc, SeveranceInput, SeveranceResult};
 use crate::services::calculators::{
-    self, AmortizationSystem, CalcError, CorrectionResult, InstallmentPlan, InterestMode, MonthlyIndex, USE_PERMISSION,
+    self, AmortizationSystem, CorrectionResult, InstallmentPlan, InterestMode, MonthlyIndex, USE_PERMISSION,
 };
 use crate::services::crm_funnel::field_error;
-use crate::support::money::parse_brl_cents;
 
 const PAGE: &str = "Erp/Law/Calculadoras/Index";
 
@@ -176,31 +175,6 @@ fn render(firm: &Firm, tab: &str, result: Option<CalcOutput>) -> laravel::Result
     .with_header("cache-control", "private, no-store"))
 }
 
-pub fn money(field: &'static str, value: &str) -> laravel::Result<i64> {
-    let cents =
-        parse_brl_cents(value).ok_or_else(|| field_error(field, "Informe um valor em reais, como 1.234,56."))?;
-    calculators::check_amount(field, cents).map_err(calc_error)
-}
-
-pub fn optional_money(field: &'static str, value: &str) -> laravel::Result<i64> {
-    if value.trim().is_empty() {
-        return Ok(0);
-    }
-    money(field, value)
-}
-
-pub fn date(field: &'static str, value: &str) -> laravel::Result<Date> {
-    value
-        .trim()
-        .parse::<Date>()
-        .map_err(|_| field_error(field, "Informe uma data válida."))
-}
-
-pub fn percent(field: &'static str, value: &str) -> laravel::Result<Ratio> {
-    Ratio::parse_percent(value)
-        .ok_or_else(|| field_error(field, "Informe um percentual com até quatro casas, como 1,5."))
-}
-
 /// Parses `MM/AAAA | taxa %` lines. Blank lines are skipped; any other shape is an error.
 fn parse_indices(value: &str) -> laravel::Result<Vec<MonthlyIndex>> {
     let format_error = || field_error("indices", "Use o formato MM/AAAA | taxa, uma linha por mês.");
@@ -220,20 +194,4 @@ fn parse_indices(value: &str) -> laravel::Result<Vec<MonthlyIndex>> {
             Ok(MonthlyIndex { year, month, rate })
         })
         .collect()
-}
-
-/// Maps a calculator failure to the pt-BR message for its field. The field names match the form inputs.
-pub fn calc_error(error: CalcError) -> laravel::Error {
-    let message = match (error.field, error.reason) {
-        (_, "order") => "A data final deve ser igual ou posterior à data inicial.",
-        (_, "period") => "O período é longo demais para este cálculo.",
-        (_, "index_months") => "Informe exatamente um índice por mês: do mês seguinte ao inicial até o mês final.",
-        ("percent", "rate") => "Informe um percentual maior que zero e de até 100%.",
-        (_, "rate") => "Informe uma taxa de 0% a 10% ao mês.",
-        (_, "months") => "Informe entre 1 e 360 parcelas.",
-        (_, "amount") => "Informe um valor maior que zero e dentro do limite do sistema.",
-        (_, "overflow") => "Valores grandes demais para este cálculo. Reduza o valor ou o prazo.",
-        _ => "Valor inválido.",
-    };
-    field_error(error.field, message)
 }

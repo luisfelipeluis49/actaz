@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::super::court_events::ensure_active_assignee;
-use super::{find_visible_case, find_visible_publication, show_path};
+use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::{UnitChoices, choose_unit, unit_choices, unit_named};
 use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
@@ -23,6 +23,7 @@ use crate::models::{
     DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
 };
 use crate::services::publications::import::SUBJECT_TYPE;
+use crate::services::publications::inbox::show_path;
 use crate::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind};
 
 #[laravel::input]

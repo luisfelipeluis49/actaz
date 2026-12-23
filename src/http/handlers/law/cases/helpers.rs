@@ -39,24 +39,6 @@ pub(super) async fn render_form(
     .without_ssr())
 }
 
-/// Text search on the plain columns. A sealed case's text is ciphertext, so it matches only through the exact
-/// CNJ number's blind index (and its client's name).
-pub(crate) fn search_condition(firm_id: i64, term: &str) -> laravel::Result<laravel::db::Condition> {
-    let matching_clients = Contact::query()
-        .filter(Contact::firm_id.eq(firm_id) & Contact::name.contains(term))
-        .select_column(Contact::id);
-
-    let plain_text =
-        LegalCase::title.contains(term) | LegalCase::case_number.contains(term) | LegalCase::subject.contains(term);
-    let mut condition = (LegalCase::is_sealed.eq(false) & plain_text) | LegalCase::contact_id.is_in(matching_clients);
-    if let Ok(number) = CnjNumber::parse(term) {
-        condition |= LegalCase::case_number.eq(number.to_string());
-        condition |= LegalCase::case_number_index.eq(cnj_index(firm_id, &number)?);
-    }
-
-    Ok(condition)
-}
-
 /// Active members of the firm, for the responsible lawyer select and filter.
 pub(super) async fn firm_members(firm_id: i64) -> laravel::Result<Vec<PersonSummary>> {
     let user_ids = FirmUser::query()
@@ -70,21 +52,6 @@ pub(super) async fn firm_members(firm_id: i64) -> laravel::Result<Vec<PersonSumm
         .await?
         .into_iter()
         .map(|u| PersonSummary { id: u.id, name: u.name })
-        .collect())
-}
-
-pub(crate) async fn contact_names(
-    firm_id: i64,
-    ids: impl Iterator<Item = i64>,
-) -> laravel::Result<HashMap<i64, String>> {
-    let ids: Vec<i64> = ids.collect();
-    Ok(db::table("contacts")
-        .select(["id", "name"])
-        .filter(Contact::firm_id.eq(firm_id) & Contact::id.is_in(ids))
-        .get::<PersonSummary>()
-        .await?
-        .into_iter()
-        .map(|c| (c.id, c.name))
         .collect())
 }
 

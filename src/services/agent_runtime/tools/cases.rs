@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::http::handlers::law::cases::contact_names;
+use crate::models::contact::contact_names;
 use crate::models::legal_case::CASE_STATUSES;
 use crate::services::agent_runtime::case_context::{self, CaseMatch};
 

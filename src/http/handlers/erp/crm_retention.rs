@@ -4,8 +4,8 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::contacts;
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::contact::find_contact;
 use crate::models::profile::FirmUserPolicy;
 use crate::models::{ContactPolicy, User};
 use crate::services::crm_retention::ConflictRecord;
@@ -16,7 +16,7 @@ pub async fn store(
     Params(contact_id): Params<i64>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let contact = contacts::find_contact(ctx.firm.id, contact_id).await?;
+    let contact = find_contact(ctx.firm.id, contact_id).await?;
     user.authorize(ContactPolicy::erase, &contact).await?;
     if !Box::pin(crm_retention::request_erasure(ctx.firm.id, contact_id, user.id)).await? {
         return Err(crm_funnel::field_error(

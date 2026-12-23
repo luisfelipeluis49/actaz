@@ -4,15 +4,15 @@ use laravel::inertia::{self};
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::super::contacts::{can_perform_legal_triage, find_contact};
 use super::super::intake_checklists;
-use super::BOARD;
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::contact::{can_perform_legal_triage, find_contact};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::{LOSS_REASONS, OpportunityPolicy, PRACTICE_AREAS};
 use crate::models::{User, record_activity};
 use crate::services::crm_conflicts;
 use crate::services::crm_funnel::{self, field_error, find_opportunity, find_stage, lock_funnel};
+use crate::services::funnel_board::BOARD;
 
 #[laravel::input]
 #[validate(authenticated)]
