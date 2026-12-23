@@ -32,13 +32,31 @@ After every recompile the test harness rebuilds each parallel test database copy
 
 Each worktree builds in its own `target/`. The old shared `build-dir` made a second worktree wait on the first one's lock ("Blocking waiting for file lock on build directory") and grew to 172 GB. kache shares compiled crates between worktrees: a fresh worktree restored 514 of 520 crates (98.8%) from the cache. On ext4 kache copies or hardlinks instead of cloning, so each worktree's `target/` is about 3.6 GB.
 
-What kache cannot share is the crate being edited. One `app` crate holds about 187k lines, so every edit recompiles it (library, its unit tests and the integration binary, about 50 s each, partly in parallel). Two agents editing at once both pay that, and the 16 cores are the limit: in parallel they took 182 s and 223 s, about the same as one after the other. Splitting `app` into several crates is the next lever if this is still too slow.
+What kache cannot share is the crate being edited and the crates above it. Two agents editing at once both pay that, and the 16 cores are the limit: with one single crate, two builds in parallel took 182 s and 223 s, about the same as one after the other.
+
+## Two crates
+
+The code in `src/` is two crates ([ADR 0089](adr/0089-layers-and-crates.md)): `actaz-core` (`config`, `events`, `mail`, `models`, `services`, `support`) and `app` (everything above). An edit in a handler, job, listener, route or command does not compile `actaz-core` again. The server program is in a package of its own, so tests do not build it.
+
+One line changed, then `cargo test --test filing --no-run`. Measured on 2026-12-23, the second of two runs each, four jobs, other agents building at the same time (load 27 to 35):
+
+| Edit in | | Time | CPU (user) | Written to disk | rustc memory | Rebuilt |
+|---|---|---|---|---|---|---|
+| a handler | one crate | 153 s | 54 s | 3.2 GB | 6.0 GB | library, server, test program |
+| a handler | two crates | **84 s** | 19 s | 1.4 GB | 2.8 GB | `app`, test program |
+| a service | one crate | 134 s | 46 s | 3.1 GB | 4.8 GB | library, server, test program |
+| a service | two crates | **110 s** | 38 s | 2.7 GB | 3.5 GB | `actaz-core`, `app`, test program |
+
+The first edit after a crate came from kache is slower (97 s in a handler), probably because rustc then has no incremental state yet.
+
+- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`). `cargo build -p app` alone does **not** update `target/debug/app`: that program belongs to `actaz-server`.
+- `target/debug/actaz` is a small program for the `laravel` command, which starts only a program of the root package. It hands over to `target/debug/app`.
 
 ## One integration-test binary
 
 All files in `tests/` are modules of one test target, `integration` (`tests/main.rs`, `autotests = false` in `Cargo.toml`). Before, each of the 92 files was its own binary that linked the whole application (350 to 490 MB each, about 35 GB per build).
 
-- `main.rs` has no test harness (`test = false`) and the library has no doctests (`doctest = false`): each cost a full pass per edit.
+- `main.rs` has no test harness (`test = false`) and the libraries have no doctests (`doctest = false`): each cost a full pass per edit.
 - `scripts/check-test-modules.py` (in `make check` and CI) fails when a `tests/*.rs` file is missing from `tests/main.rs`, since such a file would never compile or run.
 - Run one file: `cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test integration agenda::`
 - Run one test: add its name after the module, e.g. `agenda::the_board_requires_agenda_view`.
@@ -52,11 +70,11 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 
 - They have `test = false` in `Cargo.toml`, so `cargo test`, `make test` and CI do not build them. The one `integration` binary stays the reference.
 - `scripts/check-test-modules.py` fails when a module is in none of the area files or in two.
-- Checking the NFS-e tests alone takes 1.5 s instead of 72 s for all tests. The app itself is still rebuilt after every edit.
+- Checking the NFS-e tests alone takes 1.5 s instead of 72 s for all tests. The crate you edit, and `app`, are still rebuilt after every edit.
 
 ## Checking threads and the disk
 
-`.cargo/cranelift.toml` gives the app crate and its tests `-Zthreads=4`. rustc checks code on one thread by default, and that was the longest part of a build. Measured on 2026-12-23, on a machine busy with other work:
+`.cargo/cranelift.toml` gives both crates and their tests `-Zthreads=4`. rustc checks code on one thread by default, and that was the longest part of a build. Measured on 2026-12-23, on a machine busy with other work:
 
 | App from scratch | Checking | Whole build | rustc memory |
 |---|---|---|---|
@@ -65,7 +83,7 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 
 The threads take slots from Cargo's job count, so set `CARGO_BUILD_JOBS` to 4 or more, and build one large target at a time when memory is short.
 
-After a one-line edit, one build of the app and the `filing` program took 103 s, of which the machine waited 62 s for the disk. An edit writes about 3 GB: the incremental state (1.3 GB), the library (0.6 GB), the server binary (0.55 GB) and the test program (0.6 GB). On an encrypted disk, check that TRIM reaches the SSD: `lsblk -D` must show a `DISC-MAX` above 0 for the root volume.
+With one crate, a build after a one-line edit took 103 s, of which the machine waited 62 s for the disk. It wrote about 3 GB: the incremental state (1.3 GB), the library (0.6 GB), the server binary (0.55 GB) and the test program (0.6 GB). On an encrypted disk, check that TRIM reaches the SSD: `lsblk -D` must show a `DISC-MAX` above 0 for the root volume.
 
 ## Seeded test databases
 
@@ -90,7 +108,7 @@ After a one-line edit, one build of the app and the `filing` program took 103 s,
 
 ## Optimized dependencies
 
-`.cargo/cranelift.toml` builds every dependency at `opt-level = 3` and only the `app` crate at 0. An edit still rebuilds just `app`, but code that runs in dependencies (crypto on portable backends, multipart parsing, PDF) is fast: a 10 MiB receipt upload test went from 64 s to 15 s and the maximum-size Vault document test from 12.5 s to 8 s. The cost is one cold dependency build of about 6 minutes, which kache then shares with every worktree.
+`.cargo/cranelift.toml` builds every dependency at `opt-level = 3` and only the crates of this repository at 0. An edit still rebuilds only those, but code that runs in dependencies (crypto on portable backends, multipart parsing, PDF) is fast: a 10 MiB receipt upload test went from 64 s to 15 s and the maximum-size Vault document test from 12.5 s to 8 s. The cost is one cold dependency build of about 6 minutes, which kache then shares with every worktree.
 
 ## Cranelift limits that matter here
 
