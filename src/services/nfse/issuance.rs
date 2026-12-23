@@ -6,8 +6,7 @@ use crate::models::deadline_workflow::invalid;
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
 use super::errors::is_duplicate_rejection_code;
 use super::issuance_finalize::{
-    brt_datetime_parts, finalize_authorized, finalize_rejected, finalize_validated_only, mark_identity_conflict,
-    mark_uncertain,
+    finalize_authorized, finalize_rejected, finalize_validated_only, mark_identity_conflict, mark_uncertain,
 };
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
@@ -356,6 +355,34 @@ fn resolve_payload_iss_rate(configured: Option<i32>, iss_retained: bool) -> lara
         ));
     }
     Ok(configured)
+}
+
+/// Converts a UTC `Timestamp` to `(year, month, day, hour, minute, second)` in fixed Brasília
+/// time (`UTC-03:00`, permanently fixed since Decreto nº 9.772/2019 abolished DST), infallibly.
+pub(super) fn brt_datetime_parts(ts: laravel::time::Timestamp) -> (i32, u8, u8, u8, u8, u8) {
+    let secs = ts.as_second() - 3 * 3600;
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
+    if m <= 2 {
+        y += 1;
+    }
+    (
+        y as i32,
+        m,
+        d,
+        (sod / 3600) as u8,
+        ((sod % 3600) / 60) as u8,
+        (sod % 60) as u8,
+    )
 }
 
 pub(super) fn current_sao_paulo_iso() -> String {

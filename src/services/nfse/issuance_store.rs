@@ -3,6 +3,7 @@
 
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
+use subtle::ConstantTimeEq;
 
 use crate::models::deadline_workflow::invalid;
 
@@ -163,7 +164,9 @@ async fn ensure_preview_taker_matches_tx(
         name: name.clone(),
         email: None,
     });
-    if compute_taker_digest(&name, taker.as_ref()) != confirm.taker_digest {
+    let expected_digest = compute_taker_digest(&name, taker.as_ref())?;
+    let matches: bool = expected_digest.as_bytes().ct_eq(confirm.taker_digest.as_bytes()).into();
+    if !matches {
         return Err(invalid(
             "preview",
             "Os dados do tomador (nome ou CPF/CNPJ) mudaram após a prévia. Revise a nova prévia antes de confirmar.",

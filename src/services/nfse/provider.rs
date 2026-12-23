@@ -91,11 +91,16 @@ pub struct EmitDpsRequest<'a> {
 
 /// Authorized NFS-e returned by the tax authority. `nfse_number` stays `None` when the XML lacks
 /// `<nNFSe>` (never falls back to the 50-char `access_key` inside a `VARCHAR(40)` column).
+/// `issued_at` and `issued_on_date` stay `None` when `dhProc`/`dhEmi` is missing or unreadable so
+/// the authorized XML is still stored while the invoice mirror waits (M4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorizedNote {
     pub access_key: Option<String>,
     pub nfse_number: Option<String>,
-    pub issued_at: Timestamp,
+    pub issued_at: Option<Timestamp>,
+    /// Fiscal issue date (`YYYY-MM-DD`) taken verbatim as written in the note's own XML
+    /// (preserving the issuer's local timezone rather than converting to UTC-3).
+    pub issued_on_date: Option<String>,
     pub xml: String,
 }
 

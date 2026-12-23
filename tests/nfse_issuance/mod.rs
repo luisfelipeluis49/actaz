@@ -1,6 +1,8 @@
 mod hardening;
 mod hardening_part2;
 mod lifecycle_and_http;
+mod recheck2_data;
+mod recheck2_fixes;
 mod recheck_high;
 mod recheck_med_low;
 mod routing_and_xsd;

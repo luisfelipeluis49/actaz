@@ -43,8 +43,26 @@ pub(super) async fn recover_stale_sending_for_invoice(firm_id: i64, invoice_id: 
 }
 
 /// Finds a `producao` `autorizada` document whose `invoices.nsfe_*` mirror is empty so lookup can
-/// repair it locally from stored XML with zero network calls (#1).
-pub(super) async fn find_out_of_sync_authorized_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<i64>> {
+/// repair it locally from stored XML with zero network calls (#1). When `document_id` is given,
+/// checks only that specific document scoped to `(firm_id, invoice_id)`.
+pub(super) async fn find_out_of_sync_authorized_doc(
+    firm_id: i64,
+    invoice_id: i64,
+    document_id: Option<i64>,
+) -> laravel::Result<Option<i64>> {
+    if let Some(doc_id) = document_id {
+        return db::query!(
+            "SELECT d.id
+             FROM nfse_documents d
+             JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+             WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id} AND d.id = {doc_id}
+               AND d.environment = 'producao' AND d.status = 'autorizada'
+               AND d.authorized_xml_encrypted IS NOT NULL
+               AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL"
+        )
+        .scalar::<i64>()
+        .await;
+    }
     db::query!(
         "SELECT d.id
          FROM nfse_documents d
@@ -59,10 +77,50 @@ pub(super) async fn find_out_of_sync_authorized_doc(firm_id: i64, invoice_id: i6
     .await
 }
 
-/// Loads the latest document eligible for reconciliation (`incerta`, stale `enviando`, or stale `cancelando`).
-pub(super) async fn load_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
+/// Loads the document eligible for reconciliation (`incerta`, stale `enviando`, or stale `cancelando`).
+/// When `document_id` is supplied, targets that exact row scoped strictly to `(firm_id, invoice_id)` (404 if absent).
+pub(super) async fn load_reconcilable_doc(
+    firm_id: i64,
+    invoice_id: i64,
+    document_id: Option<i64>,
+) -> laravel::Result<StoredDocRow> {
     recover_stale_sending_for_invoice(firm_id, invoice_id).await?;
+    let doc = if let Some(doc_id) = document_id {
+        load_reconcilable_doc_by_id(firm_id, invoice_id, doc_id).await?
+    } else {
+        load_latest_reconcilable_doc(firm_id, invoice_id).await?
+    };
+    if doc.status == "cancelando" && !doc.is_stale {
+        return Err(invalid(
+            "nfse",
+            "Aguarde pelo menos 2 minutos após o envio do cancelamento antes de consultar os eventos na autoridade fiscal.",
+        ));
+    }
+    Ok(doc)
+}
+
+async fn load_reconcilable_doc_by_id(firm_id: i64, invoice_id: i64, doc_id: i64) -> laravel::Result<StoredDocRow> {
     let doc = db::query!(
+        "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
+                issuer_cnpj, taker_document_encrypted, service_gross_cents, access_key, nfse_number, revision,
+                (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
+         FROM nfse_documents
+         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND id = {doc_id}"
+    )
+    .select_one_as::<StoredDocRow>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    if !matches!(doc.status.as_str(), "incerta" | "cancelando") {
+        return Err(invalid(
+            "nfse",
+            "O documento informado não está em situação 'NFS-e incerta' ou 'Cancelamento pendente' para consulta.",
+        ));
+    }
+    Ok(doc)
+}
+
+async fn load_latest_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
+    db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
                 issuer_cnpj, taker_document_encrypted, service_gross_cents, access_key, nfse_number, revision,
                 (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
@@ -78,24 +136,17 @@ pub(super) async fn load_reconcilable_doc(firm_id: i64, invoice_id: i64) -> lara
             "nfse",
             "Não há NFS-e em situação 'NFS-e incerta' ou 'Cancelamento pendente' para consultar nesta fatura.",
         )
-    })?;
-    if doc.status == "cancelando" && !doc.is_stale {
-        return Err(invalid(
-            "nfse",
-            "Aguarde pelo menos 2 minutos após o envio do cancelamento antes de consultar os eventos na autoridade fiscal.",
-        ));
-    }
-    Ok(doc)
+    })
 }
 
-/// Loads the latest authorized document for cancellation (M2).
+/// Loads the latest authorized document (or stale `cancelando` > 120s for safe retry) for cancellation (M1, M2).
 pub(super) async fn load_authorized_doc_for_cancel(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
                 issuer_cnpj, taker_document_encrypted, service_gross_cents, access_key, nfse_number, revision,
-                FALSE AS is_stale
+                (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
-         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND status = 'autorizada'
+         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND status IN ('autorizada', 'cancelando')
          ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
     )
     .select_one_as::<StoredDocRow>()
@@ -103,9 +154,15 @@ pub(super) async fn load_authorized_doc_for_cancel(firm_id: i64, invoice_id: i64
     .ok_or_else(|| {
         invalid(
             "reason_text",
-            "Apenas uma NFS-e autorizada pode ser cancelada na autoridade fiscal.",
+            "Apenas uma NFS-e autorizada (ou com cancelamento pendente há mais de 2 minutos) pode ser cancelada na autoridade fiscal.",
         )
     })?;
+    if doc.status == "cancelando" && !doc.is_stale {
+        return Err(invalid(
+            "reason_text",
+            "Já há um cancelamento em processamento. Aguarde pelo menos 2 minutos antes de consultar ou tentar cancelar novamente.",
+        ));
+    }
     Ok(doc)
 }
 

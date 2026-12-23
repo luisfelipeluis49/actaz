@@ -13,7 +13,6 @@ use laravel::crypt::{self, Encrypted};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::lifecycle_and_http::{
@@ -78,7 +77,7 @@ async fn out_of_sync_authorized_note_repairs_offline_and_cancels_cleanly(_app: A
         fx.firm.id,
         fx.invoice_id,
         "1",
-        "Cancelamento de nota fora de sincronismo",
+        "Cancelamento fora de sincronismo",
         &fx.admin,
     )
     .await?;
@@ -179,34 +178,57 @@ async fn assert_conflict_close_permissions_and_reissue(
     confirm: &nfse::PreviewConfirmation,
     old_dps_id: &str,
 ) -> laravel::Result<()> {
-    let non_admin = create_non_admin_member(fx.firm.id).await?;
-    app.post(format!("/erp/financeiro/faturamento/{}/nfse/conflito", fx.invoice_id))
-        .acting_as(&non_admin)
-        .json(json!({ "reason_text": "Tentativa sem permissao de administrador" }))
-        .await
-        .assert_status(403);
+    assert_conflict_close_guards(app, fx).await?;
     app.post(format!("/erp/financeiro/faturamento/{}/nfse/conflito", fx.invoice_id))
         .acting_as(&fx.admin)
-        .json(json!({ "reason_text": "curta" }))
-        .await
-        .assert_status(422);
-
-    app.post(format!("/erp/financeiro/faturamento/{}/nfse/conflito", fx.invoice_id))
-        .acting_as(&fx.admin)
-        .json(json!({ "reason_text": "Nota 20269999 emitida por outro sistema; serie dedicada configurada" }))
+        .json(json!({
+            "reason_text": "Nota 20269999 emitida por outro sistema; serie dedicada configurada",
+            "confirm_not_ours": true
+        }))
         .await
         .assert_redirect();
 
-    let audit = db::query!(
-        "SELECT COUNT(*) FROM activity_log WHERE firm_id = {fx.firm.id} AND action = 'finance.nfse.conflict_closed'"
+    let audit_meta = db::query!(
+        "SELECT metadata FROM activity_log WHERE firm_id = {fx.firm.id} AND action = 'finance.nfse.conflict_closed'"
     )
-    .scalar::<i64>()
-    .await?;
-    assert_eq!(audit, Some(1));
+    .scalar::<serde_json::Value>()
+    .await?
+    .expect("audit metadata");
+    assert_eq!(audit_meta["found_nfse_number"], "20269999");
+    assert!(audit_meta["found_access_key"].as_str().is_some_and(|v| !v.is_empty()));
 
     let reissued = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, confirm, fake).await?;
     assert_eq!(reissued.status, "autorizada");
     assert_ne!(reissued.dps_id, old_dps_id);
+    Ok(())
+}
+
+async fn assert_conflict_close_guards(
+    app: &Application,
+    fx: &super::lifecycle_and_http::NfseFixture,
+) -> laravel::Result<()> {
+    let non_admin = create_non_admin_member(fx.firm.id).await?;
+    let path = format!("/erp/financeiro/faturamento/{}/nfse/conflito", fx.invoice_id);
+    app.post(&path)
+        .acting_as(&non_admin)
+        .json(json!({ "reason_text": "Tentativa sem permissao de administrador", "confirm_not_ours": true }))
+        .await
+        .assert_status(403);
+    let missing_confirm = app
+        .post(&path)
+        .acting_as(&fx.admin)
+        .json(json!({ "reason_text": "Sem confirmacao explicita de nota de terceiro" }))
+        .await;
+    missing_confirm.assert_status(422);
+    assert!(
+        missing_confirm.json()["errors"]["confirm_not_ours"].is_array(),
+        "M3: 422 must report errors.confirm_not_ours"
+    );
+    app.post(&path)
+        .acting_as(&fx.admin)
+        .json(json!({ "reason_text": "curta", "confirm_not_ours": true }))
+        .await
+        .assert_status(422);
     Ok(())
 }
 
@@ -377,28 +399,6 @@ fn non_simples_with_ibscbs(iss_rate_bps: Option<i32>) -> UpdateNfseSettingsInput
     s.ibscbs_c_class_trib = Some("000001".to_owned());
     s.iss_rate_bps = iss_rate_bps;
     s
-}
-
-#[laravel::test]
-async fn finalize_derives_exact_brt_date_without_invented_fallback(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-    enable_prod(&fx.firm, &fx.admin).await?;
-    let fake = FakeNfseProvider::new();
-    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
-    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
-    // 2026-12-23T01:30:00Z == 2026-12-22 22:30:00-03:00 in Brasília
-    let ts: Timestamp = "2026-12-23T01:30:00Z".parse().expect("ts");
-    let dps_id = "DPS355030821122233300018100001000000000000001";
-    fake.push_emit(Ok(nfse::EmitDpsOutcome::Authorized(
-        FakeNfseProvider::sample_authorized(dps_id, "20261222", ts),
-    )));
-    nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
-    let issued_on = db::query!("SELECT nsfe_issued_on::text FROM invoices WHERE id = {fx.invoice_id}")
-        .scalar::<Option<String>>()
-        .await?
-        .flatten();
-    assert_eq!(issued_on.as_deref(), Some("2026-12-22"));
-    Ok(())
 }
 
 #[laravel::test]

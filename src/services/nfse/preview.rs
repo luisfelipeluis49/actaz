@@ -1,9 +1,10 @@
 //! NFS-e preview and tax consistency & IBS/CBS guards (#439, ADR 0086).
 
-use laravel::crypt::Encrypted;
+use hmac::{Hmac, KeyInit, Mac};
+use laravel::crypt::{self, Encrypted};
 use laravel::db;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 
 use crate::support::br_documents::format_cnpj;
 
@@ -18,7 +19,10 @@ use super::provider::TestModeCapability;
 use super::routing::{NfseProviderKind, ProviderRoute};
 use super::settings::{FirmNfseSettings, get_settings};
 use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
-use super::xml::TakerData;
+use super::xml::{TakerData, is_numeric_cnpj};
+
+type HmacSha256 = Hmac<Sha256>;
+const TAKER_DIGEST_DOMAIN: &[u8] = b"actaz:nfse:taker-digest:v1";
 
 /// Complete human-review preview shown before issuing an NFS-e from an emitted invoice.
 #[derive(Clone, Debug, Serialize)]
@@ -100,14 +104,7 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada") || stale_prepared;
     let doc_for_guard = if stale_prepared { None } else { env_doc.as_ref() };
     let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
-    Ok(assemble_preview(
-        &inv,
-        &settings,
-        route,
-        taker.as_ref(),
-        is_resend,
-        blocking,
-    ))
+    assemble_preview(&inv, &settings, route, taker.as_ref(), is_resend, blocking)
 }
 
 fn preview_provider_meta(route: &ProviderRoute) -> (Option<String>, Option<String>, Option<TestModeCapability>) {
@@ -136,7 +133,7 @@ fn assemble_preview(
     taker: Option<&TakerData>,
     is_same_id_resend: bool,
     blocking: Vec<String>,
-) -> NfsePreview {
+) -> laravel::Result<NfsePreview> {
     let mut preview = build_preview_shell(inv, settings, route);
     let (taker_kind, taker_masked) = taker_preview_fields(taker);
     preview.is_same_id_resend = is_same_id_resend;
@@ -144,14 +141,14 @@ fn assemble_preview(
     preview.blocking_issues = blocking;
     preview.taker_document_kind = taker_kind;
     preview.taker_document_masked = taker_masked;
-    preview.taker_digest = compute_taker_digest(&inv.client_name, taker);
+    preview.taker_digest = compute_taker_digest(&inv.client_name, taker)?;
     preview.service_gross_cents = inv.gross_cents.to_string();
     preview.expense_excluded_cents = inv.expense_cents.to_string();
     preview.iss_cents = inv.iss_cents.to_string();
     preview.irrf_cents = inv.irrf_cents.to_string();
     preview.csrf_cents = inv.csrf_cents.to_string();
     preview.net_cents = (inv.gross_cents - inv.irrf_cents - inv.csrf_cents - inv.iss_cents).to_string();
-    preview
+    Ok(preview)
 }
 
 fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route: ProviderRoute) -> NfsePreview {
@@ -279,7 +276,7 @@ fn collect_blocking_issues(
     check_required_firm_fields(settings, route.provider(), &mut issues);
     collect_tax_consistency_issues(inv, settings, &mut issues);
     collect_ibscbs_issues(inv, settings, route.provider(), &mut issues);
-    check_cert_taker_and_doc(cert, taker, doc, &mut issues);
+    check_cert_taker_and_doc(cert, taker, doc, route.provider(), &mut issues);
     issues
 }
 
@@ -287,14 +284,13 @@ fn check_cert_taker_and_doc(
     cert: Option<&FirmCertificateSummary>,
     taker: Option<&TakerData>,
     doc: Option<&NfseDocumentSummary>,
+    provider: Option<NfseProviderKind>,
     issues: &mut Vec<String>,
 ) {
     if cert.is_none() {
         issues.push("Cadastre um certificado e-CNPJ A1 ativo (com custódia habilitada) para o escritório.".to_owned());
     }
-    if taker.is_none() {
-        issues.push("Informe o CPF ou CNPJ do cliente (tomador) antes de emitir a NFS-e.".to_owned());
-    }
+    check_taker_for_provider(taker, provider, issues);
     if let Some(existing) = doc
         && matches!(
             existing.status.as_str(),
@@ -308,13 +304,36 @@ fn check_cert_taker_and_doc(
     }
 }
 
+fn check_taker_for_provider(taker: Option<&TakerData>, provider: Option<NfseProviderKind>, issues: &mut Vec<String>) {
+    let Some(t) = taker else {
+        issues.push("Informe o CPF ou CNPJ do cliente (tomador) antes de emitir a NFS-e.".to_owned());
+        return;
+    };
+    if provider == Some(NfseProviderKind::SefinNacional)
+        && t.document_kind == "cnpj"
+        && !is_numeric_cnpj(&t.document_digits)
+    {
+        issues.push(
+            "O CNPJ alfanumérico do cliente (tomador) ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
+                .to_owned(),
+        );
+    }
+}
+
 fn check_required_firm_fields(
     settings: &FirmNfseSettings,
     provider: Option<NfseProviderKind>,
     issues: &mut Vec<String>,
 ) {
-    if settings.cnpj.as_deref().is_none_or(str::is_empty) {
-        issues.push("Informe o CNPJ do escritório nas configurações de NFS-e.".to_owned());
+    match settings.cnpj.as_deref().filter(|v| !v.is_empty()) {
+        None => issues.push("Informe o CNPJ do escritório nas configurações de NFS-e.".to_owned()),
+        Some(cnpj) if provider == Some(NfseProviderKind::SefinNacional) && !is_numeric_cnpj(cnpj) => {
+            issues.push(
+                "O CNPJ alfanumérico do escritório ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
+                    .to_owned(),
+            );
+        }
+        Some(_) => {}
     }
     if settings.dps_series.as_deref().is_none_or(str::is_empty) {
         issues.push("Informe a série da DPS/RPS nas configurações de NFS-e.".to_owned());
@@ -354,17 +373,21 @@ fn regime_label(settings: &FirmNfseSettings) -> String {
     }
 }
 
-/// Deterministic SHA-256 hex digest binding the previewed taker name and CPF/CNPJ to confirmation (H5, #9).
-pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(taker_name.trim().as_bytes());
-    hasher.update(b"\0");
+/// Deterministic HMAC-SHA256 hex digest keyed with `APP_KEY` binding the previewed taker name
+/// and CPF/CNPJ to confirmation so the digest cannot be forged or probed offline (H5, F5).
+pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) -> laravel::Result<String> {
+    let encrypter = crypt::Encrypter::from_config(&laravel::config().app)?;
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(encrypter.key()).map_err(|_| laravel::abort(500))?;
+    mac.update(TAKER_DIGEST_DOMAIN);
+    mac.update(b"\0");
+    mac.update(taker_name.trim().as_bytes());
+    mac.update(b"\0");
     if let Some(t) = taker {
-        hasher.update(t.document_kind.trim().as_bytes());
-        hasher.update(b"\0");
-        hasher.update(t.document_digits.trim().as_bytes());
+        mac.update(t.document_kind.trim().as_bytes());
+        mac.update(b"\0");
+        mac.update(t.document_digits.trim().as_bytes());
     }
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    Ok(hex::encode(mac.finalize().into_bytes()))
 }
 
 fn mask_tax_id(kind: &str, digits: &str) -> String {

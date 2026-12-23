@@ -242,7 +242,11 @@ async fn stale_enviando_auto_promotes_to_incerta_and_stale_preparada_resumes_sam
         "B5: stale enviando must recover via lookup"
     );
 
-    enable_production(&fx.firm, &fx.admin).await?;
+    let mut prod = sao_paulo_simples_settings();
+    prod.environment = "producao".to_owned();
+    prod.confirm_production = true;
+    prod.next_dps_number = Some(78);
+    nfse::save_settings(&fx.firm, &fx.admin, prod).await?;
     let prep_id = "DPS355030821122233300018100001000000000000088";
     insert_stale_doc(fx.firm.id, fx.invoice_id, "producao", "preparada", 88, prep_id).await?;
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;

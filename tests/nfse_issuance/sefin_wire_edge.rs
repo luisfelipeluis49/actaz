@@ -3,8 +3,8 @@
 
 use app::services::certificates::{LoadedA1Certificate, SecretBytes};
 use app::services::nfse::provider::{
-    EmitDpsOutcome, EmitDpsRequest, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
-    QueryCancellationRequest,
+    CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest, NfseEnvironment, NfseProvider, NfseTransportError,
+    QueryCancellationOutcome, QueryCancellationRequest,
 };
 use app::services::nfse::sefin::{MAX_SEFIN_JSON_BYTES, SefinNacionalProvider};
 use app::services::nfse::xml::gzip_base64_encode;
@@ -72,12 +72,91 @@ async fn sefin_wire_enforces_2mib_limit_and_401_409_500_unreadable_200_ambiguous
     let (port, _handle) = spawn_scripted_sefin_server(&pfx.ca_der, &pfx.ca_key_pem, responses).await;
     let base = format!("https://localhost:{port}/API/SefinNacional");
     let provider = SefinNacionalProvider::with_base_urls(base.clone(), base, Some(pfx.ca_der));
+    assert_ambiguous_emits_and_missing_date_authorized(&provider, &cert).await;
+}
 
-    for label in ["401", "409", "500", "unreadable 200", ">2 MiB JSON", "missing dhProc"] {
-        let res = provider.emit_dps(emit_req(&cert)).await;
+async fn assert_ambiguous_emits_and_missing_date_authorized(
+    provider: &SefinNacionalProvider,
+    cert: &LoadedA1Certificate,
+) {
+    for label in ["401", "409", "500", "unreadable 200", ">2 MiB JSON"] {
+        let res = provider.emit_dps(emit_req(cert)).await;
         assert!(
             matches!(res, Err(NfseTransportError::Ambiguous(_))),
             "expected Ambiguous for {label}, got {res:?}"
+        );
+    }
+    let missing_date = provider
+        .emit_dps(emit_req(cert))
+        .await
+        .expect("M4: must not throw away");
+    match missing_date {
+        EmitDpsOutcome::Authorized(note) => {
+            assert_eq!(note.access_key.as_deref(), Some(KEY_WITH_101101));
+            assert!(note.issued_at.is_none() && note.issued_on_date.is_none());
+            assert!(note.xml.contains("<nNFSe>1</nNFSe>"));
+        }
+        other => panic!("M4: expected Authorized with missing date, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn sefin_wire_cancel_post_rejects_non_cancel_or_wrong_key_2xx_as_ambiguous() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireF6#2026");
+    let cert = LoadedA1Certificate::open_async(
+        SecretBytes::new(pfx.pfx_bytes),
+        SecretBytes::from_string("WireF6#2026".to_owned()),
+        fixed_now(),
+    )
+    .await
+    .expect("open");
+
+    let responses = build_bad_cancel_post_responses();
+    let (port, _handle) = spawn_scripted_sefin_server(&pfx.ca_der, &pfx.ca_key_pem, responses).await;
+    let base = format!("https://localhost:{port}/API/SefinNacional");
+    let provider = SefinNacionalProvider::with_base_urls(base.clone(), base, Some(pfx.ca_der));
+    assert_cancel_post_ambiguous(&provider, &cert).await;
+}
+
+fn build_bad_cancel_post_responses() -> Vec<(u16, String)> {
+    let bare_xml = "<evento><infEvento><cStat>135</cStat></infEvento></evento>";
+    let non_cancel = format!("<evento><infEvento><chNFSe>{KEY_WITH_101101}</chNFSe><e105102/></infEvento></evento>");
+    let wrong_key = format!("<evento><infEvento><chNFSe>{OTHER_KEY}</chNFSe><e101101/></infEvento></evento>");
+    vec![
+        (
+            200,
+            json!({"eventoXmlGZipB64": gzip_base64_encode(bare_xml).unwrap()}).to_string(),
+        ),
+        (
+            200,
+            json!({"eventoXmlGZipB64": gzip_base64_encode(&non_cancel).unwrap()}).to_string(),
+        ),
+        (
+            200,
+            json!({"eventoXmlGZipB64": gzip_base64_encode(&wrong_key).unwrap()}).to_string(),
+        ),
+    ]
+}
+
+async fn assert_cancel_post_ambiguous(provider: &SefinNacionalProvider, cert: &LoadedA1Certificate) {
+    for label in ["bare 2xx XML", "non-cancel e105102", "wrong chNFSe"] {
+        let res = provider
+            .cancel_nfse(CancelNfseRequest {
+                environment: NfseEnvironment::Homologacao,
+                access_key: Some(KEY_WITH_101101),
+                nfse_number: Some("20260001"),
+                issuer_cnpj: TEST_CNPJ,
+                issuer_im: None,
+                reason_code: "1",
+                reason_text: "Verificacao estrita do evento de cancelamento",
+                event_at_iso: "2026-12-22T15:00:00-03:00",
+                cert,
+            })
+            .await;
+        assert!(
+            matches!(res, Err(NfseTransportError::Ambiguous(_))),
+            "F6: {label} must be Ambiguous, got {res:?}"
         );
     }
 }

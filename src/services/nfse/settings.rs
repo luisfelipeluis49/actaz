@@ -148,7 +148,7 @@ async fn persist_settings_tx(
     let existing = lock_existing_settings_tx(tx, firm_id).await?;
     let current = existing.clone().unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id));
     let prod_gate = resolve_production_gate(&current, v, actor_id)?;
-    let max_used = max_used_dps_number_tx(tx, firm_id, &v.environment, v.dps_series.as_deref()).await?;
+    let max_used = max_used_dps_number_tx(tx, firm_id, v.dps_series.as_deref()).await?;
     let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, existing.is_some(), v, max_used)?;
     if existing.is_some() {
         update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
@@ -426,12 +426,12 @@ fn resolve_production_gate(
 }
 
 /// Allows an administrator to advance `next_dps_number` upward only (or switch series) with audit
-/// trail (M6), and always compares against the highest number ever used in `(series, environment)` (#10).
+/// trail (M6), comparing against the highest number ever used in `series` across BOTH environments (F2).
 fn resolve_sequence_adjustment(
     existing: &FirmNfseSettings,
     has_existing_row: bool,
     v: &ValidatedSettings,
-    max_used_in_series_env: i64,
+    max_used_in_series: i64,
 ) -> laravel::Result<(i64, Option<SequenceAdjustmentAudit>)> {
     let series_changed = existing.dps_series != v.dps_series;
     let target = v.next_dps_number.unwrap_or(existing.next_dps_number);
@@ -441,12 +441,12 @@ fn resolve_sequence_adjustment(
             "O próximo número da DPS/RPS só pode ser ajustado para cima na mesma série para evitar colisões.",
         ));
     }
-    if target <= max_used_in_series_env {
+    if target <= max_used_in_series {
         return Err(invalid(
             "next_dps_number",
             &format!(
-                "Esta série já utilizou até o número {max_used_in_series_env} neste ambiente. Informe um próximo número igual ou superior a {}.",
-                max_used_in_series_env + 1
+                "Esta série já utilizou até o número {max_used_in_series} (considerando Homologação e Produção, pois o identificador DPS é único entre ambientes). Informe um próximo número igual ou superior a {}.",
+                max_used_in_series + 1
             ),
         ));
     }

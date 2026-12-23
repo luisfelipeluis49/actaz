@@ -185,7 +185,7 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
     .await
     .expect("open");
 
-    let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1);
+    let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1).expect("sn id");
     assert_eq!(sn_id.len(), 45);
     let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0))).expect("sn xml");
     let sn_signed = sign_xml_enveloped(&cert, &sn_xml, &sn_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sn");
@@ -196,7 +196,7 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
 }
 
 fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
-    let lp_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 2);
+    let lp_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 2).expect("lp id");
     let mut lp_payload = sample_dps(&lp_id, "1", None, "0", (true, 200, 15000, 46500));
     lp_payload.ibscbs = Some(IbsCbsClassification {
         c_ind_op: "030101".to_owned(),
@@ -214,7 +214,7 @@ fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
     let lp_signed = sign_xml_enveloped(cert, &lp_xml, &lp_id, XmlSignatureAlgorithm::RsaSha256).expect("sign lp");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &lp_signed);
 
-    let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3);
+    let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3).expect("sup id");
     let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0))).expect("sup xml");
     assert!(!sup_xml.contains("<pAliq>") && sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
     let sup_signed = sign_xml_enveloped(cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
@@ -244,7 +244,8 @@ fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
         access_key: access_key.to_owned(),
         reason_code: "1".to_owned(),
         reason_text: "Erro no preenchimento da competencia da fatura".to_owned(),
-    });
+    })
+    .expect("cancel xml");
     let cancel_signed =
         sign_xml_enveloped(cert, &cancel_xml, &event_id, XmlSignatureAlgorithm::RsaSha256).expect("sign cancel");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &cancel_signed);
@@ -257,7 +258,7 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
         status: "cancelada".to_owned(),
         nfse_number: "1001".to_owned(),
         access_key: "35503082211222333000181000000000100126120000000010".to_owned(),
-        dps_id: build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1),
+        dps_id: build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1).expect("dps id"),
         issued_on_br: "22/12/2026".to_owned(),
         competence_br: "12/2026".to_owned(),
         issuer_name: "Escritorio <Teste> & Associados".to_owned(),

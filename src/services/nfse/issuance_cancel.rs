@@ -6,6 +6,7 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::issuance_finalize::{audit_nfse_event, lock_invoice_has_mirror_tx};
+use super::issuance_queries::STALE_INFLIGHT_SECS;
 
 /// Atomically moves `autorizada -> cancelando` before calling the tax authority (H2, M1).
 pub(super) async fn begin_cancellation(
@@ -22,6 +23,33 @@ pub(super) async fn begin_cancellation(
              cancellation_reason_encrypted = {enc_reason},
              last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'autorizada' AND revision = {expected_rev}"
+    )
+    .update()
+    .await?;
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    Ok(expected_rev + 1)
+}
+
+/// Atomically claims a stale `cancelando` (> `STALE_INFLIGHT_SECS`) row for a safe retry after
+/// event query returned `NotFound`, bumping `revision` and `updated_at` to prevent concurrent resends (M1).
+pub(super) async fn claim_stale_cancellation_retry(
+    firm_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    reason_code: &str,
+    reason_text: &str,
+) -> laravel::Result<i64> {
+    let enc_reason = crypt::encrypt_string(reason_text)?;
+    let updated = db::query!(
+        "UPDATE nfse_documents
+         SET cancellation_reason_code = {reason_code},
+             cancellation_reason_encrypted = {enc_reason},
+             rejection_code = NULL, rejection_message = NULL, rejection_guidance = NULL,
+             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}
+           AND updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)"
     )
     .update()
     .await?;

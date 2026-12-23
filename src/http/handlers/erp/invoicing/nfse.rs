@@ -76,6 +76,12 @@ pub(super) struct IssueNfseInput {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub(super) struct QueryNfseInput {
+    pub document_id: Option<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub(super) struct CancelNfseInput {
     pub reason_code: String,
     pub reason_text: String,
@@ -85,6 +91,7 @@ pub(super) struct CancelNfseInput {
 #[validate(authenticated)]
 pub(super) struct ResolveConflictInput {
     pub reason_text: String,
+    pub confirm_not_ours: Option<bool>,
 }
 
 pub(super) fn routes(route: &mut Router) {
@@ -271,6 +278,9 @@ pub(super) async fn issue_nfse(
         "autorizada" if doc.environment == "homologacao" => {
             "NFS-e de teste autorizada em Homologação (SEM VALOR FISCAL; a fatura real não foi alterada)."
         }
+        "autorizada" if doc.invoice_out_of_sync => {
+            "NFS-e autorizada e salva, mas o espelho na fatura aguarda sincronização (verifique a data de emissão no XML autorizado)."
+        }
         "autorizada" => "NFS-e autorizada com sucesso pela autoridade fiscal.",
         "validada_teste" => "Envio validado em modo de teste (SEM VALOR FISCAL): nenhuma nota fiscal foi criada.",
         "incerta" => {
@@ -304,11 +314,15 @@ fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<Preview
 pub(super) async fn query_nfse(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
+    Valid(input): Valid<QueryNfseInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let doc = nfse::reconcile_uncertain(ctx.firm.id, id, &user).await?;
+    let doc = nfse::reconcile_uncertain_for(ctx.firm.id, id, input.document_id, &user).await?;
     let msg = match doc.status.as_str() {
+        "autorizada" if doc.invoice_out_of_sync => {
+            "Consulta concluída: a NFS-e autorizada foi salva, mas o espelho na fatura aguarda sincronização (verifique a data de emissão no XML autorizado)."
+        }
         "autorizada" => "Consulta concluída: a NFS-e autorizada foi confirmada e sincronizada com a fatura.",
         "cancelada" => "Consulta concluída: o cancelamento foi confirmado pela autoridade fiscal.",
         "nao_localizada" => {
@@ -328,7 +342,8 @@ pub(super) async fn resolve_nfse_conflict(
     Valid(input): Valid<ResolveConflictInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    nfse::resolve_identity_conflict(&ctx.firm, id, &input.reason_text, &user).await?;
+    let confirm_not_ours = input.confirm_not_ours.unwrap_or(false);
+    nfse::resolve_identity_conflict(&ctx.firm, id, &input.reason_text, confirm_not_ours, &user).await?;
     Ok(Redirect::to(PATH).with(
         "status",
         "Tentativa com conflito encerrada. Configure uma série exclusiva de DPS que nenhum outro sistema utilize antes de emitir nova NFS-e.",

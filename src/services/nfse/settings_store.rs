@@ -157,7 +157,6 @@ pub(super) async fn update_existing_settings_tx(
 pub(super) async fn max_used_dps_number_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
-    environment: &str,
     series: Option<&str>,
 ) -> laravel::Result<i64> {
     let Some(series) = series else {
@@ -166,10 +165,9 @@ pub(super) async fn max_used_dps_number_tx(
     let max = tx
         .query(
             "SELECT COALESCE(MAX(dps_number), 0)::bigint FROM nfse_documents
-             WHERE firm_id = $1 AND environment = $2 AND dps_series = $3",
+             WHERE firm_id = $1 AND dps_series = $2",
         )
         .bind(firm_id)
-        .bind(environment)
         .bind(series)
         .scalar::<i64>()
         .await?;

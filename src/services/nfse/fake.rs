@@ -7,6 +7,8 @@ use laravel::time::Timestamp;
 
 use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
 
+use super::issuance::brt_datetime_parts;
+use super::note_verify::extract_iso_date_prefix;
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
@@ -159,6 +161,28 @@ impl FakeNfseProvider {
         gross_cents: i64,
         issued_at: Timestamp,
     ) -> AuthorizedNote {
+        let (y, m, d, hh, mm, ss) = brt_datetime_parts(issued_at);
+        let dh_proc = format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}-03:00");
+        Self::sample_authorized_with_dh_proc(
+            environment,
+            dps_id,
+            nfse_number,
+            issuer_cnpj,
+            taker_doc,
+            gross_cents,
+            Some(&dh_proc),
+        )
+    }
+
+    pub fn sample_authorized_with_dh_proc(
+        environment: NfseEnvironment,
+        dps_id: &str,
+        nfse_number: &str,
+        issuer_cnpj: &str,
+        taker_doc: &str,
+        gross_cents: i64,
+        dh_proc: Option<&str>,
+    ) -> AuthorizedNote {
         let num_pad = format!(
             "{:0>13}",
             nfse_number.chars().filter(char::is_ascii_digit).collect::<String>()
@@ -167,10 +191,11 @@ impl FakeNfseProvider {
         let v_serv = format_cents_decimal(gross_cents);
         let taker_tag = if taker_doc.len() == 11 { "CPF" } else { "CNPJ" };
         let tp_amb = environment.tp_amb();
+        let dh_tag = dh_proc.map(|v| format!("<dhProc>{v}</dhProc>")).unwrap_or_default();
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
-<infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe><dhProc>2026-12-22T14:31:00-03:00</dhProc>\
+<infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe>{dh_tag}\
 <emit><CNPJ>{issuer_cnpj}</CNPJ><xNome>Escritorio Modelo</xNome></emit>\
 <valores><vLiq>{v_serv}</vLiq></valores>\
 <DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"><tpAmb>{tp_amb}</tpAmb><dCompet>2026-12-01</dCompet>\
@@ -182,7 +207,8 @@ impl FakeNfseProvider {
         AuthorizedNote {
             access_key: Some(access_key),
             nfse_number: Some(nfse_number.to_owned()),
-            issued_at,
+            issued_at: dh_proc.and_then(|v| v.parse::<Timestamp>().ok()),
+            issued_on_date: dh_proc.and_then(extract_iso_date_prefix),
             xml,
         }
     }
@@ -198,12 +224,12 @@ impl NfseProvider for FakeNfseProvider {
     }
 
     fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError> {
-        Ok(build_dps_id(
+        build_dps_id(
             &payload.municipality_ibge,
             &payload.issuer_cnpj,
             &payload.document_series,
             payload.document_number,
-        ))
+        )
     }
 
     fn build_and_sign_emission(

@@ -46,8 +46,9 @@ fn verify_dps_id(doc: &Document<'_>, expected_dps_id: &str) -> Result<(), String
 
 fn verify_issuer_cnpj(doc: &Document<'_>, expected_cnpj: &str) -> Result<(), String> {
     let found = child_text_under(doc, "prest", "CNPJ").or_else(|| child_text_under(doc, "emit", "CNPJ"));
-    match found.as_deref().map(digits_only) {
-        Some(cnpj) if cnpj == expected_cnpj => Ok(()),
+    let expected = normalize_tax_id(expected_cnpj);
+    match found.as_deref().map(normalize_tax_id) {
+        Some(cnpj) if !expected.is_empty() && cnpj == expected => Ok(()),
         _ => Err(mismatch_msg(
             "o CNPJ do prestador na nota encontrada diverge do escritório",
         )),
@@ -56,8 +57,9 @@ fn verify_issuer_cnpj(doc: &Document<'_>, expected_cnpj: &str) -> Result<(), Str
 
 fn verify_taker_doc(doc: &Document<'_>, expected_doc: &str) -> Result<(), String> {
     let found = child_text_under(doc, "toma", "CNPJ").or_else(|| child_text_under(doc, "toma", "CPF"));
-    match found.as_deref().map(digits_only) {
-        Some(digits) if digits == expected_doc => Ok(()),
+    let expected = normalize_tax_id(expected_doc);
+    match found.as_deref().map(normalize_tax_id) {
+        Some(doc_id) if !expected.is_empty() && doc_id == expected => Ok(()),
         _ => Err(mismatch_msg(
             "o CPF/CNPJ do tomador na nota encontrada diverge do cliente",
         )),
@@ -220,10 +222,10 @@ fn extract_retained_iss_cents(doc: &Document<'_>) -> i64 {
 
 fn format_xml_taker_doc(doc: &Document<'_>) -> String {
     if let Some(cnpj) = child_text_under(doc, "toma", "CNPJ") {
-        return crate::support::br_documents::format_cnpj(&digits_only(&cnpj));
+        return crate::support::br_documents::format_cnpj(&normalize_tax_id(&cnpj));
     }
     if let Some(cpf) = child_text_under(doc, "toma", "CPF") {
-        let d = digits_only(&cpf);
+        let d = normalize_tax_id(&cpf);
         if d.len() == 11 {
             return format!("{}.{}.{}-{}", &d[..3], &d[3..6], &d[6..9], &d[9..]);
         }
@@ -298,8 +300,65 @@ pub fn parse_decimal_cents(raw: &str) -> Option<i64> {
     whole.checked_mul(100)?.checked_add(frac)
 }
 
-fn digits_only(input: &str) -> String {
-    input.chars().filter(char::is_ascii_digit).collect()
+/// Extracts the calendar date (`YYYY-MM-DD`) written directly in an ISO-8601 date or timestamp
+/// (e.g. `2026-06-15T23:30:00-04:00` -> `2026-06-15`), preserving the note's own timezone without
+/// shifting to UTC-3. Validates calendar month and day bounds (including leap years).
+pub fn extract_iso_date_prefix(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let prefix = trimmed.get(..10)?;
+    if let Some(next) = trimmed.as_bytes().get(10)
+        && !matches!(*next, b'T' | b't' | b' ')
+    {
+        return None;
+    }
+    let bytes = prefix.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let year: i32 = prefix[0..4].parse().ok()?;
+    let month: u32 = prefix[5..7].parse().ok()?;
+    let day: u32 = prefix[8..10].parse().ok()?;
+    if !(1900..=2999).contains(&year) || !(1..=12).contains(&month) || day < 1 {
+        return None;
+    }
+    if day > days_in_month(year, month) {
+        return None;
+    }
+    Some(prefix.to_owned())
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Extracts the fiscal issue date (`YYYY-MM-DD`) written in `<dhProc>` or `<dhEmi>` of an authorized XML.
+pub fn extract_issued_on_date_from_xml(xml: &str) -> Option<String> {
+    let doc = Document::parse(xml).ok()?;
+    first_tag_text(&doc, "dhProc")
+        .or_else(|| first_tag_text(&doc, "dhEmi"))
+        .as_deref()
+        .and_then(extract_iso_date_prefix)
+}
+
+/// Strips only formatting punctuation (`.`, `-`, `/`, whitespace) and uppercases ASCII alphanumerics,
+/// preserving letters in alphanumeric CNPJs (F1).
+fn normalize_tax_id(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !matches!(c, '.' | '-' | '/' | ' ' | '\t' | '\r' | '\n'))
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 fn format_br_date(iso: &str) -> String {

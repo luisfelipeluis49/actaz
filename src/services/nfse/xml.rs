@@ -122,14 +122,58 @@ pub struct CancelEventPayload {
     pub reason_text: String, // 15..=255 chars
 }
 
+/// Returns `true` when `raw` (ignoring `.`/`-`/`/`/space) is a 14-digit numeric CNPJ accepted by
+/// `tiposSimples_v1.01.xsd` (`TSCNPJ`: `[0-9]{14}`). Alphanumeric CNPJs return `false` (F1).
+pub fn is_numeric_cnpj(raw: &str) -> bool {
+    let cleaned = strip_tax_id_separators(raw);
+    cleaned.len() == 14 && cleaned.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn strip_tax_id_separators(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '.' | '-' | '/' | ' ' | '\t' | '\r' | '\n'))
+        .collect()
+}
+
+fn require_numeric_cnpj(raw: &str, role: &str) -> Result<String, NfseTransportError> {
+    let cleaned = strip_tax_id_separators(raw);
+    if cleaned.len() != 14 || !cleaned.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(NfseTransportError::Config(format!(
+            "{role} CNPJ must be 14 numeric digits under tiposSimples_v1.01.xsd (TSCNPJ)"
+        )));
+    }
+    Ok(cleaned)
+}
+
+fn require_numeric_cpf(raw: &str) -> Result<String, NfseTransportError> {
+    let cleaned = strip_tax_id_separators(raw);
+    if cleaned.len() != 11 || !cleaned.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(NfseTransportError::Config(
+            "taker CPF must be 11 numeric digits under tiposSimples_v1.01.xsd (TSCPF)".to_owned(),
+        ));
+    }
+    Ok(cleaned)
+}
+
 /// Formats the deterministic 45-character DPS identifier per `TSIdDPS` in `tiposSimples_v1.01.xsd`:
 /// `"DPS" + IBGE(7) + tipoInsc("2" for CNPJ) + CNPJ(14) + serie(5) + nDPS(15)`.
-pub fn build_dps_id(municipality_ibge: &str, issuer_cnpj: &str, dps_series: &str, dps_number: i64) -> String {
-    let ibge = format!("{:0>7}", digits_only(municipality_ibge));
-    let cnpj = format!("{:0>14}", digits_only(issuer_cnpj));
+/// Refuses non-numeric (e.g. alphanumeric) CNPJs instead of stripping letters (F1).
+pub fn build_dps_id(
+    municipality_ibge: &str,
+    issuer_cnpj: &str,
+    dps_series: &str,
+    dps_number: i64,
+) -> Result<String, NfseTransportError> {
+    let ibge = digits_only(municipality_ibge);
+    if ibge.len() != 7 {
+        return Err(NfseTransportError::Config(
+            "municipality IBGE code must be 7 numeric digits".to_owned(),
+        ));
+    }
+    let cnpj = require_numeric_cnpj(issuer_cnpj, "issuer")?;
     let series = format!("{:0>5}", digits_only(dps_series));
     let number = format!("{:0>15}", dps_number.max(1));
-    format!("DPS{ibge}2{cnpj}{series}{number}")
+    Ok(format!("DPS{ibge}2{cnpj}{series}{number}"))
 }
 
 /// Formats the 59-character `pedRegEvento` identifier for event `e101101` (`TSIdPedRegEvt`).
@@ -151,9 +195,9 @@ pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError>
     xml.push_str(&format!("<DPS xmlns=\"{NFSE_NS}\" versao=\"1.01\">"));
     xml.push_str(&format!("<infDPS Id=\"{}\">", escape_xml(&payload.dps_id)));
     write_dps_header(&mut xml, payload);
-    write_prestador(&mut xml, payload);
+    write_prestador(&mut xml, payload)?;
     if let Some(taker) = &payload.taker {
-        write_tomador(&mut xml, taker);
+        write_tomador(&mut xml, taker)?;
     }
     write_servico(&mut xml, payload);
     write_valores(&mut xml, payload)?;
@@ -165,7 +209,8 @@ pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError>
 }
 
 /// Builds an unsigned, UTF-8, prefix-free v1.01 `<pedRegEvento>` XML for event `e101101`.
-pub fn build_cancel_event_xml(payload: &CancelEventPayload) -> String {
+pub fn build_cancel_event_xml(payload: &CancelEventPayload) -> Result<String, NfseTransportError> {
+    let cnpj = require_numeric_cnpj(&payload.issuer_cnpj, "issuer")?;
     let event_id = build_cancel_event_id(&payload.access_key);
     let mut xml = String::with_capacity(1024);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
@@ -174,14 +219,14 @@ pub fn build_cancel_event_xml(payload: &CancelEventPayload) -> String {
     push_tag(&mut xml, "tpAmb", payload.environment.tp_amb());
     push_tag(&mut xml, "verAplic", VER_APLIC);
     push_tag(&mut xml, "dhEvento", &payload.event_at_iso);
-    push_tag(&mut xml, "CNPJAutor", &digits_only(&payload.issuer_cnpj));
+    push_tag(&mut xml, "CNPJAutor", &cnpj);
     push_tag(&mut xml, "chNFSe", &digits_only(&payload.access_key));
     xml.push_str("<e101101>");
     push_tag(&mut xml, "xDesc", "Cancelamento de NFS-e");
     push_tag(&mut xml, "cMotivo", payload.reason_code.trim());
     push_tag(&mut xml, "xMotivo", payload.reason_text.trim());
     xml.push_str("</e101101></infPedReg></pedRegEvento>");
-    xml
+    Ok(xml)
 }
 
 /// Compresses UTF-8 XML with GZip and encodes as standard Base64 (Sefin Nacional API wire format).
@@ -241,9 +286,10 @@ fn write_dps_header(xml: &mut String, payload: &DpsPayload) {
     push_tag(xml, "cLocEmi", &digits_only(&payload.municipality_ibge));
 }
 
-fn write_prestador(xml: &mut String, payload: &DpsPayload) {
+fn write_prestador(xml: &mut String, payload: &DpsPayload) -> Result<(), NfseTransportError> {
+    let cnpj = require_numeric_cnpj(&payload.issuer_cnpj, "issuer")?;
     xml.push_str("<prest>");
-    push_tag(xml, "CNPJ", &digits_only(&payload.issuer_cnpj));
+    push_tag(xml, "CNPJ", &cnpj);
     if let Some(im) = payload
         .municipal_registration
         .as_deref()
@@ -260,14 +306,17 @@ fn write_prestador(xml: &mut String, payload: &DpsPayload) {
     }
     push_tag(xml, "regEspTrib", &payload.reg_esp_trib);
     xml.push_str("</regTrib></prest>");
+    Ok(())
 }
 
-fn write_tomador(xml: &mut String, taker: &TakerData) {
+fn write_tomador(xml: &mut String, taker: &TakerData) -> Result<(), NfseTransportError> {
     xml.push_str("<toma>");
     if taker.document_kind == "cnpj" {
-        push_tag(xml, "CNPJ", &digits_only(&taker.document_digits));
+        let cnpj = require_numeric_cnpj(&taker.document_digits, "taker")?;
+        push_tag(xml, "CNPJ", &cnpj);
     } else {
-        push_tag(xml, "CPF", &digits_only(&taker.document_digits));
+        let cpf = require_numeric_cpf(&taker.document_digits)?;
+        push_tag(xml, "CPF", &cpf);
     }
     let trimmed_name: String = taker.name.trim().chars().take(150).collect();
     push_tag(xml, "xNome", &trimmed_name);
@@ -280,6 +329,7 @@ fn write_tomador(xml: &mut String, taker: &TakerData) {
         push_tag(xml, "email", email);
     }
     xml.push_str("</toma>");
+    Ok(())
 }
 
 fn write_servico(xml: &mut String, payload: &DpsPayload) {

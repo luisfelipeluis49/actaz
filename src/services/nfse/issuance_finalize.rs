@@ -10,48 +10,18 @@ use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use crate::models::deadline_workflow::invalid;
 use crate::models::record_activity;
 
 use super::errors::explain_rejection;
+use super::note_verify::extract_issued_on_date_from_xml;
 use super::provider::AuthorizedNote;
 
-/// Converts a UTC `Timestamp` to `(year, month, day, hour, minute, second)` in fixed Brasília
-/// time (`UTC-03:00`, permanently fixed since Decreto nº 9.772/2019 abolished DST), infallibly.
-pub(super) fn brt_datetime_parts(ts: laravel::time::Timestamp) -> (i32, u8, u8, u8, u8, u8) {
-    let secs = ts.as_second() - 3 * 3600;
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
-    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
-    if m <= 2 {
-        y += 1;
-    }
-    (
-        y as i32,
-        m,
-        d,
-        (sod / 3600) as u8,
-        ((sod % 3600) / 60) as u8,
-        (sod % 60) as u8,
-    )
-}
-
-/// Derives the `YYYY-MM-DD` fiscal issue date in Brasília time (`UTC-03:00`) infallibly — never falls back to a literal date.
-pub(super) fn issued_on_brt_date(ts: laravel::time::Timestamp) -> String {
-    let (y, m, d, _, _, _) = brt_datetime_parts(ts);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// Finalizes an authorized NFS-e with strict revision check (M1), syncing `invoices.nsfe_*` ONLY in
-/// `producao` (B4). Locks `invoices` before `nfse_documents`. If syncing to `invoices` fails, still
-/// durably persists the authorized XML on `nfse_documents` and logs if the fallback itself fails (B5).
+/// `producao` (B4). Locks `invoices` before `nfse_documents`. Takes `nsfe_issued_on` directly from
+/// the date written in the note's own XML (no UTC-3 shift). When the note's XML lacks a readable
+/// issue date, still stores key and XML as `autorizada` and leaves the invoice mirror waiting
+/// (`invoice_out_of_sync = true`) with a plain explanation (M4).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn finalize_authorized(
     firm_id: i64,
@@ -63,7 +33,14 @@ pub(super) async fn finalize_authorized(
     note: &AuthorizedNote,
 ) -> laravel::Result<()> {
     let enc_xml = crypt::encrypt_string(&note.xml)?;
-    let issued_on = issued_on_brt_date(note.issued_at);
+    let issued_on = note
+        .issued_on_date
+        .clone()
+        .or_else(|| extract_issued_on_date_from_xml(&note.xml));
+    if environment == "producao" && issued_on.is_none() {
+        persist_authorized_missing_date(firm_id, invoice_id, doc_id, expected_rev, actor_id, note, &enc_xml).await?;
+        return Ok(());
+    }
     let tx_res = authorize_and_sync_tx(
         firm_id,
         invoice_id,
@@ -71,7 +48,7 @@ pub(super) async fn finalize_authorized(
         expected_rev,
         environment,
         note,
-        &issued_on,
+        issued_on.as_deref(),
         &enc_xml,
     )
     .await;
@@ -85,6 +62,41 @@ pub(super) async fn finalize_authorized(
 }
 
 #[allow(clippy::too_many_arguments)]
+async fn persist_authorized_missing_date(
+    firm_id: i64,
+    invoice_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    actor_id: i64,
+    note: &AuthorizedNote,
+    enc_xml: &str,
+) -> laravel::Result<()> {
+    let msg = "A NFS-e foi autorizada e o XML foi salvo, mas a data de emissão (dhProc/dhEmi) está ausente ou ilegível no XML. O espelho na fatura aguarda sincronização.";
+    let guidance =
+        "Baixe o XML autorizado e confira a data de emissão no portal da NFS-e para registrar a data na fatura.";
+    let access_key = note.access_key.as_deref();
+    let nfse_number = note.nfse_number.as_deref();
+    let issued_at = note.issued_at;
+    let updated = db::query!(
+        "UPDATE nfse_documents
+         SET status = 'autorizada', access_key = {access_key},
+             nfse_number = {nfse_number}, issued_at = {issued_at},
+             authorized_xml_encrypted = {enc_xml},
+             rejection_code = 'DATA_EMISSAO_AUSENTE', rejection_message = {msg}, rejection_guidance = {guidance},
+             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta') AND revision = {expected_rev}"
+    )
+    .update()
+    .await?;
+    if updated == 0 {
+        return Err(laravel::abort(409));
+    }
+    let meta = json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id, "environment": "producao", "missing_issue_date": true });
+    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.authorized", meta).await;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn authorize_and_sync_tx(
     firm_id: i64,
     invoice_id: i64,
@@ -92,7 +104,7 @@ async fn authorize_and_sync_tx(
     expected_rev: i64,
     environment: &str,
     note: &AuthorizedNote,
-    issued_on: &str,
+    issued_on: Option<&str>,
     enc_xml: &str,
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
@@ -100,9 +112,11 @@ async fn authorize_and_sync_tx(
             lock_invoice_has_mirror_tx(tx, firm_id, invoice_id).await?;
         }
         mark_doc_authorized_tx(tx, firm_id, doc_id, expected_rev, note, enc_xml).await?;
-        if environment == "producao" {
+        if environment == "producao"
+            && let Some(date) = issued_on
+        {
             let mirror_num = note.nfse_number.as_deref().or(note.access_key.as_deref());
-            sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, issued_on, enc_xml).await?;
+            sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, date, enc_xml).await?;
         }
         Ok(())
     })
@@ -127,12 +141,7 @@ async fn fallback_persist_with_log(
     }
 }
 
-type StoredMirrorRow = (
-    Option<String>,
-    Option<String>,
-    Option<laravel::time::Timestamp>,
-    Option<Encrypted<String>>,
-);
+type StoredMirrorRow = (Option<String>, Option<String>, Option<Encrypted<String>>);
 
 /// Repairs a `producao` `autorizada` note whose `invoices.nsfe_*` mirror is empty from the stored
 /// encrypted XML, with ZERO network calls. Locks `invoices` first, then `nfse_documents`.
@@ -159,7 +168,7 @@ async fn repair_invoice_mirror_tx(
     }
     let row = tx
         .query(
-            "SELECT nfse_number, access_key, issued_at, authorized_xml_encrypted
+            "SELECT nfse_number, access_key, authorized_xml_encrypted
              FROM nfse_documents
              WHERE firm_id = $1 AND id = $2 AND invoice_id = $3
                AND environment = 'producao' AND status = 'autorizada' FOR UPDATE",
@@ -170,15 +179,17 @@ async fn repair_invoice_mirror_tx(
         .select_one_as::<StoredMirrorRow>()
         .await?
         .ok_or_else(|| laravel::abort(409))?;
-    let issued_at = row
-        .2
-        .ok_or_else(|| laravel::abort_with(500, "NFS-e autorizada sem data de emissão registrada."))?;
     let xml = row
-        .3
+        .2
         .as_ref()
         .ok_or_else(|| laravel::abort_with(500, "NFS-e autorizada sem XML armazenado."))?;
+    let issued_on = extract_issued_on_date_from_xml(xml.as_str()).ok_or_else(|| {
+        invalid(
+            "nfse",
+            "A NFS-e foi autorizada e o XML está salvo, mas a data de emissão (dhProc/dhEmi) está ausente ou ilegível no XML. Confira a data no portal da NFS-e.",
+        )
+    })?;
     let enc_xml = crypt::encrypt_string(xml.as_str())?;
-    let issued_on = issued_on_brt_date(issued_at);
     let mirror_num = row.0.as_deref().or(row.1.as_deref());
     sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, &issued_on, &enc_xml).await
 }

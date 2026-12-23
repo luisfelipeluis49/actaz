@@ -12,6 +12,7 @@ use crate::services::certificates::{
     LoadedA1Certificate, XmlSignatureAlgorithm, mtls_client_builder, sign_xml_enveloped,
 };
 
+use super::note_verify::extract_iso_date_prefix;
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
@@ -91,12 +92,12 @@ impl NfseProvider for SefinNacionalProvider {
     }
 
     fn deterministic_document_id(&self, payload: &NfseEmissionPayload) -> Result<String, NfseTransportError> {
-        Ok(build_dps_id(
+        build_dps_id(
             &payload.municipality_ibge,
             &payload.issuer_cnpj,
             &payload.document_series,
             payload.document_number,
-        ))
+        )
     }
 
     fn build_and_sign_emission(
@@ -171,7 +172,7 @@ impl NfseProvider for SefinNacionalProvider {
                 access_key: access_key.to_owned(),
                 reason_code: request.reason_code.to_owned(),
                 reason_text: request.reason_text.to_owned(),
-            });
+            })?;
             let event_id = build_cancel_event_id(access_key);
             let signed_event =
                 sign_xml_enveloped(request.cert, &event_xml, &event_id, XmlSignatureAlgorithm::RsaSha256)
@@ -186,7 +187,7 @@ impl NfseProvider for SefinNacionalProvider {
                 .send()
                 .await
                 .map_err(map_reqwest_err)?;
-            parse_cancel_response(resp).await
+            parse_cancel_response(resp, access_key).await
         })
     }
 
@@ -310,7 +311,7 @@ async fn parse_emit_response(resp: reqwest::Response) -> Result<EmitDpsOutcome, 
         && let (Some(key), Some(xml_b64)) = (body.chave_acesso, body.nfse_xml_gzip_b64)
     {
         let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, xml)?));
+        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, xml)));
     }
     if matches!(status, 400 | 422) && !body.erros.is_empty() {
         if has_duplicate_dps_error(&body.erros) {
@@ -350,10 +351,13 @@ async fn parse_lookup_nfse_response(
         .ok_or_else(|| NfseTransportError::Ambiguous("missing nfseXmlGZipB64".to_owned()))?;
     let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
     let key = body.chave_acesso.unwrap_or_else(|| fallback_key.to_owned());
-    Ok(QueryDpsOutcome::Found(build_authorized_note(key, xml)?))
+    Ok(QueryDpsOutcome::Found(build_authorized_note(key, xml)))
 }
 
-async fn parse_cancel_response(resp: reqwest::Response) -> Result<CancelNfseOutcome, NfseTransportError> {
+async fn parse_cancel_response(
+    resp: reqwest::Response,
+    expected_access_key: &str,
+) -> Result<CancelNfseOutcome, NfseTransportError> {
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) && !matches!(status, 400 | 422) {
         return Err(NfseTransportError::Ambiguous(format!("HTTP {status}")));
@@ -363,6 +367,11 @@ async fn parse_cancel_response(resp: reqwest::Response) -> Result<CancelNfseOutc
         && let Some(xml_b64) = body.evento_xml_gzip_b64
     {
         let event_xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
+        if !is_confirmed_cancel_event_xml(&event_xml, expected_access_key)? {
+            return Err(NfseTransportError::Ambiguous(
+                "2xx cancel response XML does not confirm cancellation event e101101 for this NFS-e".to_owned(),
+            ));
+        }
         return Ok(CancelNfseOutcome::Cancelled { event_xml });
     }
     if matches!(status, 400 | 422) && !body.erros.is_empty() {
@@ -458,20 +467,18 @@ fn first_error(errors: &[SefinErrorItem], status: u16) -> (String, String) {
     )
 }
 
-fn build_authorized_note(access_key: String, xml: String) -> Result<AuthorizedNote, NfseTransportError> {
+fn build_authorized_note(access_key: String, xml: String) -> AuthorizedNote {
     let nfse_number = extract_xml_tag(&xml, "nNFSe").filter(|v| v.len() <= 40);
-    let issued_at = extract_xml_tag(&xml, "dhProc")
-        .or_else(|| extract_xml_tag(&xml, "dhEmi"))
-        .and_then(|raw| raw.parse::<Timestamp>().ok())
-        .ok_or_else(|| {
-            NfseTransportError::Ambiguous("missing or invalid dhProc/dhEmi in authorized NFS-e XML".to_owned())
-        })?;
-    Ok(AuthorizedNote {
+    let raw_ts = extract_xml_tag(&xml, "dhProc").or_else(|| extract_xml_tag(&xml, "dhEmi"));
+    let issued_at = raw_ts.as_deref().and_then(|raw| raw.parse::<Timestamp>().ok());
+    let issued_on_date = raw_ts.as_deref().and_then(extract_iso_date_prefix);
+    AuthorizedNote {
         access_key: Some(access_key),
         nfse_number,
         issued_at,
+        issued_on_date,
         xml,
-    })
+    }
 }
 
 fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {

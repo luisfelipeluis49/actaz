@@ -48,7 +48,7 @@ pub struct NfseDocumentSummary {
     pub cancellation_reason_code: Option<String>,
     pub has_authorized_xml: bool,
     pub invoice_out_of_sync: bool,
-    /// A `preparada` or `enviando` row older than `STALE_INFLIGHT_SECS`: its request died.
+    /// A `preparada`, `enviando`, or `cancelando` row older than `STALE_INFLIGHT_SECS` (M1).
     pub is_stale: bool,
 }
 
@@ -65,7 +65,7 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
             (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
             (d.environment = 'producao' AND d.status = 'autorizada'
              AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
-            (d.status IN ('preparada', 'enviando')
+            (d.status IN ('preparada', 'enviando', 'cancelando')
              AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
@@ -91,7 +91,7 @@ pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<B
             d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
             (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
             FALSE AS invoice_out_of_sync,
-            (d.status IN ('preparada', 'enviando')
+            (d.status IN ('preparada', 'enviando', 'cancelando')
              AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
@@ -111,7 +111,7 @@ pub(crate) async fn load_doc_summary_by_id(firm_id: i64, doc_id: i64) -> laravel
                 (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
                 (d.environment = 'producao' AND d.status = 'autorizada'
                  AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
-                (d.status IN ('preparada', 'enviando')
+                (d.status IN ('preparada', 'enviando', 'cancelando')
                  AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
@@ -132,7 +132,7 @@ pub(crate) async fn latest_doc_for_invoice(
                 (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
                 (d.environment = 'producao' AND d.status = 'autorizada'
                  AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
-                (d.status IN ('preparada', 'enviando')
+                (d.status IN ('preparada', 'enviando', 'cancelando')
                  AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
@@ -155,7 +155,7 @@ pub(crate) async fn latest_doc_for_invoice_env(
                 (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
                 (d.environment = 'producao' AND d.status = 'autorizada'
                  AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync,
-                (d.status IN ('preparada', 'enviando')
+                (d.status IN ('preparada', 'enviando', 'cancelando')
                  AND d.updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id

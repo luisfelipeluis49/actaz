@@ -347,7 +347,9 @@ fn handle_mock_sefin_request(raw: &str) -> (String, String) {
     let parsed: Value = serde_json::from_str(body).expect("event json");
     let event_xml =
         gzip_base64_decode(parsed["pedidoRegistroEventoXmlGZipB64"].as_str().expect("b64")).expect("gunzip");
-    let ev_b64 = gzip_base64_encode("<evento><infEvento><cStat>135</cStat></infEvento></evento>").expect("gzip ev");
+    let ev_xml =
+        format!("<evento><infEvento><chNFSe>{ACCESS_KEY}</chNFSe><cStat>135</cStat><e101101/></infEvento></evento>");
+    let ev_b64 = gzip_base64_encode(&ev_xml).expect("gzip ev");
     (event_xml, json!({ "eventoXmlGZipB64": ev_b64 }).to_string())
 }
 
