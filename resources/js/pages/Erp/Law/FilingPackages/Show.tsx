@@ -1,4 +1,5 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { useEffect } from 'react';
 
 import { linkClass } from '../../../../components/deadlines/surface';
 import AttachmentsPanel from '../../../../components/law/filing/AttachmentsPanel';
@@ -20,7 +21,7 @@ import type {
     PackageDetail,
 } from '../../../../components/law/filing/types';
 import WorkflowSteps from '../../../../components/law/filing/WorkflowSteps';
-import { type FilingAccess, isEditable } from '../../../../components/law/filing/workflow';
+import { canCancel, type FilingAccess, isEditable } from '../../../../components/law/filing/workflow';
 import { Badge } from '../../../../components/ui';
 import { FILING_BASE, filingText as t } from '../../../../i18n/filingPackages';
 import ErpLayout from '../../../../layouts/ErpLayout';
@@ -96,9 +97,22 @@ function Panels(props: Props & { access: FilingAccess; editable: boolean }) {
     );
 }
 
+const SUBMITTING_POLL_MS = 3000;
+
+function useSubmittingPoll(status: string) {
+    useEffect(() => {
+        if (status !== 'submitting') return;
+        const id = window.setInterval(() => {
+            router.reload({ only: ['package', 'attempts', 'linked_deadline', 'bot_filing'] });
+        }, SUBMITTING_POLL_MS);
+        return () => window.clearInterval(id);
+    }, [status]);
+}
+
 /** One assisted-filing package (#212): workflow, court pre-check, attachments, confirmation, receipt and audit. */
 export default function Show(props: Props) {
     const { firm, package: pkg } = props;
+    useSubmittingPoll(pkg.status);
     const access = useAccess(props);
     const editable = isEditable(pkg, access);
     return (
@@ -111,7 +125,7 @@ export default function Show(props: Props) {
                 </Link>
             }
             description={<PackageIdentity pkg={pkg} />}
-            actions={editable && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
+            actions={canCancel(pkg, access) && <CancelPackage packageId={pkg.id} revision={pkg.revision} />}
         >
             <Head title={`${pkg.title} — ActaZ`} />
             <FilingNotices />

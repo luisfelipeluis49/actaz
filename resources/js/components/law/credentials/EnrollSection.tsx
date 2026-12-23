@@ -30,36 +30,56 @@ function EnrollOption({ kind, title, badge, tone, description, children }: Optio
     );
 }
 
-/** Enrollment: Cloud A3 (recommended) and, only once the firm admin opted in, an A1 `.pfx`. */
-export default function EnrollSection({ canEnroll, a1Enabled }: { canEnroll: boolean; a1Enabled: boolean }) {
+function CloudA3Option({ available }: { available: boolean }) {
+    return (
+        <EnrollOption
+            kind="cloud_a3"
+            title={t.cloudTitle}
+            badge={available ? t.recommended : t.unavailable}
+            tone={available ? 'success' : 'neutral'}
+            description={t.cloudDescription}
+        >
+            {available ? (
+                <CloudA3EnrollDialog />
+            ) : (
+                <Notice tone="info" data-cred="cloud-a3-unavailable">
+                    {t.cloudUnavailable}
+                </Notice>
+            )}
+        </EnrollOption>
+    );
+}
+
+function A1Option({ enabled }: { enabled: boolean }) {
+    return (
+        <EnrollOption kind="a1_pfx" title={t.a1Title} badge={t.optional} tone="gold" description={t.a1Description}>
+            {enabled ? (
+                <A1EnrollDialog />
+            ) : (
+                <Notice tone="info" data-cred="a1-disabled">
+                    {t.a1Disabled}
+                </Notice>
+            )}
+        </EnrollOption>
+    );
+}
+
+/** Enrollment: Cloud A3 (when a provider account is configured) and, once the firm opted in, an A1 `.pfx`. */
+export default function EnrollSection({
+    canEnroll,
+    a1Enabled,
+    cloudA3Available = false,
+}: {
+    canEnroll: boolean;
+    a1Enabled: boolean;
+    cloudA3Available?: boolean;
+}) {
     return (
         <SectionCard id="cred-enroll" title={t.title} description={t.description}>
             {canEnroll ? (
                 <div className="grid gap-4 md:grid-cols-2">
-                    <EnrollOption
-                        kind="cloud_a3"
-                        title={t.cloudTitle}
-                        badge={t.recommended}
-                        tone="success"
-                        description={t.cloudDescription}
-                    >
-                        <CloudA3EnrollDialog />
-                    </EnrollOption>
-                    <EnrollOption
-                        kind="a1_pfx"
-                        title={t.a1Title}
-                        badge={t.optional}
-                        tone="gold"
-                        description={t.a1Description}
-                    >
-                        {a1Enabled ? (
-                            <A1EnrollDialog />
-                        ) : (
-                            <Notice tone="info" data-cred="a1-disabled">
-                                {t.a1Disabled}
-                            </Notice>
-                        )}
-                    </EnrollOption>
+                    <CloudA3Option available={cloudA3Available} />
+                    <A1Option enabled={a1Enabled} />
                 </div>
             ) : (
                 <Notice tone="neutral">{t.noPermission}</Notice>

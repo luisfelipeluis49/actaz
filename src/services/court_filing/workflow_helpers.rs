@@ -5,12 +5,10 @@ use laravel::db::Transaction;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
-    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_HANDOFF_REQUIRED,
-    STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
+    PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_FILED,
+    STATUS_HANDOFF_REQUIRED, STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
 };
-use crate::models::{
-    Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
-};
+use crate::models::{Deadline, FilingPackage, LegalCase, User, VaultDocument, record_activity};
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, profile_for_cnj};
 use crate::services::court_filing::workflow::CreatePackageInput;
 use crate::support::cnj::CnjNumber;
@@ -37,6 +35,40 @@ pub(super) async fn lock_package(
         .into_iter()
         .next()
         .ok_or_else(|| laravel::abort(404))
+}
+
+/// Recovery escape hatch: any flagged package holding a court-returned protocol number that is
+/// not `filed` or `submitting` may record its manual receipt even without a valid confirmation,
+/// preventing two flagged packages on the same case from deadlocking each other (#436).
+pub(super) fn is_flagged_protocol_recovery(package: &FilingPackage) -> bool {
+    package.handoff_requires_court_check
+        && package.protocol_number_encrypted.is_some()
+        && !matches!(package.status.as_str(), STATUS_FILED | STATUS_SUBMITTING)
+}
+
+/// Normalizes a protocol number to lowercase alphanumerics so formatting differences
+/// (spaces, dots, dashes, slashes, case) compare equal (#436).
+pub(super) fn normalized_protocol_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Computes the SHA-256 hex digest of a plaintext protocol number for audit logs (never logs plaintext).
+pub(super) fn protocol_sha256(plain: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(plain.trim().as_bytes()))
+}
+
+/// Returns `Some(sha256(incoming))` when `existing_plain` (decrypted from `Encrypted<String>`)
+/// holds a different protocol than `incoming_plain` (ignoring spaces, punctuation, and case).
+pub(super) fn conflicting_protocol_sha256(existing_plain: Option<&String>, incoming_plain: &str) -> Option<String> {
+    let existing = existing_plain?;
+    if normalized_protocol_key(existing) == normalized_protocol_key(incoming_plain) {
+        return None;
+    }
+    Some(protocol_sha256(incoming_plain))
 }
 
 pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {
@@ -95,16 +127,7 @@ pub(super) async fn load_preflight_attachments(
     firm_id: i64,
     package_id: i64,
 ) -> laravel::Result<Vec<PreflightAttachmentInput>> {
-    let rows = tx
-        .query(
-            "SELECT * FROM filing_package_attachments
-             WHERE firm_id = $1 AND filing_package_id = $2
-             ORDER BY position ASC, id ASC",
-        )
-        .bind(firm_id)
-        .bind(package_id)
-        .select_as::<FilingPackageAttachment>()
-        .await?;
+    let rows = super::workflow_claim::load_attachment_rows(tx, firm_id, package_id).await?;
     Ok(rows
         .into_iter()
         .map(|row| PreflightAttachmentInput {
@@ -132,6 +155,30 @@ pub(super) async fn log_package_event(
         Some(package_id),
         metadata,
     )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn insert_activity_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    actor_id: i64,
+    action: &str,
+    subject_type: &str,
+    subject_id: i64,
+    metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO activity_log (firm_id, user_id, action, subject_type, subject_id, subject_key, metadata, created_at)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, NOW())",
+    )
+    .bind(firm_id)
+    .bind(actor_id)
+    .bind(action)
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(metadata)
+    .insert()
     .await?;
     Ok(())
 }

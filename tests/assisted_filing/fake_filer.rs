@@ -1,5 +1,7 @@
 use app::models::{FilingAttempt, FilingPackage, VaultDocument};
-use app::services::court_filing::{FakeCourtFiler, SubmitOutcome, confirm_package, submit_filing};
+use app::services::court_filing::{
+    FakeCourtFiler, SubmitOutcome, confirm_package, record_handoff_court_check, submit_filing,
+};
 use laravel::testing::prelude::*;
 
 use super::{VALID_TJSP_CNJ, minimal_pdf, prepare_ready_package, setup_fixture};
@@ -12,21 +14,15 @@ async fn fake_court_filer_supports_handoff_and_submitted_outcomes(_app: Applicat
     let handed = run_handoff_step(&fx, &confirmed).await?;
 
     let reconfirmed = confirm_package(&handed, &fx.admin, handed.revision, true, None).await?;
+    let cleared = record_handoff_court_check(&reconfirmed, &fx.admin, reconfirmed.revision, true).await?;
     let ok_filer = FakeCourtFiler::succeed_with("PROT-FAKE-999", minimal_pdf(), "application/pdf");
-    let outcome = submit_filing(
-        &reconfirmed,
-        &fx.legal_case,
-        &fx.admin,
-        reconfirmed.revision,
-        None,
-        &ok_filer,
-    )
-    .await?;
+    let outcome = submit_filing(&cleared, &fx.legal_case, &fx.admin, cleared.revision, None, &ok_filer).await?;
     let SubmitOutcome::Filed {
         package: filed,
         attempt: filed_attempt,
         filing_proof_id,
         receipt_vault_document_id,
+        ..
     } = outcome
     else {
         panic!("expected Filed");
@@ -53,6 +49,7 @@ async fn run_handoff_step(fx: &super::FilingFixture, confirmed: &FilingPackage) 
         package: handed,
         attempt,
         error_code,
+        ..
     } = outcome
     else {
         panic!("expected HandoffRequired");

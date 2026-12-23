@@ -114,6 +114,10 @@ fn automated_filing_routes(route: &mut Router) {
         "/erp/juridico/peticionamento/{id}/protocolar-bot",
         law::filing_packages::submit_bot,
     );
+    route.post(
+        "/erp/juridico/peticionamento/{id}/confirmar-conferencia-tribunal",
+        law::filing_packages::confirm_court_check,
+    );
     route.get("/erp/juridico/certificados", law::filing_credentials::index);
     route.post(
         "/erp/juridico/certificados/a1-opt-in",

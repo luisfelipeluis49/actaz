@@ -1,0 +1,296 @@
+//! Real HTTPS SOAP transport for PJe MNI 2.2.2 (`LiveMniTransport`) (#436, ADR 0079).
+//!
+//! Security & safety guarantees:
+//! - TLS certificate verification is always on (`https_only(true)`, never disables cert checks).
+//! - HTTP redirects are disabled (`redirect::Policy::none()`); any 3xx becomes `CaptchaOrBlock`.
+//! - Explicit connect (10 s) and request (60 s) timeouts; zero automatic retries.
+//! - Streamed response reader capped at `MAX_MNI_RESPONSE_BYTES` (10 MiB); oversized replies abort
+//!   immediately with `ResponseTooLarge` (`handoff_required`).
+//! - Fixed endpoint allowlist (`is_allowlisted_endpoint`); never accepts arbitrary URLs.
+//! - Request/response bodies and credentials are never logged or returned in error strings.
+
+use std::sync::Arc;
+
+use laravel::http::client::{Client, Error as HttpError, StreamedResponse, reqwest};
+use laravel::prelude::*;
+use laravel::stream::TryStreamExt;
+
+use crate::services::court_filing::BoxFuture;
+use crate::services::court_filing::credentials::SecretBytes;
+use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
+use crate::services::court_filing::mni_endpoints::is_allowlisted_endpoint;
+use crate::services::court_filing::mni_reply::salvage_from_raw_bytes_or;
+use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
+use crate::services::court_filing::pje_mni::{
+    MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
+};
+
+pub const MAX_MNI_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+const CONNECT_TIMEOUT_SECS: i64 = 10;
+const REQUEST_TIMEOUT_SECS: i64 = 60;
+
+/// Config-gated live MNI 2.2.2 HTTPS transport (`PJE_MNI_ENABLED=false` by default).
+pub struct LiveMniTransport {
+    cert_provider: Arc<dyn MniCertificateProvider>,
+    max_response_bytes: usize,
+    test_allowed_endpoint: Option<String>,
+    allow_loopback_http: bool,
+}
+
+impl Default for LiveMniTransport {
+    fn default() -> Self {
+        Self::new(Arc::new(IcpBrasilA1CertificateProvider))
+    }
+}
+
+impl LiveMniTransport {
+    pub fn new(cert_provider: Arc<dyn MniCertificateProvider>) -> Self {
+        Self {
+            cert_provider,
+            max_response_bytes: MAX_MNI_RESPONSE_BYTES,
+            test_allowed_endpoint: None,
+            allow_loopback_http: false,
+        }
+    }
+
+    /// Constructs a `LiveMniTransport` pinned to one explicit HTTPS mock endpoint for offline
+    /// tests using `laravel::http::client::fake()` (still enforces HTTPS, no redirects, and caps).
+    pub fn for_mock_https_test(
+        allowed_endpoint: impl Into<String>,
+        cert_provider: Arc<dyn MniCertificateProvider>,
+        max_response_bytes: usize,
+    ) -> Self {
+        Self {
+            cert_provider,
+            max_response_bytes: max_response_bytes.max(1),
+            test_allowed_endpoint: Some(allowed_endpoint.into()),
+            allow_loopback_http: false,
+        }
+    }
+
+    /// Constructs a `LiveMniTransport` pinned strictly to a `http://127.0.0.1:<port>/...` local
+    /// test listener to exercise real TCP stream interruption and size-cap salvage without touching
+    /// any external network.
+    pub fn for_loopback_http_test(
+        allowed_endpoint: impl Into<String>,
+        cert_provider: Arc<dyn MniCertificateProvider>,
+        max_response_bytes: usize,
+    ) -> Self {
+        let ep = allowed_endpoint.into();
+        assert!(ep.starts_with("http://127.0.0.1:"), "loopback test endpoint only");
+        Self {
+            cert_provider,
+            max_response_bytes: max_response_bytes.max(1),
+            test_allowed_endpoint: Some(ep),
+            allow_loopback_http: true,
+        }
+    }
+
+    fn check_endpoint_allowed(&self, endpoint: &str) -> Result<(), MniTransportError> {
+        let scheme_ok =
+            endpoint.starts_with("https://") || (self.allow_loopback_http && endpoint.starts_with("http://127.0.0.1:"));
+        if !scheme_ok {
+            return Err(MniTransportError::PreSend {
+                code: "insecure_court_endpoint",
+                retryable: false,
+            });
+        }
+        if let Some(allowed) = &self.test_allowed_endpoint {
+            if endpoint == allowed {
+                return Ok(());
+            }
+            return Err(MniTransportError::PreSend {
+                code: "unverified_court_endpoint",
+                retryable: false,
+            });
+        }
+        if !pje_mni_enabled() {
+            return Err(MniTransportError::Disabled);
+        }
+        if !is_allowlisted_endpoint(endpoint) {
+            return Err(MniTransportError::PreSend {
+                code: "unverified_court_endpoint",
+                retryable: false,
+            });
+        }
+        Ok(())
+    }
+
+    async fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
+        let identity = self.prepare_identity(client_auth).await?;
+        let https_only = !self.allow_loopback_http;
+        let client = Client::new()
+            .connect_timeout(CONNECT_TIMEOUT_SECS.seconds())
+            .timeout(REQUEST_TIMEOUT_SECS.seconds())
+            .configure_transport(move |builder| {
+                let b = builder
+                    .https_only(https_only)
+                    .redirect(reqwest::redirect::Policy::none());
+                match identity.clone() {
+                    Some(id) => b.identity(id),
+                    None => b,
+                }
+            });
+        Ok(client)
+    }
+
+    async fn prepare_identity(
+        &self,
+        client_auth: MniClientAuth,
+    ) -> Result<Option<reqwest::Identity>, MniTransportError> {
+        let MniClientAuth::A1Pfx { pfx, pin } = client_auth else {
+            return Err(MniTransportError::PreSend {
+                code: "cloud_a3_unconfigured",
+                retryable: false,
+            });
+        };
+        self.cert_provider
+            .prepare_mtls_identity(&pfx, &pin)
+            .await
+            .map_err(|code| MniTransportError::PreSend { code, retryable: false })
+    }
+
+    async fn execute_request(
+        &self,
+        endpoint: &str,
+        soap_xml: &SecretBytes,
+        client_auth: MniClientAuth,
+    ) -> Result<MniResponse, MniTransportError> {
+        self.check_endpoint_allowed(endpoint)?;
+        let http = self.build_http_client(client_auth).await?;
+        let response = http
+            .post(endpoint)
+            .redact_url()
+            .header("SOAPAction", MNI_SOAP_ACTION)
+            .body(soap_xml.as_slice().to_vec(), "text/xml; charset=utf-8")
+            .stream()
+            .await
+            .map_err(map_http_error)?;
+        handle_streamed_response(response, self.max_response_bytes).await
+    }
+}
+
+impl MniTransport for LiveMniTransport {
+    fn send_manifestacao<'a>(
+        &'a self,
+        endpoint: &'a str,
+        soap_xml: &'a SecretBytes,
+        client_auth: MniClientAuth,
+    ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>> {
+        Box::pin(self.execute_request(endpoint, soap_xml, client_auth))
+    }
+}
+
+async fn handle_streamed_response(
+    response: StreamedResponse,
+    max_bytes: usize,
+) -> Result<MniResponse, MniTransportError> {
+    let status = response.status().as_u16();
+    let content_type = response.header("content-type").map(str::to_string);
+    if matches!(status, 300..=399 | 403) {
+        return Err(MniTransportError::CaptchaOrBlock);
+    }
+    if status == 429 {
+        return Err(MniTransportError::RateLimited);
+    }
+    if status == 401 {
+        return Err(MniTransportError::Fault("mni_auth_rejected"));
+    }
+    let body = match read_capped_body(response, max_bytes).await {
+        Ok(bytes) => bytes,
+        Err((err, partial)) => {
+            let code = read_error_code(&err);
+            return Err(salvage_from_raw_bytes_or(&partial, code, err));
+        }
+    };
+    if status >= 500 {
+        return Err(classify_non_2xx_body(
+            content_type.as_deref(),
+            &body,
+            "mni_http_server_error",
+        ));
+    }
+    if !(200..300).contains(&status) {
+        return Err(classify_non_2xx_body(
+            content_type.as_deref(),
+            &body,
+            "mni_http_client_error",
+        ));
+    }
+    parse_entregar_manifestacao_http_reply(content_type.as_deref(), &body)
+}
+
+fn read_error_code(err: &MniTransportError) -> &'static str {
+    match err {
+        MniTransportError::ResponseTooLarge => "court_reply_too_large",
+        MniTransportError::TimeoutAfterSubmit => "timeout_after_submit",
+        _ => "connection_lost_after_submit",
+    }
+}
+
+fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: &'static str) -> MniTransportError {
+    match parse_entregar_manifestacao_http_reply(content_type, body) {
+        Ok(resp) => MniTransportError::HandoffWithProtocol {
+            code: default_code,
+            protocol_number: resp.protocol_number,
+            protocol_unconfirmed: true,
+            secondary_protocol: None,
+        },
+        Err(MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            secondary_protocol,
+            ..
+        }) => MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            protocol_unconfirmed: true,
+            secondary_protocol,
+        },
+        Err(err @ (MniTransportError::Fault(_) | MniTransportError::CaptchaOrBlock)) => err,
+        Err(_) => MniTransportError::Fault(default_code),
+    }
+}
+
+async fn read_capped_body(
+    response: StreamedResponse,
+    max_bytes: usize,
+) -> Result<Vec<u8>, (MniTransportError, Vec<u8>)> {
+    let mut chunks = response.chunks();
+    let mut out = Vec::new();
+    loop {
+        match chunks.try_next().await {
+            Ok(Some(chunk)) => append_capped_chunk(&mut out, &chunk, max_bytes)?,
+            Ok(None) => return Ok(out),
+            Err(err) => return Err((map_http_error(err), out)),
+        }
+    }
+}
+
+fn append_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Result<(), (MniTransportError, Vec<u8>)> {
+    if out.len().saturating_add(chunk.len()) > max_bytes {
+        let take = max_bytes.saturating_sub(out.len());
+        out.extend_from_slice(&chunk[..take]);
+        return Err((MniTransportError::ResponseTooLarge, std::mem::take(out)));
+    }
+    out.extend_from_slice(chunk);
+    Ok(())
+}
+
+fn map_http_error(err: HttpError) -> MniTransportError {
+    match err {
+        HttpError::Invalid(_) => MniTransportError::PreSend {
+            code: "mni_invalid_request",
+            retryable: false,
+        },
+        HttpError::Connection(conn) if conn.is_timeout() => MniTransportError::TimeoutAfterSubmit,
+        HttpError::Connection(_) => MniTransportError::ConnectionLost,
+        HttpError::Status(resp) => match resp.status().as_u16() {
+            300..=399 | 403 => MniTransportError::CaptchaOrBlock,
+            429 => MniTransportError::RateLimited,
+            _ => MniTransportError::Fault("mni_http_error"),
+        },
+        HttpError::Decode(_) => MniTransportError::UnreadableReply,
+        _ => MniTransportError::ConnectionLost,
+    }
+}

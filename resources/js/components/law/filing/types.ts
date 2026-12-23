@@ -71,11 +71,20 @@ export interface PreflightReport {
     items?: PreflightItem[];
 }
 
+export interface UnresolvedCaseHandoff {
+    package_id: number;
+    status: string;
+    protocol_number: string | null;
+    protocol_unconfirmed?: boolean;
+}
+
 export interface PackageDetail {
     id: number;
     legal_case_id: number;
     case_title: string;
     case_is_sealed: boolean;
+    case_instance?: string | null;
+    case_instance_label?: string;
     deadline_id: number | null;
     title: string;
     cnj_number: string;
@@ -105,9 +114,15 @@ export interface PackageDetail {
     filed_by_name: string | null;
     filed_at: string | null;
     protocol_number: string | null;
+    protocol_unconfirmed?: boolean;
     filing_proof_id: number | null;
     receipt_vault_document_id: number | null;
     receipt_download_url: string | null;
+    handoff_requires_court_check?: boolean;
+    court_checked_by_user_id?: number | null;
+    court_checked_by_name?: string | null;
+    court_checked_at?: string | null;
+    case_unresolved_handoff?: UnresolvedCaseHandoff | null;
     revision: number;
     created_at: string;
     updated_at: string;
@@ -191,10 +206,11 @@ export interface ActorCredentialOption {
     expires_at: string | null;
 }
 
-/** `bot_filing` on the package page: PJe channels enabled in this environment and the actor's credentials. */
+/** `bot_filing` on the package page: only channels that can actually run for this court, firm and lawyer. */
 export interface BotFilingView {
-    pje_mni_enabled: boolean;
-    pje_rpa_enabled: boolean;
+    available_channels: string[];
+    cloud_a3_available: boolean;
     actor_credentials: ActorCredentialOption[];
     preferred_channel: string | null;
+    unavailable_reason?: string | null;
 }

@@ -250,7 +250,7 @@ pub fn filed_after(filed_at: Timestamp, fatal: laravel::time::civil::Date, time_
 /// Lei 11.419/2006 Art. 3º parágrafo único and Art. 10 §1º), and the lawyer may know of a reason the system does
 /// not (e.g. a suspension not yet in the calendar).
 pub async fn file(
-    mut deadline: Deadline,
+    deadline: Deadline,
     legal_case: &LegalCase,
     actor: &User,
     new: NewFilingProof,
@@ -259,29 +259,46 @@ pub async fn file(
     validate_filing_time(new.filed_at)?;
     let time_zone = court_time_zone(&deadline, legal_case).await?;
     let late = filed_after(new.filed_at, deadline.fatal_deadline, &time_zone)?;
-
     let proof = Box::pin(FilingProof::store(&deadline, legal_case, actor, new)).await?;
-    update!(deadline {
-        workflow_status: Some(to)
-    })
-    .await?;
-    log(
-        &deadline,
-        actor,
-        "deadline.filed",
+    let meta = FiledDeadlineMeta {
         from,
         to,
-        json!({ "filing_proof_id": proof.id, "after_fatal_deadline": late, "time_zone": time_zone }),
-    )
-    .await?;
-    crate::services::notifications::events::notify_deadline_filed(&deadline, legal_case, actor.id).await?;
-
+        proof_id: proof.id,
+        late,
+        time_zone: &time_zone,
+    };
+    let deadline = commit_filed(deadline, legal_case, actor, meta).await?;
     Ok(Filing {
         deadline,
         proof,
         late,
         time_zone,
     })
+}
+
+struct FiledDeadlineMeta<'a> {
+    from: WorkflowStatus,
+    to: WorkflowStatus,
+    proof_id: i64,
+    late: bool,
+    time_zone: &'a str,
+}
+
+async fn commit_filed(
+    mut deadline: Deadline,
+    legal_case: &LegalCase,
+    actor: &User,
+    meta: FiledDeadlineMeta<'_>,
+) -> laravel::Result<Deadline> {
+    update!(deadline {
+        workflow_status: Some(meta.to)
+    })
+    .await?;
+    let extra =
+        json!({ "filing_proof_id": meta.proof_id, "after_fatal_deadline": meta.late, "time_zone": meta.time_zone });
+    log(&deadline, actor, "deadline.filed", meta.from, meta.to, extra).await?;
+    crate::services::notifications::events::notify_deadline_filed(&deadline, legal_case, actor.id).await?;
+    Ok(deadline)
 }
 
 fn validate_filing_time(filed_at: Timestamp) -> laravel::Result<()> {

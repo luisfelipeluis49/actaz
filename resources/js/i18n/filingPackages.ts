@@ -158,10 +158,19 @@ export const filingText = {
         submit: 'Confirmar pacote',
         needsPreflight: 'Execute e aprove a pré-checagem antes de confirmar o pacote.',
         handoff:
-            'O protocolo exigiu ação manual no portal do tribunal. Confirme o pacote novamente para registrar o comprovante.',
+            'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
+        handoffNoForm:
+            'O protocolo não teve confirmação conclusiva ou exigiu ação manual: confira no tribunal antes de protocolar de novo.',
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
+        targetCourt: 'Tribunal de destino',
+        targetInstance: 'Instância',
+        courtCheckedBy: 'Conferência no tribunal por',
+        courtCheckedAt: 'Conferido em',
+        caseUnresolvedHandoff:
+            'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal. Confira no tribunal antes de protocolar de novo e regularize o pacote anterior antes de confirmar.',
+        openUnresolvedPackage: 'Abrir pacote pendente',
     },
     doubleCheck: {
         title: 'Conferência em 2ª pessoa',
@@ -179,6 +188,21 @@ export const filingText = {
         title: 'Protocolo e comprovante',
         description:
             'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',
+        descriptionNoForm:
+            'Após a confirmação do pacote, protocolo e comprovante são registrados nesta seção para arquivamento no Cofre.',
+        handoffDescription:
+            'Confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, informe o número e anexe o comprovante abaixo para arquivá-los no Cofre.',
+        handoffDescriptionNoForm: 'Confira no tribunal antes de protocolar de novo.',
+        submittingDescription:
+            'Envio em andamento. Esta página atualiza automaticamente; se o envio travar, o status será atualizado em até cerca de 5 minutos. Confira no tribunal antes de protocolar de novo.',
+        savedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
+            hasReceiptForm
+                ? `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`
+                : `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo.`,
+        unconfirmedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
+            hasReceiptForm
+                ? `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
+                : `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos antes de protocolar de novo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
@@ -202,6 +226,7 @@ export const filingText = {
         receipt: 'Comprovante (SHA-256)',
         empty: 'Nenhuma tentativa de protocolo registrada.',
         manual: 'Manual (portal do tribunal)',
+        system: 'Recuperação automática (sistema)',
     },
     cancel: {
         open: 'Cancelar pacote',
@@ -291,6 +316,67 @@ export function mimeLabel(mime: string): string {
     return MIME_LABELS[mime] ?? mime;
 }
 
+const ATTEMPT_ERROR_LABELS: Record<string, string> = {
+    submitting_stalled_timeout: 'Envio interrompido por tempo excedido',
+    submit_timeout: 'Tempo esgotado aguardando resposta do tribunal',
+    timeout_after_submit: 'Tempo esgotado após o envio ao tribunal',
+    connection_lost_after_submit: 'Conexão perdida após o envio ao tribunal',
+    unreadable_court_reply: 'Resposta do tribunal ilegível',
+    court_reply_too_large: 'Resposta do tribunal acima do limite',
+    missing_protocol_number: 'Tribunal respondeu sem número de protocolo',
+    protocol_encrypt_failed: 'Falha ao proteger o número de protocolo',
+    invalid_court_timestamp: 'Data do protocolo retornada pelo tribunal inválida',
+    receipt_storage_failed_after_submit: 'Protocolo recebido, mas falhou ao salvar o comprovante',
+    finalize_filed_failed_after_submit: 'Protocolo recebido, mas falhou ao concluir o registro',
+    late_reply_after_sweep: 'Resposta tardia do tribunal registrada para conferência',
+    late_reply_on_filed_package: 'Resposta tardia com outro protocolo em pacote já protocolado',
+    late_reply_confirmed_filed_protocol: 'Tribunal confirmou tardiamente o protocolo já registrado',
+    captcha_or_block: 'Bloqueio ou CAPTCHA no portal do tribunal',
+    court_rate_limited: 'Limite de envios ao tribunal atingido',
+    channel_disabled: 'Canal de protocolo desabilitado',
+    unsupported_court_endpoint: 'Tribunal sem endpoint MNI homologado',
+    unverified_court_endpoint: 'Endpoint do tribunal não verificado',
+    missing_active_credential: 'Nenhum certificado ativo disponível',
+    unsupported_credential_kind: 'Tipo de certificado não suportado neste canal',
+    missing_cloud_credential_ref: 'Credencial A3 em nuvem sem referência cadastrada',
+    credential_decrypt_failed: 'Falha ao ler o certificado no cofre',
+    audit_log_failed: 'Falha ao registrar trilha de auditoria',
+    cloud_a3_unconfigured: 'Certificado A3 em nuvem não disponível',
+    mni_soap_fault: 'Erro retornado pelo serviço MNI do tribunal',
+    mni_rejected_by_court: 'Tribunal recusou a manifestação no serviço MNI',
+    mni_http_server_error: 'Erro interno retornado pelo servidor do tribunal',
+    mni_http_client_error: 'Requisição recusada pelo servidor do tribunal',
+    mni_auth_rejected: 'Autenticação recusada pelo tribunal',
+    missing_court_receipt: 'Protocolo recebido, mas o comprovante retornado é inválido ou ausente',
+    initial_petition_unsupported: 'Petição inicial não suportada no protocolo automatizado',
+    instance_unknown: 'Instância do processo não informada',
+    instance_unsupported: 'Tribunal sem endpoint MNI para a instância deste processo',
+    case_on_appeal: 'Processo em grau recursal sem endpoint MNI homologado',
+    firm_a1_custody_disabled: 'Custódia de certificado A1 desabilitada para o escritório',
+    missing_main_petition: 'Pacote sem petição principal anexada',
+    attachment_secrecy_changed: 'Nível de sigilo de anexo alterado após a confirmação',
+    missing_receipt: 'Comprovante de protocolo ausente',
+    invalid_protocol_number: 'Número de protocolo inválido',
+    invalid_receipt_size: 'Comprovante acima do tamanho permitido',
+    invalid_receipt_mime: 'Formato de comprovante não suportado',
+    attachment_hash_mismatch: 'Anexo divergiu do hash confirmado',
+    a1_wrong_pin: 'Senha do certificado A1 incorreta',
+    a1_certificate_expired: 'Certificado A1 expirado',
+    a1_certificate_not_yet_valid: 'Certificado A1 ainda não vigente',
+    a1_not_icp_brasil: 'Certificado não pertence à cadeia ICP-Brasil',
+    a1_sign_failed: 'Falha ao assinar documento com certificado A1',
+    invalid_a1_certificate: 'Certificado A1 inválido',
+    invalid_mtls_identity: 'Falha ao montar identidade mTLS do certificado',
+};
+
+export function attemptErrorLabel(code: string | null | undefined): string {
+    if (!code) return filingText.unknown;
+    return ATTEMPT_ERROR_LABELS[code] ?? `Erro no protocolo (${code})`;
+}
+
 export function channelLabel(channel: string): string {
-    return channel === 'manual' ? filingText.attempts.manual : channel;
+    if (channel === 'manual') return filingText.attempts.manual;
+    if (channel === 'system') return filingText.attempts.system;
+    if (channel === 'pje_mni') return 'PJe MNI 2.2.2';
+    return channel;
 }

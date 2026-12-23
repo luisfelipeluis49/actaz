@@ -49,7 +49,8 @@ export const credentialsProps = (extra = {}) => ({
     can_enroll: true,
     credentials: [],
     usage_logs: [],
-    pje_mni_enabled: true,
+    cloud_a3_available: false,
+    pje_mni_enabled: false,
     pje_rpa_enabled: false,
     ...extra,
 });
@@ -65,9 +66,10 @@ export const actorCredential = (id, extra = {}) => ({
 });
 
 export const botFiling = (extra = {}) => ({
-    pje_mni_enabled: true,
-    pje_rpa_enabled: true,
-    actor_credentials: [actorCredential(41), actorCredential(42, { kind: 'a1_pfx', provider: 'a1_vault' })],
+    available_channels: ['pje_mni'],
+    cloud_a3_available: false,
+    actor_credentials: [actorCredential(42, { kind: 'a1_pfx', provider: 'a1_vault' })],
     preferred_channel: 'pje_mni',
+    unavailable_reason: null,
     ...extra,
 });

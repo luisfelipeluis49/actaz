@@ -8,7 +8,17 @@ use laravel::model::create;
 
 use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
 
+mod mni_transport;
 mod pje_filers;
+mod pre_launch_guards;
+mod pre_launch_reply;
+mod pre_launch_review_flow;
+mod pre_launch_review_reply;
+mod review_hardening;
+mod review_round2;
+mod review_round3_late;
+mod review_round3_locks;
+mod review_round3_recovery;
 mod revocation_and_lifecycle;
 mod vault_and_opt_in;
 
@@ -25,9 +35,20 @@ pub async fn setup_fixture(sealed: bool) -> laravel::Result<AutoFilingFixture> {
     let firm = seeded_firm().await?;
     let admin = seeded_user(ADMIN_EMAIL).await?;
     let lawyer = seeded_user(LAWYER_EMAIL).await?;
+    let legal_case = create_case_for(&firm, &admin, &lawyer, sealed).await?;
+    Ok(AutoFilingFixture {
+        firm,
+        admin,
+        lawyer,
+        legal_case,
+    })
+}
+
+pub async fn create_case_for(firm: &Firm, admin: &User, lawyer: &User, sealed: bool) -> laravel::Result<LegalCase> {
     let mut legal_case = create!(LegalCase::factory() {
         firm_id: firm.id,
         responsible_user_id: Some(lawyer.id),
+        instance: Some("first".to_string()),
     })
     .await?;
     let mut text = legal_case.text();
@@ -47,10 +68,15 @@ pub async fn setup_fixture(sealed: bool) -> laravel::Result<AutoFilingFixture> {
         })
         .await?;
     }
+    Ok(legal_case)
+}
+
+pub async fn fixture_with_new_case(fx: &AutoFilingFixture, sealed: bool) -> laravel::Result<AutoFilingFixture> {
+    let legal_case = create_case_for(&fx.firm, &fx.admin, &fx.lawyer, sealed).await?;
     Ok(AutoFilingFixture {
-        firm,
-        admin,
-        lawyer,
+        firm: fx.firm.clone(),
+        admin: fx.admin.clone(),
+        lawyer: fx.lawyer.clone(),
         legal_case,
     })
 }

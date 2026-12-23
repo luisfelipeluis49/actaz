@@ -18,6 +18,7 @@ interface Props {
     can_enroll: boolean;
     credentials: CredentialView[];
     usage_logs: UsageLogView[];
+    cloud_a3_available?: boolean;
     pje_mni_enabled: boolean;
     pje_rpa_enabled: boolean;
 }
@@ -54,7 +55,11 @@ export default function Index(props: Props) {
                 <div className="grid gap-6 lg:grid-cols-3">
                     <A1OptInCard custody={custody} />
                     <div className="lg:col-span-2">
-                        <EnrollSection canEnroll={props.can_enroll} a1Enabled={props.firm_a1_custody_enabled} />
+                        <EnrollSection
+                            canEnroll={props.can_enroll}
+                            a1Enabled={props.firm_a1_custody_enabled}
+                            cloudA3Available={Boolean(props.cloud_a3_available)}
+                        />
                     </div>
                 </div>
                 <CredentialsTable credentials={props.credentials} />

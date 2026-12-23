@@ -1,16 +1,25 @@
-//! PJe MNI 2.2.2/3.0 `CourtFiler` implementation with injectable transport and Cloud A3 / A1 auth (#359, ADR 0079).
+//! PJe MNI 2.2.2 `CourtFiler` implementation with official CNJ schema, in-memory Vault byte
+//! loading, SHA-256 verification, and injectable transport (#359, #436, ADR 0079).
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use laravel::time::Timestamp;
 
-use crate::models::FilingCredential;
 use crate::models::filing_credential::{
     ACTION_MNI_AUTH, ACTION_SIGNED_HASH, KIND_A1_PFX, KIND_CLOUD_A3, OUTCOME_DENIED, OUTCOME_ERROR, OUTCOME_OK,
 };
+use crate::models::{FilingCredential, Firm};
 use crate::services::court_filing::cloud_a3::CloudA3Signer;
 use crate::services::court_filing::credentials::{self, SecretBytes};
+use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
+use crate::services::court_filing::mni_endpoints::{
+    CourtInstance, mni_endpoint_entry_for_instance, mni_endpoint_for_court_instance,
+};
+use crate::services::court_filing::mni_schema::{
+    MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
+};
+use crate::services::court_filing::mni_vault::{A1SigningContext, load_verified_mni_documents};
 use crate::services::court_filing::rate_limiter::CourtFilingRateLimiter;
 use crate::services::court_filing::{BoxFuture, CourtFiler, CourtFilerError, FilingRequest, FilingSubmissionResult};
 
@@ -58,10 +67,32 @@ pub struct MniResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MniTransportError {
+    /// Error that certainly occurred before any request bytes left for the court.
+    PreSend { code: &'static str, retryable: bool },
+    /// Remote CAPTCHA, WAF block, HTTP 3xx/403, or unexpected second factor: never solved or retried.
     CaptchaOrBlock,
+    /// Remote tribunal rate limit (HTTP 429): never retried automatically.
     RateLimited,
+    /// Timeout after the request may have left: unclear whether the court received it.
     TimeoutAfterSubmit,
+    /// Network connection dropped after the request may have left.
+    ConnectionLost,
+    /// Reply arrived but could not be parsed as valid MNI 2.2.2 XML or valid receipt PDF.
+    UnreadableReply,
+    /// Reply exceeded the configured response size cap.
+    ResponseTooLarge,
+    /// Reply reported success without a protocol number (unclear result).
+    MissingProtocolNumber,
+    /// SOAP Fault, HTTP 5xx, or court rejection after sending: may mean the court processed the act.
     Fault(&'static str),
+    /// Any unclear/error reply that still carried a readable protocol number from the court (#457).
+    HandoffWithProtocol {
+        code: &'static str,
+        protocol_number: String,
+        protocol_unconfirmed: bool,
+        secondary_protocol: Option<String>,
+    },
+    /// Channel disabled before sending.
     Disabled,
 }
 
@@ -69,29 +100,9 @@ pub trait MniTransport: Send + Sync {
     fn send_manifestacao<'a>(
         &'a self,
         endpoint: &'a str,
-        soap_xml: &'a str,
+        soap_xml: &'a SecretBytes,
         client_auth: MniClientAuth,
     ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>>;
-}
-
-/// Config-gated live MNI transport (`PJE_MNI_ENABLED=false` by default). Never reaches the network in tests.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct LiveMniTransport;
-
-impl MniTransport for LiveMniTransport {
-    fn send_manifestacao<'a>(
-        &'a self,
-        _endpoint: &'a str,
-        _soap_xml: &'a str,
-        _client_auth: MniClientAuth,
-    ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>> {
-        Box::pin(async {
-            if !pje_mni_enabled() {
-                return Err(MniTransportError::Disabled);
-            }
-            Err(MniTransportError::Fault("mni_homologation_required"))
-        })
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -107,7 +118,7 @@ enum FakeMniOutcome {
     Error(MniTransportError),
 }
 
-/// Deterministic offline test double for `MniTransport`.
+/// Deterministic offline test double for `MniTransport`. Never reaches the network.
 pub struct FakeMniTransport {
     outcome: FakeMniOutcome,
     calls: Mutex<Vec<RecordedMniCall>>,
@@ -137,16 +148,15 @@ impl MniTransport for FakeMniTransport {
     fn send_manifestacao<'a>(
         &'a self,
         endpoint: &'a str,
-        soap_xml: &'a str,
+        soap_xml: &'a SecretBytes,
         client_auth: MniClientAuth,
     ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>> {
         let record = RecordedMniCall {
             endpoint: endpoint.to_string(),
-            soap_xml: soap_xml.to_string(),
+            soap_xml: soap_xml.as_str().unwrap_or_default().to_string(),
             auth_kind: client_auth.kind_label(),
         };
         let outcome = self.outcome.clone();
-        // `client_auth` (including any A1 SecretBytes) is dropped right here after inspecting its kind.
         drop(client_auth);
         Box::pin(async move {
             self.calls.lock().expect("fake mni transport lock").push(record);
@@ -163,7 +173,9 @@ pub struct PjeMniCourtFiler {
     credential_id: Option<i64>,
     transport: Arc<dyn MniTransport>,
     cloud_signer: Arc<dyn CloudA3Signer>,
+    cert_provider: Arc<dyn MniCertificateProvider>,
     rate_limiter: Arc<CourtFilingRateLimiter>,
+    test_endpoint_override: Option<&'static str>,
 }
 
 impl PjeMniCourtFiler {
@@ -179,23 +191,64 @@ impl PjeMniCourtFiler {
             credential_id,
             transport,
             cloud_signer,
+            cert_provider: Arc::new(IcpBrasilA1CertificateProvider),
             rate_limiter,
+            test_endpoint_override: None,
         }
     }
 
+    pub fn with_cert_provider(mut self, cert_provider: Arc<dyn MniCertificateProvider>) -> Self {
+        self.cert_provider = cert_provider;
+        self
+    }
+
+    /// Overrides the court endpoint strictly for offline tests (production always uses the
+    /// verified & homologated allowlist in `mni_endpoints`).
+    pub fn with_test_endpoint(mut self, endpoint: &'static str) -> Self {
+        self.test_endpoint_override = Some(endpoint);
+        self
+    }
+
+    fn resolve_endpoint(&self, request: &FilingRequest) -> Result<&'static str, CourtFilerError> {
+        let Some(instance) = CourtInstance::parse(request.case_instance.as_deref()) else {
+            return Err(CourtFilerError::validation("instance_unknown"));
+        };
+        let on_appeal = request.case_phase.as_deref().map(str::trim) == Some("appeal");
+        if on_appeal && instance == CourtInstance::First {
+            return Err(CourtFilerError::validation("case_on_appeal"));
+        }
+        if mni_endpoint_entry_for_instance(&request.court_code, instance).is_none() {
+            return Err(CourtFilerError::validation(
+                if on_appeal || instance != CourtInstance::First {
+                    "case_on_appeal"
+                } else {
+                    "instance_unsupported"
+                },
+            ));
+        }
+        if let Some(ep) = self.test_endpoint_override {
+            return Ok(ep);
+        }
+        mni_endpoint_for_court_instance(&request.court_code, Some(instance))
+    }
+
     async fn execute_submit(&self, request: &FilingRequest) -> Result<FilingSubmissionResult, CourtFilerError> {
+        if request.petition_kind == "peticao_inicial" {
+            return Err(CourtFilerError::validation("initial_petition_unsupported"));
+        }
         self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
-        let endpoint = mni_endpoint_for_court(&request.court_code)?;
+        let endpoint = self.resolve_endpoint(request)?;
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
-        let (auth, sig_b64) = self.build_auth(request, &credential).await?;
-        let soap_xml = build_mni_manifestacao_soap(request, sig_b64.as_deref());
+        let auth = self.build_auth(request, &credential).await?;
+        let soap_xml = self.build_verified_soap(request, &auth).await?;
         let resp = self
             .transport
             .send_manifestacao(endpoint, &soap_xml, auth)
             .await
             .map_err(map_transport_error)?;
+        drop(soap_xml);
         Ok(FilingSubmissionResult {
             protocol_number: resp.protocol_number,
             filed_at: resp.filed_at,
@@ -206,11 +259,38 @@ impl PjeMniCourtFiler {
         })
     }
 
+    async fn build_verified_soap(
+        &self,
+        request: &FilingRequest,
+        auth: &MniClientAuth,
+    ) -> Result<SecretBytes, CourtFilerError> {
+        let data_envio = format_mni_datetime(laravel::now().timestamp());
+        let signing = match auth {
+            MniClientAuth::A1Pfx { pfx, pin } => Some(A1SigningContext {
+                provider: self.cert_provider.as_ref(),
+                pfx,
+                pin,
+                signed_at_mni: &data_envio,
+            }),
+            MniClientAuth::CloudA3Signature { .. } => None,
+        };
+        let verified = load_verified_mni_documents(request, signing.as_ref()).await?;
+        let soap_xml = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
+            id_manifestante: verified.manifestante_id.as_deref(),
+            senha_manifestante: None,
+            numero_processo: &request.cnj_digits,
+            data_envio: &data_envio,
+            documents: &verified.documents,
+        });
+        drop(verified);
+        Ok(soap_xml)
+    }
+
     async fn build_auth(
         &self,
         request: &FilingRequest,
         credential: &FilingCredential,
-    ) -> Result<(MniClientAuth, Option<String>), CourtFilerError> {
+    ) -> Result<MniClientAuth, CourtFilerError> {
         match credential.kind.as_str() {
             KIND_CLOUD_A3 => self.auth_cloud_a3(request, credential).await,
             KIND_A1_PFX => self.auth_a1_pfx(request, credential).await,
@@ -222,7 +302,7 @@ impl PjeMniCourtFiler {
         &self,
         request: &FilingRequest,
         credential: &FilingCredential,
-    ) -> Result<(MniClientAuth, Option<String>), CourtFilerError> {
+    ) -> Result<MniClientAuth, CourtFilerError> {
         let Some(ref_enc) = credential.cloud_credential_ref_encrypted.as_ref() else {
             return Err(CourtFilerError::validation("missing_cloud_credential_ref"));
         };
@@ -234,12 +314,10 @@ impl PjeMniCourtFiler {
             Ok(sig) => {
                 self.log_usage(request, credential.id, ACTION_SIGNED_HASH, OUTCOME_OK)
                     .await?;
-                let sig_b64 = sig.signature_b64.clone();
-                let auth = MniClientAuth::CloudA3Signature {
+                Ok(MniClientAuth::CloudA3Signature {
                     provider: credential.provider.clone(),
                     signature_b64: sig.signature_b64,
-                };
-                Ok((auth, Some(sig_b64)))
+                })
             }
             Err(err) => {
                 let outcome = if err.code == "cloud_a3_denied" {
@@ -258,7 +336,16 @@ impl PjeMniCourtFiler {
         &self,
         request: &FilingRequest,
         credential: &FilingCredential,
-    ) -> Result<(MniClientAuth, Option<String>), CourtFilerError> {
+    ) -> Result<MniClientAuth, CourtFilerError> {
+        let firm = Firm::find(request.firm_id)
+            .await
+            .map_err(|_| CourtFilerError::failure("firm_lookup_failed", false))?
+            .ok_or_else(|| CourtFilerError::validation("firm_a1_custody_disabled"))?;
+        if !firm.court_filing_a1_custody_enabled {
+            self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_DENIED)
+                .await?;
+            return Err(CourtFilerError::validation("firm_a1_custody_disabled"));
+        }
         let Ok((pfx, pin)) = credentials::decrypt_a1_material(credential) else {
             self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_ERROR)
                 .await?;
@@ -266,7 +353,7 @@ impl PjeMniCourtFiler {
         };
         self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_OK)
             .await?;
-        Ok((MniClientAuth::A1Pfx { pfx, pin }, None))
+        Ok(MniClientAuth::A1Pfx { pfx, pin })
     }
 
     async fn log_usage(
@@ -295,6 +382,10 @@ impl CourtFiler for PjeMniCourtFiler {
         PJE_MNI_CHANNEL
     }
 
+    fn credential_id(&self) -> Option<i64> {
+        self.credential_id
+    }
+
     fn submit<'a>(
         &'a self,
         request: &'a FilingRequest,
@@ -303,86 +394,29 @@ impl CourtFiler for PjeMniCourtFiler {
     }
 }
 
-/// Builds a deterministic MNI 2.2.2/3.0 `entregarManifestacaoProcessual` SOAP/XML envelope.
-pub fn build_mni_manifestacao_soap(request: &FilingRequest, signature_b64: Option<&str>) -> String {
-    let mut docs_xml = String::new();
-    for att in &request.attachments {
-        docs_xml.push_str(&format!(
-            "<mni:documento ordem=\"{}\" tipoDocumento=\"{}\" mimetype=\"{}\" hash=\"{}\" tamanho=\"{}\"/>",
-            att.position,
-            xml_escape(&att.role),
-            xml_escape(&att.mime_type),
-            xml_escape(&att.document_sha256),
-            att.size_bytes
-        ));
-    }
-    let sig_xml = signature_b64
-        .map(|s| format!("<mni:assinaturaDetached>{}</mni:assinaturaDetached>", xml_escape(s)))
-        .unwrap_or_default();
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-         xmlns:mni=\"http://www.cnj.jus.br/servico-intercomunicacao-2.2.2/\">\
-         <soapenv:Body><mni:entregarManifestacaoProcessual>\
-         <mni:numeroProcesso>{}</mni:numeroProcesso>\
-         <mni:tribunal>{}</mni:tribunal>\
-         <mni:tipoManifestacao>{}</mni:tipoManifestacao>\
-         <mni:manifestoSha256>{}</mni:manifestoSha256>\
-         {}{}\
-         </mni:entregarManifestacaoProcessual></soapenv:Body></soapenv:Envelope>",
-        xml_escape(&request.cnj_digits),
-        xml_escape(&request.court_code),
-        xml_escape(&request.petition_kind),
-        xml_escape(&request.confirmation_sha256),
-        docs_xml,
-        sig_xml,
-    )
-}
-
-/// Static allowlist of known CNJ PJe court codes (`J.TR`) to explicit HTTPS MNI endpoints.
-/// Never interpolates user/DB input into hostnames or URLs.
-const PJE_MNI_ENDPOINTS: &[(&str, &str)] = &[
-    ("4.01", "https://pje1g.trf1.jus.br/pje/intercomunicacao"),
-    ("4.03", "https://pje1g.trf3.jus.br/pje/intercomunicacao"),
-    ("4.05", "https://pje.trf5.jus.br/pje/intercomunicacao"),
-    ("5.00", "https://pje.tst.jus.br/pje/intercomunicacao"),
-    ("5.01", "https://pje.trt1.jus.br/primeirograu/intercomunicacao"),
-    ("5.02", "https://pje.trt2.jus.br/primeirograu/intercomunicacao"),
-    ("5.03", "https://pje.trt3.jus.br/primeirograu/intercomunicacao"),
-    ("5.04", "https://pje.trt4.jus.br/primeirograu/intercomunicacao"),
-    ("5.15", "https://pje.trt15.jus.br/primeirograu/intercomunicacao"),
-    ("8.07", "https://pje.tjdft.jus.br/pje/intercomunicacao"),
-    ("8.13", "https://pje.tjmg.jus.br/pje/intercomunicacao"),
-    ("8.19", "https://tjrj.pje.jus.br/1g/intercomunicacao"),
-];
-
-pub fn mni_endpoint_for_court(court_code: &str) -> Result<&'static str, CourtFilerError> {
-    let trimmed = court_code.trim();
-    PJE_MNI_ENDPOINTS
-        .iter()
-        .find_map(|(code, url)| (*code == trimmed).then_some(*url))
-        .ok_or_else(|| CourtFilerError::handoff("unsupported_court_endpoint"))
-}
-
-fn map_transport_error(err: MniTransportError) -> CourtFilerError {
+/// Maps transport failures to `CourtFilerError`.
+///
+/// Safety rule (#436, #457, ADR 0079 §3.5): anything unclear after the request may have left
+/// (timeout, lost connection, unreadable/oversized reply, missing protocol, SOAP fault, block)
+/// MUST become `handoff_required` with `retryable = false`, never a retry, and MUST preserve
+/// any readable protocol number from the court reply.
+pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
     match err {
-        MniTransportError::CaptchaOrBlock => CourtFilerError::handoff("captcha_or_block"),
-        MniTransportError::RateLimited => CourtFilerError {
-            code: "court_rate_limited",
-            handoff_required: true,
-            retryable: true,
-        },
-        MniTransportError::TimeoutAfterSubmit => CourtFilerError::handoff("timeout_after_submit"),
+        MniTransportError::PreSend { code, retryable } => CourtFilerError::failure(code, retryable),
         MniTransportError::Disabled => CourtFilerError::validation("channel_disabled"),
-        MniTransportError::Fault(code) => CourtFilerError::failure(code, true),
+        MniTransportError::CaptchaOrBlock => CourtFilerError::handoff("captcha_or_block"),
+        MniTransportError::RateLimited => CourtFilerError::handoff("court_rate_limited"),
+        MniTransportError::TimeoutAfterSubmit => CourtFilerError::handoff("timeout_after_submit"),
+        MniTransportError::ConnectionLost => CourtFilerError::handoff("connection_lost_after_submit"),
+        MniTransportError::UnreadableReply => CourtFilerError::handoff("unreadable_court_reply"),
+        MniTransportError::ResponseTooLarge => CourtFilerError::handoff("court_reply_too_large"),
+        MniTransportError::MissingProtocolNumber => CourtFilerError::handoff("missing_protocol_number"),
+        MniTransportError::Fault(code) => CourtFilerError::handoff(code),
+        MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            protocol_unconfirmed,
+            secondary_protocol,
+        } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol),
     }
-}
-
-fn xml_escape(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }

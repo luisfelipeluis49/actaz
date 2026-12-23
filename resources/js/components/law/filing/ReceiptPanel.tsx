@@ -5,7 +5,14 @@ import { formatDateTime, filingText as t } from '../../../i18n/filingPackages';
 import { Button, buttonClasses, FormField, Input } from '../../ui';
 import { Detail, Notice, SectionCard } from '../../deadlines/surface';
 import type { PackageDetail } from './types';
-import { awaitingDoubleCheck, canFile, type FilingAccess, isReviewer, readyForReceipt } from './workflow';
+import {
+    awaitingDoubleCheck,
+    canRecordManualReceipt,
+    type FilingAccess,
+    isFlaggedProtocolRecovery,
+    isReviewer,
+    readyForManualReceipt,
+} from './workflow';
 
 type ReceiptData = { revision: string; protocol_number: string; filed_at: string; receipt: File | null };
 
@@ -15,7 +22,7 @@ const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 function useReceiptForm(pkg: PackageDetail) {
     const form = useForm<ReceiptData>({
         revision: String(pkg.revision),
-        protocol_number: '',
+        protocol_number: pkg.protocol_unconfirmed ? '' : (pkg.protocol_number ?? ''),
         filed_at: '',
         receipt: null,
     });
@@ -127,25 +134,56 @@ function FiledRecord({ pkg }: { pkg: PackageDetail }) {
     );
 }
 
-function Pending({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
+function Pending({
+    pkg,
+    access,
+    hasReceiptForm,
+}: {
+    pkg: PackageDetail;
+    access: FilingAccess;
+    hasReceiptForm: boolean;
+}) {
+    if (pkg.status !== 'filed' && pkg.protocol_number) {
+        return (
+            <Notice tone="warning" data-filing="handoff-protocol">
+                {pkg.protocol_unconfirmed
+                    ? t.receipt.unconfirmedProtocolNotice(pkg.protocol_number, hasReceiptForm)
+                    : t.receipt.savedProtocolNotice(pkg.protocol_number, hasReceiptForm)}
+            </Notice>
+        );
+    }
     if (awaitingDoubleCheck(pkg)) return <Notice tone="info">{t.receipt.waitingDouble}</Notice>;
-    if (readyForReceipt(pkg) && isReviewer(pkg, access))
+    if (readyForManualReceipt(pkg) && isReviewer(pkg, access))
         return <Notice tone="info">{t.receipt.reviewerBlocked}</Notice>;
     return null;
 }
 
-/** Assisted filing: the lawyer files on the court portal, then records the protocol number and receipt here. */
+function receiptDescription(pkg: PackageDetail, hasReceiptForm: boolean): string | undefined {
+    if (pkg.status === 'filed') return undefined;
+    if (pkg.status === 'submitting') return t.receipt.submittingDescription;
+    if (pkg.status === 'handoff_required' || pkg.handoff_requires_court_check || pkg.case_unresolved_handoff) {
+        return hasReceiptForm ? t.receipt.handoffDescription : t.receipt.handoffDescriptionNoForm;
+    }
+    return hasReceiptForm ? t.receipt.description : t.receipt.descriptionNoForm;
+}
+
+/** Assisted filing: records the protocol number and receipt in the Vault (also directly after handoff). */
 export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (pkg.status === 'cancelled') return null;
+    if (pkg.status === 'cancelled' && !isFlaggedProtocolRecovery(pkg)) return null;
+    const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard
             id="filing-receipt"
             title={t.receipt.title}
-            description={pkg.status === 'filed' ? undefined : t.receipt.description}
+            description={receiptDescription(pkg, hasReceiptForm)}
             className="space-y-4"
         >
-            {pkg.status === 'filed' ? <FiledRecord pkg={pkg} /> : <Pending pkg={pkg} access={access} />}
-            {canFile(pkg, access) && <ReceiptUploadForm pkg={pkg} />}
+            {pkg.status === 'filed' ? (
+                <FiledRecord pkg={pkg} />
+            ) : (
+                <Pending pkg={pkg} access={access} hasReceiptForm={hasReceiptForm} />
+            )}
+            {hasReceiptForm && <ReceiptUploadForm pkg={pkg} />}
         </SectionCard>
     );
 }

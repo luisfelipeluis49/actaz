@@ -25,14 +25,26 @@ const { default: ShowPage } = await bundle(
 );
 const h = React.createElement;
 
+let activeMount = null;
+
+async function resetMount() {
+    if (activeMount) {
+        await activeMount.unmount();
+        activeMount = null;
+    }
+}
+
 async function renderCredentials(extra = {}) {
+    await resetMount();
     installDom();
     const props = credentialsProps(extra);
     setPage({ url: '/erp/juridico/certificados', props: { auth: AUTH, ...props } });
-    return mount(h(CredentialsPage, props));
+    activeMount = await mount(h(CredentialsPage, props));
+    return activeMount;
 }
 
 async function renderShow(pkg = {}, extra = {}) {
+    await resetMount();
     installDom();
     const props = {
         firm: FIRM,
@@ -48,7 +60,8 @@ async function renderShow(pkg = {}, extra = {}) {
         ...extra,
     };
     setPage({ url: `/erp/juridico/peticionamento/${props.package.id}`, props: { auth: AUTH, ...props } });
-    return mount(h(ShowPage, props));
+    activeMount = await mount(h(ShowPage, props));
+    return activeMount;
 }
 
 const calls = () => globalThis.__INERTIA_CALLS__;
@@ -60,7 +73,12 @@ const openDialog = () => [...document.querySelectorAll('dialog')].find((d) => d.
 const submitOpen = () => act(() => openDialog().querySelector('form').requestSubmit());
 
 function setValue(element, value) {
-    const proto = element.tagName === 'SELECT' ? window.HTMLSelectElement : window.HTMLInputElement;
+    const proto =
+        element.tagName === 'SELECT'
+            ? window.HTMLSelectElement
+            : element.tagName === 'TEXTAREA'
+              ? window.HTMLTextAreaElement
+              : window.HTMLInputElement;
     Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(element, value);
     element.dispatchEvent(new window.Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
@@ -114,8 +132,18 @@ const CLOUD_FIELDS = {
     credential_ref: 'ref-abc',
 };
 
-await test('cloud A3: enrollment requires explicit consent and posts the signHash payload', async () => {
+await test('cloud A3: shown as unavailable by default and copy never promises live PJe filing', async () => {
     await renderCredentials();
+    assert.match(text('[data-enroll="cloud_a3"]') ?? '', /Indisponível no momento/);
+    assert.match(text('[data-cred="cloud-a3-unavailable"]') ?? '', /conta de integrador em um provedor/);
+    assert.equal(Boolean(buttonByText('Cadastrar A3 em nuvem')), false);
+    assert.match(document.body.textContent, /protocolo automatizado no PJe ainda não está disponível/i);
+    assert.match(document.body.textContent, /não serão usados até que o canal seja habilitado/i);
+    assert.match(document.body.textContent, /não será usado até que o canal seja habilitado/i);
+});
+
+await test('cloud A3: when available, enrollment requires explicit consent and posts the signHash payload', async () => {
+    await renderCredentials({ cloud_a3_available: true });
     assert.match(text('[data-enroll="cloud_a3"]') ?? '', /Recomendado/);
     await act(() => buttonByText('Cadastrar A3 em nuvem').click());
     const dialog = openDialog();
@@ -248,43 +276,326 @@ await test('usage trail: renders actions, outcomes and package links; empty stat
 
 const READY = { ...CONFIRMED, confirmed_by_user_id: ME, confirmed_by_name: 'Ana Souza' };
 
-await test('bot panel: channel and credential picker submit the fresh revision', async () => {
-    await renderShow(READY, { bot_filing: botFiling() });
+await test('bot panel: offers only runnable MNI channel and never offers browser channel', async () => {
+    await renderShow(READY, {
+        bot_filing: botFiling({ available_channels: ['pje_mni', 'pje_browser'] }),
+    });
     const panel = $('section[aria-labelledby="filing-bot"]');
     assert.ok(Boolean(panel));
-    assert.match(text('[data-filing="bot-guardrail"]') ?? '', /Nenhum CAPTCHA é resolvido automaticamente/);
-    assert.match(text('[data-filing="bot-channels"]') ?? '', /PJe MNI 2\.2\.2\/3\.0.*PJe Navegador Controlado/);
+    assert.match(text('[data-filing="bot-guardrail"]') ?? '', /confira no tribunal antes de tentar de novo/);
+    assert.match(text('[data-filing="bot-channels"]') ?? '', /PJe MNI 2\.2\.2/);
+    assert.doesNotMatch(panel.textContent, /Navegador Controlado/);
     const creds = $('[data-filing="bot-credentials"]');
-    assert.match(creds.querySelector('[data-credential-id="41"]')?.textContent ?? '', /Recomendado/);
     assert.match(creds.querySelector('[data-credential-id="42"]')?.textContent ?? '', /Opt-in/);
     const form = $('[data-filing="bot-form"]');
     assert.equal(form.querySelector('[name="channel"]').value, 'pje_mni');
-    await fill(form, { channel: 'pje_browser', credential_id: '42' });
     await act(() => buttonByText('Protocolar automaticamente').click());
     assert.deepEqual(calls(), [
         [
             'post',
             '/erp/juridico/peticionamento/5/protocolar-bot',
-            { channel: 'pje_browser', credential_id: 42, revision: 4 },
+            { channel: 'pje_mni', credential_id: 42, revision: 4 },
         ],
     ]);
     assert.ok(Boolean($('[data-filing="receipt-form"]')), 'assisted filing stays available below');
 });
 
-await test('bot panel: disabled channels and missing credentials point to assisted filing', async () => {
-    const bot = botFiling({ pje_mni_enabled: false, pje_rpa_enabled: false, actor_credentials: [] });
+await test('bot panel: unavailable channels explain assisted filing in plain text without offering automatic filing', async () => {
+    const bot = botFiling({ available_channels: [], actor_credentials: [] });
     await renderShow(READY, { bot_filing: bot });
-    assert.match(text('[data-filing="bot-disabled"]') ?? '', /Peticionamento Assistido abaixo/);
-    const missing = $('[data-filing="bot-no-credentials"]');
-    assert.equal(missing?.querySelector('a')?.getAttribute('href') ?? null, '/erp/juridico/certificados');
+    assert.match(text('[data-filing="bot-disabled"]') ?? '', /portal do tribunal.*Cofre/);
     assert.equal(Boolean($('[data-filing="bot-form"]')), false);
+    assert.equal(Boolean(buttonByText('Protocolar automaticamente')), false);
     await renderShow({ ...CONFIRMED, confirmed_by_user_id: OTHER }, { bot_filing: botFiling() });
     assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Súmula 115 STJ/);
     assert.equal(Boolean($('[data-filing="bot-form"]')), false);
-    await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(41)] }) });
+    await renderShow({}, { bot_filing: botFiling({ actor_credentials: [actorCredential(42, { kind: 'a1_pfx' })] }) });
     assert.match(text('section[aria-labelledby="filing-bot"]') ?? '', /Disponível depois da confirmação/);
+    await renderShow({ ...READY, status: 'submitting' }, { bot_filing: bot });
+    assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i);
+    assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
+    assert.equal(Boolean($('[data-filing="receipt-form"]')), false);
     await renderShow(READY);
     assert.equal(Boolean($('section[aria-labelledby="filing-bot"]')), false);
+});
+
+await test('court-check flag blocks re-filing cues with NO channels across confirmed, draft, and handoff_required', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+    for (const status of ['confirmed', 'draft', 'handoff_required']) {
+        await renderShow({ ...READY, status, handoff_requires_court_check: true }, { bot_filing: noChannels });
+        assert.match(document.body.textContent, /confira no tribunal antes de protocolar de novo/i, status);
+        assert.doesNotMatch(document.body.textContent, /protocole a petição/i, status);
+        assert.equal(Boolean($('[data-filing="bot-form"]')), false, status);
+        assert.ok(Boolean($('[data-filing="court-check-form"]')), `court check form on ${status}`);
+        if (status !== 'draft') {
+            assert.ok(Boolean($('[data-filing="receipt-form"]')), `receipt form on ${status}`);
+        }
+    }
+    for (const status of ['confirmed', 'draft', 'handoff_required']) {
+        await renderShow(
+            { ...READY, status, handoff_requires_court_check: true, protocol_number: 'MNI-SAVED-999' },
+            { bot_filing: noChannels },
+        );
+        assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-SAVED-999/, status);
+        assert.equal(Boolean($('[data-filing="court-check-form"]')), false, status);
+        assert.doesNotMatch(document.body.textContent, /protocole a petição/i, status);
+    }
+    assert.equal($('[data-filing="receipt-form"] [name="protocol_number"]').value, 'MNI-SAVED-999');
+});
+
+await test('court-check clearance on cancelled package, case-level handoff block, audit display, and system channel label', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+    await renderShow({ ...READY, status: 'cancelled', handoff_requires_court_check: true }, { bot_filing: noChannels });
+    const checkForm = $('[data-filing="court-check-form"]');
+    assert.ok(Boolean(checkForm));
+    await act(() => checkForm.querySelector('[name="confirmed_absent"]').click());
+    await act(() => checkForm.requestSubmit());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/peticionamento/5/confirmar-conferencia-tribunal',
+            { revision: 4, confirmed_absent: true },
+        ],
+    ]);
+
+    await renderShow(
+        {
+            ...READY,
+            status: 'ready_for_confirmation',
+            confirmed_at: null,
+            case_unresolved_handoff: { package_id: 99, status: 'cancelled', protocol_number: null },
+        },
+        { bot_filing: noChannels },
+    );
+    assert.ok(Boolean($('[data-filing="case-unresolved-handoff"]')));
+    assert.equal(Boolean($('[data-filing="confirm-form"]')), false);
+    assert.doesNotMatch(document.body.textContent, /protocole a petição/i);
+
+    await renderShow(
+        {
+            ...READY,
+            court_checked_by_user_id: ME,
+            court_checked_by_name: 'Ana Souza',
+            court_checked_at: '2026-12-22T18:30:00Z',
+        },
+        {
+            bot_filing: noChannels,
+            attempts: [
+                {
+                    id: 7,
+                    filer_channel: 'system',
+                    actor_user_id: null,
+                    actor_name: null,
+                    status: 'handoff_required',
+                    error_code: 'submitting_stalled_timeout',
+                    receipt_sha256: null,
+                    created_at: '2026-12-22T18:10:00Z',
+                },
+            ],
+        },
+    );
+    assert.match(text('[data-filing="court-check-record"]') ?? '', /Ana Souza.*22\/12\/2026 15:30/);
+    assert.match(text('[data-attempt-id="7"]') ?? '', /Recuperação automática \(sistema\)/);
+});
+
+await test('review round 3: hides cancel with saved protocol, allows legacy cancelled recovery, no abaixo without receipt form, own notice over other-package notice', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+
+    // Cancel button is hidden on flagged package with saved protocol; savedProtocolNotice drops "falha ao arquivar".
+    await renderShow(
+        { ...READY, status: 'handoff_required', handoff_requires_court_check: true, protocol_number: 'MNI-PROTO-1' },
+        { bot_filing: noChannels },
+    );
+    assert.equal(Boolean(buttonByText('Cancelar pacote')), false);
+    assert.doesNotMatch(text('[data-filing="handoff-protocol"]') ?? '', /falha ao arquivar/i);
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /anexe o comprovante abaixo/i);
+
+    // Legacy cancelled + flagged + saved protocol renders receipt form for recovery and hides court-check form.
+    await renderShow(
+        { ...READY, status: 'cancelled', handoff_requires_court_check: true, protocol_number: 'MNI-LEGACY-2' },
+        { bot_filing: noChannels },
+    );
+    assert.equal(Boolean(buttonByText('Cancelar pacote')), false);
+    assert.equal(Boolean($('[data-filing="court-check-form"]')), false);
+    assert.ok(Boolean($('[data-filing="receipt-form"]')));
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /MNI-LEGACY-2/);
+
+    // S4: draft + flagged + saved protocol renders receipt form for managers so two flagged packages never deadlock.
+    await renderShow(
+        { ...READY, status: 'draft', handoff_requires_court_check: true, protocol_number: 'MNI-DRAFT-3' },
+        { bot_filing: noChannels },
+    );
+    assert.ok(Boolean($('[data-filing="receipt-form"]')));
+
+    // When no receipt form is drawn (draft without protocol, or read-only), "abaixo" receipt cues never appear.
+    for (const [label, pkg, extra] of [
+        ['draft-flagged', { ...READY, status: 'draft', handoff_requires_court_check: true }, {}],
+        [
+            'draft-protocol-readonly',
+            { ...READY, status: 'draft', handoff_requires_court_check: true, protocol_number: 'MNI-DRAFT-3' },
+            { can_manage: false },
+        ],
+        [
+            'handoff-readonly',
+            { ...READY, status: 'handoff_required', handoff_requires_court_check: true, protocol_number: 'MNI-RO-4' },
+            { can_manage: false },
+        ],
+    ]) {
+        await renderShow(pkg, { bot_filing: noChannels, ...extra });
+        assert.equal(Boolean($('[data-filing="receipt-form"]')), false, label);
+        assert.doesNotMatch(document.body.textContent, /comprovante abaixo/i, label);
+    }
+
+    // When this package's own flag AND another package's handoff are both set, BotFilingPanel shows THIS package's notice above its own court-check form.
+    await renderShow(
+        {
+            ...READY,
+            status: 'handoff_required',
+            handoff_requires_court_check: true,
+            case_unresolved_handoff: { package_id: 99, status: 'handoff_required', protocol_number: null },
+        },
+        { bot_filing: noChannels },
+    );
+    assert.ok(Boolean($('[data-filing="court-check-form"]')));
+    assert.match(text('[data-filing="bot-handoff"]') ?? '', /envio anterior não teve confirmação conclusiva/i);
+    assert.doesNotMatch(text('[data-filing="bot-handoff"]') ?? '', /outro pacote/i);
+
+    // AttemptsPanel translates known error codes to pt-BR and formats unknown codes cleanly.
+    await renderShow(READY, {
+        bot_filing: noChannels,
+        attempts: [
+            {
+                id: 11,
+                filer_channel: 'pje_mni',
+                actor_user_id: ME,
+                actor_name: 'Ana Souza',
+                status: 'handoff_required',
+                error_code: 'late_reply_on_filed_package',
+                receipt_sha256: 'aabbccdd1122',
+                created_at: '2026-12-22T18:10:00Z',
+            },
+            {
+                id: 12,
+                filer_channel: 'pje_mni',
+                actor_user_id: ME,
+                actor_name: 'Ana Souza',
+                status: 'failed',
+                error_code: 'custom_tribunal_err_99',
+                receipt_sha256: null,
+                created_at: '2026-12-22T18:12:00Z',
+            },
+        ],
+    });
+    const knownRow = text('[data-attempt-id="11"]') ?? '';
+    assert.match(knownRow, /Resposta tardia com outro protocolo em pacote já protocolado/);
+    assert.doesNotMatch(knownRow, /late_reply_on_filed_package/);
+    const unknownRow = text('[data-attempt-id="12"]') ?? '';
+    assert.match(unknownRow, /Erro no protocolo \(custom_tribunal_err_99\)/);
+});
+
+await test('pre-launch refusals (#457): initial petition, unknown instance, and appeal explain assisted filing before confirm', async () => {
+    const draftPkg = { ...READY, status: 'draft', confirmed_at: null, confirmed_by_user_id: null };
+    const cases = [
+        ['initial_petition_unsupported', /Petição inicial.*dados básicos.*protocolo automatizado/i],
+        ['instance_unknown', /instância do processo.*não está informada/i],
+        ['case_on_appeal', /instância ou fase recursal/i],
+        ['instance_unsupported', /instância ou fase recursal/i],
+    ];
+    for (const [reason, pattern] of cases) {
+        await renderShow(draftPkg, {
+            bot_filing: botFiling({ available_channels: [], actor_credentials: [], unavailable_reason: reason }),
+        });
+        assert.match(text('[data-filing="bot-disabled"]') ?? '', pattern, reason);
+        assert.equal(Boolean($('[data-filing="bot-form"]')), false, reason);
+        assert.equal(Boolean(buttonByText('Protocolar automaticamente')), false, reason);
+    }
+});
+
+await test('pre-launch review (#458): unconfirmed protocol UI, submitting polling, and confirmation court+instance', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+
+    // Point 1: unconfirmed protocol never asserts "O tribunal retornou o protocolo", leaves receipt blank,
+    // allows cancel, and renders court-check form requiring a written reason.
+    await renderShow(
+        {
+            ...READY,
+            status: 'handoff_required',
+            handoff_requires_court_check: true,
+            protocol_number: 'UNCONF-987',
+            protocol_unconfirmed: true,
+        },
+        { bot_filing: noChannels },
+    );
+    assert.doesNotMatch(document.body.textContent, /O tribunal retornou o protocolo/i);
+    assert.match(text('[data-filing="bot-handoff"]') ?? '', /inconclusiva.*UNCONF-987.*não confirmado/i);
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /inconclusiva.*UNCONF-987.*não confirmado/i);
+    assert.equal($('[data-filing="receipt-form"] [name="protocol_number"]').value, '');
+    assert.ok(Boolean(buttonByText('Cancelar pacote')));
+    const form = $('[data-filing="court-check-form"]');
+    assert.ok(Boolean(form));
+    await act(() => form.querySelector('[name="confirmed_absent"]').click());
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), []);
+    assert.match(form.textContent, /justificativa por escrito/i);
+    await fill(form, { reason: 'Conferido nos autos do PJe: não há protocolo registrado.' });
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/peticionamento/5/confirmar-conferencia-tribunal',
+            {
+                revision: 4,
+                confirmed_absent: true,
+                reason: 'Conferido nos autos do PJe: não há protocolo registrado.',
+            },
+        ],
+    ]);
+
+    // Point 8: ConfirmationPanel displays target court and instance.
+    assert.match(text('[data-filing="confirmation-target"]') ?? '', /e-SAJ \(8\.26\)/);
+    assert.match(text('[data-filing="confirmation-target"]') ?? '', /1º grau/);
+
+    // Point 7: submitting polls via router.reload and stops when status leaves submitting.
+    let scheduledFn = null;
+    let cleared = 0;
+    const subMount = await renderShow({ ...READY, status: 'submitting' }, { bot_filing: noChannels });
+    assert.match(document.body.textContent, /5 minutos/i);
+    await subMount.unmount();
+    activeMount = null;
+    const origSet = window.setInterval;
+    const origClear = window.clearInterval;
+    window.setInterval = (fn) => {
+        scheduledFn = fn;
+        return 77;
+    };
+    window.clearInterval = () => {
+        cleared += 1;
+    };
+    try {
+        const mounted = await mount(
+            h(ShowPage, {
+                firm: FIRM,
+                package: detail({ ...READY, status: 'submitting' }),
+                court_profile: PROFILE,
+                linked_deadline: null,
+                attachments: [],
+                available_documents: DOCS,
+                attempts: [],
+                attachment_roles: ROLES,
+                can_manage: true,
+                can_double_check: false,
+                bot_filing: noChannels,
+            }),
+        );
+        assert.ok(typeof scheduledFn === 'function');
+        scheduledFn();
+        assert.ok(calls().some((c) => c[0] === 'reload'));
+        await act(() => mounted.unmount());
+        assert.ok(cleared >= 1);
+    } finally {
+        window.setInterval = origSet;
+        window.clearInterval = origClear;
+    }
 });
 
 await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {
@@ -314,4 +625,5 @@ await test('static scan: vault sources use semantic tokens and never render secr
         assert.doesNotMatch(source, PALETTE, file);
         assert.doesNotMatch(source, /pfx_ciphertext|pin_ciphertext|wrapped_dek/, file);
     }
+    await resetMount();
 });

@@ -13,8 +13,8 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
 use crate::models::filing_credential::{action_label, kind_label, provider_label, status_label};
 use crate::models::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy, User};
+use crate::services::court_filing::ChannelCapabilitySource;
 use crate::services::court_filing::credentials::{self, EnrollA1Input, EnrollCloudA3Input, MAX_PFX_BYTES, SecretBytes};
-use crate::services::court_filing::{pje_mni_enabled, pje_rpa_enabled};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -76,11 +76,15 @@ struct UsageLogView {
     created_at: Timestamp,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    caps: Inject<dyn ChannelCapabilitySource>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FilingCredentialPolicy::view_any, &ctx.firm.id).await?;
     let is_admin = FilingCredentialPolicy::manage_a1_opt_in(&user, &ctx.firm).await;
     let can_enroll = FilingCredentialPolicy::enroll(&user, &ctx.firm.id).await;
+    let cap = caps.capabilities("", &ctx.firm);
 
     let raw_creds = load_credentials(ctx.firm.id, user.id, is_admin).await?;
     let raw_logs = load_usage_logs(ctx.firm.id, user.id, is_admin).await?;
@@ -98,8 +102,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             can_enroll => can_enroll,
             credentials => credentials,
             usage_logs => usage_logs,
-            pje_mni_enabled => pje_mni_enabled(),
-            pje_rpa_enabled => pje_rpa_enabled(),
+            cloud_a3_available => cap.cloud_a3_available,
+            pje_mni_enabled => cap.mni_switch_on && cap.mni_implemented,
+            pje_rpa_enabled => cap.browser_implemented,
         },
     )
     .without_ssr()
@@ -123,10 +128,17 @@ pub async fn update_a1_opt_in(
 
 pub async fn enroll_cloud_a3(
     Authenticated(user): Authenticated<User>,
+    caps: Inject<dyn ChannelCapabilitySource>,
     Valid(input): Valid<EnrollCloudA3Request>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FilingCredentialPolicy::enroll, &ctx.firm.id).await?;
+    if !caps.capabilities("", &ctx.firm).cloud_a3_available {
+        return Err(invalid(
+            "provider",
+            "Certificado A3 em nuvem ainda não está disponível porque exige conta de integrador em um provedor credenciado.",
+        ));
+    }
     let expires_at = parse_optional_timestamp(input.expires_at.as_deref())?;
 
     credentials::enroll_cloud_a3(

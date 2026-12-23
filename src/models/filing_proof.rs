@@ -109,6 +109,27 @@ fn validated_proof_mime(bytes: &[u8]) -> laravel::Result<String> {
     Ok(mime)
 }
 
+fn build_proof_row(
+    bytes: &[u8],
+    protocol_number: String,
+    filed_at: Timestamp,
+    sealed: bool,
+) -> laravel::Result<ProofRow> {
+    let mime = validated_proof_mime(bytes)?;
+    Ok(ProofRow {
+        protocol_number: if sealed {
+            crypt::encrypt_string(&protocol_number)?
+        } else {
+            protocol_number
+        },
+        filed_at,
+        size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+        mime,
+        sha256: hex::encode(sha2::Sha256::digest(bytes)),
+        sealed,
+    })
+}
+
 /// Inserts the proof row and its Vault document in one transaction; returns the proof id.
 async fn insert_proof(
     deadline: &Deadline,
@@ -166,33 +187,37 @@ impl FilingProof {
         actor: &User,
         new: NewFilingProof,
     ) -> laravel::Result<FilingProof> {
+        Self::store_with_upload_timeout(deadline, legal_case, actor, new, None).await
+    }
+
+    /// Stores the upload in the Vault, optionally bounding ONLY the object-storage upload so a
+    /// timeout never cancels an open database query or transaction (#436).
+    pub async fn store_with_upload_timeout(
+        deadline: &Deadline,
+        legal_case: &LegalCase,
+        actor: &User,
+        new: NewFilingProof,
+        upload_timeout: Option<std::time::Duration>,
+    ) -> laravel::Result<FilingProof> {
         let NewFilingProof {
             bytes,
             protocol_number,
             filed_at,
         } = new;
-        let mime = validated_proof_mime(&bytes)?;
-        let sealed = legal_case.is_sealed;
-        let row = ProofRow {
-            protocol_number: if sealed {
-                crypt::encrypt_string(&protocol_number)?
-            } else {
-                protocol_number
-            },
-            filed_at,
-            size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-            mime,
-            sha256: hex::encode(sha2::Sha256::digest(&bytes)),
-            sealed,
-        };
+        let row = build_proof_row(&bytes, protocol_number, filed_at, legal_case.is_sealed)?;
         let document_id = vault::reserve_document_id().await?;
-        let prepared = Box::pin(vault::prepare_document(
+        let upload = Box::pin(vault::prepare_document(
             deadline.firm_id,
             document_id,
             "Comprovante de protocolo",
             bytes,
-        ))
-        .await?;
+        ));
+        let prepared = match upload_timeout {
+            Some(limit) => tokio::time::timeout(limit, upload)
+                .await
+                .map_err(|_| laravel::abort_with(504, "Tempo esgotado ao arquivar o comprovante de protocolo."))??,
+            None => upload.await?,
+        };
         let inserted = Box::pin(insert_proof(deadline, legal_case, actor, &prepared, &row)).await;
         if inserted.is_err() {
             let _ = vault::discard_object(&prepared.storage_path).await;

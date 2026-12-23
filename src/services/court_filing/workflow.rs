@@ -8,8 +8,9 @@ use crate::models::filing_package::{
     ATTACHMENT_ROLES, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_DRAFT, STATUS_READY_FOR_CONFIRMATION,
 };
 use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, LegalCase, User};
-use crate::services::court_filing::checklist::{compute_manifest_sha256, evaluate_preflight};
+use crate::services::court_filing::checklist::{compute_confirmed_manifest_sha256, evaluate_preflight};
 
+use super::workflow_guards::{load_confirmed_attachments_tx, lock_case_and_package_checking_blockers_tx};
 use super::workflow_helpers::{
     check_revision, classify_cnj_fields, ensure_confirmable, insert_attachment_row, insert_package_row,
     invalidate_confirmation, load_attachable_document, load_preflight_attachments, lock_package, log_package_event,
@@ -17,7 +18,12 @@ use super::workflow_helpers::{
     reject_submitting, reject_terminal, resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
-pub use super::workflow_submit::{SubmitOutcome, submit_filing};
+pub use super::workflow_detached::{submit_filing_detached, submit_filing_detached_with_storage};
+pub use super::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
+pub use super::workflow_submit::{
+    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitOutcome, submit_filing, submit_filing_with_storage,
+    submit_filing_with_timeout, submit_filing_with_timeouts,
+};
 
 pub struct CreatePackageInput {
     pub title: String,
@@ -219,6 +225,7 @@ pub async fn confirm_package(
         confirm_package_tx(
             tx,
             package.firm_id,
+            package.legal_case_id,
             package.id,
             actor.id,
             expected_revision,
@@ -242,20 +249,42 @@ pub async fn confirm_package(
 async fn confirm_package_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
+    legal_case_id: i64,
     package_id: i64,
     actor_id: i64,
     expected_revision: i64,
     double_check_override: Option<bool>,
 ) -> laravel::Result<(String, bool)> {
-    let locked = lock_package(tx, firm_id, package_id).await?;
+    let (case_state, locked) =
+        lock_case_and_package_checking_blockers_tx(tx, firm_id, legal_case_id, package_id).await?;
     reject_terminal(&locked)?;
     reject_submitting(&locked)?;
     check_revision(&locked, expected_revision)?;
     ensure_confirmable(&locked)?;
     let cnj_digits = parse_package_cnj_digits(&locked)?;
-    let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
-    let manifest = compute_manifest_sha256(&cnj_digits, &locked.court_code, &locked.petition_kind, &attachments);
+    let confirmed = load_confirmed_attachments_tx(tx, locked.firm_id, locked.id, false).await?;
+    let manifest = compute_confirmed_manifest_sha256(
+        &cnj_digits,
+        &locked.court_code,
+        &locked.petition_kind,
+        case_state.effective_sealed(),
+        &case_state.confidentiality_level,
+        case_state.instance.as_deref(),
+        &confirmed.inputs,
+    );
     let require_double = locked.double_check_required || double_check_override.unwrap_or(false);
+    update_confirmed_row_tx(tx, locked.firm_id, locked.id, actor_id, &manifest, require_double).await?;
+    Ok((manifest, require_double))
+}
+
+async fn update_confirmed_row_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    package_id: i64,
+    actor_id: i64,
+    manifest: &str,
+    require_double: bool,
+) -> laravel::Result<()> {
     tx.query(
         "UPDATE filing_packages
          SET status = $1, confirmed_by_user_id = $2, confirmed_at = NOW(),
@@ -266,13 +295,13 @@ async fn confirm_package_tx(
     )
     .bind(STATUS_CONFIRMED)
     .bind(actor_id)
-    .bind(&manifest)
+    .bind(manifest)
     .bind(require_double)
-    .bind(locked.firm_id)
-    .bind(locked.id)
+    .bind(firm_id)
+    .bind(package_id)
     .update()
     .await?;
-    Ok((manifest, require_double))
+    Ok(())
 }
 
 pub async fn double_check_package(
@@ -354,6 +383,12 @@ pub async fn cancel_package(
         reject_terminal(&locked)?;
         reject_submitting(&locked)?;
         check_revision(&locked, expected_revision)?;
+        if locked.handoff_requires_court_check && locked.protocol_number_encrypted.is_some() && !locked.protocol_unconfirmed {
+            return Err(invalid(
+                "status",
+                "Este pacote já recebeu um número de protocolo confirmado pelo tribunal e não pode ser cancelado. Confira no tribunal e registre o comprovante manualmente.",
+            ));
+        }
         tx.query("UPDATE filing_packages SET status = $1, revision = revision + 1, updated_at = NOW() WHERE firm_id = $2 AND id = $3")
             .bind(STATUS_CANCELLED)
             .bind(locked.firm_id)

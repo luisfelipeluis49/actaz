@@ -13,11 +13,11 @@ use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{FilingPackage, FilingPackagePolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
-    AttachDocumentInput, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, LiveBrowserFilingRunner,
-    LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PJE_BROWSER_CHANNEL, PJE_MNI_CHANNEL, PjeBrowserCourtFiler,
-    PjeMniCourtFiler, SubmitOutcome, attach_document, cancel_package, confirm_package, create_package,
-    double_check_package, pje_mni_enabled, pje_rpa_enabled, remove_attachment, run_preflight, shared_rate_limiter,
-    submit_filing,
+    AttachDocumentInput, ChannelCapabilitySource, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, FilingTarget,
+    LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document,
+    cancel_package, confirm_package, create_package, double_check_package, ensure_channel_runnable,
+    ensure_credential_runnable, record_handoff_court_check_with_reason, remove_attachment, run_preflight,
+    runnable_channels_for_package, shared_rate_limiter, submit_filing, submit_filing_detached,
 };
 
 #[laravel::input]
@@ -61,6 +61,14 @@ pub struct SubmitBotInput {
     pub channel: String,
     pub credential_id: Option<i64>,
     pub revision: i64,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ConfirmCourtCheckInput {
+    pub revision: i64,
+    pub confirmed_absent: bool,
+    pub reason: Option<String>,
 }
 
 pub async fn store(
@@ -220,58 +228,40 @@ pub async fn submit(
 pub async fn submit_bot(
     Authenticated(user): Authenticated<User>,
     Params(package_id): Params<i64>,
+    caps: Inject<dyn ChannelCapabilitySource>,
     Valid(input): Valid<SubmitBotInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
-    enforce_pje_court_system(&package)?;
-    let channel = validate_bot_channel(input.channel.trim())?;
-    enforce_signer_ownership(&package, &user)?;
+    let target = FilingTarget::from_package_and_case(&package, &legal_case);
+    let availability = runnable_channels_for_package(&target, &ctx.firm, user.id, &*caps).await?;
+    let _channel = ensure_channel_runnable(&availability, input.channel.trim())?;
+    enforce_bot_preconditions(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
-    let filer = build_bot_filer(channel, user.id, credential.id);
-
-    let outcome = Box::pin(submit_filing(
-        &package,
-        &legal_case,
-        &user,
+    ensure_credential_runnable(&availability, &credential)?;
+    let filer = build_mni_filer(user.id, credential.id);
+    let outcome = Box::pin(submit_filing_detached(
+        package,
+        legal_case,
+        user,
         input.revision,
         None,
-        filer.as_ref(),
+        filer,
     ))
     .await?;
 
     Ok(submit_redirect(package_id, &outcome))
 }
 
-fn enforce_pje_court_system(package: &FilingPackage) -> laravel::Result<()> {
-    if !matches!(package.court_system.as_str(), "pje" | "pje_mni") {
+fn enforce_bot_preconditions(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
+    if package.handoff_requires_court_check {
         return Err(invalid(
-            "court_system",
-            "Protocolo automático disponível apenas para processos em tribunais PJe.",
+            "handoff",
+            "Houve tentativa anterior sem confirmação conclusiva. Registre que você conferiu no tribunal e não encontrou o protocolo antes de enviar automaticamente de novo.",
         ));
     }
-    Ok(())
-}
-
-fn validate_bot_channel(channel: &str) -> laravel::Result<&'static str> {
-    match channel {
-        PJE_MNI_CHANNEL if pje_mni_enabled() => Ok(PJE_MNI_CHANNEL),
-        PJE_MNI_CHANNEL => Err(invalid(
-            "channel",
-            "O canal PJe MNI não está habilitado neste ambiente.",
-        )),
-        PJE_BROWSER_CHANNEL if pje_rpa_enabled() => Ok(PJE_BROWSER_CHANNEL),
-        PJE_BROWSER_CHANNEL => Err(invalid(
-            "channel",
-            "O canal PJe RPA (navegador controlado) não está habilitado neste ambiente.",
-        )),
-        _ => Err(invalid("channel", "Canal de protocolo automatizado inválido.")),
-    }
-}
-
-fn enforce_signer_ownership(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
     if package.confirmed_by_user_id != Some(actor.id) {
         return Err(laravel::abort_with(
             403,
@@ -281,22 +271,35 @@ fn enforce_signer_ownership(package: &FilingPackage, actor: &User) -> laravel::R
     Ok(())
 }
 
-fn build_bot_filer(channel: &'static str, actor_id: i64, credential_id: i64) -> Box<dyn CourtFiler> {
-    if channel == PJE_MNI_CHANNEL {
-        return Box::new(PjeMniCourtFiler::new(
-            actor_id,
-            Some(credential_id),
-            Arc::new(LiveMniTransport),
-            Arc::new(DisabledCloudA3Signer),
-            shared_rate_limiter(),
-        ));
-    }
-    Box::new(PjeBrowserCourtFiler::new(
+fn build_mni_filer(actor_id: i64, credential_id: i64) -> Arc<dyn CourtFiler> {
+    Arc::new(PjeMniCourtFiler::new(
         actor_id,
         Some(credential_id),
-        Arc::new(LiveBrowserFilingRunner),
+        Arc::new(LiveMniTransport::default()),
+        Arc::new(DisabledCloudA3Signer),
         shared_rate_limiter(),
     ))
+}
+
+pub async fn confirm_court_check(
+    Authenticated(user): Authenticated<User>,
+    Params(package_id): Params<i64>,
+    Valid(input): Valid<ConfirmCourtCheckInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (package, _legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
+    user.authorize(FilingPackagePolicy::manage, &package).await?;
+
+    record_handoff_court_check_with_reason(
+        &package,
+        &user,
+        input.revision,
+        input.confirmed_absent,
+        input.reason.as_deref(),
+    )
+    .await?;
+    Ok(Redirect::to(format!("/erp/juridico/peticionamento/{package_id}"))
+        .with("status", "Conferência no tribunal registrada."))
 }
 
 pub async fn cancel(
@@ -342,12 +345,47 @@ fn parse_filed_at(fields: &HashMap<String, String>) -> laravel::Result<laravel::
 fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
     let redirect = Redirect::to(format!("/erp/juridico/peticionamento/{package_id}"));
     match outcome {
+        SubmitOutcome::Filed {
+            manifest_drifted: true,
+            ..
+        } => redirect.with(
+            "status",
+            "Protocolo registrado e comprovante arquivado no Cofre. O conteúdo ou o sigilo do pacote diferia da confirmação original; a divergência foi registrada na auditoria.",
+        ),
         SubmitOutcome::Filed { .. } => {
             redirect.with("status", "Protocolo registrado e comprovante arquivado no Cofre.")
         }
-        SubmitOutcome::HandoffRequired { .. } => {
-            redirect.with("warning", "Ação manual necessária no portal do tribunal.")
-        }
+        SubmitOutcome::HandoffRequired {
+            package,
+            secondary_protocol: Some(second),
+            ..
+        } => redirect.with("warning", dual_protocol_warning(package, second)),
+        SubmitOutcome::HandoffRequired { .. } => redirect.with(
+            "warning",
+            "Ação manual necessária: confira no tribunal antes de tentar de novo.",
+        ),
+        SubmitOutcome::AlreadyFiledLateReply {
+            matches_existing: true,
+            ..
+        } => redirect.with("status", "O tribunal confirmou o protocolo já registrado para este pacote."),
+        SubmitOutcome::AlreadyFiledLateReply {
+            matches_existing: false,
+            ..
+        } => redirect.with(
+            "warning",
+            "Atenção: o tribunal respondeu tardiamente com outro protocolo para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade.",
+        ),
         SubmitOutcome::Failed { .. } => redirect.with("warning", "Não foi possível concluir o protocolo."),
+    }
+}
+
+fn dual_protocol_warning(package: &FilingPackage, second: &str) -> String {
+    match package.protocol_number_text() {
+        Some(first) => format!(
+            "Atenção: a resposta do tribunal foi inconclusiva e citou dois números diferentes ({first} e {second}). Confira nos autos antes de tentar de novo."
+        ),
+        None => format!(
+            "Atenção: a resposta do tribunal foi inconclusiva e citou o número {second}. Confira nos autos antes de tentar de novo."
+        ),
     }
 }
