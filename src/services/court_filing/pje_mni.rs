@@ -17,9 +17,9 @@ use crate::services::court_filing::mni_endpoints::{
     CourtInstance, mni_endpoint_entry_for_instance, mni_endpoint_for_court_instance,
 };
 use crate::services::court_filing::mni_schema::{
-    MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
+    OwnedMniManifestacaoRequest, build_entregar_manifestacao_soap_async, format_mni_datetime,
 };
-use crate::services::court_filing::mni_vault::{A1SigningContext, load_verified_mni_documents};
+use crate::services::court_filing::mni_vault::{A1SigningContext, load_verified_mni_documents, shared_large_send_gate};
 use crate::services::court_filing::rate_limiter::CourtFilingRateLimiter;
 use crate::services::court_filing::{BoxFuture, CourtFiler, CourtFilerError, FilingRequest, FilingSubmissionResult};
 
@@ -244,6 +244,11 @@ impl PjeMniCourtFiler {
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
+        let total_bytes: i64 = request
+            .attachments
+            .iter()
+            .fold(0i64, |acc, a| acc.saturating_add(a.size_bytes.max(0)));
+        let _large_send_permit = shared_large_send_gate().acquire_if_large(total_bytes).await?;
         let auth = self.build_auth(request, &credential).await?;
         let soap_xml = self.build_verified_soap(request, &auth).await?;
         let case_sealed = request.case_is_sealed || request.case_confidentiality_level == LEVEL_SIGILOSO;
@@ -285,15 +290,15 @@ impl PjeMniCourtFiler {
             MniClientAuth::CloudA3Signature { .. } => None,
         };
         let verified = load_verified_mni_documents(request, signing.as_ref()).await?;
-        let soap_xml = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
-            id_manifestante: verified.manifestante_id.as_deref(),
+        build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
+            id_manifestante: verified.manifestante_id,
             senha_manifestante: None,
-            numero_processo: &request.cnj_digits,
-            data_envio: &data_envio,
-            documents: &verified.documents,
-        });
-        drop(verified);
-        Ok(soap_xml)
+            numero_processo: request.cnj_digits.clone(),
+            data_envio,
+            documents: verified.documents,
+        })
+        .await
+        .map_err(|code| CourtFilerError::failure(code, false))
     }
 
     async fn build_auth(

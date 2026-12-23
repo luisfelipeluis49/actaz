@@ -62,7 +62,10 @@ impl MniCertificateProvider for IcpBrasilA1CertificateProvider {
     ) -> BoxFuture<'a, Result<Option<reqwest::Identity>, &'static str>> {
         Box::pin(async move {
             let cert = open_a1_certificate(pfx, pin).await?;
-            let identity = build_reqwest_identity(&cert).map_err(map_certificate_error)?;
+            let identity = tokio::task::spawn_blocking(move || build_reqwest_identity(&cert))
+                .await
+                .map_err(|_| "invalid_mtls_identity")?
+                .map_err(map_certificate_error)?;
             Ok(Some(identity))
         })
     }
@@ -76,24 +79,38 @@ impl MniCertificateProvider for IcpBrasilA1CertificateProvider {
     ) -> BoxFuture<'a, Result<SignedA1Batch, &'static str>> {
         Box::pin(async move {
             let cert = open_a1_certificate(pfx, pin).await?;
-            let cert_chain_pem = encode_cert_chain_pem(&cert);
-            let manifestante_id = Some(cert.info().tax_id.digits().to_string());
-            let mut signatures = Vec::with_capacity(documents.len());
-            for bytes in documents {
-                let cms_der = sign_cms_detached(&cert, bytes).map_err(map_certificate_error)?;
-                signatures.push(DetachedDocumentSignature {
-                    signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
-                    algorithm: "SHA256withRSA".to_string(),
-                    signed_at_mni: signed_at_mni.to_string(),
-                    cert_chain_pem: cert_chain_pem.clone(),
-                });
-            }
-            Ok(SignedA1Batch {
-                manifestante_id,
-                signatures,
-            })
+            let docs_owned: Vec<SecretBytes> = documents.iter().map(|b| SecretBytes::new(b.to_vec())).collect();
+            let signed_at = signed_at_mni.to_string();
+            tokio::task::spawn_blocking(move || sign_documents_blocking(cert, docs_owned, signed_at))
+                .await
+                .map_err(|_| "a1_sign_failed")?
         })
     }
+}
+
+fn sign_documents_blocking(
+    cert: LoadedA1Certificate,
+    documents: Vec<SecretBytes>,
+    signed_at_mni: String,
+) -> Result<SignedA1Batch, &'static str> {
+    let cert_chain_pem = encode_cert_chain_pem(&cert);
+    let manifestante_id = Some(cert.info().tax_id.digits().to_string());
+    let mut signatures = Vec::with_capacity(documents.len());
+    for doc in &documents {
+        let cms_der = sign_cms_detached(&cert, doc.as_slice()).map_err(map_certificate_error)?;
+        signatures.push(DetachedDocumentSignature {
+            signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
+            algorithm: "SHA256withRSA".to_string(),
+            signed_at_mni: signed_at_mni.clone(),
+            cert_chain_pem: cert_chain_pem.clone(),
+        });
+    }
+    drop(documents);
+    drop(cert);
+    Ok(SignedA1Batch {
+        manifestante_id,
+        signatures,
+    })
 }
 
 async fn open_a1_certificate(pfx: &SecretBytes, pin: &SecretBytes) -> Result<LoadedA1Certificate, &'static str> {

@@ -22,7 +22,7 @@ use crate::services::court_filing::mni_endpoints::{
     CourtInstance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
 };
 use crate::services::court_filing::mni_schema::{
-    MniDocumentPayload, MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
+    MniDocumentPayload, OwnedMniManifestacaoRequest, build_entregar_manifestacao_soap_async, format_mni_datetime,
     tpu_document_code,
 };
 use crate::services::court_filing::mni_transport::LiveMniTransport;
@@ -138,13 +138,15 @@ async fn build_synthetic_homologation_soap(
         signature: batch.signatures.into_iter().next(),
     };
     let cnj = synthetic_homologation_cnj(court_code);
-    Ok(build_entregar_manifestacao_soap(&MniManifestacaoRequest {
-        id_manifestante: batch.manifestante_id.as_deref(),
+    build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
+        id_manifestante: batch.manifestante_id,
         senha_manifestante: None,
-        numero_processo: &cnj,
-        data_envio: &data_envio,
-        documents: &[doc],
-    }))
+        numero_processo: cnj,
+        data_envio,
+        documents: vec![doc],
+    })
+    .await
+    .map_err(|code| invalid("homologation", &format!("Falha ao montar envelope MNI ({code}).")))
 }
 
 /// Builds a 20-digit synthetic CNJ number strictly for homologation probes (`0000000DD2026JTR0000`).
