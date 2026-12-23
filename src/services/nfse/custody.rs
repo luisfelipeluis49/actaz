@@ -251,33 +251,89 @@ pub async fn list_firm_certificates(firm_id: i64) -> laravel::Result<Vec<FirmCer
 pub async fn active_certificate_summary(firm_id: i64) -> laravel::Result<Option<FirmCertificateSummary>> {
     let now = laravel::now().timestamp();
     db::query!(
-        "SELECT id, label, subject_cn, cnpj, issuer_cn, serial_number,
-                not_before::text AS not_before, expires_at::text AS expires_at, status
-         FROM firm_certificates
-         WHERE firm_id = {firm_id} AND status = 'active' AND expires_at > {now}
-         ORDER BY created_at DESC, id DESC LIMIT 1"
+        "SELECT fc.id, fc.label, fc.subject_cn, fc.cnpj, fc.issuer_cn, fc.serial_number,
+                fc.not_before::text AS not_before, fc.expires_at::text AS expires_at, fc.status
+         FROM firm_certificates fc
+         JOIN firms f ON f.id = fc.firm_id
+         WHERE fc.firm_id = {firm_id} AND f.nfse_cert_custody_enabled = TRUE
+           AND fc.status = 'active' AND fc.expires_at > {now}
+         ORDER BY fc.created_at DESC, fc.id DESC LIMIT 1"
     )
     .select_one_as::<FirmCertificateSummary>()
     .await
 }
 
 /// Ephemerally decrypts and unlocks the firm's active e-CNPJ A1 certificate into memory.
+/// Enforces `firms.nfse_cert_custody_enabled = TRUE` (M3).
 pub async fn load_active_firm_certificate(firm_id: i64) -> laravel::Result<(i64, String, LoadedA1Certificate)> {
+    load_firm_certificate_filtered(firm_id, None).await
+}
+
+/// Loads the firm's active e-CNPJ A1 certificate strictly matching `expected_cnpj` (M2 + M3).
+pub async fn load_firm_certificate_for_cnpj(
+    firm_id: i64,
+    expected_cnpj: &str,
+) -> laravel::Result<(i64, String, LoadedA1Certificate)> {
+    load_firm_certificate_filtered(firm_id, Some(expected_cnpj)).await
+}
+
+async fn load_firm_certificate_filtered(
+    firm_id: i64,
+    expected_cnpj: Option<&str>,
+) -> laravel::Result<(i64, String, LoadedA1Certificate)> {
     let now = laravel::now().timestamp();
-    let row = db::query!(
-        "SELECT id, firm_id, cnpj, expires_at, wrapped_dek, pfx_ciphertext, pin_ciphertext
-         FROM firm_certificates
-         WHERE firm_id = {firm_id} AND status = 'active' AND expires_at > {now}
-         ORDER BY created_at DESC, id DESC LIMIT 1"
-    )
-    .select_one_as::<StoredFirmCertSecrets>()
-    .await?
-    .ok_or_else(|| {
-        invalid(
+    let custody_on = db::query!("SELECT nfse_cert_custody_enabled FROM firms WHERE id = {firm_id}")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if !custody_on {
+        return Err(invalid(
             "certificate",
-            "Nenhum certificado e-CNPJ A1 ativo e válido está cadastrado para este escritório.",
+            "A custódia do certificado e-CNPJ A1 está desativada para este escritório. Reative-a nas configurações antes de continuar.",
+        ));
+    }
+    let row = query_stored_cert(firm_id, expected_cnpj, now).await?;
+    decrypt_and_open_stored_cert(row, now).await
+}
+
+async fn query_stored_cert(
+    firm_id: i64,
+    expected_cnpj: Option<&str>,
+    now: Timestamp,
+) -> laravel::Result<StoredFirmCertSecrets> {
+    let row = if let Some(cnpj) = expected_cnpj {
+        db::query!(
+            "SELECT id, firm_id, cnpj, expires_at, wrapped_dek, pfx_ciphertext, pin_ciphertext
+             FROM firm_certificates
+             WHERE firm_id = {firm_id} AND cnpj = {cnpj} AND status = 'active' AND expires_at > {now}
+             ORDER BY created_at DESC, id DESC LIMIT 1"
         )
-    })?;
+        .select_one_as::<StoredFirmCertSecrets>()
+        .await?
+    } else {
+        db::query!(
+            "SELECT id, firm_id, cnpj, expires_at, wrapped_dek, pfx_ciphertext, pin_ciphertext
+             FROM firm_certificates
+             WHERE firm_id = {firm_id} AND status = 'active' AND expires_at > {now}
+             ORDER BY created_at DESC, id DESC LIMIT 1"
+        )
+        .select_one_as::<StoredFirmCertSecrets>()
+        .await?
+    };
+    row.ok_or_else(|| {
+        let msg = if expected_cnpj.is_some() {
+            "Nenhum certificado e-CNPJ A1 ativo correspondente ao CNPJ original desta NFS-e está disponível."
+        } else {
+            "Nenhum certificado e-CNPJ A1 ativo e válido está cadastrado para este escritório."
+        };
+        invalid("certificate", msg)
+    })
+}
+
+async fn decrypt_and_open_stored_cert(
+    row: StoredFirmCertSecrets,
+    now: Timestamp,
+) -> laravel::Result<(i64, String, LoadedA1Certificate)> {
     if row.expires_at <= now {
         return Err(invalid("certificate", "O certificado e-CNPJ A1 do escritório expirou."));
     }

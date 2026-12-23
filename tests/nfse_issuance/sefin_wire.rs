@@ -5,7 +5,8 @@ use std::sync::Arc;
 use app::services::certificates::{LoadedA1Certificate, SecretBytes};
 use app::services::nfse::provider::{
     CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest, NfseEmissionPayload, NfseEnvironment,
-    NfseProvider, QueryDpsOutcome, QueryDpsRequest,
+    NfseProvider, NfseTransportError, QueryCancellationOutcome, QueryCancellationRequest, QueryDpsOutcome,
+    QueryDpsRequest,
 };
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::sefin::SefinNacionalProvider;
@@ -52,6 +53,8 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         national_service_code: Some("171401".to_owned()),
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),
+        ibscbs: None,
+        public_body_payer: false,
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 100_000,
         iss_retained: false,
@@ -73,7 +76,7 @@ async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
     .await
     .expect("open");
 
-    let (port, handle) = spawn_mock_sefin_server(&pfx.ca_der, &pfx.ca_key_pem, 4).await;
+    let (port, handle) = spawn_mock_sefin_server(&pfx.ca_der, &pfx.ca_key_pem, 5).await;
     let base = format!("https://localhost:{port}/API/SefinNacional");
     let provider = SefinNacionalProvider::with_base_urls(base.clone(), base, Some(pfx.ca_der.clone()));
 
@@ -92,12 +95,12 @@ async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
         })
         .await
         .expect("emit");
-    assert!(matches!(emit_out, EmitDpsOutcome::Authorized(ref n) if n.nfse_number == "20260001"));
+    assert!(matches!(emit_out, EmitDpsOutcome::Authorized(ref n) if n.nfse_number.as_deref() == Some("20260001")));
 
     assert_query_and_cancel_round_trip(&provider, &dps_id, &cert).await;
 
     let received = handle.await.expect("server join");
-    assert_eq!(received.len(), 4);
+    assert_eq!(received.len(), 5);
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &received[0]);
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &received[3]);
 }
@@ -120,12 +123,15 @@ async fn assert_query_and_cancel_round_trip(
         .await
         .expect("query");
     assert!(matches!(query_out, QueryDpsOutcome::Found(ref n) if n.access_key.as_deref() == Some(ACCESS_KEY)));
+    assert_cancel_and_event_query_round_trip(provider, cert).await;
+}
 
+async fn assert_cancel_and_event_query_round_trip(provider: &SefinNacionalProvider, cert: &LoadedA1Certificate) {
     let cancel_out = provider
         .cancel_nfse(CancelNfseRequest {
             environment: NfseEnvironment::Homologacao,
             access_key: Some(ACCESS_KEY),
-            nfse_number: "20260001",
+            nfse_number: Some("20260001"),
             issuer_cnpj: TEST_CNPJ,
             issuer_im: Some("12345678"),
             reason_code: "1",
@@ -136,13 +142,111 @@ async fn assert_query_and_cancel_round_trip(
         .await
         .expect("cancel");
     assert!(matches!(cancel_out, CancelNfseOutcome::Cancelled { .. }));
+
+    let ev_out = provider
+        .query_cancellation_event(QueryCancellationRequest {
+            environment: NfseEnvironment::Homologacao,
+            access_key: Some(ACCESS_KEY),
+            nfse_number: Some("20260001"),
+            issuer_cnpj: TEST_CNPJ,
+            issuer_im: Some("12345678"),
+            cert,
+        })
+        .await
+        .expect("query cancel event");
+    assert!(matches!(ev_out, QueryCancellationOutcome::Cancelled { .. }));
 }
 
-async fn spawn_mock_sefin_server(
+#[tokio::test]
+async fn sefin_wire_treats_e0014_429_post_dps_404_as_ambiguous_and_omits_missing_nfse_number() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireEdge#2026");
+    let cert = LoadedA1Certificate::open_async(
+        SecretBytes::new(pfx.pfx_bytes),
+        SecretBytes::from_string("WireEdge#2026".to_owned()),
+        fixed_now(),
+    )
+    .await
+    .expect("open");
+
+    let no_num_xml = "<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\"><infNFSe><dhProc>2026-12-22T14:31:00-03:00</dhProc></infNFSe></NFSe>";
+    let no_num_b64 = gzip_base64_encode(no_num_xml).expect("gzip");
+    let responses = vec![
+        (
+            400,
+            json!({"erros": [{"codigo": "E0014", "descricao": "DPS ja existe"}]}).to_string(),
+        ),
+        (429, json!({"message": "rate limited"}).to_string()),
+        (200, json!({"chaveAcesso": ACCESS_KEY}).to_string()),
+        (404, json!({"message": "not indexed yet"}).to_string()),
+        (
+            200,
+            json!({"chaveAcesso": ACCESS_KEY, "nfseXmlGZipB64": no_num_b64}).to_string(),
+        ),
+    ];
+    let (port, _handle) = spawn_scripted_sefin_server(&pfx.ca_der, &pfx.ca_key_pem, responses).await;
+    let base = format!("https://localhost:{port}/API/SefinNacional");
+    let provider = SefinNacionalProvider::with_base_urls(base.clone(), base, Some(pfx.ca_der.clone()));
+    assert_sefin_edge_responses(&provider, &cert).await;
+}
+
+fn dummy_emit_req<'a>(cert: &'a LoadedA1Certificate) -> EmitDpsRequest<'a> {
+    EmitDpsRequest {
+        environment: NfseEnvironment::Homologacao,
+        dps_id: "DPS355030821122233300018100001000000000000001",
+        signed_xml: "<DPS/>",
+        cert,
+    }
+}
+
+async fn assert_sefin_edge_responses(provider: &SefinNacionalProvider, cert: &LoadedA1Certificate) {
+    assert!(matches!(
+        provider.emit_dps(dummy_emit_req(cert)).await,
+        Err(NfseTransportError::Ambiguous(_))
+    ));
+    assert!(matches!(
+        provider.emit_dps(dummy_emit_req(cert)).await,
+        Err(NfseTransportError::Ambiguous(_))
+    ));
+    let q_res = provider
+        .query_by_dps_id(QueryDpsRequest {
+            environment: NfseEnvironment::Homologacao,
+            dps_id: "DPS355030821122233300018100001000000000000001",
+            issuer_cnpj: TEST_CNPJ,
+            issuer_im: None,
+            document_series: "00001",
+            document_number: 1,
+            cert,
+        })
+        .await;
+    assert!(matches!(q_res, Err(NfseTransportError::Ambiguous(_))));
+    let emit_ok = provider
+        .emit_dps(dummy_emit_req(cert))
+        .await
+        .expect("emit missing nNFSe");
+    assert!(matches!(emit_ok, EmitDpsOutcome::Authorized(n) if n.nfse_number.is_none()));
+}
+
+async fn spawn_scripted_sefin_server(
     ca_der: &[u8],
     ca_key_pem: &str,
-    expected_requests: usize,
-) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
+    responses: Vec<(u16, String)>,
+) -> (u16, tokio::task::JoinHandle<()>) {
+    let acceptor = build_tls_acceptor(ca_der, ca_key_pem);
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let handle = tokio::spawn(async move {
+        for (status, body) in responses {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let mut tls = acceptor.accept(stream).await.expect("tls");
+            let _ = read_http_request(&mut tls).await;
+            write_status_json_response(&mut tls, status, &body).await;
+        }
+    });
+    (port, handle)
+}
+
+fn build_tls_acceptor(ca_der: &[u8], ca_key_pem: &str) -> TlsAcceptor {
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(ca_der.to_vec())).expect("add root");
     let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
@@ -156,7 +260,15 @@ async fn spawn_mock_sefin_server(
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key)),
         )
         .expect("server config");
-    let acceptor = TlsAcceptor::from(Arc::new(config));
+    TlsAcceptor::from(Arc::new(config))
+}
+
+async fn spawn_mock_sefin_server(
+    ca_der: &[u8],
+    ca_key_pem: &str,
+    expected_requests: usize,
+) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
+    let acceptor = build_tls_acceptor(ca_der, ca_key_pem);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let handle = tokio::spawn(async move {
@@ -218,6 +330,14 @@ fn handle_mock_sefin_request(raw: &str) -> (String, String) {
     if first_line.starts_with("GET /API/SefinNacional/dps/") {
         return (String::new(), json!({ "chaveAcesso": ACCESS_KEY }).to_string());
     }
+    if first_line.starts_with("GET /API/SefinNacional/nfse/") && first_line.contains("/eventos ") {
+        let ev_b64 = gzip_base64_encode("<evento><infEvento><cStat>135</cStat><e101101/></infEvento></evento>")
+            .expect("gzip ev");
+        return (
+            String::new(),
+            json!({ "eventos": [{ "tipoEvento": "e101101", "eventoXmlGZipB64": ev_b64 }] }).to_string(),
+        );
+    }
     if first_line.starts_with("GET /API/SefinNacional/nfse/") {
         let resp = json!({ "chaveAcesso": ACCESS_KEY, "nfseXmlGZipB64": nfse_b64 }).to_string();
         return (String::new(), resp);
@@ -230,8 +350,19 @@ fn handle_mock_sefin_request(raw: &str) -> (String, String) {
 }
 
 async fn write_json_response<S: AsyncWriteExt + Unpin>(stream: &mut S, body: &str) {
+    write_status_json_response(stream, 200, body).await;
+}
+
+async fn write_status_json_response<S: AsyncWriteExt + Unpin>(stream: &mut S, status: u16, body: &str) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        429 => "Too Many Requests",
+        _ => "Error",
+    };
     let resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(resp.as_bytes()).await;

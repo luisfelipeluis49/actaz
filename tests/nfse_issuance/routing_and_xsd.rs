@@ -10,8 +10,8 @@ use app::services::nfse::routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
 };
 use app::services::nfse::xml::{
-    CancelEventPayload, DpsPayload, TakerData, build_cancel_event_id, build_cancel_event_xml, build_dps_id,
-    build_dps_xml,
+    CancelEventPayload, DpsPayload, IbsCbsClassification, TakerData, build_cancel_event_id, build_cancel_event_xml,
+    build_dps_id, build_dps_xml, format_bps_rate, gzip_base64_decode, gzip_base64_encode,
 };
 use app::services::pdf::{self, FakePdfRenderer};
 use laravel::time::Timestamp;
@@ -185,28 +185,53 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
     .await
     .expect("open");
 
-    // 1. São Paulo Simples Nacional ME/EPP
     let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1);
     assert_eq!(sn_id.len(), 45);
-    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", false, 0, 0, 0));
+    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0)));
     let sn_signed = sign_xml_enveloped(&cert, &sn_xml, &sn_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sn");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sn_signed);
 
-    // 2. Non-Simples Lucro Presumido with IRRF, CSRF, and ISS retention
+    assert_lp_and_sup_dps_valid_xsd(&cert);
+    assert_cancel_event_valid_xsd(&cert);
+}
+
+fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
     let lp_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 2);
-    let lp_xml = build_dps_xml(&sample_dps(&lp_id, "1", None, "0", true, 200, 15000, 46500));
-    let lp_signed = sign_xml_enveloped(&cert, &lp_xml, &lp_id, XmlSignatureAlgorithm::RsaSha256).expect("sign lp");
+    let mut lp_payload = sample_dps(&lp_id, "1", None, "0", (true, 200, 15000, 46500));
+    lp_payload.ibscbs = Some(IbsCbsClassification {
+        c_ind_op: "030101".to_owned(),
+        cst: "000".to_owned(),
+        c_class_trib: "000001".to_owned(),
+    });
+    let lp_xml = build_dps_xml(&lp_payload);
+    assert!(
+        lp_xml.contains("<vRetCSLL>465.00</vRetCSLL>"),
+        "H7: CSRF sum in vRetCSLL"
+    );
+    assert!(lp_xml.contains("<tpRetPisCofins>3</tpRetPisCofins>"));
+    assert!(!lp_xml.contains("<vPis>") && !lp_xml.contains("<vCofins>"));
+    assert!(lp_xml.contains("<IBSCBS>") && lp_xml.contains("<cClassTrib>000001</cClassTrib>"));
+    let lp_signed = sign_xml_enveloped(cert, &lp_xml, &lp_id, XmlSignatureAlgorithm::RsaSha256).expect("sign lp");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &lp_signed);
 
-    // 3. Sociedade de Profissionais (ISS fixo: regEspTrib=6 -> tpRetISSQN=1, no pAliq)
     let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3);
-    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", true, 500, 15000, 0));
-    assert!(!sup_xml.contains("<pAliq>"));
-    assert!(sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
-    let sup_signed = sign_xml_enveloped(&cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
+    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0)));
+    assert!(!sup_xml.contains("<pAliq>") && sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
+    let sup_signed = sign_xml_enveloped(cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sup_signed);
+}
 
-    assert_cancel_event_valid_xsd(&cert);
+#[test]
+fn iss_rate_out_of_layout_range_and_gzip_bomb_are_refused() {
+    assert_eq!(format_bps_rate(0).unwrap(), "0.00");
+    assert_eq!(format_bps_rate(999).unwrap(), "9.99");
+    assert!(format_bps_rate(1000).is_err(), "L2: 10.00% exceeds TSDec1V2");
+    assert!(format_bps_rate(-1).is_err());
+
+    // L1: 5 MiB of zeros compresses into a tiny gzip payload but exceeds MAX_UNPACKED_XML_BYTES (4 MiB)
+    let huge = "A".repeat(5 * 1024 * 1024);
+    let b64 = gzip_base64_encode(&huge).expect("compress");
+    assert!(gzip_base64_decode(&b64).is_err(), "L1: gzip bomb must be refused");
 }
 
 fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
@@ -265,16 +290,12 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
     assert!(!html.contains("<thead"));
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sample_dps(
     dps_id: &str,
     op_simp_nac: &str,
     reg_ap: Option<&str>,
     reg_esp_trib: &str,
-    iss_retained: bool,
-    iss_rate_bps: i32,
-    irrf_cents: i64,
-    csrf_cents: i64,
+    taxes: (bool, i32, i64, i64),
 ) -> DpsPayload {
     DpsPayload {
         environment: NfseEnvironment::Homologacao,
@@ -298,12 +319,14 @@ fn sample_dps(
         national_service_code: "171401".to_owned(),
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),
+        ibscbs: None,
+        public_body_payer: false,
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 1_000_000,
-        iss_retained,
-        iss_rate_bps,
-        irrf_cents,
-        csrf_cents,
+        iss_retained: taxes.0,
+        iss_rate_bps: taxes.1,
+        irrf_cents: taxes.2,
+        csrf_cents: taxes.3,
     }
 }
 

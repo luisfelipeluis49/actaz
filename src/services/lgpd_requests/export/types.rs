@@ -26,6 +26,19 @@ pub struct ExportPackage {
     pub process_movements: Vec<crate::services::process_monitoring::ExportedMovement>,
     pub watchlist_hits: Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
     pub case_act_explanations: Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
+    pub nfse_documents: Vec<ExportedNfseDocument>,
+}
+
+/// Non-secret metadata of electronic service tax notes (NFS-e) linked to the contact's invoices (#439, L3).
+#[derive(Serialize, FromRow)]
+pub struct ExportedNfseDocument {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub environment: String,
+    pub status: String,
+    pub nfse_number: Option<String>,
+    pub issued_at: Option<i64>,
+    pub created_at: i64,
 }
 
 /// An expiration or obligation record linked to the contact (#68, ADR 0067). Decrypted for the data subject's export.

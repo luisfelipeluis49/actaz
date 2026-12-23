@@ -8,8 +8,8 @@ use crate::services::whatsapp::retention::{self as whatsapp_retention};
 
 use super::types::{
     ExportPackage, ExportedConsent, ExportedContact, ExportedDocumentGeneration, ExportedDocumentRequirement,
-    ExportedInteraction, ExportedLegalCase, ExportedObligation, ExportedOpportunity, ExportedPortal,
-    ExportedPortalAccess, ExportedPortalAudit, ExportedProposal, ExportedVaultDocument,
+    ExportedInteraction, ExportedLegalCase, ExportedNfseDocument, ExportedObligation, ExportedOpportunity,
+    ExportedPortal, ExportedPortalAccess, ExportedPortalAudit, ExportedProposal, ExportedVaultDocument,
 };
 
 #[derive(FromRow)]
@@ -46,20 +46,12 @@ struct DocumentRequirementRow {
 /// privileged notes, or lawyer work product, and never sends data to an LLM.
 pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> laravel::Result<ExportPackage> {
     let firm = load_firm(firm_id).await?;
-    let contact = load_contact(firm_id, contact_id).await?;
-    let consents = load_consents(firm_id, contact_id).await?;
-    let interactions = load_interactions(firm_id, contact_id).await?;
-    let opportunities = load_opportunities(firm_id, contact_id).await?;
-    let proposals = load_proposals(firm_id, contact_id).await?;
+    let (contact, consents, interactions, opportunities, proposals) = load_crm_exports(firm_id, contact_id).await?;
     let whatsapp = Box::pin(whatsapp_retention::export_for_contact(firm_id, contact_id)).await?;
     let channel_capture = Box::pin(channel_capture::export_for_contact(firm_id, contact_id)).await?;
-    let portal = load_portal(firm_id, contact_id).await?;
-    let document_requirements = load_document_requirements(firm_id, contact_id).await?;
-    let vault_documents = load_vault_documents(firm_id, contact_id).await?;
-    let document_generations = load_document_generations(firm_id, contact_id).await?;
-    let legal_cases = load_legal_cases(firm_id, contact_id).await?;
-    let obligations = load_obligations(firm_id, contact_id).await?;
-    let (signatures, process_movements, watchlist_hits, case_act_explanations) =
+    let (portal, document_requirements, vault_documents, document_generations, legal_cases, obligations) =
+        load_case_and_vault_exports(firm_id, contact_id).await?;
+    let (signatures, process_movements, watchlist_hits, case_act_explanations, nfse_documents) =
         load_external_law_exports(firm_id, contact_id).await?;
 
     Ok(ExportPackage {
@@ -73,6 +65,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         process_movements,
         watchlist_hits,
         case_act_explanations,
+        nfse_documents,
         opportunities,
         proposals,
         whatsapp,
@@ -85,6 +78,49 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
     })
 }
 
+#[allow(clippy::type_complexity)]
+async fn load_crm_exports(
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<(
+    Option<ExportedContact>,
+    Vec<ExportedConsent>,
+    Vec<ExportedInteraction>,
+    Vec<ExportedOpportunity>,
+    Vec<ExportedProposal>,
+)> {
+    Ok((
+        load_contact(firm_id, contact_id).await?,
+        load_consents(firm_id, contact_id).await?,
+        load_interactions(firm_id, contact_id).await?,
+        load_opportunities(firm_id, contact_id).await?,
+        load_proposals(firm_id, contact_id).await?,
+    ))
+}
+
+#[allow(clippy::type_complexity)]
+async fn load_case_and_vault_exports(
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<(
+    ExportedPortal,
+    Vec<ExportedDocumentRequirement>,
+    Vec<ExportedVaultDocument>,
+    Vec<ExportedDocumentGeneration>,
+    Vec<ExportedLegalCase>,
+    Vec<ExportedObligation>,
+)> {
+    Ok((
+        load_portal(firm_id, contact_id).await?,
+        load_document_requirements(firm_id, contact_id).await?,
+        load_vault_documents(firm_id, contact_id).await?,
+        load_document_generations(firm_id, contact_id).await?,
+        load_legal_cases(firm_id, contact_id).await?,
+        load_obligations(firm_id, contact_id).await?,
+    ))
+}
+
+#[allow(clippy::type_complexity)]
 async fn load_external_law_exports(
     firm_id: i64,
     contact_id: i64,
@@ -93,13 +129,35 @@ async fn load_external_law_exports(
     Vec<crate::services::process_monitoring::ExportedMovement>,
     Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
     Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
+    Vec<ExportedNfseDocument>,
 )> {
     let signatures = crate::services::signing::export_for_contact(firm_id, contact_id).await?;
     let process_movements = crate::services::process_monitoring::export_for_contact(firm_id, contact_id).await?;
     let watchlist_hits =
         crate::services::publications::watchlist::lifecycle::export_for_contact(firm_id, contact_id).await?;
     let case_act_explanations = crate::services::case_act_explanations::export_for_contact(firm_id, contact_id).await?;
-    Ok((signatures, process_movements, watchlist_hits, case_act_explanations))
+    let nfse_documents = load_nfse_documents(firm_id, contact_id).await?;
+    Ok((
+        signatures,
+        process_movements,
+        watchlist_hits,
+        case_act_explanations,
+        nfse_documents,
+    ))
+}
+
+async fn load_nfse_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedNfseDocument>> {
+    db::query!(
+        "SELECT d.id, d.invoice_id, d.environment, d.status, d.nfse_number,
+                EXTRACT(EPOCH FROM d.issued_at)::bigint AS issued_at,
+                EXTRACT(EPOCH FROM d.created_at)::bigint AS created_at
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = {firm_id} AND i.client_contact_id = {contact_id}
+         ORDER BY d.created_at ASC, d.id ASC"
+    )
+    .select_as::<ExportedNfseDocument>()
+    .await
 }
 
 async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {

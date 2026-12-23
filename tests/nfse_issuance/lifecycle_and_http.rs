@@ -7,10 +7,10 @@ use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use app::services::certificates::SecretBytes;
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::{
-    self, EmitDpsOutcome, EnrollFirmCertInput, FakeNfseProvider, NfseTransportError, QueryDpsOutcome,
-    UpdateNfseSettingsInput, install_test_provider_for_firm,
+    self, EmitDpsOutcome, EnrollFirmCertInput, FakeNfseProvider, NfseTransportError, PreviewConfirmation,
+    QueryDpsOutcome, UpdateNfseSettingsInput, install_test_provider_for_firm,
 };
-use app::services::{invoicing, member_removal, payments, timesheets};
+use app::services::{invoicing, payments, timesheets};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -19,17 +19,17 @@ use serde_json::json;
 use crate::common::certs::{TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_pfx};
 use crate::common::finance;
 
-const TEST_CNPJ: &str = "11222333000181";
-const TAKER_CNPJ: &str = "19131243000197";
+pub(super) const TEST_CNPJ: &str = "11222333000181";
+pub(super) const TAKER_CNPJ: &str = "19131243000197";
 
-struct NfseFixture {
-    firm: Firm,
-    admin: User,
-    invoice_id: i64,
-    cert_id: i64,
+pub(super) struct NfseFixture {
+    pub firm: Firm,
+    pub admin: User,
+    pub invoice_id: i64,
+    pub cert_id: i64,
 }
 
-async fn seeded_firm_and_admin() -> laravel::Result<(Firm, User)> {
+pub(super) async fn seeded_firm_and_admin() -> laravel::Result<(Firm, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -95,7 +95,7 @@ async fn emit_test_invoice(firm_id: i64, admin_id: i64) -> laravel::Result<i64> 
     Ok(draft_id)
 }
 
-fn sao_paulo_simples_settings() -> UpdateNfseSettingsInput {
+pub(super) fn sao_paulo_simples_settings() -> UpdateNfseSettingsInput {
     UpdateNfseSettingsInput {
         enabled: true,
         environment: "homologacao".to_owned(),
@@ -111,12 +111,32 @@ fn sao_paulo_simples_settings() -> UpdateNfseSettingsInput {
         national_service_code: Some("171401".to_owned()),
         municipal_service_code: None,
         nbs_code: None,
+        ibscbs_c_ind_op: None,
+        ibscbs_cst: None,
+        ibscbs_c_class_trib: None,
         iss_rate_bps: Some(0),
         dps_series: Some("00001".to_owned()),
+        next_dps_number: None,
     }
 }
 
-async fn setup_sao_paulo_simples_firm_and_emitted_invoice() -> laravel::Result<NfseFixture> {
+pub(super) fn confirm_from_preview(p: &nfse::NfsePreview) -> PreviewConfirmation {
+    PreviewConfirmation {
+        environment: p.environment.clone(),
+        settings_revision: p.settings_revision,
+        service_gross_cents: p.service_gross_cents.parse().expect("gross"),
+        iss_cents: p.iss_cents.parse().expect("iss"),
+        irrf_cents: p.irrf_cents.parse().expect("irrf"),
+        csrf_cents: p.csrf_cents.parse().expect("csrf"),
+    }
+}
+
+pub(super) async fn current_confirmation(firm_id: i64, invoice_id: i64) -> laravel::Result<PreviewConfirmation> {
+    let p = nfse::preview_for_invoice(firm_id, invoice_id).await?;
+    Ok(confirm_from_preview(&p))
+}
+
+pub(super) async fn setup_sao_paulo_simples_firm_and_emitted_invoice() -> laravel::Result<NfseFixture> {
     let (firm, admin) = seeded_firm_and_admin().await?;
     let invoice_id = emit_test_invoice(firm.id, admin.id).await?;
     nfse::save_settings(&firm, &admin, sao_paulo_simples_settings()).await?;
@@ -250,13 +270,17 @@ async fn human_issuance_renders_danfse_enforces_tenant_404_and_coordinates_cance
     app: Application,
 ) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let mut prod = sao_paulo_simples_settings();
+    prod.environment = "producao".to_owned();
+    prod.confirm_production = true;
+    nfse::save_settings(&fx.firm, &fx.admin, prod).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
-    assert_preview_ready(&app, &fx.admin, fx.invoice_id).await;
+    let prev = assert_preview_ready(&app, &fx.admin, fx.invoice_id).await;
 
     app.post(format!("/erp/financeiro/faturamento/{}/nfse/emissao", fx.invoice_id))
         .acting_as(&fx.admin)
-        .json(json!({}))
+        .json(preview_confirm_json(&prev))
         .await
         .assert_redirect();
     assert_eq!(fake.recorded_emits().len(), 1);
@@ -280,7 +304,18 @@ async fn human_issuance_renders_danfse_enforces_tenant_404_and_coordinates_cance
     Ok(())
 }
 
-async fn assert_preview_ready(app: &Application, admin: &User, invoice_id: i64) {
+pub(super) fn preview_confirm_json(prev: &serde_json::Value) -> serde_json::Value {
+    json!({
+        "environment": prev["environment"],
+        "settings_revision": prev["settings_revision"],
+        "service_gross_cents": prev["service_gross_cents"],
+        "iss_cents": prev["iss_cents"],
+        "irrf_cents": prev["irrf_cents"],
+        "csrf_cents": prev["csrf_cents"]
+    })
+}
+
+async fn assert_preview_ready(app: &Application, admin: &User, invoice_id: i64) -> serde_json::Value {
     let prev = app
         .get(format!("/erp/financeiro/faturamento/{invoice_id}/nfse/previa"))
         .acting_as(admin)
@@ -289,6 +324,7 @@ async fn assert_preview_ready(app: &Application, admin: &User, invoice_id: i64) 
     let prev_json: serde_json::Value = prev.json();
     assert_eq!(prev_json["can_issue"], json!(true));
     assert_eq!(prev_json["provider_code"], json!("sefin_nacional"));
+    prev_json
 }
 
 async fn assert_danfse_xml_and_cross_tenant(app: &Application, admin: &User, invoice_id: i64) -> laravel::Result<()> {
@@ -301,7 +337,7 @@ async fn assert_danfse_xml_and_cross_tenant(app: &Application, admin: &User, inv
     assert!(danfse.text().starts_with("%PDF-"));
     let pages = renderer.pages();
     assert_eq!(pages.len(), 1);
-    assert!(pages[0].html.contains("NFS-e SEM VALIDADE JURÍDICA"));
+    assert!(!pages[0].html.contains("SEM VALOR FISCAL"));
     assert!(pages[0].html.contains("ConsultaPublica"));
 
     let xml_resp = app
@@ -319,19 +355,29 @@ async fn assert_danfse_xml_and_cross_tenant(app: &Application, admin: &User, inv
     Ok(())
 }
 
+async fn enable_production(firm: &Firm, admin: &User) -> laravel::Result<()> {
+    let mut prod = sao_paulo_simples_settings();
+    prod.environment = "producao".to_owned();
+    prod.confirm_production = true;
+    nfse::save_settings(firm, admin, prod).await?;
+    Ok(())
+}
+
 #[laravel::test]
 async fn timeout_enters_incerta_blocks_double_issue_and_resolves_via_query_only(
     app: Application,
 ) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    enable_production(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     fake.push_emit(Err(NfseTransportError::Timeout));
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
 
-    let doc = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
+    let doc = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
     assert_eq!(doc.status, "incerta");
     assert!(
-        nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake)
+        nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake)
             .await
             .is_err()
     );
@@ -367,7 +413,8 @@ async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
         code: "E0588".to_owned(),
         message: "Retencao nao permitida".to_owned(),
     }));
-    let rejected = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
+    let rejected = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
     assert_eq!(rejected.status, "rejeitada");
     assert_eq!(rejected.rejection_code.as_deref(), Some("E0588"));
     assert!(
@@ -383,7 +430,7 @@ async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
         summary: "Lote validado pela prefeitura sem emissão de nota.".to_owned(),
         raw_xml: "<RetornoEnvioLoteRPS><Sucesso>true</Sucesso></RetornoEnvioLoteRPS>".to_owned(),
     }));
-    let tested = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &validate_fake).await?;
+    let tested = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &validate_fake).await?;
     assert_eq!(tested.status, "validada_teste");
     let nsfe_num = db::query!("SELECT nsfe_number FROM invoices WHERE id = {fx.invoice_id}")
         .scalar::<Option<String>>()
@@ -400,71 +447,33 @@ async fn not_found_after_timeout_reuses_same_dps_id_while_explicit_rejection_all
 ) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
     let fake = FakeNfseProvider::new();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
     fake.push_emit(Err(NfseTransportError::Timeout));
-    let uncertain = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
+    let uncertain = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
     assert_eq!(uncertain.status, "incerta");
 
-    // 404 NotFound -> transitions to NAO_LOCALIZADA and keeps the SAME dps_id on retry
+    // 404 NotFound -> active `nao_localizada` state, keeps the EXACT stored signed XML on resend
     fake.push_query(Ok(QueryDpsOutcome::NotFound));
-    let not_found = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
+    let not_found = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(not_found.status, "nao_localizada");
     assert_eq!(not_found.rejection_code.as_deref(), Some("NAO_LOCALIZADA"));
 
     fake.push_emit(Ok(EmitDpsOutcome::Rejected {
         code: "E0588".to_owned(),
         message: "Rejeicao explicita".to_owned(),
     }));
-    let resent = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
+    let resent = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
+    assert_eq!(resent.dps_id, uncertain.dps_id);
+    let emits = fake.recorded_emits();
     assert_eq!(
-        resent.dps_id, uncertain.dps_id,
-        "404 retry MUST reuse the exact same dps_id"
+        emits[0].signed_xml, emits[1].signed_xml,
+        "H4: resend must send stored XML"
     );
 
     // Explicit rejection (E0588) -> next retry allocates a NEW dps_id
-    let authorized = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &fake).await?;
+    let authorized = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
     assert_eq!(authorized.status, "autorizada");
-    assert_ne!(
-        authorized.dps_id, uncertain.dps_id,
-        "explicit rejection MUST allocate a new dps_id"
-    );
+    assert_ne!(authorized.dps_id, uncertain.dps_id);
     Ok(())
-}
-
-#[laravel::test]
-async fn member_removal_pseudonymizes_firm_certificate_usage_logs(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-    let (_, extra_member) = add_second_member_to_firm(fx.firm.id).await?;
-    nfse::custody::append_usage_log(
-        fx.firm.id,
-        Some(fx.cert_id),
-        Some(extra_member.user_id),
-        None,
-        nfse::custody::ACTION_NFSE_QUERY,
-        "ok",
-    )
-    .await?;
-    let report = member_removal::remove(&extra_member).await?;
-    let pseudo = db::query!(
-        "SELECT actor_pseudonym FROM firm_certificate_usage_logs
-         WHERE firm_id = {fx.firm.id} AND actor_pseudonym = {report.pseudonym}"
-    )
-    .scalar::<String>()
-    .await?;
-    assert_eq!(pseudo.as_deref(), Some(report.pseudonym.as_str()));
-    Ok(())
-}
-
-async fn add_second_member_to_firm(firm_id: i64) -> laravel::Result<(User, FirmUser)> {
-    let user = create!(User::factory() {}).await?;
-    let profile_id = db::query!("SELECT id FROM profiles WHERE name = 'AutonomousLawyer' LIMIT 1")
-        .scalar::<i64>()
-        .await?
-        .expect("profile");
-    let member = create!(FirmUser {
-        firm_id: firm_id,
-        user_id: user.id,
-        profile_id: profile_id,
-        active: true,
-    })
-    .await?;
-    Ok((user, member))
 }
