@@ -38,16 +38,19 @@ What kache cannot share is the crate being edited and the crates above it. Two a
 
 The code in `src/` is two crates ([ADR 0089](adr/0089-layers-and-crates.md)): `actaz-core` (`config`, `events`, `mail`, `models`, `services`, `support`) and `app` (everything above). An edit in a handler, job, listener, route or command does not compile `actaz-core` again. The server program is in a package of its own, so tests do not build it.
 
-One line changed, then `cargo test --test filing --no-run`. Measured on 2026-12-23, the second of two runs each, four jobs, other agents building at the same time (load 27 to 35):
+One line changed, then `cargo test --test filing --no-run` with four jobs. Measured on 2026-12-23, in this order in each column. Other agents were building too, so CPU time and bytes written say more than the clock:
 
-| Edit in | | Time | CPU (user) | Written to disk | rustc memory | Rebuilt |
-|---|---|---|---|---|---|---|
-| a handler | one crate | 153 s | 54 s | 3.2 GB | 6.0 GB | library, server, test program |
-| a handler | two crates | **84 s** | 19 s | 1.4 GB | 2.8 GB | `app`, test program |
-| a service | one crate | 134 s | 46 s | 3.1 GB | 4.8 GB | library, server, test program |
-| a service | two crates | **110 s** | 38 s | 2.7 GB | 3.5 GB | `actaz-core`, `app`, test program |
+| Edit | One crate (load 33 to 49) | Two crates (load 27 to 38) | Two crates, final layout (load 8 to 12) |
+|---|---|---|---|
+| handler, 1st | 373 s, 281 s CPU, 3.7 GB | 97 s, 113 s CPU, 1.6 GB | 68 s, 28 s CPU, 1.5 GB |
+| service, 1st | 123 s, 43 s CPU, 3.2 GB | 206 s, 195 s CPU, 3.2 GB | 113 s, 25 s CPU, 2.7 GB |
+| handler, 2nd | 153 s, 54 s CPU, 3.2 GB | **84 s, 19 s CPU, 1.4 GB** | 35 s, 14 s CPU, 1.4 GB |
+| service, 2nd | 134 s, 46 s CPU, 3.1 GB | **110 s, 38 s CPU, 2.7 GB** | 75 s, 24 s CPU, 2.7 GB |
 
-The first edit after a crate came from kache is slower (97 s in a handler), probably because rustc then has no incremental state yet.
+- CPU is user time. Compare the first two columns; the last one ran on a quieter machine and shows only that the small `actaz` program adds nothing to the bytes written.
+- The first edit of a crate in a worktree is slow (373 s, 97 s and 206 s above), probably because rustc has no incremental state for it yet.
+- rustc needed 2.8 GB for a handler edit instead of 6.0 GB, and 3.5 GB for a service edit instead of 4.8 GB.
+- kache gives a fresh worktree `actaz-core` when its sources are the same and a build without incremental state has stored it. Builds after an edit are not stored.
 
 - `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`). `cargo build -p app` alone does **not** update `target/debug/app`: that program belongs to `actaz-server`.
 - `target/debug/actaz` is a small program for the `laravel` command, which starts only a program of the root package. It hands over to `target/debug/app`.

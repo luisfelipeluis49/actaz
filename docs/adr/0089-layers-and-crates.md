@@ -28,7 +28,8 @@ From the lowest to the highest. Code uses its own layer and the layers below it,
 
 `scripts/check-layers.py` fails on a link that points up, with file and line, and on a new entry in `src/` without a
 layer. It also fails when the modules of `crates/core/src/lib.rs` are not exactly the layers up to `services`, and on a
-`#[job]` without a `name`, and on other Rust files in `crates/`, which guards that read `src/` would miss. It runs in `make check` and in CI, and it has no list of exceptions.
+`#[job]` without a `name`, and on other Rust files in `crates/`, which guards that read `src/` would miss. It runs in
+`make check` and in CI, and it has no list of exceptions.
 
 ### 2. When a lower layer needs something from a higher one
 
@@ -67,7 +68,9 @@ every edit would still have rebuilt the rest. The cut is at the largest line tha
   belongs to the root `Cargo.toml`; this one hands over to `app` in the same folder.
 
 Measured results are in [dev builds](../dev-builds.md#two-crates). A further cut needs the same proof: measure a prototype
-first, and stop when builds do not get clearly faster.
+first, and stop when builds do not get clearly faster. The most it can bring is known: an edit in a group of services with
+a crate of its own above the core still costs at least a handler edit, which is 26 to 40 seconds less than a service edit
+today. A crate below the core brings nothing for edits in it, because everything above is still built again.
 
 ### 5. Registration is explicit and tested
 
