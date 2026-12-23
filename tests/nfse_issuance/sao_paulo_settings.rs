@@ -26,6 +26,8 @@ fn settings_body(changes: Value) -> Value {
     body
 }
 
+type Change = fn(&mut UpdateNfseSettingsInput);
+
 #[laravel::test]
 async fn settings_store_the_city_fields_and_refuse_what_the_city_would(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
@@ -101,7 +103,7 @@ async fn the_firm_decides_the_provider_and_missing_city_data_blocks_the_note(app
     .await?;
     assert_eq!(provider.as_deref(), Some("sefin_nacional"));
 
-    let cases: [(fn(&mut UpdateNfseSettingsInput), &str); 9] = [
+    let cases: [(Change, &str); 9] = [
         (|s| s.municipal_registration = None, "Inscrição Municipal"),
         (|s| s.municipal_service_code = None, "código de serviço municipal"),
         (|s| s.nbs_code = None, "código NBS"),

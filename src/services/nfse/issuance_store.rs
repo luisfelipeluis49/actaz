@@ -329,7 +329,8 @@ fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml:
 
 /// Resumes a stale `preparada` row (never marked `enviando`): nothing was sent yet, so we refresh
 /// the stored `dps_id`, issuer, taker, and gross amount from today's invoice/settings in the same
-/// transaction before signing (B5, H4-resume).
+/// transaction before signing (B5, H4-resume). The provider follows too: the settings may route the
+/// firm to another authority by now, and every later lookup asks the stored one.
 async fn resume_stale_prepared_tx(
     tx: &mut Transaction<'_>,
     req: &ClaimInput<'_>,
@@ -375,8 +376,8 @@ async fn update_prepared_snapshot_tx(
         .query(
             "UPDATE nfse_documents
              SET dps_id = $1, issuer_cnpj = $2, taker_document_encrypted = $3, service_gross_cents = $4,
-                 issued_by_user_id = $5, certificate_id = $6, revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $7 AND id = $8 AND status = 'preparada' AND revision = $9",
+                 issued_by_user_id = $5, certificate_id = $6, provider = $7, revision = revision + 1, updated_at = NOW()
+             WHERE firm_id = $8 AND id = $9 AND status = 'preparada' AND revision = $10",
         )
         .bind(dps_id)
         .bind(&payload.issuer_cnpj)
@@ -384,6 +385,7 @@ async fn update_prepared_snapshot_tx(
         .bind(payload.service_gross_cents)
         .bind(req.actor_id)
         .bind(req.cert_id)
+        .bind(req.provider.code())
         .bind(req.firm_id)
         .bind(doc.id)
         .bind(doc.revision)

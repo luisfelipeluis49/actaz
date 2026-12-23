@@ -257,6 +257,7 @@ fn cancellation_answers() -> Vec<LotCase> {
         ("confirmed", accepted_then(found(&[note(321, "C")])), "cancelled"),
         ("still valid", accepted_then(found(&[note(321, "N")])), UNCLEAR),
         ("note missing", accepted_then(not_found()), UNCLEAR),
+        ("another note", accepted_then(found(&[note(322, "C")])), UNCLEAR),
         ("refusal", vec![cancel_refused(&["1305"])], "refused:1305"),
         ("failed halfway", vec![cancel_refused(&["1304"])], "unclear:1304"),
         ("issue refusal code", vec![cancel_refused(&["225"])], "unclear:225"),

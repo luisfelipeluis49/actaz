@@ -232,7 +232,7 @@ async fn assert_conflict_close_guards(
     Ok(())
 }
 
-async fn create_non_admin_member(firm_id: i64) -> laravel::Result<User> {
+pub(super) async fn create_non_admin_member(firm_id: i64) -> laravel::Result<User> {
     let user = create!(User::factory() {}).await?;
     let profile_id = db::query!("SELECT id FROM profiles WHERE name = 'AutonomousLawyer' LIMIT 1")
         .scalar::<i64>()

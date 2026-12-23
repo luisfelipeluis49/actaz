@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::common::finance;
 
 use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, current_confirmation, seeded_firm_and_admin};
+use super::recheck_high::create_non_admin_member;
 use super::sao_paulo_city::client_address;
 use super::sao_paulo_flow::{city_firm, client_of};
 
@@ -81,7 +82,7 @@ async fn the_preview_asks_for_client_data_until_it_is_complete(app: Application)
 }
 
 #[laravel::test]
-async fn client_data_is_checked_and_stays_inside_the_firm(app: Application) -> laravel::Result<()> {
+async fn client_data_is_checked_and_blank_fields_keep_it(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
     for (field, value) in [
         ("personal_use", "talvez"),
@@ -98,13 +99,6 @@ async fn client_data_is_checked_and_stays_inside_the_firm(app: Application) -> l
             .await
             .assert_invalid(&[field]);
     }
-    let (_, stranger) = seeded_firm_and_admin().await?;
-    app.post(details_url(&fx))
-        .acting_as(&stranger)
-        .json(address_body(json!({})))
-        .await
-        .assert_status(404);
-
     // Blank fields keep what is stored, and saving the CNPJ again does not erase the address.
     app.post(details_url(&fx))
         .acting_as(&fx.admin)
@@ -118,6 +112,21 @@ async fn client_data_is_checked_and_stays_inside_the_firm(app: Application) -> l
         .await?
         .expect("details");
     assert_eq!((kept.address, kept.personal_use), (Some(client_address()), Some(true)));
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_data_is_only_for_finance_managers_of_the_firm(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "homologacao").await?;
+    let (_, stranger) = seeded_firm_and_admin().await?;
+    let colleague = create_non_admin_member(fx.firm.id).await?;
+    for (user, status) in [(&stranger, 404), (&colleague, 403)] {
+        app.post(details_url(&fx))
+            .acting_as(user)
+            .json(address_body(json!({})))
+            .await
+            .assert_status(status);
+    }
     Ok(())
 }
 

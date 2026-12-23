@@ -81,6 +81,17 @@ impl SefinNacionalProvider {
     }
 }
 
+/// Last barrier before a real note is created or cancelled: the handlers refuse earlier, with a message
+/// for the user.
+fn refuse_unreleased_production(environment: NfseEnvironment) -> Result<(), NfseTransportError> {
+    if environment == NfseEnvironment::Producao && !super::NFSE_PRODUCTION_RELEASED {
+        return Err(NfseTransportError::Config(
+            "production operations are not released".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl NfseProvider for SefinNacionalProvider {
     fn code(&self) -> &'static str {
         "sefin_nacional"
@@ -160,12 +171,7 @@ impl NfseProvider for SefinNacionalProvider {
         request: EmitDpsRequest<'a>,
     ) -> BoxFuture<'a, Result<EmitDpsOutcome, NfseTransportError>> {
         Box::pin(async move {
-            // Last barrier before a real note: the handlers refuse earlier, with a message for the user.
-            if request.environment == NfseEnvironment::Producao && !super::NFSE_PRODUCTION_RELEASED {
-                return Err(NfseTransportError::Config(
-                    "production issuing is not released".to_owned(),
-                ));
-            }
+            refuse_unreleased_production(request.environment)?;
             let client = self.build_client(request.cert)?;
             let encoded = gzip_base64_encode(request.signed_xml)
                 .map_err(|_| NfseTransportError::Config("failed to compress DPS XML".to_owned()))?;
@@ -210,6 +216,7 @@ impl NfseProvider for SefinNacionalProvider {
         request: CancelNfseRequest<'a>,
     ) -> BoxFuture<'a, Result<CancelNfseOutcome, NfseTransportError>> {
         Box::pin(async move {
+            refuse_unreleased_production(request.environment)?;
             let access_key = request
                 .access_key
                 .filter(|v| !v.is_empty())

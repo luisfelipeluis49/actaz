@@ -15,6 +15,7 @@ use laravel::time::Timestamp;
 
 use crate::common::certs::GeneratedPfx;
 
+use super::hardening::insert_stale_doc;
 use super::lifecycle_and_http::{
     NfseFixture, current_confirmation, sao_paulo_simples_settings, setup_sao_paulo_simples_firm_and_emitted_invoice,
 };
@@ -327,5 +328,23 @@ async fn an_older_note_stays_with_the_provider_that_received_it(app: Application
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(national.clone()));
     nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
     assert_eq!(national.recorded_queries(), [doc.dps_id]);
+    Ok(())
+}
+
+/// Nothing was sent for a draft left behind, so it follows today's settings: later lookups must ask the
+/// authority that receives it now, not the one of the first attempt.
+#[laravel::test]
+async fn a_resumed_draft_belongs_to_the_provider_that_sends_it(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let draft_id = "DPS355030821122233300018100001000000000000001";
+    insert_stale_doc(fx.firm.id, fx.invoice_id, "producao", "preparada", 1, draft_id).await?;
+    let (_pfx, city) = city(vec![not_found(), lot_accepted(1, 321), found(&[Note::default()])]).await;
+    let doc = issue(&fx, &city.released()).await?;
+    assert_eq!(
+        (doc.provider.as_str(), doc.status.as_str()),
+        ("sao_paulo", "autorizada")
+    );
+    assert_ne!(doc.dps_id, draft_id);
+    assert_eq!(city.actions(), [LOOKUP, SEND, LOOKUP]);
     Ok(())
 }

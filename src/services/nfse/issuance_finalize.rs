@@ -322,7 +322,7 @@ pub(super) async fn finalize_validated_only(
         "UPDATE nfse_documents
          SET status = 'validada_teste', authorized_xml_encrypted = {enc_xml},
              rejection_code = 'VALIDADA_TESTE', rejection_message = {summary},
-             rejection_guidance = 'Modo de validação em teste (sem valor fiscal): nenhuma nota fiscal foi criada. Para emitir uma nota real, ative o ambiente de Produção após conferência.',
+             rejection_guidance = 'Modo de validação em teste (sem valor fiscal): nenhuma nota fiscal foi criada. A emissão de notas reais ainda não está liberada no ActaZ.',
              last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'enviando' AND revision = {expected_rev}"
     )

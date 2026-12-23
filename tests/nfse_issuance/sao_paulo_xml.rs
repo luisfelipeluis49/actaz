@@ -19,6 +19,8 @@ use super::lifecycle_and_http::TEST_CNPJ;
 use super::routing_and_xsd::assert_valid_xsd;
 use super::sao_paulo_city::{MockCity, Note, cancel_accepted, emission_payload, found, signed_lot, test_certificate};
 
+type Change = fn(&mut NfseEmissionPayload);
+
 /// Manual v3.4.2, p. 57 (layout v2).
 #[test]
 fn rps_signature_text_matches_the_manual_example() {
@@ -211,7 +213,7 @@ async fn signed_lookup_and_cancellation_pass_an_independent_check() {
 #[tokio::test]
 async fn a_lot_is_never_built_with_a_missing_or_unsupported_value() {
     let (_, cert) = test_certificate().await;
-    let cases: [(&str, fn(&mut NfseEmissionPayload)); 11] = [
+    let cases: [(&str, Change); 11] = [
         ("client", |p| p.taker = None),
         ("address", |p| p.taker.as_mut().expect("taker").address = None),
         ("personal use", |p| p.taker.as_mut().expect("taker").personal_use = None),

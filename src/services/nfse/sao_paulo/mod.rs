@@ -126,7 +126,8 @@ impl SaoPauloNfseProvider {
             LotOutcome::Refused(refusal) => return Ok(rejected(refusal)),
             LotOutcome::Issued(number) => number,
         };
-        match find_by_rps(&channel, cnpj, &key, request.cert).await? {
+        let found = find_by_rps(&channel, cnpj, &key, request.cert).await;
+        match found.map_err(after_sending)? {
             Some(note) if note.number == number => note.into_authorized().map(EmitDpsOutcome::Authorized),
             _ => Err(unclear(&format!(
                 "A prefeitura informou a nota nº {number}, mas a consulta ainda não a confirmou. Consulte o resultado de novo."
@@ -152,13 +153,22 @@ impl SaoPauloNfseProvider {
                 message: refusal.text,
             });
         }
-        let note = find_by_number(&channel, request.issuer_cnpj, &key, number, request.cert).await?;
+        let found = find_by_number(&channel, request.issuer_cnpj, &key, number, request.cert).await;
+        let note = found.map_err(after_sending)?;
         match note.status {
             NoteStatus::Cancelled => Ok(CancelNfseOutcome::Cancelled { event_xml: note.xml }),
             NoteStatus::Normal | NoteStatus::Lost => Err(unclear(
                 "A prefeitura aceitou o pedido, mas a nota ainda não consta como cancelada.",
             )),
         }
+    }
+}
+
+/// `Config` tells the caller that nothing was transmitted, which is false once the city took a request.
+fn after_sending(error: NfseTransportError) -> NfseTransportError {
+    match error {
+        NfseTransportError::Config(_) => unclear("O pedido foi enviado, mas a consulta de confirmação falhou."),
+        other => other,
     }
 }
 
