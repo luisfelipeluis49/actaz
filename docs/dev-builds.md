@@ -42,7 +42,30 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 - `scripts/check-test-modules.py` (in `make check` and CI) fails when a `tests/*.rs` file is missing from `tests/main.rs`, since such a file would never compile or run.
 - Run one file: `cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test integration agenda::`
 - Run one test: add its name after the module, e.g. `agenda::the_board_requires_agenda_view`.
-- A new test file needs a `mod <file>;` line in `tests/main.rs`. To split a long test file, turn `tests/<name>.rs` into `tests/<name>/mod.rs` plus submodules (still one binary, same `mod <name>;` line). Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
+- A new test file needs a `mod <file>;` line in `tests/main.rs` and in one file of `tests/areas/`. To split a long test file, turn `tests/<name>.rs` into `tests/<name>/mod.rs` plus submodules (still one binary, same `mod <name>;` line). Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
+
+## Area test programs
+
+`tests/areas/` holds six smaller programs with the same modules as `tests/main.rs`: `filing` (certificates, court filing, NFS-e), `finance`, `agents`, `law`, `crm` and `platform`. They are for local work on one area:
+
+`cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test filing nfse_issuance::`
+
+- They have `test = false` in `Cargo.toml`, so `cargo test`, `make test` and CI do not build them. The one `integration` binary stays the reference.
+- `scripts/check-test-modules.py` fails when a module is in none of the area files or in two.
+- Checking the NFS-e tests alone takes 1.5 s instead of 72 s for all tests. The app itself is still rebuilt after every edit.
+
+## Checking threads and the disk
+
+`.cargo/cranelift.toml` gives the app crate and its tests `-Zthreads=4`. rustc checks code on one thread by default, and that was the longest part of a build. Measured on 2026-12-23, on a machine busy with other work:
+
+| App from scratch | Checking | Whole build | rustc memory |
+|---|---|---|---|
+| One thread | 61 s | 190 s | 9.0 GB |
+| Four threads | 15 s | 99 s | 9.8 GB |
+
+The threads take slots from Cargo's job count, so set `CARGO_BUILD_JOBS` to 4 or more, and build one large target at a time when memory is short.
+
+After a one-line edit, one build of the app and the `filing` program took 103 s, of which the machine waited 62 s for the disk. An edit writes about 3 GB: the incremental state (1.3 GB), the library (0.6 GB), the server binary (0.55 GB) and the test program (0.6 GB). On an encrypted disk, check that TRIM reaches the SSD: `lsblk -D` must show a `DISC-MAX` above 0 for the root volume.
 
 ## Seeded test databases
 

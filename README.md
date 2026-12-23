@@ -47,7 +47,7 @@ make check       # the full CI verification suite
 make release     # LLVM: tests + optimized binary (milestone releases only)
 ```
 
-All integration tests live in one binary: a new `tests/<name>.rs` must be declared in `tests/main.rs` (`scripts/check-test-modules.py` fails CI otherwise).
+All integration tests live in one binary: a new `tests/<name>.rs` must be declared in `tests/main.rs` and in one file of `tests/areas/` (`scripts/check-test-modules.py` fails CI otherwise).
 
 ## Documentation
 

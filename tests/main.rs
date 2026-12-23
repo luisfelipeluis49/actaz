@@ -1,21 +1,8 @@
 //! All integration tests in one binary: one link of the app instead of one per file.
 //! Each file in this directory is a module; run one with `cargo test --test integration <file>::`.
+//! `tests/areas/` holds smaller programs with the same modules, for a quick build while you work on one area.
 
-/// Helpers shared by several test modules, compiled once.
-mod common {
-    pub mod agents;
-    pub mod certs;
-    pub mod crm;
-    pub mod dates;
-    pub mod finance;
-    pub mod gemini_transport;
-    pub mod members;
-    pub mod parse;
-    pub mod pdf;
-    pub mod pii_fixture;
-    pub mod pii_support;
-    pub mod uploads;
-}
+mod common;
 
 mod agenda;
 mod agent_routing;

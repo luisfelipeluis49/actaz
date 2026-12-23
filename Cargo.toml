@@ -23,6 +23,38 @@ test = false
 name = "integration"
 path = "tests/main.rs"
 
+# Smaller programs with the same modules, one per area. `test = false`: they are built only when named
+# (`cargo test --test filing nfse_issuance::`), so `cargo test` and CI still build one program.
+[[test]]
+name = "filing"
+path = "tests/areas/filing.rs"
+test = false
+
+[[test]]
+name = "finance"
+path = "tests/areas/finance.rs"
+test = false
+
+[[test]]
+name = "agents"
+path = "tests/areas/agents.rs"
+test = false
+
+[[test]]
+name = "law"
+path = "tests/areas/law.rs"
+test = false
+
+[[test]]
+name = "crm"
+path = "tests/areas/crm.rs"
+test = false
+
+[[test]]
+name = "platform"
+path = "tests/areas/platform.rs"
+test = false
+
 [dependencies]
 aes-gcm = "0.11"
 axum = "0.8"
