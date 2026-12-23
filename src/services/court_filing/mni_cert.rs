@@ -9,7 +9,8 @@ use laravel::http::client::reqwest;
 use sha2::{Digest, Sha256};
 
 use crate::services::certificates::{
-    CertificateError, LoadedA1Certificate, SecretBytes as CertSecretBytes, build_reqwest_identity, sign_cms_detached,
+    CertificateError, IcpBrasilTaxId, LoadedA1Certificate, SecretBytes as CertSecretBytes, build_reqwest_identity,
+    sign_cms_detached,
 };
 use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
@@ -98,9 +99,13 @@ impl MniCertificateProvider for IcpBrasilA1CertificateProvider {
 async fn open_a1_certificate(pfx: &SecretBytes, pin: &SecretBytes) -> Result<LoadedA1Certificate, &'static str> {
     let pfx_buf = CertSecretBytes::from_slice(pfx.as_slice());
     let pin_buf = CertSecretBytes::from_slice(pin.as_slice());
-    LoadedA1Certificate::open_async(pfx_buf, pin_buf, laravel::now().timestamp())
+    let cert = LoadedA1Certificate::open_async(pfx_buf, pin_buf, laravel::now().timestamp())
         .await
-        .map_err(map_certificate_error)
+        .map_err(map_certificate_error)?;
+    if matches!(cert.info().tax_id, IcpBrasilTaxId::Cnpj(_)) {
+        return Err("a1_cnpj_not_allowed");
+    }
+    Ok(cert)
 }
 
 fn encode_cert_chain_pem(cert: &LoadedA1Certificate) -> String {

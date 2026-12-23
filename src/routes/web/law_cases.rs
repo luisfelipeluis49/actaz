@@ -128,6 +128,13 @@ fn automated_filing_routes(route: &mut Router) {
         law::filing_credentials::enroll_cloud_a3,
     );
     route
+        .post(
+            "/erp/juridico/certificados/a1/inspecionar",
+            law::filing_credentials::inspect_a1,
+        )
+        .middleware(LimitUploads::megabytes(1))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route
         .post("/erp/juridico/certificados/a1", law::filing_credentials::enroll_a1)
         .middleware(LimitUploads::megabytes(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
