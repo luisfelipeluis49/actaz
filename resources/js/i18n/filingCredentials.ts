@@ -163,6 +163,18 @@ const bot = {
         'O protocolo automatizado não está disponível para este pacote no momento. Protocole a petição diretamente no portal do tribunal e registre o número do protocolo e o comprovante abaixo para arquivá-los no Cofre.',
     assistedDescriptionNoForm:
         'O protocolo automatizado não está disponível para este pacote no momento. Após confirmar o pacote, protocole a petição no portal do tribunal e registre o comprovante para arquivá-lo no Cofre.',
+    assistedInitialPetition:
+        'Petição inicial exige distribuição com dados básicos e ainda não é suportada no protocolo automatizado. Protocole diretamente no portal do tribunal e registre o número do protocolo e o comprovante abaixo para arquivá-los no Cofre.',
+    assistedInitialPetitionNoForm:
+        'Petição inicial exige distribuição com dados básicos e ainda não é suportada no protocolo automatizado. Após confirmar o pacote, protocole no portal do tribunal e registre o comprovante para arquivá-lo no Cofre.',
+    assistedInstanceUnknown:
+        'A instância do processo (1º grau, 2º grau ou tribunal superior) ainda não está informada no cadastro. Defina a instância do processo ou protocole no portal do tribunal e registre o comprovante abaixo para arquivá-lo no Cofre.',
+    assistedInstanceUnknownNoForm:
+        'A instância do processo (1º grau, 2º grau ou tribunal superior) ainda não está informada no cadastro. Defina a instância do processo ou, após confirmar o pacote, protocole no portal do tribunal e registre o comprovante no Cofre.',
+    assistedAppealOrInstance:
+        'Este tribunal não possui endpoint MNI homologado para a instância ou fase recursal deste processo. Protocole a petição diretamente no portal do tribunal e registre o número do protocolo e o comprovante abaixo para arquivá-los no Cofre.',
+    assistedAppealOrInstanceNoForm:
+        'Este tribunal não possui endpoint MNI homologado para a instância ou fase recursal deste processo. Após confirmar o pacote, protocole a petição no portal do tribunal e registre o comprovante para arquivá-lo no Cofre.',
     handoffTitle: 'Conferência no tribunal necessária',
     handoffDescription:
         'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
@@ -234,4 +246,17 @@ export function formatDay(value: string | null | undefined): string {
 
 export function kindName(kind: string): string {
     return kind === 'cloud_a3' ? 'A3 em nuvem' : 'A1';
+}
+
+export function assistedReasonDescription(reason: string | null | undefined, hasReceiptForm: boolean): string {
+    if (reason === 'initial_petition_unsupported') {
+        return hasReceiptForm ? bot.assistedInitialPetition : bot.assistedInitialPetitionNoForm;
+    }
+    if (reason === 'instance_unknown') {
+        return hasReceiptForm ? bot.assistedInstanceUnknown : bot.assistedInstanceUnknownNoForm;
+    }
+    if (reason === 'case_on_appeal' || reason === 'instance_unsupported') {
+        return hasReceiptForm ? bot.assistedAppealOrInstance : bot.assistedAppealOrInstanceNoForm;
+    }
+    return hasReceiptForm ? bot.assistedDescription : bot.assistedDescriptionNoForm;
 }

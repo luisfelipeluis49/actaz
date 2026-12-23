@@ -19,7 +19,7 @@ use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
 use crate::services::court_filing::mni_endpoints::is_allowlisted_endpoint;
-use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_reply};
+use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
 use crate::services::court_filing::pje_mni::{
     MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
 };
@@ -159,6 +159,7 @@ async fn handle_streamed_response(
     max_bytes: usize,
 ) -> Result<MniResponse, MniTransportError> {
     let status = response.status().as_u16();
+    let content_type = response.header("content-type").map(str::to_string);
     if matches!(status, 300..=399 | 403) {
         return Err(MniTransportError::CaptchaOrBlock);
     }
@@ -170,15 +171,32 @@ async fn handle_streamed_response(
     }
     let body = read_capped_body(response, max_bytes).await?;
     if status >= 500 {
-        return Err(match parse_entregar_manifestacao_reply(&body) {
-            Err(err @ (MniTransportError::Fault(_) | MniTransportError::CaptchaOrBlock)) => err,
-            _ => MniTransportError::Fault("mni_http_server_error"),
-        });
+        return Err(classify_non_2xx_body(
+            content_type.as_deref(),
+            &body,
+            "mni_http_server_error",
+        ));
     }
     if !(200..300).contains(&status) {
-        return Err(MniTransportError::Fault("mni_http_client_error"));
+        return Err(classify_non_2xx_body(
+            content_type.as_deref(),
+            &body,
+            "mni_http_client_error",
+        ));
     }
-    parse_entregar_manifestacao_reply(&body)
+    parse_entregar_manifestacao_http_reply(content_type.as_deref(), &body)
+}
+
+fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: &'static str) -> MniTransportError {
+    match parse_entregar_manifestacao_http_reply(content_type, body) {
+        Ok(resp) => MniTransportError::HandoffWithProtocol {
+            code: default_code,
+            protocol_number: resp.protocol_number,
+        },
+        Err(err @ MniTransportError::HandoffWithProtocol { .. }) => err,
+        Err(err @ (MniTransportError::Fault(_) | MniTransportError::CaptchaOrBlock)) => err,
+        Err(_) => MniTransportError::Fault(default_code),
+    }
 }
 
 async fn read_capped_body(response: StreamedResponse, max_bytes: usize) -> Result<Vec<u8>, MniTransportError> {

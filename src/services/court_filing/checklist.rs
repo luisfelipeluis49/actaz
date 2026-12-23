@@ -386,6 +386,48 @@ pub fn compute_manifest_sha256(
     hex::encode(hasher.finalize())
 }
 
+#[derive(Clone, Debug)]
+pub struct ConfirmedAttachmentInput {
+    pub position: i32,
+    pub role: String,
+    pub document_sha256: String,
+    pub size_bytes: i64,
+    pub confidentiality_level: String,
+}
+
+/// Deterministic SHA-256 over the confirmed package manifest INCLUDING the case's secrecy
+/// (`is_sealed`, `confidentiality_level`) and every attachment's current Vault `confidentiality_level` (#457).
+pub fn compute_confirmed_manifest_sha256(
+    cnj_digits: &str,
+    court_code: &str,
+    petition_kind: &str,
+    case_is_sealed: bool,
+    case_confidentiality_level: &str,
+    attachments: &[ConfirmedAttachmentInput],
+) -> String {
+    let mut sorted: Vec<&ConfirmedAttachmentInput> = attachments.iter().collect();
+    sorted.sort_by_key(|a| (a.position, a.role.as_str(), a.document_sha256.as_str()));
+    let mut hasher = Sha256::new();
+    hasher.update(b"actaz:filing-package:v2\n");
+    hasher.update(cnj_digits.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(court_code.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(petition_kind.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(if case_is_sealed { b"sealed=1\n" } else { b"sealed=0\n" });
+    hasher.update(case_confidentiality_level.as_bytes());
+    hasher.update(b"\n");
+    for item in sorted {
+        let line = format!(
+            "{}:{}:{}:{}:{}\n",
+            item.position, item.role, item.document_sha256, item.size_bytes, item.confidentiality_level
+        );
+        hasher.update(line.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

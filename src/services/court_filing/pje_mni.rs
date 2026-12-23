@@ -6,14 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use laravel::time::Timestamp;
 
-use crate::models::FilingCredential;
 use crate::models::filing_credential::{
     ACTION_MNI_AUTH, ACTION_SIGNED_HASH, KIND_A1_PFX, KIND_CLOUD_A3, OUTCOME_DENIED, OUTCOME_ERROR, OUTCOME_OK,
 };
+use crate::models::{FilingCredential, Firm};
 use crate::services::court_filing::cloud_a3::CloudA3Signer;
 use crate::services::court_filing::credentials::{self, SecretBytes};
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
-use crate::services::court_filing::mni_endpoints::mni_endpoint_for_court;
+use crate::services::court_filing::mni_endpoints::{CourtInstance, mni_endpoint_for_court_instance};
 use crate::services::court_filing::mni_schema::{
     MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
 };
@@ -83,6 +83,11 @@ pub enum MniTransportError {
     MissingProtocolNumber,
     /// SOAP Fault, HTTP 5xx, or court rejection after sending: may mean the court processed the act.
     Fault(&'static str),
+    /// Any unclear/error reply that still carried a readable protocol number from the court (#457).
+    HandoffWithProtocol {
+        code: &'static str,
+        protocol_number: String,
+    },
     /// Channel disabled before sending.
     Disabled,
 }
@@ -200,16 +205,26 @@ impl PjeMniCourtFiler {
         self
     }
 
-    fn resolve_endpoint(&self, court_code: &str) -> Result<&'static str, CourtFilerError> {
+    fn resolve_endpoint(&self, request: &FilingRequest) -> Result<&'static str, CourtFilerError> {
+        let instance = CourtInstance::parse(request.case_instance.as_deref());
+        if instance.is_none() {
+            return Err(CourtFilerError::validation("instance_unknown"));
+        }
+        if request.case_phase.as_deref().map(str::trim) == Some("appeal") && instance == Some(CourtInstance::First) {
+            return Err(CourtFilerError::validation("case_on_appeal"));
+        }
         if let Some(ep) = self.test_endpoint_override {
             return Ok(ep);
         }
-        mni_endpoint_for_court(court_code)
+        mni_endpoint_for_court_instance(&request.court_code, instance)
     }
 
     async fn execute_submit(&self, request: &FilingRequest) -> Result<FilingSubmissionResult, CourtFilerError> {
+        if request.petition_kind == "peticao_inicial" {
+            return Err(CourtFilerError::validation("initial_petition_unsupported"));
+        }
         self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
-        let endpoint = self.resolve_endpoint(&request.court_code)?;
+        let endpoint = self.resolve_endpoint(request)?;
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
@@ -309,6 +324,15 @@ impl PjeMniCourtFiler {
         request: &FilingRequest,
         credential: &FilingCredential,
     ) -> Result<MniClientAuth, CourtFilerError> {
+        let firm = Firm::find(request.firm_id)
+            .await
+            .map_err(|_| CourtFilerError::failure("firm_lookup_failed", false))?
+            .ok_or_else(|| CourtFilerError::validation("firm_a1_custody_disabled"))?;
+        if !firm.court_filing_a1_custody_enabled {
+            self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_DENIED)
+                .await?;
+            return Err(CourtFilerError::validation("firm_a1_custody_disabled"));
+        }
         let Ok((pfx, pin)) = credentials::decrypt_a1_material(credential) else {
             self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_ERROR)
                 .await?;
@@ -345,6 +369,10 @@ impl CourtFiler for PjeMniCourtFiler {
         PJE_MNI_CHANNEL
     }
 
+    fn credential_id(&self) -> Option<i64> {
+        self.credential_id
+    }
+
     fn submit<'a>(
         &'a self,
         request: &'a FilingRequest,
@@ -355,10 +383,10 @@ impl CourtFiler for PjeMniCourtFiler {
 
 /// Maps transport failures to `CourtFilerError`.
 ///
-/// Safety rule (#436, ADR 0079 §3.5): anything unclear after the request may have left
+/// Safety rule (#436, #457, ADR 0079 §3.5): anything unclear after the request may have left
 /// (timeout, lost connection, unreadable/oversized reply, missing protocol, SOAP fault, block)
-/// MUST become `handoff_required` with `retryable = false`, never a retry. Only errors that
-/// certainly happened before sending may be marked retryable.
+/// MUST become `handoff_required` with `retryable = false`, never a retry, and MUST preserve
+/// any readable protocol number from the court reply.
 pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
     match err {
         MniTransportError::PreSend { code, retryable } => CourtFilerError::failure(code, retryable),
@@ -371,5 +399,8 @@ pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
         MniTransportError::ResponseTooLarge => CourtFilerError::handoff("court_reply_too_large"),
         MniTransportError::MissingProtocolNumber => CourtFilerError::handoff("missing_protocol_number"),
         MniTransportError::Fault(code) => CourtFilerError::handoff(code),
+        MniTransportError::HandoffWithProtocol { code, protocol_number } => {
+            CourtFilerError::handoff_with_protocol(code, protocol_number)
+        }
     }
 }

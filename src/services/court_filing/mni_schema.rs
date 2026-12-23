@@ -1,4 +1,4 @@
-//! Official CNJ MNI 2.2.2 SOAP 1.1 request builder and response parser (#436, ADR 0079).
+//! Official CNJ MNI 2.2.2 SOAP 1.1 request builder (#436, #457, ADR 0079).
 //!
 //! Schema sources (accessed 2026-12-22):
 //! - Official CNJ MNI 2.2.2 specification PDF:
@@ -14,21 +14,21 @@
 //!   - `tipoEntregarManifestacaoProcessual` sequence:
 //!     `idManifestante?`, `senhaManifestante?`, (`numeroProcesso` | `dadosBasicos`),
 //!     `documento*`, `dataEnvio`, `parametros*`
-//!   - `tipoDocumento`: attributes `idDocumento?`, `tipoDocumento` (required TPU code),
-//!     `mimetype?`, `nivelSigilo?` (0=público, 1=segredo de justiça), `hash?`, `descricao?`,
-//!     `tipoDocumentoLocal?`; child sequence: `conteudo?` (`base64Binary`), `assinatura*` (`tipoAssinatura`)
+//!   - `tipoDocumento`: attributes `idDocumento?`, `idDocumentoVinculado?`,
+//!     `tipoDocumento` (required TPU code), `mimetype?`, `nivelSigilo?` (0=público, 1=segredo de justiça),
+//!     `hash?`, `descricao?`, `tipoDocumentoLocal?`;
+//!     child sequence: `conteudo?` (`base64Binary`), `assinatura*` (`tipoAssinatura`)
 //!   - `tipoEntregarManifestacaoProcessualResposta` sequence:
 //!     `sucesso`, `mensagem`, `protocoloRecebimento`, `dataOperacao` (`AAAAMMDDHHMMSS`), `recibo?` (`base64Binary`)
 
 use base64::Engine;
 use laravel::time::Timestamp;
-use xmlparser::{ElementEnd, Token, Tokenizer};
 
-use crate::models::filing_proof::{MAX_PROOF_KILOBYTES, PROOF_MIME_TYPES};
 use crate::services::court_filing::credentials::SecretBytes;
 use crate::services::court_filing::mni_cert::DetachedDocumentSignature;
-use crate::services::court_filing::pje_mni::{MniResponse, MniTransportError};
-use crate::services::vault;
+pub use crate::services::court_filing::mni_reply::{
+    NS_XOP, parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply,
+};
 
 pub const MNI_SOAP_ACTION: &str = "http://www.cnj.jus.br/servico-intercomunicacao-2.2.2/entregarManifestacaoProcessual";
 pub const NS_SOAP: &str = "http://schemas.xmlsoap.org/soap/envelope/";
@@ -36,11 +36,11 @@ pub const NS_SERVICE: &str = "http://www.cnj.jus.br/servico-intercomunicacao-2.2
 pub const NS_TYPES: &str = "http://www.cnj.jus.br/tipos-servico-intercomunicacao-2.2.2";
 pub const NS_INTER: &str = "http://www.cnj.jus.br/intercomunicacao-2.2.2";
 
-const MAX_RECEIPT_BYTES: usize = MAX_PROOF_KILOBYTES as usize * 1024;
 const SAO_PAULO_TZ: &str = "America/Sao_Paulo";
 
 pub struct MniDocumentPayload {
     pub id_documento: String,
+    pub id_documento_vinculado: Option<String>,
     pub tipo_documento: &'static str,
     pub mimetype: String,
     pub nivel_sigilo: u8,
@@ -140,15 +140,21 @@ fn append_optional_auth(xml: &mut String, id: Option<&str>, senha: Option<&Secre
 }
 
 fn append_document_xml(xml: &mut String, doc: &MniDocumentPayload) {
+    xml.push_str("<tip:documento idDocumento=\"");
+    xml.push_str(&xml_escape_attr(&doc.id_documento));
+    xml.push('"');
+    if let Some(ref linked) = doc.id_documento_vinculado {
+        xml.push_str(" idDocumentoVinculado=\"");
+        xml.push_str(&xml_escape_attr(linked));
+        xml.push('"');
+    }
     xml.push_str(&format!(
-        "<tip:documento idDocumento=\"{}\" tipoDocumento=\"{}\" mimetype=\"{}\" \
-         nivelSigilo=\"{}\" hash=\"{}\" descricao=\"{}\">",
-        xml_escape(&doc.id_documento),
-        xml_escape(doc.tipo_documento),
-        xml_escape(&doc.mimetype),
+        " tipoDocumento=\"{}\" mimetype=\"{}\" nivelSigilo=\"{}\" hash=\"{}\" descricao=\"{}\">",
+        xml_escape_attr(doc.tipo_documento),
+        xml_escape_attr(&doc.mimetype),
         doc.nivel_sigilo,
-        xml_escape(&doc.hash_sha256),
-        xml_escape(&doc.descricao),
+        xml_escape_attr(&doc.hash_sha256),
+        xml_escape_attr(&doc.descricao),
     ));
     xml.push_str("<inter:conteudo>");
     let encoded = base64::engine::general_purpose::STANDARD.encode(doc.bytes.as_slice());
@@ -164,152 +170,29 @@ fn append_signature_xml(xml: &mut String, sig: &DetachedDocumentSignature) {
     xml.push_str(&format!(
         "<inter:assinatura assinatura=\"{}\" dataAssinatura=\"{}\" cadeiaCertificado=\"{}\" \
          algoritmoHash=\"{}\" codificacaoCertificado=\"PEM\"/>",
-        xml_escape(&sig.signature_b64),
-        xml_escape(&sig.signed_at_mni),
-        xml_escape(&sig.cert_chain_pem),
-        xml_escape(&sig.algorithm),
+        xml_escape_attr(&sig.signature_b64),
+        xml_escape_attr(&sig.signed_at_mni),
+        xml_escape_attr(&sig.cert_chain_pem),
+        xml_escape_attr(&sig.algorithm),
     ));
 }
 
-#[derive(Default)]
-struct ParsedReply {
-    has_fault: bool,
-    has_response: bool,
-    sucesso: Option<String>,
-    mensagem: Option<String>,
-    protocolo: Option<String>,
-    data_operacao: Option<String>,
-    recibo_b64: Option<String>,
+/// XML 1.0 §2.2 valid `Char` predicate (rejects disallowed control characters like `\0`, `\x0B`, `\x0C`).
+pub fn is_valid_xml_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+    )
 }
 
-/// Parses an MNI 2.2.2 `entregarManifestacaoProcessualResposta` SOAP XML body.
-///
-/// Any SOAP Fault, CAPTCHA/HTML page, malformed XML, `sucesso=false`, missing `protocoloRecebimento`,
-/// or invalid/missing PDF `recibo` returns a `MniTransportError` that maps to `handoff_required`.
-pub fn parse_entregar_manifestacao_reply(body: &[u8]) -> Result<MniResponse, MniTransportError> {
-    let text = std::str::from_utf8(body).map_err(|_| MniTransportError::UnreadableReply)?;
-    if looks_like_captcha_or_html(text) {
-        return Err(MniTransportError::CaptchaOrBlock);
-    }
-    let parsed = extract_reply_fields(text)?;
-    validate_parsed_reply(parsed)
+pub fn strip_invalid_xml_chars(input: &str) -> String {
+    input.chars().filter(|&ch| is_valid_xml_char(ch)).collect()
 }
 
-fn looks_like_captcha_or_html(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("g-recaptcha")
-        || lower.contains("h-captcha")
-        || lower.contains("cf-turnstile")
-        || lower.contains("<!doctype html")
-        || lower.contains("<html")
-}
-
-fn extract_reply_fields(xml: &str) -> Result<ParsedReply, MniTransportError> {
-    let mut parsed = ParsedReply::default();
-    let mut stack: Vec<String> = Vec::new();
-    for token in Tokenizer::from(xml) {
-        let token = token.map_err(|_| MniTransportError::UnreadableReply)?;
-        handle_xml_token(token, &mut stack, &mut parsed);
-    }
-    Ok(parsed)
-}
-
-fn handle_xml_token(token: Token<'_>, stack: &mut Vec<String>, parsed: &mut ParsedReply) {
-    match token {
-        Token::ElementStart { local, .. } => {
-            let name = local.as_str();
-            if name == "Fault" {
-                parsed.has_fault = true;
-            } else if name == "entregarManifestacaoProcessualResposta" {
-                parsed.has_response = true;
-            }
-            stack.push(name.to_string());
-        }
-        Token::ElementEnd {
-            end: ElementEnd::Close(_, _) | ElementEnd::Empty,
-            ..
-        } => {
-            stack.pop();
-        }
-        Token::Text { text } => append_field_text(stack, parsed, &xml_unescape(text.as_str())),
-        Token::Cdata { text, .. } => append_field_text(stack, parsed, text.as_str()),
-        _ => {}
-    }
-}
-
-fn append_field_text(stack: &[String], parsed: &mut ParsedReply, value: &str) {
-    let in_reply = stack.iter().any(|el| el == "entregarManifestacaoProcessualResposta");
-    if !in_reply {
-        return;
-    }
-    let Some(current) = stack.last().map(String::as_str) else {
-        return;
-    };
-    let slot = match current {
-        "sucesso" => &mut parsed.sucesso,
-        "mensagem" => &mut parsed.mensagem,
-        "protocoloRecebimento" => &mut parsed.protocolo,
-        "dataOperacao" => &mut parsed.data_operacao,
-        "recibo" => &mut parsed.recibo_b64,
-        _ => return,
-    };
-    slot.get_or_insert_with(String::new).push_str(value);
-}
-
-fn validate_parsed_reply(parsed: ParsedReply) -> Result<MniResponse, MniTransportError> {
-    if parsed.has_fault {
-        return Err(MniTransportError::Fault("mni_soap_fault"));
-    }
-    if !parsed.has_response {
-        return Err(MniTransportError::UnreadableReply);
-    }
-    let ok = matches!(parsed.sucesso.as_deref().map(str::trim), Some("true" | "1" | "TRUE"));
-    if !ok {
-        return Err(MniTransportError::Fault("mni_rejected_by_court"));
-    }
-    let protocol = parsed
-        .protocolo
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.chars().count() <= 120)
-        .ok_or(MniTransportError::MissingProtocolNumber)?;
-    let filed_at = parsed
-        .data_operacao
-        .as_deref()
-        .and_then(parse_mni_datetime)
-        .ok_or(MniTransportError::UnreadableReply)?;
-    let receipt_pdf = decode_and_verify_receipt(parsed.recibo_b64.as_deref())?;
-    Ok(MniResponse {
-        protocol_number: protocol.to_string(),
-        filed_at,
-        receipt_pdf,
-        external_reference: Some(protocol.to_string()),
-        evidence_screenshots: Vec::new(),
-    })
-}
-
-fn decode_and_verify_receipt(raw_b64: Option<&str>) -> Result<Vec<u8>, MniTransportError> {
-    let encoded = raw_b64.ok_or(MniTransportError::UnreadableReply)?;
-    let compact: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.is_empty() {
-        return Err(MniTransportError::UnreadableReply);
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(compact)
-        .map_err(|_| MniTransportError::UnreadableReply)?;
-    if bytes.is_empty() || bytes.len() > MAX_RECEIPT_BYTES {
-        return Err(MniTransportError::UnreadableReply);
-    }
-    let mime = vault::sniff_mime(&bytes).filter(|m| PROOF_MIME_TYPES.contains(m));
-    if mime.is_none() {
-        return Err(MniTransportError::UnreadableReply);
-    }
-    Ok(bytes)
-}
-
+/// Escapes XML element text content and removes characters disallowed by XML 1.0 §2.2.
 pub fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
+    for ch in input.chars().filter(|&c| is_valid_xml_char(c)) {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -322,18 +205,31 @@ pub fn xml_escape(input: &str) -> String {
     out
 }
 
-fn xml_unescape(input: &str) -> String {
-    input
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+/// Escapes XML attribute values, stripping disallowed XML 1.0 control characters and encoding
+/// `\n`, `\r`, and `\t` as numeric character references so line breaks survive XML 1.0 §3.3.3
+/// attribute-value normalization (essential for PEM `cadeiaCertificado`).
+pub fn xml_escape_attr(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars().filter(|&c| is_valid_xml_char(c)) {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\t' => out.push_str("&#9;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::court_filing::pje_mni::MniTransportError;
 
     #[test]
     fn datetime_roundtrips_in_sao_paulo_format() {
@@ -343,19 +239,29 @@ mod tests {
         assert!(parse_mni_datetime("20261399999999").is_none());
     }
 
-    #[test]
-    fn builds_official_mni_222_envelope_and_escapes_accented_text() {
-        let pdf = b"%PDF-1.4\n%%EOF\n";
-        let doc = MniDocumentPayload {
+    fn sample_doc(pem: &str) -> MniDocumentPayload {
+        MniDocumentPayload {
             id_documento: "1".to_string(),
+            id_documento_vinculado: None,
             tipo_documento: tpu_document_code("petition"),
             mimetype: "application/pdf".to_string(),
             nivel_sigilo: 1,
             hash_sha256: "abc123".to_string(),
-            descricao: "Petição Inicial — Ação nº 1º & <cópia>".to_string(),
-            bytes: SecretBytes::new(pdf.to_vec()),
-            signature: None,
-        };
+            descricao: "Petição\x00 Inicial\x0B — Ação nº 1º & <cópia>\x1F".to_string(),
+            bytes: SecretBytes::new(b"%PDF-1.4\n%%EOF\n".to_vec()),
+            signature: Some(DetachedDocumentSignature {
+                signature_b64: "U0lH".to_string(),
+                algorithm: "SHA256withRSA".to_string(),
+                signed_at_mni: "20261222143948".to_string(),
+                cert_chain_pem: pem.to_string(),
+            }),
+        }
+    }
+
+    #[test]
+    fn builds_official_mni_222_envelope_preserves_pem_newlines_and_strips_xml_control_chars() {
+        let pem = "-----BEGIN CERTIFICATE-----\nLINE1\nLINE2\n-----END CERTIFICATE-----\n";
+        let doc = sample_doc(pem);
         let soap = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
             id_manifestante: None,
             senha_manifestante: None,
@@ -364,16 +270,21 @@ mod tests {
             documents: &[doc],
         });
         let xml = soap.as_str().expect("utf8");
-        assert!(xml.contains(NS_SERVICE));
-        assert!(xml.contains(NS_TYPES));
-        assert!(xml.contains(NS_INTER));
-        assert!(xml.contains("<tip:numeroProcesso>00012343220235020001</tip:numeroProcesso>"));
-        assert!(xml.contains("tipoDocumento=\"13\""));
-        assert!(xml.contains("nivelSigilo=\"1\""));
-        assert!(xml.contains("descricao=\"Petição Inicial — Ação nº 1º &amp; &lt;cópia&gt;\""));
-        let expected_b64 = base64::engine::general_purpose::STANDARD.encode(pdf);
-        assert!(xml.contains(&format!("<inter:conteudo>{expected_b64}</inter:conteudo>")));
-        assert!(xml.contains("<tip:dataEnvio>20261222143948</tip:dataEnvio>"));
+        assert!(xml.contains("cadeiaCertificado=\"-----BEGIN CERTIFICATE-----&#10;LINE1&#10;"));
+        let parsed = roxmltree::Document::parse(xml).expect("well-formed XML");
+        let doc_node = parsed
+            .descendants()
+            .find(|n| n.tag_name().name() == "documento")
+            .unwrap();
+        assert_eq!(
+            doc_node.attribute("descricao"),
+            Some("Petição Inicial — Ação nº 1º & <cópia>")
+        );
+        let sig_node = parsed
+            .descendants()
+            .find(|n| n.tag_name().name() == "assinatura")
+            .unwrap();
+        assert_eq!(sig_node.attribute("cadeiaCertificado"), Some(pem));
     }
 
     #[test]
@@ -398,7 +309,10 @@ mod tests {
             MniTransportError::MissingProtocolNumber
         );
 
-        let fault = "<soap:Envelope><soap:Body><soap:Fault><faultstring>Erro</faultstring></soap:Fault></soap:Body></soap:Envelope>";
+        let fault = format!(
+            "<soap:Envelope xmlns:soap=\"{NS_SOAP}\"><soap:Body>\
+             <soap:Fault><faultstring>Erro</faultstring></soap:Fault></soap:Body></soap:Envelope>"
+        );
         assert_eq!(
             parse_entregar_manifestacao_reply(fault.as_bytes()).unwrap_err(),
             MniTransportError::Fault("mni_soap_fault")

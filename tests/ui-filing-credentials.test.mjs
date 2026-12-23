@@ -475,6 +475,24 @@ await test('review round 3: hides cancel with saved protocol, allows legacy canc
     assert.match(unknownRow, /Erro no protocolo \(custom_tribunal_err_99\)/);
 });
 
+await test('pre-launch refusals (#457): initial petition, unknown instance, and appeal explain assisted filing before confirm', async () => {
+    const draftPkg = { ...READY, status: 'draft', confirmed_at: null, confirmed_by_user_id: null };
+    const cases = [
+        ['initial_petition_unsupported', /Petição inicial.*dados básicos.*protocolo automatizado/i],
+        ['instance_unknown', /instância do processo.*não está informada/i],
+        ['case_on_appeal', /instância ou fase recursal/i],
+        ['instance_unsupported', /instância ou fase recursal/i],
+    ];
+    for (const [reason, pattern] of cases) {
+        await renderShow(draftPkg, {
+            bot_filing: botFiling({ available_channels: [], actor_credentials: [], unavailable_reason: reason }),
+        });
+        assert.match(text('[data-filing="bot-disabled"]') ?? '', pattern, reason);
+        assert.equal(Boolean($('[data-filing="bot-form"]')), false, reason);
+        assert.equal(Boolean(buttonByText('Protocolar automaticamente')), false, reason);
+    }
+});
+
 await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {
     const source = await readFile(readRepoFile('resources/js/layouts/erp/nav.ts'), 'utf8');
     assert.match(

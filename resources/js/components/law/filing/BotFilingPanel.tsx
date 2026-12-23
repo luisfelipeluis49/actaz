@@ -1,7 +1,14 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { botChannelLabel, credentialsText, formatDay, kindBadge, kindName } from '../../../i18n/filingCredentials';
+import {
+    assistedReasonDescription,
+    botChannelLabel,
+    credentialsText,
+    formatDay,
+    kindBadge,
+    kindName,
+} from '../../../i18n/filingCredentials';
 import { FILING_BASE } from '../../../i18n/filingPackages';
 import { Badge, Button, FormField, Select } from '../../ui';
 import { choiceClass, InlineError, Notice, SectionCard } from '../../deadlines/surface';
@@ -195,7 +202,7 @@ export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
         return (
             <SectionCard id="filing-bot" title={t.assistedTitle}>
                 <Notice tone="info" data-filing="bot-disabled">
-                    {hasReceiptForm ? t.assistedDescription : t.assistedDescriptionNoForm}
+                    {assistedReasonDescription(bot.unavailable_reason, hasReceiptForm)}
                 </Notice>
             </SectionCard>
         );

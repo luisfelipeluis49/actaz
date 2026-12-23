@@ -210,7 +210,7 @@ pub async fn show(
     let can_double_check =
         FilingPackagePolicy::double_check(&user, &package).await && package.confirmed_by_user_id != Some(user.id);
     let detail = build_detail_view(&package, &legal_case, &attempts).await?;
-    let bot_filing = load_bot_filing(&ctx.firm, user.id, &package, &*caps).await?;
+    let bot_filing = load_bot_filing(&ctx.firm, user.id, &package, &legal_case, &*caps).await?;
 
     Ok(inertia::render(
         "Erp/Law/FilingPackages/Show",

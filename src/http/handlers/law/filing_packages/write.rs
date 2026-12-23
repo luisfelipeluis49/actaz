@@ -13,11 +13,11 @@ use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{FilingPackage, FilingPackagePolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
-    AttachDocumentInput, ChannelCapabilitySource, CourtFiler, CreatePackageInput, DisabledCloudA3Signer,
+    AttachDocumentInput, ChannelCapabilitySource, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, FilingTarget,
     LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document,
     cancel_package, confirm_package, create_package, double_check_package, ensure_channel_runnable,
     ensure_credential_runnable, record_handoff_court_check, remove_attachment, run_preflight,
-    runnable_channels_with_caps, shared_rate_limiter, submit_filing,
+    runnable_channels_for_package, shared_rate_limiter, submit_filing, submit_filing_detached,
 };
 
 #[laravel::input]
@@ -234,20 +234,20 @@ pub async fn submit_bot(
     let (package, legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
-    let availability =
-        runnable_channels_with_caps(&package.court_code, &package.court_system, &ctx.firm, user.id, &*caps).await?;
+    let target = FilingTarget::from_package_and_case(&package, &legal_case);
+    let availability = runnable_channels_for_package(&target, &ctx.firm, user.id, &*caps).await?;
     let _channel = ensure_channel_runnable(&availability, input.channel.trim())?;
     enforce_bot_preconditions(&package, &user)?;
     let credential = credentials::resolve_active_for_actor(ctx.firm.id, user.id, input.credential_id).await?;
     ensure_credential_runnable(&availability, &credential)?;
     let filer = build_mni_filer(user.id, credential.id);
-    let outcome = Box::pin(submit_filing(
-        &package,
-        &legal_case,
-        &user,
+    let outcome = Box::pin(submit_filing_detached(
+        package,
+        legal_case,
+        user,
         input.revision,
         None,
-        filer.as_ref(),
+        filer,
     ))
     .await?;
 
@@ -270,8 +270,8 @@ fn enforce_bot_preconditions(package: &FilingPackage, actor: &User) -> laravel::
     Ok(())
 }
 
-fn build_mni_filer(actor_id: i64, credential_id: i64) -> Box<dyn CourtFiler> {
-    Box::new(PjeMniCourtFiler::new(
+fn build_mni_filer(actor_id: i64, credential_id: i64) -> Arc<dyn CourtFiler> {
+    Arc::new(PjeMniCourtFiler::new(
         actor_id,
         Some(credential_id),
         Arc::new(LiveMniTransport::default()),
