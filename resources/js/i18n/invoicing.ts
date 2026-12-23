@@ -261,6 +261,7 @@ export const invoicingText = {
             cancelando: 'Cancelamento pendente',
             cancelada: 'NFS-e cancelada',
             validada_teste: 'Validada em teste (SEM VALOR FISCAL)',
+            encerrada_conflito: 'Encerrada por conflito de identidade',
         } as Record<string, string>,
     },
 } as const;

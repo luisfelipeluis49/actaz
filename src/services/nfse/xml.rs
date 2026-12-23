@@ -63,7 +63,7 @@ pub struct DpsPayload {
     pub service_description: String,
     pub service_gross_cents: i64, // Fee gross ONLY — never reimbursable expenses
     pub iss_retained: bool,
-    pub iss_rate_bps: i32,
+    pub iss_rate_bps: Option<i32>,
     pub irrf_cents: i64,
     pub csrf_cents: i64,
 }
@@ -75,7 +75,9 @@ impl DpsPayload {
             .clone()
             .filter(|v| v.len() == 6)
             .ok_or_else(|| NfseTransportError::Config("missing 6-digit national_service_code".to_owned()))?;
-        if !(0..=999).contains(&src.iss_rate_bps) {
+        if let Some(bps) = src.iss_rate_bps
+            && !(0..=999).contains(&bps)
+        {
             return Err(NfseTransportError::Config(
                 "ISS rate exceeds TSDec1V2 maximum (9.99%)".to_owned(),
             ));
@@ -137,7 +139,9 @@ pub fn build_cancel_event_id(access_key: &str) -> String {
 
 /// Builds an unsigned, UTF-8, prefix-free v1.01 `<DPS>` XML conforming to `DPS_v1.01.xsd`.
 pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError> {
-    if !(0..=999).contains(&payload.iss_rate_bps) {
+    if let Some(bps) = payload.iss_rate_bps
+        && !(0..=999).contains(&bps)
+    {
         return Err(NfseTransportError::Config(
             "ISS rate outside layout TSDec1V2 range (0.00%..=9.99%)".to_owned(),
         ));
@@ -322,8 +326,12 @@ fn write_trib_mun(xml: &mut String, payload: &DpsPayload) -> Result<(), NfseTran
     xml.push_str("<tribMun>");
     push_tag(xml, "tribISSQN", "1");
     push_tag(xml, "tpRetISSQN", tp_ret);
-    if payload.op_simp_nac == "1" && !is_special_regime && payload.iss_rate_bps > 0 {
-        let rate = format_bps_rate(payload.iss_rate_bps)?;
+    if payload.op_simp_nac == "1"
+        && !is_special_regime
+        && let Some(bps) = payload.iss_rate_bps
+        && bps > 0
+    {
+        let rate = format_bps_rate(bps)?;
         push_tag(xml, "pAliq", &rate);
     }
     xml.push_str("</tribMun>");

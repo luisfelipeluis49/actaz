@@ -223,7 +223,7 @@ pub(super) async fn verify_and_finalize_authorized(
     note: &AuthorizedNote,
 ) -> laravel::Result<()> {
     if let Err(conflict) = verify_authorized_note_matches_doc(note, expected) {
-        return mark_identity_conflict(firm_id, doc_id, expected_rev, actor_id, &conflict).await;
+        return mark_identity_conflict(firm_id, doc_id, expected_rev, actor_id, note, &conflict).await;
     }
     finalize_authorized(firm_id, invoice_id, doc_id, expected_rev, environment, actor_id, note).await
 }
@@ -284,14 +284,17 @@ pub(super) fn build_emission_payload(
     taker: Option<super::xml::TakerData>,
 ) -> laravel::Result<NfseEmissionPayload> {
     let (op_simp_nac, reg_esp_trib, ibscbs) = resolve_regime_and_ibscbs(inv, settings)?;
+    let (municipality_ibge, issuer_cnpj, competence_date) = resolve_required_payload_fields(inv, settings)?;
+    let iss_retained = inv.iss_cents > 0 && !inv.firm_iss_fixo;
+    let iss_rate_bps = resolve_payload_iss_rate(settings.iss_rate_bps, iss_retained)?;
     Ok(NfseEmissionPayload {
         environment: NfseEnvironment::from_db(env),
-        issued_at_iso: current_sao_paulo_iso()?,
-        competence_date: inv.competence_month[..10].to_owned(),
+        issued_at_iso: current_sao_paulo_iso(),
+        competence_date,
         document_series: series.to_owned(),
         document_number: number,
-        municipality_ibge: settings.municipality_ibge.clone().unwrap_or_default(),
-        issuer_cnpj: settings.cnpj.clone().unwrap_or_default(),
+        municipality_ibge,
+        issuer_cnpj,
         municipal_registration: settings.municipal_registration.clone(),
         op_simp_nac,
         reg_ap_trib_sn: settings.reg_ap_trib_sn.clone(),
@@ -304,17 +307,59 @@ pub(super) fn build_emission_payload(
         public_body_payer: inv.public_body_payer,
         service_description: resolved_service_description(inv),
         service_gross_cents: inv.gross_cents,
-        iss_retained: inv.iss_cents > 0 && !inv.firm_iss_fixo,
-        iss_rate_bps: settings.iss_rate_bps.unwrap_or(0),
+        iss_retained,
+        iss_rate_bps,
         irrf_cents: inv.irrf_cents,
         csrf_cents: inv.csrf_cents,
     })
 }
 
-pub(super) fn current_sao_paulo_iso() -> laravel::Result<String> {
-    let sp = laravel::now().in_tz("America/Sao_Paulo")?;
+fn resolve_required_payload_fields(
+    inv: &InvoiceForNfse,
+    settings: &FirmNfseSettings,
+) -> laravel::Result<(String, String, String)> {
+    let ibge = required_setting_digits(
+        settings.municipality_ibge.as_deref(),
+        7,
+        "municipality_ibge",
+        "Informe o código IBGE do município (7 dígitos) nas configurações de NFS-e.",
+    )?;
+    let cnpj = required_setting_digits(
+        settings.cnpj.as_deref(),
+        14,
+        "cnpj",
+        "Informe o CNPJ do escritório nas configurações de NFS-e.",
+    )?;
+    let comp = inv
+        .competence_month
+        .get(..10)
+        .ok_or_else(|| invalid("nfse", "A data de competência da fatura é inválida."))?
+        .to_owned();
+    Ok((ibge, cnpj, comp))
+}
+
+fn required_setting_digits(raw: Option<&str>, expected_len: usize, field: &str, msg: &str) -> laravel::Result<String> {
+    let Some(val) = raw.map(str::trim).filter(|v| v.len() == expected_len) else {
+        return Err(invalid(field, msg));
+    };
+    Ok(val.to_owned())
+}
+
+fn resolve_payload_iss_rate(configured: Option<i32>, iss_retained: bool) -> laravel::Result<Option<i32>> {
+    if iss_retained && configured.is_none_or(|r| r <= 0) {
+        return Err(invalid(
+            "iss_rate_bps",
+            "Informe a alíquota de ISS nas configurações de NFS-e quando houver ISS retido.",
+        ));
+    }
+    Ok(configured)
+}
+
+pub(super) fn current_sao_paulo_iso() -> String {
+    let brt = laravel::time::tz::TimeZone::fixed(laravel::time::tz::offset(-3));
+    let sp = laravel::now().timestamp().to_zoned(brt);
     let (date, time) = (sp.date(), sp.time());
-    Ok(format!(
+    format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}-03:00",
         date.year(),
         date.month(),
@@ -322,5 +367,5 @@ pub(super) fn current_sao_paulo_iso() -> laravel::Result<String> {
         time.hour(),
         time.minute(),
         time.second()
-    ))
+    )
 }

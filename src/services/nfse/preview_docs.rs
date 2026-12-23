@@ -1,0 +1,142 @@
+//! Document summary queries, encrypted authorized XML download, and XML-sourced DANFSe view
+//! assembly for `nfse_documents` (#439, ADR 0086).
+
+use std::collections::BTreeMap;
+
+use laravel::crypt::Encrypted;
+use laravel::db;
+use serde::Serialize;
+
+use super::danfse::DanfseView;
+use super::note_verify::parse_danfse_from_authorized_xml;
+use super::preview::load_invoice_any_issued;
+
+/// Latest NFS-e document summary attached to an invoice row in the invoicing list.
+#[derive(Clone, Debug, Serialize, db::FromRow)]
+pub struct NfseDocumentSummary {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub provider: String,
+    pub environment: String,
+    pub status: String,
+    pub dps_id: String,
+    pub access_key: Option<String>,
+    pub nfse_number: Option<String>,
+    pub issued_at: Option<String>,
+    pub rejection_code: Option<String>,
+    pub rejection_message: Option<String>,
+    pub rejection_guidance: Option<String>,
+    pub cancelled_at: Option<String>,
+    pub cancellation_reason_code: Option<String>,
+    pub has_authorized_xml: bool,
+    pub invoice_out_of_sync: bool,
+}
+
+const SUMMARY_SELECT_COLS: &str =
+    "d.id, d.invoice_id, d.provider, d.environment, d.status, d.dps_id, d.access_key, d.nfse_number,
+    d.issued_at::text AS issued_at, d.rejection_code, d.rejection_message, d.rejection_guidance,
+    d.cancelled_at::text AS cancelled_at, d.cancellation_reason_code,
+    (d.authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
+    (d.environment = 'producao' AND d.status = 'autorizada'
+     AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync";
+
+/// Returns a map of `invoice_id -> latest NfseDocumentSummary` for all firm invoices.
+pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeMap<i64, NfseDocumentSummary>> {
+    let sql = format!(
+        "SELECT DISTINCT ON (d.invoice_id) {SUMMARY_SELECT_COLS}
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = $1
+         ORDER BY d.invoice_id, (d.environment = 'producao') DESC, d.id DESC"
+    );
+    let rows = db::query(&sql).bind(firm_id).select_as::<NfseDocumentSummary>().await?;
+    Ok(rows.into_iter().map(|row| (row.invoice_id, row)).collect())
+}
+
+pub(crate) async fn load_doc_summary_by_id(firm_id: i64, doc_id: i64) -> laravel::Result<Option<NfseDocumentSummary>> {
+    let sql = format!(
+        "SELECT {SUMMARY_SELECT_COLS}
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = $1 AND d.id = $2"
+    );
+    db::query(&sql)
+        .bind(firm_id)
+        .bind(doc_id)
+        .select_one_as::<NfseDocumentSummary>()
+        .await
+}
+
+pub(crate) async fn latest_doc_for_invoice(
+    firm_id: i64,
+    invoice_id: i64,
+) -> laravel::Result<Option<NfseDocumentSummary>> {
+    let sql = format!(
+        "SELECT {SUMMARY_SELECT_COLS}
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = $1 AND d.invoice_id = $2
+         ORDER BY (d.environment = 'producao') DESC, d.id DESC LIMIT 1"
+    );
+    db::query(&sql)
+        .bind(firm_id)
+        .bind(invoice_id)
+        .select_one_as::<NfseDocumentSummary>()
+        .await
+}
+
+pub(crate) async fn latest_doc_for_invoice_env(
+    firm_id: i64,
+    invoice_id: i64,
+    environment: &str,
+) -> laravel::Result<Option<NfseDocumentSummary>> {
+    let sql = format!(
+        "SELECT {SUMMARY_SELECT_COLS}
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = $1 AND d.invoice_id = $2 AND d.environment = $3
+         ORDER BY d.id DESC LIMIT 1"
+    );
+    db::query(&sql)
+        .bind(firm_id)
+        .bind(invoice_id)
+        .bind(environment)
+        .select_one_as::<NfseDocumentSummary>()
+        .await
+}
+
+/// Returns decrypted authorized XML for an invoice's valid NFS-e document, scoped to `firm_id`.
+pub async fn authorized_xml_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<(String, String)>> {
+    let row = db::query!(
+        "SELECT COALESCE(nfse_number, dps_id) AS label, authorized_xml_encrypted
+         FROM nfse_documents
+         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
+           AND status IN ('autorizada', 'cancelada', 'cancelando')
+           AND authorized_xml_encrypted IS NOT NULL
+         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
+    )
+    .select_one_as::<(String, Option<Encrypted<String>>)>()
+    .await?;
+    Ok(row.and_then(|(label, xml)| xml.map(|val| (label, val.as_str().to_owned()))))
+}
+
+/// Loads all fields needed to render the printable DANFSe directly from the stored authorized XML (M5).
+pub async fn danfse_view_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<DanfseView> {
+    let inv = load_invoice_any_issued(firm_id, invoice_id).await?;
+    let doc = latest_doc_for_invoice(firm_id, invoice_id)
+        .await?
+        .filter(|d| matches!(d.status.as_str(), "autorizada" | "cancelada" | "cancelando"))
+        .ok_or_else(|| laravel::abort(404))?;
+    let xml = load_authorized_xml_by_doc_id(firm_id, doc.id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    parse_danfse_from_authorized_xml(&xml, &doc, &inv.firm_name, &inv.client_name).map_err(|_| laravel::abort(500))
+}
+
+async fn load_authorized_xml_by_doc_id(firm_id: i64, doc_id: i64) -> laravel::Result<Option<String>> {
+    let row =
+        db::query!("SELECT authorized_xml_encrypted FROM nfse_documents WHERE firm_id = {firm_id} AND id = {doc_id}")
+            .select_one_as::<(Option<Encrypted<String>>,)>()
+            .await?;
+    Ok(row.and_then(|(v,)| v.map(|enc| enc.as_str().to_owned())))
+}

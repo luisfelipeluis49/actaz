@@ -80,6 +80,12 @@ pub(super) struct CancelNfseInput {
     pub reason_text: String,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct ResolveConflictInput {
+    pub reason_text: String,
+}
+
 pub(super) fn routes(route: &mut Router) {
     route.patch("/erp/financeiro/faturamento/nfse/configuracoes", update_nfse_settings);
     route.post(
@@ -98,6 +104,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/erp/financeiro/faturamento/{id}/nfse/previa", preview_nfse);
     route.post("/erp/financeiro/faturamento/{id}/nfse/emissao", issue_nfse);
     route.post("/erp/financeiro/faturamento/{id}/nfse/consulta", query_nfse);
+    route.post("/erp/financeiro/faturamento/{id}/nfse/conflito", resolve_nfse_conflict);
     route.post("/erp/financeiro/faturamento/{id}/nfse/cancelamento", cancel_nfse);
     route.get("/erp/financeiro/faturamento/{id}/nfse/danfse", download_nfse_danfse);
     route.get(
@@ -300,15 +307,30 @@ pub(super) async fn query_nfse(
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let doc = nfse::reconcile_uncertain(ctx.firm.id, id, &user).await?;
     let msg = match doc.status.as_str() {
-        "autorizada" => "Consulta concluída: a NFS-e está autorizada na autoridade fiscal.",
+        "autorizada" => "Consulta concluída: a NFS-e autorizada foi confirmada e sincronizada com a fatura.",
         "cancelada" => "Consulta concluída: o cancelamento foi confirmado pela autoridade fiscal.",
         "nao_localizada" => {
             "Consulta retornou 404 (não localizada). Isso não comprova ausência de emissão; reenvie o mesmo XML assinado."
         }
-        "cancelando" => "A autoridade fiscal ainda não confirmou o cancelamento; tente consultar novamente.",
+        "cancelando" => {
+            "O evento de cancelamento ainda não foi confirmado pela autoridade fiscal (404 não comprova recusa). A nota permanece em 'cancelando'."
+        }
         _ => "A autoridade fiscal ainda não confirmou o resultado; a nota permanece em estado 'incerta'.",
     };
     Ok(Redirect::to(PATH).with("status", msg))
+}
+
+pub(super) async fn resolve_nfse_conflict(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ResolveConflictInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    nfse::resolve_identity_conflict(&ctx.firm, id, &input.reason_text, &user).await?;
+    Ok(Redirect::to(PATH).with(
+        "status",
+        "Tentativa com conflito encerrada. Configure uma série exclusiva de DPS que nenhum outro sistema utilize antes de emitir nova NFS-e.",
+    ))
 }
 
 pub(super) async fn cancel_nfse(

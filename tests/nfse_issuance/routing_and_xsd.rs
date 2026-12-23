@@ -324,7 +324,7 @@ fn sample_dps(
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 1_000_000,
         iss_retained: taxes.0,
-        iss_rate_bps: taxes.1,
+        iss_rate_bps: (taxes.1 > 0).then_some(taxes.1),
         irrf_cents: taxes.2,
         csrf_cents: taxes.3,
     }

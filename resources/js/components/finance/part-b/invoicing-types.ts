@@ -121,6 +121,7 @@ export type NfseDocumentSummary = {
     cancelled_at: string | null;
     cancellation_reason_code: string | null;
     has_authorized_xml: boolean;
+    invoice_out_of_sync?: boolean;
 };
 
 export type NfsePreview = {

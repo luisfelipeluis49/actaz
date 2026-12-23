@@ -136,7 +136,7 @@ pub struct WithholdingPreview {
     pub net_cents: String,
 }
 
-fn round_bps(cents: i64, basis_points: i32) -> i64 {
+pub fn round_bps(cents: i64, basis_points: i32) -> i64 {
     ((i128::from(cents) * i128::from(basis_points) + 5_000) / 10_000) as i64
 }
 

@@ -77,7 +77,7 @@ pub struct NfseEmissionPayload {
     pub service_description: String,
     pub service_gross_cents: i64,
     pub iss_retained: bool,
-    pub iss_rate_bps: i32,
+    pub iss_rate_bps: Option<i32>,
     pub irrf_cents: i64,
     pub csrf_cents: i64,
 }

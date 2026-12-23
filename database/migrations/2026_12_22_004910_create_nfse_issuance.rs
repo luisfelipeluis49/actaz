@@ -60,7 +60,8 @@ async fn create_nfse_documents_table(tx: &mut Transaction<'_>) -> laravel::Resul
             status VARCHAR(24) NOT NULL
                 CHECK (status IN (
                     'preparada', 'enviando', 'autorizada', 'rejeitada',
-                    'incerta', 'nao_localizada', 'cancelando', 'cancelada', 'validada_teste'
+                    'incerta', 'nao_localizada', 'cancelando', 'cancelada',
+                    'validada_teste', 'encerrada_conflito'
                 )),
             dps_series VARCHAR(5) NOT NULL,
             dps_number BIGINT NOT NULL CHECK (dps_number >= 1),

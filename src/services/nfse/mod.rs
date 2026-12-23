@@ -8,12 +8,14 @@ pub mod errors;
 pub mod fake;
 pub mod issuance;
 mod issuance_actions;
+mod issuance_cancel;
 mod issuance_finalize;
 mod issuance_queries;
 mod issuance_store;
 pub mod lifecycle;
 pub mod note_verify;
 pub mod preview;
+mod preview_docs;
 pub mod provider;
 pub mod routing;
 pub mod sefin;
@@ -33,7 +35,7 @@ pub use danfse::{DanfseView, build_danfse_pdf_document};
 pub use errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
 pub use fake::FakeNfseProvider;
 pub use issuance::{PreviewConfirmation, issue_for_invoice};
-pub use issuance_actions::{cancel_authorized, reconcile_uncertain};
+pub use issuance_actions::{cancel_authorized, reconcile_uncertain, resolve_identity_conflict};
 pub use lifecycle::{
     ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx, pseudonymize_member_in, rotate_encrypted_fields,
     scrub_contact_on_erasure,

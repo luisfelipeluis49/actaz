@@ -76,7 +76,7 @@ fn verify_service_amount(doc: &Document<'_>, expected_cents: i64) -> Result<(), 
 
 fn mismatch_msg(detail: &str) -> String {
     format!(
-        "A nota encontrada na autoridade fiscal não corresponde a esta fatura ({detail}). Outro sistema pode ter utilizado a mesma série e número de DPS; confira no portal da NFS-e e ajuste o próximo número da DPS nas configurações."
+        "A nota encontrada na autoridade fiscal não corresponde a esta fatura ({detail}). Outro sistema pode ter utilizado a mesma série e número de DPS; confira no portal da NFS-e, peça a um administrador para encerrar esta tentativa em conflito e configure uma série exclusiva de DPS que nenhum outro sistema utilize."
     )
 }
 
@@ -91,7 +91,7 @@ pub fn parse_danfse_from_authorized_xml(
     let xml_doc = Document::parse(xml).map_err(|_| "XML autorizado inválido para geração do DANFSe".to_owned())?;
     let gross_cents = first_tag_text(&xml_doc, "vServ")
         .and_then(|v| parse_decimal_cents(&v))
-        .unwrap_or(0);
+        .ok_or_else(|| "XML autorizado sem valor dos serviços (<vServ>)".to_owned())?;
     let irrf_cents = first_tag_text(&xml_doc, "vRetIRRF")
         .and_then(|v| parse_decimal_cents(&v))
         .unwrap_or(0);

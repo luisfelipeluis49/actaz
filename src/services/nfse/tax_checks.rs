@@ -1,5 +1,8 @@
 //! Tax consistency (H6) and IBS/CBS regulatory checks (H8) shared between preview and claim (#439, ADR 0086).
 
+use crate::services::invoicing::round_bps;
+use crate::support::money::Money;
+
 use super::preview::InvoiceForNfse;
 use super::routing::NfseProviderKind;
 use super::settings::FirmNfseSettings;
@@ -38,17 +41,40 @@ fn check_iss_consistency(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issu
             "Divergência de ISS: a fatura possui ISS retido maior que zero, incompatível com Sociedade de Profissionais (ISS fixo)."
                 .to_owned(),
         );
+        return;
     }
-    if inv.iss_cents > 0
-        && let Some(nfse_bps) = settings.iss_rate_bps
-        && nfse_bps != inv.firm_iss_retention_bps
-    {
+    if inv.iss_cents > 0 {
+        check_retained_iss_rate_and_amount(inv, settings, issues);
+    }
+}
+
+fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issues: &mut Vec<String>) {
+    let Some(nfse_bps) = settings.iss_rate_bps.filter(|&bps| bps > 0) else {
+        issues.push(
+            "A fatura possui ISS retido maior que zero, mas a alíquota de ISS não está informada nas configurações de NFS-e. Informe a mesma alíquota usada na fatura."
+                .to_owned(),
+        );
+        return;
+    };
+    if nfse_bps != inv.firm_iss_retention_bps {
         issues.push(format!(
             "Divergência de alíquota de ISS: o faturamento usa {},{:02}% e a NFS-e usa {},{:02}%. Alinhe ambas antes de emitir.",
             inv.firm_iss_retention_bps / 100,
             inv.firm_iss_retention_bps % 100,
             nfse_bps / 100,
             nfse_bps % 100
+        ));
+    }
+    let expected_iss = round_bps(inv.gross_cents, nfse_bps);
+    if expected_iss != inv.iss_cents {
+        let diff = (inv.iss_cents - expected_iss).abs();
+        issues.push(format!(
+            "Divergência no valor do ISS: a fatura registra {} de ISS retido, mas a alíquota configurada na NFS-e ({},{:02}%) sobre os honorários resulta em {} (diferença de {}). Ajuste a alíquota de ISS para corresponder à fatura emitida antes de transmitir.",
+            Money::brl(inv.iss_cents).format_pt_br(),
+            nfse_bps / 100,
+            nfse_bps % 100,
+            Money::brl(expected_iss).format_pt_br(),
+            Money::brl(diff).format_pt_br(),
         ));
     }
 }
@@ -61,7 +87,10 @@ pub(crate) fn collect_ibscbs_issues(
     provider: Option<NfseProviderKind>,
     issues: &mut Vec<String>,
 ) {
-    let comp_date = inv.competence_month.get(..10).unwrap_or("");
+    let Some(comp_date) = inv.competence_month.get(..10) else {
+        issues.push("A data de competência da fatura é inválida para emissão de NFS-e.".to_owned());
+        return;
+    };
     if comp_date >= "2027-01-01" {
         // TODO(legal): confirm mandatory IBS/CBS v1.02 cutover and Simples Nacional 2027 rules before enabling 2027+ competences.
         issues.push(

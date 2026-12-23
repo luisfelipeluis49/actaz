@@ -1,7 +1,12 @@
 //! Revision-guarded state finalization for `nfse_documents` and production-only `invoices` sync
 //! (B3, B4, B5, H2, H3, M1, M7) (#439, ADR 0086).
+//!
+//! **Lock order invariant:** every multi-table transaction touching `invoices` and `nfse_documents`
+//! (claim, authorize, cancel, offline mirror repair, conflict closure, manual NFS-e, invoice cancel)
+//! MUST lock `invoices` FIRST (`SELECT ... FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE`),
+//! then `nfse_documents`. Keeping one order prevents Postgres deadlocks between concurrent paths.
 
-use laravel::crypt;
+use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
@@ -10,9 +15,16 @@ use crate::models::record_activity;
 use super::errors::explain_rejection;
 use super::provider::AuthorizedNote;
 
+/// Derives the `YYYY-MM-DD` fiscal issue date in Brasília time (`UTC-03:00`, permanently fixed
+/// since Decreto nº 9.772/2019 abolished DST) infallibly — never falls back to a literal date.
+pub(super) fn issued_on_brt_date(ts: laravel::time::Timestamp) -> String {
+    let brt = laravel::time::tz::TimeZone::fixed(laravel::time::tz::offset(-3));
+    ts.to_zoned(brt).date().to_string()
+}
+
 /// Finalizes an authorized NFS-e with strict revision check (M1), syncing `invoices.nsfe_*` ONLY in
-/// `producao` (B4). If syncing to `invoices` unexpectedly fails, still durably persists the
-/// authorized XML on `nfse_documents` so an authorized tax-authority response is NEVER lost (B5).
+/// `producao` (B4). Locks `invoices` before `nfse_documents`. If syncing to `invoices` fails, still
+/// durably persists the authorized XML on `nfse_documents` and logs if the fallback itself fails (B5).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn finalize_authorized(
     firm_id: i64,
@@ -24,34 +36,152 @@ pub(super) async fn finalize_authorized(
     note: &AuthorizedNote,
 ) -> laravel::Result<()> {
     let enc_xml = crypt::encrypt_string(&note.xml)?;
-    let issued_on = note
-        .issued_at
-        .in_tz("America/Sao_Paulo")
-        .map(|zdt| zdt.date().to_string())
-        .unwrap_or_else(|_| "2026-12-22".to_owned());
-    let tx_res = db::transaction(async |tx| {
-        mark_doc_authorized_tx(tx, firm_id, doc_id, expected_rev, note, &enc_xml).await?;
+    let issued_on = issued_on_brt_date(note.issued_at);
+    let tx_res = authorize_and_sync_tx(
+        firm_id,
+        invoice_id,
+        doc_id,
+        expected_rev,
+        environment,
+        note,
+        &issued_on,
+        &enc_xml,
+    )
+    .await;
+    if let Err(err) = tx_res {
+        fallback_persist_with_log(firm_id, invoice_id, doc_id, expected_rev, note, &enc_xml).await;
+        return Err(err);
+    }
+    let meta = json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id, "environment": environment });
+    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.authorized", meta).await;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn authorize_and_sync_tx(
+    firm_id: i64,
+    invoice_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    environment: &str,
+    note: &AuthorizedNote,
+    issued_on: &str,
+    enc_xml: &str,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        if environment == "producao" {
+            lock_invoice_has_mirror_tx(tx, firm_id, invoice_id).await?;
+        }
+        mark_doc_authorized_tx(tx, firm_id, doc_id, expected_rev, note, enc_xml).await?;
         if environment == "producao" {
             let mirror_num = note.nfse_number.as_deref().or(note.access_key.as_deref());
-            sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, &issued_on, &enc_xml).await?;
+            sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, issued_on, enc_xml).await?;
         }
         Ok(())
     })
-    .await;
-    if let Err(err) = tx_res {
-        let _ = persist_authorized_doc_fallback(firm_id, doc_id, expected_rev, note, &enc_xml).await;
-        return Err(err);
+    .await
+}
+
+async fn fallback_persist_with_log(
+    firm_id: i64,
+    invoice_id: i64,
+    doc_id: i64,
+    expected_rev: i64,
+    note: &AuthorizedNote,
+    enc_xml: &str,
+) {
+    if let Err(fb_err) = persist_authorized_doc_fallback(firm_id, doc_id, expected_rev, note, enc_xml).await {
+        tracing::error!(
+            firm_id,
+            invoice_id,
+            doc_id,
+            "CRITICAL: failed to persist authorized NFS-e fallback after finalize error: {fb_err}"
+        );
     }
+}
+
+type StoredMirrorRow = (
+    Option<String>,
+    Option<String>,
+    Option<laravel::time::Timestamp>,
+    Option<Encrypted<String>>,
+);
+
+/// Repairs a `producao` `autorizada` note whose `invoices.nsfe_*` mirror is empty from the stored
+/// encrypted XML, with ZERO network calls. Locks `invoices` first, then `nfse_documents`.
+pub(super) async fn repair_invoice_mirror(
+    firm_id: i64,
+    invoice_id: i64,
+    doc_id: i64,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| repair_invoice_mirror_tx(tx, firm_id, invoice_id, doc_id).await).await?;
+    let meta = json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id });
+    audit_nfse_event(firm_id, actor_id, doc_id, "finance.nfse.mirror_repaired", meta).await;
+    Ok(())
+}
+
+async fn repair_invoice_mirror_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+    doc_id: i64,
+) -> laravel::Result<()> {
+    if lock_invoice_has_mirror_tx(tx, firm_id, invoice_id).await? {
+        return Ok(());
+    }
+    let row = tx
+        .query(
+            "SELECT nfse_number, access_key, issued_at, authorized_xml_encrypted
+             FROM nfse_documents
+             WHERE firm_id = $1 AND id = $2 AND invoice_id = $3
+               AND environment = 'producao' AND status = 'autorizada' FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(doc_id)
+        .bind(invoice_id)
+        .select_one_as::<StoredMirrorRow>()
+        .await?
+        .ok_or_else(|| laravel::abort(409))?;
+    let issued_at = row
+        .2
+        .ok_or_else(|| laravel::abort_with(500, "NFS-e autorizada sem data de emissão registrada."))?;
+    let xml = row
+        .3
+        .as_ref()
+        .ok_or_else(|| laravel::abort_with(500, "NFS-e autorizada sem XML armazenado."))?;
+    let enc_xml = crypt::encrypt_string(xml.as_str())?;
+    let issued_on = issued_on_brt_date(issued_at);
+    let mirror_num = row.0.as_deref().or(row.1.as_deref());
+    sync_authorized_to_invoice_tx(tx, firm_id, invoice_id, mirror_num, &issued_on, &enc_xml).await
+}
+
+pub(super) async fn lock_invoice_has_mirror_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+) -> laravel::Result<bool> {
+    tx.query(
+        "SELECT (nsfe_number IS NOT NULL OR nsfe_issued_on IS NOT NULL OR nsfe_xml_encrypted IS NOT NULL)
+         FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(firm_id)
+    .bind(invoice_id)
+    .scalar::<bool>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))
+}
+
+pub(super) async fn audit_nfse_event(firm_id: i64, actor_id: i64, doc_id: i64, action: &str, meta: serde_json::Value) {
     let _ = record_activity(
         Some(firm_id),
         Some(actor_id),
-        "finance.nfse.authorized",
+        action,
         Some("nfse_document"),
         Some(doc_id),
-        json!({ "invoice_id": invoice_id, "nfse_document_id": doc_id, "environment": environment }),
+        meta,
     )
     .await;
-    Ok(())
 }
 
 async fn mark_doc_authorized_tx(
@@ -255,18 +385,26 @@ pub(super) async fn mark_not_found(firm_id: i64, doc_id: i64, expected_rev: i64,
     Ok(())
 }
 
-/// Keeps the document in `incerta` when the note found on the authority does not match our invoice (B1).
+/// Keeps the document in `incerta` when the note found on the authority does not match our invoice,
+/// while STILL storing the returned XML and access key encrypted so no authorized answer is discarded (B1, #4).
 pub(super) async fn mark_identity_conflict(
     firm_id: i64,
     doc_id: i64,
     expected_rev: i64,
     actor_id: i64,
+    note: &AuthorizedNote,
     detail: &str,
 ) -> laravel::Result<()> {
-    let guidance = "Confira no portal da NFS-e qual nota usou este número e avance o próximo número da DPS nas configurações antes de qualquer nova emissão.";
+    let enc_xml = crypt::encrypt_string(&note.xml)?;
+    let guidance = "Confira no portal da NFS-e qual nota usou este número. Um administrador pode encerrar esta tentativa em conflito e configurar uma série exclusiva de DPS que nenhum outro sistema utilize antes de emitir novamente.";
     let updated = db::query!(
         "UPDATE nfse_documents
-         SET status = 'incerta', rejection_code = 'CONFLITO_NOTA',
+         SET status = 'incerta',
+             access_key = COALESCE({note.access_key.as_deref()}, access_key),
+             nfse_number = COALESCE({note.nfse_number.as_deref()}, nfse_number),
+             issued_at = COALESCE({note.issued_at}, issued_at),
+             authorized_xml_encrypted = {enc_xml},
+             rejection_code = 'CONFLITO_NOTA',
              rejection_message = {detail}, rejection_guidance = {guidance},
              last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status IN ('enviando', 'incerta') AND revision = {expected_rev}"
@@ -276,12 +414,11 @@ pub(super) async fn mark_identity_conflict(
     if updated == 0 {
         return Err(laravel::abort(409));
     }
-    let _ = record_activity(
-        Some(firm_id),
-        Some(actor_id),
+    audit_nfse_event(
+        firm_id,
+        actor_id,
+        doc_id,
         "finance.nfse.identity_conflict",
-        Some("nfse_document"),
-        Some(doc_id),
         json!({ "nfse_document_id": doc_id }),
     )
     .await;
@@ -299,126 +436,5 @@ pub(super) async fn touch_last_checked(firm_id: i64, doc_id: i64, expected_rev: 
     if updated == 0 {
         return Err(laravel::abort(409));
     }
-    Ok(())
-}
-
-/// Atomically moves `autorizada -> cancelando` before calling the tax authority (H2, M1).
-pub(super) async fn begin_cancellation(
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    reason_code: &str,
-    reason_text: &str,
-) -> laravel::Result<i64> {
-    let enc_reason = crypt::encrypt_string(reason_text)?;
-    let updated = db::query!(
-        "UPDATE nfse_documents
-         SET status = 'cancelando', cancellation_reason_code = {reason_code},
-             cancellation_reason_encrypted = {enc_reason},
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'autorizada' AND revision = {expected_rev}"
-    )
-    .update()
-    .await?;
-    if updated == 0 {
-        return Err(laravel::abort(409));
-    }
-    Ok(expected_rev + 1)
-}
-
-pub(super) async fn revert_cancellation_to_authorized(
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-) -> laravel::Result<()> {
-    let updated = db::query!(
-        "UPDATE nfse_documents
-         SET status = 'autorizada', cancellation_reason_code = NULL,
-             cancellation_reason_encrypted = NULL,
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}"
-    )
-    .update()
-    .await?;
-    if updated == 0 {
-        return Err(laravel::abort(409));
-    }
-    Ok(())
-}
-
-/// Marks `cancelando -> cancelada` and clears the `invoices.nsfe_*` mirror in `producao` (B3, H2, M1).
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn mark_cancelled(
-    firm_id: i64,
-    invoice_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    environment: &str,
-    actor_id: i64,
-    event_xml: &str,
-) -> laravel::Result<()> {
-    let enc_xml = crypt::encrypt_string(event_xml)?;
-    db::transaction(async |tx| {
-        update_doc_cancelled_tx(tx, firm_id, doc_id, expected_rev, actor_id, &enc_xml).await?;
-        if environment == "producao" {
-            clear_invoice_nsfe_mirror_tx(tx, firm_id, invoice_id).await?;
-        }
-        Ok(())
-    })
-    .await?;
-    let _ = record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "finance.nfse.cancelled",
-        Some("nfse_document"),
-        Some(doc_id),
-        json!({ "nfse_document_id": doc_id }),
-    )
-    .await;
-    Ok(())
-}
-
-async fn update_doc_cancelled_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    doc_id: i64,
-    expected_rev: i64,
-    actor_id: i64,
-    enc_xml: &str,
-) -> laravel::Result<()> {
-    let updated = tx
-        .query(
-            "UPDATE nfse_documents
-             SET status = 'cancelada', cancellation_xml_encrypted = $1,
-                 cancelled_at = NOW(), cancelled_by_user_id = $2,
-                 last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $3 AND id = $4 AND status = 'cancelando' AND revision = $5",
-        )
-        .bind(enc_xml)
-        .bind(actor_id)
-        .bind(firm_id)
-        .bind(doc_id)
-        .bind(expected_rev)
-        .update()
-        .await?;
-    if updated == 0 {
-        return Err(laravel::abort(409));
-    }
-    Ok(())
-}
-
-async fn clear_invoice_nsfe_mirror_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
-    tx.query("SELECT set_config('actaz.invoice_nsfe_replace','on',true)")
-        .statement()
-        .await?;
-    tx.query(
-        "UPDATE invoices
-         SET nsfe_number = NULL, nsfe_issued_on = NULL, nsfe_xml_encrypted = NULL
-         WHERE firm_id = $1 AND id = $2",
-    )
-    .bind(firm_id)
-    .bind(invoice_id)
-    .update()
-    .await?;
     Ok(())
 }

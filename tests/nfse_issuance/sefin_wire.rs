@@ -58,7 +58,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 100_000,
         iss_retained: false,
-        iss_rate_bps: 0,
+        iss_rate_bps: None,
         irrf_cents: 0,
         csrf_cents: 0,
     }

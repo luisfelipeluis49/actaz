@@ -289,7 +289,7 @@ async fn parse_emit_response(resp: reqwest::Response) -> Result<EmitDpsOutcome, 
         && let (Some(key), Some(xml_b64)) = (body.chave_acesso, body.nfse_xml_gzip_b64)
     {
         let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, xml)));
+        return Ok(EmitDpsOutcome::Authorized(build_authorized_note(key, xml)?));
     }
     if matches!(status, 400 | 422) && !body.erros.is_empty() {
         if has_duplicate_dps_error(&body.erros) {
@@ -329,7 +329,7 @@ async fn parse_lookup_nfse_response(
         .ok_or_else(|| NfseTransportError::Ambiguous("missing nfseXmlGZipB64".to_owned()))?;
     let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
     let key = body.chave_acesso.unwrap_or_else(|| fallback_key.to_owned());
-    Ok(QueryDpsOutcome::Found(build_authorized_note(key, xml)))
+    Ok(QueryDpsOutcome::Found(build_authorized_note(key, xml)?))
 }
 
 async fn parse_cancel_response(resp: reqwest::Response) -> Result<CancelNfseOutcome, NfseTransportError> {
@@ -398,17 +398,20 @@ fn first_error(errors: &[SefinErrorItem], status: u16) -> (String, String) {
     )
 }
 
-fn build_authorized_note(access_key: String, xml: String) -> AuthorizedNote {
+fn build_authorized_note(access_key: String, xml: String) -> Result<AuthorizedNote, NfseTransportError> {
     let nfse_number = extract_xml_tag(&xml, "nNFSe").filter(|v| v.len() <= 40);
     let issued_at = extract_xml_tag(&xml, "dhProc")
+        .or_else(|| extract_xml_tag(&xml, "dhEmi"))
         .and_then(|raw| raw.parse::<Timestamp>().ok())
-        .unwrap_or_else(|| laravel::now().timestamp());
-    AuthorizedNote {
+        .ok_or_else(|| {
+            NfseTransportError::Ambiguous("missing or invalid dhProc/dhEmi in authorized NFS-e XML".to_owned())
+        })?;
+    Ok(AuthorizedNote {
         access_key: Some(access_key),
         nfse_number,
         issued_at,
         xml,
-    }
+    })
 }
 
 fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {

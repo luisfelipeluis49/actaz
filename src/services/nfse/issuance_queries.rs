@@ -4,7 +4,7 @@ use laravel::db;
 
 use crate::models::deadline_workflow::invalid;
 
-/// Seconds before an in-flight `preparada` or `enviando` row is considered stale/abandoned (B5).
+/// Seconds before an in-flight `preparada`, `enviando`, or `cancelando` row is eligible for stale recovery (B5, #3).
 pub const STALE_INFLIGHT_SECS: i64 = 120;
 
 #[derive(db::FromRow)]
@@ -22,6 +22,7 @@ pub(super) struct StoredDocRow {
     pub access_key: Option<String>,
     pub nfse_number: Option<String>,
     pub revision: i64,
+    pub is_stale: bool,
 }
 
 /// Automatically promotes any stale `enviando` row (> `STALE_INFLIGHT_SECS`) to `incerta` (B5).
@@ -40,12 +41,30 @@ pub(super) async fn recover_stale_sending_for_invoice(firm_id: i64, invoice_id: 
     .await
 }
 
-/// Loads the latest document eligible for reconciliation (`incerta`, stale `enviando`, or `cancelando`).
+/// Finds a `producao` `autorizada` document whose `invoices.nsfe_*` mirror is empty so lookup can
+/// repair it locally from stored XML with zero network calls (#1).
+pub(super) async fn find_out_of_sync_authorized_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<i64>> {
+    db::query!(
+        "SELECT d.id
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id}
+           AND d.environment = 'producao' AND d.status = 'autorizada'
+           AND d.authorized_xml_encrypted IS NOT NULL
+           AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL
+         ORDER BY d.id DESC LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await
+}
+
+/// Loads the latest document eligible for reconciliation (`incerta`, stale `enviando`, or stale `cancelando`).
 pub(super) async fn load_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
     recover_stale_sending_for_invoice(firm_id, invoice_id).await?;
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_digits, service_gross_cents, access_key, nfse_number, revision
+                issuer_cnpj, taker_document_digits, service_gross_cents, access_key, nfse_number, revision,
+                (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
            AND status IN ('incerta', 'cancelando')
@@ -59,6 +78,12 @@ pub(super) async fn load_reconcilable_doc(firm_id: i64, invoice_id: i64) -> lara
             "Não há NFS-e em estado 'incerta' ou 'cancelando' para consultar nesta fatura.",
         )
     })?;
+    if doc.status == "cancelando" && !doc.is_stale {
+        return Err(invalid(
+            "nfse",
+            "Aguarde pelo menos 2 minutos após o envio do cancelamento antes de consultar os eventos na autoridade fiscal.",
+        ));
+    }
     Ok(doc)
 }
 
@@ -66,7 +91,8 @@ pub(super) async fn load_reconcilable_doc(firm_id: i64, invoice_id: i64) -> lara
 pub(super) async fn load_authorized_doc_for_cancel(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_digits, service_gross_cents, access_key, nfse_number, revision
+                issuer_cnpj, taker_document_digits, service_gross_cents, access_key, nfse_number, revision,
+                FALSE AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND status = 'autorizada'
          ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"

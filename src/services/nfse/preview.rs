@@ -1,7 +1,4 @@
-//! NFS-e preview, tax consistency & IBS/CBS guards, status summaries, encrypted XML retrieval,
-//! and XML-sourced DANFSe view assembly (#439, ADR 0086).
-
-use std::collections::BTreeMap;
+//! NFS-e preview and tax consistency & IBS/CBS guards (#439, ADR 0086).
 
 use laravel::crypt::Encrypted;
 use laravel::db;
@@ -10,34 +7,16 @@ use serde::Serialize;
 use crate::support::br_documents::format_cnpj;
 
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
-use super::danfse::DanfseView;
 use super::issuance_queries::{STALE_INFLIGHT_SECS, recover_stale_sending_for_invoice};
-use super::note_verify::parse_danfse_from_authorized_xml;
+pub use super::preview_docs::{
+    NfseDocumentSummary, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
+};
+pub(crate) use super::preview_docs::{latest_doc_for_invoice, latest_doc_for_invoice_env, load_doc_summary_by_id};
 use super::provider::TestModeCapability;
 use super::routing::{NfseProviderKind, ProviderRoute};
 use super::settings::{FirmNfseSettings, get_settings};
 use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
 use super::xml::TakerData;
-
-/// Latest NFS-e document summary attached to an invoice row in the invoicing list.
-#[derive(Clone, Debug, Serialize, db::FromRow)]
-pub struct NfseDocumentSummary {
-    pub id: i64,
-    pub invoice_id: i64,
-    pub provider: String,
-    pub environment: String,
-    pub status: String,
-    pub dps_id: String,
-    pub access_key: Option<String>,
-    pub nfse_number: Option<String>,
-    pub issued_at: Option<String>,
-    pub rejection_code: Option<String>,
-    pub rejection_message: Option<String>,
-    pub rejection_guidance: Option<String>,
-    pub cancelled_at: Option<String>,
-    pub cancellation_reason_code: Option<String>,
-    pub has_authorized_xml: bool,
-}
 
 /// Complete human-review preview shown before issuing an NFS-e from an emitted invoice.
 #[derive(Clone, Debug, Serialize)]
@@ -97,24 +76,6 @@ pub(crate) struct InvoiceForNfse {
     pub firm_tax_regime: String,
     pub firm_iss_fixo: bool,
     pub firm_iss_retention_bps: i32,
-}
-
-/// Returns a map of `invoice_id -> latest NfseDocumentSummary` for all firm invoices,
-/// preferring a production document when both test and production records exist (B4).
-pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeMap<i64, NfseDocumentSummary>> {
-    let rows = db::query!(
-        "SELECT DISTINCT ON (invoice_id)
-            id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
-            issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
-            cancelled_at::text AS cancelled_at, cancellation_reason_code,
-            (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
-         FROM nfse_documents
-         WHERE firm_id = {firm_id}
-         ORDER BY invoice_id, (environment = 'producao') DESC, id DESC"
-    )
-    .select_as::<NfseDocumentSummary>()
-    .await?;
-    Ok(rows.into_iter().map(|row| (row.invoice_id, row)).collect())
 }
 
 /// Builds the full tax-field preview shown to a human before issuing an NFS-e.
@@ -226,41 +187,6 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
     }
 }
 
-/// Returns decrypted authorized XML for an invoice's NFS-e document, scoped to `firm_id`.
-pub async fn authorized_xml_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<(String, String)>> {
-    let row = db::query!(
-        "SELECT COALESCE(nfse_number, dps_id) AS label, authorized_xml_encrypted
-         FROM nfse_documents
-         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
-           AND authorized_xml_encrypted IS NOT NULL
-         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
-    )
-    .select_one_as::<(String, Option<Encrypted<String>>)>()
-    .await?;
-    Ok(row.and_then(|(label, xml)| xml.map(|val| (label, val.as_str().to_owned()))))
-}
-
-/// Loads all fields needed to render the printable DANFSe directly from the stored authorized XML (M5).
-pub async fn danfse_view_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<DanfseView> {
-    let inv = load_invoice_any_issued(firm_id, invoice_id).await?;
-    let doc = latest_doc_for_invoice(firm_id, invoice_id)
-        .await?
-        .filter(|d| matches!(d.status.as_str(), "autorizada" | "cancelada" | "cancelando"))
-        .ok_or_else(|| laravel::abort(404))?;
-    let xml = load_authorized_xml_by_doc_id(firm_id, doc.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    parse_danfse_from_authorized_xml(&xml, &doc, &inv.firm_name, &inv.client_name).map_err(|_| laravel::abort(500))
-}
-
-async fn load_authorized_xml_by_doc_id(firm_id: i64, doc_id: i64) -> laravel::Result<Option<String>> {
-    let row =
-        db::query!("SELECT authorized_xml_encrypted FROM nfse_documents WHERE firm_id = {firm_id} AND id = {doc_id}")
-            .select_one_as::<(Option<Encrypted<String>>,)>()
-            .await?;
-    Ok(row.and_then(|(v,)| v.map(|enc| enc.as_str().to_owned())))
-}
-
 pub(crate) async fn load_emitted_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<InvoiceForNfse> {
     let inv = load_invoice_any_issued(firm_id, invoice_id).await?;
     if inv.status != "emitida" {
@@ -269,7 +195,7 @@ pub(crate) async fn load_emitted_invoice(firm_id: i64, invoice_id: i64) -> larav
     Ok(inv)
 }
 
-async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> laravel::Result<InvoiceForNfse> {
+pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> laravel::Result<InvoiceForNfse> {
     db::query!(
         "SELECT i.id, i.client_contact_id, i.status, i.invoice_number,
                 i.competence_month::text AS competence_month,
@@ -308,41 +234,6 @@ pub(crate) async fn load_taker_data(
         name: name.to_owned(),
         email: email.map(str::to_owned),
     }))
-}
-
-pub(crate) async fn latest_doc_for_invoice(
-    firm_id: i64,
-    invoice_id: i64,
-) -> laravel::Result<Option<NfseDocumentSummary>> {
-    db::query!(
-        "SELECT id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
-                issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
-                cancelled_at::text AS cancelled_at, cancellation_reason_code,
-                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
-         FROM nfse_documents
-         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
-         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
-    )
-    .select_one_as::<NfseDocumentSummary>()
-    .await
-}
-
-pub(crate) async fn latest_doc_for_invoice_env(
-    firm_id: i64,
-    invoice_id: i64,
-    environment: &str,
-) -> laravel::Result<Option<NfseDocumentSummary>> {
-    db::query!(
-        "SELECT id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
-                issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
-                cancelled_at::text AS cancelled_at, cancellation_reason_code,
-                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
-         FROM nfse_documents
-         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND environment = {environment}
-         ORDER BY id DESC LIMIT 1"
-    )
-    .select_one_as::<NfseDocumentSummary>()
-    .await
 }
 
 async fn is_stale_prepared_doc(firm_id: i64, doc: Option<&NfseDocumentSummary>) -> laravel::Result<bool> {

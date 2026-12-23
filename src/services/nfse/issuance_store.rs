@@ -294,18 +294,60 @@ fn slot_from_active(doc: ActiveDocRow, payload: NfseEmissionPayload, stored_xml:
     }
 }
 
-/// Resumes a stale `preparada` row (never marked `enviando`) using the same deterministic DPS ID (B5).
+/// Resumes a stale `preparada` row (never marked `enviando`): nothing was sent yet, so we refresh
+/// the stored `dps_id`, issuer, taker, and gross amount from today's invoice/settings in the same
+/// transaction before signing (B5, H4-resume).
 async fn resume_stale_prepared_tx(
     tx: &mut Transaction<'_>,
     req: &ClaimInput<'_>,
     doc: ActiveDocRow,
 ) -> laravel::Result<ClaimedSlot> {
+    let payload = build_emission_payload(
+        req.inv,
+        req.settings,
+        &doc.dps_series,
+        doc.dps_number,
+        &doc.environment,
+        req.taker.clone(),
+    )?;
+    let dps_id = req
+        .provider
+        .deterministic_document_id(&payload)
+        .map_err(|_| laravel::abort(422))?;
+    let taker_doc = req.taker.as_ref().map(|t| t.document_digits.clone());
+    update_prepared_snapshot_tx(tx, req, &doc, &dps_id, &payload, taker_doc.as_deref()).await?;
+    Ok(ClaimedSlot {
+        doc_id: doc.id,
+        dps_id,
+        environment: doc.environment,
+        issuer_cnpj: payload.issuer_cnpj.clone(),
+        taker_document_digits: taker_doc,
+        service_gross_cents: payload.service_gross_cents,
+        revision: doc.revision + 1,
+        payload,
+        preexisting_signed_xml: None,
+    })
+}
+
+async fn update_prepared_snapshot_tx(
+    tx: &mut Transaction<'_>,
+    req: &ClaimInput<'_>,
+    doc: &ActiveDocRow,
+    dps_id: &str,
+    payload: &NfseEmissionPayload,
+    taker_doc: Option<&str>,
+) -> laravel::Result<()> {
     let updated = tx
         .query(
             "UPDATE nfse_documents
-             SET issued_by_user_id = $1, certificate_id = $2, revision = revision + 1, updated_at = NOW()
-             WHERE firm_id = $3 AND id = $4 AND status = 'preparada' AND revision = $5",
+             SET dps_id = $1, issuer_cnpj = $2, taker_document_digits = $3, service_gross_cents = $4,
+                 issued_by_user_id = $5, certificate_id = $6, revision = revision + 1, updated_at = NOW()
+             WHERE firm_id = $7 AND id = $8 AND status = 'preparada' AND revision = $9",
         )
+        .bind(dps_id)
+        .bind(&payload.issuer_cnpj)
+        .bind(taker_doc)
+        .bind(payload.service_gross_cents)
         .bind(req.actor_id)
         .bind(req.cert_id)
         .bind(req.firm_id)
@@ -316,15 +358,7 @@ async fn resume_stale_prepared_tx(
     if updated == 0 {
         return Err(laravel::abort(409));
     }
-    let payload = build_emission_payload(
-        req.inv,
-        req.settings,
-        &doc.dps_series,
-        doc.dps_number,
-        &doc.environment,
-        req.taker.clone(),
-    )?;
-    Ok(slot_from_active(doc, payload, None))
+    Ok(())
 }
 
 async fn promote_stale_sending_tx(
