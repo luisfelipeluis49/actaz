@@ -12,10 +12,12 @@ export type FeeTaxNotice = { fee_cents: string; tax_cents: string };
 
 /**
  * Warns that CBS and IBS are inside the fee that is typed beside it. It goes in the `aside` of a <FormField>, and
- * the page sends `fee_tax_notice` for an example with the firm's own rates.
+ * the page sends `fee_tax_notice` for an example with the firm's own rates. `general` leaves the example out, where
+ * the fee is a percentage or depends on a result.
  */
-export function AgreedFeeInfo() {
-    const notice = usePage<{ fee_tax_notice?: FeeTaxNotice | null }>().props.fee_tax_notice;
+export function AgreedFeeInfo({ general = false }: { general?: boolean }) {
+    const { fee_tax_notice } = usePage<{ fee_tax_notice?: FeeTaxNotice | null }>().props;
+    const notice = general ? null : fee_tax_notice;
     const trigger = (
         <button
             type="button"

@@ -1,4 +1,7 @@
-import { Input, Select } from '@/components/ui';
+import { useState } from 'react';
+
+import { AgreedFeeInfo } from '@/components/finance/AgreedFeeInfo';
+import { FormField, Input, Select } from '@/components/ui';
 
 import EventCard from './EventCard';
 import { type Agreement, type FeeEvent, kinds, type Member } from './types';
@@ -10,19 +13,27 @@ interface FormProps {
     members: Member[];
 }
 
+/** The court sets what the other party owes (sucumbência); every other amount is a price agreed with the client. */
 function EventFields({ agreements }: { agreements: Agreement[] }) {
+    const [kind, setKind] = useState('contratual');
     return (
         <>
             <FeeLabel text="Natureza">
-                <Select name="kind" required className={bigControl}>
+                <Select
+                    name="kind"
+                    required
+                    className={bigControl}
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value)}
+                >
                     <option value="contratual">Contratual</option>
                     <option value="exito">Êxito</option>
                     <option value="sucumbencia">Sucumbência</option>
                 </Select>
             </FeeLabel>
-            <FeeLabel text="Valor em reais">
+            <FormField label="Valor em reais" aside={kind !== 'sucumbencia' && <AgreedFeeInfo general />}>
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" required placeholder="0,00" />
-            </FeeLabel>
+            </FormField>
             <FeeLabel text="Acordo relacionado">
                 <Select name="agreement_id" className={bigControl}>
                     <option value="">Sem acordo vinculado</option>

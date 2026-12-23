@@ -16,6 +16,7 @@ const { default: BillingConfig } = await bundle(
     'ui-agreed-fee-billing',
     alias,
 );
+const { default: EventsSection } = await load('law/cases/fees/EventsSection.tsx', 'ui-agreed-fee-events');
 const { FeeFields } = await load('crm/proposals/FeeFields.tsx', 'ui-agreed-fee-proposal');
 
 const LABEL = 'CBS e IBS no valor combinado';
@@ -72,8 +73,8 @@ const FEE = {
     family_without_economic_content: false,
 };
 
-await test('in a proposal only the agreed amount has the button, outside its label', async () => {
-    const expected = { fixo: 1, por_hora: 1, mensal_partido: 1, hibrido: 1, exito: 0, percentual_sobre_valor_causa: 0 };
+await test('in a proposal every agreed amount or percentage has the button, outside its label', async () => {
+    const expected = { fixo: 1, por_hora: 1, mensal_partido: 1, hibrido: 2, exito: 1, percentual_sobre_valor_causa: 1 };
     for (const [mode, count] of Object.entries(expected)) {
         const view = await render(
             React.createElement(FeeFields, { fee: { ...FEE, mode }, onChange: () => {}, area: 'civel' }),
@@ -97,5 +98,34 @@ await test('the billing of a case has the button beside each contracted rate', a
     const view = await render(React.createElement(BillingConfig, { ...props, bands, warning: false }));
     const labels = buttons(view).map((button) => button.parentElement.parentElement.querySelector('label').textContent);
     assert.deepEqual(labels, ['Tarifa blended (centavos por hora)', 'Sócio', 'Associado']);
+    await view.unmount();
+});
+
+await test('a percentage has the general text, also when the firm has an example', async () => {
+    const fee = { ...FEE, mode: 'exito' };
+    const notice = { fee_cents: '100000', tax_cents: '6527' };
+    const view = await render(React.createElement(FeeFields, { fee, onChange: () => {}, area: 'civel' }), notice);
+    await act(() => buttons(view)[0].click());
+    const text = view.container.querySelector('[role="dialog"]').textContent;
+    assert.match(text, /já inclui CBS e IBS/);
+    assert.equal(/\d/.test(text), false);
+    await view.unmount();
+});
+
+await test('a fee event has the button, except for an amount that the court sets', async () => {
+    const props = { caseId: 4, events: [], agreements: [], members: [], canManage: true, canCancel: false };
+    const view = await render(React.createElement(EventsSection, props));
+    const start = [...view.container.querySelectorAll('button')].find((b) => /Registrar previsão/.test(b.textContent));
+    await act(() => start.click());
+    const kind = view.container.querySelector('select[name="kind"]');
+    for (const [value, count] of [
+        ['contratual', 1],
+        ['sucumbencia', 0],
+        ['exito', 1],
+    ]) {
+        kind.value = value;
+        await act(() => kind.dispatchEvent(new window.Event('change', { bubbles: true })));
+        assert.equal(buttons(view).length, count, value);
+    }
     await view.unmount();
 });

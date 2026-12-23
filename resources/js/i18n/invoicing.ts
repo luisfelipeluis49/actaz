@@ -188,7 +188,7 @@ export const invoicingText = {
         cTribNacLabel: 'Código de tributação nacional (6 dígitos)',
         cTribMunLabel: 'Código de serviço municipal (São Paulo: 4 ou 5 dígitos, obrigatório)',
         nbsLabel: 'Código NBS (9 dígitos; obrigatório em São Paulo)',
-        issRateLabel: 'Alíquota de ISS (%) — até 9,99%, ignorada em ISS fixo/Simples DAS',
+        issRateLabel: 'Alíquota de ISS (%) — até 5,00%, ignorada em ISS fixo/Simples DAS',
         dpsSeriesLabel: 'Série da DPS / RPS (até 5 dígitos, usada só pelo ActaZ)',
         cityTaxNote:
             'Prefeitura de São Paulo (sem valor padrão; confirme com seu contador). Informe o PIS e a COFINS do próprio escritório, não os retidos pelo cliente. Se não houver, informe 0.',

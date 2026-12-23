@@ -34,6 +34,7 @@ const AMOUNTS: Record<MoneyName, AmountSpec> = {
     percentage: {
         key: 'percentage_bps',
         id: 'terms-percentage',
+        aside: <AgreedFeeInfo general />,
         unit: '%',
         label: (fee) => (isSuccess(fee) ? text.successPercentage : text.percentage),
     },

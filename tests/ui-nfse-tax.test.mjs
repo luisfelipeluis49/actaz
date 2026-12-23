@@ -181,12 +181,12 @@ await test('the preview always shows how the fee is split, and a cent that canno
     await none.unmount();
 });
 
-await test('a note whose total is not the fee says so and stays issued', async () => {
+await test('a note whose total is not the announced one says so and stays issued', async () => {
     const sent = { id: 7, invoice_id: EMITTED_INVOICE.id, environment: 'producao', dps_id: 'DPS-1', is_stale: false };
     const note = { ...sent, status: 'autorizada', nfse_number: '77', differing_total_cents: '100288' };
     const view = await render({}, { nfse_documents: { [EMITTED_INVOICE.id]: note } });
     const text = spaces(view.container.textContent);
-    assert.match(text, /O total desta nota é R\$ 1\.002,88, diferente dos honorários da fatura/);
+    assert.match(text, /O total desta nota é R\$ 1\.002,88, diferente do que a prévia mostrou/);
     await view.unmount();
     const equal = await render(
         {},

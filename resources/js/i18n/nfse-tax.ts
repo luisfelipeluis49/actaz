@@ -43,7 +43,7 @@ export const nfseTaxText = {
             `Faltam ${amount} para o valor combinado. Nenhum valor de serviço chega ao total exato, e a nota nunca passa dele.`,
     },
     differingTotal: (amount: string) =>
-        `O total desta nota é ${amount}, diferente dos honorários da fatura. A prefeitura pode ter outra alíquota de ISS. A nota vale e a fatura não muda; confira com seu contador.`,
+        `O total desta nota é ${amount}, diferente do que a prévia mostrou. A prefeitura pode ter outra alíquota de ISS. A nota vale e a fatura não muda; confira com seu contador.`,
     /** Beside every field where a person types an agreed fee. */
     agreedFee: {
         label: 'CBS e IBS no valor combinado',

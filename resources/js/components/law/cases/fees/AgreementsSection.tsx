@@ -80,9 +80,9 @@ function AmountFields() {
             <FormField label="Valor em reais" aside={<AgreedFeeInfo />}>
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" placeholder="0,00" />
             </FormField>
-            <FeeLabel text="Percentual de êxito (bps)">
+            <FormField label="Percentual de êxito (bps)" aside={<AgreedFeeInfo general />}>
                 <Input className={bigControl} name="success_bps" type="number" min="1" max="10000" />
-            </FeeLabel>
+            </FormField>
             <FormField label="Mínimo do êxito em reais" aside={<AgreedFeeInfo />}>
                 <Input className={bigControl} name="minimum_brl" inputMode="decimal" placeholder="0,00" />
             </FormField>
