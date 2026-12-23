@@ -11,8 +11,17 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
 
-def run(files: dict[str, str]) -> tuple[int, str]:
+CORE = "".join(
+    f'#[path = "../../../src/{name}/mod.rs"]\npub mod {name};\n'
+    for name in ("config", "events", "mail", "models", "services", "support")
+)
+
+
+def run(files: dict[str, str], core: str = CORE) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder) / guard.CORE_ROOT
+        root.parent.mkdir(parents=True)
+        root.write_text(core)
         for name, text in files.items():
             file = Path(folder) / "src" / name
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -39,6 +48,34 @@ class CheckLayers(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = guard.main(SCRIPT.parent.parent)
         self.assertEqual((code, out.getvalue()), (0, ""))
+
+    def test_no_files_at_all_fail(self):
+        code, out = run({})
+        self.assertEqual(code, 1)
+        self.assertIn("found no Rust file", out)
+
+    def test_the_core_crate_holds_exactly_the_lower_layers(self):
+        listener = '#[path = "../../../src/listeners/mod.rs"]\npub mod listeners;\n'
+        other_file = CORE.replace("src/mail/mod.rs", "src/http/mod.rs")
+        for core in (CORE + listener, CORE.replace("pub mod mail;", ""), other_file, ""):
+            code, out = run({"support/a.rs": ""}, core)
+            self.assertEqual((code, out.count("FAIL")), (1, 1), core)
+            self.assertIn("crates/core/src/lib.rs", out)
+
+    def test_code_in_the_crates_folder_fails(self):
+        code, out = run({"support/a.rs": "", "../crates/core/src/extra.rs": ""})
+        self.assertEqual((code, out.count("FAIL")), (1, 1))
+        self.assertIn("FAIL crates/core/src/extra.rs:1: code belongs in src/", out)
+
+    def test_a_job_without_a_name_fails(self):
+        for attribute in ("#[job]", "#[job(queue = \"mail\")]", "#[laravel::job(\n    tries = 3,\n)]", "#[queue::job]"):
+            code, out = run({"services/a.rs": f"\n{attribute}\nasync fn send() {{}}\n"})
+            self.assertEqual((code, out.count("FAIL")), (1, 1), attribute)
+            self.assertIn("FAIL src/services/a.rs:2: this `#[job]` has no `name`", out)
+
+    def test_a_named_job_and_other_attributes_pass(self):
+        self.assert_passes("services/a.rs", '#[job(\n    queue = "a",\n    name = "app::x",\n)]\nasync fn x() {}\n')
+        self.assert_passes("services/a.rs", "// #[job]\n#[derive(Clone)]\nstruct Job { job: [u8; 2] }\n")
 
     def test_the_own_layer_and_lower_ones_pass(self):
         self.assert_passes("services/a.rs", "use crate::models::User;\nuse crate::services::b;\nuse crate::support::c;\n")
@@ -77,6 +114,12 @@ class CheckLayers(unittest.TestCase):
         self.assert_fails("models/a.rs", "use crate as root;\n", 1, "crate")
         self.assert_fails("models/a.rs", "use crate::*;\n", 1, "crate::*")
         self.assert_fails("models/a.rs", "use crate::Thing;\n", 1, "crate::Thing")
+        self.assert_fails("models/a.rs", "use crate::{self as root};\n", 1, "crate")
+        self.assert_fails("models/a.rs", "use super::super::{self as root};\n", 1, "crate")
+        self.assert_fails("models/mod.rs", "use super as root;\n", 1, "crate")
+
+    def test_the_own_module_under_another_name_passes(self):
+        self.assert_passes("models/a.rs", "use super as models;\nuse self::b::{self as c};\nfn f() { self as i64 }\n")
 
     def test_comments_text_and_visibility_do_not_count(self):
         text = (
