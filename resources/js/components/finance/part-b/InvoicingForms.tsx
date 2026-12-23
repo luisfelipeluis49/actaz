@@ -11,7 +11,7 @@ import {
     type WithholdingPreview,
 } from './invoicing-types';
 import { CancelInvoiceSection, NsfeRecordSection } from './InvoiceRecordDialogs';
-import { isConflict } from './NfseStatusNote';
+import { isConflict } from './nfse-notes';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 
@@ -179,6 +179,16 @@ export function isActiveProductionNfse(doc: NfseDocumentSummary | undefined): bo
     );
 }
 
+/** What to say before the invoice is cancelled. The server decides; this explains it in advance. */
+function cancellationWarning(invoice: Invoice, doc: NfseDocumentSummary | undefined): string | null {
+    if (isConflict(doc) && isActiveProductionNfse(doc)) return text.nfse.conflictBlocksCancelNote;
+    if (isActiveProductionNfse(doc)) return text.nfse.invoiceCancelBlockedNote;
+    if (doc?.environment !== 'producao') return null;
+    const recorded = Boolean(invoice.nsfe_number || invoice.nsfe_issued_on || invoice.has_nsfe_xml);
+    if (doc.replaced && !recorded) return text.nfse.replacedBlocksCancelNote;
+    return doc.status === 'encerrada_sem_nota' ? text.nfse.closedCancelNote : null;
+}
+
 type IssuedActionsProps = {
     invoice: Invoice;
     autonomous: boolean;
@@ -189,7 +199,6 @@ type IssuedActionsProps = {
 /** What only a finance manager does with an issued invoice: record the NFS-e by hand and cancel. */
 export function IssuedActions({ invoice, autonomous, nfseDoc, onClosed }: IssuedActionsProps) {
     const active = isActiveProductionNfse(nfseDoc);
-    const blocked = isConflict(nfseDoc) ? text.nfse.conflictBlocksCancelNote : text.nfse.invoiceCancelBlockedNote;
     return (
         <>
             {autonomous ? (
@@ -197,7 +206,11 @@ export function IssuedActions({ invoice, autonomous, nfseDoc, onClosed }: Issued
             ) : (
                 <NsfeRecordSection invoice={invoice} hasActiveAutomated={active} onClosed={onClosed} />
             )}
-            <CancelInvoiceSection invoice={invoice} warning={active ? blocked : null} onClosed={onClosed} />
+            <CancelInvoiceSection
+                invoice={invoice}
+                warning={cancellationWarning(invoice, nfseDoc)}
+                onClosed={onClosed}
+            />
         </>
     );
 }
