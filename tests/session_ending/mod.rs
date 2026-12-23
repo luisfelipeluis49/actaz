@@ -19,6 +19,8 @@ mod security_settings;
 const EMAIL: &str = "autonomo@gammarogoncalves.com.br";
 /// A page of the test application that waits in the middle of its work, see [`Pause`].
 const SLOW_PAGE: &str = "/teste/pagina-lenta";
+/// The same page under the client portal, where the staff checks do not apply.
+const SLOW_PORTAL_PAGE: &str = "/portal/teste-pagina-lenta";
 
 /// Holds [`SLOW_PAGE`] after the session was read and the user was loaded, until the test lets it finish.
 #[derive(Default)]
@@ -44,6 +46,7 @@ fn app_with_driver(driver: &'static str) -> Application {
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.get(SLOW_PAGE, slow_page);
+                route.get(SLOW_PORTAL_PAGE, slow_page);
             });
         })
         .create()

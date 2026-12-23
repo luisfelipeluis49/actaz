@@ -88,6 +88,7 @@ An earlier run counted 4 of 47 for `file`: it checks that the file exists and th
    answers after the logout. Such a session now stores a SHA-256 of its remember token and ends when the user's token is replaced
    (`security_hardening::outlived_its_remember_token`, in `ensure_active_membership`). A logout replaces the token for all devices,
    so it also ends the sessions that a remember cookie opened on other devices. Sessions opened there with the password stay.
+   Portal pages make the same note, because they load a signed-in member too.
 4. Turning 2FA on or off also removes the remember token. Before, another device came back in with its remember cookie and
    without the second factor. "Remember me" must be ticked again afterwards.
 5. A password change uses `Auth::update_password`. Before, it also signed out the device that made the change.
@@ -103,3 +104,6 @@ An earlier run counted 4 of 47 for `file`: it checks that the file exists and th
   readable through `APP_PREVIOUS_KEYS` until then.
 - With `redis`, the `DELETE FROM sessions` statements of this ADR and of the 2FA change reach nothing. Removed members are still stopped by the per-request
   check and other devices by a new password, but a 2FA change does not end their open sessions. Use `database`.
+- **Not changed:** "remember me" goes around the idle limit of a firm (`/adm/seguranca`), and by the same code the maximum session age. The session
+  ends, and the next request signs in again with the remember cookie. It was so before; whether these limits should also end
+  "remember me" is a decision for the owner.

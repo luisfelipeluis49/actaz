@@ -18,7 +18,11 @@ pub async fn ensure_active_membership(request: Request, next: Next) -> laravel::
         return Err(laravel::abort(403));
     }
     let path = request.path();
-    let skip_check = path == "/logout" || path.starts_with("/portal/") || path == "/portal";
+    let portal = path.starts_with("/portal/") || path == "/portal";
+    if portal {
+        end_outlived_staff_session(&request).await;
+    }
+    let skip_check = path == "/logout" || portal;
     if !skip_check && let Some(redirect) = Box::pin(check_active_membership(&request, path)).await? {
         return Ok(redirect);
     }
@@ -153,13 +157,26 @@ async fn enforce_session_limits(request: &Request, firm_id: i64, now_secs: i64) 
     Ok(None)
 }
 
+/// The client portal has its own sign-in, so its pages go on. But they also load a member who is signed in, which can
+/// open a session from the remember cookie, and that session needs its note like any other.
+async fn end_outlived_staff_session(request: &Request) {
+    if let Some(user) = request.user::<User>().await.ok().flatten()
+        && token_replaced(request, &user)
+    {
+        end_session(request);
+    }
+}
+
+fn token_replaced(request: &Request, user: &User) -> bool {
+    request
+        .session()
+        .is_ok_and(|session| outlived_its_remember_token(session, user))
+}
+
 /// Ends a session that a remember cookie opened once that cookie was taken back: the user logged out or changed the
 /// second factor while the page was loading, or on another device.
 fn end_if_token_replaced(request: &Request, user: &User) -> laravel::Result<Option<Response>> {
-    let replaced = request
-        .session()
-        .is_ok_and(|session| outlived_its_remember_token(session, user));
-    if !replaced {
+    if !token_replaced(request, user) {
         return Ok(None);
     }
     if request.expects_json() {

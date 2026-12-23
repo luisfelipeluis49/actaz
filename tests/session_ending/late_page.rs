@@ -8,8 +8,8 @@ use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 
 use super::{
-    PAUSES, Pause, SLOW_PAGE, app_with_driver, assert_signed_in, assert_signed_out, default_sessions, session_cookie,
-    sign_in, stored_sessions, user,
+    PAUSES, Pause, SLOW_PAGE, SLOW_PORTAL_PAGE, app_with_driver, assert_signed_in, assert_signed_out, default_sessions,
+    session_cookie, sign_in, stored_sessions, user,
 };
 
 /// Runs the slow page around a whole logout and returns the page's late answer.
@@ -61,15 +61,22 @@ async fn with_the_cookie_driver_a_late_page_does_bring_the_session_back(app: App
 }
 
 /// The late page signs in with the remember cookie, so it writes a new session, which no logout has seen.
+async fn assert_late_remembered_page_stays_signed_out(app: &Application, path: &str) {
+    let login = sign_in(app, true).await;
+    let page = app.get(path).with_cookies_from(&login).cookie(&session_cookie(app), "");
+    let late = page_around_logout(app, &login, path, page).await;
+
+    assert_signed_out(app, &login).await;
+    assert_signed_out(app, &late).await;
+}
+
 #[laravel::test(app = default_sessions)]
 async fn a_late_page_with_the_remember_cookie_does_not_sign_in_again(app: Application) {
-    let login = sign_in(&app, true).await;
-    let page = app
-        .get(SLOW_PAGE)
-        .with_cookies_from(&login)
-        .cookie(&session_cookie(&app), "");
-    let late = page_around_logout(&app, &login, "remember", page).await;
+    assert_late_remembered_page_stays_signed_out(&app, SLOW_PAGE).await;
+}
 
-    assert_signed_out(&app, &login).await;
-    assert_signed_out(&app, &late).await;
+/// Portal pages also load a member who is signed in, to share them with the page.
+#[laravel::test(app = default_sessions)]
+async fn a_late_portal_page_with_the_remember_cookie_does_not_sign_in_again(app: Application) {
+    assert_late_remembered_page_stays_signed_out(&app, SLOW_PORTAL_PAGE).await;
 }
