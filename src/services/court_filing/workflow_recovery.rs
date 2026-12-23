@@ -15,9 +15,9 @@ use crate::services::court_filing::workflow_helpers::{
     conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256,
     replaced_unconfirmed_protocol_sha256,
 };
+use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 use crate::services::court_filing::workflow_storage::ReceiptStorage;
-use crate::services::court_filing::workflow_submit::SubmitOutcome;
 
 pub use crate::services::court_filing::workflow_court_check::{
     UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,

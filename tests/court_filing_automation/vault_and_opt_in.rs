@@ -11,9 +11,9 @@ use super::{
     prepare_confirmed_package, setup_fixture, test_ecpf_pfx_bytes,
 };
 
-const PREVIOUS_KEY: &str = "test-only-old-key-for-cert-vault";
+pub(super) const PREVIOUS_KEY: &str = "test-only-old-key-for-cert-vault";
 
-fn app_with_previous_key() -> Application {
+pub(super) fn app_with_previous_key() -> Application {
     app::testing::configure()
         .with_env("APP_CIPHER", "AES-256-CBC")
         .with_env("APP_PREVIOUS_KEYS", PREVIOUS_KEY)
@@ -101,14 +101,21 @@ async fn upload_a1_and_assert_db_ciphertext(app: &Application, fx: &AutoFilingFi
     let inspected: serde_json::Value = serde_json::from_str(&inspect_resp.text()).expect("inspect json");
     let fp = inspected["fingerprint_sha256"].as_str().expect("fingerprint");
 
-    let no_consent = multipart_a1_body(boundary, "false", secret_pfx, TEST_A1_PIN, Some(fp));
-    app.post("/erp/juridico/certificados/a1")
-        .acting_as(&fx.lawyer)
-        .header("accept", "application/json")
-        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
-        .body(no_consent)
-        .await
-        .assert_status(422);
+    for (consent, fingerprint, field) in [("false", Some(fp), "consent_accepted"), ("true", None, "pfx")] {
+        app.post("/erp/juridico/certificados/a1")
+            .acting_as(&fx.lawyer)
+            .header("accept", "application/json")
+            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .body(multipart_a1_body(
+                boundary,
+                consent,
+                secret_pfx,
+                TEST_A1_PIN,
+                fingerprint,
+            ))
+            .await
+            .assert_invalid(&[field]);
+    }
 
     let ok_body = multipart_a1_body(boundary, "true", secret_pfx, TEST_A1_PIN, Some(fp));
     app.post("/erp/juridico/certificados/a1")

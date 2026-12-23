@@ -1,5 +1,5 @@
 import { useForm } from '@inertiajs/react';
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useRef, useState } from 'react';
 
 import {
     CONSENT_VERSION,
@@ -325,16 +325,32 @@ function A1Fields({
     );
 }
 
-function A1DialogFooter({ onClose, disabled }: { onClose: () => void; disabled: boolean }) {
+function A1DialogFooter({ onClose, sending, ready }: { onClose: () => void; sending: boolean; ready: boolean }) {
     return (
         <>
-            <Button type="button" variant="secondary" onClick={onClose}>
+            <Button type="button" variant="secondary" onClick={onClose} disabled={sending}>
                 {t.cancel}
             </Button>
-            <Button type="submit" form="a1-enroll-form" disabled={disabled}>
+            <Button type="submit" form="a1-enroll-form" disabled={sending || !ready}>
                 {t.submit}
             </Button>
         </>
+    );
+}
+
+function A1Form({ onSubmit, children }: { onSubmit: (event: FormEvent) => void; children: ReactNode }) {
+    return (
+        <form
+            id="a1-enroll-form"
+            onSubmit={onSubmit}
+            noValidate
+            encType="multipart/form-data"
+            autoComplete="off"
+            className="space-y-4"
+            data-cred="a1-form"
+        >
+            {children}
+        </form>
     );
 }
 
@@ -355,18 +371,12 @@ export default function A1EnrollDialog() {
                 open={open}
                 onClose={close}
                 title={t.a1Title}
-                footer={<A1DialogFooter onClose={close} disabled={form.processing || !inspected} />}
+                footer={<A1DialogFooter onClose={close} sending={form.processing} ready={inspected !== null} />}
                 closeOnBackdrop={false}
+                // The server may already be storing the certificate, so closing now would not cancel anything.
+                busy={form.processing}
             >
-                <form
-                    id="a1-enroll-form"
-                    onSubmit={submit}
-                    noValidate
-                    encType="multipart/form-data"
-                    autoComplete="off"
-                    className="space-y-4"
-                    data-cred="a1-form"
-                >
+                <A1Form onSubmit={submit}>
                     <A1Fields
                         form={form}
                         inspected={inspected}
@@ -374,7 +384,7 @@ export default function A1EnrollDialog() {
                         onInspect={() => void inspect()}
                         onSecretChange={forget}
                     />
-                </form>
+                </A1Form>
             </Dialog>
         </>
     );

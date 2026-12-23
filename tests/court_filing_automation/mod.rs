@@ -12,6 +12,7 @@ use crate::common::certs::{TaxIdExt, TestCertSpec, generate_pfx};
 use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
 
 mod a1_enrollment_inspect;
+mod after_second_review;
 mod homologation_isolation;
 mod mni_local_tls;
 mod mni_transport;

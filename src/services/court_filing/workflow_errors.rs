@@ -13,8 +13,8 @@ use crate::services::court_filing::CourtFilerError;
 use crate::services::court_filing::workflow_helpers::{
     check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256, reject_terminal,
 };
+use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
-use crate::services::court_filing::workflow_submit::SubmitOutcome;
 
 pub(super) struct ErrorAttemptCtx<'a> {
     pub claimed_revision: i64,

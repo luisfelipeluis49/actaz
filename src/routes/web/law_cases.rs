@@ -137,12 +137,12 @@ fn certificate_vault_routes(route: &mut Router) {
             "/erp/juridico/certificados/a1/inspecionar",
             law::filing_credentials::inspect_a1,
         )
-        .middleware(Throttle::per_minute(20))
+        .middleware(Throttle::per_minute(20).bucket("certificate-inspect"))
         .middleware(LimitUploads::megabytes(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route
         .post("/erp/juridico/certificados/a1", law::filing_credentials::enroll_a1)
-        .middleware(Throttle::per_minute(10))
+        .middleware(Throttle::per_minute(10).bucket("certificate-enroll"))
         .middleware(LimitUploads::megabytes(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route.post(
@@ -154,7 +154,7 @@ fn certificate_vault_routes(route: &mut Router) {
             "/erp/juridico/certificados/homologacao",
             law::filing_credentials::homologation_probe,
         )
-        .middleware(Throttle::per_minute(5));
+        .middleware(Throttle::per_minute(5).bucket("court-homologation"));
 }
 
 fn court_calendar_deadline(route: &mut Router) {

@@ -392,3 +392,12 @@ export function channelLabel(channel: string): string {
     if (channel === 'pje_mni') return 'PJe MNI 2.2.2';
     return channel;
 }
+
+/** Shown when the court answered and the number could not be saved (#457). */
+export const protocolNotSavedText = {
+    title: 'Anote o número do protocolo',
+    lead: 'O tribunal respondeu com este número, mas o ActaZ não conseguiu salvá-lo. Ele aparece só nesta página.',
+    numberLabel: 'Número informado pelo tribunal',
+    next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente; se ela constar, registre este número e o comprovante no pacote.',
+    open: 'Já anotei, abrir o pacote',
+} as const;

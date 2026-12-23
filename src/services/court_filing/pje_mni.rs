@@ -251,6 +251,7 @@ impl PjeMniCourtFiler {
         self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
         let auth = self.build_auth(request, &credential).await?;
         let soap_xml = self.build_verified_soap(request, &auth).await?;
+        self.ensure_not_revoked(request, credential.id).await?;
         let hide_court_message = is_confidential(request);
         let resp = self
             .transport
@@ -272,6 +273,36 @@ impl PjeMniCourtFiler {
             external_reference: resp.external_reference,
             evidence_screenshots: resp.evidence_screenshots,
         })
+    }
+
+    /// The certificate was read before the waits for a sending slot and for the certificate reader. A
+    /// revocation or a withdrawn opt-in in the meantime must still stop the petition.
+    async fn ensure_not_revoked(&self, request: &FilingRequest, credential_id: i64) -> Result<(), CourtFilerError> {
+        let credential =
+            credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, Some(credential_id))
+                .await
+                .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
+        if credential.kind == KIND_A1_PFX {
+            self.ensure_a1_custody_enabled(request, credential_id).await?;
+        }
+        Ok(())
+    }
+
+    async fn ensure_a1_custody_enabled(
+        &self,
+        request: &FilingRequest,
+        credential_id: i64,
+    ) -> Result<(), CourtFilerError> {
+        let firm = Firm::find(request.firm_id)
+            .await
+            .map_err(|_| CourtFilerError::failure("firm_lookup_failed", false))?
+            .ok_or_else(|| CourtFilerError::validation("firm_a1_custody_disabled"))?;
+        if !firm.court_filing_a1_custody_enabled {
+            self.log_usage(request, credential_id, ACTION_MNI_AUTH, OUTCOME_DENIED)
+                .await?;
+            return Err(CourtFilerError::validation("firm_a1_custody_disabled"));
+        }
+        Ok(())
     }
 
     async fn build_verified_soap(
@@ -352,15 +383,7 @@ impl PjeMniCourtFiler {
         request: &FilingRequest,
         credential: &FilingCredential,
     ) -> Result<MniClientAuth, CourtFilerError> {
-        let firm = Firm::find(request.firm_id)
-            .await
-            .map_err(|_| CourtFilerError::failure("firm_lookup_failed", false))?
-            .ok_or_else(|| CourtFilerError::validation("firm_a1_custody_disabled"))?;
-        if !firm.court_filing_a1_custody_enabled {
-            self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_DENIED)
-                .await?;
-            return Err(CourtFilerError::validation("firm_a1_custody_disabled"));
-        }
+        self.ensure_a1_custody_enabled(request, credential.id).await?;
         let Ok((pfx, pin)) = credentials::decrypt_a1_material(credential) else {
             self.log_usage(request, credential.id, ACTION_MNI_AUTH, OUTCOME_ERROR)
                 .await?;

@@ -17,7 +17,9 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::filing_credential::{ACTION_MNI_AUTH, KIND_A1_PFX, OUTCOME_ERROR, OUTCOME_OK};
 use crate::models::{FilingCredentialPolicy, Firm, User, record_activity};
 use crate::services::court_filing::credentials::{self, SecretBytes};
-use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
+use crate::services::court_filing::mni_cert::{
+    CERTIFICATE_READER_BUSY, IcpBrasilA1CertificateProvider, MniCertificateProvider,
+};
 use crate::services::court_filing::mni_endpoints::{
     CourtInstance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
 };
@@ -116,6 +118,13 @@ async fn enforce_homologation_access(firm: &Firm, actor: &User) -> laravel::Resu
     Ok(())
 }
 
+fn preparation_problem(code: &str) -> String {
+    if code == CERTIFICATE_READER_BUSY {
+        return "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal.".to_owned();
+    }
+    format!("Falha ao preparar certificado A1 ({code}). Nada foi enviado ao tribunal.")
+}
+
 async fn build_synthetic_homologation_soap(
     court_code: &str,
     pfx: &SecretBytes,
@@ -126,7 +135,7 @@ async fn build_synthetic_homologation_soap(
     let batch = cert_provider
         .sign_documents(pfx, pin, &[SYNTHETIC_HOMOLOGATION_PDF], &data_envio)
         .await
-        .map_err(|code| invalid("credential_id", &format!("Falha ao preparar certificado A1 ({code}).")))?;
+        .map_err(|code| invalid("credential_id", &preparation_problem(code)))?;
     let doc = MniDocumentPayload {
         id_documento: "1".to_string(),
         id_documento_vinculado: None,

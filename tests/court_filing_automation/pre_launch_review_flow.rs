@@ -222,16 +222,8 @@ async fn wait_for_handoff(package_id: i64) -> laravel::Result<FilingPackage> {
 async fn assert_detached_panic_message() -> laravel::Result<()> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     drop(tx);
-    let err = await_detached_outcome(42, rx)
-        .await
-        .err()
-        .expect("dropped sender must return 500 error");
-    let msg = err.to_string();
-    assert!(msg.contains("pode ter sido protocolada no tribunal"), "{msg}");
-    assert!(
-        msg.contains("confira nos autos antes de tentar enviar novamente"),
-        "{msg}"
-    );
+    let outcome = await_detached_outcome(42, rx).await?;
+    assert!(matches!(outcome, SubmitOutcome::Interrupted));
     Ok(())
 }
 

@@ -15,6 +15,7 @@ pub mod checklist;
 pub mod cloud_a3;
 pub mod credentials;
 pub mod fake;
+mod filer_source;
 pub mod manual;
 pub mod mni_cert;
 pub mod mni_contract;
@@ -39,6 +40,7 @@ mod workflow_detached;
 mod workflow_errors;
 mod workflow_guards;
 mod workflow_helpers;
+mod workflow_outcome;
 mod workflow_protocol;
 mod workflow_receipt;
 pub mod workflow_recovery;
@@ -53,6 +55,7 @@ pub use availability::{
 };
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
+pub use filer_source::{AutomatedFilerSource, LiveFilerSource};
 pub use manual::ManualCourtFiler;
 pub use mni_cert::{
     DetachedDocumentSignature, FakeMniCertificateProvider, IcpBrasilA1CertificateProvider, MniCertificateProvider,

@@ -37,6 +37,7 @@ fn is_invisible(ch: char) -> bool {
         || matches!(
             ch,
             '\u{00AD}'
+                | '\u{061C}'
                 | '\u{200B}'..='\u{200F}'
                 | '\u{202A}'..='\u{202E}'
                 | '\u{2060}'..='\u{2064}'
@@ -257,7 +258,7 @@ mod tests {
             Some("Processo baixado definitivamente")
         );
         assert_eq!(
-            sanitize_court_message(Some("\u{FEFF}Proto\u{200B}colo\u{00AD}")).as_deref(),
+            sanitize_court_message(Some("\u{FEFF}Proto\u{200B}colo\u{00AD}\u{061C}")).as_deref(),
             Some("Proto colo")
         );
         let long = "a".repeat(MAX_COURT_MESSAGE_CHARS + 50);

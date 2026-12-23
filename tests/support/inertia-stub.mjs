@@ -61,7 +61,8 @@ export function useForm(initial) {
     return {
         data,
         errors,
-        processing: false,
+        // A test sets __INERTIA_PROCESSING__ to render a form that is being sent.
+        processing: Boolean(globalThis.__INERTIA_PROCESSING__),
         setData,
         get: send('get'),
         post: send('post'),

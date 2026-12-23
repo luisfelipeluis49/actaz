@@ -23,6 +23,11 @@ const { default: ShowPage } = await bundle(
     'ui-credentials-show',
     alias,
 );
+const { default: ProtocolNotSaved } = await bundle(
+    'resources/js/pages/Erp/Law/FilingPackages/ProtocolNotSaved.tsx',
+    'ui-credentials-not-saved',
+    alias,
+);
 const h = React.createElement;
 
 let activeMount = null;
@@ -295,6 +300,32 @@ await test('A1 dialog: closing forgets the password and file, and a late reading
     } finally {
         globalThis.fetch = origFetch;
     }
+});
+
+await test('A1 dialog: cannot be closed while the certificate is being stored', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: true });
+    await act(() => buttonByText('Cadastrar certificado A1').click());
+    await fill(openDialog(), { pin: 's3cr3t' });
+    globalThis.__INERTIA_PROCESSING__ = true;
+    try {
+        await fill(openDialog(), { label: 'A1 Ana' });
+        const cancel = buttonByText('Cancelar', openDialog());
+        assert.equal(cancel.disabled, true);
+        await act(() => openDialog().dispatchEvent(new window.Event('cancel', { cancelable: true })));
+        assert.equal(openDialog().querySelector('[name="pin"]').value, 's3cr3t');
+    } finally {
+        globalThis.__INERTIA_PROCESSING__ = false;
+    }
+});
+
+await test('a protocol number that could not be saved is shown with what to do next', async () => {
+    await resetMount();
+    installDom();
+    setPage({ url: '/erp/juridico/peticionamento/7/protocolar-bot', props: {} });
+    activeMount = await mount(h(ProtocolNotSaved, { package_id: 7, protocol_number: '5021234-11.2026.4.03.6100' }));
+    assert.match(text('[role="alert"]') ?? '', /5021234-11\.2026\.4\.03\.6100/);
+    assert.match(document.body.textContent, /Confira nos autos antes de enviar novamente/);
+    assert.ok(Boolean($('a[href="/erp/juridico/peticionamento/7"]')));
 });
 
 await test('table: metadata only, revoke dialog posts to the revoke route', async () => {

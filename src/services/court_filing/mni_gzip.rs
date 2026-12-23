@@ -39,3 +39,31 @@ pub(super) fn decompress_gzip_reply(
     };
     Err(salvage_from_http_bytes_or(content_type, &out, code, err))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use flate2::{Compression, write::GzEncoder};
+
+    use super::*;
+
+    fn packed(size: usize) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&vec![b'a'; size]).expect("write");
+        encoder.finish().expect("finish")
+    }
+
+    /// A small reply can unpack to gigabytes, so the cap must apply to the unpacked bytes.
+    #[test]
+    fn unpacking_stops_at_the_cap() {
+        let (whole, problem) = gunzip_capped(&packed(1_000), 1_000);
+        assert!(whole.len() == 1_000 && problem.is_none());
+        let bomb = packed(5_000_000);
+        assert!(bomb.len() < 10_000);
+        let (cut, problem) = gunzip_capped(&bomb, 1_000);
+        assert_eq!(cut.len(), 1_000);
+        assert!(matches!(problem, Some(MniTransportError::ResponseTooLarge)));
+        assert!(decompress_gzip_reply(None, &bomb, 1_000).is_err());
+    }
+}

@@ -9,8 +9,7 @@ use app::services::court_filing::{
     BoxFuture, CourtFiler, CourtFilerError, CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeCourtFiler,
     FakeMniCertificateProvider, FakeMniTransport, FilingRequest, FilingSubmissionResult, ManualCourtFiler,
     ManualReceiptInput, MniTransportError, PjeMniCourtFiler, SubmitOutcome, credentials,
-    record_handoff_court_check_with_reason, rotate_encrypted_fields, submit_filing, submit_filing_detached,
-    submit_filing_with_timeout,
+    record_handoff_court_check_with_reason, submit_filing, submit_filing_detached, submit_filing_with_timeout,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -33,7 +32,7 @@ async fn dual_protocols_encrypted_discard_reason_and_replaced_unconfirmed_audit(
     assert_dual_protocols_persisted_and_cleared_on_filing(&fx, a1.id).await?;
     assert_replaced_unconfirmed_same_vs_diff(&fx, a1.id).await?;
     assert_discard_reason_encrypted_sigiloso(&fx, a1.id).await?;
-    assert_discard_reason_encrypted_sealed_and_rotated(&fx, a1.id).await?;
+    assert_discard_reason_encrypted_sealed(&fx, a1.id).await?;
     Ok(())
 }
 
@@ -105,10 +104,7 @@ async fn assert_discard_reason_encrypted_sigiloso(fx: &AutoFilingFixture, cred_i
     Ok(())
 }
 
-async fn assert_discard_reason_encrypted_sealed_and_rotated(
-    fx: &AutoFilingFixture,
-    cred_id: i64,
-) -> laravel::Result<()> {
+async fn assert_discard_reason_encrypted_sealed(fx: &AutoFilingFixture, cred_id: i64) -> laravel::Result<()> {
     let sealed_fx = fixture_with_new_case(fx, true).await?;
     let sealed_pkg = trigger_unconfirmed_handoff(&sealed_fx, cred_id, "PROT-SEAL-2").await?;
     let reason = "Conferido no segredo de justiça: não protocolado.";
@@ -119,7 +115,6 @@ async fn assert_discard_reason_encrypted_sealed_and_rotated(
     assert!(log.metadata.get("reason").is_none());
     let reloaded = FilingPackage::find_or_fail(sealed_pkg.id).await?;
     assert_eq!(reloaded.court_check_reason_text().as_deref(), Some(reason));
-    let _ = rotate_encrypted_fields().await?;
     Ok(())
 }
 
@@ -180,18 +175,20 @@ async fn assert_automated_refuses_deleted_vault_doc(fx: &AutoFilingFixture) -> l
     )
     .update()
     .await?;
-    assert!(
-        submit_filing(
-            &del_pkg,
-            &del_fx.legal_case,
-            &del_fx.lawyer,
-            del_pkg.revision,
-            None,
-            &FakeCourtFiler::succeed_with("PROT-DEL", minimal_pdf(), "application/pdf"),
-        )
-        .await
-        .is_err()
-    );
+    let filer = FakeCourtFiler::succeed_with("PROT-DEL", minimal_pdf(), "application/pdf");
+    let refused = submit_filing(
+        &del_pkg,
+        &del_fx.legal_case,
+        &del_fx.lawyer,
+        del_pkg.revision,
+        None,
+        &filer,
+    )
+    .await
+    .err()
+    .expect("a deleted document must stop the send");
+    assert_eq!(refused.status(), 422, "{refused:?}");
+    assert_eq!(FilingPackage::find_or_fail(id).await?.status, "confirmed");
     Ok(())
 }
 
@@ -217,12 +214,13 @@ async fn assert_automated_refuses_instance_change_by_hash(fx: &AutoFilingFixture
     Ok(())
 }
 
-struct DeletingRowFiler {
-    package_id: i64,
-    protocol: String,
-    entered: Option<Arc<Notify>>,
-    release: Option<Arc<Notify>>,
-    done: Option<Arc<Notify>>,
+/// A court that answers after the package row is gone, so neither of the two writes can save the number.
+pub(super) struct DeletingRowFiler {
+    pub package_id: i64,
+    pub protocol: String,
+    pub entered: Option<Arc<Notify>>,
+    pub release: Option<Arc<Notify>>,
+    pub done: Option<Arc<Notify>>,
 }
 
 impl CourtFiler for DeletingRowFiler {
@@ -271,23 +269,13 @@ async fn assert_double_db_failure_returns_protocol(fx: &AutoFilingFixture) -> la
         release: None,
         done: None,
     };
-    let err = submit_filing_with_timeout(
-        &pkg,
-        &cfx.legal_case,
-        &cfx.lawyer,
-        pkg.revision,
-        None,
-        &filer,
-        Duration::from_secs(5),
-    )
-    .await
-    .err()
-    .expect("double DB write failure must return error");
-    let msg = format!("{err:?}");
-    assert!(msg.contains("PROT-DOUBLE-DB-99"), "missing protocol in error: {msg}");
-    assert!(msg.contains("confira nos autos"));
-    // The framework logs the message of every 5xx, which would put the number in the server log.
-    assert_eq!(err.status(), 409);
+    let timeout = Duration::from_secs(5);
+    let outcome =
+        submit_filing_with_timeout(&pkg, &cfx.legal_case, &cfx.lawyer, pkg.revision, None, &filer, timeout).await?;
+    let SubmitOutcome::ProtocolNotSaved { protocol_number } = outcome else {
+        panic!("the number must come back when it could not be saved");
+    };
+    assert_eq!(protocol_number, "PROT-DOUBLE-DB-99");
     Ok(())
 }
 
