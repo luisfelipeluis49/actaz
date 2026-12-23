@@ -131,7 +131,7 @@ async fn client_data_is_only_for_finance_managers_of_the_firm(app: Application) 
     Ok(())
 }
 
-async fn new_client(fx: &NfseFixture, name: &str) -> laravel::Result<i64> {
+async fn new_client(fx: &NfseFixture, name: &str, cnpj: Option<&str>) -> laravel::Result<i64> {
     let contact = create!(Contact::factory() {
         firm_id: fx.firm.id,
         contact_type: "client",
@@ -139,13 +139,15 @@ async fn new_client(fx: &NfseFixture, name: &str) -> laravel::Result<i64> {
         name: name.to_owned(),
     })
     .await?;
-    let member_id = finance::member_id(fx.firm.id, fx.admin.id).await?;
-    payments::save_payer_document(fx.firm.id, contact.id, "cnpj", TAKER_CNPJ, member_id, fx.admin.id).await?;
+    if let Some(cnpj) = cnpj {
+        let member_id = finance::member_id(fx.firm.id, fx.admin.id).await?;
+        payments::save_payer_document(fx.firm.id, contact.id, "cnpj", cnpj, member_id, fx.admin.id).await?;
+    }
     Ok(contact.id)
 }
 
 #[laravel::test]
-async fn client_data_is_encrypted_exported_and_follows_its_number_in_a_merge(app: Application) -> laravel::Result<()> {
+async fn client_data_is_encrypted_and_exported(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
     let client_id = client_of(&fx).await?;
     let stored = db::query!("SELECT address_encrypted FROM finance_contact_documents WHERE contact_id = {client_id}")
@@ -156,31 +158,49 @@ async fn client_data_is_encrypted_exported_and_follows_its_number_in_a_merge(app
     let package = build_contact_export_package(fx.firm.id, client_id).await?;
     let exported = package.nfse_client_details.expect("exported details");
     assert_eq!(exported.address, Some(client_address()));
+    Ok(())
+}
 
-    // A contact with invoices cannot be merged, so the merge runs between two new ones. The surviving
-    // contact has its own document, so the answers given for the other number do not reach it.
-    let (source, target) = (new_client(&fx, "Origem").await?, new_client(&fx, "Destino").await?);
-    let details = ClientDetails {
+/// The address and the answers `target` has after a contact with `TAKER_CNPJ`, that address and a city as public body
+/// was merged into it. The target already answered the personal use when it has a number.
+async fn after_merge(fx: &NfseFixture, target_cnpj: Option<&str>) -> laravel::Result<Option<ClientDetails>> {
+    let source = new_client(fx, "Origem", Some(TAKER_CNPJ)).await?;
+    let target = new_client(fx, "Destino", target_cnpj).await?;
+    let answers = ClientDetails {
         public_body_level: Some("4".to_owned()),
         ..city_client()
     };
-    nfse::save_client_details(fx.firm.id, source, fx.admin.id, details).await?;
+    nfse::save_client_details(fx.firm.id, source, fx.admin.id, answers).await?;
+    if target_cnpj.is_some() {
+        let own = ClientDetails {
+            personal_use: Some(true),
+            ..ClientDetails::default()
+        };
+        nfse::save_client_details(fx.firm.id, target, fx.admin.id, own).await?;
+    }
     contact_merge::merge(&fx.admin, fx.firm.id, source, target).await?;
-    let kept = nfse::export_client_details(fx.firm.id, target).await?;
-    assert!(kept.is_none_or(|d| d.address.is_none() && d.personal_use.is_none() && d.public_body_level.is_none()));
+    let left = db::query!("SELECT count(*) FROM finance_contact_documents WHERE contact_id = {source}")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(left, Some(0));
+    nfse::export_client_details(fx.firm.id, target).await
+}
 
-    // A contact without a CPF or CNPJ receives the number together with its answers.
-    let undocumented = create!(Contact::factory() {
-        firm_id: fx.firm.id,
-        contact_type: "client",
-        status: "active",
-        name: "Sem documento",
-    })
-    .await?;
-    let source = new_client(&fx, "Outra origem").await?;
-    nfse::save_client_details(fx.firm.id, source, fx.admin.id, city_client()).await?;
-    contact_merge::merge(&fx.admin, fx.firm.id, source, undocumented.id).await?;
-    let moved = nfse::export_client_details(fx.firm.id, undocumented.id).await?;
-    assert_eq!(moved.expect("details").address, Some(client_address()));
+#[laravel::test]
+async fn in_a_merge_the_answers_follow_their_cnpj(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "homologacao").await?;
+    let moved = |personal_use: bool| ClientDetails {
+        address: Some(client_address()),
+        personal_use: Some(personal_use),
+        public_body_level: Some("4".to_owned()),
+    };
+    assert_eq!(after_merge(&fx, None).await?, Some(moved(false)));
+    // The same number: only the empty answers are filled, and the target keeps its own one.
+    assert_eq!(after_merge(&fx, Some(TAKER_CNPJ)).await?, Some(moved(true)));
+    let own = ClientDetails {
+        personal_use: Some(true),
+        ..ClientDetails::default()
+    };
+    assert_eq!(after_merge(&fx, Some("12ABC34501DE35")).await?, Some(own));
     Ok(())
 }
