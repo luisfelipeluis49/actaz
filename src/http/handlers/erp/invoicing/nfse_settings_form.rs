@@ -31,9 +31,6 @@ pub(super) struct NfseSettingsInput {
     /// How a Simples firm pays IBS/CBS from 2027.
     pub reg_ap_ibscbs_sn: Option<String>,
     pub confirm_ibscbs_reduction: Option<bool>,
-    pub own_tax_base: Option<String>,
-    pub simples_effective_rate_percent: Option<String>,
-    pub simples_effective_rate_month: Option<String>,
     pub approx_federal_percent: Option<String>,
     pub approx_state_percent: Option<String>,
     pub approx_city_percent: Option<String>,
@@ -90,9 +87,6 @@ fn tax_rules_input(input: &NfseSettingsInput) -> laravel::Result<TaxRulesInput> 
     Ok(TaxRulesInput {
         reg_ap_ibscbs_sn: input.reg_ap_ibscbs_sn.clone(),
         confirm_ibscbs_reduction: input.confirm_ibscbs_reduction.unwrap_or(false),
-        own_tax_base: input.own_tax_base.clone(),
-        simples_effective_rate_bps: rate(&input.simples_effective_rate_percent, "simples_effective_rate_percent")?,
-        simples_effective_rate_month: input.simples_effective_rate_month.clone(),
         approx_federal_bps: rate(&input.approx_federal_percent, "approx_federal_percent")?,
         approx_state_bps: rate(&input.approx_state_percent, "approx_state_percent")?,
         approx_city_bps: rate(&input.approx_city_percent, "approx_city_percent")?,

@@ -38,10 +38,8 @@ pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<Fi
                 ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
                 iss_rate_bps, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
                 jsonb_build_object(
-                    'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn, 'own_tax_base', own_tax_base,
+                    'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn,
                     'ibscbs_reduction_confirmed_at', ibscbs_reduction_confirmed_at::text,
-                    'simples_effective_rate_bps', simples_effective_rate_bps,
-                    'simples_effective_rate_month', simples_effective_rate_month,
                     'approx_federal_bps', approx_federal_bps, 'approx_state_bps', approx_state_bps,
                     'approx_city_bps', approx_city_bps, 'approx_source', approx_source,
                     'approx_source_date', approx_source_date::text) AS tax_rules,
@@ -64,10 +62,8 @@ pub(super) async fn lock_existing_settings_tx(
                 ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
                 iss_rate_bps, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
                 jsonb_build_object(
-                    'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn, 'own_tax_base', own_tax_base,
+                    'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn,
                     'ibscbs_reduction_confirmed_at', ibscbs_reduction_confirmed_at::text,
-                    'simples_effective_rate_bps', simples_effective_rate_bps,
-                    'simples_effective_rate_month', simples_effective_rate_month,
                     'approx_federal_bps', approx_federal_bps, 'approx_state_bps', approx_state_bps,
                     'approx_city_bps', approx_city_bps, 'approx_source', approx_source,
                     'approx_source_date', approx_source_date::text) AS tax_rules,

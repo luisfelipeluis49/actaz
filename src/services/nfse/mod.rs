@@ -8,6 +8,8 @@ mod custody_store;
 pub mod danfse;
 pub mod errors;
 pub mod fake;
+mod fee_notice;
+pub mod fee_split;
 pub mod issuance;
 mod issuance_actions;
 mod issuance_cancel;
@@ -28,7 +30,6 @@ pub mod national_fields;
 mod national_lines;
 mod national_rules;
 pub mod note_verify;
-pub mod own_taxes;
 pub mod preview;
 mod preview_docs;
 pub mod provider;
@@ -41,6 +42,7 @@ mod settings_store;
 mod settings_validation;
 mod state_notes;
 mod tax_checks;
+pub mod tax_rates;
 mod tax_rules;
 mod wire;
 pub mod xml;
@@ -62,6 +64,8 @@ pub use custody::{
 pub use danfse::{DanfseView, build_danfse_pdf_document};
 pub use errors::PlainRejection;
 pub use fake::FakeNfseProvider;
+pub use fee_notice::{FeeTaxNotice, fee_tax_notice};
+pub use fee_split::{FeeSplit, SplitRules, split_fee};
 pub use issuance::{PreviewConfirmation, issue_for_invoice};
 pub use issuance_actions::{reconcile_uncertain, reconcile_uncertain_for};
 pub use issuance_cancel_request::{CancellationOutcome, cancel_authorized, request_cancellation};
@@ -73,7 +77,6 @@ pub use lifecycle::{
     pseudonymize_member_in, rotate_encrypted_fields, scrub_contact_on_erasure,
 };
 pub use national_fields::{ApproximateTaxes, GovernmentPurchase, NationalFields, PublicSale};
-pub use own_taxes::{OwnTaxBase, OwnTaxes};
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, latest_documents_by_invoice,
     latest_test_documents_by_invoice, preview_for_invoice, printable_document_for_invoice,

@@ -1,5 +1,5 @@
-//! Firm answers the national NFS-e layout 1.02 needs, the level of a public-law client, and the ISS rate an
-//! invoice was issued with (#459, ADR 0086). No default: a missing answer blocks the emission.
+//! Firm answers the national NFS-e layout 1.02 needs, the level of a public-law client, the ISS rate an invoice was
+//! issued with, and the total of an authorized note (#459, ADR 0086). No default: a missing answer blocks the emission.
 
 use laravel::db::Transaction;
 
@@ -18,6 +18,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     )
     .statement()
     .await?;
+    // Service value, CBS and IBS as the authority calculated them. `NULL` when the note does not state them.
+    tx.query("ALTER TABLE nfse_documents ADD COLUMN note_total_cents BIGINT NULL CHECK (note_total_cents >= 0)")
+        .statement()
+        .await?;
     keep_invoice_iss_rate_immutable(tx).await
 }
 
@@ -27,17 +31,11 @@ async fn add_tax_settings(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             ADD COLUMN reg_ap_ibscbs_sn VARCHAR(1) NULL CHECK (reg_ap_ibscbs_sn IN ('1', '2', '3')),
             ADD COLUMN ibscbs_reduction_confirmed_at TIMESTAMPTZ NULL,
             ADD COLUMN ibscbs_reduction_confirmed_by BIGINT NULL REFERENCES users(id) ON DELETE SET NULL,
-            ADD COLUMN own_tax_base VARCHAR(16) NULL CHECK (own_tax_base IN ('conservadora', 'tema_118')),
-            ADD COLUMN simples_effective_rate_bps INTEGER NULL
-                CHECK (simples_effective_rate_bps BETWEEN 1 AND 9999),
-            ADD COLUMN simples_effective_rate_month VARCHAR(7) NULL,
             ADD COLUMN approx_federal_bps INTEGER NULL CHECK (approx_federal_bps BETWEEN 1 AND 10000),
             ADD COLUMN approx_state_bps INTEGER NULL CHECK (approx_state_bps BETWEEN 0 AND 10000),
             ADD COLUMN approx_city_bps INTEGER NULL CHECK (approx_city_bps BETWEEN 0 AND 10000),
             ADD COLUMN approx_source VARCHAR(160) NULL,
             ADD COLUMN approx_source_date DATE NULL,
-            ADD CONSTRAINT firm_nfse_settings_effective_rate_complete
-                CHECK ((simples_effective_rate_bps IS NULL) = (simples_effective_rate_month IS NULL)),
             ADD CONSTRAINT firm_nfse_settings_approx_complete
                 CHECK (num_nulls(approx_federal_bps, approx_state_bps, approx_city_bps, approx_source,
                     approx_source_date) IN (0, 5))",

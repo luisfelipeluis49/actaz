@@ -3,7 +3,8 @@
 use crate::support::money::Money;
 
 use super::contract::{EmissionCheck, PreviewLine};
-use super::national_fields::{ApproximateTaxes, NationalFields, national_fields, public_body_level, sends_ibscbs};
+use super::fee_split::FeeSplit;
+use super::national_fields::{NationalFields, national_fields, public_body_level, sends_ibscbs};
 use super::tax_rules::REDUCED;
 
 pub(super) fn national_preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
@@ -34,9 +35,7 @@ fn ibscbs_lines(check: &EmissionCheck<'_>, lines: &mut Vec<PreviewLine>) {
     let note = match (reduced, confirmed.and_then(|at| at.get(..10))) {
         (false, _) => String::new(),
         (true, Some(date)) => format!(" (redução de 30% confirmada em {})", br_date(date)),
-        (true, None) => {
-            " (redução de 30% sem confirmação registrada; confirme os requisitos nas configurações)".to_owned()
-        }
+        (true, None) => " (redução de 30% sem confirmação registrada)".to_owned(),
     };
     lines.push(line(
         "IBS e CBS",
@@ -51,50 +50,40 @@ fn ibscbs_lines(check: &EmissionCheck<'_>, lines: &mut Vec<PreviewLine>) {
 }
 
 fn tax_lines(check: &EmissionCheck<'_>, fields: &NationalFields, lines: &mut Vec<PreviewLine>) {
-    if let Some(own) = &fields.own_taxes {
-        let text = |cents: i64, bps: i32| {
-            format!(
-                "{} ({} sobre {})",
-                Money::brl(cents).format_pt_br(),
-                percent(bps),
-                Money::brl(own.base_cents).format_pt_br()
-            )
-        };
-        lines.push(line("PIS do escritório", text(own.pis_cents, own.pis_rate_bps)));
-        lines.push(line(
-            "COFINS do escritório",
-            text(own.cofins_cents, own.cofins_rate_bps),
-        ));
+    if let Some(split) = &fields.split {
+        lines.push(line("ISS da nota", iss_text(check, split)));
     }
-    if check.withheld.iss_cents > 0 && !check.fixed_iss {
-        lines.push(line(
-            "ISS retido",
-            "O Sistema Nacional calcula o valor na nota com a alíquota da prefeitura. Confira se é igual ao da fatura."
-                .to_owned(),
-        ));
-    }
-    if let Some(approximate) = &fields.approximate {
-        lines.push(line("Tributos aproximados", approximate_text(check, approximate)));
+    if let Some(shares) = &fields.approximate {
+        let text = format!(
+            "Federais {}, estaduais {}, municipais {}{}",
+            percent(shares.federal_bps),
+            percent(shares.state_bps),
+            percent(shares.city_bps),
+            source_text(check)
+        );
+        lines.push(line("Tributos aproximados", text));
     }
 }
 
-fn approximate_text(check: &EmissionCheck<'_>, approximate: &ApproximateTaxes) -> String {
-    match *approximate {
-        ApproximateTaxes::Simples { rate_bps } => {
-            format!("{} (alíquota efetiva do Simples Nacional)", percent(rate_bps))
-        }
-        ApproximateTaxes::Shares {
-            federal_bps,
-            state_bps,
-            city_bps,
-        } => format!(
-            "Federais {}, estaduais {}, municipais {}{}",
-            percent(federal_bps),
-            percent(state_bps),
-            percent(city_bps),
-            source_text(check)
-        ),
+/// The rate ActaZ knows, because the split depends on it. The national system applies the city's own one.
+fn iss_text(check: &EmissionCheck<'_>, split: &FeeSplit) -> String {
+    let brl = |cents: i64| Money::brl(cents).format_pt_br();
+    let Some(rate) = split.iss_rate_bps else {
+        return "ISS fixo: a nota não traz valor de ISS.".to_owned();
+    };
+    let mut text = format!(
+        "{} ({} sobre {}). O Sistema Nacional calcula com a alíquota da prefeitura; confira se é a mesma.",
+        brl(split.iss_cents),
+        percent(rate),
+        brl(split.service_cents)
+    );
+    if check.withheld.iss_cents > 0 && check.withheld.iss_cents != split.iss_cents {
+        text.push_str(&format!(
+            " A fatura retém {}, calculado sobre o valor combinado.",
+            brl(check.withheld.iss_cents)
+        ));
     }
+    text
 }
 
 fn source_text(check: &EmissionCheck<'_>) -> String {
@@ -128,9 +117,4 @@ fn percent(bps: i32) -> String {
 
 fn br_date(iso: &str) -> String {
     iso.split('-').rev().collect::<Vec<_>>().join("/")
-}
-
-/// `2026-12` as `12/2026`.
-pub(super) fn br_month(month: &str) -> String {
-    br_date(month)
 }

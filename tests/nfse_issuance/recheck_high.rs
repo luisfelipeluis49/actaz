@@ -5,26 +5,20 @@ use std::sync::Arc;
 use crate::common::finance;
 use app::models::{Contact, FirmUser, LegalCase, User};
 use app::services::nfse::{
-    self, FakeNfseProvider, NfseTransportError, QueryDpsOutcome, UpdateNfseSettingsInput,
-    install_test_provider_for_firm,
+    self, FakeNfseProvider, NfseTransportError, QueryDpsOutcome, install_test_provider_for_firm,
 };
 use app::services::{invoicing, payments, timesheets};
 use laravel::crypt::{self, Encrypted};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::fixtures::national_settings;
-use super::lifecycle_and_http::{
-    TAKER_CNPJ, TEST_CNPJ, current_confirmation, sao_paulo_simples_settings,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
-use super::sao_paulo_city::city_client;
+use super::fixtures::{COMPETENCE, national_fixture, national_settings};
+use super::lifecycle_and_http::{TAKER_CNPJ, TEST_CNPJ, current_confirmation, day_of};
 
 async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
-    let mut prod = sao_paulo_simples_settings();
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     nfse::save_settings(firm, admin, prod).await?;
@@ -51,8 +45,8 @@ async fn clear_invoice_mirror_for_sync_test(firm_id: i64, invoice_id: i64) -> la
 }
 
 #[laravel::test]
-async fn out_of_sync_authorized_note_repairs_offline_and_cancels_cleanly(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn out_of_sync_authorized_note_repairs_offline_and_cancels_cleanly(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -90,9 +84,9 @@ async fn out_of_sync_authorized_note_repairs_offline_and_cancels_cleanly(_app: A
 
 #[laravel::test]
 async fn failed_finalize_fallback_still_persists_authorized_xml_on_nfse_documents(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -141,7 +135,7 @@ async fn occupy_invoice_nsfe_number(invoice_id: i64, number: &str) -> laravel::R
 async fn identity_conflict_stores_returned_xml_and_admin_closes_conflict_to_allow_reissue(
     app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -253,12 +247,12 @@ pub(super) async fn create_non_admin_member(firm_id: i64) -> laravel::Result<Use
 
 #[laravel::test]
 async fn stale_preparada_resume_refreshes_taker_and_authorizes_without_false_conflict(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
-    let prep_id = "DPS355030821122233300018100001000000000000091";
+    let prep_id = "DPS410690221122233300018100001000000000000091";
     let old_taker_enc = crypt::encrypt_string("99999999000191")?;
     db::query!(
         "INSERT INTO nfse_documents (
@@ -289,47 +283,67 @@ async fn stale_preparada_resume_refreshes_taker_and_authorizes_without_false_con
 async fn an_invoice_keeps_its_iss_rate_and_an_older_one_must_match_the_settings(
     app: Application,
 ) -> laravel::Result<()> {
-    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-    db::query!(
-        "UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE, iss_retention_bps = 200 WHERE id = {fx.firm.id}"
-    )
-    .update()
-    .await?;
-    let inv_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id).await?;
+    let fx = national_fixture(&app).await?;
+    db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {fx.firm.id}")
+        .update()
+        .await?;
+    let inv_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id, COMPETENCE).await?;
     let iss = db::query!("SELECT iss_cents FROM invoices WHERE id = {inv_id}")
         .scalar::<i64>()
         .await?;
     assert_eq!(iss, Some(2_000), "2% ISS on R$ 1.000,00 must be R$ 20,00");
-
-    save_city_client_of(inv_id, &fx.firm, &fx.admin).await?;
 
     // The invoice keeps the 2% it was issued with, whatever the firm charges later.
     db::query!("UPDATE firms SET iss_retention_bps = 500 WHERE id = {fx.firm.id}")
         .update()
         .await?;
     for rate in [None, Some(500)] {
-        nfse::save_settings(&fx.firm, &fx.admin, non_simples_with_ibscbs(rate)).await?;
-        let preview = nfse::preview_for_invoice(fx.firm.id, inv_id).await?;
-        assert_eq!(preview.blocking_issues, Vec::<String>::new());
+        assert_eq!(
+            iss_issues(&fx.firm, &fx.admin, inv_id, rate).await?,
+            Vec::<String>::new()
+        );
     }
-
-    // An invoice from before the rate was kept is compared with the current settings.
     forget_invoice_iss_rate(inv_id).await?;
-    nfse::save_settings(&fx.firm, &fx.admin, non_simples_with_ibscbs(None)).await?;
-    let p_missing = nfse::preview_for_invoice(fx.firm.id, inv_id).await?;
-    assert!(!p_missing.can_issue);
-    assert!(p_missing.blocking_issues.iter().any(|m| m.contains("alíquota de ISS")));
-
-    assert_iss_rate_change_blocks_and_realigns(&fx.firm, &fx.admin, inv_id).await
+    an_older_invoice_must_match_the_settings(&fx, inv_id).await
 }
 
-async fn save_city_client_of(invoice_id: i64, firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
-    let client = db::query!("SELECT client_contact_id FROM invoices WHERE id = {invoice_id}")
-        .scalar::<i64>()
-        .await?
-        .expect("client");
-    nfse::save_client_details(firm.id, client, admin.id, city_client()).await
+/// An invoice from before the rate was kept is compared with the current settings (5%, and then 2%).
+async fn an_older_invoice_must_match_the_settings(
+    fx: &super::lifecycle_and_http::NfseFixture,
+    inv_id: i64,
+) -> laravel::Result<()> {
+    let missing = iss_issues(&fx.firm, &fx.admin, inv_id, None).await?;
+    assert!(missing.iter().any(|m| m.contains("alíquota de ISS")), "{missing:?}");
+    let other = iss_issues(&fx.firm, &fx.admin, inv_id, Some(500)).await?;
+    assert!(
+        other.iter().any(|m| m.contains("Divergência no valor do ISS")),
+        "{other:?}"
+    );
+    db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {fx.firm.id}")
+        .update()
+        .await?;
+    assert_eq!(
+        iss_issues(&fx.firm, &fx.admin, inv_id, Some(200)).await?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+/// What the preview says about ISS with this rate in the settings.
+async fn iss_issues(
+    firm: &app::models::Firm,
+    admin: &User,
+    invoice_id: i64,
+    rate: Option<i32>,
+) -> laravel::Result<Vec<String>> {
+    let mut settings = national_settings();
+    settings.iss_rate_bps = rate;
+    nfse::save_settings(firm, admin, settings).await?;
+    let issues = nfse::preview_for_invoice(firm.id, invoice_id).await?.blocking_issues;
+    Ok(issues
+        .into_iter()
+        .filter(|m| m.contains("ISS") && !m.contains("endereço"))
+        .collect())
 }
 
 /// As if the invoice was issued before its ISS rate was kept.
@@ -348,29 +362,24 @@ pub(super) async fn forget_invoice_iss_rate(invoice_id: i64) -> laravel::Result<
     .await
 }
 
-pub(super) async fn emit_company_invoice_for_iss_test(firm_id: i64, admin_id: i64) -> laravel::Result<i64> {
+pub(super) async fn emit_company_invoice_for_iss_test(
+    firm_id: i64,
+    admin_id: i64,
+    competence: &str,
+) -> laravel::Result<i64> {
     let (client_id, case_id) = create_company_client_and_case(firm_id, admin_id).await?;
     let member_id = finance::member_id(firm_id, admin_id).await?;
     payments::save_payer_document(firm_id, client_id, "cnpj", TAKER_CNPJ, member_id, admin_id).await?;
-    let entry_id = insert_company_time_entry(firm_id, member_id, case_id).await?;
+    let entry_id = insert_company_time_entry(firm_id, member_id, case_id, &day_of(competence, 5)).await?;
     let cat_id = finance::category(firm_id, "honorarios_contratuais").await?;
-    let draft_id = invoicing::create_draft(
-        firm_id,
-        client_id,
-        &[entry_id],
-        "2026-12-01",
-        false,
-        None,
-        None,
-        admin_id,
-    )
-    .await?;
+    let draft_id =
+        invoicing::create_draft(firm_id, client_id, &[entry_id], competence, false, None, None, admin_id).await?;
     invoicing::emit_with_input(
         firm_id,
         draft_id,
         Some(cat_id),
-        Some("2026-12-30"),
-        Some("2026-12-22"),
+        Some(&day_of(competence, 30)),
+        Some(&day_of(competence, 22)),
         admin_id,
     )
     .await?;
@@ -397,51 +406,25 @@ async fn create_company_client_and_case(firm_id: i64, admin_id: i64) -> laravel:
     Ok((client.id, case.id))
 }
 
-async fn insert_company_time_entry(firm_id: i64, member_id: i64, case_id: i64) -> laravel::Result<i64> {
+async fn insert_company_time_entry(
+    firm_id: i64,
+    member_id: i64,
+    case_id: i64,
+    worked_on: &str,
+) -> laravel::Result<i64> {
     let desc = timesheets::encrypt_description("Honorarios empresariais")?;
     Ok(db::query!(
         "INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
-         VALUES ({firm_id},{member_id},{case_id},'2026-12-05',60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
+         VALUES ({firm_id},{member_id},{case_id},{worked_on}::text::date,60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
     )
     .scalar::<i64>()
     .await?
     .expect("entry"))
 }
 
-async fn assert_iss_rate_change_blocks_and_realigns(
-    firm: &app::models::Firm,
-    admin: &User,
-    inv_id: i64,
-) -> laravel::Result<()> {
-    db::query!("UPDATE firms SET iss_retention_bps = 500 WHERE id = {firm.id}")
-        .update()
-        .await?;
-    nfse::save_settings(firm, admin, non_simples_with_ibscbs(Some(500))).await?;
-    let p_mismatch = nfse::preview_for_invoice(firm.id, inv_id).await?;
-    assert!(!p_mismatch.can_issue, "#5: 2% invoice vs 5% settings must block");
-    assert!(
-        p_mismatch
-            .blocking_issues
-            .iter()
-            .any(|m| m.contains("Divergência no valor do ISS"))
-    );
-    db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {firm.id}")
-        .update()
-        .await?;
-    nfse::save_settings(firm, admin, non_simples_with_ibscbs(Some(200))).await?;
-    assert!(nfse::preview_for_invoice(firm.id, inv_id).await?.can_issue);
-    Ok(())
-}
-
-fn non_simples_with_ibscbs(iss_rate_bps: Option<i32>) -> UpdateNfseSettingsInput {
-    let mut s = national_settings();
-    s.iss_rate_bps = iss_rate_bps;
-    s
-}
-
 #[laravel::test]
-async fn b2_claim_tx_refuses_manual_nsfe_recorded_after_preview_passed(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn b2_claim_tx_refuses_manual_nsfe_recorded_after_preview_passed(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;

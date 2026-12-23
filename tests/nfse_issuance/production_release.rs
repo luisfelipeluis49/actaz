@@ -13,16 +13,15 @@ use serde_json::json;
 
 use crate::common::certs::generate_ecnpj_pfx;
 
-use super::lifecycle_and_http::{
-    NfseFixture, TEST_CNPJ, current_confirmation, setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::fixtures::national_fixture;
+use super::lifecycle_and_http::{NfseFixture, TEST_CNPJ, current_confirmation};
 use super::recheck2_fixes::enable_prod;
 
 #[laravel::test]
 async fn production_is_refused_in_settings_and_issuing_until_released(app: Application) -> laravel::Result<()> {
     const { assert!(!NFSE_PRODUCTION_RELEASED) };
     // No test provider is installed here: this firm is treated like a real one.
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     assert_settings_refuse_production(&app, &fx).await?;
     // A row already in production (saved below the handler) still cannot issue.
     enable_prod(&fx.firm, &fx.admin).await?;

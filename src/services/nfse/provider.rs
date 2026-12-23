@@ -15,6 +15,7 @@ use super::contract::{
     StateText,
 };
 use super::errors::PlainRejection;
+use super::fee_split::FeeSplit;
 use super::national_fields::NationalFields;
 use super::settings::{FirmNfseSettings, MunicipalTaxSettings};
 use super::state_notes::CODE_NOTE_SEEN;
@@ -75,7 +76,6 @@ pub struct NfseEmissionPayload {
     pub issuer_cnpj: String,
     pub municipal_registration: Option<String>,
     pub op_simp_nac: String,
-    pub reg_ap_trib_sn: Option<String>,
     pub reg_esp_trib: String,
     pub taker: Option<TakerData>,
     pub national_service_code: Option<String>,
@@ -264,6 +264,10 @@ pub trait NfseProvider: Send + Sync {
     /// Values the provider computes or sends on its own and a human must see before confirming.
     fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine>;
 
+    /// The agreed fee as service value, CBS and IBS. `None` when an answer is missing, or when this authority's note
+    /// does not split it.
+    fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit>;
+
     /// What this authority needs to know about the client for this note, so the preview offers a form for it.
     fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions;
 
@@ -278,6 +282,10 @@ pub trait NfseProvider: Send + Sync {
 
     /// Fiscal issue date (`YYYY-MM-DD`) as written in the note, never invented.
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String>;
+
+    /// Service value, CBS and IBS of an authorized note as the authority calculated them, to compare with the fee.
+    /// `None` when this authority's note does not split the fee.
+    fn note_total_cents(&self, xml: &str) -> Option<i64>;
 
     /// Printable document for the client, read from the stored note.
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String>;

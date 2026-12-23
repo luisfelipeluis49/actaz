@@ -1,5 +1,5 @@
-//! The firm's answers to the tax questions of layout 1.02: how it pays IBS/CBS, the 30% reduction, the base of its
-//! own PIS and COFINS, and the approximate total of Lei 12.741/2012 (#459, ADR 0086).
+//! The firm's answers to the tax questions of the national note: how it pays IBS/CBS, the 30% reduction, and the
+//! approximate total of Lei 12.741/2012 (#459, ADR 0086).
 //!
 //! Nothing here has a default. A missing answer is allowed while the firm sets up, and refused before an emission.
 
@@ -11,7 +11,6 @@ use crate::models::deadline_workflow::invalid;
 
 use super::issuance::current_sao_paulo_iso;
 use super::note_verify::extract_iso_date_prefix;
-use super::own_taxes::OwnTaxBase;
 use super::settings::FirmNfseSettings;
 
 /// CST and cClassTrib of the 30% reduction for regulated professions (LC 214/2025, art. 127).
@@ -27,10 +26,6 @@ pub struct TaxRules {
     /// How a Simples firm pays IBS/CBS from 2027: `1` in the DAS, `2` CBS in the DAS and IBS outside it, `3` both outside.
     pub reg_ap_ibscbs_sn: Option<String>,
     pub ibscbs_reduction_confirmed_at: Option<String>,
-    pub own_tax_base: Option<OwnTaxBase>,
-    pub simples_effective_rate_bps: Option<i32>,
-    /// `YYYY-MM` the effective rate is valid for.
-    pub simples_effective_rate_month: Option<String>,
     pub approx_federal_bps: Option<i32>,
     pub approx_state_bps: Option<i32>,
     pub approx_city_bps: Option<i32>,
@@ -43,9 +38,6 @@ pub struct TaxRules {
 pub struct TaxRulesInput {
     pub reg_ap_ibscbs_sn: Option<String>,
     pub confirm_ibscbs_reduction: bool,
-    pub own_tax_base: Option<String>,
-    pub simples_effective_rate_bps: Option<i32>,
-    pub simples_effective_rate_month: Option<String>,
     pub approx_federal_bps: Option<i32>,
     pub approx_state_bps: Option<i32>,
     pub approx_city_bps: Option<i32>,
@@ -64,53 +56,12 @@ pub(super) fn validate_tax_rules(input: &TaxRulesInput) -> laravel::Result<TaxRu
             "Selecione como o escritório recolhe IBS e CBS.",
         ));
     }
-    let own_tax_base = match filled(&input.own_tax_base) {
-        None => None,
-        Some(raw) => Some(
-            OwnTaxBase::from_db(&raw)
-                .ok_or_else(|| invalid("own_tax_base", "Selecione a base de PIS e COFINS do escritório."))?,
-        ),
-    };
     let mut rules = TaxRules {
         reg_ap_ibscbs_sn,
-        own_tax_base,
         ..TaxRules::default()
     };
-    validate_effective_rate(input, &mut rules)?;
     validate_approximate(input, &mut rules)?;
     Ok(rules)
-}
-
-fn validate_effective_rate(input: &TaxRulesInput, rules: &mut TaxRules) -> laravel::Result<()> {
-    let month = filled(&input.simples_effective_rate_month);
-    let (rate, month) = match (input.simples_effective_rate_bps, month) {
-        (None, None) => return Ok(()),
-        (Some(rate), Some(month)) => (rate, month),
-        (None, Some(_)) => {
-            return Err(invalid(
-                "simples_effective_rate_percent",
-                "Informe a alíquota efetiva do mês escolhido.",
-            ));
-        }
-        (Some(_), None) => {
-            return Err(invalid(
-                "simples_effective_rate_month",
-                "Informe o mês em que a alíquota efetiva vale.",
-            ));
-        }
-    };
-    if !(1..=9_999).contains(&rate) {
-        return Err(invalid(
-            "simples_effective_rate_percent",
-            "Informe uma alíquota efetiva entre 0,01% e 99,99%.",
-        ));
-    }
-    if month.len() != 7 || extract_iso_date_prefix(&format!("{month}-01")).is_none() {
-        return Err(invalid("simples_effective_rate_month", "Informe um mês válido."));
-    }
-    rules.simples_effective_rate_bps = Some(rate);
-    rules.simples_effective_rate_month = Some(month);
-    Ok(())
 }
 
 fn validate_approximate(input: &TaxRulesInput, rules: &mut TaxRules) -> laravel::Result<()> {
@@ -171,6 +122,17 @@ fn filled(raw: &Option<String>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The reduction of the stored codes in basis points. `None` for codes a legal fee cannot have, and for the 30%
+/// reduction while no administrator has confirmed its requirements.
+pub(super) fn usable_reduction_bps(settings: &FirmNfseSettings) -> Option<i64> {
+    let codes = settings.ibscbs_classification()?;
+    match (codes.cst.as_str(), codes.c_class_trib.as_str()) {
+        FULL_RATE => Some(0),
+        REDUCED if settings.tax_rules.ibscbs_reduction_confirmed_at.is_some() => Some(3_000),
+        _ => None,
+    }
+}
+
 /// What happens to the stored confirmation of the 30% reduction when the settings are saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReductionConfirmation {
@@ -179,8 +141,8 @@ pub(super) enum ReductionConfirmation {
     Clear,
 }
 
-/// Codes stored before stay valid until the firm changes them. New codes are the reduction, which an administrator
-/// confirms, or the full rate.
+/// Codes stored before can stay as they are, but no note goes out with them (`usable_reduction_bps`). New codes are the
+/// reduction, which an administrator confirms, or the full rate.
 pub(super) fn resolve_reduction(
     stored: &FirmNfseSettings,
     new: (Option<&str>, Option<&str>),
@@ -217,19 +179,15 @@ pub(super) async fn store_tax_rules_tx(
 ) -> laravel::Result<()> {
     tx.query(
         "UPDATE firm_nfse_settings
-         SET reg_ap_ibscbs_sn = $1, own_tax_base = $2, simples_effective_rate_bps = $3,
-             simples_effective_rate_month = $4, approx_federal_bps = $5, approx_state_bps = $6,
-             approx_city_bps = $7, approx_source = $8, approx_source_date = $9::date,
-             ibscbs_reduction_confirmed_at = CASE $10
+         SET reg_ap_ibscbs_sn = $1, approx_federal_bps = $2, approx_state_bps = $3, approx_city_bps = $4,
+             approx_source = $5, approx_source_date = $6::date,
+             ibscbs_reduction_confirmed_at = CASE $7
                  WHEN 'keep' THEN ibscbs_reduction_confirmed_at WHEN 'record' THEN NOW() END,
-             ibscbs_reduction_confirmed_by = CASE $10
-                 WHEN 'keep' THEN ibscbs_reduction_confirmed_by WHEN 'record' THEN $11 END
-         WHERE firm_id = $12",
+             ibscbs_reduction_confirmed_by = CASE $7
+                 WHEN 'keep' THEN ibscbs_reduction_confirmed_by WHEN 'record' THEN $8 END
+         WHERE firm_id = $9",
     )
     .bind(rules.reg_ap_ibscbs_sn.as_deref())
-    .bind(rules.own_tax_base.map(OwnTaxBase::as_db))
-    .bind(rules.simples_effective_rate_bps)
-    .bind(rules.simples_effective_rate_month.as_deref())
     .bind(rules.approx_federal_bps)
     .bind(rules.approx_state_bps)
     .bind(rules.approx_city_bps)

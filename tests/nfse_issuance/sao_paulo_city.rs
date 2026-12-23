@@ -313,7 +313,6 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
         issuer_cnpj: TEST_CNPJ.to_owned(),
         municipal_registration: Some("1.234.567-8".to_owned()),
         op_simp_nac: "1".to_owned(),
-        reg_ap_trib_sn: None,
         reg_esp_trib: "0".to_owned(),
         taker: Some(client()),
         national_service_code: Some("171401".to_owned()),

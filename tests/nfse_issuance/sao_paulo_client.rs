@@ -174,6 +174,9 @@ async fn client_data_is_encrypted_exported_and_follows_a_merge(app: Application)
     assert!(merged.as_str().contains("Inventada"));
     let details = nfse::export_client_details(fx.firm.id, target).await?.expect("details");
     assert_eq!(details.personal_use, Some(false));
-    assert_eq!(details.public_body_level.as_deref(), Some("4"));
+    assert_eq!(
+        details.public_body_level, None,
+        "it belongs to the CNPJ of the other contact"
+    );
     Ok(())
 }

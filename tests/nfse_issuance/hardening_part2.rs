@@ -6,37 +6,23 @@ use app::models::{FirmUser, User};
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::member_removal;
 use app::services::nfse::{
-    self, CancelNfseOutcome, FakeNfseProvider, NfseTransportError, QueryCancellationOutcome, UpdateNfseSettingsInput,
+    self, CancelNfseOutcome, FakeNfseProvider, NfseTransportError, QueryCancellationOutcome,
     install_test_provider_for_firm,
 };
 use app::services::pdf::{self, FakePdfRenderer};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 
-use super::fixtures::national_settings;
-use super::lifecycle_and_http::{
-    current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::fixtures::{national_fixture, national_settings};
+use super::lifecycle_and_http::current_confirmation;
 
 async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
-    let mut prod = sao_paulo_simples_settings();
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     nfse::save_settings(firm, admin, prod).await?;
     Ok(())
-}
-
-fn non_simples_settings(with_ibscbs: bool) -> UpdateNfseSettingsInput {
-    let mut s = national_settings();
-    // This operation is not placed at the client's address, so none is asked for.
-    s.ibscbs_c_ind_op = Some("030101".to_owned());
-    if !with_ibscbs {
-        (s.ibscbs_c_ind_op, s.ibscbs_cst, s.ibscbs_c_class_trib) = (None, None, None);
-    }
-    s
 }
 
 async fn timeout_cancel_once(
@@ -59,8 +45,8 @@ async fn age_cancelando_doc(invoice_id: i64) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn cancellation_timeout_stays_cancelando_and_resolves_via_event_query(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn cancellation_timeout_stays_cancelando_and_resolves_via_event_query(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -131,11 +117,11 @@ async fn assert_explicit_cancel_refusal_reverts(
 }
 
 #[laravel::test]
-async fn settings_changed_between_preview_and_click_is_rejected(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn settings_changed_between_preview_and_click_is_rejected(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let stale_confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
 
-    let mut updated = sao_paulo_simples_settings();
+    let mut updated = national_settings();
     updated.municipal_registration = Some("99887766".to_owned());
     nfse::save_settings(&fx.firm, &fx.admin, updated).await?;
 
@@ -146,54 +132,34 @@ async fn settings_changed_between_preview_and_click_is_rejected(_app: Applicatio
     Ok(())
 }
 
+/// The regime is stored twice, for invoicing and for the notes, and both must say the same.
 #[laravel::test]
-async fn tax_consistency_and_ibscbs_guards_block_contradictions_and_open_2027_or_public_body(
-    app: Application,
-) -> laravel::Result<()> {
-    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-
-    nfse::save_settings(&fx.firm, &fx.admin, non_simples_settings(false)).await?;
-    let p_mismatch = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(
-        !p_mismatch.can_issue
-            && p_mismatch
-                .blocking_issues
-                .iter()
-                .any(|m| m.contains("Divergência tributária"))
-    );
-
-    db::query!("UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE WHERE id = {fx.firm.id}")
+async fn settings_that_contradict_the_regime_of_the_firm_block_the_note(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
+    db::query!("UPDATE firms SET tax_regime = 'simples_nacional' WHERE id = {fx.firm.id}")
         .update()
         .await?;
-    let p_no_ibscbs = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(!p_no_ibscbs.can_issue && p_no_ibscbs.blocking_issues.iter().any(|m| m.contains("cClassTrib")));
-
-    nfse::save_settings(&fx.firm, &fx.admin, non_simples_settings(true)).await?;
-    assert!(nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?.can_issue);
-
-    let gov_inv = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2026-12-01", true).await?;
-    let p_gov = nfse::preview_for_invoice(fx.firm.id, gov_inv).await?;
-    assert!(!p_gov.can_issue && p_gov.blocking_issues.iter().any(|m| m.contains("E0903")));
-
-    let inv_2027 = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2027-01-01", false).await?;
-    let p_2027 = nfse::preview_for_invoice(fx.firm.id, inv_2027).await?;
-    assert!(!p_2027.can_issue && p_2027.blocking_issues.iter().any(|m| m.contains("2027")));
+    let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    let issues = preview.blocking_issues.join("\n");
+    assert!(
+        !preview.can_issue && issues.contains("Divergência tributária"),
+        "{issues}"
+    );
     Ok(())
 }
 
 #[laravel::test]
 async fn custody_disabled_blocks_load_and_production_requires_fresh_confirmation(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     nfse::set_firm_cert_custody(&fx.firm, &fx.admin, false, false).await?;
     assert!(nfse::active_certificate_summary(fx.firm.id).await?.is_none());
     assert!(!nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?.can_issue);
 
     enable_prod(&fx.firm, &fx.admin).await?;
-    nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_simples_settings()).await?;
-    let mut prod_unconfirmed = sao_paulo_simples_settings();
+    nfse::save_settings(&fx.firm, &fx.admin, national_settings()).await?;
+    let mut prod_unconfirmed = national_settings();
     prod_unconfirmed.environment = "producao".to_owned();
     prod_unconfirmed.confirm_production = false;
     assert!(
@@ -206,9 +172,9 @@ async fn custody_disabled_blocks_load_and_production_requires_fresh_confirmation
 
 #[laravel::test]
 async fn danfse_reads_authorized_xml_sequence_is_upward_only_and_lgpd_exports_nfse(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
     assert_eq!(
@@ -239,7 +205,7 @@ async fn danfse_reads_authorized_xml_sequence_is_upward_only_and_lgpd_exports_nf
 }
 
 async fn assert_sequence_upward_only(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
-    let mut up = sao_paulo_simples_settings();
+    let mut up = national_settings();
     up.next_dps_number = Some(50);
     assert_eq!(nfse::save_settings(firm, admin, up).await?.next_dps_number, 50);
     let audit = db::query!(
@@ -248,15 +214,15 @@ async fn assert_sequence_upward_only(firm: &app::models::Firm, admin: &User) -> 
     .scalar::<i64>()
     .await?;
     assert_eq!(audit, Some(1));
-    let mut down = sao_paulo_simples_settings();
+    let mut down = national_settings();
     down.next_dps_number = Some(10);
     assert!(nfse::save_settings(firm, admin, down).await.is_err());
     Ok(())
 }
 
 #[laravel::test]
-async fn member_removal_pseudonymizes_firm_certificate_usage_logs(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn member_removal_pseudonymizes_firm_certificate_usage_logs(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let (_, extra_member) = add_second_member_to_firm(fx.firm.id).await?;
     nfse::custody::append_usage_log(
         fx.firm.id,

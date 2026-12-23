@@ -11,13 +11,11 @@ use app::services::nfse::{
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use super::lifecycle_and_http::{
-    NfseFixture, current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::fixtures::{COMPETENCE, national_fixture, national_settings};
+use super::lifecycle_and_http::{NfseFixture, current_confirmation, emit_test_invoice_with_opts};
 
 pub(super) async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
-    let mut prod = sao_paulo_simples_settings();
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     nfse::save_settings(firm, admin, prod).await?;
@@ -36,9 +34,9 @@ async fn age_cancelando(invoice_id: i64) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn m1_cancel_config_error_reverts_and_stale_cancelando_retries_after_event_query(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -109,7 +107,7 @@ async fn assert_stale_cancelando_adopts_found_cancel_without_resend(
     fx: &NfseFixture,
     fake: &FakeNfseProvider,
 ) -> laravel::Result<()> {
-    let inv2 = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2026-12-01", false).await?;
+    let inv2 = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, false).await?;
     let c2 = current_confirmation(fx.firm.id, inv2).await?;
     nfse::issue_for_invoice(fx.firm.id, inv2, &fx.admin, &c2, fake).await?;
     fake.push_cancel(Err(NfseTransportError::Timeout));
@@ -127,8 +125,8 @@ async fn assert_stale_cancelando_adopts_found_cancel_without_resend(
 }
 
 #[laravel::test]
-async fn m2_cancel_refusal_queries_events_before_deciding_state(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn m2_cancel_refusal_queries_events_before_deciding_state(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -216,7 +214,7 @@ async fn assert_refusal_with_not_found_reverts_to_autorizada(
 async fn consulta_with_document_id_resolves_test_note_beside_prod_and_enforces_invoice_firm_scope(
     app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
 
@@ -244,7 +242,7 @@ async fn assert_targeted_test_lookup_and_scope(
     prod_doc: &nfse::NfseDocumentSummary,
 ) -> laravel::Result<()> {
     // Passing another invoice's id with test_doc.id -> 404 (strict invoice/firm scope)
-    let inv2 = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, "2026-12-01", false).await?;
+    let inv2 = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, false).await?;
     app.post(format!("/erp/financeiro/faturamento/{inv2}/nfse/consulta"))
         .acting_as(&fx.admin)
         .json(serde_json::json!({ "document_id": test_doc.id }))

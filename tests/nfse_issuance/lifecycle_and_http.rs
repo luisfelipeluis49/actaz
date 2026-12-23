@@ -20,7 +20,8 @@ use serde_json::json;
 use crate::common::certs::{TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_pfx};
 use crate::common::finance;
 
-pub(super) use super::fixtures::{confirm_from_preview, sao_paulo_simples_settings};
+use super::fixtures::{confirm_from_preview, national_fixture, national_settings};
+use super::sao_paulo_city::city_client;
 
 pub(super) const TEST_CNPJ: &str = "11222333000181";
 pub(super) const TAKER_CNPJ: &str = "99999999000191";
@@ -61,15 +62,32 @@ pub(super) async fn seeded_firm_and_admin() -> laravel::Result<(Firm, User)> {
     Ok((firm, admin))
 }
 
-async fn insert_billable_time_entry(firm_id: i64, member_id: i64, case_id: i64) -> laravel::Result<i64> {
+/// A day of the month that `competence` starts.
+pub(super) fn day_of(competence: &str, day: u8) -> String {
+    format!("{}{day:02}", &competence[..8])
+}
+
+async fn insert_billable_time_entry(
+    firm_id: i64,
+    member_id: i64,
+    case_id: i64,
+    worked_on: &str,
+) -> laravel::Result<i64> {
     let desc = timesheets::encrypt_description("Honorarios advocaticios")?;
     Ok(db::query!(
         "INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
-         VALUES ({firm_id},{member_id},{case_id},'2026-12-05',60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
+         VALUES ({firm_id},{member_id},{case_id},{worked_on}::text::date,60,{desc},true,'aprovado',100000,'associado_pleno') RETURNING id"
     )
     .scalar::<i64>()
     .await?
     .expect("time entry"))
+}
+
+/// The address of the client, who is not a public body.
+async fn save_private_client(firm_id: i64, client_id: i64, admin_id: i64) -> laravel::Result<()> {
+    let mut answers = city_client();
+    answers.public_body_level = Some("0".to_owned());
+    nfse::save_client_details(firm_id, client_id, admin_id, answers).await
 }
 
 pub(super) async fn emit_test_invoice_with_opts(
@@ -93,7 +111,8 @@ pub(super) async fn emit_test_invoice_with_opts(
     .await?;
     let member_id = finance::member_id(firm_id, admin_id).await?;
     payments::save_payer_document(firm_id, client.id, "cnpj", TAKER_CNPJ, member_id, admin_id).await?;
-    let entry_id = insert_billable_time_entry(firm_id, member_id, case.id).await?;
+    save_private_client(firm_id, client.id, admin_id).await?;
+    let entry_id = insert_billable_time_entry(firm_id, member_id, case.id, &day_of(competence_month, 5)).await?;
     let category_id = finance::category(firm_id, "honorarios_contratuais").await?;
     let draft_id = invoicing::create_draft(
         firm_id,
@@ -106,7 +125,8 @@ pub(super) async fn emit_test_invoice_with_opts(
         admin_id,
     )
     .await?;
-    invoicing::emit(firm_id, draft_id, category_id, "2026-12-30", "2026-12-22", admin_id).await?;
+    let (due, issued) = (day_of(competence_month, 30), day_of(competence_month, 22));
+    invoicing::emit(firm_id, draft_id, category_id, &due, &issued, admin_id).await?;
     Ok(draft_id)
 }
 
@@ -115,30 +135,12 @@ pub(super) async fn current_confirmation(firm_id: i64, invoice_id: i64) -> larav
     Ok(confirm_from_preview(&p))
 }
 
-pub(super) async fn setup_sao_paulo_simples_firm_and_emitted_invoice() -> laravel::Result<NfseFixture> {
-    let (firm, admin) = seeded_firm_and_admin().await?;
-    let invoice_id = emit_test_invoice_with_opts(firm.id, admin.id, "2026-12-01", false).await?;
-    nfse::save_settings(&firm, &admin, sao_paulo_simples_settings()).await?;
-    nfse::set_firm_cert_custody(&firm, &admin, true, true).await?;
+/// Opens the custody and stores the firm's certificate.
+pub(super) async fn enroll_test_certificate(firm: &Firm, admin: &User) -> laravel::Result<i64> {
+    nfse::set_firm_cert_custody(firm, admin, true, true).await?;
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "FirmSecret#2026");
-    let cert = nfse::enroll_firm_ecnpj(
-        &firm,
-        &admin,
-        EnrollFirmCertInput {
-            label: "e-CNPJ A1 SP".to_owned(),
-            pfx_bytes: SecretBytes::new(pfx.pfx_bytes),
-            pin: SecretBytes::from_string("FirmSecret#2026".to_owned()),
-            consent_accepted: true,
-            consent_version: "v1".to_owned(),
-        },
-    )
-    .await?;
-    Ok(NfseFixture {
-        firm,
-        admin,
-        invoice_id,
-        cert_id: cert.id,
-    })
+    let input = cert_input("e-CNPJ A1 SP", pfx.pfx_bytes, "FirmSecret#2026");
+    Ok(nfse::enroll_firm_ecnpj(firm, admin, input).await?.id)
 }
 
 fn cert_input(label: &str, pfx_bytes: Vec<u8>, pin: &str) -> EnrollFirmCertInput {
@@ -222,7 +224,7 @@ async fn firm_ecnpj_revocation_purges_secrets_blocks_cross_tenant_and_keeps_logs
 
 #[laravel::test]
 async fn production_gate_requires_admin_confirmation(app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(FakeNfseProvider::new()));
     let prod_err = app
         .patch("/erp/financeiro/faturamento/nfse/configuracoes")
@@ -249,8 +251,8 @@ async fn production_gate_requires_admin_confirmation(app: Application) -> larave
 async fn human_issuance_renders_danfse_enforces_tenant_404_and_coordinates_cancellation(
     app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-    let mut prod = sao_paulo_simples_settings();
+    let fx = national_fixture(&app).await?;
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     nfse::save_settings(&fx.firm, &fx.admin, prod).await?;
@@ -337,7 +339,7 @@ async fn assert_danfse_xml_and_cross_tenant(app: &Application, admin: &User, inv
 }
 
 async fn enable_production(firm: &Firm, admin: &User) -> laravel::Result<()> {
-    let mut prod = sao_paulo_simples_settings();
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     nfse::save_settings(firm, admin, prod).await?;
@@ -348,7 +350,7 @@ async fn enable_production(firm: &Firm, admin: &User) -> laravel::Result<()> {
 async fn timeout_enters_incerta_blocks_double_issue_and_resolves_via_query_only(
     app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_production(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     fake.push_emit(Err(NfseTransportError::Timeout));
@@ -386,9 +388,9 @@ async fn timeout_enters_incerta_blocks_double_issue_and_resolves_via_query_only(
 
 #[laravel::test]
 async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     fake.push_emit(Ok(EmitDpsOutcome::Rejected {
         code: "E0588".to_owned(),
@@ -424,9 +426,9 @@ async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
 
 #[laravel::test]
 async fn not_found_after_timeout_reuses_same_dps_id_and_a_refused_resend_allocates_nothing(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
     fake.push_emit(Err(NfseTransportError::Timeout));

@@ -6,8 +6,8 @@ use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-use super::fixtures::national_settings;
-use super::lifecycle_and_http::{NfseFixture, seeded_firm_and_admin, setup_sao_paulo_simples_firm_and_emitted_invoice};
+use super::fixtures::{national_fixture, national_settings};
+use super::lifecycle_and_http::{NfseFixture, seeded_firm_and_admin};
 use super::recheck_high::create_non_admin_member;
 
 const SETTINGS: &str = "/erp/financeiro/faturamento/nfse/configuracoes";
@@ -95,7 +95,6 @@ fn body(changes: Value) -> Value {
         "cnpj": "11222333000181", "municipality_ibge": "4106902", "municipality_convenio": "emissor_nacional",
         "op_simp_nac": "1", "reg_esp_trib": "0", "national_service_code": "171401", "dps_series": "00001",
         "ibscbs_c_ind_op": "100301", "ibscbs_cst": "000", "ibscbs_c_class_trib": "000001",
-        "own_pis_rate_percent": "0.65", "own_cofins_rate_percent": "3.00", "own_tax_base": "tema_118",
         "approx_federal_percent": "13.45", "approx_state_percent": "0", "approx_city_percent": "2.00",
         "approx_source": "Tabela do contador", "approx_source_date": "2026-12-01"
     });
@@ -115,27 +114,10 @@ fn wrong_answers() -> Vec<(&'static str, Value)> {
             "ibscbs_c_class_trib",
             json!({ "ibscbs_cst": "200", "ibscbs_c_class_trib": "200028" }),
         ),
-        ("own_tax_base", json!({ "own_tax_base": "outra" })),
         ("reg_ap_ibscbs_sn", json!({ "reg_ap_ibscbs_sn": "4" })),
         (
             "reg_esp_trib",
             json!({ "op_simp_nac": "3", "reg_ap_trib_sn": "1", "reg_esp_trib": "6" }),
-        ),
-        (
-            "simples_effective_rate_month",
-            json!({ "simples_effective_rate_percent": "6.00" }),
-        ),
-        (
-            "simples_effective_rate_month",
-            json!({ "simples_effective_rate_percent": "6.00", "simples_effective_rate_month": "2026-13" }),
-        ),
-        (
-            "simples_effective_rate_percent",
-            json!({ "simples_effective_rate_month": "2026-12" }),
-        ),
-        (
-            "simples_effective_rate_percent",
-            json!({ "simples_effective_rate_percent": "100", "simples_effective_rate_month": "2026-12" }),
         ),
         ("approx_federal_percent", json!({ "approx_federal_percent": "0" })),
         ("approx_federal_percent", json!({ "approx_federal_percent": "99" })),
@@ -147,7 +129,7 @@ fn wrong_answers() -> Vec<(&'static str, Value)> {
 
 #[laravel::test]
 async fn the_form_stores_complete_answers_and_names_the_field_that_is_wrong(app: Application) -> laravel::Result<()> {
-    let fx: NfseFixture = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx: NfseFixture = national_fixture(&app).await?;
     app.patch(SETTINGS)
         .acting_as(&fx.admin)
         .json(body(json!({})))
@@ -158,7 +140,6 @@ async fn the_form_stores_complete_answers_and_names_the_field_that_is_wrong(app:
         (rules.approx_federal_bps, rules.approx_state_bps, rules.approx_city_bps),
         (Some(1_345), Some(0), Some(200))
     );
-    assert_eq!(rules.own_tax_base, Some(nfse::OwnTaxBase::Tema118));
 
     for (field, change) in wrong_answers() {
         app.patch(SETTINGS)
@@ -172,7 +153,7 @@ async fn the_form_stores_complete_answers_and_names_the_field_that_is_wrong(app:
 
 #[laravel::test]
 async fn only_an_administrator_changes_the_tax_answers(app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let before = nfse::get_settings(fx.firm.id).await?.tax_rules;
     let colleague = create_non_admin_member(fx.firm.id).await?;
     app.patch(SETTINGS)
@@ -203,8 +184,8 @@ async fn removing_a_member_forgets_who_confirmed_and_keeps_when(_app: Applicatio
 }
 
 #[laravel::test]
-async fn an_issued_invoice_never_changes_its_iss_rate(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn an_issued_invoice_never_changes_its_iss_rate(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let changed = db::query!("UPDATE invoices SET iss_rate_bps = 500 WHERE id = {fx.invoice_id}")
         .update()
         .await;

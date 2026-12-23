@@ -347,7 +347,6 @@ pub(super) fn build_emission_payload(
         issuer_cnpj,
         municipal_registration: settings.municipal_registration.clone(),
         op_simp_nac,
-        reg_ap_trib_sn: settings.reg_ap_trib_sn.clone(),
         reg_esp_trib,
         taker: req.taker.clone(),
         national_service_code: settings.national_service_code.clone(),

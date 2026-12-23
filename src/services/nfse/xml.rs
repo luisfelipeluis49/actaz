@@ -2,12 +2,12 @@
 //! (#439, #459, ADR 0086). `xml_dps` writes the groups of the DPS.
 
 use super::client_details::{ClientAddress, ClientDetails};
-use super::national_fields::{FIRST_IBSCBS_DATE, NationalFields};
+use super::national_fields::{ApproximateTaxes, PublicSale};
 use super::provider::{NfseEmissionPayload, NfseEnvironment, NfseTransportError};
 use super::xml_dps::{write_dps_header, write_ibscbs, write_prestador, write_servico, write_tomador, write_valores};
 pub use super::xml_text::{
-    MAX_BASE64_PAYLOAD_BYTES, MAX_UNPACKED_XML_BYTES, escape_xml, format_bps_rate, format_cents_decimal,
-    gzip_base64_decode, gzip_base64_encode,
+    MAX_BASE64_PAYLOAD_BYTES, MAX_UNPACKED_XML_BYTES, escape_xml, format_cents_decimal, gzip_base64_decode,
+    gzip_base64_encode,
 };
 use super::xml_text::{digits_only, push_tag};
 
@@ -38,11 +38,15 @@ impl TakerData {
         }
     }
 
+    pub(super) fn is_company(&self) -> bool {
+        self.document_kind == "cnpj"
+    }
+
     /// Government of a public-law body (`1` to `4`). Only a company number can belong to one.
     pub(super) fn public_level(&self) -> Option<&str> {
         self.public_body_level
             .as_deref()
-            .filter(|level| self.document_kind == "cnpj" && *level != "0")
+            .filter(|level| self.is_company() && *level != "0")
     }
 }
 
@@ -54,7 +58,8 @@ pub struct IbsCbsClassification {
     pub c_class_trib: String, // 6 digits starting with cst (E0959)
 }
 
-/// Complete deterministic input required to build a schema-valid v1.02 DPS XML document.
+/// Complete deterministic input required to build a schema-valid v1.02 DPS XML document. The issuer is a firm outside
+/// Simples: the layout for the others is not published yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DpsPayload {
     pub environment: NfseEnvironment,
@@ -66,29 +71,35 @@ pub struct DpsPayload {
     pub municipality_ibge: String,
     pub issuer_cnpj: String,
     pub municipal_registration: Option<String>,
-    pub op_simp_nac: String,            // "1" | "3"
-    pub reg_ap_trib_sn: Option<String>, // "1" | "2" | "3"
-    pub reg_esp_trib: String,           // "0" | "6"
+    pub reg_esp_trib: String, // "0" | "6"
     pub taker: Option<TakerData>,
     pub national_service_code: String, // 6 digits, e.g. "171401"
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
-    pub ibscbs: Option<IbsCbsClassification>,
+    pub ibscbs: IbsCbsClassification,
     pub service_description: String,
-    pub service_gross_cents: i64, // Fee gross ONLY — never reimbursable expenses
+    /// `vServ`: the agreed fee without CBS and IBS (`fee_split`), and never reimbursable expenses.
+    pub service_cents: i64,
     pub iss_retained: bool,
     pub irrf_cents: i64,
-    pub csrf_cents: i64,
-    pub national: NationalFields,
+    pub approximate: ApproximateTaxes,
+    pub public_sale: Option<PublicSale>,
+    pub taker_address: Option<ClientAddress>,
 }
 
 impl DpsPayload {
     pub fn from_emission(src: &NfseEmissionPayload, dps_id: &str) -> Result<Self, NfseTransportError> {
+        let missing = |what: &str| NfseTransportError::Config(format!("missing {what}"));
         let national_service_code = src
             .national_service_code
             .clone()
             .filter(|v| v.len() == 6)
-            .ok_or_else(|| NfseTransportError::Config("missing 6-digit national_service_code".to_owned()))?;
+            .ok_or_else(|| missing("6-digit national_service_code"))?;
+        if src.op_simp_nac != "1" {
+            return Err(missing("published layout for this tax regime"));
+        }
+        let national = src.national.clone();
+        let split = national.split.ok_or_else(|| missing("split of the fee"))?;
         Ok(Self {
             environment: src.environment,
             issued_at_iso: src.issued_at_iso.clone(),
@@ -99,23 +110,21 @@ impl DpsPayload {
             municipality_ibge: src.municipality_ibge.clone(),
             issuer_cnpj: src.issuer_cnpj.clone(),
             municipal_registration: src.municipal_registration.clone(),
-            op_simp_nac: src.op_simp_nac.clone(),
-            reg_ap_trib_sn: src.reg_ap_trib_sn.clone(),
             reg_esp_trib: src.reg_esp_trib.clone(),
             taker: src.taker.clone(),
             national_service_code,
             municipal_service_code: src.municipal_service_code.clone(),
             nbs_code: src.nbs_code.clone(),
-            ibscbs: src
-                .ibscbs
-                .clone()
-                .filter(|_| src.competence_date.as_str() >= FIRST_IBSCBS_DATE),
+            ibscbs: src.ibscbs.clone().ok_or_else(|| missing("IBS/CBS classification"))?,
             service_description: src.service_description.clone(),
-            service_gross_cents: src.service_gross_cents,
+            service_cents: split.service_cents,
             iss_retained: src.iss_retained,
             irrf_cents: src.irrf_cents,
-            csrf_cents: src.csrf_cents,
-            national: src.national.clone(),
+            approximate: national
+                .approximate
+                .ok_or_else(|| missing("approximate total taxes (Lei 12.741/2012)"))?,
+            public_sale: national.public_sale,
+            taker_address: national.taker_address,
         })
     }
 }
@@ -214,15 +223,13 @@ pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError>
     write_dps_header(&mut xml, payload);
     write_prestador(&mut xml, payload)?;
     if let Some(taker) = &payload.taker {
-        write_tomador(&mut xml, taker, payload.national.taker_address.as_ref())?;
+        write_tomador(&mut xml, taker, payload.taker_address.as_ref())?;
     }
     // The client is also who receives the service.
     push_tag(&mut xml, "indDest", "0");
     write_servico(&mut xml, payload);
-    write_valores(&mut xml, payload)?;
-    if let Some(ibscbs) = &payload.ibscbs {
-        write_ibscbs(&mut xml, ibscbs, payload.national.public_sale.as_ref())?;
-    }
+    write_valores(&mut xml, payload);
+    write_ibscbs(&mut xml, &payload.ibscbs, payload.public_sale.as_ref())?;
     xml.push_str("</infDPS></DPS>");
     Ok(xml)
 }

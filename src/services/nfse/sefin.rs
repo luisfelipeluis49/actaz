@@ -13,11 +13,12 @@ use super::contract::{
 };
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
-use super::national_fields::national_questions;
+use super::fee_split::FeeSplit;
+use super::national_fields::{national_questions, national_split};
 use super::national_lines::national_preview_lines;
 use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
 use super::note_verify::{
-    ExpectedNoteIdentity, extract_issued_on_date_from_xml, parse_danfse_from_authorized_xml,
+    ExpectedNoteIdentity, extract_issued_on_date_from_xml, national_note_total, parse_danfse_from_authorized_xml,
     verify_authorized_note_matches_doc,
 };
 use super::provider::{
@@ -128,6 +129,10 @@ impl NfseProvider for SefinNacionalProvider {
         national_preview_lines(check)
     }
 
+    fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit> {
+        national_split(check)
+    }
+
     fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
         national_questions(check)
     }
@@ -146,6 +151,10 @@ impl NfseProvider for SefinNacionalProvider {
 
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
         extract_issued_on_date_from_xml(xml)
+    }
+
+    fn note_total_cents(&self, xml: &str) -> Option<i64> {
+        national_note_total(xml)
     }
 
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {

@@ -9,24 +9,25 @@ use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::nfse::{
     self, FakeNfseProvider, NfseDocumentSummary, NfseTransportError, install_test_provider_for_firm,
 };
+use laravel::Application;
 use laravel::db;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
+use super::fixtures::{confirm_from_preview, national_fixture};
 use super::hardening::insert_stale_doc;
-use super::lifecycle_and_http::{
-    NfseFixture, confirm_from_preview, current_confirmation, seeded_firm_and_admin,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::lifecycle_and_http::{NfseFixture, current_confirmation, seeded_firm_and_admin};
 use super::recheck_high::create_non_admin_member;
 use super::recheck2_fixes::enable_prod;
 
 pub(super) const REASON: &str = "Conferido no portal, nenhuma nota desta fatura.";
 
 /// A production firm whose provider is the fake one for as long as the guard lives.
-pub(super) async fn production_firm() -> laravel::Result<(NfseFixture, FakeNfseProvider, nfse::ProviderOverrideGuard)> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+pub(super) async fn production_firm(
+    app: &Application,
+) -> laravel::Result<(NfseFixture, FakeNfseProvider, nfse::ProviderOverrideGuard)> {
+    let fx = national_fixture(app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -124,7 +125,7 @@ pub(super) async fn issue_is_refused(fx: &NfseFixture, fake: &FakeNfseProvider, 
 
 #[laravel::test]
 async fn a_draft_that_was_never_sent_is_discarded_and_the_invoice_is_free(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     insert_stale_doc(fx.firm.id, fx.invoice_id, "producao", "preparada", 7, "DPS-DRAFT-7").await?;
     let draft = current(&fx).await?;
     let body = json!({ "document_id": draft.id });
@@ -157,7 +158,7 @@ async fn a_draft_that_was_never_sent_is_discarded_and_the_invoice_is_free(app: A
 
 #[laravel::test]
 async fn an_attempt_that_may_still_be_sending_is_never_discarded(app: Application) -> laravel::Result<()> {
-    let (fx, _fake, _guard) = production_firm().await?;
+    let (fx, _fake, _guard) = production_firm(&app).await?;
     insert_stale_doc(fx.firm.id, fx.invoice_id, "producao", "preparada", 8, "DPS-LIVE-8").await?;
     let doc = current(&fx).await?;
     for (status, seconds) in [("preparada", 0), ("enviando", 300), ("incerta", 300)] {
@@ -176,7 +177,7 @@ async fn an_attempt_that_may_still_be_sending_is_never_discarded(app: Applicatio
 
 #[laravel::test]
 async fn closing_needs_an_administrator_a_reason_and_a_check_on_the_portal(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     let doc = sent_and_not_found(&fx, &fake).await?;
     assert_eq!((doc.status.as_str(), doc.not_found_confirmed), ("nao_localizada", true));
     let body = json!({ "document_id": doc.id, "reason_text": REASON, "confirm_no_note": true });
@@ -229,9 +230,9 @@ async fn assert_reason_is_private(fx: &NfseFixture, doc_id: i64) -> laravel::Res
 }
 
 #[laravel::test]
-async fn a_closed_attempt_allows_a_manual_note_or_the_cancellation(_app: Application) -> laravel::Result<()> {
+async fn a_closed_attempt_allows_a_manual_note_or_the_cancellation(app: Application) -> laravel::Result<()> {
     for registers in [true, false] {
-        let (fx, fake, _guard) = production_firm().await?;
+        let (fx, fake, _guard) = production_firm(&app).await?;
         let doc = sent_and_not_found(&fx, &fake).await?;
         let (firm_id, invoice_id) = (fx.firm.id, fx.invoice_id);
         let blocked = invoicing::cancel(firm_id, invoice_id, "Fatura em duplicidade", fx.admin.id).await;
@@ -255,7 +256,7 @@ async fn a_closed_attempt_allows_a_manual_note_or_the_cancellation(_app: Applica
 /// The result is unknown as long as no clear lookup came after the wait.
 #[laravel::test]
 async fn an_attempt_with_an_unknown_result_is_never_closed(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     let doc = issue(&fx, &fake).await?;
     let body = json!({ "document_id": doc.id, "reason_text": REASON, "confirm_no_note": true });
@@ -285,7 +286,7 @@ async fn an_attempt_with_an_unknown_result_is_never_closed(app: Application) -> 
 
 #[laravel::test]
 async fn a_closed_test_attempt_needs_no_portal_and_never_limits_the_next_one(app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
     fake.push_emit(Err(NfseTransportError::Timeout));

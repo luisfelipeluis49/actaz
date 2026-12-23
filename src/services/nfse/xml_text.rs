@@ -7,8 +7,6 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
-use super::provider::NfseTransportError;
-
 /// Maximum base64-encoded payload accepted from a provider (2 MiB).
 pub const MAX_BASE64_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum uncompressed XML payload accepted after gunzip (4 MiB) to stop gzip bombs.
@@ -47,16 +45,6 @@ pub fn gzip_base64_decode(encoded: &str) -> Result<String, String> {
 pub fn format_cents_decimal(cents: i64) -> String {
     let safe = cents.max(0);
     format!("{}.{:02}", safe / 100, safe % 100)
-}
-
-/// Formats basis points (e.g. `200` = 2.00%) as `TSDec1V2` (`"2.00"`). Refuses values outside `0..=999` (L2).
-pub fn format_bps_rate(bps: i32) -> Result<String, NfseTransportError> {
-    if !(0..=999).contains(&bps) {
-        return Err(NfseTransportError::Config(
-            "ISS rate outside layout TSDec1V2 range (0.00%..=9.99%)".to_owned(),
-        ));
-    }
-    Ok(format!("{}.{:02}", bps / 100, bps % 100))
 }
 
 pub(super) fn push_tag(xml: &mut String, name: &str, value: &str) {

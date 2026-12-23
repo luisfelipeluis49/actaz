@@ -11,6 +11,7 @@ use crate::support::br_documents::format_cnpj;
 use super::client_details::{ClientDetails, ClientRow};
 use super::contract::{ClientQuestions, EmissionCheck, PreviewLine, WithheldTaxes};
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
+use super::fee_split::FeeSplit;
 use super::issuance::current_sao_paulo_iso;
 use super::issuance_history::second_note_risk;
 use super::issuance_queries::recover_stale_sending_for_invoice;
@@ -61,6 +62,8 @@ pub struct NfsePreview {
     pub irrf_cents: String,
     pub csrf_cents: String,
     pub net_cents: String,
+    /// The fee as service value, CBS and IBS, when the provider's note states them apart.
+    pub fee_split: Option<FeeSplitView>,
     /// Values the provider computes or sends on its own, shown before the human confirms.
     pub provider_lines: Vec<PreviewLine>,
     /// Stored client details, present only when the provider asks for them.
@@ -68,6 +71,29 @@ pub struct NfsePreview {
     pub client_questions: ClientQuestions,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
+}
+
+/// `FeeSplit` for the screen, in cents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FeeSplitView {
+    pub service_cents: String,
+    pub cbs_cents: String,
+    pub ibs_cents: String,
+    pub total_cents: String,
+    /// Cents of the fee that no service value can reach; `0` for most amounts.
+    pub shortfall_cents: String,
+}
+
+impl From<FeeSplit> for FeeSplitView {
+    fn from(split: FeeSplit) -> Self {
+        Self {
+            service_cents: split.service_cents.to_string(),
+            cbs_cents: split.cbs_cents.to_string(),
+            ibs_cents: split.ibs_cents().to_string(),
+            total_cents: split.total_cents().to_string(),
+            shortfall_cents: split.shortfall_cents().to_string(),
+        }
+    }
 }
 
 #[derive(db::FromRow)]
@@ -141,6 +167,7 @@ fn add_provider_answers(preview: &mut NfsePreview, provider: &dyn NfseProvider, 
     if check.resends_stored_request {
         return;
     }
+    preview.fee_split = provider.fee_split(check).map(FeeSplitView::from);
     let questions = provider.client_questions(check);
     preview.client_questions = questions;
     preview.client_details = check.taker.filter(|_| questions.about_client()).map(TakerData::details);
@@ -172,14 +199,6 @@ pub(super) fn emission_check<'a>(
         purchase: None,
         resends_stored_request: false,
     }
-}
-
-fn preview_provider_meta(route: &ProviderRoute) -> (Option<String>, Option<String>) {
-    let kind = route.provider();
-    (
-        kind.map(|k| k.code().to_owned()),
-        kind.map(|k| k.label_pt_br().to_owned()),
-    )
 }
 
 fn taker_preview_fields(taker: Option<&TakerData>) -> (Option<String>, Option<String>) {
@@ -218,7 +237,6 @@ fn assemble_preview(
 }
 
 fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route: ProviderRoute) -> NfsePreview {
-    let (provider_code, provider_label) = preview_provider_meta(&route);
     NfsePreview {
         invoice_id: inv.id,
         invoice_number: inv.invoice_number.clone().unwrap_or_default(),
@@ -226,8 +244,8 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         environment: settings.environment.clone(),
         settings_revision: settings.revision,
         is_same_id_resend: false,
-        provider_code,
-        provider_label,
+        provider_code: route.provider().map(|kind| kind.code().to_owned()),
+        provider_label: route.provider().map(|kind| kind.label_pt_br().to_owned()),
         test_mode_capability: None,
         route,
         issuer_name: inv.firm_name.clone(),
@@ -250,6 +268,7 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         irrf_cents: String::new(),
         csrf_cents: String::new(),
         net_cents: String::new(),
+        fee_split: None,
         provider_lines: Vec::new(),
         client_details: None,
         client_questions: ClientQuestions::default(),

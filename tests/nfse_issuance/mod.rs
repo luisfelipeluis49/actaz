@@ -1,6 +1,7 @@
 mod exits;
 mod exits_cancellation;
 mod exits_lookup;
+mod fee_split;
 mod fixtures;
 mod hardening;
 mod hardening_part2;

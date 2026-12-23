@@ -1,29 +1,30 @@
-//! What the national DPS carries beyond the invoice: own PIS and COFINS, approximate total taxes, government purchase
-//! and client address (#459, ADR 0086). The preview, the refusals and the XML all read the same values from here.
+//! What the national DPS carries beyond the invoice: the split of the fee, approximate total taxes, government
+//! purchase and client address (#459, ADR 0086). The preview, the refusals and the XML all read the same values from
+//! here.
 
 use crate::models::deadline_workflow::invalid;
 
 use super::client_details::ClientAddress;
 use super::contract::{ClientQuestions, EmissionCheck};
-use super::own_taxes::{OwnTaxInput, OwnTaxes, own_taxes};
+use super::fee_split::{FeeSplit, SplitRules, split_fee};
+use super::settings::FirmNfseSettings;
+use super::tax_rates::rates_on;
+use super::tax_rules::usable_reduction_bps;
 use super::xml::{TakerData, is_access_key};
 
-/// First day of the definitive IBS/CBS rules: PIS and COFINS end, and Simples firms join (LC 214/2025, arts. 344-348).
-pub(super) const FIRST_2027_DATE: &str = "2027-01-01";
-/// The IBS/CBS group is refused for an earlier competence (E0850).
-pub(super) const FIRST_IBSCBS_DATE: &str = "2026-01-01";
+/// ActaZ issues national notes only from this day on, under the definitive IBS/CBS rules (LC 214/2025, arts. 344-348).
+pub(super) const FIRST_NOTE_DATE: &str = "2027-01-01";
 
-/// Approximate total taxes (Lei 12.741/2012), in basis points.
+/// Highest ISS rate the national system applies (E1300), in basis points.
+const MAX_ISS_RATE_BPS: i32 = 500;
+
+/// Approximate total taxes per government (Lei 12.741/2012), in basis points: `pTotTribFed`, `pTotTribEst` and
+/// `pTotTribMun`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ApproximateTaxes {
-    /// The effective rate of a Simples firm (`pTotTribSN`).
-    Simples { rate_bps: i32 },
-    /// Shares per government (`pTotTribFed`, `pTotTribEst`, `pTotTribMun`).
-    Shares {
-        federal_bps: i32,
-        state_bps: i32,
-        city_bps: i32,
-    },
+pub struct ApproximateTaxes {
+    pub federal_bps: i32,
+    pub state_bps: i32,
+    pub city_bps: i32,
 }
 
 /// `tpOper` of a sale to a public-law body, chosen by a person for each note.
@@ -81,7 +82,8 @@ pub struct PublicSale {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NationalFields {
-    pub own_taxes: Option<OwnTaxes>,
+    /// `None` while an answer that decides the taxes is missing.
+    pub split: Option<FeeSplit>,
     pub approximate: Option<ApproximateTaxes>,
     pub public_sale: Option<PublicSale>,
     pub taker_address: Option<ClientAddress>,
@@ -96,7 +98,7 @@ pub(super) fn national_fields(check: &EmissionCheck<'_>) -> NationalFields {
         })
     });
     NationalFields {
-        own_taxes: national_own_taxes(check),
+        split: national_split(check),
         approximate: approximate_taxes(check),
         public_sale: public_sale.filter(|_| sends_ibscbs(check)),
         taker_address: check
@@ -115,39 +117,35 @@ pub(super) fn is_outside_simples(check: &EmissionCheck<'_>) -> bool {
 }
 
 pub(super) fn sends_ibscbs(check: &EmissionCheck<'_>) -> bool {
-    is_outside_simples(check)
-        && check.competence_date >= FIRST_IBSCBS_DATE
-        && check.settings.ibscbs_classification().is_some()
+    is_outside_simples(check) && check.settings.ibscbs_classification().is_some()
 }
 
-/// Own PIS and COFINS exist up to the last competence of 2026 (E0694, E0696, E1530). `None` while the firm has not
-/// answered; the refusals ask for what is missing.
-fn national_own_taxes(check: &EmissionCheck<'_>) -> Option<OwnTaxes> {
-    if !is_outside_simples(check) || check.competence_date >= FIRST_2027_DATE {
+/// The city's rate as the split can use it.
+pub(super) fn usable_iss_rate(settings: &FirmNfseSettings) -> Option<i32> {
+    settings.iss_rate_bps.filter(|bps| (1..=MAX_ISS_RATE_BPS).contains(bps))
+}
+
+/// The fee of the invoice as service value, CBS and IBS. The refusals ask for what is missing.
+pub(super) fn national_split(check: &EmissionCheck<'_>) -> Option<FeeSplit> {
+    if !is_outside_simples(check) || check.competence_date < FIRST_NOTE_DATE {
         return None;
     }
-    let settings = check.settings;
-    own_taxes(&OwnTaxInput {
-        gross_cents: check.service_gross_cents,
-        withheld_iss_cents: check.withheld.iss_cents,
-        iss_rate_bps: settings.iss_rate_bps,
-        fixed_iss: check.fixed_iss,
-        base: settings.tax_rules.own_tax_base?,
-        pis_rate_bps: settings.own_pis_rate_bps.filter(|bps| *bps > 0)?,
-        cofins_rate_bps: settings.own_cofins_rate_bps.filter(|bps| *bps > 0)?,
-    })
+    let iss_rate_bps = match check.fixed_iss {
+        true => None,
+        false => Some(usable_iss_rate(check.settings)?),
+    };
+    let rules = SplitRules {
+        rates: rates_on(check.competence_date)?,
+        iss_rate_bps,
+        reduction_bps: usable_reduction_bps(check.settings)?,
+        public_level: public_body_level(check),
+    };
+    Some(split_fee(check.service_gross_cents, &rules))
 }
 
 fn approximate_taxes(check: &EmissionCheck<'_>) -> Option<ApproximateTaxes> {
     let rules = &check.settings.tax_rules;
-    if is_simples(check) {
-        let valid_month = rules.simples_effective_rate_month.as_deref() == check.competence_date.get(..7);
-        return rules
-            .simples_effective_rate_bps
-            .filter(|_| valid_month)
-            .map(|rate_bps| ApproximateTaxes::Simples { rate_bps });
-    }
-    Some(ApproximateTaxes::Shares {
+    Some(ApproximateTaxes {
         federal_bps: rules.approx_federal_bps?,
         state_bps: rules.approx_state_bps?,
         city_bps: rules.approx_city_bps?,
@@ -169,11 +167,10 @@ pub(super) fn public_body_level<'a>(check: &EmissionCheck<'a>) -> Option<&'a str
 }
 
 pub(super) fn national_questions(check: &EmissionCheck<'_>) -> ClientQuestions {
-    let company = check.taker.is_some_and(|taker| taker.document_kind == "cnpj");
     ClientQuestions {
         address: needs_address(check),
         personal_use: false,
-        public_body: company && sends_ibscbs(check),
+        public_body: sends_ibscbs(check) && check.taker.is_some_and(TakerData::is_company),
         purchase: sends_ibscbs(check) && public_body_level(check).is_some(),
     }
 }
