@@ -151,7 +151,7 @@ await test('NFS-e preview opens in a dialog that stays put while sending and aft
 
 await test('a conflict is explained to everybody and resolved only by an administrator', async () => {
     const viewer = await render(nfsePage(CONFLICT, { is_admin: false, can_manage: false }));
-    assert.match(viewer.container.textContent, /Um administrador precisa resolver/);
+    assert.match(viewer.container.textContent, /Um administrador precisa conferir e resolver/);
     assert.match(viewer.container.textContent, /nota encontrada: nº 77/);
     assert.doesNotMatch(viewer.container.textContent, /CONFLITO_NOTA/);
     for (const label of ['Resolver conflito', 'Cancelar fatura', 'Registrar NFS-e']) {

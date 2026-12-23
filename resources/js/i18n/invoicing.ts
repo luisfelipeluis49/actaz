@@ -310,9 +310,11 @@ export const invoicingText = {
             'Esta fatura possui NFS-e em Produção ativa/autorizada. Cancele primeiro a NFS-e acima para evitar divergência entre a fatura e a nota fiscal.',
         conflictBlocksCancelNote:
             'Esta fatura tem uma tentativa de NFS-e em conflito. Um administrador precisa resolvê-lo antes do cancelamento.',
-        conflictLine: 'O número desta tentativa já foi usado por uma nota de outro sistema.',
-        conflictAskAdmin: 'O número já foi usado por outro sistema. Um administrador precisa resolver.',
-        conflictTitle: 'Número usado por outra nota',
+        conflictLine:
+            'Já existe uma nota com o número desta tentativa. Ainda é preciso conferir se ela é desta fatura.',
+        conflictAskAdmin:
+            'Já existe uma nota com o número desta tentativa. Um administrador precisa conferir e resolver.',
+        conflictTitle: 'Conflito no número da nota',
         conflictOpen: 'Resolver conflito',
         conflictExplain: 'Encerrar fecha esta tentativa. Uma nova nota receberá um novo número.',
         conflictCheckAdvice:
