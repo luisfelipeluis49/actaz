@@ -121,7 +121,7 @@ async fn signed_lot_passes_an_independent_check_and_keeps_the_schema_order() {
         concat!(
             "00001234567800001000000000001",
             "20261222TNS000000000100000000000000000000",
-            "03220219131243000197"
+            "03220299999999000191"
         ),
     );
     assert_amounts(rps);

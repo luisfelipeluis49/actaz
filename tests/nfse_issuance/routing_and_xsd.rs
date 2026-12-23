@@ -286,7 +286,7 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
         issuer_im: Some("12345678".to_owned()),
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
         taker_name: "Cliente Modelo Ltda".to_owned(),
-        taker_document: "19.131.243/0001-97".to_owned(),
+        taker_document: "99.999.999/0001-91".to_owned(),
         service_code: "171401".to_owned(),
         service_description: "Honorarios advocaticios".to_owned(),
         gross_cents: 1_000_000,
@@ -314,7 +314,7 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
 fn sample_taker() -> TakerData {
     TakerData {
         document_kind: "cnpj".to_owned(),
-        document_digits: "19131243000197".to_owned(),
+        document_digits: "99999999000191".to_owned(),
         name: "Cliente Modelo Ltda".to_owned(),
         email: Some("financeiro@cliente.test".to_owned()),
         address: None,

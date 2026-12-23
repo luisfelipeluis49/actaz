@@ -21,7 +21,7 @@ use crate::common::certs::{TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_
 use crate::common::finance;
 
 pub(super) const TEST_CNPJ: &str = "11222333000181";
-pub(super) const TAKER_CNPJ: &str = "19131243000197";
+pub(super) const TAKER_CNPJ: &str = "99999999000191";
 
 pub(super) struct NfseFixture {
     pub firm: Firm,

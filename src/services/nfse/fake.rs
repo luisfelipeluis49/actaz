@@ -136,7 +136,7 @@ impl FakeNfseProvider {
             dps_id,
             nfse_number,
             "11222333000181",
-            "19131243000197",
+            "99999999000191",
             100_000,
             issued_at,
         )
@@ -314,7 +314,7 @@ impl NfseProvider for FakeNfseProvider {
                 request.dps_id,
                 &default_num,
                 "11222333000181",
-                "19131243000197",
+                "99999999000191",
                 100_000,
                 laravel::now().timestamp(),
             )))

@@ -123,7 +123,7 @@ await test('NFS-e preview opens in a dialog that stays put while sending and aft
     await press(PREVIEW_BUTTON, view.container);
     const dialog = open();
     assert.match(dialog.textContent, /R\$\s985,00/);
-    assert.match(dialog.textContent, /19\.131\.243\/0001-97/);
+    assert.match(dialog.textContent, /99\.999\.999\/0001-91/);
 
     const confirm = dialog.querySelector('footer button:last-child');
     await act(() => confirm.click());

@@ -46,7 +46,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         reg_esp_trib: "0".to_owned(),
         taker: Some(TakerData {
             document_kind: "cnpj".to_owned(),
-            document_digits: "19131243000197".to_owned(),
+            document_digits: "99999999000191".to_owned(),
             name: "Cliente Modelo Ltda".to_owned(),
             email: Some("financeiro@cliente.test".to_owned()),
             address: None,

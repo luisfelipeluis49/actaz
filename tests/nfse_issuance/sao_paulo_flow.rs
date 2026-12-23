@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::{
-    self, NfseDocumentSummary, NfseProvider, UpdateNfseSettingsInput, install_test_provider_for_firm,
+    self, FakeNfseProvider, NfseDocumentSummary, NfseProvider, NfseTransportError, UpdateNfseSettingsInput,
+    install_test_provider_for_firm,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -156,7 +157,7 @@ async fn assert_printable(app: &Application, fx: &NfseFixture) {
 async fn a_note_that_is_not_ours_becomes_a_conflict_and_nothing_is_sent(app: Application) -> laravel::Result<()> {
     let foreign = [
         Note {
-            taker: "11444777000161",
+            taker: "88888888000191",
             ..Note::default()
         },
         Note {
@@ -164,7 +165,7 @@ async fn a_note_that_is_not_ours_becomes_a_conflict_and_nothing_is_sent(app: App
             ..Note::default()
         },
         Note {
-            issuer: "11444777000161",
+            issuer: "88888888000191",
             ..Note::default()
         },
         Note {
@@ -269,5 +270,62 @@ async fn the_test_mode_ends_as_a_validation_without_a_note(app: Application) -> 
     assert_eq!((doc.status.as_str(), doc.nfse_number), ("validada_teste", None));
     assert_eq!(city.actions(), [TEST_SEND]);
     assert_eq!(invoice_mirror(&fx).await?, (None, None));
+    Ok(())
+}
+
+/// A lookup asks about the note that was sent. With today's settings it would ask for another registration,
+/// or in test mode for nothing at all, and "not found" would open the way to a second note.
+#[laravel::test]
+async fn changed_settings_never_redirect_the_lookup_of_a_sent_note(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    send_into_silence(&fx).await?;
+    let mut changed = sao_paulo_city_settings("homologacao");
+    changed.municipal_registration = Some("87654321".to_owned());
+    changed.dps_series = Some("00002".to_owned());
+    nfse::save_settings(&fx.firm, &fx.admin, changed).await?;
+
+    let (_pfx, city) = city(vec![found(&[Note::default()])]).await;
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(city.released()));
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(
+        (doc.environment.as_str(), doc.status.as_str()),
+        ("producao", "autorizada")
+    );
+    assert_eq!(city.actions(), [LOOKUP]);
+    let asked = &city.calls()[0].message;
+    for part in [
+        "<InscricaoPrestador>12345678</InscricaoPrestador>",
+        "<SerieRPS>00001</SerieRPS>",
+    ] {
+        assert!(asked.contains(part), "{part}");
+    }
+    Ok(())
+}
+
+/// A firm that leaves Simples starts to issue at the city, and its earlier notes stay with the national system.
+#[laravel::test]
+async fn an_older_note_stays_with_the_provider_that_received_it(app: Application) -> laravel::Result<()> {
+    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
+    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let national = FakeNfseProvider::new();
+    national.push_emit(Err(NfseTransportError::Timeout));
+    let doc = issue(&fx, &national).await?;
+    assert_eq!(
+        (doc.provider.as_str(), doc.status.as_str()),
+        ("sefin_nacional", "incerta")
+    );
+
+    db::query!("UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE WHERE id = {fx.firm.id}")
+        .update()
+        .await?;
+    nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_city_settings("homologacao")).await?;
+    let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    assert_eq!(preview.provider_code.as_deref(), Some("sao_paulo"));
+
+    let own = nfse::resolve_provider_by_code(fx.firm.id, &doc.provider).expect("provider of the older note");
+    assert_eq!(own.code(), "sefin_nacional");
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(national.clone()));
+    nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(national.recorded_queries(), [doc.dps_id]);
     Ok(())
 }
