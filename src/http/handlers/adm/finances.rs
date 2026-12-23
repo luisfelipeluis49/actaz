@@ -25,7 +25,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let soon = shifted(today, SOON_DAYS)?;
     let since = shifted(today, -FLOW_PAST_DAYS)?;
-    let balances = finance::title_balances(ctx.firm.id, today, soon, since).await?;
+    let balances = finance::title_balances(ctx.firm.id, today, soon).await?;
+    let older = finance::older_forecast_titles(ctx.firm.id, since).await?;
     let (cash, flow) = cash_blocks(ctx.firm.id, today).await?;
     let pending_lines = bank_reconciliation::pending_by_account(ctx.firm.id).await?;
     let month = finance_books::month_result(ctx.firm.id, &today.to_string()[..7]).await?;
@@ -36,8 +37,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             firm => ctx.firm,
             today => today.to_string(),
             soon => soon.to_string(),
-            receivable => balance_of(&balances, "receber"),
-            payable => balance_of(&balances, "pagar"),
+            receivable => balance_of(&balances, &older, "receber"),
+            payable => balance_of(&balances, &older, "pagar"),
             cash => cash,
             flow => flow,
             pending_lines => pending_lines,
@@ -70,14 +71,14 @@ async fn cash_blocks(firm_id: i64, today: Date) -> laravel::Result<(Value, Value
     Ok((cash, json!({"rows":rows,"filters":filters})))
 }
 
-fn balance_of(balances: &[finance::TitleBalance], kind: &str) -> Value {
+fn balance_of(balances: &[finance::TitleBalance], older: &BTreeMap<String, i64>, kind: &str) -> Value {
     let empty = finance::TitleBalance::default();
     let balance = balances.iter().find(|row| row.kind == kind).unwrap_or(&empty);
     json!({
         "open_cents":balance.open_cents.to_string(),"open_count":balance.open_count,
         "overdue_cents":balance.overdue_cents.to_string(),"overdue_count":balance.overdue_count,
         "soon_cents":balance.soon_cents.to_string(),"soon_count":balance.soon_count,
-        "older_count":balance.older_count,
+        "older_count":older.get(kind).copied().unwrap_or(0),
     })
 }
 

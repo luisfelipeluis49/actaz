@@ -16,7 +16,7 @@ use crate::services::{case_expenses, invoicing};
 mod shares;
 mod view;
 
-pub use shares::case_title_ids;
+pub use shares::{Share, receivable_shares, titles_touching};
 pub use view::*;
 
 /// Integer cents and minutes of one case, or of a group of them.
@@ -106,7 +106,7 @@ async fn add_billed(
     ledger: &mut HashMap<i64, Figures>,
 ) -> laravel::Result<BTreeMap<Option<i64>, Figures>> {
     let mut unassigned = BTreeMap::<Option<i64>, Figures>::new();
-    for share in shares::receivable_shares(firm_id).await? {
+    for share in receivable_shares(firm_id).await? {
         let figures = match share.case_id {
             Some(case_id) => ledger.entry(case_id).or_default(),
             None => unassigned.entry(share.contact_id).or_default(),

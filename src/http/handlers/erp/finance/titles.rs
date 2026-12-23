@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::http::Download;
@@ -66,9 +68,8 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     let (titles, case_label) = filtered_titles(&user, ctx.firm.id, kind, &filters).await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let categories = finance::categories(ctx.firm.id).await?;
-    let settlements = finance::title_settlements(ctx.firm.id, kind).await?;
+    let (settlements, reminders) = title_history(ctx.firm.id, kind, &titles, filters.legal_case_id.is_some()).await?;
     let charge_settings = finance_collection::charge_settings(ctx.firm.id).await?;
-    let reminders = finance_collection::reminders_for_titles(ctx.firm.id).await?;
     let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
     let preview_date = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let (open_total, overdue_total, paid_total) = title_totals(&titles, &settlements)?;
@@ -77,8 +78,7 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
         props! {
             firm => ctx.firm,
             kind => kind,
-            filters => json!({"status":filters.status,"overdue":filters.overdue,"due_from":filters.due_from,
-                "due_until":filters.due_until,"category_id":filters.category_id,"contact_id":filters.contact_id,"legal_case_id":filters.legal_case_id}),
+            filters => filters,
             case_label => case_label,
             accounts => accounts,
             categories => categories,
@@ -95,6 +95,24 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Payments and reminders of the kind's titles. With a case filter, only the listed titles' are sent: the
+/// rest would tell what a title left out of the list was paid.
+async fn title_history(
+    firm_id: i64,
+    kind: &str,
+    titles: &[FinanceTitle],
+    listed_only: bool,
+) -> laravel::Result<(Vec<finance::TitleSettlement>, Vec<finance_collection::ReminderRow>)> {
+    let mut settlements = finance::title_settlements(firm_id, kind).await?;
+    let mut reminders = finance_collection::reminders_for_titles(firm_id).await?;
+    if listed_only {
+        let listed: HashSet<i64> = titles.iter().map(|title| title.id).collect();
+        settlements.retain(|row| listed.contains(&row.title_id));
+        reminders.retain(|row| listed.contains(&row.title_id));
+    }
+    Ok((settlements, reminders))
 }
 
 /// Charge previews are only computed for receivables.
@@ -391,9 +409,9 @@ async fn finance_title_kind(firm_id: i64, title_id: i64) -> laravel::Result<Stri
         .ok_or_else(|| laravel::abort(404))
 }
 
-pub(super) async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitle>> {
-    let mut titles = finance::titles(firm_id, kind).await?;
-    for title in &mut titles {
+/// Hides what a title says of a case the user may not open.
+pub(super) async fn mask_titles(user: &User, firm_id: i64, titles: &mut [FinanceTitle]) -> laravel::Result<()> {
+    for title in titles {
         let Some(case_id) = title.legal_case_id else { continue };
         if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
             title.case_reference = Some("Processo restrito".to_owned());
@@ -427,7 +445,7 @@ pub(super) async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> lara
             title.document_number = None;
         }
     }
-    Ok(titles)
+    Ok(())
 }
 
 pub(super) async fn ensure_title_case_visible(user: &User, firm_id: i64, title_id: i64) -> laravel::Result<()> {

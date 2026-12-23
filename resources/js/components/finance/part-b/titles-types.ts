@@ -66,6 +66,7 @@ export type TitleFilters = {
     category_id: number | null;
     contact_id: number | null;
     legal_case_id: number | null;
+    forecast: boolean | null;
 };
 export type TitleTotals = { open_cents: string; overdue_cents: string; paid_period_cents: string };
 /** What the server sends to the page of titles. */

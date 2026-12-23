@@ -162,38 +162,53 @@ async fn a_self_employed_lawyers_month_leaves_personal_spending_out(app: Applica
     Ok(())
 }
 
+/// What the forecast shows as late: the "Vencidos" rows' expected money, one side of it.
+fn late_in_forecast(overview: &Value, side: &str) -> i64 {
+    let rows = overview["flow"]["rows"].as_array().expect("rows");
+    let late = rows.iter().filter(|row| row["bucket"] == "Vencidos");
+    late.map(|row| cents(&row[side])).sum()
+}
+
+/// The list the note's link of this kind opens.
+async fn note_link(app: &Application, books: &Books, overview: &Value, kind: &str) -> laravel::Result<Value> {
+    let from = overview["flow"]["filters"]["from"].as_str().expect("from");
+    let url = format!("/erp/financeiro/titulos?kind={kind}&overdue=true&due_from={from}&forecast=true");
+    page(app, &books.admin, &url).await
+}
+
+fn ids(listed: &Value) -> Vec<i64> {
+    let rows = listed["titles"].as_array().expect("titles");
+    rows.iter().map(|row| row["id"].as_i64().expect("id")).collect()
+}
+
 /// The forecast note: what is late inside the period, and whether anything older is really there.
 #[laravel::test]
-async fn older_titles_are_counted_by_the_server_not_inferred(app: Application) -> laravel::Result<()> {
+async fn the_late_note_and_its_list_follow_the_forecasts_rule(app: Application) -> laravel::Result<()> {
     let books = office().await?;
     let day = today()?;
     let back = |days: i64| day.checked_sub(days.days()).expect("date").to_string();
-    // Sucumbência held for others is owed and late, yet the cash flow leaves it out: nothing is "older".
-    let due = back(5);
-    let held = Bill {
-        category: "sucumbencia_pendente_rateio",
-        ..bill("receber", 5_000, &due)
-    };
-    add_title(&books, held).await?;
+    // Sucumbência held for others is owed and late, yet the cash flow leaves it out, however old.
+    for due in [back(5), back(45)] {
+        let held = Bill {
+            category: "sucumbencia_pendente_rateio",
+            ..bill("receber", 5_000, &due)
+        };
+        add_title(&books, held).await?;
+    }
     let late = add_title(&books, bill("receber", 2_000, &back(3))).await?;
     let paid = add_title(&books, bill("receber", 900, &back(4))).await?;
     settle_today(&books, paid, 900, 0, 0).await?;
 
     let overview = page(&app, &books.admin, OVERVIEW).await?;
-    assert_eq!(overview["receivable"]["overdue_cents"], "7000");
+    assert_eq!(overview["receivable"]["overdue_cents"], "12000");
     assert_eq!(overview["receivable"]["older_count"], 0);
-    // The note's link lists what is open and late in the period, and no paid title.
-    let from = overview["flow"]["filters"]["from"].as_str().expect("from").to_owned();
-    let url = format!("/erp/financeiro/titulos?kind=receber&overdue=true&due_from={from}");
-    let listed = page(&app, &books.admin, &url).await?;
-    let ids: Vec<&Value> = listed["titles"]
-        .as_array()
-        .expect("titles")
-        .iter()
-        .map(|row| &row["id"])
-        .collect();
-    assert_eq!(ids.len(), 2);
-    assert!(ids.iter().any(|id| **id == late) && ids.iter().all(|id| **id != paid));
+    let listed = note_link(&app, &books, &overview, "receber").await?;
+    assert_eq!(ids(&listed), [late]);
+    assert_eq!(listed["filters"]["forecast"], true);
+    assert_eq!(
+        cents(&listed["totals"]["open_cents"]),
+        late_in_forecast(&overview, "projected_in_cents")
+    );
 
     add_title(&books, bill("receber", 100, &back(45))).await?;
     let overview = page(&app, &books.admin, OVERVIEW).await?;

@@ -30,7 +30,10 @@ function LateNote({ overdue, from, receivable, payable }: LateProps) {
             {counted.map(({ kind, cents }, index) => (
                 <span key={kind}>
                     {index > 0 && text.lateAnd}
-                    <Link href={`/erp/financeiro/titulos?kind=${kind}&overdue=true&due_from=${from}`} className={LINK}>
+                    <Link
+                        href={`/erp/financeiro/titulos?kind=${kind}&overdue=true&due_from=${from}&forecast=true`}
+                        className={LINK}
+                    >
                         {text.lateSide(money(cents), kind)}
                     </Link>
                 </span>
@@ -61,14 +64,10 @@ export function Forecast({ flow: { rows, filters }, today, receivable, payable }
                             <Legend />
                         </div>
                         <FlowChart flow={flow} grouping={filters.grouping} now={today} />
-                        <LateNote
-                            overdue={flow.overdue}
-                            from={filters.from}
-                            receivable={receivable}
-                            payable={payable}
-                        />
                     </>
                 )}
+                {/* A period with no rows can still have late titles from before it. */}
+                <LateNote overdue={flow.overdue} from={filters.from} receivable={receivable} payable={payable} />
             </Section>
         </>
     );

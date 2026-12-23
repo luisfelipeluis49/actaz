@@ -52,8 +52,9 @@ export const caseBillingText = {
     registerTerms: (name: string) => `Cadastrar honorários de ${name}`,
     pages: 'Páginas de processos',
     caseFilter: (name: string | null) => (name ? `Processo: ${name}` : 'Processo selecionado'),
+    caseFilterNote: 'Faturas e reembolsos que também incluem um processo restrito não aparecem nesta lista.',
     pageSummary: (first: number, last: number, total: number) => `${first} a ${last} de ${total}`,
-    note: 'Faturado reúne os títulos a receber lançados (faturas, já sem os impostos retidos, honorários reconhecidos, inclusive de sucumbência, e reembolsos). Uma fatura com vários processos aparece inteira em Contas a receber. Itens já incluídos em um rascunho de fatura não contam como a faturar nem como faturados.',
+    note: 'Faturado reúne os títulos a receber lançados (faturas, já sem os impostos retidos, honorários reconhecidos, inclusive de sucumbência, e reembolsos). Uma fatura ou um reembolso com vários processos aparece inteiro em Contas a receber; filtrando por um processo, ficam de fora os que também incluem um processo restrito. Itens já incluídos em um rascunho de fatura não contam como a faturar nem como faturados.',
     filteredNote: 'Com filtros, os processos restritos não entram na lista nem nos totais.',
     viewOnlyNote: 'Horas e despesas ainda não faturadas aparecem para quem gerencia o financeiro.',
     empty: {

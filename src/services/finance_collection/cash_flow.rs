@@ -7,6 +7,8 @@ use laravel::time::civil::{Date, Weekday};
 use laravel::time::{Dates, ToSpan};
 use serde::Serialize;
 
+use crate::services::finance;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CashFlowRow {
     pub period: String,
@@ -106,12 +108,13 @@ async fn load_flow_entries(
     account_id: Option<i64>,
     personal_allowed: bool,
 ) -> laravel::Result<Vec<FlowEntry>> {
+    let outside = finance::OUTSIDE_FORECAST.to_vec();
     db::query!(
         "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
         FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
-          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+          AND c.nature NOT IN ({...outside})
           AND (c.nature <> 'despesa_pessoal' OR {personal_allowed})"
     )
     .select_as::<FlowEntry>()
@@ -124,13 +127,14 @@ async fn load_flow_titles(
     until: &str,
     account_id: Option<i64>,
 ) -> laravel::Result<Vec<FlowTitle>> {
+    let outside = finance::OUTSIDE_FORECAST.to_vec();
     db::query!("SELECT t.id,t.amount_cents,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS paid_cents,
         t.kind,t.due_on::text AS due_on,t.status,c.nature,c.code AS category_code
         FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
         WHERE t.firm_id={firm_id} AND t.due_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR t.default_account_id={account_id})
-          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+          AND c.nature NOT IN ({...outside})
         GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
         .select_as::<FlowTitle>().await
 }

@@ -138,6 +138,18 @@ pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<
 }
 
 pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitle>> {
+    titles_matching(firm_id, kind, None).await
+}
+
+/// The same rows as [`titles`], of these ids only: no other description is read.
+pub async fn titles_by_id(firm_id: i64, kind: &str, ids: Vec<i64>) -> laravel::Result<Vec<FinanceTitle>> {
+    titles_matching(firm_id, kind, Some(ids)).await
+}
+
+async fn titles_matching(firm_id: i64, kind: &str, only: Option<Vec<i64>>) -> laravel::Result<Vec<FinanceTitle>> {
+    let all = only.is_none();
+    // `IN ()` is not SQL; no title has id 0.
+    let ids = only.filter(|ids| !ids.is_empty()).unwrap_or_else(|| vec![0]);
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let rows = db::query!(
         "SELECT t.id, t.kind, t.category_id, c.name AS category_name, t.default_account_id, t.description,
@@ -152,7 +164,7 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
          LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
          LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
          LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
-         WHERE t.firm_id={firm_id} AND t.kind={kind}
+         WHERE t.firm_id={firm_id} AND t.kind={kind} AND ({all} OR t.id IN ({...ids}))
          GROUP BY t.id,c.name,l.contact_id,ct.name,ct.email,ct.phone,l.legal_case_id
          ORDER BY t.due_on,t.id"
     )
@@ -236,20 +248,17 @@ pub struct TitleBalance {
     /// Due from `today` to `soon`.
     pub soon_cents: i64,
     pub soon_count: i64,
-    /// Due before `since`.
-    pub older_count: i64,
 }
 
 /// What the firm has to receive and to pay, in one aggregate; no description is decrypted.
-pub async fn title_balances(firm_id: i64, today: Date, soon: Date, since: Date) -> laravel::Result<Vec<TitleBalance>> {
+pub async fn title_balances(firm_id: i64, today: Date, soon: Date) -> laravel::Result<Vec<TitleBalance>> {
     db::query!(
         "SELECT o.kind,
             sum(o.outstanding_cents)::bigint AS open_cents, count(*) AS open_count,
             COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on < {today}), 0)::bigint AS overdue_cents,
             count(*) FILTER (WHERE o.due_on < {today}) AS overdue_count,
             COALESCE(sum(o.outstanding_cents) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}), 0)::bigint AS soon_cents,
-            count(*) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}) AS soon_count,
-            count(*) FILTER (WHERE o.due_on < {since}) AS older_count
+            count(*) FILTER (WHERE o.due_on BETWEEN {today} AND {soon}) AS soon_count
          FROM (
              SELECT t.kind, t.due_on, t.amount_cents - COALESCE((
                  SELECT sum(s.principal_cents) FROM finance_title_settlements s

@@ -110,3 +110,73 @@ async fn a_case_the_person_may_not_open_filters_to_nothing(app: Application) -> 
     assert_eq!(foreign["case_label"], Value::Null);
     Ok(())
 }
+
+/// What `viewer` gets filtering by case A when case C, which shares an invoice with A, is out of reach:
+/// only the reimbursement, in the list, the totals, the payments sent and the CSV.
+async fn assert_only_the_reimbursement(app: &Application, books: &Books, viewer: &User) -> laravel::Result<()> {
+    let filtered = of_case(app, viewer, books.case_a).await?;
+    assert_eq!(listed(&filtered).0, [15_000]);
+    assert_eq!(filtered["totals"]["open_cents"], "15000");
+    assert_eq!(filtered["settlements"].as_array().expect("settlements").len(), 1);
+    let url = format!("{TITLES}.csv?kind=receber&legal_case_id={}", books.case_a);
+    let response = app.get(url).acting_as(viewer).await;
+    response.assert_ok();
+    assert_eq!(response.text().trim().lines().count(), 2);
+    Ok(())
+}
+
+/// A shared title's total, less the visible case's part, would be the hidden case's amount.
+#[laravel::test]
+async fn a_title_shared_with_a_hidden_case_is_left_out_of_a_case_filter(app: Application) -> laravel::Result<()> {
+    let books = books().await?;
+    let supervised = user("supervisionado").await?;
+    grant(books.firm.id, supervised.id, "finance.view").await?;
+    grant(books.firm.id, supervised.id, "exportar.dados").await?;
+    assert_eq!(
+        listed(&of_case(&app, &supervised, books.case_a).await?).0,
+        [15_000, 838_500]
+    );
+
+    query!("UPDATE legal_cases SET confidentiality_level='confidencial' WHERE id={books.case_c}")
+        .update()
+        .await?;
+    assert_only_the_reimbursement(&app, &books, &supervised).await?;
+    assert_eq!(
+        listed(&of_case(&app, &books.admin, books.case_a).await?).0,
+        [15_000, 838_500]
+    );
+
+    query!("UPDATE legal_cases SET confidentiality_level='normal' WHERE id={books.case_c}")
+        .update()
+        .await?;
+    LegalCase::find_or_fail(books.case_c)
+        .await?
+        .seal(books.admin.id)
+        .await?;
+    assert_only_the_reimbursement(&app, &books, &supervised).await?;
+    assert_eq!(
+        listed(&of_case(&app, &books.admin, books.case_a).await?).0,
+        [15_000, 838_500]
+    );
+    Ok(())
+}
+
+/// Only the case's titles are read: another one that cannot be decrypted does not reach the filtered page.
+#[laravel::test]
+async fn a_case_filter_reads_no_other_title(app: Application) -> laravel::Result<()> {
+    let books = books().await?;
+    let (firm, member) = (books.firm.id, books.member);
+    let fees = category(firm, "honorarios_contratuais").await?;
+    query!(
+        "INSERT INTO finance_titles(firm_id,kind,category_id,description,issued_on,due_on,competence_month,amount_cents,created_by)
+         VALUES({firm},'receber',{fees},'ilegível','2026-01-01','2099-01-01','2026-01-01',100,{member})"
+    )
+    .insert()
+    .await?;
+    assert_eq!(
+        listed(&of_case(&app, &books.admin, 999_999).await?).0,
+        Vec::<i64>::new()
+    );
+    assert_eq!(listed(&of_case(&app, &books.admin, books.case_b).await?).0, [15_000]);
+    Ok(())
+}
