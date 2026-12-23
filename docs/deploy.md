@@ -18,14 +18,19 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 **After upgrading, each existing firm must complete ADM → Identificação pública do site before its contact form, booking form, and assistant reopen.** An Administrator must save the responsible lawyer's or society's name, at least one OAB registration with UF, and a public email or phone that receives requests to revoke consent. The public Privacy page lists the configured channels. The migration leaves this setting empty. Verify the published details and all three intake surfaces after saving. See [ADR 0026](adr/0026-public-site-identity-gate.md).
 
-## PDF files (#440)
+## PDF files (#440, #452)
 
-Invoices and drafts are drawn by the `actaz-pdf` Cloudflare Worker ([ADR 0088](adr/0088-pdf-engine.md)). Deploy it as described in [its README](../deploy/cloudflare-pdf/README.md), then set on the web server:
+Invoices and drafts are drawn by a separate PDF renderer running `@pdfs/lambda-pdf` ([ADR 0088](adr/0088-pdf-engine.md)):
 
-- `PDF_SERVICE_URL`: the Worker's address, without a path. It must be `https`; `http` is accepted only for this machine.
-- `PDF_SERVICE_TOKEN`: the same value as the Worker's `PDF_SERVICE_TOKEN` secret.
+- **Production:** AWS Lambda (`deploy/aws-pdf`), deployed as described in [its README](../deploy/aws-pdf/README.md).
+- **Trials and the demo:** the `actaz-pdf` Cloudflare Worker (`deploy/cloudflare-pdf`), deployed as described in [its README](../deploy/cloudflare-pdf/README.md). The Workers Free plan allows 10 ms of CPU per request and refuses larger or concurrent documents, so it is not for production.
 
-Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong. Use the Workers Paid plan for real customers: the Free plan allows 10 ms of CPU per request and refuses larger documents.
+Set on the web server:
+
+- `PDF_SERVICE_URL`: the Lambda Function URL or Worker address, without a path. It must be `https`; `http` is accepted only for this machine.
+- `PDF_SERVICE_TOKEN`: the same value stored in the renderer's token secret.
+
+Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong. Switching between AWS Lambda and Cloudflare changes only these two variables; nothing changes in the app.
 
 ## CRM consent migration
 

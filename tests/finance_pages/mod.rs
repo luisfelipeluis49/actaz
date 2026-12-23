@@ -9,7 +9,7 @@ use crate::common::finance::{category, user};
 use crate::common::members::{member, seeded_firm};
 use app::models::ProfilePermission;
 use app::models::{Contact, Firm, LegalCase, User};
-use app::services::{case_expenses, case_fees, finance, invoicing, timesheets};
+use app::services::{case_expenses, case_fees, finance, finance_collection, invoicing, timesheets};
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;

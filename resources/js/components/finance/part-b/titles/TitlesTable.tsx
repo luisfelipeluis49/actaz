@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react';
 
+import { collectionText } from '../../../../i18n/finance-collection';
 import {
     Badge,
     type BadgeTone,
@@ -17,7 +18,8 @@ import { CaseReference } from '../CaseReference';
 import { daysBetween } from '../dates';
 import { money } from '../money';
 import { NameCell } from '../NameCell';
-import { type FinanceTitle, isOpen, type Settlement } from '../titles-types';
+import { type FinanceTitle, isOpen, type Reminder, type Settlement } from '../titles-types';
+import { ReminderStatusList } from './ReminderStatusList';
 import { SettlementHistory, useReversal } from './SettlementHistory';
 
 /** What the person asked to do with a title: each one is a dialog. */
@@ -26,6 +28,7 @@ export type TitleTask = 'settle' | 'charges' | 'reminders' | 'cancel';
 export type TitlesTableProps = {
     titles: FinanceTitle[];
     settlements: Settlement[];
+    reminders: Reminder[];
     today: string;
     canManage: boolean;
     onTask: (task: TitleTask, title: FinanceTitle) => void;
@@ -68,34 +71,52 @@ function Name({ title }: { title: FinanceTitle }) {
     );
 }
 
-type RowProps = Omit<TitlesTableProps, 'titles' | 'settlements'> & {
+type ExpandedPanel = { id: number; kind: 'settlements' | 'reminders' } | null;
+
+type RowProps = Omit<TitlesTableProps, 'titles' | 'settlements' | 'reminders'> & {
     title: FinanceTitle;
     settlements: Settlement[];
-    opened: boolean;
-    onToggle: () => void;
+    reminders: Reminder[];
+    openedSettlements: boolean;
+    openedReminders: boolean;
+    onToggleSettlements: () => void;
+    onToggleReminders: () => void;
 };
 
+function receivableItems(props: RowProps) {
+    const { title, reminders, openedReminders, canManage, onTask, onToggleReminders } = props;
+    const receivable = canManage && title.kind === 'receber';
+    return [
+        receivable &&
+            isOpen(title) && {
+                label: 'Gerar boleto ou PIX',
+                href: `/erp/financeiro/cobrancas?title_id=${title.id}`,
+            },
+        receivable && { label: 'Juros e multa', onSelect: () => onTask('charges', title) },
+        title.kind === 'receber' &&
+            reminders.length > 0 && {
+                label: openedReminders ? collectionText.reminderHideStatus : collectionText.reminderShowStatus,
+                onSelect: onToggleReminders,
+            },
+        receivable && { label: collectionText.reminderConfigure, onSelect: () => onTask('reminders', title) },
+    ];
+}
+
 /** Everything that is not the usual next step. */
-function RowMenu({ title, settlements, opened, canManage, onTask, onToggle }: RowProps) {
+function RowMenu(props: RowProps) {
+    const { title, settlements, openedSettlements, canManage, onTask, onToggleSettlements } = props;
     const reverse = useReversal();
     const active = settlements.filter((settlement) => !settlement.reversed);
-    const receivable = canManage && title.kind === 'receber';
     /* With several payments the history says which one to undo. */
-    const undo = () => (active.length === 1 ? void reverse(active[0]) : !opened && onToggle());
+    const undo = () => (active.length === 1 ? void reverse(active[0]) : !openedSettlements && onToggleSettlements());
     return (
         <Menu
             label={`Ações de ${title.description}`}
             items={[
-                receivable &&
-                    isOpen(title) && {
-                        label: 'Gerar boleto ou PIX',
-                        href: `/erp/financeiro/cobrancas?title_id=${title.id}`,
-                    },
-                receivable && { label: 'Juros e multa', onSelect: () => onTask('charges', title) },
-                receivable && { label: 'Lembretes', onSelect: () => onTask('reminders', title) },
+                ...receivableItems(props),
                 settlements.length > 0 && {
-                    label: opened ? 'Ocultar histórico de baixas' : 'Histórico de baixas',
-                    onSelect: onToggle,
+                    label: openedSettlements ? 'Ocultar histórico de baixas' : 'Histórico de baixas',
+                    onSelect: onToggleSettlements,
                 },
                 canManage && active.length > 0 && { label: 'Estornar baixa', separated: true, onSelect: undo },
                 canManage &&
@@ -171,8 +192,54 @@ const HEADERS = [
     ['Situação', ''],
 ];
 
-export function TitlesTable({ titles, settlements, ...shared }: TitlesTableProps) {
-    const [opened, setOpened] = useState<number | null>(null);
+function TitleGroup(row: RowProps) {
+    return (
+        <Fragment>
+            <TitleRow {...row} />
+            {row.openedSettlements && (
+                <tr>
+                    <td colSpan={HEADERS.length + 1} className="bg-surface-subtle px-5 py-4">
+                        <SettlementHistory settlements={row.settlements} canManage={row.canManage} />
+                    </td>
+                </tr>
+            )}
+            {row.openedReminders && (
+                <tr>
+                    <td colSpan={HEADERS.length + 1} className="bg-surface-subtle px-5 py-4">
+                        <ReminderStatusList reminders={row.reminders} />
+                    </td>
+                </tr>
+            )}
+        </Fragment>
+    );
+}
+
+function buildGroupRow(
+    title: FinanceTitle,
+    settlements: Settlement[],
+    reminders: Reminder[],
+    opened: ExpandedPanel,
+    toggle: (id: number, kind: 'settlements' | 'reminders') => void,
+    shared: Omit<TitlesTableProps, 'titles' | 'settlements' | 'reminders'>,
+): RowProps {
+    const ownSettlements = settlements.filter((s) => s.title_id === title.id);
+    const ownReminders = reminders.filter((r) => r.title_id === title.id);
+    return {
+        ...shared,
+        title,
+        settlements: ownSettlements,
+        reminders: ownReminders,
+        openedSettlements: opened?.id === title.id && opened.kind === 'settlements' && ownSettlements.length > 0,
+        openedReminders: opened?.id === title.id && opened.kind === 'reminders' && ownReminders.length > 0,
+        onToggleSettlements: () => toggle(title.id, 'settlements'),
+        onToggleReminders: () => toggle(title.id, 'reminders'),
+    };
+}
+
+export function TitlesTable({ titles, settlements, reminders, ...shared }: TitlesTableProps) {
+    const [opened, setOpened] = useState<ExpandedPanel>(null);
+    const toggle = (id: number, kind: 'settlements' | 'reminders') =>
+        setOpened((cur) => (cur?.id === id && cur.kind === kind ? null : { id, kind }));
     return (
         <Table caption="Títulos, com vencimento, valor e situação" captionHidden>
             <TableHead>
@@ -188,24 +255,12 @@ export function TitlesTable({ titles, settlements, ...shared }: TitlesTableProps
                 </tr>
             </TableHead>
             <TableBody>
-                {titles.map((title) => {
-                    const own = settlements.filter((settlement) => settlement.title_id === title.id);
-                    const isOpened = opened === title.id && own.length > 0;
-                    const toggle = () => setOpened(isOpened ? null : title.id);
-                    const row = { ...shared, title, settlements: own, opened: isOpened, onToggle: toggle };
-                    return (
-                        <Fragment key={title.id}>
-                            <TitleRow {...row} />
-                            {isOpened && (
-                                <tr>
-                                    <td colSpan={HEADERS.length + 1} className="bg-surface-subtle px-5 py-4">
-                                        <SettlementHistory settlements={own} canManage={shared.canManage} />
-                                    </td>
-                                </tr>
-                            )}
-                        </Fragment>
-                    );
-                })}
+                {titles.map((title) => (
+                    <TitleGroup
+                        key={title.id}
+                        {...buildGroupRow(title, settlements, reminders, opened, toggle, shared)}
+                    />
+                ))}
             </TableBody>
         </Table>
     );

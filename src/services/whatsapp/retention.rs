@@ -247,6 +247,34 @@ pub async fn send_template_message(
     Ok(message)
 }
 
+/// Persists an already-accepted system Utility template message and audits it (IDs only).
+pub async fn record_system_template_sent(
+    firm_id: i64,
+    thread_id: i64,
+    wamid: String,
+    template_name: &str,
+    sanitized_params: &[String],
+) -> laravel::Result<WhatsappMessage> {
+    let mut thread = find_thread(firm_id, thread_id).await?;
+    let now = laravel::now();
+    let summary = format_template_summary(template_name, sanitized_params);
+    let outbound = Outbound {
+        wamid,
+        message_type: "template",
+        sender_kind: "system",
+        sender_user_id: None,
+        body: summary,
+        template_name: Some(template_name.to_string()),
+    };
+    let message = store_outbound(firm_id, &thread, outbound, &now).await?;
+    update!(thread {
+        last_message_at: Some(now),
+    })
+    .await?;
+    log_template_sent(firm_id, None, &thread, &message, template_name).await?;
+    Ok(message)
+}
+
 fn format_template_summary(template_name: &str, params: &[String]) -> String {
     if params.is_empty() {
         format!("[Modelo: {template_name}]")

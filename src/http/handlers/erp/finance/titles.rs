@@ -68,11 +68,13 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     let (titles, case_label) = filtered_titles(&user, ctx.firm.id, kind, &filters).await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let categories = finance::categories(ctx.firm.id).await?;
-    let (settlements, reminders) = title_history(ctx.firm.id, kind, &titles, filters.legal_case_id.is_some()).await?;
+    let settlements = listed_settlements(ctx.firm.id, kind, &titles, filters.legal_case_id.is_some()).await?;
     let charge_settings = finance_collection::charge_settings(ctx.firm.id).await?;
+    let reminders = visible_reminders(ctx.firm.id, &titles).await?;
     let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
     let preview_date = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let (open_total, overdue_total, paid_total) = title_totals(&titles, &settlements)?;
+    let collection_reminders_auto_send = ctx.firm.collection_reminders_auto_send;
     Ok(inertia::render(
         "Erp/Finance/Titles",
         props! {
@@ -86,6 +88,7 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
             settlements => settlements,
             charge_settings => charge_settings,
             reminders => reminders,
+            collection_reminders_auto_send => collection_reminders_auto_send,
             charge_previews => charge_previews,
             preview_date => preview_date,
             collection_note => "Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados (CED arts. 52–54). Antes de cobrança judicial, é necessário renunciar ao mandato.",
@@ -97,22 +100,34 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     .with_header("cache-control", "private, no-store"))
 }
 
-/// Payments and reminders of the kind's titles. With a case filter, only the listed titles' are sent: the
-/// rest would tell what a title left out of the list was paid.
-async fn title_history(
+/// Payments of the kind's titles. With a case filter, only the listed titles' are sent: the rest would tell
+/// what a title left out of the list was paid.
+async fn listed_settlements(
     firm_id: i64,
     kind: &str,
     titles: &[FinanceTitle],
     listed_only: bool,
-) -> laravel::Result<(Vec<finance::TitleSettlement>, Vec<finance_collection::ReminderRow>)> {
+) -> laravel::Result<Vec<finance::TitleSettlement>> {
     let mut settlements = finance::title_settlements(firm_id, kind).await?;
-    let mut reminders = finance_collection::reminders_for_titles(firm_id).await?;
     if listed_only {
         let listed: HashSet<i64> = titles.iter().map(|title| title.id).collect();
         settlements.retain(|row| listed.contains(&row.title_id));
-        reminders.retain(|row| listed.contains(&row.title_id));
     }
-    Ok((settlements, reminders))
+    Ok(settlements)
+}
+
+/// Excludes reminders belonging to titles masked as restricted sealed cases.
+async fn visible_reminders(
+    firm_id: i64,
+    titles: &[finance::FinanceTitle],
+) -> laravel::Result<Vec<finance_collection::ReminderRow>> {
+    let mut reminders = finance_collection::reminders_for_titles(firm_id).await?;
+    reminders.retain(|reminder| {
+        titles
+            .iter()
+            .any(|t| t.id == reminder.title_id && t.case_reference.as_deref() != Some("Processo restrito"))
+    });
+    Ok(reminders)
 }
 
 /// Charge previews are only computed for receivables.

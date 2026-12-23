@@ -118,11 +118,36 @@ async fn assert_only_the_reimbursement(app: &Application, books: &Books, viewer:
     assert_eq!(listed(&filtered).0, [15_000]);
     assert_eq!(filtered["totals"]["open_cents"], "15000");
     assert_eq!(filtered["settlements"].as_array().expect("settlements").len(), 1);
+    assert_eq!(
+        reminded(&filtered),
+        [filtered["titles"][0]["id"].as_i64().expect("title")]
+    );
     let url = format!("{TITLES}.csv?kind=receber&legal_case_id={}", books.case_a);
     let response = app.get(url).acting_as(viewer).await;
     response.assert_ok();
     assert_eq!(response.text().trim().lines().count(), 2);
     Ok(())
+}
+
+/// A reminder a few days before the due date on every receivable.
+async fn remind_all(books: &Books) -> laravel::Result<()> {
+    let firm = books.firm.id;
+    let ids = query!("SELECT id FROM finance_titles WHERE firm_id={firm} AND kind='receber'")
+        .select_as::<(i64,)>()
+        .await?;
+    for (id,) in ids {
+        let channels = ["email".to_owned()];
+        finance_collection::save_reminders(firm, id, &[-3], &channels, "America/Sao_Paulo", books.admin.id).await?;
+    }
+    Ok(())
+}
+
+/// The titles whose reminders were sent to the page.
+fn reminded(props: &Value) -> Vec<i64> {
+    let rows = props["reminders"].as_array().expect("reminders");
+    rows.iter()
+        .map(|row| row["title_id"].as_i64().expect("title"))
+        .collect()
 }
 
 /// A shared title's total, less the visible case's part, would be the hidden case's amount.
@@ -132,10 +157,10 @@ async fn a_title_shared_with_a_hidden_case_is_left_out_of_a_case_filter(app: App
     let supervised = user("supervisionado").await?;
     grant(books.firm.id, supervised.id, "finance.view").await?;
     grant(books.firm.id, supervised.id, "exportar.dados").await?;
-    assert_eq!(
-        listed(&of_case(&app, &supervised, books.case_a).await?).0,
-        [15_000, 838_500]
-    );
+    remind_all(&books).await?;
+    let whole = of_case(&app, &supervised, books.case_a).await?;
+    assert_eq!(listed(&whole).0, [15_000, 838_500]);
+    assert_eq!(reminded(&whole).len(), 2);
 
     query!("UPDATE legal_cases SET confidentiality_level='confidencial' WHERE id={books.case_c}")
         .update()
