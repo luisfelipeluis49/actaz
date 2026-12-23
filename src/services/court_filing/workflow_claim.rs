@@ -11,8 +11,8 @@ use crate::models::{FilingPackage, User};
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, compute_manifest_sha256};
 use crate::services::court_filing::workflow_helpers::{
     check_revision, conflicting_protocol_sha256, insert_activity_tx, is_flagged_protocol_recovery,
-    load_preflight_attachments, lock_case_and_package_checking_blockers_tx, lock_package, parse_package_cnj_digits,
-    reject_submitting, reject_terminal,
+    load_preflight_attachments, lock_case_and_package_checking_blockers_tx, lock_package, normalized_protocol_key,
+    parse_package_cnj_digits, reject_submitting, reject_terminal,
 };
 use crate::services::court_filing::{FilingAttachmentSpec, FilingRequest, ManualReceiptInput};
 
@@ -42,20 +42,13 @@ async fn prepare_filing_request_tx(
     actor: &User,
     expected_revision: i64,
     channel: &'static str,
-    manual_receipt: Option<ManualReceiptInput>,
+    mut manual_receipt: Option<ManualReceiptInput>,
 ) -> laravel::Result<ClaimedSubmission> {
     let is_manual = channel == "manual";
-    let locked = if is_manual {
-        lock_package(tx, package.firm_id, package.id).await?
-    } else {
-        lock_case_and_package_checking_blockers_tx(tx, package.firm_id, package.legal_case_id, package.id).await?
-    };
-    let protocol_recovery = is_manual && is_flagged_protocol_recovery(&locked);
-    if !protocol_recovery {
-        reject_terminal(&locked)?;
+    let (locked, protocol_recovery) = lock_for_claim_tx(tx, package, expected_revision, is_manual).await?;
+    if is_manual && let Some(ref mut receipt) = manual_receipt {
+        reconcile_manual_protocol(&locked, receipt)?;
     }
-    reject_submitting(&locked)?;
-    check_revision(&locked, expected_revision)?;
     let (confirmed_by, confirmation_sha, cnj_digits, attachments) =
         verify_and_load_manifest_tx(tx, &locked, actor, is_manual, protocol_recovery).await?;
     let previous_status = locked.status.clone();
@@ -74,6 +67,45 @@ async fn prepare_filing_request_tx(
         previous_status,
         channel,
     })
+}
+
+async fn lock_for_claim_tx(
+    tx: &mut Transaction<'_>,
+    package: &FilingPackage,
+    expected_revision: i64,
+    is_manual: bool,
+) -> laravel::Result<(FilingPackage, bool)> {
+    let locked = if is_manual {
+        lock_package(tx, package.firm_id, package.id).await?
+    } else {
+        lock_case_and_package_checking_blockers_tx(tx, package.firm_id, package.legal_case_id, package.id).await?
+    };
+    let protocol_recovery = is_manual && is_flagged_protocol_recovery(&locked);
+    if !protocol_recovery {
+        reject_terminal(&locked)?;
+    }
+    reject_submitting(&locked)?;
+    check_revision(&locked, expected_revision)?;
+    Ok((locked, protocol_recovery))
+}
+
+/// Refuses a manual receipt whose protocol differs from the court protocol already saved on the
+/// package (comparing letters and digits only). When they match modulo formatting, replaces the
+/// typed string with the saved canonical value so package and `filing_proofs` always agree.
+fn reconcile_manual_protocol(locked: &FilingPackage, receipt: &mut ManualReceiptInput) -> laravel::Result<()> {
+    let Some(saved) = locked.protocol_number_text() else {
+        return Ok(());
+    };
+    if normalized_protocol_key(&saved) != normalized_protocol_key(&receipt.protocol_number) {
+        return Err(invalid(
+            "protocol_number",
+            &format!(
+                "Este pacote já possui o protocolo {saved} retornado pelo tribunal. Confira nos autos antes de registrar o comprovante."
+            ),
+        ));
+    }
+    receipt.protocol_number = saved;
+    Ok(())
 }
 
 async fn verify_and_load_manifest_tx(

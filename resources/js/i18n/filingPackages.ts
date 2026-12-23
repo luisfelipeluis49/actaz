@@ -310,6 +310,52 @@ export function mimeLabel(mime: string): string {
     return MIME_LABELS[mime] ?? mime;
 }
 
+const ATTEMPT_ERROR_LABELS: Record<string, string> = {
+    submitting_stalled_timeout: 'Envio interrompido por tempo excedido',
+    submit_timeout: 'Tempo esgotado aguardando resposta do tribunal',
+    timeout_after_submit: 'Tempo esgotado após o envio ao tribunal',
+    connection_lost_after_submit: 'Conexão perdida após o envio ao tribunal',
+    unreadable_court_reply: 'Resposta do tribunal ilegível',
+    court_reply_too_large: 'Resposta do tribunal acima do limite',
+    missing_protocol_number: 'Tribunal respondeu sem número de protocolo',
+    protocol_encrypt_failed: 'Falha ao proteger o número de protocolo',
+    invalid_court_timestamp: 'Data do protocolo retornada pelo tribunal inválida',
+    receipt_storage_failed_after_submit: 'Protocolo recebido, mas falhou ao salvar o comprovante',
+    finalize_filed_failed_after_submit: 'Protocolo recebido, mas falhou ao concluir o registro',
+    late_reply_after_sweep: 'Resposta tardia do tribunal registrada para conferência',
+    late_reply_on_filed_package: 'Resposta tardia com outro protocolo em pacote já protocolado',
+    late_reply_confirmed_filed_protocol: 'Tribunal confirmou tardiamente o protocolo já registrado',
+    captcha_or_block: 'Bloqueio ou CAPTCHA no portal do tribunal',
+    court_rate_limited: 'Limite de envios ao tribunal atingido',
+    channel_disabled: 'Canal de protocolo desabilitado',
+    unsupported_court_endpoint: 'Tribunal sem endpoint MNI homologado',
+    unverified_court_endpoint: 'Endpoint do tribunal não verificado',
+    missing_active_credential: 'Nenhum certificado ativo disponível',
+    unsupported_credential_kind: 'Tipo de certificado não suportado neste canal',
+    missing_cloud_credential_ref: 'Credencial A3 em nuvem sem referência cadastrada',
+    credential_decrypt_failed: 'Falha ao ler o certificado no cofre',
+    audit_log_failed: 'Falha ao registrar trilha de auditoria',
+    cloud_a3_unconfigured: 'Certificado A3 em nuvem não disponível',
+    mni_soap_fault: 'Erro retornado pelo serviço MNI do tribunal',
+    missing_receipt: 'Comprovante de protocolo ausente',
+    invalid_protocol_number: 'Número de protocolo inválido',
+    invalid_receipt_size: 'Comprovante acima do tamanho permitido',
+    invalid_receipt_mime: 'Formato de comprovante não suportado',
+    attachment_hash_mismatch: 'Anexo divergiu do hash confirmado',
+    a1_wrong_pin: 'Senha do certificado A1 incorreta',
+    a1_certificate_expired: 'Certificado A1 expirado',
+    a1_certificate_not_yet_valid: 'Certificado A1 ainda não vigente',
+    a1_not_icp_brasil: 'Certificado não pertence à cadeia ICP-Brasil',
+    a1_sign_failed: 'Falha ao assinar documento com certificado A1',
+    invalid_a1_certificate: 'Certificado A1 inválido',
+    invalid_mtls_identity: 'Falha ao montar identidade mTLS do certificado',
+};
+
+export function attemptErrorLabel(code: string | null | undefined): string {
+    if (!code) return filingText.unknown;
+    return ATTEMPT_ERROR_LABELS[code] ?? `Erro no protocolo (${code})`;
+}
+
 export function channelLabel(channel: string): string {
     if (channel === 'manual') return filingText.attempts.manual;
     if (channel === 'system') return filingText.attempts.system;

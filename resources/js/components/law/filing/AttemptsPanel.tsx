@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import {
+    attemptErrorLabel,
     attemptStatusLabels,
     channelLabel,
     formatDateTime,
@@ -45,7 +46,9 @@ function AttemptRow({ attempt }: { attempt: AttemptView }) {
             <TableCell>
                 <Badge tone={tone}>{attemptStatusLabels[attempt.status] ?? attempt.status}</Badge>
             </TableCell>
-            <TableCell className="font-mono text-xs">{attempt.error_code ?? t.unknown}</TableCell>
+            <TableCell className="text-xs" title={attempt.error_code ?? undefined}>
+                {attemptErrorLabel(attempt.error_code)}
+            </TableCell>
             <TableCell className="font-mono text-xs" title={attempt.receipt_sha256 ?? undefined}>
                 {shortSha(attempt.receipt_sha256)}
             </TableCell>

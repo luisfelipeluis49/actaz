@@ -111,6 +111,15 @@ pub(super) fn is_flagged_protocol_recovery(package: &FilingPackage) -> bool {
         && !matches!(package.status.as_str(), STATUS_FILED | STATUS_SUBMITTING)
 }
 
+/// Normalizes a protocol number to lowercase alphanumerics so formatting differences
+/// (spaces, dots, dashes, slashes, case) compare equal (#436).
+pub(super) fn normalized_protocol_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Computes the SHA-256 hex digest of a plaintext protocol number for audit logs (never logs plaintext).
 pub(super) fn protocol_sha256(plain: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -118,10 +127,10 @@ pub(super) fn protocol_sha256(plain: &str) -> String {
 }
 
 /// Returns `Some(sha256(incoming))` when `existing_plain` (decrypted from `Encrypted<String>`)
-/// holds a different protocol than `incoming_plain`.
+/// holds a different protocol than `incoming_plain` (ignoring spaces, punctuation, and case).
 pub(super) fn conflicting_protocol_sha256(existing_plain: Option<&String>, incoming_plain: &str) -> Option<String> {
     let existing = existing_plain?;
-    if existing.trim() == incoming_plain.trim() {
+    if normalized_protocol_key(existing) == normalized_protocol_key(incoming_plain) {
         return None;
     }
     Some(protocol_sha256(incoming_plain))

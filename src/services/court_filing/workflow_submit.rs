@@ -41,6 +41,7 @@ pub enum SubmitOutcome {
         package: FilingPackage,
         attempt: FilingAttempt,
         error_code: String,
+        matches_existing: bool,
     },
     Failed {
         package: FilingPackage,

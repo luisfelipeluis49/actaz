@@ -441,6 +441,38 @@ await test('review round 3: hides cancel with saved protocol, allows legacy canc
     assert.ok(Boolean($('[data-filing="court-check-form"]')));
     assert.match(text('[data-filing="bot-handoff"]') ?? '', /envio anterior não teve confirmação conclusiva/i);
     assert.doesNotMatch(text('[data-filing="bot-handoff"]') ?? '', /outro pacote/i);
+
+    // AttemptsPanel translates known error codes to pt-BR and formats unknown codes cleanly.
+    await renderShow(READY, {
+        bot_filing: noChannels,
+        attempts: [
+            {
+                id: 11,
+                filer_channel: 'pje_mni',
+                actor_user_id: ME,
+                actor_name: 'Ana Souza',
+                status: 'handoff_required',
+                error_code: 'late_reply_on_filed_package',
+                receipt_sha256: 'aabbccdd1122',
+                created_at: '2026-12-22T18:10:00Z',
+            },
+            {
+                id: 12,
+                filer_channel: 'pje_mni',
+                actor_user_id: ME,
+                actor_name: 'Ana Souza',
+                status: 'failed',
+                error_code: 'custom_tribunal_err_99',
+                receipt_sha256: null,
+                created_at: '2026-12-22T18:12:00Z',
+            },
+        ],
+    });
+    const knownRow = text('[data-attempt-id="11"]') ?? '';
+    assert.match(knownRow, /Resposta tardia com outro protocolo em pacote já protocolado/);
+    assert.doesNotMatch(knownRow, /late_reply_on_filed_package/);
+    const unknownRow = text('[data-attempt-id="12"]') ?? '';
+    assert.match(unknownRow, /Erro no protocolo \(custom_tribunal_err_99\)/);
 });
 
 await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {
