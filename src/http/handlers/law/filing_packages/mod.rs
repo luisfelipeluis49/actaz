@@ -10,7 +10,7 @@ use crate::models::filing_package::{
 };
 use crate::models::{FilingPackage, Firm, LegalCase, User};
 use crate::services::court_filing::checklist::profile_for_code;
-use crate::services::court_filing::{CLOUD_A3_AVAILABLE, ChannelCapabilitySource, runnable_channels_with_caps};
+use crate::services::court_filing::{ChannelCapabilitySource, runnable_channels_with_caps};
 
 mod read;
 mod write;
@@ -229,7 +229,7 @@ pub(super) async fn load_bot_filing(
     let preferred_channel = availability.channels.first().copied();
     Ok(BotFilingView {
         available_channels: availability.channels,
-        cloud_a3_available: CLOUD_A3_AVAILABLE,
+        cloud_a3_available: availability.cloud_a3_available,
         actor_credentials,
         preferred_channel,
         unavailable_reason: availability.unavailable_reason,

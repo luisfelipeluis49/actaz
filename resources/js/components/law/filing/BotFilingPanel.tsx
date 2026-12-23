@@ -6,7 +6,7 @@ import { FILING_BASE } from '../../../i18n/filingPackages';
 import { Badge, Button, FormField, Select } from '../../ui';
 import { choiceClass, InlineError, Notice, SectionCard } from '../../deadlines/surface';
 import type { ActorCredentialOption, BotFilingView, PackageDetail } from './types';
-import { canFile, type FilingAccess, isConfirmer, readyForReceipt } from './workflow';
+import { canFile, canRecordManualReceipt, type FilingAccess, isConfirmer, readyForReceipt } from './workflow';
 
 const t = credentialsText.bot;
 
@@ -143,18 +143,22 @@ function Gate({ pkg, access, bot, channels }: PanelProps & { bot: BotFilingView;
     return <BotForm pkg={pkg} bot={bot} channels={channels} />;
 }
 
-function handoffNoticeText(pkg: PackageDetail): string {
-    if (pkg.protocol_number) return t.protocolAlreadyReturned(pkg.protocol_number);
+function handoffNoticeText(pkg: PackageDetail, hasReceiptForm: boolean): string {
+    if (pkg.protocol_number) return t.protocolAlreadyReturned(pkg.protocol_number, hasReceiptForm);
+    if (pkg.handoff_requires_court_check || pkg.status === 'handoff_required') {
+        return hasReceiptForm ? t.handoffDescription : t.handoffDescriptionNoForm;
+    }
     if (pkg.case_unresolved_handoff) return t.caseUnresolvedHandoff;
-    return t.handoffDescription;
+    return hasReceiptForm ? t.handoffDescription : t.handoffDescriptionNoForm;
 }
 
 function CourtCheckGateCard({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
     const canClearAbsent = Boolean(pkg.handoff_requires_court_check) && !pkg.protocol_number && access.canManage;
+    const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard id="filing-bot" title={t.handoffTitle} className="space-y-4">
             <Notice tone="warning" data-filing="bot-handoff">
-                {handoffNoticeText(pkg)}
+                {handoffNoticeText(pkg, hasReceiptForm)}
             </Notice>
             {canClearAbsent && <CourtCheckForm pkg={pkg} />}
         </SectionCard>
@@ -187,10 +191,11 @@ export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
     if (hasPendingCourtCheck(pkg)) return <CourtCheckGateCard pkg={pkg} access={access} />;
     const channels = runnableChannels(bot);
     if (channels.length === 0 || bot.actor_credentials.length === 0) {
+        const hasReceiptForm = canRecordManualReceipt(pkg, access);
         return (
             <SectionCard id="filing-bot" title={t.assistedTitle}>
                 <Notice tone="info" data-filing="bot-disabled">
-                    {t.assistedDescription}
+                    {hasReceiptForm ? t.assistedDescription : t.assistedDescriptionNoForm}
                 </Notice>
             </SectionCard>
         );

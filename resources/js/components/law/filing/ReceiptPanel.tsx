@@ -9,8 +9,8 @@ import {
     awaitingDoubleCheck,
     canRecordManualReceipt,
     type FilingAccess,
+    isCancelledProtocolRecovery,
     isReviewer,
-    isTerminal,
     readyForManualReceipt,
 } from './workflow';
 
@@ -134,11 +134,19 @@ function FiledRecord({ pkg }: { pkg: PackageDetail }) {
     );
 }
 
-function Pending({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (!isTerminal(pkg.status) && pkg.protocol_number) {
+function Pending({
+    pkg,
+    access,
+    hasReceiptForm,
+}: {
+    pkg: PackageDetail;
+    access: FilingAccess;
+    hasReceiptForm: boolean;
+}) {
+    if (pkg.status !== 'filed' && pkg.protocol_number) {
         return (
             <Notice tone="warning" data-filing="handoff-protocol">
-                {t.receipt.savedProtocolNotice(pkg.protocol_number)}
+                {t.receipt.savedProtocolNotice(pkg.protocol_number, hasReceiptForm)}
             </Notice>
         );
     }
@@ -148,27 +156,32 @@ function Pending({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) 
     return null;
 }
 
-function receiptDescription(pkg: PackageDetail): string | undefined {
+function receiptDescription(pkg: PackageDetail, hasReceiptForm: boolean): string | undefined {
     if (pkg.status === 'filed') return undefined;
     if (pkg.status === 'submitting') return t.receipt.submittingDescription;
     if (pkg.status === 'handoff_required' || pkg.handoff_requires_court_check || pkg.case_unresolved_handoff) {
-        return t.receipt.handoffDescription;
+        return hasReceiptForm ? t.receipt.handoffDescription : t.receipt.handoffDescriptionNoForm;
     }
-    return t.receipt.description;
+    return hasReceiptForm ? t.receipt.description : t.receipt.descriptionNoForm;
 }
 
 /** Assisted filing: records the protocol number and receipt in the Vault (also directly after handoff). */
 export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (pkg.status === 'cancelled') return null;
+    if (pkg.status === 'cancelled' && !isCancelledProtocolRecovery(pkg)) return null;
+    const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard
             id="filing-receipt"
             title={t.receipt.title}
-            description={receiptDescription(pkg)}
+            description={receiptDescription(pkg, hasReceiptForm)}
             className="space-y-4"
         >
-            {pkg.status === 'filed' ? <FiledRecord pkg={pkg} /> : <Pending pkg={pkg} access={access} />}
-            {canRecordManualReceipt(pkg, access) && <ReceiptUploadForm pkg={pkg} />}
+            {pkg.status === 'filed' ? (
+                <FiledRecord pkg={pkg} />
+            ) : (
+                <Pending pkg={pkg} access={access} hasReceiptForm={hasReceiptForm} />
+            )}
+            {hasReceiptForm && <ReceiptUploadForm pkg={pkg} />}
         </SectionCard>
     );
 }

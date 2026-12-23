@@ -70,6 +70,7 @@ pub struct ChannelAvailability {
     pub channels: Vec<&'static str>,
     pub runnable_credentials: Vec<FilingCredential>,
     pub unavailable_reason: Option<&'static str>,
+    pub cloud_a3_available: bool,
 }
 
 pub fn is_pje_court_system(court_system: &str) -> bool {
@@ -135,6 +136,7 @@ pub fn evaluate_availability(
         channels: gate.channels,
         runnable_credentials,
         unavailable_reason: gate.unavailable_reason,
+        cloud_a3_available: caps.cloud_a3_available,
     }
 }
 
@@ -178,7 +180,7 @@ pub fn ensure_credential_runnable(
     availability: &ChannelAvailability,
     credential: &FilingCredential,
 ) -> laravel::Result<()> {
-    if credential.kind == KIND_CLOUD_A3 && !CLOUD_A3_AVAILABLE {
+    if credential.kind == KIND_CLOUD_A3 && !availability.cloud_a3_available {
         return Err(invalid(
             "credential_id",
             "Certificado A3 em nuvem ainda não está disponível porque exige conta em provedor credenciado.",
@@ -326,6 +328,7 @@ mod tests {
             channels: vec![PJE_MNI_CHANNEL],
             runnable_credentials: Vec::new(),
             unavailable_reason: None,
+            cloud_a3_available: false,
         };
         assert!(ensure_channel_runnable(&avail, PJE_BROWSER_CHANNEL).is_err());
         assert_eq!(

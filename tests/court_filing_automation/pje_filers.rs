@@ -12,8 +12,8 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use super::{
-    AutoFilingFixture, enroll_test_a1, enroll_test_cloud_a3, minimal_pdf, minimal_png, prepare_confirmed_package,
-    setup_fixture,
+    AutoFilingFixture, enroll_test_a1, enroll_test_cloud_a3, fixture_with_new_case, minimal_pdf, minimal_png,
+    prepare_confirmed_package, setup_fixture,
 };
 
 const MOCK_MNI_URL: &str = "https://mock-pje.example.test/pje/intercomunicacao";
@@ -107,8 +107,10 @@ async fn pje_browser_succeeds_and_strictly_hands_off_on_captcha_or_block(_app: A
     assert!(matches!(out1, SubmitOutcome::Filed { .. }));
     assert_evidence_and_usage_log(&fx, pkg1.id, "rpa_auth").await?;
 
-    assert_browser_handoff(&fx, BrowserFilingOutcome::CaptchaDetected, "Pacote Captcha").await?;
-    assert_browser_handoff(&fx, BrowserFilingOutcome::CourtBlocked, "Pacote Blocked").await
+    let fx_captcha = fixture_with_new_case(&fx, false).await?;
+    assert_browser_handoff(&fx_captcha, BrowserFilingOutcome::CaptchaDetected, "Pacote Captcha").await?;
+    let fx_blocked = fixture_with_new_case(&fx, false).await?;
+    assert_browser_handoff(&fx_blocked, BrowserFilingOutcome::CourtBlocked, "Pacote Blocked").await
 }
 
 #[laravel::test]
@@ -160,7 +162,8 @@ async fn post_send_unclear_mni_errors_become_handoff_required_never_retryable(
         (MniTransportError::RateLimited, "court_rate_limited"),
     ];
     for (err, expected_code) in unclear_errors {
-        assert_unclear_mni_error_hands_off(&fx, err, expected_code).await?;
+        let case_fx = fixture_with_new_case(&fx, false).await?;
+        assert_unclear_mni_error_hands_off(&case_fx, err, expected_code).await?;
     }
 
     let pre_send = pje_mni::map_transport_error(MniTransportError::PreSend {

@@ -161,16 +161,22 @@ const bot = {
     assistedTitle: 'Protocolo assistido',
     assistedDescription:
         'O protocolo automatizado não está disponível para este pacote no momento. Protocole a petição diretamente no portal do tribunal e registre o número do protocolo e o comprovante abaixo para arquivá-los no Cofre.',
+    assistedDescriptionNoForm:
+        'O protocolo automatizado não está disponível para este pacote no momento. Após confirmar o pacote, protocole a petição no portal do tribunal e registre o comprovante para arquivá-lo no Cofre.',
     handoffTitle: 'Conferência no tribunal necessária',
     handoffDescription:
         'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, registre o número e o comprovante abaixo.',
+    handoffDescriptionNoForm:
+        'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo.',
     submittingTitle: 'Protocolo em andamento',
     submittingDescription:
         'O envio está em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
     courtCheckBlocked:
-        'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre abaixo que o protocolo não consta nos autos para liberar novo envio automático.',
-    protocolAlreadyReturned: (protocol: string) =>
-        `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`,
+        'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre que o protocolo não consta nos autos para liberar novo envio automático.',
+    protocolAlreadyReturned: (protocol: string, hasReceiptForm: boolean) =>
+        hasReceiptForm
+            ? `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`
+            : `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo; não é possível declarar ausência de protocolo.`,
     caseUnresolvedHandoff:
         'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal: confira no tribunal antes de protocolar de novo.',
     courtCheckLabel: 'Confirmo que conferi os autos no portal do tribunal e o protocolo não consta',
