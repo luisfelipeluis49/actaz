@@ -1,8 +1,6 @@
-use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
 use crate::http::handlers::{erp, law};
-use crate::models::User;
 
 pub(super) fn routes(route: &mut Router) {
     publications(route);
@@ -143,14 +141,6 @@ fn publication_operations(route: &mut Router) {
 fn law_documents_routes_2(route: &mut Router) {
     law::document_requirements::routes(route);
     law::memory::routes(route);
-    route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
-        erp::module_placeholder(
-            u,
-            "law",
-            "faturamento",
-            "Finanças & Faturamento",
-            "Honorários, timesheets, despesas, faturas, boleto e PIX.",
-        )
-        .await
-    });
+    // Billing by case (#438)
+    route.get("/erp/juridico/faturamento", erp::case_billing::index);
 }

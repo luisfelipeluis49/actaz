@@ -57,9 +57,11 @@ mod apply_crm_retention;
 
 pub use apply_crm_retention::ApplyCrmRetention;
 
-// Collection reminders (#48)
+// Collection reminders (#48, #437)
+mod deliver_collection_outbox;
 mod sweep_collection_reminders;
 
+pub use deliver_collection_outbox::DeliverCollectionOutbox;
 pub use sweep_collection_reminders::SweepCollectionReminders;
 mod process_payment_webhooks;
 

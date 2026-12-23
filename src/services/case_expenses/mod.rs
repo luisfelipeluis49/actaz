@@ -13,7 +13,7 @@ mod write;
 mod write_cancel;
 
 pub use opponent::opponent_reimbursement;
-pub use queries::{has_active_payment_entry, list, list_unbilled_reimbursable, one};
+pub use queries::{has_active_payment_entry, list, list_unbilled_reimbursable, one, unbilled_reimbursable_by_case};
 pub use receipts::{
     delete_receipt, download_receipt, receipt_content_disposition, receipt_mime, receipt_size_valid, receipts,
     retry_receipt_storage_deletions, rotate_encrypted_fields, store_receipt,

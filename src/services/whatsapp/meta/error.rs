@@ -28,6 +28,7 @@ pub enum WhatsappErrorKind {
     },
     NetworkDisabled,
     Transport,
+    Timeout,
     MediaTooLarge,
     ApiError {
         status: u16,
@@ -43,6 +44,11 @@ pub struct WhatsappError {
 
 impl WhatsappError {
     pub fn from_graph_error(status: u16, code: Option<i64>, message: String) -> Self {
+        if (500..=599).contains(&status) {
+            return Self {
+                kind: WhatsappErrorKind::ApiError { status, code, message },
+            };
+        }
         let kind = match code {
             Some(130429) => WhatsappErrorKind::RateLimited {
                 code: 130429,
@@ -69,6 +75,16 @@ impl WhatsappError {
             self.kind,
             WhatsappErrorKind::RateLimited { .. } | WhatsappErrorKind::Transport
         )
+    }
+
+    /// True when the request may already have reached Meta and the delivery outcome is unknown
+    /// (client/read timeout or Meta 5xx response).
+    pub fn is_unconfirmed(&self) -> bool {
+        match self.kind {
+            WhatsappErrorKind::Timeout => true,
+            WhatsappErrorKind::ApiError { status, .. } => (500..=599).contains(&status),
+            _ => false,
+        }
     }
 
     pub fn backoff_seconds(&self, attempt: u32) -> u64 {
@@ -101,6 +117,7 @@ impl fmt::Display for WhatsappError {
                 write!(f, "WhatsApp network transport is disabled in testing")
             }
             WhatsappErrorKind::Transport => write!(f, "WhatsApp HTTP transport error"),
+            WhatsappErrorKind::Timeout => write!(f, "WhatsApp HTTP request timed out with unconfirmed outcome"),
             WhatsappErrorKind::MediaTooLarge => write!(f, "Media exceeds maximum allowed size"),
             WhatsappErrorKind::ApiError { status, code, message } => {
                 write!(f, "WhatsApp Graph API error {status} ({code:?}): {message}")

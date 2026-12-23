@@ -62,14 +62,23 @@ export function Notice({
     return (
         <div
             {...rest}
-            className={cn('flex items-start gap-3 rounded-card border px-4 py-3 text-sm', TONES[tone], className)}
+            className={cn(
+                'flex flex-wrap items-start gap-3 rounded-card border px-4 py-3 text-sm sm:flex-nowrap',
+                TONES[tone],
+                className,
+            )}
         >
             {tone !== 'neutral' && <Mark tone={tone} />}
             <div className="min-w-0 flex-1">
                 {title && <Title className="font-semibold">{title}</Title>}
                 {children}
             </div>
-            {action && <div className="shrink-0">{action}</div>}
+            {/* On a phone the action takes a line of its own, under the words, so they keep the full width. */}
+            {action && (
+                <div className={cn('shrink-0 max-sm:basis-full', tone !== 'neutral' && 'max-sm:pl-[1.875rem]')}>
+                    {action}
+                </div>
+            )}
         </div>
     );
 }

@@ -159,6 +159,12 @@ fn schedule_finance_and_portal(schedule: &mut Schedule) {
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
     schedule
+        .job(crate::jobs::DeliverCollectionOutbox::default())
+        .name("finance.collection_outbox.deliver")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(10));
+    schedule
         .job(crate::jobs::ProcessPaymentWebhooks)
         .name("payments.webhooks.process")
         .every_minute()
@@ -174,6 +180,10 @@ fn schedule_finance_and_portal(schedule: &mut Schedule) {
         .hourly()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    schedule_portal_and_webhooks(schedule);
+}
+
+fn schedule_portal_and_webhooks(schedule: &mut Schedule) {
     schedule
         .job(crate::jobs::SweepPortal)
         .name("portal.sweep")

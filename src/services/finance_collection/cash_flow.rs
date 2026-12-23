@@ -7,6 +7,8 @@ use laravel::time::civil::{Date, Weekday};
 use laravel::time::{Dates, ToSpan};
 use serde::Serialize;
 
+use crate::services::finance;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CashFlowRow {
     pub period: String,
@@ -74,7 +76,6 @@ struct StoredAgingRow {
     client_name: Option<String>,
     due_on: String,
     overdue_days: i64,
-    bucket: String,
     outstanding_cents: String,
     description: Encrypted<String>,
     legal_case_id: Option<i64>,
@@ -107,12 +108,13 @@ async fn load_flow_entries(
     account_id: Option<i64>,
     personal_allowed: bool,
 ) -> laravel::Result<Vec<FlowEntry>> {
+    let outside = finance::OUTSIDE_FORECAST.to_vec();
     db::query!(
         "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
         FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
-          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+          AND c.nature NOT IN ({...outside})
           AND (c.nature <> 'despesa_pessoal' OR {personal_allowed})"
     )
     .select_as::<FlowEntry>()
@@ -125,19 +127,20 @@ async fn load_flow_titles(
     until: &str,
     account_id: Option<i64>,
 ) -> laravel::Result<Vec<FlowTitle>> {
+    let outside = finance::OUTSIDE_FORECAST.to_vec();
     db::query!("SELECT t.id,t.amount_cents,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS paid_cents,
         t.kind,t.due_on::text AS due_on,t.status,c.nature,c.code AS category_code
         FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
         WHERE t.firm_id={firm_id} AND t.due_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR t.default_account_id={account_id})
-          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+          AND c.nature NOT IN ({...outside})
         GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
         .select_as::<FlowTitle>().await
 }
 
-/// Opening balance of the selected accounts, excluding money held for third parties.
-async fn current_account_balance(firm_id: i64, account_id: Option<i64>) -> laravel::Result<i128> {
+/// Current balance of the selected accounts, excluding money held for third parties.
+pub async fn current_account_balance(firm_id: i64, account_id: Option<i64>) -> laravel::Result<i128> {
     let balance = db::query!(
         "SELECT COALESCE(sum(CASE WHEN a.kind='transitoria_terceiros' THEN 0
                 ELSE b.balance_cents-COALESCE(held.balance_cents,0) END),0)::text
@@ -265,11 +268,41 @@ fn period_key(date: Date, grouping: &str) -> String {
     }
 }
 
+/// The delinquency range of a title this many days overdue.
+pub fn aging_bucket(overdue_days: i64) -> &'static str {
+    match overdue_days {
+        ..=30 => "1–30",
+        31..=60 => "31–60",
+        61..=90 => "61–90",
+        _ => ">90",
+    }
+}
+
+/// What [`aging`] adds up to in each range, in one query that reads no description.
+pub async fn aging_totals(firm_id: i64, today: Date) -> laravel::Result<BTreeMap<&'static str, i64>> {
+    let days = db::query!(
+        "SELECT o.overdue_days, sum(o.outstanding_cents)::bigint
+         FROM (
+             SELECT ({today}::date-t.due_on)::bigint AS overdue_days, t.amount_cents - COALESCE((
+                 SELECT sum(s.principal_cents) FROM finance_title_settlements s
+                 WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL
+             ), 0) AS outstanding_cents
+             FROM finance_titles t
+             WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on<{today}::date
+         ) o GROUP BY o.overdue_days"
+    )
+    .select_as::<(i64, i64)>()
+    .await?;
+    let mut totals = BTreeMap::new();
+    for (overdue_days, cents) in days {
+        *totals.entry(aging_bucket(overdue_days)).or_insert(0) += cents;
+    }
+    Ok(totals)
+}
+
 pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> {
     let rows = db::query!("SELECT t.id AS title_id,l.contact_id,c.name AS client_name,t.due_on::text AS due_on,
         ({today}::date-t.due_on)::bigint AS overdue_days,
-        CASE WHEN ({today}::date-t.due_on) <= 30 THEN '1–30' WHEN ({today}::date-t.due_on) <= 60 THEN '31–60'
-             WHEN ({today}::date-t.due_on) <= 90 THEN '61–90' ELSE '>90' END AS bucket,
         (t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents,
         t.description,l.legal_case_id
         FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
@@ -286,7 +319,7 @@ pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> 
             client_name: row.client_name.or_else(|| Some("Sem cliente vinculado".into())),
             due_on: row.due_on,
             overdue_days: row.overdue_days,
-            bucket: row.bucket,
+            bucket: aging_bucket(row.overdue_days).to_owned(),
             outstanding_cents: row.outstanding_cents,
             description: row.description.as_str().to_owned(),
             case_reference: None,

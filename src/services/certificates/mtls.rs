@@ -16,9 +16,8 @@ const PEM_LINE_WIDTH: usize = 64;
 ///
 /// Encodes the intermediate PEM buffer into an exact-sized `SecretBytes` (zero reallocations)
 /// using a `SecretBytes` scratch buffer for the private-key base64 so ActaZ's own intermediate
-/// buffers are volatile-wiped on drop before return. Note: the private key copy parsed inside
-/// `reqwest::Identity` / `rustls` lives inside the HTTP client for the client's lifetime and
-/// is not explicitly zeroized by `rustls-pki-types` on drop (see ADR 0086).
+/// buffers are volatile-wiped on drop before return. Note: upstream decode buffers and the
+/// private-key copy inside `reqwest::Identity` / `rustls` are not wiped (see ADR 0086).
 pub fn build_reqwest_identity(cert: &LoadedA1Certificate) -> Result<reqwest::Identity, CertificateError> {
     let pem = build_identity_pem(cert)?;
     reqwest::Identity::from_pem(pem.as_slice()).map_err(|_| CertificateError::TlsIdentityFailed)

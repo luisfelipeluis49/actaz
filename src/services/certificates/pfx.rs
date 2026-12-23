@@ -1,15 +1,18 @@
 //! Pure-Rust PKCS#12 (`.pfx`/`.p12`) loader for ICP-Brasil A1 certificates (#439, #436).
 //!
-//! Validates readable KDF algorithms and iteration budgets before deriving keys, enforces a
-//! 64 KiB file cap and a 1-at-a-time per-process semaphore on `open_async`, verifies private-key
-//! to leaf-SPKI match, X.509 v3 shape, owner CPF/CNPJ, and validity dates. Chain trust and
-//! revocation are checked by the receiving tax authority or court portal.
+//! Enforces a 64 KiB pre-queue file cap, a bounded waiter queue (`MAX_PFX_WAITERS`), and a
+//! 1-at-a-time owned semaphore permit held inside `spawn_blocking` for the full decode even if
+//! the caller future is cancelled. Decodes PKCS#12 in a single pass with a strict bag allowlist
+//! and one cumulative KDF iteration budget, then verifies private-key-to-leaf-SPKI match,
+//! issuer->subject chain order (omitting unrelated certificates), X.509 v3 shape, owner
+//! CPF/CNPJ, and validity dates. Chain trust and revocation are checked by the receiving tax
+//! authority or court portal.
 
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use laravel::time::Timestamp;
-use p12_keystore::Pkcs12Archive;
-use p12_keystore::error::Error as P12Error;
 use pkcs8::{DecodePrivateKey, EncodePublicKey};
 use rsa::PrivateKey as RsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -19,15 +22,69 @@ use sha2::Sha256;
 use tokio::sync::Semaphore;
 
 use super::error::CertificateError;
-use super::icp_brasil::{CertificateInfo, extract_spki_der, is_ca_certificate, parse_icp_brasil_certificate};
-use super::pfx_guard::validate_before_kdf;
+use super::icp_brasil::{
+    CertificateInfo, extract_spki_der, is_ca_certificate, order_certificate_chain, parse_icp_brasil_certificate,
+};
+use super::pfx_decode::decode_pkcs12_single_pass;
 use super::secret::SecretBytes;
 
 /// Maximum accepted `.pfx`/`.p12` input size (64 KiB) to bound PBKDF2/ASN.1 CPU work.
 pub const MAX_PFX_BYTES: usize = 64 * 1024;
+/// Maximum concurrent callers allowed to wait for the single PFX decode slot before returning `Busy`.
+pub const MAX_PFX_WAITERS: usize = 8;
 
-/// Serializes PKCS#12 openings to one at a time per process so concurrent uploads cannot stack KDF CPU/memory.
-static PFX_OPEN_GATE: Semaphore = Semaphore::const_new(1);
+/// Process-level gate serializing PKCS#12 KDF work to one decode at a time with bounded waiters.
+pub struct PfxOpenGate {
+    semaphore: Arc<Semaphore>,
+    waiters: AtomicUsize,
+    max_waiters: usize,
+}
+
+impl PfxOpenGate {
+    pub fn new(max_waiters: usize) -> Self {
+        Self {
+            semaphore: Arc::new(Semaphore::new(1)),
+            waiters: AtomicUsize::new(0),
+            max_waiters,
+        }
+    }
+
+    /// Returns true while the single PFX opening permit is currently held.
+    pub fn is_busy(&self) -> bool {
+        self.semaphore.available_permits() == 0
+    }
+
+    fn try_enter_waiter(&self) -> Result<WaiterGuard<'_>, CertificateError> {
+        let mut current = self.waiters.load(Ordering::Acquire);
+        loop {
+            if current >= self.max_waiters {
+                return Err(CertificateError::Busy);
+            }
+            match self
+                .waiters
+                .compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Ok(WaiterGuard { counter: &self.waiters }),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+fn default_open_gate() -> &'static PfxOpenGate {
+    static GATE: OnceLock<PfxOpenGate> = OnceLock::new();
+    GATE.get_or_init(|| PfxOpenGate::new(MAX_PFX_WAITERS))
+}
+
+struct WaiterGuard<'a> {
+    counter: &'a AtomicUsize,
+}
+
+impl Drop for WaiterGuard<'_> {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::Release);
+    }
+}
 
 /// Unlocked ICP-Brasil A1 certificate ready for mTLS identity construction and signing.
 ///
@@ -49,16 +106,34 @@ impl fmt::Debug for LoadedA1Certificate {
 
 impl LoadedA1Certificate {
     /// Opens an A1 `.pfx`/`.p12` archive on Tokio's blocking pool, serialized one at a time per process.
+    ///
+    /// Size limits are checked before entering the queue, excess waiters fail fast with `Busy`,
+    /// and the owned semaphore permit is moved into `spawn_blocking` so cancelling the caller
+    /// future never releases the permit while CPU work is still running.
     pub async fn open_async(
         pfx_bytes: SecretBytes,
         password: SecretBytes,
         now: Timestamp,
     ) -> Result<Self, CertificateError> {
-        let _permit = PFX_OPEN_GATE
-            .acquire()
+        Self::open_async_with_gate(default_open_gate(), pfx_bytes, password, now).await
+    }
+
+    /// Same as `open_async` against an explicit `PfxOpenGate` (for isolated concurrency tests).
+    pub async fn open_async_with_gate(
+        gate: &PfxOpenGate,
+        pfx_bytes: SecretBytes,
+        password: SecretBytes,
+        now: Timestamp,
+    ) -> Result<Self, CertificateError> {
+        check_pfx_size(pfx_bytes.as_slice())?;
+        let waiter = gate.try_enter_waiter()?;
+        let permit = Arc::clone(&gate.semaphore)
+            .acquire_owned()
             .await
-            .map_err(|_| CertificateError::MalformedPfx)?;
+            .map_err(|_| CertificateError::Busy)?;
+        drop(waiter);
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let pin = password.as_str().map_err(|_| CertificateError::WrongPassword)?;
             Self::open_sync(pfx_bytes.as_slice(), pin, now)
         })
@@ -73,15 +148,7 @@ impl LoadedA1Certificate {
     }
 
     fn open_ignoring_validity(pfx_bytes: &[u8], password: &str) -> Result<Self, CertificateError> {
-        if pfx_bytes.is_empty() {
-            return Err(CertificateError::MalformedPfx);
-        }
-        if pfx_bytes.len() > MAX_PFX_BYTES {
-            return Err(CertificateError::PfxTooLarge {
-                max_bytes: MAX_PFX_BYTES,
-            });
-        }
-        validate_before_kdf(pfx_bytes)?;
+        check_pfx_size(pfx_bytes)?;
         let extracted = extract_key_and_chain(pfx_bytes, password)?;
         verify_rsa_key_matches_leaf(&extracted.key_der, &extracted.leaf_der)?;
         let info = parse_icp_brasil_certificate(extracted.leaf_der, extracted.chain_der)?;
@@ -116,6 +183,18 @@ impl LoadedA1Certificate {
     }
 }
 
+fn check_pfx_size(pfx_bytes: &[u8]) -> Result<(), CertificateError> {
+    if pfx_bytes.is_empty() {
+        return Err(CertificateError::MalformedPfx);
+    }
+    if pfx_bytes.len() > MAX_PFX_BYTES {
+        return Err(CertificateError::PfxTooLarge {
+            max_bytes: MAX_PFX_BYTES,
+        });
+    }
+    Ok(())
+}
+
 fn rsa_public_spki_der(key_der: &SecretBytes) -> Result<Vec<u8>, CertificateError> {
     let key = RsaPrivateKey::from_pkcs8_der(key_der.as_slice()).map_err(|_| CertificateError::UnsupportedKeyType)?;
     key.to_public_key()
@@ -139,41 +218,28 @@ struct ExtractedKeyChain {
     chain_der: Vec<Vec<u8>>,
 }
 
-/// Decodes the PKCS#12 archive once (no fallback re-decode) and pairs the private key with its matching leaf cert.
 fn extract_key_and_chain(pfx_bytes: &[u8], password: &str) -> Result<ExtractedKeyChain, CertificateError> {
-    let archive = Pkcs12Archive::from_pkcs12(pfx_bytes, password).map_err(map_p12_error)?;
-    let key_bag = archive
+    let mut decoded = decode_pkcs12_single_pass(pfx_bytes, password)?;
+    let key_der = decoded
         .keys
         .into_iter()
         .next()
         .ok_or(CertificateError::MissingKeyPair)?;
-    let key_der = SecretBytes::from_slice(key_bag.key.as_der());
     let key_spki = rsa_public_spki_der(&key_der)?;
-    let mut certs: Vec<Vec<u8>> = archive
-        .certs
-        .into_iter()
-        .map(|bag| bag.cert.as_der().to_vec())
-        .collect();
-    if certs.is_empty() {
+    if decoded.certs.is_empty() {
         return Err(CertificateError::MissingKeyPair);
     }
-    let leaf_pos = certs
+    let leaf_pos = decoded
+        .certs
         .iter()
         .position(|der| extract_spki_der(der).is_ok_and(|spki| spki == key_spki))
-        .or_else(|| certs.iter().position(|der| !is_ca_certificate(der)))
+        .or_else(|| decoded.certs.iter().position(|der| !is_ca_certificate(der)))
         .unwrap_or(0);
-    let leaf_der = certs.remove(leaf_pos);
+    let leaf_der = decoded.certs.remove(leaf_pos);
+    let chain_der = order_certificate_chain(&leaf_der, decoded.certs);
     Ok(ExtractedKeyChain {
         key_der,
         leaf_der,
-        chain_der: certs,
+        chain_der,
     })
-}
-
-fn map_p12_error(err: P12Error) -> CertificateError {
-    match err {
-        P12Error::MacError(_) | P12Error::Pkcs5Error(_) | P12Error::UnpadError => CertificateError::WrongPassword,
-        P12Error::InvalidPrivateKey => CertificateError::UnsupportedKeyType,
-        _ => CertificateError::MalformedPfx,
-    }
 }
