@@ -167,7 +167,7 @@ fn ensure_court_check_allowed(
 
 fn validate_discard_reason(reason: Option<&str>) -> laravel::Result<()> {
     let len = reason.map(|r| r.chars().count()).unwrap_or(0);
-    if len < MIN_DISCARD_REASON_CHARS || len > MAX_DISCARD_REASON_CHARS {
+    if !(MIN_DISCARD_REASON_CHARS..=MAX_DISCARD_REASON_CHARS).contains(&len) {
         return Err(invalid(
             "reason",
             "Informe a justificativa por escrito (entre 5 e 500 caracteres) para descartar o número não confirmado após conferir nos autos.",

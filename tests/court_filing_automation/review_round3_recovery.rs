@@ -9,7 +9,7 @@ use app::services::court_filing::{
     BoxFuture, ChannelCapabilities, ChannelCapabilitySource, CourtFiler, CourtFilerError, FilingRequest,
     FilingSubmissionResult, ManualCourtFiler, ManualReceiptInput, PJE_MNI_CHANNEL, ReceiptStorage, SubmitOutcome,
     VaultReceiptStorage, confirm_package, ensure_credential_runnable, evaluate_availability,
-    record_handoff_court_check, submit_filing, submit_filing_with_storage,
+    record_handoff_court_check, record_handoff_court_check_with_reason, submit_filing, submit_filing_with_storage,
 };
 use laravel::db;
 use laravel::model::create;
@@ -214,11 +214,23 @@ async fn assert_storage_timeout_handoff(
     assert_eq!(error_code, "receipt_storage_failed_after_submit");
     assert!(handed.handoff_requires_court_check);
     assert_eq!(handed.protocol_number_text().as_deref(), Some(expected_proto));
-    assert!(
-        record_handoff_court_check(&handed, lawyer, handed.revision, true)
-            .await
-            .is_err()
-    );
+    assert_confirmed_protocol_cannot_be_discarded(&handed, lawyer, expected_proto).await
+}
+
+/// A number the court confirmed stays, even when the lawyer writes a valid reason (#457).
+async fn assert_confirmed_protocol_cannot_be_discarded(
+    handed: &FilingPackage,
+    lawyer: &User,
+    expected_proto: &str,
+) -> laravel::Result<()> {
+    assert!(!handed.protocol_unconfirmed);
+    for reason in [None, Some("Conferido no PJe: não há protocolo nos autos.")] {
+        let refused = record_handoff_court_check_with_reason(handed, lawyer, handed.revision, true, reason).await;
+        assert!(refused.is_err(), "a confirmed protocol must never be discarded");
+    }
+    let kept = FilingPackage::find_or_fail(handed.id).await?;
+    assert!(kept.handoff_requires_court_check);
+    assert_eq!(kept.protocol_number_text().as_deref(), Some(expected_proto));
     Ok(())
 }
 

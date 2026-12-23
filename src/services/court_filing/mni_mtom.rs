@@ -302,12 +302,14 @@ fn try_decode_utf16(bytes: &[u8], charset: Option<&str>) -> Option<String> {
         return None;
     };
     let units: Vec<u16> = slice
-        .chunks_exact(2)
-        .map(|pair| {
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| {
             if is_le {
-                u16::from_le_bytes([pair[0], pair[1]])
+                u16::from_le_bytes(pair)
             } else {
-                u16::from_be_bytes([pair[0], pair[1]])
+                u16::from_be_bytes(pair)
             }
         })
         .collect();
