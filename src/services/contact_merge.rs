@@ -344,9 +344,11 @@ async fn move_finance_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Mo
         .scalar::<i64>()
         .await?
         .unwrap_or(0);
-    tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by,updated_at)
-            SELECT firm_id,$3,document_kind,document_encrypted,updated_by,now() FROM finance_contact_documents
-            WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO NOTHING")
+    tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,address_encrypted,personal_use,updated_by,updated_at)
+            SELECT firm_id,$3,document_kind,document_encrypted,address_encrypted,personal_use,updated_by,now() FROM finance_contact_documents
+            WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO UPDATE
+            SET address_encrypted=COALESCE(finance_contact_documents.address_encrypted,EXCLUDED.address_encrypted),
+                personal_use=COALESCE(finance_contact_documents.personal_use,EXCLUDED.personal_use)")
         .bind(firm_id).bind(source_id).bind(target_id).insert().await?;
     tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
         .bind(firm_id)

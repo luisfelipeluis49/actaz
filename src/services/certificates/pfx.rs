@@ -17,7 +17,6 @@ use pkcs8::{DecodePrivateKey, EncodePublicKey};
 use rsa::PrivateKey as RsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::signature::{SignatureEncoding, Signer};
-use sha1::Sha1;
 use sha2::Sha256;
 use tokio::sync::Semaphore;
 
@@ -171,14 +170,6 @@ impl LoadedA1Certificate {
         let key = RsaPrivateKey::from_pkcs8_der(self.private_key_pkcs8.as_slice())
             .map_err(|_| CertificateError::UnsupportedKeyType)?;
         let signing_key = SigningKey::<Sha256>::new(key);
-        Ok(signing_key.sign(data).to_bytes().into_vec())
-    }
-
-    /// Signs `data` with RSASSA-PKCS1-v1_5 and SHA-1 (for legacy municipal specs such as São Paulo).
-    pub(crate) fn sign_rsa_sha1(&self, data: &[u8]) -> Result<Vec<u8>, CertificateError> {
-        let key = RsaPrivateKey::from_pkcs8_der(self.private_key_pkcs8.as_slice())
-            .map_err(|_| CertificateError::UnsupportedKeyType)?;
-        let signing_key = SigningKey::<Sha1>::new(key);
         Ok(signing_key.sign(data).to_bytes().into_vec())
     }
 }

@@ -5,18 +5,18 @@ use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 use crate::services::certificates::LoadedA1Certificate;
 
+use super::contract::ExpectedNoteIdentity;
 use super::custody::{ACTION_NFSE_CANCEL, ACTION_NFSE_QUERY, load_firm_certificate_for_cnpj};
-use super::errors::explain_rejection;
 use super::issuance::{best_effort_usage_log, current_sao_paulo_iso, verify_and_finalize_authorized};
 use super::issuance_cancel::{
     begin_cancellation, claim_stale_cancellation_retry, keep_cancelling_after_not_found, mark_cancelled,
     revert_cancellation_to_authorized,
 };
-use super::issuance_finalize::{mark_not_found, repair_invoice_mirror, touch_last_checked};
+use super::issuance_finalize::repair_invoice_mirror;
 use super::issuance_queries::{
     StoredDocRow, find_out_of_sync_authorized_doc, load_authorized_doc_for_cancel, load_reconcilable_doc,
 };
-use super::note_verify::ExpectedNoteIdentity;
+use super::issuance_unsettled::{mark_not_found, note_unclear_lookup, touch_last_checked};
 use super::preview::{NfseDocumentSummary, load_doc_summary_by_id};
 use super::provider::{
     CancelNfseOutcome, CancelNfseRequest, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
@@ -101,7 +101,7 @@ async fn reconcile_uncertain_emit(ctx: &ActionCtx<'_>, doc: &StoredDocRow) -> la
         })
         .await;
     let outcome = if res.is_ok() { "ok" } else { "error" };
-    let save_res = apply_query_outcome(ctx.firm_id, ctx.invoice_id, ctx.actor_id, doc, res).await;
+    let save_res = apply_query_outcome(ctx, doc, res).await;
     best_effort_usage_log(
         ctx.firm_id,
         Some(ctx.cert_id),
@@ -120,13 +120,12 @@ fn expected_from_doc(doc: &StoredDocRow) -> ExpectedNoteIdentity<'_> {
         issuer_cnpj: &doc.issuer_cnpj,
         taker_document_digits: doc.taker_document_encrypted.as_ref().map(|v| v.as_str()),
         service_gross_cents: doc.service_gross_cents,
+        signed_request_xml: doc.dps_xml_encrypted.as_ref().map(|v| v.as_str()),
     }
 }
 
 async fn apply_query_outcome(
-    firm_id: i64,
-    invoice_id: i64,
-    actor_id: i64,
+    ctx: &ActionCtx<'_>,
     doc: &StoredDocRow,
     res: Result<QueryDpsOutcome, NfseTransportError>,
 ) -> laravel::Result<()> {
@@ -134,19 +133,33 @@ async fn apply_query_outcome(
         Ok(QueryDpsOutcome::Found(note)) => {
             let expected = expected_from_doc(doc);
             verify_and_finalize_authorized(
-                firm_id,
-                invoice_id,
+                ctx.firm_id,
+                ctx.invoice_id,
                 doc.id,
                 doc.revision,
                 &doc.environment,
-                actor_id,
+                ctx.actor_id,
                 &expected,
                 &note,
+                ctx.provider,
             )
             .await
         }
-        Ok(QueryDpsOutcome::NotFound) => mark_not_found(firm_id, doc.id, doc.revision, actor_id).await,
-        Err(_) => touch_last_checked(firm_id, doc.id, doc.revision).await,
+        Ok(QueryDpsOutcome::NotFound) => {
+            mark_not_found(
+                ctx.firm_id,
+                doc.id,
+                doc.revision,
+                ctx.actor_id,
+                &doc.environment,
+                ctx.provider,
+            )
+            .await
+        }
+        Err(NfseTransportError::UnclearReply { code, message }) => {
+            note_unclear_lookup(ctx.firm_id, doc.id, doc.revision, &code, &message).await
+        }
+        Err(_) => touch_last_checked(ctx.firm_id, doc.id, doc.revision).await,
     }
 }
 
@@ -158,6 +171,7 @@ async fn query_cancel_events_with_log(
         .provider
         .query_cancellation_event(QueryCancellationRequest {
             environment: NfseEnvironment::from_db(&doc.environment),
+            dps_id: &doc.dps_id,
             access_key: doc.access_key.as_deref(),
             nfse_number: doc.nfse_number.as_deref(),
             issuer_cnpj: &doc.issuer_cnpj,
@@ -194,7 +208,8 @@ async fn reconcile_pending_cancel(ctx: &ActionCtx<'_>, doc: &StoredDocRow) -> la
             .await
         }
         Ok(QueryCancellationOutcome::NotFound) => {
-            keep_cancelling_after_not_found(ctx.firm_id, doc.id, doc.revision).await
+            let text = ctx.provider.texts().cancellation_not_found;
+            keep_cancelling_after_not_found(ctx.firm_id, doc.id, doc.revision, text).await
         }
         Err(_) => touch_last_checked(ctx.firm_id, doc.id, doc.revision).await,
     }
@@ -305,6 +320,7 @@ async fn send_cancel_request(
     ctx.provider
         .cancel_nfse(CancelNfseRequest {
             environment: NfseEnvironment::from_db(&doc.environment),
+            dps_id: &doc.dps_id,
             access_key: doc.access_key.as_deref(),
             nfse_number: doc.nfse_number.as_deref(),
             issuer_cnpj: &doc.issuer_cnpj,
@@ -373,7 +389,7 @@ async fn verify_rejection_against_events(
         Err(_) => touch_last_checked(ctx.firm_id, doc.id, cancel_rev).await,
         Ok(QueryCancellationOutcome::NotFound) => {
             revert_cancellation_to_authorized(ctx.firm_id, doc.id, cancel_rev).await?;
-            let plain = explain_rejection(code, message);
+            let plain = ctx.provider.explain_rejection(code, message);
             let msg = format!("{} ({}) — {}", plain.message, plain.code, plain.guidance);
             Err(invalid("reason_text", &msg))
         }

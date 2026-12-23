@@ -1,5 +1,5 @@
 //! Document summary queries, badge labels, encrypted authorized XML download, and XML-sourced
-//! DANFSe view assembly for `nfse_documents` (#439, ADR 0086).
+//! printable document assembly for `nfse_documents` (#439, ADR 0086).
 
 use std::collections::BTreeMap;
 
@@ -7,9 +7,10 @@ use laravel::crypt::Encrypted;
 use laravel::db;
 use serde::Serialize;
 
-use super::danfse::DanfseView;
+use crate::services::pdf::Document;
+
+use super::contract::PrintableSource;
 use super::issuance_queries::STALE_INFLIGHT_SECS;
-use super::note_verify::parse_danfse_from_authorized_xml;
 use super::preview::load_invoice_any_issued;
 
 /// User-facing pt-BR label for every `nfse_documents.status`, matching the UI badges in `invoicing.ts`.
@@ -181,8 +182,9 @@ pub async fn authorized_xml_for_invoice(firm_id: i64, invoice_id: i64) -> larave
     Ok(row.and_then(|(label, xml)| xml.map(|val| (label, val.as_str().to_owned()))))
 }
 
-/// Loads all fields needed to render the printable DANFSe directly from the stored authorized XML (M5).
-pub async fn danfse_view_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<DanfseView> {
+/// Builds the client's printable document from the stored authorized XML, laid out by the provider
+/// that issued the note (M5).
+pub async fn printable_document_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<Document> {
     let inv = load_invoice_any_issued(firm_id, invoice_id).await?;
     let doc = latest_doc_for_invoice(firm_id, invoice_id)
         .await?
@@ -191,7 +193,20 @@ pub async fn danfse_view_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::
     let xml = load_authorized_xml_by_doc_id(firm_id, doc.id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    parse_danfse_from_authorized_xml(&xml, &doc, &inv.firm_name, &inv.client_name).map_err(|_| laravel::abort(500))
+    let provider = super::resolve_provider_by_code(firm_id, &doc.provider).ok_or_else(|| laravel::abort(500))?;
+    provider
+        .printable_document(&PrintableSource {
+            xml: &xml,
+            environment: &doc.environment,
+            status: &doc.status,
+            document_id: &doc.dps_id,
+            access_key: doc.access_key.as_deref(),
+            nfse_number: doc.nfse_number.as_deref(),
+            issued_at: doc.issued_at.as_deref(),
+            fallback_issuer_name: &inv.firm_name,
+            fallback_taker_name: &inv.client_name,
+        })
+        .map_err(|_| laravel::abort(500))
 }
 
 async fn load_authorized_xml_by_doc_id(firm_id: i64, doc_id: i64) -> laravel::Result<Option<String>> {

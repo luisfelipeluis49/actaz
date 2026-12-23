@@ -232,7 +232,7 @@ async fn assert_conflict_close_guards(
     Ok(())
 }
 
-async fn create_non_admin_member(firm_id: i64) -> laravel::Result<User> {
+pub(super) async fn create_non_admin_member(firm_id: i64) -> laravel::Result<User> {
     let user = create!(User::factory() {}).await?;
     let profile_id = db::query!("SELECT id FROM profiles WHERE name = 'AutonomousLawyer' LIMIT 1")
         .scalar::<i64>()
@@ -304,7 +304,7 @@ async fn iss_rate_required_when_iss_positive_and_must_match_invoice_rounding(_ap
     assert_iss_rate_change_blocks_and_realigns(&fx.firm, &fx.admin, inv_id).await
 }
 
-async fn emit_company_invoice_for_iss_test(firm_id: i64, admin_id: i64) -> laravel::Result<i64> {
+pub(super) async fn emit_company_invoice_for_iss_test(firm_id: i64, admin_id: i64) -> laravel::Result<i64> {
     let (client_id, case_id) = create_company_client_and_case(firm_id, admin_id).await?;
     let member_id = finance::member_id(firm_id, admin_id).await?;
     payments::save_payer_document(firm_id, client_id, "cnpj", TAKER_CNPJ, member_id, admin_id).await?;
@@ -393,6 +393,8 @@ fn non_simples_with_ibscbs(iss_rate_bps: Option<i32>) -> UpdateNfseSettingsInput
     let mut s = sao_paulo_simples_settings();
     s.op_simp_nac = Some("1".to_owned());
     s.reg_ap_trib_sn = None;
+    // São Paulo issues for firms outside Simples itself; this city uses the national system.
+    s.municipality_ibge = Some("4106902".to_owned());
     s.municipality_convenio = "emissor_nacional".to_owned();
     s.ibscbs_c_ind_op = Some("030101".to_owned());
     s.ibscbs_cst = Some("000".to_owned());

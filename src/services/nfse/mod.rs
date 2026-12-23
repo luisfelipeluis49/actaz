@@ -1,6 +1,8 @@
 //! Brazilian NFS-e issuance service, per-firm routing, firm e-CNPJ A1 custody, Sefin Nacional provider,
 //! and DANFSe HTML renderer (#439, ADR 0086).
 
+pub mod client_details;
+pub mod contract;
 pub mod custody;
 mod custody_store;
 pub mod danfse;
@@ -13,27 +15,37 @@ mod issuance_conflict;
 mod issuance_finalize;
 mod issuance_queries;
 mod issuance_store;
+mod issuance_unsettled;
 pub mod lifecycle;
+mod national_rules;
 pub mod note_verify;
 pub mod preview;
 mod preview_docs;
 pub mod provider;
 pub mod routing;
+pub mod sao_paulo;
 pub mod sefin;
+mod sefin_reply;
 pub mod settings;
 mod settings_store;
+mod settings_validation;
 mod tax_checks;
+mod wire;
 pub mod xml;
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
+pub use client_details::{ClientAddress, ClientDetails, export_client_details, save_client_details};
+pub use contract::{
+    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+};
 pub use custody::{
     EnrollFirmCertInput, FirmCertificateSummary, MAX_FIRM_PFX_BYTES, active_certificate_summary, enroll_firm_ecnpj,
     list_firm_certificates, revoke_firm_certificate, set_firm_cert_custody,
 };
 pub use danfse::{DanfseView, build_danfse_pdf_document};
-pub use errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
+pub use errors::PlainRejection;
 pub use fake::FakeNfseProvider;
 pub use issuance::{PreviewConfirmation, issue_for_invoice};
 pub use issuance_actions::{cancel_authorized, reconcile_uncertain, reconcile_uncertain_for};
@@ -43,8 +55,8 @@ pub use lifecycle::{
     scrub_contact_on_erasure,
 };
 pub use preview::{
-    NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
-    latest_test_documents_by_invoice, preview_for_invoice,
+    NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, latest_documents_by_invoice,
+    latest_test_documents_by_invoice, preview_for_invoice, printable_document_for_invoice,
 };
 pub use provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseEmissionPayload, NfseEnvironment, NfseProvider,
@@ -53,11 +65,12 @@ pub use provider::{
 pub use routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
 };
+pub use sao_paulo::SaoPauloNfseProvider;
 pub use sefin::SefinNacionalProvider;
-pub use settings::{FirmNfseSettings, UpdateNfseSettingsInput, get_settings, save_settings};
+pub use settings::{FirmNfseSettings, MunicipalTaxSettings, UpdateNfseSettingsInput, get_settings, save_settings};
 
-/// Flipped to `true` in PR 3 when `SaoPauloNfseProvider` is implemented behind `NfseProvider`.
-pub const SAO_PAULO_PROVIDER_AVAILABLE: bool = false;
+/// `SaoPauloNfseProvider` is built. Real notes still wait for `NFSE_PRODUCTION_RELEASED`.
+pub const SAO_PAULO_PROVIDER_AVAILABLE: bool = true;
 
 /// Real notes stay off for every firm until the follow-ups in issue #459 are done. A reviewed change
 /// flips this, never a setting; `Homologacao` is not affected.
@@ -89,7 +102,7 @@ pub fn resolve_provider_instance(firm_id: i64, kind: NfseProviderKind) -> Option
     }
     match kind {
         NfseProviderKind::SefinNacional => Some(Arc::new(SefinNacionalProvider::new())),
-        NfseProviderKind::SaoPaulo => None,
+        NfseProviderKind::SaoPaulo => Some(Arc::new(SaoPauloNfseProvider::new())),
     }
 }
 
@@ -102,6 +115,7 @@ pub fn resolve_provider_by_code(firm_id: i64, provider_code: &str) -> Option<Arc
     }
     match provider_code {
         "sefin_nacional" => Some(Arc::new(SefinNacionalProvider::new())),
+        "sao_paulo" => Some(Arc::new(SaoPauloNfseProvider::new())),
         _ => None,
     }
 }

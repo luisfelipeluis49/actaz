@@ -20,6 +20,7 @@ pub(super) struct StoredDocRow {
     pub issuer_cnpj: String,
     pub taker_document_encrypted: Option<Encrypted<String>>,
     pub service_gross_cents: i64,
+    pub dps_xml_encrypted: Option<Encrypted<String>>,
     pub access_key: Option<String>,
     pub nfse_number: Option<String>,
     pub revision: i64,
@@ -102,7 +103,8 @@ pub(super) async fn load_reconcilable_doc(
 async fn load_reconcilable_doc_by_id(firm_id: i64, invoice_id: i64, doc_id: i64) -> laravel::Result<StoredDocRow> {
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_encrypted, service_gross_cents, access_key, nfse_number, revision,
+                issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted,
+                access_key, nfse_number, revision,
                 (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND id = {doc_id}"
@@ -122,7 +124,8 @@ async fn load_reconcilable_doc_by_id(firm_id: i64, invoice_id: i64, doc_id: i64)
 async fn load_latest_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
     db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_encrypted, service_gross_cents, access_key, nfse_number, revision,
+                issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted,
+                access_key, nfse_number, revision,
                 (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
@@ -143,7 +146,8 @@ async fn load_latest_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel:
 pub(super) async fn load_authorized_doc_for_cancel(firm_id: i64, invoice_id: i64) -> laravel::Result<StoredDocRow> {
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
-                issuer_cnpj, taker_document_encrypted, service_gross_cents, access_key, nfse_number, revision,
+                issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted,
+                access_key, nfse_number, revision,
                 (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND status IN ('autorizada', 'cancelando')

@@ -8,18 +8,21 @@ use sha2::Sha256;
 
 use crate::support::br_documents::format_cnpj;
 
+use super::client_details::{ClientDetails, ClientRow};
+use super::contract::{EmissionCheck, PreviewLine};
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
+use super::issuance::current_sao_paulo_iso;
 use super::issuance_queries::recover_stale_sending_for_invoice;
 pub use super::preview_docs::{
-    NfseDocumentSummary, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
-    latest_test_documents_by_invoice, nfse_status_label_pt_br,
+    NfseDocumentSummary, authorized_xml_for_invoice, latest_documents_by_invoice, latest_test_documents_by_invoice,
+    nfse_status_label_pt_br, printable_document_for_invoice,
 };
 pub(crate) use super::preview_docs::{latest_doc_for_invoice_env, load_doc_summary_by_id};
-use super::provider::TestModeCapability;
-use super::routing::{NfseProviderKind, ProviderRoute};
+use super::provider::{NfseProvider, TestModeCapability};
+use super::routing::ProviderRoute;
 use super::settings::{FirmNfseSettings, get_settings};
-use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
-use super::xml::{TakerData, is_numeric_cnpj};
+use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
+use super::xml::TakerData;
 
 type HmacSha256 = Hmac<Sha256>;
 const TAKER_DIGEST_DOMAIN: &[u8] = b"actaz:nfse:taker-digest:v1";
@@ -57,6 +60,10 @@ pub struct NfsePreview {
     pub irrf_cents: String,
     pub csrf_cents: String,
     pub net_cents: String,
+    /// Values the provider computes or sends on its own, shown before the human confirms.
+    pub provider_lines: Vec<PreviewLine>,
+    /// Stored client details, present only when the provider asks for them.
+    pub client_details: Option<ClientDetails>,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
 }
@@ -103,16 +110,81 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     let stale_prepared = env_doc.as_ref().is_some_and(|d| d.status == "preparada" && d.is_stale);
     let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada") || stale_prepared;
     let doc_for_guard = if stale_prepared { None } else { env_doc.as_ref() };
-    let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
-    assemble_preview(&inv, &settings, route, taker.as_ref(), is_resend, blocking)
+    let provider = route
+        .provider()
+        .and_then(|kind| super::resolve_provider_instance(firm_id, kind));
+    let mut blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
+    let mut lines = Vec::new();
+    let mut capability = None;
+    let mut client_details = None;
+    if let Some(provider) = provider.as_deref() {
+        let resends_stored = is_resend && !stale_prepared;
+        collect_provider_issues(&inv, &settings, taker.as_ref(), provider, resends_stored, &mut blocking);
+        lines = provider_preview_lines(&inv, &settings, taker.as_ref(), provider, resends_stored);
+        capability = Some(provider.test_mode_capability());
+        client_details = taker
+            .as_ref()
+            .filter(|_| provider.asks_client_details())
+            .map(TakerData::details);
+    }
+    let mut preview = assemble_preview(&inv, &settings, route, taker.as_ref(), is_resend, blocking)?;
+    preview.provider_lines = lines;
+    preview.test_mode_capability = capability;
+    preview.client_details = client_details;
+    Ok(preview)
 }
 
-fn preview_provider_meta(route: &ProviderRoute) -> (Option<String>, Option<String>, Option<TestModeCapability>) {
+/// Adds what the resolved provider refuses for this invoice (also run under lock before a claim).
+pub(super) fn collect_provider_issues(
+    inv: &InvoiceForNfse,
+    settings: &FirmNfseSettings,
+    taker: Option<&TakerData>,
+    provider: &dyn NfseProvider,
+    resends_stored_request: bool,
+    issues: &mut Vec<String>,
+) {
+    let (description, today) = (resolved_service_description(inv), current_sao_paulo_iso());
+    let check = emission_check(inv, settings, taker, &description, &today, resends_stored_request);
+    issues.extend(provider.emission_issues(&check));
+}
+
+fn provider_preview_lines(
+    inv: &InvoiceForNfse,
+    settings: &FirmNfseSettings,
+    taker: Option<&TakerData>,
+    provider: &dyn NfseProvider,
+    resends_stored_request: bool,
+) -> Vec<PreviewLine> {
+    let (description, today) = (resolved_service_description(inv), current_sao_paulo_iso());
+    let check = emission_check(inv, settings, taker, &description, &today, resends_stored_request);
+    provider.preview_lines(&check)
+}
+
+fn emission_check<'a>(
+    inv: &'a InvoiceForNfse,
+    settings: &'a FirmNfseSettings,
+    taker: Option<&'a TakerData>,
+    description: &'a str,
+    now_iso: &'a str,
+    resends_stored_request: bool,
+) -> EmissionCheck<'a> {
+    EmissionCheck {
+        settings,
+        taker,
+        competence_date: inv.competence_month.get(..10).unwrap_or_default(),
+        issue_date: now_iso.get(..10).unwrap_or_default(),
+        public_body_payer: inv.public_body_payer,
+        service_description: description,
+        service_gross_cents: inv.gross_cents,
+        resends_stored_request,
+    }
+}
+
+fn preview_provider_meta(route: &ProviderRoute) -> (Option<String>, Option<String>) {
     let kind = route.provider();
     (
         kind.map(|k| k.code().to_owned()),
         kind.map(|k| k.label_pt_br().to_owned()),
-        kind.map(provider_test_capability),
     )
 }
 
@@ -152,7 +224,7 @@ fn assemble_preview(
 }
 
 fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route: ProviderRoute) -> NfsePreview {
-    let (provider_code, provider_label, test_mode_capability) = preview_provider_meta(&route);
+    let (provider_code, provider_label) = preview_provider_meta(&route);
     NfsePreview {
         invoice_id: inv.id,
         invoice_number: inv.invoice_number.clone().unwrap_or_default(),
@@ -162,7 +234,7 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         is_same_id_resend: false,
         provider_code,
         provider_label,
-        test_mode_capability,
+        test_mode_capability: None,
         route,
         issuer_name: inv.firm_name.clone(),
         issuer_cnpj: settings.cnpj.as_deref().map(format_cnpj),
@@ -184,6 +256,8 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         irrf_cents: String::new(),
         csrf_cents: String::new(),
         net_cents: String::new(),
+        provider_lines: Vec::new(),
+        client_details: None,
         can_issue: false,
         blocking_issues: Vec::new(),
     }
@@ -224,18 +298,26 @@ pub(crate) async fn load_taker_data(
     email: Option<&str>,
 ) -> laravel::Result<Option<TakerData>> {
     let row = db::query!(
-        "SELECT document_kind, document_encrypted
+        "SELECT document_kind, document_encrypted, address_encrypted, personal_use
          FROM finance_contact_documents
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
     )
-    .select_one_as::<(String, Encrypted<String>)>()
+    .select_one_as::<ClientRow>()
     .await?;
-    Ok(row.map(|(kind, doc)| TakerData {
+    Ok(row.map(|row| taker_from_row(row, name, email)))
+}
+
+pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> TakerData {
+    let (kind, document, address, personal_use) = row;
+    let details = ClientDetails::from_columns(address, personal_use);
+    TakerData {
         document_kind: kind,
-        document_digits: doc.as_str().to_owned(),
+        document_digits: document.as_str().to_owned(),
         name: name.to_owned(),
         email: email.map(str::to_owned),
-    }))
+        address: details.address,
+        personal_use: details.personal_use,
+    }
 }
 
 pub(crate) fn resolved_service_description(inv: &InvoiceForNfse) -> String {
@@ -273,10 +355,10 @@ fn collect_blocking_issues(
                 .to_owned(),
         );
     }
-    check_required_firm_fields(settings, route.provider(), &mut issues);
+    check_required_firm_fields(settings, &mut issues);
     collect_tax_consistency_issues(inv, settings, &mut issues);
-    collect_ibscbs_issues(inv, settings, route.provider(), &mut issues);
-    check_cert_taker_and_doc(cert, taker, doc, route.provider(), &mut issues);
+    collect_competence_issues(inv, &mut issues);
+    check_cert_taker_and_doc(cert, taker, doc, &mut issues);
     issues
 }
 
@@ -284,13 +366,14 @@ fn check_cert_taker_and_doc(
     cert: Option<&FirmCertificateSummary>,
     taker: Option<&TakerData>,
     doc: Option<&NfseDocumentSummary>,
-    provider: Option<NfseProviderKind>,
     issues: &mut Vec<String>,
 ) {
     if cert.is_none() {
         issues.push("Cadastre um certificado e-CNPJ A1 ativo (com custódia habilitada) para o escritório.".to_owned());
     }
-    check_taker_for_provider(taker, provider, issues);
+    if taker.is_none() {
+        issues.push("Informe o CPF ou CNPJ do cliente (tomador) antes de emitir a NFS-e.".to_owned());
+    }
     if let Some(existing) = doc
         && matches!(
             existing.status.as_str(),
@@ -304,63 +387,12 @@ fn check_cert_taker_and_doc(
     }
 }
 
-fn check_taker_for_provider(taker: Option<&TakerData>, provider: Option<NfseProviderKind>, issues: &mut Vec<String>) {
-    let Some(t) = taker else {
-        issues.push("Informe o CPF ou CNPJ do cliente (tomador) antes de emitir a NFS-e.".to_owned());
-        return;
-    };
-    if provider == Some(NfseProviderKind::SefinNacional)
-        && t.document_kind == "cnpj"
-        && !is_numeric_cnpj(&t.document_digits)
-    {
-        issues.push(
-            "O CNPJ alfanumérico do cliente (tomador) ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
-                .to_owned(),
-        );
-    }
-}
-
-fn check_required_firm_fields(
-    settings: &FirmNfseSettings,
-    provider: Option<NfseProviderKind>,
-    issues: &mut Vec<String>,
-) {
-    match settings.cnpj.as_deref().filter(|v| !v.is_empty()) {
-        None => issues.push("Informe o CNPJ do escritório nas configurações de NFS-e.".to_owned()),
-        Some(cnpj) if provider == Some(NfseProviderKind::SefinNacional) && !is_numeric_cnpj(cnpj) => {
-            issues.push(
-                "O CNPJ alfanumérico do escritório ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
-                    .to_owned(),
-            );
-        }
-        Some(_) => {}
+fn check_required_firm_fields(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
+    if settings.cnpj.as_deref().is_none_or(str::is_empty) {
+        issues.push("Informe o CNPJ do escritório nas configurações de NFS-e.".to_owned());
     }
     if settings.dps_series.as_deref().is_none_or(str::is_empty) {
         issues.push("Informe a série da DPS/RPS nas configurações de NFS-e.".to_owned());
-    }
-    match provider {
-        Some(NfseProviderKind::SefinNacional) => {
-            if settings.national_service_code.as_deref().is_none_or(str::is_empty) {
-                issues
-                    .push("Informe o código de tributação nacional (6 dígitos) nas configurações de NFS-e.".to_owned());
-            }
-        }
-        Some(NfseProviderKind::SaoPaulo) => {
-            if settings.municipal_registration.as_deref().is_none_or(str::is_empty) {
-                issues.push("Informe a Inscrição Municipal (CCM) nas configurações de NFS-e.".to_owned());
-            }
-            if settings.municipal_service_code.as_deref().is_none_or(str::is_empty) {
-                issues.push("Informe o código de serviço municipal nas configurações de NFS-e.".to_owned());
-            }
-        }
-        None => {}
-    }
-}
-
-fn provider_test_capability(kind: NfseProviderKind) -> TestModeCapability {
-    match kind {
-        NfseProviderKind::SefinNacional => TestModeCapability::Sandbox,
-        NfseProviderKind::SaoPaulo => TestModeCapability::ValidateOnly,
     }
 }
 
@@ -374,7 +406,7 @@ fn regime_label(settings: &FirmNfseSettings) -> String {
 }
 
 /// Deterministic HMAC-SHA256 hex digest keyed with `APP_KEY` binding the previewed taker name
-/// and CPF/CNPJ to confirmation so the digest cannot be forged or probed offline (H5, F5).
+/// CPF/CNPJ, address and personal use to confirmation so the digest cannot be forged or probed offline (H5, F5).
 pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) -> laravel::Result<String> {
     let encrypter = crypt::Encrypter::from_config(&laravel::config().app)?;
     let mut mac = <HmacSha256 as KeyInit>::new_from_slice(encrypter.key()).map_err(|_| laravel::abort(500))?;
@@ -386,6 +418,8 @@ pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) 
         mac.update(t.document_kind.trim().as_bytes());
         mac.update(b"\0");
         mac.update(t.document_digits.trim().as_bytes());
+        mac.update(b"\0");
+        mac.update(serde_json::to_string(&(&t.address, t.personal_use))?.as_bytes());
     }
     Ok(hex::encode(mac.finalize().into_bytes()))
 }

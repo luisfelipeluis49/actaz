@@ -53,6 +53,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         load_case_and_vault_exports(firm_id, contact_id).await?;
     let (signatures, process_movements, watchlist_hits, case_act_explanations, nfse_documents) =
         load_external_law_exports(firm_id, contact_id).await?;
+    let nfse_client_details = crate::services::nfse::export_client_details(firm_id, contact_id).await?;
 
     Ok(ExportPackage {
         generated_at: laravel::now().timestamp().as_second(),
@@ -66,6 +67,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         watchlist_hits,
         case_act_explanations,
         nfse_documents,
+        nfse_client_details,
         opportunities,
         proposals,
         whatsapp,

@@ -122,7 +122,7 @@ async fn invoice_nsfe_number(invoice_id: i64) -> laravel::Result<Option<String>>
         .flatten())
 }
 
-async fn insert_stale_doc(
+pub(super) async fn insert_stale_doc(
     firm_id: i64,
     invoice_id: i64,
     env: &str,

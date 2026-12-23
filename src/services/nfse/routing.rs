@@ -125,11 +125,8 @@ fn resolve_for_pj(ibge: &str, op_simp: &str, input: ProviderRoutingInput<'_>) ->
 }
 
 fn resolve_non_simples(ibge: &str, input: ProviderRoutingInput<'_>) -> ProviderRoute {
-    if ibge == IBGE_SAO_PAULO && input.formerly_simples_migrated {
-        return ProviderRoute::Resolved {
-            provider: NfseProviderKind::SefinNacional,
-            reason: "Escritório em São Paulo anteriormente migrado do Simples Nacional permanece no Sistema Nacional NFS-e (IN SF/SUREM nº 13/2026).".to_owned(),
-        };
+    if ibge == IBGE_SAO_PAULO {
+        return resolve_sao_paulo_non_simples(input);
     }
     if input.municipality_convenio == MunicipalityConvenio::EmissorNacional {
         return ProviderRoute::Resolved {
@@ -137,16 +134,22 @@ fn resolve_non_simples(ibge: &str, input: ProviderRoutingInput<'_>) -> ProviderR
             reason: "Município conveniado ao Emissor Público Nacional (LC 214/2025, art. 62).".to_owned(),
         };
     }
-    if ibge == IBGE_SAO_PAULO {
-        return resolve_sao_paulo_non_simples(input.sao_paulo_provider_available);
-    }
     ProviderRoute::Unsupported {
         reason: unsupported_non_simples_message(input.municipality_convenio),
     }
 }
 
-fn resolve_sao_paulo_non_simples(provider_available: bool) -> ProviderRoute {
-    if provider_available {
+/// São Paulo decides by the firm's own history with Simples Nacional, never by the convênio field: the
+/// city signed the convênio and still issues for everyone who did not migrate (IN SF/SUREM nº 10/2011,
+/// art. 1º, § 2º, as amended by IN SF/SUREM nº 13/2026; city notice of 18/12/2026).
+fn resolve_sao_paulo_non_simples(input: ProviderRoutingInput<'_>) -> ProviderRoute {
+    if input.formerly_simples_migrated {
+        return ProviderRoute::Resolved {
+            provider: NfseProviderKind::SefinNacional,
+            reason: "Escritório em São Paulo anteriormente migrado do Simples Nacional permanece no Sistema Nacional NFS-e (IN SF/SUREM nº 13/2026).".to_owned(),
+        };
+    }
+    if input.sao_paulo_provider_available {
         return ProviderRoute::Resolved {
             provider: NfseProviderKind::SaoPaulo,
             reason: "Não optante pelo Simples Nacional em São Paulo: emissão pelo Web Service municipal (Nota Fiscal Paulistana, Manual v3.4.2).".to_owned(),

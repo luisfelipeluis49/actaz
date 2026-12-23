@@ -1,3 +1,3 @@
 mod pfx;
 mod pfx_fixtures;
-mod xmldsig;
+pub(crate) mod xmldsig;

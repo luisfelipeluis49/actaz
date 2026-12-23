@@ -12,6 +12,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
+use super::client_details::{ClientAddress, ClientDetails};
 use super::provider::{NfseEmissionPayload, NfseEnvironment, NfseTransportError};
 
 const NFSE_NS: &str = "http://www.sped.fazenda.gov.br/nfse";
@@ -29,6 +30,18 @@ pub struct TakerData {
     pub document_digits: String,
     pub name: String,
     pub email: Option<String>,
+    /// Only city layouts send the address and the personal-use answer.
+    pub address: Option<ClientAddress>,
+    pub personal_use: Option<bool>,
+}
+
+impl TakerData {
+    pub(super) fn details(&self) -> ClientDetails {
+        ClientDetails {
+            address: self.address.clone(),
+            personal_use: self.personal_use,
+        }
+    }
 }
 
 /// Firm-configured IBS/CBS classification (no default; validated against Anexo I / NT 007 / NT 009).
