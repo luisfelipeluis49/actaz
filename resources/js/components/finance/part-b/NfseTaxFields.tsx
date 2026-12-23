@@ -13,7 +13,6 @@ type Props = { form: SettingsForm; settings: FirmNfseSettings };
 type PercentKey =
     | 'own_pis_rate_percent'
     | 'own_cofins_rate_percent'
-    | 'simples_effective_rate_percent'
     | 'approx_federal_percent'
     | 'approx_state_percent'
     | 'approx_city_percent';
@@ -27,10 +26,10 @@ function GroupTitle({ title, note }: { title: string; note?: string }) {
     );
 }
 
-function PercentField(props: { form: SettingsForm; name: PercentKey; label: string; max: string; hint?: string }) {
-    const { form, name, label, max, hint } = props;
+function PercentField(props: { form: SettingsForm; name: PercentKey; label: string; max: string }) {
+    const { form, name, label, max } = props;
     return (
-        <FormField label={label} hint={hint} error={form.errors[name]}>
+        <FormField label={label} error={form.errors[name]}>
             <Input
                 type="number"
                 min="0"
@@ -139,23 +138,6 @@ function SaoPauloTaxFields({ form }: { form: SettingsForm }) {
     );
 }
 
-function OwnTaxFields({ form }: { form: SettingsForm }) {
-    return (
-        <>
-            <GroupTitle title={tax.own.title} note={tax.own.note} />
-            <PercentField form={form} name="own_pis_rate_percent" label={t.ownPisLabel} max="9.99" />
-            <PercentField form={form} name="own_cofins_rate_percent" label={t.ownCofinsLabel} max="9.99" />
-            <FormField label={tax.own.base} hint={tax.own.baseHint} error={form.errors.own_tax_base}>
-                <Select value={form.data.own_tax_base} onChange={(e) => form.setData('own_tax_base', e.target.value)}>
-                    <option value="">{tax.own.baseUnset}</option>
-                    <option value="conservadora">{tax.own.baseFull}</option>
-                    <option value="tema_118">{tax.own.baseLessIss}</option>
-                </Select>
-            </FormField>
-        </>
-    );
-}
-
 function ApproximateFields({ form }: { form: SettingsForm }) {
     const { data, setData, errors } = form;
     return (
@@ -191,25 +173,7 @@ function SimplesFields({ form }: { form: SettingsForm }) {
     const { data, setData, errors } = form;
     return (
         <>
-            <GroupTitle title={tax.simples.title} />
-            <PercentField
-                form={form}
-                name="simples_effective_rate_percent"
-                label={tax.simples.rate}
-                hint={tax.simples.rateHint}
-                max="99.99"
-            />
-            <FormField
-                label={tax.simples.month}
-                hint={tax.simples.monthHint}
-                error={errors.simples_effective_rate_month}
-            >
-                <Input
-                    type="month"
-                    value={data.simples_effective_rate_month}
-                    onChange={(e) => setData('simples_effective_rate_month', e.target.value)}
-                />
-            </FormField>
+            <GroupTitle title={tax.simples.title} note={tax.simples.note} />
             <FormField
                 className="sm:col-span-2"
                 label={tax.simples.ibscbs}
@@ -234,14 +198,7 @@ export function NfseTaxFields({ form, settings }: Props) {
     return (
         <>
             <IbsCbsFields form={form} settings={settings} />
-            {issuesThroughSaoPaulo(form.data) ? (
-                <SaoPauloTaxFields form={form} />
-            ) : (
-                <>
-                    <OwnTaxFields form={form} />
-                    <ApproximateFields form={form} />
-                </>
-            )}
+            {issuesThroughSaoPaulo(form.data) ? <SaoPauloTaxFields form={form} /> : <ApproximateFields form={form} />}
         </>
     );
 }

@@ -4,7 +4,7 @@ import { invoicingText as text } from '../../../i18n/invoicing';
 import { Button, Dialog, Notice } from '../../ui';
 import type { NfseDocumentSummary, NfsePreview } from './invoicing-types';
 import { resendOf } from './nfse-resend';
-import { PreviewAmounts, PreviewFacts } from './NfsePreviewFields';
+import { PreviewAmounts, PreviewFacts, PreviewFeeSplit } from './NfsePreviewFields';
 import { PurchaseFields } from './NfsePurchaseFields';
 import { ClientDetailsSection, TakerDocumentForm } from './NfseTakerForm';
 import { type PreviewState, useNfsePreview } from './useNfsePreview';
@@ -72,6 +72,7 @@ function PreviewContent({ invoiceId, preview, previous, state, onSaved }: BodyCo
             {resend && <p className="text-sm font-medium">{resend.notice}</p>}
             <BlockingIssues issues={preview.blocking_issues} />
             <PreviewAmounts preview={preview} />
+            {preview.fee_split && <PreviewFeeSplit split={preview.fee_split} />}
             {!preview.taker_document_masked && <TakerDocumentForm invoiceId={invoiceId} onSaved={onSaved} />}
             {preview.client_details && (
                 <ClientDetailsSection

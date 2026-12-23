@@ -16,21 +16,21 @@ const Invoicing = (await bundle('resources/js/pages/Erp/Finance/Invoicing.tsx', 
 const LABELS = {
     ibscbs: 'IBS e CBS dos honorários',
     operation: 'Código da operação (cIndOp)',
-    base: 'Base de cálculo de PIS e COFINS',
+    pis: 'PIS do escritório (%)',
     federal: 'Tributos federais (%)',
-    rate: 'Alíquota efetiva do Simples (%)',
     from2027: 'IBS e CBS a partir de 2027',
     fixedIss: 'Regime especial municipal (ISS)',
 };
 const ASKED = {
-    national: ['ibscbs', 'operation', 'base', 'federal', 'fixedIss'],
-    city: ['ibscbs', 'operation', 'fixedIss'],
-    simples: ['rate', 'from2027'],
+    national: ['ibscbs', 'operation', 'federal', 'fixedIss'],
+    city: ['ibscbs', 'operation', 'pis', 'fixedIss'],
+    simples: ['from2027'],
 };
 
 async function render(settings = {}, overrides = {}) {
     installDom();
-    setPage({ url: '/erp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] } } });
+    const auth = { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] };
+    setPage({ url: '/erp', props: { auth, fee_tax_notice: overrides.fee_tax_notice } });
     globalThis.__INERTIA_ERRORS__ = undefined;
     const base = invoicingProps();
     const national = { enabled: true, municipality_ibge: '4106902', op_simp_nac: '1' };
@@ -60,7 +60,7 @@ await test('each regime sees only its own tax questions', async () => {
     for (const [name, settings] of Object.entries(firms)) {
         const view = await render(settings);
         const shown = Object.keys(LABELS).filter((key) => field(view.container, LABELS[key]));
-        assert.deepEqual(shown.sort(), [...ASKED[name]].sort(), name);
+        assert.deepEqual(shown, ASKED[name], name);
         await view.unmount();
     }
 });
@@ -143,4 +143,55 @@ await test('a public body is asked for its government and the note for the kind 
     assert.deepEqual([purchase_kind, purchase_reference], ['2', 'CHAVE']);
     globalThis.fetch = realFetch;
     await known.unmount();
+});
+
+const spaces = (text) => text.replaceAll('\u00a0', ' ');
+
+await test('the preview always shows how the fee is split, and a cent that cannot be reached', async () => {
+    const realFetch = globalThis.fetch;
+    const split = {
+        service_cents: '93473',
+        cbs_cents: '6465',
+        ibs_cents: '62',
+        total_cents: '100000',
+        shortfall_cents: '0',
+    };
+    const view = await render();
+    const dialog = await openPreview(view, { fee_split: split });
+    const section = dialog.querySelector('[data-nfse="split"]');
+    const text = spaces(section.textContent);
+    for (const part of ['R$ 934,73', 'R$ 64,65', 'R$ 0,62', 'R$ 1.000,00', 'já estão dentro do valor combinado']) {
+        assert.ok(text.includes(part), `${part}: ${text}`);
+    }
+    assert.equal(text.includes('Faltam'), false);
+    await view.unmount();
+
+    const short = await render();
+    const missing = await openPreview(short, {
+        fee_split: { ...split, total_cents: '99999', shortfall_cents: '1' },
+    });
+    assert.match(spaces(missing.textContent), /Faltam R\$ 0,01 para o valor combinado/);
+    await short.unmount();
+
+    // São Paulo and refused notes have no split.
+    const none = await render();
+    const plain = await openPreview(none, {});
+    assert.equal(Boolean(plain.querySelector('[data-nfse="split"]')), false);
+    globalThis.fetch = realFetch;
+    await none.unmount();
+});
+
+await test('a note whose total is not the fee says so and stays issued', async () => {
+    const sent = { id: 7, invoice_id: EMITTED_INVOICE.id, environment: 'producao', dps_id: 'DPS-1', is_stale: false };
+    const note = { ...sent, status: 'autorizada', nfse_number: '77', differing_total_cents: '100288' };
+    const view = await render({}, { nfse_documents: { [EMITTED_INVOICE.id]: note } });
+    const text = spaces(view.container.textContent);
+    assert.match(text, /O total desta nota é R\$ 1\.002,88, diferente dos honorários da fatura/);
+    await view.unmount();
+    const equal = await render(
+        {},
+        { nfse_documents: { [EMITTED_INVOICE.id]: { ...note, differing_total_cents: null } } },
+    );
+    assert.equal(equal.container.textContent.includes('O total desta nota'), false);
+    await equal.unmount();
 });

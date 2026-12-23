@@ -31,6 +31,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let categories = finance::categories(ctx.firm.id).await?;
     let fiscal = load_firm_fiscal(ctx.firm.id).await?;
     let nfse_bundle = load_nfse_props(&ctx.firm, &fiscal.0).await?;
+    let notice = nfse::fee_tax_notice(ctx.firm.id).await?;
     let now = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let month = format!("{}-01", &now[..7]);
     Ok(inertia::render(
@@ -38,7 +39,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
         invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3,
-        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents},
+        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,fee_tax_notice=>notice},
     )
     .without_ssr()
     .encrypt_history(true)

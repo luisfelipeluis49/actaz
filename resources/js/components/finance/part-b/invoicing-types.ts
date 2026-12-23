@@ -93,9 +93,6 @@ export type FirmNfseSettings = {
     own_cofins_rate_bps: number | null;
     reg_ap_ibscbs_sn: string | null;
     ibscbs_reduction_confirmed_at: string | null;
-    own_tax_base: 'conservadora' | 'tema_118' | null;
-    simples_effective_rate_bps: number | null;
-    simples_effective_rate_month: string | null;
     approx_federal_bps: number | null;
     approx_state_bps: number | null;
     approx_city_bps: number | null;
@@ -144,6 +141,8 @@ export type NfseDocumentSummary = {
     replaced: boolean;
     /** The note came after the attempt was closed; no other one is issued for this invoice. */
     reopened_late: boolean;
+    /** Total of the authorized note in cents, only when it is not the fee of the invoice. */
+    differing_total_cents: string | null;
 };
 
 export type NfseClientAddress = {
@@ -170,6 +169,16 @@ export type NfseClientQuestions = {
     public_body: boolean;
     /** How payment and service relate; asked for each note. */
     purchase: boolean;
+};
+
+/** The agreed fee as the note states it, in cents. */
+export type NfseFeeSplit = {
+    service_cents: string;
+    cbs_cents: string;
+    ibs_cents: string;
+    total_cents: string;
+    /** What no service value can reach; `0` for most fees. */
+    shortfall_cents: string;
 };
 
 export type NfsePreview = {
@@ -203,6 +212,8 @@ export type NfsePreview = {
     irrf_cents: string;
     csrf_cents: string;
     net_cents: string;
+    /** Present when the issuer states CBS and IBS apart from the service. */
+    fee_split: NfseFeeSplit | null;
     provider_lines: { label: string; value: string }[];
     /** Present only when the issuer asks something about the client. */
     client_details: NfseClientDetails | null;

@@ -27,12 +27,14 @@ pub async fn index(Authenticated(user): Authenticated<User>, Params(case_id): Pa
     }
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let can_cancel = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
+    let notice = nfse::fee_tax_notice(firm_id).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Fees",
         props! { firm => ctx.firm,
             legal_case => serde_json::json!({"id":legal_case.id,"title":legal_case.title,"case_number":legal_case.case_number,"is_sealed":legal_case.is_sealed,"status":legal_case.status,"contact_id":legal_case.contact_id}),
             agreements => agreements, events => event_views, reciprocal => reciprocal, destaque_requests => destaque_requests,
-            members => members, accounts => accounts, can_manage => can_manage, can_cancel => can_cancel },
+            members => members, accounts => accounts, can_manage => can_manage, can_cancel => can_cancel,
+            fee_tax_notice => notice },
     )
     .without_ssr()
     .encrypt_history(true)

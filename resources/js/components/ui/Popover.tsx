@@ -12,6 +12,7 @@ import {
 
 import { useSurface } from '../motion/useSurface';
 import { cn, focusFirst } from './cn';
+import { useFloat } from './float';
 import { GlassSurface } from './GlassSurface';
 
 export type PopoverProps = {
@@ -20,6 +21,8 @@ export type PopoverProps = {
     /** Accessible name of the panel (e.g. "Filtros"). */
     label: string;
     align?: 'start' | 'end';
+    /** Shows the panel over dialogs and scrolling boxes, inside the window. For a trigger beside a field. */
+    floating?: boolean;
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
     className?: string;
@@ -76,7 +79,7 @@ function withTriggerProps(trigger: ReactElement<TriggerProps>, open: boolean, pa
     });
 }
 
-type PanelProps = Pick<PopoverProps, 'label' | 'align' | 'className' | 'children'> & {
+type PanelProps = Pick<PopoverProps, 'label' | 'align' | 'floating' | 'className' | 'children'> & {
     id: string;
     panelRef: RefObject<HTMLElement | null>;
 };
@@ -87,8 +90,9 @@ const fromTrigger = (panel: HTMLElement) => ({
     keep: true,
 });
 
-function PopoverPanel({ id, panelRef, label, align, className, children }: PanelProps) {
+function PopoverPanel({ id, panelRef, label, align, floating = false, className, children }: PanelProps) {
     const side = align === 'end' ? 'right-0' : 'left-0';
+    useFloat(panelRef, floating);
     useSurface(panelRef, fromTrigger);
     return (
         <GlassSurface
@@ -121,6 +125,8 @@ export function Popover({ trigger, open, onOpenChange, ...panel }: PopoverProps)
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key !== 'Escape' || !isOpen) return;
         event.stopPropagation();
+        // A dialog around the popover stays open: only the panel closes.
+        event.preventDefault();
         setOpen(false);
         rootRef.current?.querySelector<HTMLElement>('[aria-controls]')?.focus();
     };

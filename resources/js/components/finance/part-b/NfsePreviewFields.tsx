@@ -1,6 +1,7 @@
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { nfseTaxText } from '../../../i18n/nfse-tax';
 import { cn, Facts } from '../../ui';
-import { money, type NfsePreview } from './invoicing-types';
+import { money, type NfseFeeSplit, type NfsePreview } from './invoicing-types';
 
 const t = text.nfse;
 
@@ -24,6 +25,24 @@ export function PreviewAmounts({ preview }: { preview: NfsePreview }) {
                 <AmountRow label={t.amounts.csrf} cents={preview.csrf_cents} />
                 <AmountRow label={t.amounts.net} cents={preview.net_cents} total />
             </dl>
+        </section>
+    );
+}
+
+/** Always in sight, because the owner of the fee must see what the taxes take from it. */
+export function PreviewFeeSplit({ split }: { split: NfseFeeSplit }) {
+    const { title, service, cbs, ibs, total, included, shortfall } = nfseTaxText.split;
+    return (
+        <section aria-label={title} data-nfse="split" className="grid gap-2 border-t border-border pt-4 text-sm">
+            <h3 className="font-semibold text-foreground">{title}</h3>
+            <dl className="grid gap-1">
+                <AmountRow label={service} cents={split.service_cents} />
+                <AmountRow label={cbs} cents={split.cbs_cents} />
+                <AmountRow label={ibs} cents={split.ibs_cents} />
+                <AmountRow label={total} cents={split.total_cents} total />
+            </dl>
+            <p className="text-foreground-muted">{included}</p>
+            {split.shortfall_cents !== '0' && <p>{shortfall(money(split.shortfall_cents))}</p>}
         </section>
     );
 }

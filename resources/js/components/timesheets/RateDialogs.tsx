@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
 
+import { AgreedFeeInfo } from '../finance/AgreedFeeInfo';
 import { bind } from '../finance/part-b/forms/bind';
 import { FormDialog, WIDE } from '../finance/part-b/forms/FormDialog';
 import { MoreOptions } from '../finance/part-b/forms/MoreOptions';
@@ -116,6 +117,7 @@ function MemberRateDialog({ member, bands, onClose }: MemberRateProps) {
             </FormField>
             <FormField
                 label="Tarifa por hora (R$)"
+                aside={<AgreedFeeInfo />}
                 error={wrong ? 'Escreva um valor em reais, como 450,00.' : form.errors.hourly_rate_cents}
             >
                 <Input inputMode="decimal" placeholder="0,00" {...bind(form, 'hourly_rate_cents')} />

@@ -13,6 +13,7 @@ export const PREVIEW = {
     irrf_cents: '1500',
     csrf_cents: '0',
     net_cents: '98500',
+    fee_split: null,
     provider_lines: [],
     client_details: null,
     client_questions: { address: false, personal_use: false, public_body: false, purchase: false },

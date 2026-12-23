@@ -11,6 +11,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_TIMESHEET;
 use crate::models::{LegalCase, SealedCaseView, User};
 use crate::services::crm_funnel::field_error;
+use crate::services::nfse;
 
 pub async fn rates(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
@@ -34,9 +35,10 @@ pub async fn rates(Authenticated(user): Authenticated<User>) -> laravel::Result<
             visible_cases.push(case);
         }
     }
+    let notice = nfse::fee_tax_notice(ctx.firm.id).await?;
     Ok(inertia::render(
         "Erp/Timesheets/Rates",
-        props! { firm => ctx.firm, bands => bands, members => members, cases => visible_cases },
+        props! { firm => ctx.firm, bands => bands, members => members, cases => visible_cases, fee_tax_notice => notice },
     )
     .without_ssr()
     .encrypt_history(true)

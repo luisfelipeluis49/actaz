@@ -1,4 +1,6 @@
+import { AgreedFeeInfo } from '@/components/finance/AgreedFeeInfo';
 import {
+    FormField,
     Input,
     Select,
     Table,
@@ -75,15 +77,15 @@ function AmountFields() {
                     <option value="hora">Por hora (#43)</option>
                 </Select>
             </FeeLabel>
-            <FeeLabel text="Valor em reais">
+            <FormField label="Valor em reais" aside={<AgreedFeeInfo />}>
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" placeholder="0,00" />
-            </FeeLabel>
+            </FormField>
             <FeeLabel text="Percentual de êxito (bps)">
                 <Input className={bigControl} name="success_bps" type="number" min="1" max="10000" />
             </FeeLabel>
-            <FeeLabel text="Mínimo do êxito em reais">
+            <FormField label="Mínimo do êxito em reais" aside={<AgreedFeeInfo />}>
                 <Input className={bigControl} name="minimum_brl" inputMode="decimal" placeholder="0,00" />
-            </FeeLabel>
+            </FormField>
             <FeeLabel text="Configuração horária">
                 <Input className={bigControl} name="hourly_config_id" type="number" min="1" />
             </FeeLabel>

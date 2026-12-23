@@ -76,17 +76,12 @@ await test('each firm outside Simples sees only the tax fields its authority nee
     assert.deepEqual([rps_taxation, own_pis_rate_percent, own_cofins_rate_percent], ['T', '0.65', '3.00']);
     await city.unmount();
 
-    // Only the city asks for its taxation. The rates of its own PIS and COFINS belong to every firm outside Simples
-    // Nacional since the national note carries them too (#459).
-    const others = [
-        [{ op_simp_nac: '3' }, []],
-        [{ municipality_ibge: '4106902' }, LABELS.slice(1)],
-        [{ formerly_simples_migrated: true }, LABELS.slice(1)],
-    ];
-    for (const [settings, expected] of others) {
+    // Only the city asks for its taxation and for the PIS and COFINS of the firm.
+    const others = [{ op_simp_nac: '3' }, { municipality_ibge: '4106902' }, { formerly_simples_migrated: true }];
+    for (const settings of others) {
         const view = await render(settings);
         const shown = LABELS.filter((label) => field(view.container, label));
-        assert.deepEqual(shown, expected, JSON.stringify(settings));
+        assert.deepEqual(shown, [], JSON.stringify(settings));
         await view.unmount();
     }
 });

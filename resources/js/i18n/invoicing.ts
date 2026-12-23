@@ -263,7 +263,7 @@ export const invoicingText = {
         valuesTitle: 'Valores',
         dataTitle: 'Dados da nota',
         amounts: {
-            gross: 'Honorários (base da NFS-e)',
+            gross: 'Honorários',
             expenses: 'Reembolsos (fora da NFS-e)',
             iss: 'ISS retido',
             irrf: 'IRRF',

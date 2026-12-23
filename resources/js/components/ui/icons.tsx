@@ -24,3 +24,21 @@ export function MoreIcon({ className = 'size-4' }: { className?: string }) {
         </svg>
     );
 }
+
+/** An "i" in a circle: "there is an explanation here". The button around it carries the accessible name. */
+export function InfoIcon({ className = 'size-4' }: { className?: string }) {
+    return (
+        <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className={className}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+        >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5M12 8h.01" />
+        </svg>
+    );
+}

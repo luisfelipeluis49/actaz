@@ -1,11 +1,12 @@
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { nfseTaxText } from '../../../i18n/nfse-tax';
 import { Badge, Button, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
 import type { FirmCertificateSummary, FirmNfseSettings, ProviderRoute } from './invoicing-types';
 import { FormErrorsList, NfseCertCustodySection } from './NfseCertCustodySection';
 import { NfseTaxFields } from './NfseTaxFields';
-import { type SettingsForm, useNfseSettingsForm } from './useNfseSettingsForm';
+import { type SettingsForm, splitsTheFee, useNfseSettingsForm } from './useNfseSettingsForm';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 const t = text.nfse;
@@ -149,7 +150,11 @@ function IssAndSeriesFields({ form }: { form: SettingsForm }) {
     const errors = form.errors as Record<string, string | undefined>;
     return (
         <>
-            <FormField label={t.issRateLabel} error={errors.iss_rate_percent ?? errors.iss_rate_bps}>
+            <FormField
+                label={t.issRateLabel}
+                hint={splitsTheFee(form.data) ? nfseTaxText.issRateHint : undefined}
+                error={errors.iss_rate_percent ?? errors.iss_rate_bps}
+            >
                 <Input
                     type="number"
                     min="0"
