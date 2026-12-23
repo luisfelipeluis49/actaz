@@ -22,69 +22,6 @@ pub(super) struct StoredMetadata {
     pub sealed_metadata_encrypted: Option<String>,
 }
 
-/// Lock order invariant across `court_filing`: whenever a transaction locks both `legal_cases`
-/// and `filing_packages`, it MUST lock the `legal_cases` row (`FOR UPDATE`, firm-scoped) FIRST,
-/// and then lock `filing_packages` (`FOR UPDATE`). No transaction ever locks `legal_cases` after
-/// `filing_packages`.
-pub(super) async fn lock_case_and_package_checking_blockers_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    legal_case_id: i64,
-    package_id: i64,
-) -> laravel::Result<FilingPackage> {
-    let case_exists = tx
-        .query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(legal_case_id)
-        .scalar::<i64>()
-        .await?;
-    if case_exists.is_none() {
-        return Err(laravel::abort(404));
-    }
-    let locked = lock_package(tx, firm_id, package_id).await?;
-    if locked.legal_case_id != legal_case_id {
-        return Err(laravel::abort(404));
-    }
-    ensure_no_other_case_blocker_tx(tx, firm_id, legal_case_id, package_id).await?;
-    Ok(locked)
-}
-
-async fn ensure_no_other_case_blocker_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    legal_case_id: i64,
-    exclude_package_id: i64,
-) -> laravel::Result<()> {
-    let blocker_status = tx
-        .query(
-            "SELECT status FROM filing_packages
-             WHERE firm_id = $1 AND legal_case_id = $2 AND id <> $3
-               AND (
-                 (handoff_requires_court_check = TRUE AND status <> $4)
-                 OR status = $5
-               )
-             LIMIT 1",
-        )
-        .bind(firm_id)
-        .bind(legal_case_id)
-        .bind(exclude_package_id)
-        .bind(STATUS_FILED)
-        .bind(STATUS_SUBMITTING)
-        .scalar::<String>()
-        .await?;
-    match blocker_status.as_deref() {
-        Some(STATUS_SUBMITTING) => Err(invalid(
-            "handoff",
-            "Este processo já possui outro pacote em protocolo no momento. Aguarde a conclusão antes de continuar.",
-        )),
-        Some(_) => Err(invalid(
-            "handoff",
-            "Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal (inclusive cancelado). Registre a conferência no tribunal antes de continuar.",
-        )),
-        None => Ok(()),
-    }
-}
-
 pub(super) async fn lock_package(
     tx: &mut Transaction<'_>,
     firm_id: i64,

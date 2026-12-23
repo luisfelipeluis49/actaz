@@ -29,9 +29,12 @@ export function isFlaggedProtocolRecovery(pkg: PackageDetail): boolean {
     );
 }
 
-/** Cancelling a flagged package that already received a court protocol is refused by the server. */
+/** Cancelling a flagged package that already received a CONFIRMED court protocol is refused by the server. */
 export function canCancel(pkg: PackageDetail, access: FilingAccess): boolean {
-    return isEditable(pkg, access) && !(pkg.handoff_requires_court_check && Boolean(pkg.protocol_number));
+    return (
+        isEditable(pkg, access) &&
+        !(pkg.handoff_requires_court_check && Boolean(pkg.protocol_number) && !pkg.protocol_unconfirmed)
+    );
 }
 
 /** `ensure_confirmable`: pre-check passed and ready for confirmation (or re-confirming after a hand-off). */

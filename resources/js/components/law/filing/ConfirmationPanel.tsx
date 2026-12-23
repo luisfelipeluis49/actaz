@@ -101,6 +101,17 @@ function ConfirmForm({ pkg }: { pkg: PackageDetail }) {
     );
 }
 
+function TargetSummary({ pkg }: { pkg: PackageDetail }) {
+    return (
+        <dl className="grid gap-4 sm:grid-cols-2" data-filing="confirmation-target">
+            <Detail term={t.confirmation.targetCourt}>
+                {pkg.court_label} ({pkg.court_code})
+            </Detail>
+            <Detail term={t.confirmation.targetInstance}>{pkg.case_instance_label ?? t.unknown}</Detail>
+        </dl>
+    );
+}
+
 function ConfirmationRecord({ pkg }: { pkg: PackageDetail }) {
     return (
         <dl className="grid gap-4 sm:grid-cols-3" data-filing="confirmation-record">
@@ -205,6 +216,7 @@ export default function ConfirmationPanel({ pkg, access }: { pkg: PackageDetail;
             description={t.confirmation.description}
             className="space-y-4"
         >
+            <TargetSummary pkg={pkg} />
             <Guidance pkg={pkg} hasReceiptForm={hasReceiptForm} />
             {pkg.confirmed_at && <ConfirmationRecord pkg={pkg} />}
             {pkg.court_checked_at && <CourtCheckRecord pkg={pkg} />}

@@ -164,6 +164,8 @@ export const filingText = {
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
+        targetCourt: 'Tribunal de destino',
+        targetInstance: 'Instância',
         courtCheckedBy: 'Conferência no tribunal por',
         courtCheckedAt: 'Conferido em',
         caseUnresolvedHandoff:
@@ -192,11 +194,15 @@ export const filingText = {
             'Confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, informe o número e anexe o comprovante abaixo para arquivá-los no Cofre.',
         handoffDescriptionNoForm: 'Confira no tribunal antes de protocolar de novo.',
         submittingDescription:
-            'Envio em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
+            'Envio em andamento. Esta página atualiza automaticamente; se o envio travar, o status será atualizado em até cerca de 5 minutos. Confira no tribunal antes de protocolar de novo.',
         savedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
             hasReceiptForm
                 ? `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`
                 : `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo.`,
+        unconfirmedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
+            hasReceiptForm
+                ? `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
+                : `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos antes de protocolar de novo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
@@ -337,6 +343,18 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     audit_log_failed: 'Falha ao registrar trilha de auditoria',
     cloud_a3_unconfigured: 'Certificado A3 em nuvem não disponível',
     mni_soap_fault: 'Erro retornado pelo serviço MNI do tribunal',
+    mni_rejected_by_court: 'Tribunal recusou a manifestação no serviço MNI',
+    mni_http_server_error: 'Erro interno retornado pelo servidor do tribunal',
+    mni_http_client_error: 'Requisição recusada pelo servidor do tribunal',
+    mni_auth_rejected: 'Autenticação recusada pelo tribunal',
+    missing_court_receipt: 'Protocolo recebido, mas o comprovante retornado é inválido ou ausente',
+    initial_petition_unsupported: 'Petição inicial não suportada no protocolo automatizado',
+    instance_unknown: 'Instância do processo não informada',
+    instance_unsupported: 'Tribunal sem endpoint MNI para a instância deste processo',
+    case_on_appeal: 'Processo em grau recursal sem endpoint MNI homologado',
+    firm_a1_custody_disabled: 'Custódia de certificado A1 desabilitada para o escritório',
+    missing_main_petition: 'Pacote sem petição principal anexada',
+    attachment_secrecy_changed: 'Nível de sigilo de anexo alterado após a confirmação',
     missing_receipt: 'Comprovante de protocolo ausente',
     invalid_protocol_number: 'Número de protocolo inválido',
     invalid_receipt_size: 'Comprovante acima do tamanho permitido',

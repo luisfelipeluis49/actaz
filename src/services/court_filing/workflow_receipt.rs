@@ -19,6 +19,7 @@ pub(super) struct FiledRecord<'a> {
     pub filed_at: Timestamp,
     pub filing_proof_id: Option<i64>,
     pub receipt_vault_document_id: Option<i64>,
+    pub manifest_drifted: bool,
 }
 
 pub(super) struct DeadlinePrecheck {
@@ -52,6 +53,12 @@ pub(super) struct FinalizedFiling {
     pub package: FilingPackage,
     pub attempt: FilingAttempt,
     pub advanced_deadline: Option<Deadline>,
+}
+
+struct FiledAuditMeta {
+    attempt_id: i64,
+    second_protocol_sha256: Option<String>,
+    replaced_unconfirmed_protocol: bool,
 }
 
 /// Runs all fallible deadline/timezone lookups BEFORE any receipt file or `FilingProof` is stored.
@@ -96,7 +103,8 @@ pub(super) async fn finalize_filed_tx(
     deadline_plan: Option<&DeadlineFilingPlan>,
 ) -> laravel::Result<FinalizedFiling> {
     let locked = lock_claimed_for_finalize_tx(tx, firm_id, package_id, claimed_revision).await?;
-    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), record.protocol_plain);
+    let replaced_unconfirmed = locked.protocol_unconfirmed && locked.protocol_number_encrypted.is_some();
+    let conflict_sha = finalize_conflict_sha(&locked, record.protocol_plain);
     let attempt = insert_attempt_returning(
         tx,
         locked.firm_id,
@@ -110,21 +118,24 @@ pub(super) async fn finalize_filed_tx(
     .await?;
     let package = update_package_filed(tx, locked.firm_id, locked.id, actor_id, record).await?;
     let advanced_deadline = maybe_advance_deadline_tx(tx, locked.firm_id, actor_id, deadline_plan).await?;
-    log_package_filed_tx(
-        tx,
-        locked.firm_id,
-        actor_id,
-        locked.id,
-        attempt.id,
-        record,
-        conflict_sha,
-    )
-    .await?;
+    let audit = FiledAuditMeta {
+        attempt_id: attempt.id,
+        second_protocol_sha256: conflict_sha,
+        replaced_unconfirmed_protocol: replaced_unconfirmed,
+    };
+    log_package_filed_tx(tx, locked.firm_id, actor_id, locked.id, record, &audit).await?;
     Ok(FinalizedFiling {
         package,
         attempt,
         advanced_deadline,
     })
+}
+
+fn finalize_conflict_sha(locked: &FilingPackage, protocol_plain: &str) -> Option<String> {
+    if locked.protocol_unconfirmed {
+        return None;
+    }
+    conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), protocol_plain)
 }
 
 async fn lock_claimed_for_finalize_tx(
@@ -150,9 +161,8 @@ async fn log_package_filed_tx(
     firm_id: i64,
     actor_id: i64,
     package_id: i64,
-    attempt_id: i64,
     record: &FiledRecord<'_>,
-    second_protocol_sha256: Option<String>,
+    audit: &FiledAuditMeta,
 ) -> laravel::Result<()> {
     insert_activity_tx(
         tx,
@@ -162,11 +172,13 @@ async fn log_package_filed_tx(
         "filing_package",
         package_id,
         json!({
-            "attempt_id": attempt_id,
+            "attempt_id": audit.attempt_id,
             "channel": record.channel,
             "filing_proof_id": record.filing_proof_id,
             "receipt_vault_document_id": record.receipt_vault_document_id,
-            "second_protocol_sha256": second_protocol_sha256,
+            "second_protocol_sha256": audit.second_protocol_sha256,
+            "manifest_changed_since_confirmation": record.manifest_drifted,
+            "replaced_unconfirmed_protocol": audit.replaced_unconfirmed_protocol,
         }),
     )
     .await
@@ -256,7 +268,11 @@ async fn update_package_filed(
     tx.query(
         "UPDATE filing_packages
          SET status = $1, filed_by_user_id = $2, filed_at = $3,
-             protocol_number_encrypted = COALESCE(protocol_number_encrypted, $4),
+             protocol_number_encrypted = CASE
+                 WHEN protocol_unconfirmed THEN $4
+                 ELSE COALESCE(protocol_number_encrypted, $4)
+             END,
+             protocol_unconfirmed = FALSE,
              filing_proof_id = $5,
              receipt_vault_document_id = $6, handoff_requires_court_check = FALSE,
              revision = revision + 1, updated_at = NOW()

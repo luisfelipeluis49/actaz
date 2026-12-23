@@ -25,14 +25,26 @@ const { default: ShowPage } = await bundle(
 );
 const h = React.createElement;
 
+let activeMount = null;
+
+async function resetMount() {
+    if (activeMount) {
+        await activeMount.unmount();
+        activeMount = null;
+    }
+}
+
 async function renderCredentials(extra = {}) {
+    await resetMount();
     installDom();
     const props = credentialsProps(extra);
     setPage({ url: '/erp/juridico/certificados', props: { auth: AUTH, ...props } });
-    return mount(h(CredentialsPage, props));
+    activeMount = await mount(h(CredentialsPage, props));
+    return activeMount;
 }
 
 async function renderShow(pkg = {}, extra = {}) {
+    await resetMount();
     installDom();
     const props = {
         firm: FIRM,
@@ -48,7 +60,8 @@ async function renderShow(pkg = {}, extra = {}) {
         ...extra,
     };
     setPage({ url: `/erp/juridico/peticionamento/${props.package.id}`, props: { auth: AUTH, ...props } });
-    return mount(h(ShowPage, props));
+    activeMount = await mount(h(ShowPage, props));
+    return activeMount;
 }
 
 const calls = () => globalThis.__INERTIA_CALLS__;
@@ -60,7 +73,12 @@ const openDialog = () => [...document.querySelectorAll('dialog')].find((d) => d.
 const submitOpen = () => act(() => openDialog().querySelector('form').requestSubmit());
 
 function setValue(element, value) {
-    const proto = element.tagName === 'SELECT' ? window.HTMLSelectElement : window.HTMLInputElement;
+    const proto =
+        element.tagName === 'SELECT'
+            ? window.HTMLSelectElement
+            : element.tagName === 'TEXTAREA'
+              ? window.HTMLTextAreaElement
+              : window.HTMLInputElement;
     Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(element, value);
     element.dispatchEvent(new window.Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
@@ -475,6 +493,111 @@ await test('review round 3: hides cancel with saved protocol, allows legacy canc
     assert.match(unknownRow, /Erro no protocolo \(custom_tribunal_err_99\)/);
 });
 
+await test('pre-launch refusals (#457): initial petition, unknown instance, and appeal explain assisted filing before confirm', async () => {
+    const draftPkg = { ...READY, status: 'draft', confirmed_at: null, confirmed_by_user_id: null };
+    const cases = [
+        ['initial_petition_unsupported', /Petição inicial.*dados básicos.*protocolo automatizado/i],
+        ['instance_unknown', /instância do processo.*não está informada/i],
+        ['case_on_appeal', /instância ou fase recursal/i],
+        ['instance_unsupported', /instância ou fase recursal/i],
+    ];
+    for (const [reason, pattern] of cases) {
+        await renderShow(draftPkg, {
+            bot_filing: botFiling({ available_channels: [], actor_credentials: [], unavailable_reason: reason }),
+        });
+        assert.match(text('[data-filing="bot-disabled"]') ?? '', pattern, reason);
+        assert.equal(Boolean($('[data-filing="bot-form"]')), false, reason);
+        assert.equal(Boolean(buttonByText('Protocolar automaticamente')), false, reason);
+    }
+});
+
+await test('pre-launch review (#458): unconfirmed protocol UI, submitting polling, and confirmation court+instance', async () => {
+    const noChannels = botFiling({ available_channels: [], actor_credentials: [] });
+
+    // Point 1: unconfirmed protocol never asserts "O tribunal retornou o protocolo", leaves receipt blank,
+    // allows cancel, and renders court-check form requiring a written reason.
+    await renderShow(
+        {
+            ...READY,
+            status: 'handoff_required',
+            handoff_requires_court_check: true,
+            protocol_number: 'UNCONF-987',
+            protocol_unconfirmed: true,
+        },
+        { bot_filing: noChannels },
+    );
+    assert.doesNotMatch(document.body.textContent, /O tribunal retornou o protocolo/i);
+    assert.match(text('[data-filing="bot-handoff"]') ?? '', /inconclusiva.*UNCONF-987.*não confirmado/i);
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /inconclusiva.*UNCONF-987.*não confirmado/i);
+    assert.equal($('[data-filing="receipt-form"] [name="protocol_number"]').value, '');
+    assert.ok(Boolean(buttonByText('Cancelar pacote')));
+    const form = $('[data-filing="court-check-form"]');
+    assert.ok(Boolean(form));
+    await act(() => form.querySelector('[name="confirmed_absent"]').click());
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), []);
+    assert.match(form.textContent, /justificativa por escrito/i);
+    await fill(form, { reason: 'Conferido nos autos do PJe: não há protocolo registrado.' });
+    await act(() => form.requestSubmit());
+    assert.deepEqual(calls(), [
+        [
+            'post',
+            '/erp/juridico/peticionamento/5/confirmar-conferencia-tribunal',
+            {
+                revision: 4,
+                confirmed_absent: true,
+                reason: 'Conferido nos autos do PJe: não há protocolo registrado.',
+            },
+        ],
+    ]);
+
+    // Point 8: ConfirmationPanel displays target court and instance.
+    assert.match(text('[data-filing="confirmation-target"]') ?? '', /e-SAJ \(8\.26\)/);
+    assert.match(text('[data-filing="confirmation-target"]') ?? '', /1º grau/);
+
+    // Point 7: submitting polls via router.reload and stops when status leaves submitting.
+    let scheduledFn = null;
+    let cleared = 0;
+    const subMount = await renderShow({ ...READY, status: 'submitting' }, { bot_filing: noChannels });
+    assert.match(document.body.textContent, /5 minutos/i);
+    await subMount.unmount();
+    activeMount = null;
+    const origSet = window.setInterval;
+    const origClear = window.clearInterval;
+    window.setInterval = (fn) => {
+        scheduledFn = fn;
+        return 77;
+    };
+    window.clearInterval = () => {
+        cleared += 1;
+    };
+    try {
+        const mounted = await mount(
+            h(ShowPage, {
+                firm: FIRM,
+                package: detail({ ...READY, status: 'submitting' }),
+                court_profile: PROFILE,
+                linked_deadline: null,
+                attachments: [],
+                available_documents: DOCS,
+                attempts: [],
+                attachment_roles: ROLES,
+                can_manage: true,
+                can_double_check: false,
+                bot_filing: noChannels,
+            }),
+        );
+        assert.ok(typeof scheduledFn === 'function');
+        scheduledFn();
+        assert.ok(calls().some((c) => c[0] === 'reload'));
+        await act(() => mounted.unmount());
+        assert.ok(cleared >= 1);
+    } finally {
+        window.setInterval = origSet;
+        window.clearInterval = origClear;
+    }
+});
+
 await test('nav: Certificados sits below Peticionamento behind law.cases.view', async () => {
     const source = await readFile(readRepoFile('resources/js/layouts/erp/nav.ts'), 'utf8');
     assert.match(
@@ -502,4 +625,5 @@ await test('static scan: vault sources use semantic tokens and never render secr
         assert.doesNotMatch(source, PALETTE, file);
         assert.doesNotMatch(source, /pfx_ciphertext|pin_ciphertext|wrapped_dek/, file);
     }
+    await resetMount();
 });

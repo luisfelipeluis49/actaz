@@ -1,4 +1,5 @@
-//! Filing execution, immediate protocol persistence, and atomic finalization (#212, #436, ADR 0079).
+//! Filing execution, disconnect-safe spawned send, immediate protocol persistence,
+//! and atomic finalization (#212, #436, #457, ADR 0079).
 
 use std::time::Duration;
 
@@ -31,11 +32,13 @@ pub enum SubmitOutcome {
         attempt: FilingAttempt,
         filing_proof_id: Option<i64>,
         receipt_vault_document_id: Option<i64>,
+        manifest_drifted: bool,
     },
     HandoffRequired {
         package: FilingPackage,
         attempt: FilingAttempt,
         error_code: String,
+        secondary_protocol: Option<String>,
     },
     AlreadyFiledLateReply {
         package: FilingPackage,
@@ -64,6 +67,7 @@ struct VerifiedReply<'a> {
     protocol_encrypted: String,
     receipt_sha256: String,
 }
+
 pub async fn submit_filing(
     package: &FilingPackage,
     legal_case: &LegalCase,
@@ -151,13 +155,37 @@ pub async fn submit_filing_with_storage(
     }
     let claimed = prepare_filing_request(
         package,
-        legal_case.is_sealed,
         actor,
         expected_revision,
         filer.channel(),
+        filer.credential_id(),
         manual_receipt,
     )
     .await?;
+    run_claimed_submission(
+        package,
+        legal_case,
+        actor,
+        claimed,
+        filer,
+        submit_timeout,
+        storage_timeout,
+        storage,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_claimed_submission(
+    package: &FilingPackage,
+    legal_case: &LegalCase,
+    actor: &User,
+    claimed: ClaimedSubmission,
+    filer: &dyn CourtFiler,
+    submit_timeout: Duration,
+    storage_timeout: Duration,
+    storage: &dyn ReceiptStorage,
+) -> laravel::Result<SubmitOutcome> {
     let ctx = SubmissionCtx {
         package,
         legal_case,
@@ -167,18 +195,39 @@ pub async fn submit_filing_with_storage(
     };
     match tokio::time::timeout(submit_timeout, filer.submit(&claimed.request)).await {
         Ok(Ok(result)) => Box::pin(complete_filed_submission(&ctx, claimed, result)).await,
-        Ok(Err(err)) => handle_filer_error(package, actor, error_ctx(&claimed, None, None), err).await,
+        Ok(Err(err)) => handle_filer_error_preserving_protocol(package, actor, &claimed, err).await,
         Err(_) => {
             let err = CourtFilerError::handoff("submit_timeout");
-            handle_filer_error(package, actor, error_ctx(&claimed, None, None), err).await
+            handle_filer_error(package, actor, error_ctx(&claimed, None, None, false, None), err).await
         }
     }
+}
+
+async fn handle_filer_error_preserving_protocol(
+    package: &FilingPackage,
+    actor: &User,
+    claimed: &ClaimedSubmission,
+    err: CourtFilerError,
+) -> laravel::Result<SubmitOutcome> {
+    let raw_proto = err.protocol_number.clone();
+    let secondary = err.secondary_protocol.clone();
+    let unconfirmed = err.protocol_unconfirmed;
+    if let Some(ref raw) = raw_proto
+        && let Ok((plain, enc)) = validate_and_encrypt_protocol(raw)
+    {
+        let ctx = error_ctx(claimed, Some(plain), Some(&enc), unconfirmed, secondary.as_deref());
+        return handle_filer_error(package, actor, ctx, err).await;
+    }
+    let ctx = error_ctx(claimed, None, None, false, secondary.as_deref());
+    handle_filer_error(package, actor, ctx, err).await
 }
 
 fn error_ctx<'a>(
     claimed: &'a ClaimedSubmission,
     protocol_plain: Option<&'a str>,
     protocol_encrypted: Option<&'a str>,
+    protocol_unconfirmed: bool,
+    secondary_protocol_plain: Option<&'a str>,
 ) -> ErrorAttemptCtx<'a> {
     ErrorAttemptCtx {
         claimed_revision: claimed.claimed_revision,
@@ -186,6 +235,8 @@ fn error_ctx<'a>(
         channel: claimed.channel,
         protocol_plain,
         protocol_encrypted,
+        protocol_unconfirmed,
+        secondary_protocol_plain,
     }
 }
 
@@ -288,6 +339,7 @@ async fn persist_and_finalize(
         filed_at: reply.result.filed_at,
         filing_proof_id: proof_id,
         receipt_vault_document_id: vault_doc_id,
+        manifest_drifted: claimed.manifest_drifted,
     };
     finalize_filed_outcome(ctx, claimed, record, plan.as_ref()).await
 }
@@ -347,7 +399,7 @@ async fn handle_post_submit_failure(
     handle_filer_error(
         ctx.package,
         ctx.actor,
-        error_ctx(claimed, protocol_plain, protocol_encrypted),
+        error_ctx(claimed, protocol_plain, protocol_encrypted, false, None),
         CourtFilerError::handoff(handoff_code),
     )
     .await
@@ -371,6 +423,7 @@ async fn finalize_filed_outcome(
         attempt: finalized.attempt,
         filing_proof_id: record.filing_proof_id,
         receipt_vault_document_id: record.receipt_vault_document_id,
+        manifest_drifted: record.manifest_drifted,
     })
 }
 

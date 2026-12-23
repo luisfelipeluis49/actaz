@@ -1,9 +1,16 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { botChannelLabel, credentialsText, formatDay, kindBadge, kindName } from '../../../i18n/filingCredentials';
+import {
+    assistedReasonDescription,
+    botChannelLabel,
+    credentialsText,
+    formatDay,
+    kindBadge,
+    kindName,
+} from '../../../i18n/filingCredentials';
 import { FILING_BASE } from '../../../i18n/filingPackages';
-import { Badge, Button, FormField, Select } from '../../ui';
+import { Badge, Button, FormField, Select, Textarea } from '../../ui';
 import { choiceClass, InlineError, Notice, SectionCard } from '../../deadlines/surface';
 import type { ActorCredentialOption, BotFilingView, PackageDetail } from './types';
 import { canFile, canRecordManualReceipt, type FilingAccess, isConfirmer, readyForReceipt } from './workflow';
@@ -33,10 +40,13 @@ function useBotForm(pkg: PackageDetail, bot: BotFilingView, channels: string[]) 
     return { form, submit };
 }
 
-function CourtCheckForm({ pkg }: { pkg: PackageDetail }) {
-    const form = useForm({ confirmed_absent: false });
+function useCourtCheckForm(pkg: PackageDetail, requiresReason: boolean) {
+    const form = useForm({ confirmed_absent: false, reason: '' });
     form.transform(
-        (data) => ({ revision: pkg.revision, confirmed_absent: data.confirmed_absent }) as unknown as typeof data,
+        (data) =>
+            (requiresReason
+                ? { revision: pkg.revision, confirmed_absent: data.confirmed_absent, reason: data.reason.trim() }
+                : { revision: pkg.revision, confirmed_absent: data.confirmed_absent }) as unknown as typeof data,
     );
     const submit = (event: FormEvent) => {
         event.preventDefault();
@@ -44,8 +54,38 @@ function CourtCheckForm({ pkg }: { pkg: PackageDetail }) {
             form.setError('confirmed_absent', t.courtCheckRequired);
             return;
         }
+        if (requiresReason && form.data.reason.trim().length < 5) {
+            form.setError('reason', t.courtCheckReasonRequired);
+            return;
+        }
         form.post(`${FILING_BASE}/${pkg.id}/confirmar-conferencia-tribunal`, { preserveScroll: true });
     };
+    return { form, submit };
+}
+
+function CourtCheckReasonField({ form }: { form: ReturnType<typeof useCourtCheckForm>['form'] }) {
+    return (
+        <FormField
+            id="court-check-reason"
+            label={t.courtCheckReasonLabel}
+            hint={t.courtCheckReasonHint}
+            required
+            error={form.errors.reason}
+        >
+            <Textarea
+                name="reason"
+                rows={2}
+                maxLength={500}
+                value={form.data.reason}
+                onChange={(e) => form.setData('reason', e.target.value)}
+            />
+        </FormField>
+    );
+}
+
+function CourtCheckForm({ pkg }: { pkg: PackageDetail }) {
+    const requiresReason = Boolean(pkg.protocol_number && pkg.protocol_unconfirmed);
+    const { form, submit } = useCourtCheckForm(pkg, requiresReason);
     return (
         <form onSubmit={submit} noValidate className="space-y-3" data-filing="court-check-form">
             <div>
@@ -64,6 +104,7 @@ function CourtCheckForm({ pkg }: { pkg: PackageDetail }) {
                 </div>
                 <InlineError id="court-check-absent-error" error={form.errors.confirmed_absent} role="alert" />
             </div>
+            {requiresReason && <CourtCheckReasonField form={form} />}
             <Button type="submit" variant="secondary" disabled={form.processing}>
                 {t.courtCheckSubmit}
             </Button>
@@ -144,7 +185,11 @@ function Gate({ pkg, access, bot, channels }: PanelProps & { bot: BotFilingView;
 }
 
 function handoffNoticeText(pkg: PackageDetail, hasReceiptForm: boolean): string {
-    if (pkg.protocol_number) return t.protocolAlreadyReturned(pkg.protocol_number, hasReceiptForm);
+    if (pkg.protocol_number) {
+        return pkg.protocol_unconfirmed
+            ? t.protocolUnconfirmedNotice(pkg.protocol_number, hasReceiptForm)
+            : t.protocolAlreadyReturned(pkg.protocol_number, hasReceiptForm);
+    }
     if (pkg.handoff_requires_court_check || pkg.status === 'handoff_required') {
         return hasReceiptForm ? t.handoffDescription : t.handoffDescriptionNoForm;
     }
@@ -153,7 +198,10 @@ function handoffNoticeText(pkg: PackageDetail, hasReceiptForm: boolean): string 
 }
 
 function CourtCheckGateCard({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    const canClearAbsent = Boolean(pkg.handoff_requires_court_check) && !pkg.protocol_number && access.canManage;
+    const canClearAbsent =
+        Boolean(pkg.handoff_requires_court_check) &&
+        (!pkg.protocol_number || Boolean(pkg.protocol_unconfirmed)) &&
+        access.canManage;
     const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard id="filing-bot" title={t.handoffTitle} className="space-y-4">
@@ -195,7 +243,7 @@ export default function BotFilingPanel({ pkg, access, bot }: PanelProps) {
         return (
             <SectionCard id="filing-bot" title={t.assistedTitle}>
                 <Notice tone="info" data-filing="bot-disabled">
-                    {hasReceiptForm ? t.assistedDescription : t.assistedDescriptionNoForm}
+                    {assistedReasonDescription(bot.unavailable_reason, hasReceiptForm)}
                 </Notice>
             </SectionCard>
         );

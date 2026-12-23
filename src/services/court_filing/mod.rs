@@ -18,6 +18,9 @@ pub mod fake;
 pub mod manual;
 pub mod mni_cert;
 pub mod mni_endpoints;
+mod mni_mtom;
+pub mod mni_reply;
+mod mni_salvage;
 pub mod mni_schema;
 pub mod mni_transport;
 pub mod mni_vault;
@@ -28,7 +31,10 @@ pub mod reseal;
 pub mod rotation;
 pub mod workflow;
 mod workflow_claim;
+mod workflow_court_check;
+mod workflow_detached;
 mod workflow_errors;
+mod workflow_guards;
 mod workflow_helpers;
 mod workflow_receipt;
 pub mod workflow_recovery;
@@ -36,9 +42,10 @@ mod workflow_storage;
 mod workflow_submit;
 
 pub use availability::{
-    CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, ChannelCapabilitySource, PJE_BROWSER_IMPLEMENTED,
-    PJE_MNI_IMPLEMENTED, RuntimeChannelCapabilities, ensure_channel_runnable, ensure_credential_runnable,
-    evaluate_availability, is_pje_court_system, runnable_channels_for, runnable_channels_with_caps,
+    CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, ChannelCapabilitySource, FilingTarget,
+    PJE_BROWSER_IMPLEMENTED, PJE_MNI_IMPLEMENTED, RuntimeChannelCapabilities, ensure_channel_runnable,
+    ensure_credential_runnable, evaluate_availability, evaluate_target_availability, is_pje_court_system,
+    runnable_channels_for, runnable_channels_for_package, runnable_channels_with_caps,
 };
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
 pub use fake::FakeCourtFiler;
@@ -48,12 +55,14 @@ pub use mni_cert::{
     SignedA1Batch,
 };
 pub use mni_endpoints::{
-    MniEndpointEntry, PJE_MNI_ENDPOINTS, all_mni_endpoints, is_allowlisted_endpoint, mni_endpoint_entry,
-    mni_endpoint_for_court, verified_mni_endpoint_for_court,
+    CourtInstance, MniEndpointEntry, PJE_MNI_ENDPOINTS, all_mni_endpoints, is_allowlisted_endpoint, mni_endpoint_entry,
+    mni_endpoint_entry_for_instance, mni_endpoint_for_court, mni_endpoint_for_court_instance,
+    verified_mni_endpoint_for_court, verified_mni_endpoint_for_court_instance,
 };
 pub use mni_schema::{
-    MNI_SOAP_ACTION, MniDocumentPayload, MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
-    parse_entregar_manifestacao_reply, parse_mni_datetime, tpu_document_code,
+    MNI_SOAP_ACTION, MniDocumentPayload, MniManifestacaoRequest, NS_XOP, build_entregar_manifestacao_soap,
+    format_mni_datetime, parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, parse_mni_datetime,
+    tpu_document_code,
 };
 pub use mni_transport::{LiveMniTransport, MAX_MNI_RESPONSE_BYTES};
 pub use pje_browser::{
@@ -70,12 +79,14 @@ pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
     AttachDocumentInput, CreatePackageInput, RECEIPT_STORAGE_TIMEOUT_SECS, ReceiptStorage, SUBMIT_TIMEOUT_SECS,
     SubmitOutcome, VaultReceiptStorage, attach_document, cancel_package, confirm_package, create_package,
-    double_check_package, remove_attachment, run_preflight, submit_filing, submit_filing_with_storage,
-    submit_filing_with_timeout, submit_filing_with_timeouts,
+    double_check_package, remove_attachment, run_preflight, submit_filing, submit_filing_detached,
+    submit_filing_detached_with_storage, submit_filing_with_storage, submit_filing_with_timeout,
+    submit_filing_with_timeouts,
 };
+pub use workflow_detached::{await_detached_outcome, spawn_disconnect_safe_with_mode};
 pub use workflow_recovery::{
     STALE_SUBMITTING_MINUTES, UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,
-    recover_stale_submitting_packages,
+    record_handoff_court_check_with_reason, recover_stale_submitting_packages,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -87,6 +98,7 @@ pub struct FilingAttachmentSpec {
     pub role: String,
     pub label: String,
     pub is_sealed: bool,
+    pub confidentiality_level: String,
     pub document_sha256: String,
     pub size_bytes: i64,
     pub mime_type: String,
@@ -104,6 +116,9 @@ pub struct FilingRequest {
     pub firm_id: i64,
     pub package_id: i64,
     pub case_is_sealed: bool,
+    pub case_confidentiality_level: String,
+    pub case_instance: Option<String>,
+    pub case_phase: Option<String>,
     pub cnj_digits: String,
     pub court_code: String,
     pub court_system: String,
@@ -125,11 +140,15 @@ pub struct FilingSubmissionResult {
 }
 
 /// Sanitized error returned by a `CourtFiler`. Never contains URLs, secrets, credentials, or sealed text.
+/// Carries `protocol_number` whenever the court returned a readable protocol alongside an error/handoff (#457).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CourtFilerError {
     pub code: &'static str,
     pub handoff_required: bool,
     pub retryable: bool,
+    pub protocol_number: Option<String>,
+    pub protocol_unconfirmed: bool,
+    pub secondary_protocol: Option<String>,
 }
 
 impl CourtFilerError {
@@ -138,6 +157,9 @@ impl CourtFilerError {
             code,
             handoff_required: false,
             retryable: false,
+            protocol_number: None,
+            protocol_unconfirmed: false,
+            secondary_protocol: None,
         }
     }
 
@@ -146,6 +168,25 @@ impl CourtFilerError {
             code,
             handoff_required: true,
             retryable: false,
+            protocol_number: None,
+            protocol_unconfirmed: false,
+            secondary_protocol: None,
+        }
+    }
+
+    pub fn handoff_with_protocol(
+        code: &'static str,
+        protocol_number: String,
+        protocol_unconfirmed: bool,
+        secondary_protocol: Option<String>,
+    ) -> Self {
+        Self {
+            code,
+            handoff_required: true,
+            retryable: false,
+            protocol_number: Some(protocol_number),
+            protocol_unconfirmed,
+            secondary_protocol,
         }
     }
 
@@ -154,12 +195,19 @@ impl CourtFilerError {
             code,
             handoff_required: false,
             retryable,
+            protocol_number: None,
+            protocol_unconfirmed: false,
+            secondary_protocol: None,
         }
     }
 }
 
 pub trait CourtFiler: Send + Sync {
     fn channel(&self) -> &'static str;
+
+    fn credential_id(&self) -> Option<i64> {
+        None
+    }
 
     fn submit<'a>(
         &'a self,

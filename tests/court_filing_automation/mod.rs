@@ -10,6 +10,10 @@ use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user
 
 mod mni_transport;
 mod pje_filers;
+mod pre_launch_guards;
+mod pre_launch_reply;
+mod pre_launch_review_flow;
+mod pre_launch_review_reply;
 mod review_hardening;
 mod review_round2;
 mod review_round3_late;
@@ -44,6 +48,7 @@ pub async fn create_case_for(firm: &Firm, admin: &User, lawyer: &User, sealed: b
     let mut legal_case = create!(LegalCase::factory() {
         firm_id: firm.id,
         responsible_user_id: Some(lawyer.id),
+        instance: Some("first".to_string()),
     })
     .await?;
     let mut text = legal_case.text();
