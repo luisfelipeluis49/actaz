@@ -1,0 +1,192 @@
+//! Lenient protocol salvage and XML entity decoding for partial, malformed, or cut MNI replies (#457).
+//!
+//! Any protocol extracted through this module is ALWAYS marked `protocol_unconfirmed = true`
+//! because it did not come from a cleanly validated `sucesso=true` SOAP envelope.
+
+use crate::services::court_filing::mni_mtom::decode_bytes_lenient;
+use crate::services::court_filing::mni_schema::strip_invalid_xml_chars;
+use crate::services::court_filing::pje_mni::MniTransportError;
+
+pub(super) const MAX_XML_DEPTH: usize = 64;
+const PROTOCOL_TAG: &str = "protocoloRecebimento";
+
+/// Returns `true` iff `raw` is a plausible non-placeholder court protocol (contains at least one
+/// non-zero ASCII digit `'1'..='9'` and is at most 120 chars after trimming).
+pub fn is_plausible_protocol(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && trimmed.chars().count() <= 120 && trimmed.bytes().any(|b| (b'1'..=b'9').contains(&b))
+}
+
+pub(super) fn normalize_protocol_candidate(raw: Option<&str>) -> Option<String> {
+    let cleaned = strip_invalid_xml_chars(raw?.trim());
+    let trimmed = cleaned.trim();
+    if !is_plausible_protocol(trimmed) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub(super) fn unconfirmed_handoff_or(
+    protocol: Option<String>,
+    secondary_protocol: Option<String>,
+    code: &'static str,
+    fallback: MniTransportError,
+) -> MniTransportError {
+    match protocol {
+        Some(protocol_number) => MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            protocol_unconfirmed: true,
+            secondary_protocol,
+        },
+        None => fallback,
+    }
+}
+
+/// Salvages up to two distinct plausible protocols from raw (possibly cut, multipart, or mislabelled)
+/// bytes, always marked UNCONFIRMED.
+pub fn salvage_from_raw_bytes_or(
+    raw_bytes: &[u8],
+    code: &'static str,
+    fallback: MniTransportError,
+) -> MniTransportError {
+    let text = decode_bytes_lenient(raw_bytes);
+    salvage_unconfirmed_from_xml(&text, code).unwrap_or(fallback)
+}
+
+pub(super) fn salvage_unconfirmed_from_xml(xml: &str, code: &'static str) -> Option<MniTransportError> {
+    let (first, second) = salvage_protocols_from_partial_xml(xml);
+    first.map(|protocol_number| MniTransportError::HandoffWithProtocol {
+        code,
+        protocol_number,
+        protocol_unconfirmed: true,
+        secondary_protocol: second,
+    })
+}
+
+/// Scans arbitrary text (including cut MTOM/multipart payloads or fragments) for up to two
+/// distinct `<...:protocoloRecebimento>VALUE</...:protocoloRecebimento>` elements.
+fn salvage_protocols_from_partial_xml(text: &str) -> (Option<String>, Option<String>) {
+    let mut found: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some((value, next)) = find_next_protocol_element(rest) {
+        rest = next;
+        if let Some(proto) = normalize_protocol_candidate(Some(&value))
+            && !found.contains(&proto)
+        {
+            found.push(proto);
+            if found.len() >= 2 {
+                break;
+            }
+        }
+    }
+    let mut iter = found.into_iter();
+    (iter.next(), iter.next())
+}
+
+fn find_next_protocol_element(mut text: &str) -> Option<(String, &str)> {
+    while let Some(lt) = text.find('<') {
+        let after_lt = &text[lt + 1..];
+        if let Some(after_open) = match_protocol_open_tag(after_lt) {
+            if let Some((inner, after_close)) = split_before_protocol_close_tag(after_open) {
+                let decoded = extract_salvage_text(inner);
+                return Some((decoded, after_close));
+            }
+            return None;
+        }
+        text = after_lt;
+    }
+    None
+}
+
+fn match_protocol_open_tag(after_lt: &str) -> Option<&str> {
+    let gt = after_lt.find('>')?;
+    let header = &after_lt[..gt];
+    if header.starts_with('/') || header.starts_with('!') || header.starts_with('?') || header.ends_with('/') {
+        return None;
+    }
+    let tag_name = header.split(|c: char| c.is_ascii_whitespace()).next()?;
+    let local = tag_name.rsplit(':').next()?;
+    if local != PROTOCOL_TAG {
+        return None;
+    }
+    Some(&after_lt[gt + 1..])
+}
+
+fn split_before_protocol_close_tag(after_open: &str) -> Option<(&str, &str)> {
+    let mut offset = 0usize;
+    while let Some(rel) = after_open[offset..].find("</") {
+        let pos = offset + rel;
+        let rest = &after_open[pos + 2..];
+        let Some(gt) = rest.find('>') else {
+            return None;
+        };
+        let close_name = rest[..gt].trim();
+        if close_name.rsplit(':').next() == Some(PROTOCOL_TAG) {
+            return Some((&after_open[..pos], &rest[gt + 1..]));
+        }
+        offset = pos + 2;
+    }
+    None
+}
+
+fn extract_salvage_text(mut inner: &str) -> String {
+    let mut out = String::new();
+    while !inner.is_empty() {
+        if let Some(rest) = inner.strip_prefix("<!--") {
+            let Some(end) = rest.find("-->") else { break };
+            inner = &rest[end + 3..];
+        } else if let Some(rest) = inner.strip_prefix("<![CDATA[") {
+            let Some(end) = rest.find("]]>") else { break };
+            out.push_str(&rest[..end]);
+            inner = &rest[end + 3..];
+        } else if inner.starts_with('<') {
+            return String::new();
+        } else {
+            let next = inner.find('<').unwrap_or(inner.len());
+            out.push_str(&unescape_xml_entities(&inner[..next]));
+            inner = &inner[next..];
+        }
+    }
+    out
+}
+
+/// Unescapes standard named XML entities and decimal/hex numeric character references (`&#13;`, `&#xE7;`).
+pub fn unescape_xml_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp + 1..];
+        let Some(semi) = rest.find(';') else {
+            out.push('&');
+            break;
+        };
+        let entity = &rest[..semi];
+        if let Some(ch) = decode_entity(entity) {
+            out.push(ch);
+        } else {
+            out.push('&');
+            out.push_str(entity);
+            out.push(';');
+        }
+        rest = &rest[semi + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(entity: &str) -> Option<char> {
+    match entity {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+            u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
+        }
+        _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32),
+        _ => None,
+    }
+}

@@ -68,6 +68,8 @@ export const REPORT = {
 
 export const detail = (extra = {}) => ({
     ...summary(5),
+    case_instance: 'first',
+    case_instance_label: '1º grau',
     classe_processual: null,
     assunto_processual: null,
     notes: null,
@@ -81,6 +83,7 @@ export const detail = (extra = {}) => ({
     double_checked_by_name: null,
     filed_by_user_id: null,
     filed_by_name: null,
+    protocol_unconfirmed: false,
     filing_proof_id: null,
     receipt_vault_document_id: null,
     receipt_download_url: null,

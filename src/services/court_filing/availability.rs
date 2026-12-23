@@ -159,13 +159,19 @@ pub async fn runnable_channels_for_package(
     source: &dyn ChannelCapabilitySource,
 ) -> laravel::Result<ChannelAvailability> {
     let active = credentials::list_active_for_actor(firm.id, user_id).await?;
+    let court_caps = source.capabilities(target.court_code, firm);
     let parsed_instance = CourtInstance::parse(target.case_instance);
     let instance_entry_exists =
         parsed_instance.is_some_and(|inst| mni_endpoint_entry_for_instance(target.court_code, inst).is_some());
-    let caps = match parsed_instance {
-        Some(inst) => source.capabilities_for_instance(target.court_code, inst, firm),
-        None => source.capabilities(target.court_code, firm),
-    };
+    let mut caps = court_caps;
+    if let Some(inst) = parsed_instance
+        && instance_entry_exists
+    {
+        caps.mni_endpoint_verified = court_caps.mni_endpoint_verified
+            && source
+                .capabilities_for_instance(target.court_code, inst, firm)
+                .mni_endpoint_verified;
+    }
     Ok(evaluate_target_availability(
         target,
         &caps,
@@ -182,6 +188,8 @@ pub struct ChannelGateSummary {
 }
 
 /// Pure package-aware channel-availability decision shared by UI rendering, server admission, and tests.
+/// Gate order (#457): court system -> implementation -> global switch -> verified endpoint ->
+/// petition kind / case instance / appeal -> runnable credential.
 pub fn evaluate_target_availability(
     target: &FilingTarget<'_>,
     caps: &ChannelCapabilities,
@@ -196,14 +204,9 @@ pub fn evaluate_target_availability(
         .into_iter()
         .filter(|c| is_credential_runnable(c, caps, now))
         .collect();
-    let blocker = target_blocker(target, instance_entry_exists).or_else(|| {
-        mni_blocker(
-            target.court_system,
-            caps,
-            !runnable_credentials.is_empty(),
-            has_active_cloud_a3,
-        )
-    });
+    let blocker = platform_blocker(target.court_system, caps)
+        .or_else(|| target_blocker(target, instance_entry_exists))
+        .or_else(|| credential_blocker(caps, !runnable_credentials.is_empty(), has_active_cloud_a3));
     let channels = if blocker.is_none() {
         vec![PJE_MNI_CHANNEL]
     } else {
@@ -300,10 +303,23 @@ fn is_credential_runnable(cred: &FilingCredential, caps: &ChannelCapabilities, n
     }
 }
 
-fn target_blocker(target: &FilingTarget<'_>, instance_entry_exists: bool) -> Option<&'static str> {
-    if !is_pje_court_system(target.court_system) {
+fn platform_blocker(court_system: &str, caps: &ChannelCapabilities) -> Option<&'static str> {
+    if !is_pje_court_system(court_system) {
         return Some("court_not_pje");
     }
+    if !caps.mni_implemented {
+        return Some("mni_not_implemented");
+    }
+    if !caps.mni_switch_on {
+        return Some("channel_disabled");
+    }
+    if !caps.mni_endpoint_verified {
+        return Some("endpoint_unverified");
+    }
+    None
+}
+
+fn target_blocker(target: &FilingTarget<'_>, instance_entry_exists: bool) -> Option<&'static str> {
     if target.petition_kind == "peticao_inicial" {
         return Some("initial_petition_unsupported");
     }
@@ -324,24 +340,11 @@ fn target_blocker(target: &FilingTarget<'_>, instance_entry_exists: bool) -> Opt
     None
 }
 
-fn mni_blocker(
-    court_system: &str,
+fn credential_blocker(
     caps: &ChannelCapabilities,
     has_runnable_credential: bool,
     has_active_cloud_a3: bool,
 ) -> Option<&'static str> {
-    if !is_pje_court_system(court_system) {
-        return Some("court_not_pje");
-    }
-    if !caps.mni_implemented {
-        return Some("mni_not_implemented");
-    }
-    if !caps.mni_switch_on {
-        return Some("channel_disabled");
-    }
-    if !caps.mni_endpoint_verified {
-        return Some("endpoint_unverified");
-    }
     if !has_runnable_credential {
         return Some(if has_active_cloud_a3 && !caps.cloud_a3_available {
             "cloud_a3_unavailable"
@@ -350,6 +353,16 @@ fn mni_blocker(
         });
     }
     None
+}
+
+fn mni_blocker(
+    court_system: &str,
+    caps: &ChannelCapabilities,
+    has_runnable_credential: bool,
+    has_active_cloud_a3: bool,
+) -> Option<&'static str> {
+    platform_blocker(court_system, caps)
+        .or_else(|| credential_blocker(caps, has_runnable_credential, has_active_cloud_a3))
 }
 
 const UNAVAILABLE_MESSAGES: &[(&str, &str, &str)] = &[
@@ -413,88 +426,5 @@ fn unavailable_validation_error(reason: Option<&'static str>) -> laravel::Error 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn all_on() -> ChannelCapabilities {
-        ChannelCapabilities {
-            mni_switch_on: true,
-            mni_implemented: true,
-            mni_endpoint_verified: true,
-            cloud_a3_available: false,
-            browser_implemented: false,
-            firm_a1_custody_enabled: true,
-        }
-    }
-
-    #[test]
-    fn requires_all_four_gates_for_mni() {
-        assert_eq!(
-            evaluate_gates("pje", &all_on(), true, true).channels,
-            vec![PJE_MNI_CHANNEL]
-        );
-        assert_eq!(
-            evaluate_gates("esaj", &all_on(), true, false).unavailable_reason,
-            Some("court_not_pje")
-        );
-        let mut caps = all_on();
-        caps.mni_implemented = false;
-        assert_eq!(
-            evaluate_gates("pje", &caps, true, false).unavailable_reason,
-            Some("mni_not_implemented")
-        );
-        caps = all_on();
-        caps.mni_switch_on = false;
-        assert_eq!(
-            evaluate_gates("pje", &caps, true, false).unavailable_reason,
-            Some("channel_disabled")
-        );
-        caps = all_on();
-        caps.mni_endpoint_verified = false;
-        assert_eq!(
-            evaluate_gates("pje", &caps, true, false).unavailable_reason,
-            Some("endpoint_unverified")
-        );
-    }
-
-    #[test]
-    fn refuses_initial_petition_unknown_instance_and_appeal_before_send() {
-        let cases = [
-            (
-                "peticao_inicial",
-                Some("first"),
-                Some("knowledge"),
-                true,
-                "initial_petition_unsupported",
-            ),
-            ("manifestacao", None, Some("knowledge"), true, "instance_unknown"),
-            ("recurso", Some("first"), Some("appeal"), true, "case_on_appeal"),
-            ("recurso", Some("second"), Some("appeal"), false, "case_on_appeal"),
-        ];
-        for (petition_kind, case_instance, case_phase, has_entry, expected) in cases {
-            let target = FilingTarget {
-                court_code: "5.02",
-                court_system: "pje",
-                petition_kind,
-                case_instance,
-                case_phase,
-            };
-            assert_eq!(target_blocker(&target, has_entry), Some(expected));
-        }
-    }
-
-    #[test]
-    fn browser_channel_is_always_refused() {
-        let avail = ChannelAvailability {
-            channels: vec![PJE_MNI_CHANNEL],
-            runnable_credentials: Vec::new(),
-            unavailable_reason: None,
-            cloud_a3_available: false,
-        };
-        assert!(ensure_channel_runnable(&avail, PJE_BROWSER_CHANNEL).is_err());
-        assert_eq!(
-            ensure_channel_runnable(&avail, PJE_MNI_CHANNEL).unwrap(),
-            PJE_MNI_CHANNEL
-        );
-    }
-}
+#[path = "availability_tests.rs"]
+mod tests;

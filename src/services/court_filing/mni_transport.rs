@@ -19,6 +19,7 @@ use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
 use crate::services::court_filing::mni_endpoints::is_allowlisted_endpoint;
+use crate::services::court_filing::mni_reply::salvage_from_raw_bytes_or;
 use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
 use crate::services::court_filing::pje_mni::{
     MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
@@ -33,6 +34,7 @@ pub struct LiveMniTransport {
     cert_provider: Arc<dyn MniCertificateProvider>,
     max_response_bytes: usize,
     test_allowed_endpoint: Option<String>,
+    allow_loopback_http: bool,
 }
 
 impl Default for LiveMniTransport {
@@ -47,6 +49,7 @@ impl LiveMniTransport {
             cert_provider,
             max_response_bytes: MAX_MNI_RESPONSE_BYTES,
             test_allowed_endpoint: None,
+            allow_loopback_http: false,
         }
     }
 
@@ -61,11 +64,32 @@ impl LiveMniTransport {
             cert_provider,
             max_response_bytes: max_response_bytes.max(1),
             test_allowed_endpoint: Some(allowed_endpoint.into()),
+            allow_loopback_http: false,
+        }
+    }
+
+    /// Constructs a `LiveMniTransport` pinned strictly to a `http://127.0.0.1:<port>/...` local
+    /// test listener to exercise real TCP stream interruption and size-cap salvage without touching
+    /// any external network.
+    pub fn for_loopback_http_test(
+        allowed_endpoint: impl Into<String>,
+        cert_provider: Arc<dyn MniCertificateProvider>,
+        max_response_bytes: usize,
+    ) -> Self {
+        let ep = allowed_endpoint.into();
+        assert!(ep.starts_with("http://127.0.0.1:"), "loopback test endpoint only");
+        Self {
+            cert_provider,
+            max_response_bytes: max_response_bytes.max(1),
+            test_allowed_endpoint: Some(ep),
+            allow_loopback_http: true,
         }
     }
 
     fn check_endpoint_allowed(&self, endpoint: &str) -> Result<(), MniTransportError> {
-        if !endpoint.starts_with("https://") {
+        let scheme_ok =
+            endpoint.starts_with("https://") || (self.allow_loopback_http && endpoint.starts_with("http://127.0.0.1:"));
+        if !scheme_ok {
             return Err(MniTransportError::PreSend {
                 code: "insecure_court_endpoint",
                 retryable: false,
@@ -94,11 +118,14 @@ impl LiveMniTransport {
 
     async fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
         let identity = self.prepare_identity(client_auth).await?;
+        let https_only = !self.allow_loopback_http;
         let client = Client::new()
             .connect_timeout(CONNECT_TIMEOUT_SECS.seconds())
             .timeout(REQUEST_TIMEOUT_SECS.seconds())
             .configure_transport(move |builder| {
-                let b = builder.https_only(true).redirect(reqwest::redirect::Policy::none());
+                let b = builder
+                    .https_only(https_only)
+                    .redirect(reqwest::redirect::Policy::none());
                 match identity.clone() {
                     Some(id) => b.identity(id),
                     None => b,
@@ -169,7 +196,13 @@ async fn handle_streamed_response(
     if status == 401 {
         return Err(MniTransportError::Fault("mni_auth_rejected"));
     }
-    let body = read_capped_body(response, max_bytes).await?;
+    let body = match read_capped_body(response, max_bytes).await {
+        Ok(bytes) => bytes,
+        Err((err, partial)) => {
+            let code = read_error_code(&err);
+            return Err(salvage_from_raw_bytes_or(&partial, code, err));
+        }
+    };
     if status >= 500 {
         return Err(classify_non_2xx_body(
             content_type.as_deref(),
@@ -187,28 +220,61 @@ async fn handle_streamed_response(
     parse_entregar_manifestacao_http_reply(content_type.as_deref(), &body)
 }
 
+fn read_error_code(err: &MniTransportError) -> &'static str {
+    match err {
+        MniTransportError::ResponseTooLarge => "court_reply_too_large",
+        MniTransportError::TimeoutAfterSubmit => "timeout_after_submit",
+        _ => "connection_lost_after_submit",
+    }
+}
+
 fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: &'static str) -> MniTransportError {
     match parse_entregar_manifestacao_http_reply(content_type, body) {
         Ok(resp) => MniTransportError::HandoffWithProtocol {
             code: default_code,
             protocol_number: resp.protocol_number,
+            protocol_unconfirmed: true,
+            secondary_protocol: None,
         },
-        Err(err @ MniTransportError::HandoffWithProtocol { .. }) => err,
+        Err(MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            secondary_protocol,
+            ..
+        }) => MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            protocol_unconfirmed: true,
+            secondary_protocol,
+        },
         Err(err @ (MniTransportError::Fault(_) | MniTransportError::CaptchaOrBlock)) => err,
         Err(_) => MniTransportError::Fault(default_code),
     }
 }
 
-async fn read_capped_body(response: StreamedResponse, max_bytes: usize) -> Result<Vec<u8>, MniTransportError> {
+async fn read_capped_body(
+    response: StreamedResponse,
+    max_bytes: usize,
+) -> Result<Vec<u8>, (MniTransportError, Vec<u8>)> {
     let mut chunks = response.chunks();
     let mut out = Vec::new();
-    while let Some(chunk) = chunks.try_next().await.map_err(map_http_error)? {
-        if out.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(MniTransportError::ResponseTooLarge);
+    loop {
+        match chunks.try_next().await {
+            Ok(Some(chunk)) => append_capped_chunk(&mut out, &chunk, max_bytes)?,
+            Ok(None) => return Ok(out),
+            Err(err) => return Err((map_http_error(err), out)),
         }
-        out.extend_from_slice(&chunk);
     }
-    Ok(out)
+}
+
+fn append_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Result<(), (MniTransportError, Vec<u8>)> {
+    if out.len().saturating_add(chunk.len()) > max_bytes {
+        let take = max_bytes.saturating_sub(out.len());
+        out.extend_from_slice(&chunk[..take]);
+        return Err((MniTransportError::ResponseTooLarge, std::mem::take(out)));
+    }
+    out.extend_from_slice(chunk);
+    Ok(())
 }
 
 fn map_http_error(err: HttpError) -> MniTransportError {

@@ -398,7 +398,7 @@ async fn late_reply_keeps_protocol_and_vault_receipt_when_package_was_cancelled_
     let fx1 = setup_fixture(false).await?;
     let dl1 = create_in_progress_deadline(fx1.firm.id, fx1.legal_case.id).await?;
     let pkg1 = prepare_confirmed_deadline_package(&fx1, dl1.id).await?;
-    let after1 = run_late_ok(&fx1, &pkg1, MidFlightAction::CancelAfterSweep, "MNI-LATE-CANCELLED").await?;
+    let after1 = run_late_ok(&fx1, &pkg1, MidFlightAction::CancelAfterSweep, "MNI-LATE-CANCELLED-1").await?;
     assert!(after1.filing_proof_id.is_none());
     assert_eq!(
         Deadline::find_or_fail(dl1.id).await?.workflow(),
@@ -407,7 +407,13 @@ async fn late_reply_keeps_protocol_and_vault_receipt_when_package_was_cancelled_
 
     let fx2 = fixture_with_new_case(&fx1, false).await?;
     let pkg2 = prepare_confirmed_package(&fx2, &fx2.lawyer, "Pacote Late Reconfirmado").await?;
-    let after2 = run_late_ok(&fx2, &pkg2, MidFlightAction::ClearAndReconfirm, "MNI-LATE-RECONFIRMED").await?;
+    let after2 = run_late_ok(
+        &fx2,
+        &pkg2,
+        MidFlightAction::ClearAndReconfirm,
+        "MNI-LATE-RECONFIRMED-2",
+    )
+    .await?;
     assert!(after2.court_checked_at.is_none());
     Ok(())
 }

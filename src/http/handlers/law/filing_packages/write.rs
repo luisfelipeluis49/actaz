@@ -16,7 +16,7 @@ use crate::services::court_filing::{
     AttachDocumentInput, ChannelCapabilitySource, CourtFiler, CreatePackageInput, DisabledCloudA3Signer, FilingTarget,
     LiveMniTransport, ManualCourtFiler, ManualReceiptInput, PjeMniCourtFiler, SubmitOutcome, attach_document,
     cancel_package, confirm_package, create_package, double_check_package, ensure_channel_runnable,
-    ensure_credential_runnable, record_handoff_court_check, remove_attachment, run_preflight,
+    ensure_credential_runnable, record_handoff_court_check_with_reason, remove_attachment, run_preflight,
     runnable_channels_for_package, shared_rate_limiter, submit_filing, submit_filing_detached,
 };
 
@@ -68,6 +68,7 @@ pub struct SubmitBotInput {
 pub struct ConfirmCourtCheckInput {
     pub revision: i64,
     pub confirmed_absent: bool,
+    pub reason: Option<String>,
 }
 
 pub async fn store(
@@ -289,7 +290,14 @@ pub async fn confirm_court_check(
     let (package, _legal_case) = FilingPackage::find_visible(&user, ctx.firm.id, package_id).await?;
     user.authorize(FilingPackagePolicy::manage, &package).await?;
 
-    record_handoff_court_check(&package, &user, input.revision, input.confirmed_absent).await?;
+    record_handoff_court_check_with_reason(
+        &package,
+        &user,
+        input.revision,
+        input.confirmed_absent,
+        input.reason.as_deref(),
+    )
+    .await?;
     Ok(Redirect::to(format!("/erp/juridico/peticionamento/{package_id}"))
         .with("status", "Conferência no tribunal registrada."))
 }
@@ -337,9 +345,21 @@ fn parse_filed_at(fields: &HashMap<String, String>) -> laravel::Result<laravel::
 fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
     let redirect = Redirect::to(format!("/erp/juridico/peticionamento/{package_id}"));
     match outcome {
+        SubmitOutcome::Filed {
+            manifest_drifted: true,
+            ..
+        } => redirect.with(
+            "status",
+            "Protocolo registrado e comprovante arquivado no Cofre. O conteúdo ou o sigilo do pacote diferia da confirmação original; a divergência foi registrada na auditoria.",
+        ),
         SubmitOutcome::Filed { .. } => {
             redirect.with("status", "Protocolo registrado e comprovante arquivado no Cofre.")
         }
+        SubmitOutcome::HandoffRequired {
+            package,
+            secondary_protocol: Some(second),
+            ..
+        } => redirect.with("warning", dual_protocol_warning(package, second)),
         SubmitOutcome::HandoffRequired { .. } => redirect.with(
             "warning",
             "Ação manual necessária: confira no tribunal antes de tentar de novo.",
@@ -356,5 +376,16 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
             "Atenção: o tribunal respondeu tardiamente com outro protocolo para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade.",
         ),
         SubmitOutcome::Failed { .. } => redirect.with("warning", "Não foi possível concluir o protocolo."),
+    }
+}
+
+fn dual_protocol_warning(package: &FilingPackage, second: &str) -> String {
+    match package.protocol_number_text() {
+        Some(first) => format!(
+            "Atenção: a resposta do tribunal foi inconclusiva e citou dois números diferentes ({first} e {second}). Confira nos autos antes de tentar de novo."
+        ),
+        None => format!(
+            "Atenção: a resposta do tribunal foi inconclusiva e citou o número {second}. Confira nos autos antes de tentar de novo."
+        ),
     }
 }

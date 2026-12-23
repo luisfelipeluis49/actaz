@@ -164,6 +164,8 @@ export const filingText = {
         confirmedBy: 'Confirmado por',
         confirmedAt: 'Confirmado em',
         manifest: 'Manifesto (SHA-256)',
+        targetCourt: 'Tribunal de destino',
+        targetInstance: 'Instância',
         courtCheckedBy: 'Conferência no tribunal por',
         courtCheckedAt: 'Conferido em',
         caseUnresolvedHandoff:
@@ -192,11 +194,15 @@ export const filingText = {
             'Confira no tribunal antes de protocolar de novo. Se o protocolo já constar nos autos, informe o número e anexe o comprovante abaixo para arquivá-los no Cofre.',
         handoffDescriptionNoForm: 'Confira no tribunal antes de protocolar de novo.',
         submittingDescription:
-            'Envio em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
+            'Envio em andamento. Esta página atualiza automaticamente; se o envio travar, o status será atualizado em até cerca de 5 minutos. Confira no tribunal antes de protocolar de novo.',
         savedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
             hasReceiptForm
                 ? `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo e anexe o comprovante abaixo.`
                 : `O tribunal retornou o protocolo ${protocol}, mas o registro automático não foi concluído. Confira no tribunal antes de protocolar de novo.`,
+        unconfirmedProtocolNotice: (protocol: string, hasReceiptForm: boolean) =>
+            hasReceiptForm
+                ? `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
+                : `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos antes de protocolar de novo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',

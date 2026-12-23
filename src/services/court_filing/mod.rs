@@ -20,6 +20,7 @@ pub mod mni_cert;
 pub mod mni_endpoints;
 mod mni_mtom;
 pub mod mni_reply;
+mod mni_salvage;
 pub mod mni_schema;
 pub mod mni_transport;
 pub mod mni_vault;
@@ -30,6 +31,7 @@ pub mod reseal;
 pub mod rotation;
 pub mod workflow;
 mod workflow_claim;
+mod workflow_court_check;
 mod workflow_detached;
 mod workflow_errors;
 mod workflow_guards;
@@ -81,9 +83,10 @@ pub use workflow::{
     submit_filing_detached_with_storage, submit_filing_with_storage, submit_filing_with_timeout,
     submit_filing_with_timeouts,
 };
+pub use workflow_detached::{await_detached_outcome, spawn_disconnect_safe_with_mode};
 pub use workflow_recovery::{
     STALE_SUBMITTING_MINUTES, UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,
-    recover_stale_submitting_packages,
+    record_handoff_court_check_with_reason, recover_stale_submitting_packages,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -144,6 +147,8 @@ pub struct CourtFilerError {
     pub handoff_required: bool,
     pub retryable: bool,
     pub protocol_number: Option<String>,
+    pub protocol_unconfirmed: bool,
+    pub secondary_protocol: Option<String>,
 }
 
 impl CourtFilerError {
@@ -153,6 +158,8 @@ impl CourtFilerError {
             handoff_required: false,
             retryable: false,
             protocol_number: None,
+            protocol_unconfirmed: false,
+            secondary_protocol: None,
         }
     }
 
@@ -162,15 +169,24 @@ impl CourtFilerError {
             handoff_required: true,
             retryable: false,
             protocol_number: None,
+            protocol_unconfirmed: false,
+            secondary_protocol: None,
         }
     }
 
-    pub fn handoff_with_protocol(code: &'static str, protocol_number: String) -> Self {
+    pub fn handoff_with_protocol(
+        code: &'static str,
+        protocol_number: String,
+        protocol_unconfirmed: bool,
+        secondary_protocol: Option<String>,
+    ) -> Self {
         Self {
             code,
             handoff_required: true,
             retryable: false,
             protocol_number: Some(protocol_number),
+            protocol_unconfirmed,
+            secondary_protocol,
         }
     }
 
@@ -180,6 +196,8 @@ impl CourtFilerError {
             handoff_required: false,
             retryable,
             protocol_number: None,
+            protocol_unconfirmed: false,
+            secondary_protocol: None,
         }
     }
 }

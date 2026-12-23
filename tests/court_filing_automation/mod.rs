@@ -12,6 +12,8 @@ mod mni_transport;
 mod pje_filers;
 mod pre_launch_guards;
 mod pre_launch_reply;
+mod pre_launch_review_flow;
+mod pre_launch_review_reply;
 mod review_hardening;
 mod review_round2;
 mod review_round3_late;

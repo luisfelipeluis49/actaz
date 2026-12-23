@@ -98,6 +98,11 @@ pub struct FilingPackage {
     #[default]
     #[serde(skip)]
     pub protocol_number_encrypted: Option<Encrypted<String>>,
+    /// True when `protocol_number_encrypted` was extracted from an unclear/non-success reply
+    /// rather than a clean `sucesso=true` response (#457). Unconfirmed numbers do not lock out
+    /// a different manual receipt or an explicit court-check clearance with a written reason.
+    #[default]
+    pub protocol_unconfirmed: bool,
     pub filing_proof_id: Option<i64>,
     pub receipt_vault_document_id: Option<i64>,
     #[default]

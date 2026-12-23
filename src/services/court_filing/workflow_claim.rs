@@ -8,7 +8,10 @@ use serde_json::json;
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{STATUS_CONFIRMED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING};
 use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, User};
-use crate::services::court_filing::checklist::compute_confirmed_manifest_sha256;
+use crate::services::court_filing::checklist::{
+    PreflightAttachmentInput, compute_confirmed_manifest_sha256, compute_manifest_sha256,
+};
+use crate::services::court_filing::mni_reply::is_plausible_protocol;
 use crate::services::court_filing::workflow_guards::{
     LockedCaseState, enforce_automated_claim_guards_tx, load_confirmed_attachments_tx,
     lock_case_and_package_checking_blockers_tx, lock_case_state_tx,
@@ -24,6 +27,7 @@ pub(super) struct ClaimedSubmission {
     pub claimed_revision: i64,
     pub previous_status: String,
     pub channel: &'static str,
+    pub manifest_drifted: bool,
 }
 
 pub(super) async fn prepare_filing_request(
@@ -67,6 +71,7 @@ async fn prepare_filing_request_tx(
         enforce_automated_claim_guards_tx(tx, &case_state, &locked, actor.id, credential_id).await?;
     }
     let manifest = verify_and_load_manifest_tx(tx, &case_state, &locked, actor, is_manual, protocol_recovery).await?;
+    let manifest_drifted = manifest.manifest_drifted;
     let previous_status = locked.status.clone();
     let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
     let request = build_filing_request(locked, case_state, manifest, manual_receipt);
@@ -75,6 +80,7 @@ async fn prepare_filing_request_tx(
         claimed_revision,
         previous_status,
         channel,
+        manifest_drifted,
     })
 }
 
@@ -116,10 +122,23 @@ pub(super) async fn load_attachment_rows(
     .await
 }
 
-/// Refuses a manual receipt whose protocol differs from the court protocol already saved on the
-/// package (comparing letters and digits only). When they match modulo formatting, replaces the
-/// typed string with the saved canonical value so package and `filing_proofs` always agree.
+/// Reconciles a manual receipt's protocol against any saved protocol on the package (#436, #457):
+/// - Rejects placeholder values without a non-zero digit (e.g., `"0"`).
+/// - When the saved protocol is UNCONFIRMED (from an unclear/fault reply), accepts whatever
+///   verified number the lawyer typed from the court portal, even if it differs.
+/// - When the saved protocol is CONFIRMED, refuses any different number (comparing letters and
+///   digits only) and canonicalizes formatting differences to the saved value.
 fn reconcile_manual_protocol(locked: &FilingPackage, receipt: &mut ManualReceiptInput) -> laravel::Result<()> {
+    if !is_plausible_protocol(&receipt.protocol_number) {
+        return Err(invalid(
+            "protocol_number",
+            "Informe um número de protocolo válido com ao menos um dígito diferente de zero (até 120 caracteres).",
+        ));
+    }
+    if locked.protocol_unconfirmed {
+        receipt.protocol_number = receipt.protocol_number.trim().to_string();
+        return Ok(());
+    }
     let Some(saved) = locked.protocol_number_text() else {
         return Ok(());
     };
@@ -140,6 +159,7 @@ struct VerifiedManifest {
     confirmation_sha256: String,
     cnj_digits: String,
     attachments: Vec<(FilingPackageAttachment, String)>,
+    manifest_drifted: bool,
 }
 
 async fn verify_and_load_manifest_tx(
@@ -151,36 +171,82 @@ async fn verify_and_load_manifest_tx(
     legacy_recovery: bool,
 ) -> laravel::Result<VerifiedManifest> {
     let cnj_digits = parse_package_cnj_digits(locked)?;
-    let confirmed = load_confirmed_attachments_tx(tx, locked.firm_id, locked.id, legacy_recovery).await?;
-    let manifest = compute_confirmed_manifest_sha256(
+    let confirmed = load_confirmed_attachments_tx(tx, locked.firm_id, locked.id, is_manual || legacy_recovery).await?;
+    let v2_manifest = compute_confirmed_manifest_sha256(
         &cnj_digits,
         &locked.court_code,
         &locked.petition_kind,
-        case_state.is_sealed,
+        case_state.effective_sealed(),
         &case_state.confidentiality_level,
+        case_state.instance.as_deref(),
         &confirmed.inputs,
     );
-    let (confirmed_by_user_id, confirmation_sha256) = if legacy_recovery {
-        (
-            locked.confirmed_by_user_id.unwrap_or(actor.id),
-            locked.confirmation_sha256.clone().unwrap_or(manifest),
-        )
-    } else {
-        let pair = verify_confirmation(locked, actor, is_manual)?;
-        if manifest != pair.1 {
-            return Err(invalid(
-                "confirmation",
-                "O conteúdo ou o nível de sigilo do processo ou de um documento foi alterado após a confirmação. Execute nova conferência e confirme novamente.",
-            ));
-        }
-        pair
-    };
+    let v1_manifest = compute_v1_manifest(&cnj_digits, locked, &confirmed.paired);
+    let (confirmed_by_user_id, confirmation_sha256, manifest_drifted) = resolve_confirmation_for_channel(
+        locked,
+        actor,
+        is_manual,
+        legacy_recovery,
+        confirmed.had_missing_vault_doc,
+        &v2_manifest,
+        &v1_manifest,
+    )?;
     Ok(VerifiedManifest {
         confirmed_by_user_id,
         confirmation_sha256,
         cnj_digits,
         attachments: confirmed.paired,
+        manifest_drifted,
     })
+}
+
+fn compute_v1_manifest(
+    cnj_digits: &str,
+    locked: &FilingPackage,
+    paired: &[(FilingPackageAttachment, String)],
+) -> String {
+    let inputs: Vec<PreflightAttachmentInput> = paired
+        .iter()
+        .map(|(a, _)| PreflightAttachmentInput {
+            position: a.position,
+            role: a.role.clone(),
+            mime_type: a.mime_type.clone(),
+            size_bytes: a.size_bytes,
+            document_sha256: a.document_sha256.clone(),
+        })
+        .collect();
+    compute_manifest_sha256(cnj_digits, &locked.court_code, &locked.petition_kind, &inputs)
+}
+
+fn resolve_confirmation_for_channel(
+    locked: &FilingPackage,
+    actor: &User,
+    is_manual: bool,
+    legacy_recovery: bool,
+    had_missing_vault_doc: bool,
+    v2_manifest: &str,
+    v1_manifest: &str,
+) -> laravel::Result<(i64, String, bool)> {
+    if legacy_recovery {
+        let sha = locked
+            .confirmation_sha256
+            .clone()
+            .unwrap_or_else(|| v2_manifest.to_string());
+        let drifted = had_missing_vault_doc || (sha != v2_manifest && sha != v1_manifest);
+        return Ok((locked.confirmed_by_user_id.unwrap_or(actor.id), sha, drifted));
+    }
+    let (confirmed_by, sha) = verify_confirmation(locked, actor, is_manual)?;
+    if is_manual {
+        let drifted = had_missing_vault_doc || (sha != v2_manifest && sha != v1_manifest);
+        return Ok((confirmed_by, sha, drifted));
+    }
+    if v2_manifest != sha {
+        return Err(invalid(
+            "confirmation",
+            "O conteúdo, a instância ou o nível de sigilo do processo ou de um documento foi alterado após a confirmação. Execute nova conferência e confirme novamente.",
+        ));
+    }
+    Ok((confirmed_by, sha, false))
 }
 
 async fn claim_submitting_tx(
@@ -213,7 +279,7 @@ fn build_filing_request(
         .into_iter()
         .map(|(a, level)| build_attachment_spec(a, level))
         .collect();
-    let case_is_sealed = case_state.is_sealed || case_state.confidentiality_level == LEVEL_SIGILOSO;
+    let case_is_sealed = case_state.effective_sealed();
     FilingRequest {
         firm_id: locked.firm_id,
         package_id: locked.id,
@@ -312,10 +378,10 @@ pub(super) fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
 
 pub(super) fn validate_and_encrypt_protocol(raw: &str) -> Result<(&str, String), (&'static str, laravel::Error)> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 120 {
+    if !is_plausible_protocol(trimmed) {
         let err = invalid(
             "protocol_number",
-            "Informe um número de protocolo válido (até 120 caracteres).",
+            "Informe um número de protocolo válido com ao menos um dígito diferente de zero (até 120 caracteres).",
         );
         return Err(("missing_protocol_number", err));
     }
@@ -361,10 +427,18 @@ async fn persist_claimed_protocol_tx(
     if locked.status != STATUS_SUBMITTING || locked.revision != claimed_revision {
         return Ok(ProtocolSaveState::ClaimLost);
     }
-    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), protocol_plain);
+    let conflict_sha = if locked.protocol_unconfirmed {
+        None
+    } else {
+        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), protocol_plain)
+    };
     tx.query(
         "UPDATE filing_packages
-         SET protocol_number_encrypted = COALESCE(protocol_number_encrypted, $1),
+         SET protocol_number_encrypted = CASE
+                 WHEN protocol_unconfirmed THEN $1
+                 ELSE COALESCE(protocol_number_encrypted, $1)
+             END,
+             protocol_unconfirmed = FALSE,
              revision = revision + 1, updated_at = NOW()
          WHERE firm_id = $2 AND id = $3",
     )
@@ -373,18 +447,28 @@ async fn persist_claimed_protocol_tx(
     .bind(package_id)
     .update()
     .await?;
-    if let Some(sha) = conflict_sha {
-        let meta = json!({ "second_protocol_sha256": sha });
-        insert_activity_tx(
-            tx,
-            firm_id,
-            actor_id,
-            "filing_package.conflicting_protocol_received",
-            "filing_package",
-            package_id,
-            meta,
-        )
-        .await?;
-    }
+    log_conflicting_protocol_tx(tx, firm_id, actor_id, package_id, conflict_sha).await?;
     Ok(ProtocolSaveState::Saved(claimed_revision + 1))
+}
+
+async fn log_conflicting_protocol_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    actor_id: i64,
+    package_id: i64,
+    conflict_sha: Option<String>,
+) -> laravel::Result<()> {
+    let Some(sha) = conflict_sha else {
+        return Ok(());
+    };
+    insert_activity_tx(
+        tx,
+        firm_id,
+        actor_id,
+        "filing_package.conflicting_protocol_received",
+        "filing_package",
+        package_id,
+        json!({ "second_protocol_sha256": sha }),
+    )
+    .await
 }

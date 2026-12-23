@@ -267,8 +267,9 @@ async fn confirm_package_tx(
         &cnj_digits,
         &locked.court_code,
         &locked.petition_kind,
-        case_state.is_sealed,
+        case_state.effective_sealed(),
         &case_state.confidentiality_level,
+        case_state.instance.as_deref(),
         &confirmed.inputs,
     );
     let require_double = locked.double_check_required || double_check_override.unwrap_or(false);
@@ -382,10 +383,10 @@ pub async fn cancel_package(
         reject_terminal(&locked)?;
         reject_submitting(&locked)?;
         check_revision(&locked, expected_revision)?;
-        if locked.handoff_requires_court_check && locked.protocol_number_encrypted.is_some() {
+        if locked.handoff_requires_court_check && locked.protocol_number_encrypted.is_some() && !locked.protocol_unconfirmed {
             return Err(invalid(
                 "status",
-                "Este pacote já recebeu um número de protocolo do tribunal e não pode ser cancelado. Confira no tribunal e registre o comprovante manualmente.",
+                "Este pacote já recebeu um número de protocolo confirmado pelo tribunal e não pode ser cancelado. Confira no tribunal e registre o comprovante manualmente.",
             ));
         }
         tx.query("UPDATE filing_packages SET status = $1, revision = revision + 1, updated_at = NOW() WHERE firm_id = $2 AND id = $3")
