@@ -36,7 +36,7 @@ Every claim below cites its official source, URL, and access date (`2026-12-22`)
      - **MUST use Emissor Nacional (Sefin Nacional) — municipal emitter blocked:**
        - ME and EPP opted into **Simples Nacional** (including pending option or impediment under Res. CGSN 140/2018 Art. 12) — blocked in Nota Fiscal Paulistana since **2026-11-01**;
        - **Sociedades Uniprofissionais (SUP) opted into Simples Nacional** — blocked since **2026-11-01**;
-       - **ME/EPP/SUP subsequently excluded from Simples Nacional** after migrating must remain on the Emissor Nacional;
+       - **ME/EPP/SUP subsequently excluded from Simples Nacional** after migrating must remain on the Emissor Nacional (city notice of 2026-12-18; IN SF/SUREM nº 10/2011, Art. 1º, § 2º, as amended by IN SF/SUREM nº 13/2026);
        - **Autonomous lawyers / liberal professionals** exempt under Lei Municipal nº 14.864/2008 Art. 1º — blocked in Nota Fiscal Paulistana since **2026-08-01**.
      - **MUST use São Paulo's own municipal Web Service (Nota Fiscal Paulistana):**
        - Non-Simples **Lucro Presumido**, **Lucro Real**, and **non-Simples Sociedades Uniprofissionais (SUP)** established in São Paulo continue issuing via São Paulo's own municipal system (which shares documents to ADN).
@@ -97,8 +97,8 @@ ActaZ serves law firms across all Brazilian municipalities and tax regimes. No m
 
 A single pure routing function (`src/services/nfse/routing.rs::resolve_provider`) selects the provider from the firm's own settings (`municipality_ibge`, `op_simp_nac`, `municipality_convenio`, `legal_form`, and prior Simples migration status):
 - **Simples Nacional ME/EPP (`op_simp_nac = 3`) in any municipality:** routes to **`SefinNacionalProvider`** (mandatory nationwide since 2026-11-01 under Resolução CGSN nº 191/2026, including São Paulo under IN SF/SUREM nº 13/2026).
-- **Non-Simples firm (`op_simp_nac = 1`) in a municipality whose convênio uses the Emissor Nacional:** routes to **`SefinNacionalProvider`**.
-- **Non-Simples firm (`op_simp_nac = 1`) in São Paulo (`3550308`) not previously migrated from Simples Nacional:** routes to **`SaoPauloNfseProvider`** (Nota Fiscal Paulistana SOAP Web Service, Manual v3.4.2).
+- **Non-Simples firm (`op_simp_nac = 1`) in São Paulo (`3550308`):** São Paulo is decided **before** the convênio setting, because the city signed the national convênio and still issues for everyone who did not migrate. A firm that was in Simples Nacional on or after 2026-11-01 (`formerly_simples_migrated`) stays on **`SefinNacionalProvider`**; every other one routes to **`SaoPauloNfseProvider`** (Nota Fiscal Paulistana SOAP Web Service, Manual v3.4.2).
+- **Non-Simples firm (`op_simp_nac = 1`) in another municipality whose convênio uses the Emissor Nacional:** routes to **`SefinNacionalProvider`**.
 - **Autonomous lawyer PF (`legal_form = autonomo_pf`) or any other city/regime without an implemented provider (or unknown municipal convênio):** returns an explicit `Unsupported` result with a plain pt-BR explanation and keeps ADR 0039 manual NFS-e recording. ActaZ **never** silently routes a firm to the wrong tax authority.
 
 ### 2. Initial Providers: `SefinNacionalProvider` (PR 2) and `SaoPauloNfseProvider` (PR 3)
@@ -110,7 +110,28 @@ Both initial providers sit behind the same provider-agnostic `NfseProvider` trai
 
 **Rollout order:**
 1. **PR 2 (`feat/439-nfse`):** Provider-agnostic core, per-firm routing, firm e-CNPJ A1 custody, `SefinNacionalProvider` (covering Simples Nacional nationwide — including São Paulo — and Emissor Nacional municipalities), UI, and official XSD validation tests using São Paulo (`3550308`) fixtures.
-2. **PR 3 (`feat/439-nfse-sao-paulo`, stacked on PR 2):** `SaoPauloNfseProvider` behind the same `NfseProvider` trait for non-Simples Lucro Presumido / Lucro Real / non-Simples SUP firms in São Paulo city, following Manual Web Service v3.4.2 (`TesteEnvioLoteRPS`, `EnvioRPS`, `ConsultaNFe`, `CancelamentoNFe`).
+2. **PR 3 (`feat/439-nfse-sao-paulo`, stacked on PR 2):** `SaoPauloNfseProvider` behind the same `NfseProvider` trait for non-Simples Lucro Presumido / Lucro Real / non-Simples SUP firms in São Paulo city, following Manual Web Service v3.4.2 (`TesteEnvioLoteRPS`, `EnvioLoteRPS`, `ConsultaNFe`, `CancelamentoNFe`).
+
+**Provider boundary.** The shared issuance code never names a tax authority. Everything that differs between authorities is a method of `NfseProvider` without a default body (`src/services/nfse/contract.rs`): settings and emission checks, preview lines, document id, wording of each state, meaning of a refusal code, proof that a note is ours, and the printable document. A new city adds its provider, one arm in the routing and one in the two lookups of `src/services/nfse/mod.rs`; it does not touch the state machine.
+
+### São Paulo provider (layout v2)
+
+Page numbers refer to the manual v3.4.2 of 2026-12-18. The provider was built from the public manual, schemas, examples and FAQ, and tested only against ActaZ's own fixtures on the same machine.
+
+- **Test mode is separated by type.** `TesteEnvioLoteRPS` runs on the production address, so a wrong operation name would create a real note. `Homologacao` opens a `TestChannel`, whose only method validates a lot. The methods that issue, look up and cancel exist only on `RealChannel`, which `Homologacao` never opens. The two that create or cancel also need a `ReleasePermit`, which exists only when `NFSE_PRODUCTION_RELEASED` is on or the address is this same machine (tests).
+- **Lot of one RPS.** ActaZ sends `EnvioLoteRPS` with one RPS and `transacao = true`, the same message that the test operation validates, so what was tested is what is sent.
+- **Look up before sending.** The city can answer a resent RPS by cancelling the earlier note and issuing another (alert 217, p. 96). ActaZ therefore looks the RPS up first and sends only when the city says that no note exists (1106). After sending, the note is fetched and must have the number from the reply.
+- **What counts as a refusal.** Only codes read in the manual's tables (pp. 86-94) that mean "nothing was created". Codes 215, 216, 217, 218, 338, 372, 373, 1110 and every unknown code are unclear and go to `incerta`. An empty success to a lookup is unclear too, never "not found".
+- **Proof that the note is ours.** RPS key, provider, client, amount, status and the RPS date of the stored request. The date is compared because the same client often has the same monthly fee, and another system may use the same series.
+- **Cancellation.** A cancellation counts only when the note itself has status `C`. The layout has no field for the reason, which stays in ActaZ.
+- **Document id.** `RPS` + CCM (12) + series (5) + number (12). Lookups and cancellations read the CCM from it, never from settings that may have changed.
+- **SHA-1** exists only in `src/services/nfse/sao_paulo/sha1_signer.rs`, because the city accepts nothing else. The shared certificate module offers RSA-SHA256 and takes other algorithms from the caller.
+- **Amounts.** `ValorPIS` and `ValorCOFINS` are the firm's own taxes; the PIS, COFINS and CSLL withheld by the client go together in `ValorCSLL` with `RetencaoPisCofins = 3` (city notice of 2026-05-14; p. 36). The price is sent as `ValorFinalCobrado` (refusals 272 and 640; p. 55).
+- **Client data.** The city asks for a personal-use answer for every client and an address for every CNPJ (refusals 317 and 318, p. 89). Both are kept beside the client's CPF/CNPJ in `finance_contact_documents`; the address is encrypted, rotated, merged, erased and exported with it.
+- **Refused for now, with a message in Portuguese and `TODO(legal)`:** fixed-ISS partnerships (the manual does not say how to fill taxation, rate and ISS: 225, 1614, alert 208), public bodies (240, 642), a taxation other than "taxed in the city", an RPS outside the current month, and every RPS dated 2027-01-01 or later.
+- **Schemas.** The city publishes its XSD files without a licence, so they are not in the repository. `scripts/nfse-sao-paulo-schemas.py` downloads them and checks their SHA-256; the tests validate the three request messages against them when `SP_NFSE_SCHEMAS_DIR` is set. CI does not run that check.
+
+**Not proven until a firm uses the real service:** the SOAP version (the manual names 1.2 but is not consistent), the wrapper name of the test operation (`TesteEnvioLoteRPSRequest`), whether an unknown RPS is answered with 1106 or with an empty success (ActaZ would then stop at `incerta` before sending), whether the city returns the series exactly as sent, whether `ValorCSLL` 0 passes rule 644, and whether real issuing already accepts layout v2 (p. 18 names only the test service; the FAQ and alert 1651 point to both).
 
 ### 3. Shared Certificate Module (`src/services/certificates/`, PR 1)
 
@@ -122,7 +143,7 @@ Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate ope
   - **Scope of check:** ActaZ validates shape, key match, owner tax ID, and validity dates — it does **not** verify the ICP-Brasil CA signature chain or CRL/OCSP revocation, which are verified by the receiving tax authority or court portal.
   - **Zeroization limits:** ActaZ volatile-wipes its own key buffers (`SecretBytes`, `SecretKey32`, `rsa::PrivateKey` via `ZeroizeOnDrop`, and exact-sized PEM scratch buffers in `mtls.rs`), whereas upstream decode buffers and the HTTP client copy inside `reqwest::Identity` / `rustls` are not wiped.
 - Build a `reqwest::Identity` for mutual TLS compatible with `laravel-rust`'s `reqwest 0.13` (`rustls-no-provider` + `ring` crypto provider), encoding ActaZ's intermediate PEM buffers into preallocated exact-sized `SecretBytes` volatile-wiped on drop (while upstream decode buffers and `reqwest::Identity` / `rustls` are not wiped).
-- Produce Enveloped XMLDSig (`c14n-20010315` + `enveloped-signature`, canonicalizing `<SignedInfo>` in its full ancestor namespace and `xml:*` scope, matching only unnamespaced `Id`/`ID`/`id` attributes while refusing conflicting `xml:id` values, refusing whole-document signing when processing instructions appear outside the root element, checking `<Reference URI>` so a sibling `<Signature>` does not block root signing while refusing duplicate root signing across `URI=""` and `#rootId`, configurable `Sha256` default for Sefin Nacional or `Sha1` for legacy municipal APIs like São Paulo, `EndCertOnly`, no namespace prefix) and detached PKCS#7/CMS signatures (`SignedData`, SHA-256) over arbitrary bytes for court filing.
+- Produce Enveloped XMLDSig (`c14n-20010315` + `enveloped-signature`, canonicalizing `<SignedInfo>` in its full ancestor namespace and `xml:*` scope, matching only unnamespaced `Id`/`ID`/`id` attributes while refusing conflicting `xml:id` values, refusing whole-document signing when processing instructions appear outside the root element, checking `<Reference URI>` so a sibling `<Signature>` does not block root signing while refusing duplicate root signing across `URI=""` and `#rootId`, RSA-SHA256, with other algorithms supplied by the caller, as `src/services/nfse/sao_paulo/` does for the SHA-1 that São Paulo requires, `EndCertOnly`, no namespace prefix) and detached PKCS#7/CMS signatures (`SignedData`, SHA-256) over arbitrary bytes for court filing.
 
 ### 4. Firm e-CNPJ A1 Custody (Separate from Lawyer Personal Credentials)
 
@@ -177,7 +198,7 @@ stateDiagram-v2
 
 ### Production release switch
 
-Real notes are off for every firm until the follow-ups in issue #459 are done. `NFSE_PRODUCTION_RELEASED` (`src/services/nfse/mod.rs`) is a constant, so only a reviewed change turns it on. While it is `false`, the settings page refuses `producao`, the issue request refuses a firm already in `producao` before a number is reserved, and `SefinNacionalProvider` refuses to send a production note before it connects. `homologacao` works as described in this ADR.
+Real notes are off for every firm until the follow-ups in issue #459 are done. `NFSE_PRODUCTION_RELEASED` (`src/services/nfse/mod.rs`) is a constant, so only a reviewed change turns it on. While it is `false`, the settings page refuses `producao`, the issue request refuses a firm already in `producao` before a number is reserved, and both `SefinNacionalProvider` and `SaoPauloNfseProvider` refuse to create or cancel a production note before they connect. `homologacao` works as described in this ADR.
 
 ### 6. Amendment to ADR 0039 (Recording, Production Mirror & Cancellation Coordination)
 
