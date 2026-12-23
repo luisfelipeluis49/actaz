@@ -50,8 +50,6 @@ fn presumido_rates() -> PresumidoRates {
         irpj_additional_bps: 1000,
         irpj_additional_threshold_cents: 2_000_000,
         csll_bps: 900,
-        pis_bps: 65,
-        cofins_bps: 300,
     }
 }
 
@@ -63,8 +61,6 @@ fn presumido_without_the_additional() {
     assert_eq!(result.irpj_cents, 240_000);
     assert_eq!(result.irpj_additional_cents, 0);
     assert_eq!(result.csll_cents, 144_000);
-    assert_eq!(result.pis_cents, 32_500);
-    assert_eq!(result.cofins_cents, 150_000);
 }
 
 #[test]
@@ -75,8 +71,6 @@ fn presumido_with_the_additional() {
     assert_eq!(result.irpj_cents, 480_000);
     assert_eq!(result.irpj_additional_cents, 120_000);
     assert_eq!(result.csll_cents, 288_000);
-    assert_eq!(result.pis_cents, 65_000);
-    assert_eq!(result.cofins_cents, 300_000);
 }
 
 #[test]
@@ -90,25 +84,39 @@ fn rounding_is_half_up_once_per_tribute() {
 }
 
 #[test]
-fn iss_is_a_rate_or_a_fixed_amount_per_professional() {
-    assert_eq!(calc::iss(1_000_000, "aliquota", 500, 0, 1), 50_000);
-    assert_eq!(calc::iss(1_000_000, "aliquota", 250, 0, 1), 25_000);
-    // Sociedade uniprofissional: a fixed amount per professional, independent of revenue.
-    assert_eq!(calc::iss(1_000_000, "fixo_profissional", 500, 18_000, 3), 54_000);
-    assert_eq!(calc::iss(0, "fixo_profissional", 500, 18_000, 3), 54_000);
+fn a_fixed_iss_is_an_amount_per_professional() {
+    assert_eq!(calc::fixed_iss(18_000, 3), 54_000);
+    assert_eq!(calc::fixed_iss(18_000, 0), 0);
+}
+
+/// Resolução CGSN 196/2026: from 2027 only the nominal rate of the last bracket is new.
+#[test]
+fn the_last_bracket_has_the_rates_of_2027() {
+    for (annex, nominal_ppm, das_cents) in [
+        ("III", 329_000, 167_000),
+        ("IV", 329_000, 122_000),
+        ("V", 304_000, 169_000),
+    ] {
+        // R$ 4.000.000,00 of 12 months and R$ 10.000,00 in the month.
+        let result = calc::simples_das(annex, 400_000_000, 1_000_000).expect("annex");
+        assert_eq!(
+            (result.bracket, result.nominal_ppm, result.das_cents),
+            (6, nominal_ppm, das_cents),
+            "{annex}"
+        );
+    }
 }
 
 #[test]
-fn csrf_split_always_adds_up_and_cofins_takes_the_remainder() {
-    // 4,65 % = CSLL 1 % + PIS 0,65 % + COFINS 3 %.
-    assert_eq!(calc::split_csrf(46_500), (10_000, 6_500, 30_000));
-    assert_eq!(calc::split_csrf(2_325), (500, 325, 1_500));
+fn the_old_withholding_splits_into_csll_and_the_rest() {
+    // 4,65 % = CSLL 1 % + PIS and COFINS 3,65 %.
+    assert_eq!(calc::split_csrf(46_500), (10_000, 36_500));
     for total in [0, 1, 2, 7, 999, 1_000, 1_395, 123_457] {
-        let (csll, pis, cofins) = calc::split_csrf(total);
-        assert_eq!(csll + pis + cofins, total);
-        assert!(csll >= 0 && pis >= 0 && cofins >= 0);
+        let (csll, rest) = calc::split_csrf(total);
+        assert_eq!(csll + rest, total);
+        assert!(csll >= 0 && rest >= 0);
     }
-    assert_eq!(calc::split_csrf(1_000), (215, 140, 645));
+    assert_eq!(calc::split_csrf(1_000), (215, 785));
 }
 
 #[test]

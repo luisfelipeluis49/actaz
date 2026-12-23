@@ -1,0 +1,421 @@
+// Tax estimates from 2027 on /erp/adm/impostos and /erp/adm/impostos/config (#473 Part 2).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { bundle } from './support/bundle.mjs';
+import { installDom, mount } from './support/dom.mjs';
+import { setPage } from './support/inertia-stub.mjs';
+
+installDom();
+const React = await import('react');
+const alias = { '@inertiajs/react': 'tests/support/inertia-adm-stub.mjs' };
+const load = async (path, name) =>
+    (await bundle(`resources/js/pages/Erp/Adm/Impostos/${path}`, `ui-473-p2-${name}`, alias)).default;
+
+const ImpostosIndex = await load('Index.tsx', 'index');
+const ImpostosConfig = await load('Config.tsx', 'config');
+
+const spaces = (text) => text.replaceAll('\u00a0', ' ');
+
+async function render(Page, props) {
+    installDom();
+    setPage({ url: '/erp/adm/impostos', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] } } });
+    return mount(React.createElement(Page, { firm: { name: 'Escritório' }, ...props }));
+}
+
+const BASE_PROFILE = {
+    revision: 1,
+    simples_annex: 'IV',
+    rbt12_override_cents: null,
+    rbt12_override_month: null,
+    iss_fixed_per_professional_cents: '0',
+    iss_professionals_count: 1,
+    presumption_bps: 3200,
+    irpj_bps: 1500,
+    irpj_additional_bps: 1000,
+    irpj_additional_threshold_cents: '2000000',
+    csll_bps: 900,
+    das_due_day: 20,
+    darf_due_day: 25,
+    iss_due_day: 10,
+};
+
+const BASE_COMPUTATION = {
+    period: '2027-06',
+    regime: 'lucro_presumido',
+    basis: 'caixa',
+    profile_revision: 1,
+    gross_revenue_cents: '1000000',
+    rbt12: null,
+    simples: null,
+    lines: [],
+    credits: { irrf_cents: '0', csll_cents: '0', csrf_cents: '0', iss_cents: '0' },
+    estimated_cents: '0',
+    credits_applied_cents: '0',
+    net_due_cents: '0',
+    excess_credit_cents: '0',
+    warnings: [],
+};
+
+const indexProps = (extra) => ({
+    month: '2027-06',
+    current_month: '2027-10',
+    fiscal: { regime: 'lucro_presumido', reg_ap_ibscbs_sn: null },
+    computation: BASE_COMPUTATION,
+    computed_sha256: 'a'.repeat(64),
+    profile_revision: 1,
+    confirmations: [],
+    selected: null,
+    can_manage: true,
+    can_export: true,
+    can_confirm: true,
+    rules_start: '2027-03-01',
+    disclaimer: 'Estimativa — confirme com seu contador.',
+    ...extra,
+});
+
+await test('months before tax_start show not-calculated and follow the moved start date', async () => {
+    for (const [rulesStart, expectedDate] of [
+        ['2027-03-01', '01/03/2027'],
+        ['2027-05-01', '01/05/2027'],
+    ]) {
+        const view = await render(
+            ImpostosIndex,
+            indexProps({
+                month: '2027-02',
+                rules_start: rulesStart,
+                can_confirm: false,
+                computation: { ...BASE_COMPUTATION, period: '2027-02', not_calculated: 'antes_do_inicio' },
+            }),
+        );
+        const text = spaces(view.container.textContent);
+        assert.match(text, new RegExp(`a partir de ${expectedDate}`));
+        assert.match(text, /Não calculado/);
+        assert.match(text, /Só um mês calculado pode ser conferido/);
+        assert.doesNotMatch(text, /PIS|COFINS|4,65%/);
+        await view.unmount();
+    }
+});
+
+await test('lucro presumido 2027 shows CBS, IBS, CSLL credit separate from IRRF, and no PIS/COFINS', async () => {
+    const view = await render(
+        ImpostosIndex,
+        indexProps({
+            computation: {
+                ...BASE_COMPUTATION,
+                credits: { irrf_cents: '15000', csll_cents: '10000', csrf_cents: '0', iss_cents: '46737' },
+                estimated_cents: '188805',
+                credits_applied_cents: '71737',
+                net_due_cents: '117068',
+                lines: [
+                    {
+                        tribute: 'irpj',
+                        base_cents: '320000',
+                        rate_ppm: 150000,
+                        estimated_cents: '48000',
+                        credit_cents: '15000',
+                        net_due_cents: '33000',
+                        excess_credit_cents: '0',
+                        due_on: '2027-07-23',
+                    },
+                    {
+                        tribute: 'csll',
+                        base_cents: '320000',
+                        rate_ppm: 90000,
+                        estimated_cents: '28800',
+                        credit_cents: '10000',
+                        net_due_cents: '18800',
+                        excess_credit_cents: '0',
+                        due_on: '2027-07-23',
+                    },
+                    {
+                        tribute: 'cbs',
+                        base_cents: '887995',
+                        rate_ppm: 72800,
+                        estimated_cents: '64646',
+                        credit_cents: '0',
+                        net_due_cents: '64646',
+                        excess_credit_cents: '0',
+                        due_on: '2027-07-30',
+                    },
+                    {
+                        tribute: 'ibs',
+                        base_cents: '887995',
+                        rate_ppm: 700,
+                        estimated_cents: '622',
+                        credit_cents: '0',
+                        net_due_cents: '622',
+                        excess_credit_cents: '0',
+                        due_on: '2027-07-30',
+                    },
+                    {
+                        tribute: 'iss',
+                        base_cents: '934732',
+                        rate_ppm: 50000,
+                        estimated_cents: '46737',
+                        credit_cents: '46737',
+                        net_due_cents: '0',
+                        excess_credit_cents: '0',
+                        due_on: '2027-07-09',
+                    },
+                ],
+                warnings: ['cbs_ibs_sem_creditos', 'irpj_csll_base', 'irpj_csll_trimestral'],
+            },
+        }),
+    );
+    const text = spaces(view.container.textContent);
+    for (const expected of [
+        'IRRF: R$ 150,00',
+        'CSLL retida: R$ 100,00',
+        'ISS retido: R$ 467,37',
+        'CBS',
+        'IBS',
+        'R$ 1.170,68',
+    ]) {
+        assert.ok(text.includes(expected), `${expected}: ${text}`);
+    }
+    assert.doesNotMatch(text, /PIS|COFINS|4,65%|CSRF/);
+    await view.unmount();
+});
+
+await test('lucro real displays revenue and withheld credits summary cleanly, and hides R$ 0,00 when not calculated', async () => {
+    const view = await render(
+        ImpostosIndex,
+        indexProps({
+            fiscal: { regime: 'lucro_real_manual', reg_ap_ibscbs_sn: null },
+            computation: {
+                ...BASE_COMPUTATION,
+                regime: 'lucro_real_manual',
+                credits: { irrf_cents: '15000', csll_cents: '10000', csrf_cents: '0', iss_cents: '0' },
+                warnings: ['apuracao_manual'],
+            },
+        }),
+    );
+    const text = spaces(view.container.textContent);
+    assert.ok(text.includes('IRRF: R$ 150,00'), text);
+    assert.ok(text.includes('CSLL retida: R$ 100,00'), text);
+    assert.ok(text.includes('Nenhum tributo calculado automaticamente para este regime.'), text);
+    await view.unmount();
+
+    const early = await render(
+        ImpostosIndex,
+        indexProps({
+            month: '2027-02',
+            can_confirm: false,
+            fiscal: { regime: 'lucro_real_manual', reg_ap_ibscbs_sn: null },
+            computation: {
+                ...BASE_COMPUTATION,
+                period: '2027-02',
+                regime: 'lucro_real_manual',
+                not_calculated: 'antes_do_inicio',
+                credits: { irrf_cents: '0', csll_cents: '0', csrf_cents: '0', iss_cents: '0' },
+            },
+        }),
+    );
+    const earlyText = spaces(early.container.textContent);
+    assert.doesNotMatch(earlyText, /Retenções no período|IRRF: R\$ 0,00/);
+    await early.unmount();
+});
+
+await test('config displays the 30% CBS/IBS reduction status read-only with link to invoicing', async () => {
+    for (const [status, expected] of [
+        ['reduzida_30', 'redução de 30% confirmada (CST 200 / 200052)'],
+        ['reduzida_pendente', 'redução de 30% pendente de confirmação dos cinco requisitos'],
+        ['cheia', 'alíquota cheia (CST 000 / 000001)'],
+        [null, 'não informado (obrigatório para estimar CBS e IBS)'],
+    ]) {
+        const config = await render(ImpostosConfig, {
+            fiscal: {
+                regime: 'lucro_presumido',
+                tax_regime: 'lucro_presumido',
+                revenue_recognition: 'caixa',
+                iss_fixo: false,
+                iss_rate_bps: 500,
+                reg_ap_ibscbs_sn: null,
+                ibscbs_reduction: status,
+            },
+            profile: BASE_PROFILE,
+            disclaimer: 'Estimativa — confirme com seu contador.',
+        });
+        assert.ok(spaces(config.container.textContent).includes(expected), String(status));
+        await config.unmount();
+    }
+});
+
+await test('simples nacional handles all three regApIBSCBSSN options on report and config', async () => {
+    const cases = [
+        {
+            option: '1',
+            notCalculated: undefined,
+            reportText: 'Opção 1 — IBS e CBS dentro do DAS',
+            configText: 'Opção 1 — IBS e CBS dentro do DAS',
+        },
+        {
+            option: '2',
+            notCalculated: 'simples_ibs_fora_do_das',
+            reportText: 'opção 2 — CBS no DAS, IBS no regime regular',
+            configText: 'Opção 2 — CBS no DAS e IBS fora (regime regular)',
+        },
+        {
+            option: '3',
+            notCalculated: 'simples_ibscbs_fora_do_das',
+            reportText: 'opção 3 — regime regular',
+            configText: 'Opção 3 — IBS e CBS fora do DAS (regime regular)',
+        },
+        {
+            option: null,
+            notCalculated: undefined,
+            reportText: 'A estimativa considera CBS e IBS dentro do DAS.',
+            configText: 'Não informada (estimativa considera tudo no DAS)',
+        },
+    ];
+    for (const item of cases) {
+        const report = await render(
+            ImpostosIndex,
+            indexProps({
+                fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: item.option },
+                can_confirm: !item.notCalculated,
+                computation: {
+                    ...BASE_COMPUTATION,
+                    regime: 'simples_nacional',
+                    basis: 'competencia',
+                    not_calculated: item.notCalculated,
+                    warnings: item.option === null ? ['simples_opcao_nao_informada'] : [],
+                    lines: item.notCalculated
+                        ? []
+                        : [
+                              {
+                                  tribute: 'das',
+                                  base_cents: '1000000',
+                                  rate_ppm: 45000,
+                                  estimated_cents: '45000',
+                                  credit_cents: '0',
+                                  net_due_cents: '45000',
+                                  excess_credit_cents: '0',
+                                  due_on: '2027-07-20',
+                              },
+                          ],
+                },
+            }),
+        );
+        assert.ok(spaces(report.container.textContent).includes(item.reportText), String(item.option));
+        await report.unmount();
+
+        const config = await render(ImpostosConfig, {
+            fiscal: {
+                regime: 'simples_nacional',
+                tax_regime: 'simples_nacional',
+                revenue_recognition: 'competencia',
+                iss_fixo: false,
+                iss_rate_bps: 500,
+                reg_ap_ibscbs_sn: item.option,
+                ibscbs_reduction: null,
+            },
+            profile: BASE_PROFILE,
+            disclaimer: 'Estimativa — confirme com seu contador.',
+        });
+        const configText = spaces(config.container.textContent);
+        assert.ok(configText.includes(item.configText), String(item.option));
+        assert.doesNotMatch(configText, /PIS|COFINS|4,65%/);
+        await config.unmount();
+    }
+});
+
+await test('a historical pre-2027 confirmed snapshot remains readable with PIS, COFINS and legacy credits', async () => {
+    const oldComputed = {
+        ...BASE_COMPUTATION,
+        period: '2026-11',
+        credits: { irrf_cents: '15000', csrf_cents: '46500', iss_cents: '0' },
+        estimated_cents: '36500',
+        credits_applied_cents: '36500',
+        net_due_cents: '0',
+        lines: [
+            {
+                tribute: 'pis',
+                base_cents: '1000000',
+                rate_ppm: 6500,
+                estimated_cents: '6500',
+                credit_cents: '6500',
+                net_due_cents: '0',
+                excess_credit_cents: '0',
+                due_on: '2026-12-25',
+            },
+            {
+                tribute: 'cofins',
+                base_cents: '1000000',
+                rate_ppm: 30000,
+                estimated_cents: '30000',
+                credit_cents: '30000',
+                net_due_cents: '0',
+                excess_credit_cents: '0',
+                due_on: '2026-12-25',
+            },
+        ],
+    };
+    const view = await render(
+        ImpostosIndex,
+        indexProps({
+            month: '2026-11',
+            can_confirm: false,
+            fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: '2' },
+            computation: { ...BASE_COMPUTATION, period: '2026-11', not_calculated: 'antes_do_inicio' },
+            selected: {
+                row: {
+                    id: 9,
+                    sequence: 1,
+                    period: '2026-11',
+                    computed_sha256: 'b'.repeat(64),
+                    net_due_cents: '0',
+                    confirmed_by: 'Ana',
+                    confirmed_at: '05/12/2026 10:00',
+                },
+                computed: oldComputed,
+            },
+        }),
+    );
+    const text = spaces(view.container.textContent);
+    assert.ok(text.includes('Você está vendo a cópia conferida nº 1, imutável.'), text);
+    assert.ok(text.includes('PIS'), text);
+    assert.ok(text.includes('COFINS'), text);
+    assert.ok(text.includes('PIS/COFINS/CSLL (regra anterior): R$ 465,00'), text);
+    await view.unmount();
+
+    const oldSimples = await render(
+        ImpostosIndex,
+        indexProps({
+            month: '2026-11',
+            can_confirm: false,
+            fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: '2' },
+            computation: {
+                ...BASE_COMPUTATION,
+                period: '2026-11',
+                regime: 'simples_nacional',
+                not_calculated: 'antes_do_inicio',
+            },
+            selected: {
+                row: {
+                    id: 10,
+                    sequence: 1,
+                    period: '2026-11',
+                    computed_sha256: 'c'.repeat(64),
+                    net_due_cents: '45000',
+                    confirmed_by: 'Ana',
+                    confirmed_at: '05/12/2026 10:00',
+                },
+                computed: { ...BASE_COMPUTATION, period: '2026-11', regime: 'simples_nacional', basis: 'competencia' },
+            },
+        }),
+    );
+    assert.doesNotMatch(spaces(oldSimples.container.textContent), /Opção 2 — CBS no DAS/);
+    await oldSimples.unmount();
+
+    const unknown = await render(
+        ImpostosIndex,
+        indexProps({
+            can_confirm: false,
+            computation: { ...BASE_COMPUTATION, not_calculated: 'motivo_desconhecido' },
+        }),
+    );
+    assert.ok(spaces(unknown.container.textContent).includes('motivo_desconhecido'));
+    await unknown.unmount();
+});

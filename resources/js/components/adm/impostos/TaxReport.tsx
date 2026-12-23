@@ -33,6 +33,13 @@ export interface TaxLine {
     due_on: string | null;
 }
 
+export interface TaxCredits {
+    irrf_cents: string;
+    csll_cents?: string;
+    csrf_cents: string;
+    iss_cents: string;
+}
+
 export interface Computation {
     period: string;
     regime: string;
@@ -47,12 +54,14 @@ export interface Computation {
         effective_ppm: number;
     } | null;
     lines: TaxLine[];
-    credits: { irrf_cents: string; csrf_cents: string; iss_cents: string };
+    credits?: TaxCredits;
     estimated_cents: string;
     credits_applied_cents: string;
     net_due_cents: string;
     excess_credit_cents: string;
     warnings: string[];
+    /** Why there is no estimate. Absent when there is one. */
+    not_calculated?: string;
 }
 
 export interface Confirmation {
@@ -111,15 +120,51 @@ function simplesText(simples: NonNullable<Computation['simples']>) {
         .replace('{effective}', formatPpm(simples.effective_ppm));
 }
 
+function CreditsBreakdown({
+    credits,
+    manual,
+    notCalculated,
+}: {
+    credits?: TaxCredits;
+    manual: boolean;
+    notCalculated: boolean;
+}) {
+    if (!credits || notCalculated) return null;
+    const csll = credits.csll_cents ?? '0';
+    const hasAny =
+        credits.irrf_cents !== '0' || csll !== '0' || credits.iss_cents !== '0' || credits.csrf_cents !== '0';
+    if (!hasAny && !manual) return null;
+    const labels = t.summary.creditsBreakdown;
+    const parts = [
+        `${labels.irrf}: ${money(credits.irrf_cents)}`,
+        `${labels.csll}: ${money(csll)}`,
+        `${labels.iss}: ${money(credits.iss_cents)}`,
+    ];
+    if (credits.csrf_cents !== '0') parts.push(`${labels.csrfLegacy}: ${money(credits.csrf_cents)}`);
+    return (
+        <p className="mt-3 text-sm text-foreground-muted tabular-nums">
+            <span className="font-medium text-foreground">{labels.title}:</span> {parts.join(' · ')}
+        </p>
+    );
+}
+
 export function TaxSummary({ shown }: { shown: Computation }) {
+    const notCalculated = Boolean(shown.not_calculated);
+    const total = (cents: string) =>
+        notCalculated || shown.lines.length === 0 ? t.summary.notCalculated : money(cents);
     return (
         <Section title="Resumo da estimativa">
             <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
                 <SummaryItem label={t.summary.revenue} value={money(shown.gross_revenue_cents)} />
-                <SummaryItem label={t.summary.estimated} value={money(shown.estimated_cents)} />
-                <SummaryItem label={t.summary.credits} value={money(shown.credits_applied_cents)} />
-                <SummaryItem label={t.summary.net} value={money(shown.net_due_cents)} strong />
+                <SummaryItem label={t.summary.estimated} value={total(shown.estimated_cents)} />
+                <SummaryItem label={t.summary.credits} value={total(shown.credits_applied_cents)} />
+                <SummaryItem label={t.summary.net} value={total(shown.net_due_cents)} strong />
             </dl>
+            <CreditsBreakdown
+                credits={shown.credits}
+                manual={shown.regime === 'lucro_real_manual'}
+                notCalculated={notCalculated}
+            />
             {shown.rbt12 && (
                 <p className="mt-3 text-sm text-foreground-muted">
                     {t.summary.rbt12}: {money(shown.rbt12.cents)} ({t.summary.rbt12Source[shown.rbt12.source]})
@@ -152,7 +197,7 @@ function LineRow({ line }: { line: TaxLine }) {
     );
 }
 
-export function TaxLines({ lines }: { lines: TaxLine[] }) {
+export function TaxLines({ lines, notCalculated }: { lines: TaxLine[]; notCalculated: boolean }) {
     const right = ['base', 'rate', 'estimated', 'credit', 'net'] as const;
     return (
         <section aria-labelledby="tax-lines">
@@ -160,7 +205,7 @@ export function TaxLines({ lines }: { lines: TaxLine[] }) {
                 {t.table.tribute}
             </h2>
             {lines.length === 0 ? (
-                <EmptyState title={t.emptyLines} />
+                <EmptyState title={notCalculated ? t.summary.notCalculated : t.emptyLines} />
             ) : (
                 <Table caption={t.table.tribute} captionHidden>
                     <TableHead>
@@ -254,6 +299,8 @@ export type ConfirmProps = {
     viewingSnapshot: boolean;
     canManage: boolean;
     canConfirm: boolean;
+    /** The live month has no estimate, so there is nothing to confirm or to compare. */
+    notCalculated: boolean;
 };
 
 function ConfirmAction(p: ConfirmProps) {
@@ -261,30 +308,34 @@ function ConfirmAction(p: ConfirmProps) {
     if (p.canConfirm && p.computedSha256 && p.profileRevision !== null) {
         return <ConfirmForm month={p.month} profileRevision={p.profileRevision} sha256={p.computedSha256} />;
     }
-    return <p className={mutedText}>{t.confirm.notEnded}</p>;
+    return <p className={mutedText}>{p.notCalculated ? t.confirm.notCalculated : t.confirm.notEnded}</p>;
+}
+
+function confirmState(latest: Confirmation | null, p: ConfirmProps) {
+    if (!latest) return t.confirm.none;
+    if (p.notCalculated) return null;
+    return latest.computed_sha256 === p.computedSha256 ? t.confirm.matches : t.confirm.differs;
 }
 
 export function ConfirmSection(p: ConfirmProps) {
-    const latest = p.confirmations[0] ?? null;
-    const state = latest
-        ? latest.computed_sha256 === p.computedSha256
-            ? t.confirm.matches
-            : t.confirm.differs
-        : t.confirm.none;
+    const state = confirmState(p.confirmations[0] ?? null, p);
     return (
         <SectionCard title={t.confirm.title}>
-            <p className="mb-2 text-sm text-foreground">{state}</p>
+            {state && <p className="mb-2 text-sm text-foreground">{state}</p>}
             <ConfirmAction {...p} />
             {p.confirmations.length > 0 && <ConfirmationHistory confirmations={p.confirmations} />}
         </SectionCard>
     );
 }
 
-export function PeriodLine({ shown }: { shown: Computation }) {
+export function PeriodLine({ shown, regApIbsCbsSn }: { shown: Computation; regApIbsCbsSn?: string | null }) {
+    const simplesOption =
+        shown.regime === 'simples_nacional' && regApIbsCbsSn ? t.simplesRegime.options[regApIbsCbsSn] : undefined;
     return (
         <p className="text-sm text-foreground">
             {t.regime[shown.regime] ?? shown.regime} · {t.basis[shown.basis] ?? shown.basis} ·{' '}
             {periodLabel(shown.period)}
+            {simplesOption ? ` · ${simplesOption}` : ''}
         </p>
     );
 }

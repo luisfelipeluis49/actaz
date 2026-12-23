@@ -1,4 +1,4 @@
-use super::{date, fixture, issue_old_invoice, set_regime};
+use super::{date, fixture, issue_invoice, set_regime};
 use app::models::{Firm, FirmUser, Profile, User};
 use app::services::taxes::{self};
 use laravel::db::query;
@@ -30,14 +30,14 @@ async fn assert_without_permissions_is_blocked(app: &Application, colaborador: &
         .acting_as(colaborador)
         .await
         .assert_status(403);
-    app.get("/erp/adm/impostos/exportacao?month=2026-10")
+    app.get("/erp/adm/impostos/exportacao?month=2027-06")
         .acting_as(colaborador)
         .await
         .assert_status(403);
     app.post("/erp/adm/impostos/conferencias")
         .acting_as(colaborador)
         .form([
-            ("month", "2026-10".to_owned()),
+            ("month", "2027-06".to_owned()),
             ("profile_revision", "1".to_owned()),
             ("computed_sha256", "0".repeat(64)),
         ])
@@ -46,7 +46,7 @@ async fn assert_without_permissions_is_blocked(app: &Application, colaborador: &
 }
 
 async fn assert_viewing_is_not_managing(app: &Application, colaborador: &User) {
-    app.get("/erp/adm/impostos?month=2026-10")
+    app.get("/erp/adm/impostos?month=2027-06")
         .acting_as(colaborador)
         .await
         .assert_ok();
@@ -54,7 +54,7 @@ async fn assert_viewing_is_not_managing(app: &Application, colaborador: &User) {
         .acting_as(colaborador)
         .await
         .assert_status(403);
-    app.get("/erp/adm/impostos/exportacao?month=2026-10")
+    app.get("/erp/adm/impostos/exportacao?month=2027-06")
         .acting_as(colaborador)
         .await
         .assert_status(403);
@@ -63,13 +63,13 @@ async fn assert_viewing_is_not_managing(app: &Application, colaborador: &User) {
 async fn admin_estimate(app: &Application, admin: &User) -> (String, i64) {
     // The administrator sees the estimate, the disclaimer and the private cache headers.
     let page = app
-        .get("/erp/adm/impostos?month=2026-10")
+        .get("/erp/adm/impostos?month=2027-06")
         .acting_as(admin)
         .await
         .assert_ok()
         .assert_header("cache-control", "private, no-store")
         .assert_inertia();
-    assert_eq!(page.prop("computation.net_due_cents").unwrap(), "101800");
+    assert_eq!(page.prop("computation.net_due_cents").unwrap(), "163805");
     assert_eq!(
         page.prop("disclaimer").unwrap(),
         "Estimativa — confirme com seu contador."
@@ -84,7 +84,7 @@ async fn assert_conferir_over_http(app: &Application, admin: &User, revision: i6
     app.post("/erp/adm/impostos/conferencias")
         .acting_as(admin)
         .form([
-            ("month", "2026-10".to_owned()),
+            ("month", "2027-06".to_owned()),
             ("profile_revision", (revision + 3).to_string()),
             ("computed_sha256", digest.clone()),
         ])
@@ -93,7 +93,7 @@ async fn assert_conferir_over_http(app: &Application, admin: &User, revision: i6
     app.post("/erp/adm/impostos/conferencias")
         .acting_as(admin)
         .form([
-            ("month", "2026-10".to_owned()),
+            ("month", "2027-06".to_owned()),
             ("profile_revision", revision.to_string()),
             ("computed_sha256", digest),
         ])
@@ -103,9 +103,9 @@ async fn assert_conferir_over_http(app: &Application, admin: &User, revision: i6
 
 #[laravel::test]
 async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
+    let f = fixture(&app).await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_invoice(&f, 1_000_000, "2027-06-01").await?;
 
     // A member without the permissions sees nothing and changes nothing.
     assert_without_permissions_is_blocked(&app, &f.colaborador).await;
@@ -139,10 +139,10 @@ async fn second_firm_admin() -> laravel::Result<(Firm, User)> {
 
 #[laravel::test]
 async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
+    let f = fixture(&app).await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
-    let month = date(2026, 10, 1);
+    issue_invoice(&f, 1_000_000, "2027-06-01").await?;
+    let month = date(2027, 6, 1);
     let live = taxes::compute(f.firm.id, month).await?;
     let revision = taxes::profile(f.firm.id).await?.revision;
     let id = taxes::confirm(f.firm.id, f.admin.id, month, revision, &live.digest()).await?;
@@ -156,7 +156,7 @@ async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> lara
         .assert_status(404);
     // The other firm's own estimate holds none of this firm's revenue.
     let other_page = app
-        .get("/erp/adm/impostos?month=2026-10")
+        .get("/erp/adm/impostos?month=2027-06")
         .acting_as(&other_admin)
         .await
         .assert_ok()
@@ -168,11 +168,11 @@ async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> lara
 
 #[laravel::test]
 async fn csv_is_guarded_neutralised_and_audited(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
+    let f = fixture(&app).await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
-    issue_old_invoice(&f, 1_000_000, "2026-10-01").await?;
+    issue_invoice(&f, 1_000_000, "2027-06-01").await?;
     let response = app
-        .get("/erp/adm/impostos/exportacao?month=2026-10")
+        .get("/erp/adm/impostos/exportacao?month=2027-06")
         .acting_as(&f.admin)
         .await;
     response
@@ -182,7 +182,9 @@ async fn csv_is_guarded_neutralised_and_audited(app: Application) -> laravel::Re
         .assert_header("x-content-type-options", "nosniff");
     let body = response.text();
     assert!(body.starts_with("periodo,regime,"));
-    assert!(body.contains("\"IRPJ\",320000,150000,48000,15000,33000,\"2026-11-25\""));
+    assert!(body.contains("\"IRPJ\",320000,150000,48000,15000,33000,\"2027-07-23\""));
+    assert!(body.contains("\"CBS\",887995,72800,64646,0,64646,\"2027-07-30\""));
+    assert!(!body.contains("PIS") && !body.contains("não calculado"));
     assert!(body.contains("não conferido"));
     assert!(body.contains("estimativa — confirme com seu contador"));
     let logged = query!("SELECT COUNT(*) FROM export_logs WHERE firm_id = {f.firm.id} AND export_kind = 'taxes_month'")
@@ -197,7 +199,7 @@ async fn csv_is_guarded_neutralised_and_audited(app: Application) -> laravel::Re
     );
 
     // Other months and a malformed month never leak or crash.
-    app.get("/erp/adm/impostos/exportacao?month=2026-13")
+    app.get("/erp/adm/impostos/exportacao?month=2027-13")
         .acting_as(&f.admin)
         .await
         .assert_redirect();

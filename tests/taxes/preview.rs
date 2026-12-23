@@ -3,13 +3,11 @@ use app::services::invoicing;
 use app::services::taxes::{self};
 use laravel::db::query;
 use laravel::testing::prelude::*;
-use serde_json::json;
 
 #[laravel::test]
 async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
+    let f = fixture(&app).await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
-    app.travel_to("2027-06-10T15:00:00Z".parse::<laravel::time::Timestamp>()?);
     // Today's date decides which rules the preview has, so emit on the same day.
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let competence = format!("{}-01", &today[..7]);
@@ -77,9 +75,9 @@ async fn assert_invoicing_page_previews(app: &Application, f: &Fixture, second: 
 
 #[laravel::test]
 async fn seeded_profiles_cover_every_firm_and_defaults_match_the_documented_ones(
-    _: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture().await?;
+    let f = fixture(&app).await?;
     let profile = taxes::profile(f.firm.id).await?;
     assert_eq!(
         (
@@ -93,17 +91,11 @@ async fn seeded_profiles_cover_every_firm_and_defaults_match_the_documented_ones
     assert_eq!(
         (
             profile.csll_bps,
-            profile.pis_bps,
-            profile.cofins_bps,
-            profile.iss_rate_bps
+            profile.das_due_day,
+            profile.darf_due_day,
+            profile.iss_due_day
         ),
-        (900, 65, 300, 500)
-    );
-    assert_eq!((profile.das_due_day, profile.darf_due_day), (20, 25));
-    let defaults: serde_json::Value = serde_json::from_str(&profile.withholding_defaults).expect("json");
-    assert_eq!(
-        defaults["pessoa_juridica"],
-        json!({"irrf_bps": 150, "csrf_bps": 465, "iss_retido": false})
+        (900, 20, 25, 10)
     );
     let missing = query!(
         "SELECT COUNT(*) FROM firms f WHERE NOT EXISTS (SELECT 1 FROM firm_tax_profiles p WHERE p.firm_id = f.id)"

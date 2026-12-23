@@ -1,25 +1,19 @@
 import { Head, Link } from '@inertiajs/react';
 
 import { Notice, PageFlash, SectionCard, textLink } from '../../../../components/adm/AdmUi';
-import {
-    TaxConfigForm,
-    type TaxProfile,
-    type WithholdingDefaults,
-} from '../../../../components/adm/impostos/ConfigForm';
+import { type IssAnswers, TaxConfigForm, type TaxProfile } from '../../../../components/adm/impostos/ConfigForm';
 import { EmptyState } from '../../../../components/ui';
 import { impostosPtBR as t } from '../../../../i18n/impostos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
     firm: { name: string };
-    fiscal: {
+    fiscal: IssAnswers & {
         regime: string | null;
         tax_regime: string;
         revenue_recognition: string;
     };
     profile: TaxProfile;
-    withholding_defaults: WithholdingDefaults;
-    client_types: string[];
     disclaimer: string;
 }
 
@@ -48,13 +42,13 @@ function BackToReport() {
     );
 }
 
-export default function ImpostosConfig({ firm, fiscal, profile, withholding_defaults }: Props) {
+export default function ImpostosConfig({ firm, fiscal, profile }: Props) {
     return (
         <ErpLayout
             firmName={firm.name}
             title={t.configTitle}
             lead={<BackToReport />}
-            description="Alíquotas, vencimentos e retenções usados na estimativa mensal."
+            description="Alíquotas e vencimentos usados na estimativa mensal."
         >
             <Head title={`${t.configTitle} — ActaZ`} />
             <div className="space-y-6">
@@ -66,7 +60,7 @@ export default function ImpostosConfig({ firm, fiscal, profile, withholding_defa
                 {fiscal.regime === null ? (
                     <EmptyState title={t.notApplicable} />
                 ) : (
-                    <TaxConfigForm profile={profile} defaults={withholding_defaults} action={`${PAGE}/config`} />
+                    <TaxConfigForm profile={profile} iss={fiscal} action={`${PAGE}/config`} />
                 )}
             </div>
         </ErpLayout>

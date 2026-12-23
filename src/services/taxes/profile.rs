@@ -1,7 +1,7 @@
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::json;
 
 use super::calc;
 use super::{REGIME_MANUAL, REGIME_PRESUMIDO, REGIME_SIMPLES, SUBJECT_PROFILE, cents_str, invalid, opt_cents_str};
@@ -14,30 +14,78 @@ pub struct FirmFiscal {
     pub revenue_recognition: String,
     /// `None` when the module does not apply (autonomous lawyer, Carnê-Leão).
     pub regime: Option<&'static str>,
+    /// ISS answers of the firm, typed on the invoicing page (or `reg_esp_trib = 6` in NFS-e settings).
+    pub iss_fixo: bool,
+    pub iss_rate_bps: Option<i32>,
+    /// How a Simples Nacional firm collects IBS and CBS from 2027 (`1`, `2`, or `3`), from NFS-e settings.
+    pub reg_ap_ibscbs_sn: Option<String>,
+    /// Stored 30% CBS/IBS reduction answer from NFS-e settings: `reduzida_30`, `reduzida_pendente`, `cheia`, or `None`.
+    pub ibscbs_reduction: Option<String>,
+}
+
+#[derive(FromRow)]
+struct FirmFiscalRow {
+    legal_form: String,
+    tax_regime: String,
+    revenue_recognition: String,
+    iss_fixo: bool,
+    iss_rate_bps: Option<i32>,
+    reg_ap_ibscbs_sn: Option<String>,
+    ibscbs_c_ind_op: Option<String>,
+    ibscbs_cst: Option<String>,
+    ibscbs_c_class_trib: Option<String>,
+    ibscbs_reduction_confirmed: bool,
 }
 
 pub async fn firm_fiscal(firm_id: i64) -> laravel::Result<FirmFiscal> {
-    let (legal_form, tax_regime, revenue_recognition) =
-        db::query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm_id}")
-            .select_one_as::<(String, String, String)>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-    let regime = if legal_form == "autonomo_pf" {
-        None
-    } else {
-        match tax_regime.as_str() {
-            "simples_nacional" => Some(REGIME_SIMPLES),
-            "lucro_presumido" => Some(REGIME_PRESUMIDO),
-            "lucro_real" => Some(REGIME_MANUAL),
-            _ => None,
-        }
-    };
+    let row = db::query!(
+        "SELECT f.legal_form, f.tax_regime, f.revenue_recognition,
+            (f.iss_fixo OR COALESCE(s.reg_esp_trib, '0') = '6') AS iss_fixo,
+            f.iss_rate_bps, s.reg_ap_ibscbs_sn, s.ibscbs_c_ind_op, s.ibscbs_cst, s.ibscbs_c_class_trib,
+            (s.ibscbs_reduction_confirmed_at IS NOT NULL) AS ibscbs_reduction_confirmed
+         FROM firms f LEFT JOIN firm_nfse_settings s ON s.firm_id = f.id
+         WHERE f.id = {firm_id}"
+    )
+    .select_one_as::<FirmFiscalRow>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let regime = resolve_regime(&row.legal_form, &row.tax_regime);
+    let ibscbs_reduction = classify_ibscbs_reduction(&row).map(str::to_owned);
     Ok(FirmFiscal {
-        legal_form,
-        tax_regime,
-        revenue_recognition,
+        legal_form: row.legal_form,
+        tax_regime: row.tax_regime,
+        revenue_recognition: row.revenue_recognition,
         regime,
+        iss_fixo: row.iss_fixo,
+        iss_rate_bps: row.iss_rate_bps,
+        reg_ap_ibscbs_sn: row.reg_ap_ibscbs_sn,
+        ibscbs_reduction,
     })
+}
+
+fn resolve_regime(legal_form: &str, tax_regime: &str) -> Option<&'static str> {
+    if legal_form == "autonomo_pf" {
+        return None;
+    }
+    match tax_regime {
+        "simples_nacional" => Some(REGIME_SIMPLES),
+        "lucro_presumido" => Some(REGIME_PRESUMIDO),
+        "lucro_real" => Some(REGIME_MANUAL),
+        _ => None,
+    }
+}
+
+fn classify_ibscbs_reduction(row: &FirmFiscalRow) -> Option<&'static str> {
+    let valid_op = row.ibscbs_c_ind_op.as_deref().is_some_and(|v| v.len() == 6);
+    if !valid_op {
+        return None;
+    }
+    match (row.ibscbs_cst.as_deref(), row.ibscbs_c_class_trib.as_deref()) {
+        (Some("200"), Some("200052")) if row.ibscbs_reduction_confirmed => Some("reduzida_30"),
+        (Some("200"), Some("200052")) => Some("reduzida_pendente"),
+        (Some("000"), Some("000001")) => Some("cheia"),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, Serialize, FromRow)]
@@ -47,8 +95,6 @@ pub struct TaxProfile {
     #[serde(with = "opt_cents_str")]
     pub rbt12_override_cents: Option<i64>,
     pub rbt12_override_month: Option<String>,
-    pub iss_mode: String,
-    pub iss_rate_bps: i32,
     #[serde(with = "cents_str")]
     pub iss_fixed_per_professional_cents: i64,
     pub iss_professionals_count: i32,
@@ -58,12 +104,9 @@ pub struct TaxProfile {
     #[serde(with = "cents_str")]
     pub irpj_additional_threshold_cents: i64,
     pub csll_bps: i32,
-    pub pis_bps: i32,
-    pub cofins_bps: i32,
     pub das_due_day: i16,
     pub darf_due_day: i16,
     pub iss_due_day: i16,
-    pub withholding_defaults: String,
     pub updated_at: String,
 }
 
@@ -74,9 +117,9 @@ pub async fn profile(firm_id: i64) -> laravel::Result<TaxProfile> {
         .await?;
     db::query!(
         "SELECT revision, simples_annex, rbt12_override_cents, rbt12_override_month::text AS rbt12_override_month,
-            iss_mode, iss_rate_bps, iss_fixed_per_professional_cents, iss_professionals_count, presumption_bps, irpj_bps,
-            irpj_additional_bps, irpj_additional_threshold_cents, csll_bps, pis_bps, cofins_bps, das_due_day,
-            darf_due_day, iss_due_day, withholding_defaults::text AS withholding_defaults, updated_at::text AS updated_at
+            iss_fixed_per_professional_cents, iss_professionals_count, presumption_bps, irpj_bps, irpj_additional_bps,
+            irpj_additional_threshold_cents, csll_bps, das_due_day, darf_due_day, iss_due_day,
+            updated_at::text AS updated_at
          FROM firm_tax_profiles WHERE firm_id = {firm_id}"
     )
     .select_as::<TaxProfile>()
@@ -92,8 +135,6 @@ pub struct ProfileUpdate {
     pub rbt12_override_cents: Option<i64>,
     /// First day of the month the override applies to (`YYYY-MM-01`).
     pub rbt12_override_month: Option<String>,
-    pub iss_mode: String,
-    pub iss_rate_bps: i32,
     pub iss_fixed_per_professional_cents: i64,
     pub iss_professionals_count: i32,
     pub presumption_bps: i32,
@@ -101,34 +142,22 @@ pub struct ProfileUpdate {
     pub irpj_additional_bps: i32,
     pub irpj_additional_threshold_cents: i64,
     pub csll_bps: i32,
-    pub pis_bps: i32,
-    pub cofins_bps: i32,
     pub das_due_day: i16,
     pub darf_due_day: i16,
     pub iss_due_day: i16,
-    pub withholding_defaults: Value,
 }
-
-pub const CLIENT_TYPES: [&str; 3] = ["pessoa_juridica", "pessoa_fisica", "orgao_publico"];
 
 fn validate_update(update: &ProfileUpdate) -> laravel::Result<()> {
     validate_simples_and_iss(update)?;
     validate_percentages(update)?;
     validate_due_days(update)?;
-    validate_rbt12_override(update)?;
-    validate_withholding_defaults(&update.withholding_defaults)
+    validate_rbt12_override(update)
 }
 
-/// The Simples annex, the ISS form, its rate, and the fixed ISS per professional.
+/// The Simples annex and the fixed ISS per professional.
 fn validate_simples_and_iss(update: &ProfileUpdate) -> laravel::Result<()> {
     if calc::annex_table(&update.simples_annex).is_none() {
         return Err(invalid("simples_annex", "Selecione o anexo III, IV ou V."));
-    }
-    if !["aliquota", "fixo_profissional"].contains(&update.iss_mode.as_str()) {
-        return Err(invalid("iss_mode", "Selecione a forma de cálculo do ISS."));
-    }
-    if !(0..=500).contains(&update.iss_rate_bps) {
-        return Err(invalid("iss_rate_percent", "A alíquota do ISS vai de 0% a 5%."));
     }
     if update.iss_fixed_per_professional_cents < 0 || !(0..=1000).contains(&update.iss_professionals_count) {
         return Err(invalid(
@@ -146,8 +175,6 @@ fn validate_percentages(update: &ProfileUpdate) -> laravel::Result<()> {
         ("irpj_percent", update.irpj_bps),
         ("irpj_additional_percent", update.irpj_additional_bps),
         ("csll_percent", update.csll_bps),
-        ("pis_percent", update.pis_bps),
-        ("cofins_percent", update.cofins_bps),
     ] {
         if !(0..=10_000).contains(&bps) {
             return Err(invalid(field, "Informe um percentual entre 0% e 100%."));
@@ -188,40 +215,6 @@ fn validate_rbt12_override(update: &ProfileUpdate) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The withholding defaults must hold exactly one valid entry per client type.
-fn validate_withholding_defaults(value: &Value) -> laravel::Result<()> {
-    let defaults = value
-        .as_object()
-        .ok_or_else(|| invalid("withholding_defaults", "Confira as retenções padrão."))?;
-    if defaults.len() != CLIENT_TYPES.len() {
-        return Err(invalid("withholding_defaults", "Confira as retenções padrão."));
-    }
-    for client_type in CLIENT_TYPES {
-        let entry = defaults
-            .get(client_type)
-            .and_then(Value::as_object)
-            .ok_or_else(|| invalid("withholding_defaults", "Confira as retenções padrão."))?;
-        if !withholding_entry_valid(entry) {
-            return Err(invalid("withholding_defaults", "Confira as retenções padrão."));
-        }
-    }
-    Ok(())
-}
-
-/// One client type's defaults: IRRF and CSRF rates in basis points (0 to 100%), and the ISS withholding flag.
-fn withholding_entry_valid(entry: &Map<String, Value>) -> bool {
-    let bps_ok = |key: &str| {
-        entry
-            .get(key)
-            .and_then(Value::as_i64)
-            .is_some_and(|v| (0..=10_000).contains(&v))
-    };
-    entry.len() == 3
-        && bps_ok("irrf_bps")
-        && bps_ok("csrf_bps")
-        && entry.get("iss_retido").is_some_and(Value::is_boolean)
-}
-
 /// Saves the profile as the next revision. The row is locked first and the revision the member saw must still be the
 /// current one, so two tabs never overwrite each other silently.
 pub async fn save_profile(
@@ -232,8 +225,7 @@ pub async fn save_profile(
 ) -> laravel::Result<i64> {
     validate_update(update)?;
     profile(firm_id).await?;
-    let defaults = update.withholding_defaults.to_string();
-    db::transaction(async |tx| save_profile_tx(tx, firm_id, user_id, expected_revision, update, defaults).await).await
+    db::transaction(async |tx| save_profile_tx(tx, firm_id, user_id, expected_revision, update).await).await
 }
 
 /// Locks the profile, checks the revision, writes the next revision and records the activity.
@@ -243,10 +235,9 @@ async fn save_profile_tx(
     user_id: i64,
     expected_revision: i64,
     update: &ProfileUpdate,
-    defaults: String,
 ) -> laravel::Result<i64> {
     let next = next_revision_tx(tx, firm_id, expected_revision).await?;
-    write_profile_tx(tx, firm_id, user_id, update, defaults, next).await?;
+    write_profile_tx(tx, firm_id, user_id, update, next).await?;
     record_activity(
         Some(firm_id),
         Some(user_id),
@@ -278,11 +269,10 @@ async fn next_revision_tx(tx: &mut Transaction<'_>, firm_id: i64, expected_revis
 
 /// Writes every profile field and the new revision.
 const WRITE_PROFILE_SQL: &str = "UPDATE firm_tax_profiles SET simples_annex = $2, rbt12_override_cents = $3,
-                rbt12_override_month = $4::date, iss_mode = $5, iss_rate_bps = $6,
-                iss_fixed_per_professional_cents = $7, iss_professionals_count = $8, presumption_bps = $9,
-                irpj_bps = $10, irpj_additional_bps = $11, irpj_additional_threshold_cents = $12, csll_bps = $13,
-                pis_bps = $14, cofins_bps = $15, das_due_day = $16, darf_due_day = $17, iss_due_day = $18,
-                withholding_defaults = $19::jsonb, revision = $20, updated_by_user_id = $21, updated_at = now()
+                rbt12_override_month = $4::date, iss_fixed_per_professional_cents = $5, iss_professionals_count = $6,
+                presumption_bps = $7, irpj_bps = $8, irpj_additional_bps = $9, irpj_additional_threshold_cents = $10,
+                csll_bps = $11, das_due_day = $12, darf_due_day = $13, iss_due_day = $14, revision = $15,
+                updated_by_user_id = $16, updated_at = now()
              WHERE firm_id = $1";
 
 async fn write_profile_tx(
@@ -290,7 +280,6 @@ async fn write_profile_tx(
     firm_id: i64,
     user_id: i64,
     update: &ProfileUpdate,
-    defaults: String,
     next: i64,
 ) -> laravel::Result<()> {
     tx.query(WRITE_PROFILE_SQL)
@@ -298,8 +287,6 @@ async fn write_profile_tx(
         .bind(&update.simples_annex)
         .bind(update.rbt12_override_cents)
         .bind(update.rbt12_override_month.as_deref())
-        .bind(&update.iss_mode)
-        .bind(update.iss_rate_bps)
         .bind(update.iss_fixed_per_professional_cents)
         .bind(update.iss_professionals_count)
         .bind(update.presumption_bps)
@@ -307,12 +294,9 @@ async fn write_profile_tx(
         .bind(update.irpj_additional_bps)
         .bind(update.irpj_additional_threshold_cents)
         .bind(update.csll_bps)
-        .bind(update.pis_bps)
-        .bind(update.cofins_bps)
         .bind(i32::from(update.das_due_day))
         .bind(i32::from(update.darf_due_day))
         .bind(i32::from(update.iss_due_day))
-        .bind(&defaults)
         .bind(next)
         .bind(user_id)
         .update()

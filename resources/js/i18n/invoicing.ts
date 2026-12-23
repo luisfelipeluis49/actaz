@@ -20,8 +20,8 @@ export const invoicingText = {
     issRate: 'Alíquota de ISS da prefeitura (%)',
     issRateHint: 'Até 5%. O ActaZ também a usa para separar CBS e IBS do valor combinado.',
     issRateAdminOnly: 'Só um administrador altera a alíquota e a retenção de ISS.',
-    issRatesDiffer: (invoiced: string, noted: string) =>
-        `O ActaZ tinha duas alíquotas de ISS: ${invoiced}% nas faturas e ${noted}% na NFS-e. Agora existe uma só. Informe a alíquota da prefeitura; até lá, o ActaZ não calcula ISS retido nem emite nota.`,
+    issRatesFound: (rates: string) =>
+        `O ActaZ pedia a alíquota de ISS em mais de um lugar e guardou: ${rates}. Agora existe uma só. Informe a alíquota da prefeitura; até lá, o ActaZ não calcula ISS retido nem emite nota.`,
     issRateTooHigh: (rate: string) =>
         `A alíquota guardada era ${rate}%, e o máximo de ISS é 5%. Informe a alíquota da prefeitura; até lá, o ActaZ não calcula ISS retido nem emite nota.`,
     issWithheldByCompanies: 'Os clientes que são empresas retêm o ISS',

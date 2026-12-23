@@ -76,7 +76,7 @@ const settings = (extra) => ({ iss_rate_bps: null, iss_withheld: true, iss_fixo:
 
 await test('two old rates stay in sight and none is chosen for the firm', async () => {
     const view = await invoicing({ iss_settings: settings(), iss_rate_options: [500, 200] });
-    assert.match(issForm(view).textContent, /5,00% nas faturas e 2,00% na NFS-e/);
+    assert.match(issForm(view).textContent, /mais de um lugar e guardou: 5,00%, 2,00%\./);
     assert.equal(issForm(view).querySelector('input[type="number"]').value, '');
     await view.unmount();
 

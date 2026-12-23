@@ -80,9 +80,9 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
 
 ## G. Books and record keeping (#50, #51)
 20. **Firms** (including sociedades unipessoais): export data for regular bookkeeping. That means the livro-caixa, receipts and expenses on both a cash and an accrual basis, the client/third-party subledger, a withholding report, and an export for the accountant. **Autonomous lawyer:** a monthly Livro-Caixa for the Carnê-Leão. CC art. 1.179 doesn't literally apply to sociedades simples, but bookkeeping is required in tax practice.
-21. **Default revenue recognition for tax:**
-    - Simples: cash basis, configurable.
-    - Lucro Presumido: cash basis for tax, configurable, with accrual for the management P&L.
+21. **Default revenue recognition for tax:** **[corrected 2026-12-23, #473]**
+    - Simples: accrual basis (`competência`) from 2027 onward (Resoluções CGSN 190/2026 and 196/2026 ended the cash-basis option for the Simples Nacional; the taxes module warns when `caixa` is still set, see [ADR 0072](../adr/0072-taxes.md)).
+    - Lucro Presumido: cash basis for IRPJ/CSLL (configurable), with accrual for CBS/IBS (LC 214/2025, art. 10) and the management P&L.
     - Autonomous lawyer: cash basis, locked (BLOCK changing it).
 22. **Keeping documents.** BLOCK deleting financial and tax documents until 5 years counted from 1 January of the following year (CTN arts. 173 I, 174 and 195 p.ú.; CC art. 1.194), or longer while a tax proceeding is open.
     - Example: issued 15/04/2027 → kept through 31/12/2032.
