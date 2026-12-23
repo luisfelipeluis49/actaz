@@ -362,7 +362,11 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
             ..
         } => redirect.with(
             "warning",
-            format_handoff_warning(package, secondary_protocol.as_deref(), court_message.as_deref()),
+            format_handoff_warning(
+                package.protocol_number_text().as_deref(),
+                secondary_protocol.as_deref(),
+                court_message.as_deref(),
+            ),
         ),
         SubmitOutcome::AlreadyFiledLateReply {
             matches_existing: true,
@@ -380,12 +384,12 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
 }
 
 fn format_handoff_warning(
-    package: &FilingPackage,
+    primary_protocol: Option<&str>,
     secondary_protocol: Option<&str>,
     court_message: Option<&str>,
 ) -> String {
     let mut base = match secondary_protocol {
-        Some(second) => dual_protocol_warning(package, second),
+        Some(second) => dual_protocol_warning(primary_protocol, second),
         None => "Ação manual necessária: confira no tribunal antes de tentar de novo.".to_string(),
     };
     if let Some(msg) = court_message.map(str::trim).filter(|m| !m.is_empty()) {
@@ -428,8 +432,8 @@ fn format_submit_failure_message(error_code: &str) -> &'static str {
     }
 }
 
-fn dual_protocol_warning(package: &FilingPackage, second: &str) -> String {
-    match package.protocol_number_text() {
+fn dual_protocol_warning(primary_protocol: Option<&str>, second: &str) -> String {
+    match primary_protocol {
         Some(first) => format!(
             "Atenção: a resposta do tribunal foi inconclusiva e citou dois números diferentes ({first} e {second}). Confira nos autos antes de tentar de novo."
         ),
@@ -457,8 +461,7 @@ mod tests {
 
     #[test]
     fn court_message_framing_neutralizes_guillemets() {
-        let pkg = FilingPackage::default();
-        let warning = format_handoff_warning(&pkg, None, Some("Processo «arquivado» pelo juízo"));
+        let warning = format_handoff_warning(None, None, Some("Processo «arquivado» pelo juízo"));
         assert!(warning.contains("Mensagem do tribunal: «Processo \"arquivado\" pelo juízo»."));
     }
 }

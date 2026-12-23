@@ -19,8 +19,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 use crate::models::filing_proof::{MAX_PROOF_KILOBYTES, PROOF_MIME_TYPES};
 use crate::services::court_filing::mni_mtom::{normalize_cid, unpack_http_reply};
 use crate::services::court_filing::mni_salvage::{
-    MAX_XML_DEPTH, normalize_protocol_candidate, salvage_unconfirmed_from_xml, sanitize_court_message,
-    unconfirmed_handoff_or,
+    MAX_XML_DEPTH, normalize_protocol_candidate, salvage_unconfirmed_from_xml, unconfirmed_handoff_or,
 };
 use crate::services::court_filing::mni_schema::{NS_INTER, NS_SERVICE, NS_SOAP, NS_TYPES, parse_mni_datetime};
 use crate::services::court_filing::pje_mni::{MniResponse, MniTransportError};

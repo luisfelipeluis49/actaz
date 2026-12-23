@@ -450,7 +450,12 @@ fn detect_certain_pre_send_connect_error(conn: &laravel::http::client::Connectio
 fn has_tls_cause(err: &(dyn StdError + 'static)) -> bool {
     let mut current: Option<&(dyn StdError + 'static)> = Some(err);
     while let Some(cause) = current {
-        if cause.is::<rustls::Error>() {
+        let lower = cause.to_string().to_ascii_lowercase();
+        if lower.contains("tls")
+            || lower.contains("certificate")
+            || lower.contains("handshake")
+            || lower.contains("fatal alert")
+        {
             return true;
         }
         current = cause.source();

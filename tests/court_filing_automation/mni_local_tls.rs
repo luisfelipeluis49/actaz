@@ -66,6 +66,7 @@ fn generate_ecpf_fixture() -> GeneratedPfx {
 }
 
 fn build_tls_acceptor(pfx: &GeneratedPfx, require_client_cert: bool) -> TlsAcceptor {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (server_cert_der, server_key_der) = generate_localhost_server_cert(&pfx.ca_key_pem);
     let cert_chain = vec![CertificateDer::from(server_cert_der)];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key_der));
