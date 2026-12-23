@@ -239,7 +239,6 @@ impl PjeMniCourtFiler {
         if request.petition_kind == "peticao_inicial" {
             return Err(CourtFilerError::validation("initial_petition_unsupported"));
         }
-        self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
         let endpoint = self.resolve_endpoint(request)?;
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
             .await
@@ -249,16 +248,17 @@ impl PjeMniCourtFiler {
             .iter()
             .fold(0i64, |acc, a| acc.saturating_add(a.size_bytes.max(0)));
         let _large_send_permit = shared_large_send_gate().acquire_if_large(total_bytes).await?;
+        self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
         let auth = self.build_auth(request, &credential).await?;
         let soap_xml = self.build_verified_soap(request, &auth).await?;
-        let case_sealed = request.case_is_sealed || request.case_confidentiality_level == LEVEL_SIGILOSO;
+        let hide_court_message = is_confidential(request);
         let resp = self
             .transport
             .send_manifestacao(endpoint, &soap_xml, auth)
             .await
             .map_err(|err| {
                 let mut mapped = map_transport_error(err);
-                if case_sealed {
+                if hide_court_message {
                     mapped.court_message = None;
                 }
                 mapped
@@ -390,6 +390,16 @@ impl PjeMniCourtFiler {
         .await
         .map_err(|_| CourtFilerError::failure("audit_log_failed", false))
     }
+}
+
+/// The court's own words can quote the petition, so they are dropped when the case or any attachment is sealed.
+fn is_confidential(request: &FilingRequest) -> bool {
+    request.case_is_sealed
+        || request.case_confidentiality_level == LEVEL_SIGILOSO
+        || request
+            .attachments
+            .iter()
+            .any(|a| a.is_sealed || a.confidentiality_level == LEVEL_SIGILOSO)
 }
 
 impl CourtFiler for PjeMniCourtFiler {

@@ -19,6 +19,7 @@ pub mod manual;
 pub mod mni_cert;
 pub mod mni_contract;
 pub mod mni_endpoints;
+mod mni_gzip;
 pub mod mni_homologation;
 mod mni_mtom;
 pub mod mni_reply;

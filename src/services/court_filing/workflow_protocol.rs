@@ -56,11 +56,12 @@ pub(super) fn validate_and_encrypt_protocol(raw: &str) -> Result<(&str, String),
 
 /// User-facing error when both DB persistence paths fail after the court already replied (#457):
 /// tells the lawyer the petition may have been filed, asks to check the court, and includes the
-/// protocol number for that user without ever logging it.
+/// protocol number for that user. The status is 409 and not 5xx because the framework writes the
+/// message of every 5xx to the server log, and the number must never get there.
 pub(crate) fn double_db_protocol_loss_error(protocol_plain: &str) -> laravel::Error {
     laravel::abort_with(
-        500,
-        &format!(
+        409,
+        format!(
             "A petição pode ter sido protocolada no tribunal (número retornado: {protocol_plain}), mas houve falha ao gravar o retorno no banco de dados. Anote este número e confira nos autos antes de tentar enviar novamente."
         ),
     )

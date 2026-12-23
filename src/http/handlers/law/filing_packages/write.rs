@@ -422,7 +422,10 @@ fn format_submit_failure_message(error_code: &str) -> &'static str {
         "court_tls_handshake_failed" => {
             "Falha na negociação TLS com o servidor do tribunal. Nada foi enviado e você pode tentar novamente."
         }
-        "rate_limited_locally" => {
+        "certificate_reader_busy" => {
+            "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal."
+        }
+        "court_rate_limited" => {
             "Limite local de envios ao tribunal atingido. Aguarde alguns instantes e tente novamente; nada foi enviado."
         }
         "mni_server_busy" => {

@@ -11,7 +11,7 @@
 
 ## 1. Hard Pre-Conditions (Before Any Court May Be Enabled)
 
-1. **A1 certificate module wired:** `IcpBrasilA1CertificateProvider` in `src/services/court_filing/mni_cert.rs` uses the shared `src/services/certificates/` module (`LoadedA1Certificate::open`, `build_reqwest_identity`, `sign_cms_detached`) for ephemeral in-memory mTLS identity construction and detached PKCS#7/CMS document signing. Verify during homologation that the target court accepts this mTLS chain and CMS signature format.
+1. **A1 certificate module wired:** `IcpBrasilA1CertificateProvider` in `src/services/court_filing/mni_cert.rs` uses the shared `src/services/certificates/` module (`LoadedA1Certificate::open`, `build_reqwest_identity`, `sign_cms_detached_at`) for ephemeral in-memory mTLS identity construction and detached PKCS#7/CMS document signing. Verify during homologation that the target court accepts this mTLS chain and CMS signature format.
 2. **No automated tests against real courts:** Never run `make test`, scripts, or CI against production or training court services. Homologation is performed manually by a human operator using dedicated test credentials and a test case on the court's official homologation/training environment.
 3. **TJSP stays out:** TJSP (`8.26`) does not use PJe (e-SAJ / eproc under Res. TJSP 963/2025) and is never added to `PJE_MNI_ENDPOINTS`.
 4. **No CAPTCHA bypass and no browser RPA:** `pje_browser` is not built and must remain disabled. Any CAPTCHA, WAF block, HTTP 3xx redirect, 403/429, or post-send error MUST transition to `handoff_required` ("confira no tribunal antes de tentar de novo").
@@ -55,8 +55,9 @@ For each target court, a human operator MUST verify and record every item below 
 
 1. **Phase 1 — Isolated Homologation (`PJE_MNI_HOMOLOGATION_ENABLED`):**
    - Never run homologation probes against production URLs, and never send real client cases or real Vault documents to homologation URLs.
-   - Add or verify the court's official homologation URL in `PJE_MNI_HOMOLOGATION_ENDPOINTS` (`verified = true`) and enable `PJE_MNI_HOMOLOGATION_ENABLED=true` on a dedicated homologation/staging instance.
-   - Run the synthetic probe (`POST /erp/juridico/certificados/homologacao`) and complete every row of §2 above, recording evidence in the PR.
+   - A probe is not anonymous: the document and the case number are invented, but the court receives the administrator's **real** A1 certificate chain, a signature made with it and their CPF (`idManifestante`).
+   - Add the court's official homologation URL to `PJE_MNI_HOMOLOGATION_ENDPOINTS` (empty by default) with its source and the date it was checked, `verified = true`. Never add a guessed host name. Enable `PJE_MNI_HOMOLOGATION_ENABLED=true` on a dedicated homologation/staging instance.
+   - Run the synthetic probe (`POST /erp/juridico/certificados/homologacao`) and complete every row of §2 above, recording evidence in the PR. The probe alone shows only that the court is reachable and accepts the certificate: it sends one document with an invented case number, so rows 7 to 9 need a court test case and a manual run.
    - Turn `PJE_MNI_HOMOLOGATION_ENABLED=false` again after homologation finishes.
 2. **Phase 2 — Production Enablement (`PJE_MNI_ENABLED`):**
    - Open a dedicated PR flipping `verified = true, homologated = true` on the single target `(court_code, instance)` entry in `PJE_MNI_ENDPOINTS`, with the §2 evidence log and both §3.2 sign-offs attached.

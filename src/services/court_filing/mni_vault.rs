@@ -16,7 +16,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::models::{LEVEL_SIGILOSO, VaultDocument};
 use crate::services::court_filing::checklist::{ConfirmedAttachmentInput, compute_confirmed_manifest_sha256};
 use crate::services::court_filing::credentials::SecretBytes;
-use crate::services::court_filing::mni_cert::MniCertificateProvider;
+use crate::services::court_filing::mni_cert::{CERTIFICATE_READER_BUSY, MniCertificateProvider};
 use crate::services::court_filing::mni_schema::{MniDocumentPayload, tpu_document_code};
 use crate::services::court_filing::{CourtFilerError, FilingAttachmentSpec, FilingRequest};
 use crate::services::vault;
@@ -136,7 +136,7 @@ async fn attach_a1_signatures(
         .provider
         .sign_documents(ctx.pfx, ctx.pin, &slices, ctx.signed_at_mni)
         .await
-        .map_err(|code| CourtFilerError::failure(code, false))?;
+        .map_err(|code| CourtFilerError::failure(code, code == CERTIFICATE_READER_BUSY))?;
     if batch.signatures.len() != documents.len() {
         return Err(CourtFilerError::failure("a1_sign_failed", false));
     }

@@ -12,15 +12,13 @@ pub const MAX_COURT_MESSAGE_CHARS: usize = 300;
 const PROTOCOL_TAG: &str = "protocoloRecebimento";
 
 /// Sanitizes the court's `<mensagem>` for safe display as quoted text: removes control & BiDi
-/// override characters, collapses whitespace runs, trims, and caps length at 300 characters.
+/// override and zero-width characters, collapses whitespace runs, trims, and caps length at 300 characters.
 pub fn sanitize_court_message(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
     let mut cleaned = String::with_capacity(raw.len().min(MAX_COURT_MESSAGE_CHARS + 16));
     let mut prev_ws = true;
     for ch in raw.chars() {
-        let is_hidden_or_ctrl = ch.is_control()
-            || matches!(ch, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-        if is_hidden_or_ctrl || ch.is_whitespace() {
+        if is_invisible(ch) || ch.is_whitespace() {
             if !prev_ws {
                 cleaned.push(' ');
                 prev_ws = true;
@@ -31,6 +29,20 @@ pub fn sanitize_court_message(raw: Option<&str>) -> Option<String> {
         prev_ws = false;
     }
     truncate_court_message(cleaned.trim())
+}
+
+/// Control, soft-hyphen, zero-width and text-direction characters: a reader cannot see them.
+fn is_invisible(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00AD}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
 }
 
 fn truncate_court_message(trimmed: &str) -> Option<String> {
@@ -79,17 +91,8 @@ pub(super) fn unconfirmed_handoff_or(
     }
 }
 
-/// Salvages up to two distinct plausible protocols from raw (possibly cut, multipart, or mislabelled)
-/// bytes, always marked UNCONFIRMED.
-pub fn salvage_from_raw_bytes_or(
-    raw_bytes: &[u8],
-    code: &'static str,
-    fallback: MniTransportError,
-) -> MniTransportError {
-    salvage_from_http_bytes_or(None, raw_bytes, code, fallback)
-}
-
-/// Like `salvage_from_raw_bytes_or`, but also unwraps cut `multipart/related` root parts (UTF-16/base64).
+/// Salvages up to two distinct plausible protocols from raw (possibly cut or mislabelled) bytes, always
+/// marked UNCONFIRMED. Also unwraps cut `multipart/related` root parts (UTF-16/base64).
 pub fn salvage_from_http_bytes_or(
     content_type: Option<&str>,
     raw_bytes: &[u8],
@@ -252,6 +255,10 @@ mod tests {
         assert_eq!(
             sanitize_court_message(Some(raw)).as_deref(),
             Some("Processo baixado definitivamente")
+        );
+        assert_eq!(
+            sanitize_court_message(Some("\u{FEFF}Proto\u{200B}colo\u{00AD}")).as_deref(),
+            Some("Proto colo")
         );
         let long = "a".repeat(MAX_COURT_MESSAGE_CHARS + 50);
         let capped = sanitize_court_message(Some(&long)).expect("capped");

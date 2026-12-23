@@ -120,12 +120,15 @@ const enroll = {
     inspectLoading: 'Lendo certificado…',
     inspectRequired: 'Leia e confira os dados do certificado antes de confirmar o cadastro.',
     inspectError: 'Não foi possível ler o arquivo .pfx/.p12. Verifique o arquivo e a senha.',
+    inspectTooMany: 'Muitas leituras em pouco tempo. Aguarde um minuto e tente novamente.',
     inspectedTitle: 'Dados lidos do certificado (confira antes de salvar)',
     inspectedHolder: 'Titular',
     inspectedCpf: 'CPF',
     inspectedIssuer: 'Autoridade certificadora',
     inspectedSerial: 'Número de série',
     inspectedValidity: 'Vigência',
+    inspectedOwnership:
+        'Confira se o titular e o CPF são os seus. O ActaZ só consegue comparar o CPF quando ele já consta do seu cadastro no escritório.',
     noPermission: 'Seu perfil não permite cadastrar certificados.',
     cancel: 'Cancelar',
     submit: 'Cadastrar',
@@ -238,14 +241,14 @@ const homologation = {
     title: 'Ambiente de homologação (teste)',
     badge: 'Teste — sem efeito jurídico',
     description:
-        'Ferramenta restrita a administradores para validar a conectividade MNI 2.2.2 com um tribunal em ambiente de homologação usando apenas dados sintéticos inventados.',
+        'Ferramenta restrita a administradores para validar a conectividade MNI 2.2.2 com um tribunal em ambiente de homologação. O documento e o número do processo enviados são inventados.',
     warning:
-        'Este é um ambiente de teste separado da produção: nenhum processo real, pacote de petição ou prazo é enviado nem marcado como protocolado.',
+        'Este é um ambiente de teste separado da produção: nenhum processo real, pacote de petição ou prazo é enviado nem marcado como protocolado. O certificado, porém, é o seu de verdade: o tribunal recebe o certificado, uma assinatura feita com ele e o seu CPF.',
     disabled:
         'O ambiente de homologação está desabilitado neste servidor ou nenhum tribunal possui endpoint de homologação verificado.',
     court: 'Tribunal (homologação)',
-    credential: 'Seu certificado A1 de teste',
-    submit: 'Enviar teste sintético de homologação',
+    credential: 'Seu certificado A1 (será apresentado ao tribunal)',
+    submit: 'Enviar teste de homologação',
     noA1: 'Cadastre um certificado A1 pessoal ativo para executar testes de homologação.',
 };
 

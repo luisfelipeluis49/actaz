@@ -10,21 +10,22 @@
 //! - Request/response bodies and credentials are never logged or returned in error strings.
 
 use std::error::Error as StdError;
-use std::io::Read;
 use std::sync::Arc;
 
-use flate2::read::GzDecoder;
 use laravel::http::client::{Client, Error as HttpError, StreamedResponse, reqwest};
 use laravel::prelude::*;
 use laravel::stream::TryStreamExt;
 
 use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
-use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
+use crate::services::court_filing::mni_cert::{
+    CERTIFICATE_READER_BUSY, IcpBrasilA1CertificateProvider, MniCertificateProvider,
+};
 use crate::services::court_filing::mni_endpoints::{
     MniEnvironment, is_allowlisted_endpoint, is_allowlisted_homologation_endpoint, pje_mni_homologation_enabled,
 };
-use crate::services::court_filing::mni_reply::{salvage_from_http_bytes_or, salvage_from_raw_bytes_or};
+use crate::services::court_filing::mni_gzip::{decompress_gzip_reply, gunzip_capped, is_gzip_encoded};
+use crate::services::court_filing::mni_reply::salvage_from_http_bytes_or;
 use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
 use crate::services::court_filing::pje_mni::{
     MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
@@ -187,6 +188,7 @@ impl LiveMniTransport {
             .configure_transport(move |builder| {
                 let mut b = builder
                     .https_only(https_only)
+                    .retry(reqwest::retry::never())
                     .redirect(reqwest::redirect::Policy::none());
                 if let Some(ca) = extra_ca.clone() {
                     b = b.add_root_certificate(ca);
@@ -212,7 +214,10 @@ impl LiveMniTransport {
         self.cert_provider
             .prepare_mtls_identity(&pfx, &pin)
             .await
-            .map_err(|code| MniTransportError::PreSend { code, retryable: false })
+            .map_err(|code| MniTransportError::PreSend {
+                code,
+                retryable: code == CERTIFICATE_READER_BUSY,
+            })
     }
 
     async fn execute_request(
@@ -280,7 +285,6 @@ async fn handle_streamed_response(
 ) -> Result<MniResponse, MniTransportError> {
     let status = response.status().as_u16();
     let content_type = response.header("content-type").map(str::to_string);
-    let content_encoding = response.header("content-encoding").map(str::to_string);
     if matches!(status, 300..=399 | 403) {
         return Err(MniTransportError::CaptchaOrBlock);
     }
@@ -290,14 +294,7 @@ async fn handle_streamed_response(
     if status == 401 {
         return Err(MniTransportError::Fault("mni_auth_rejected"));
     }
-    let raw_body = match read_capped_body(response, max_bytes).await {
-        Ok(bytes) => bytes,
-        Err((err, partial)) => {
-            let code = read_error_code(&err);
-            return Err(salvage_from_http_bytes_or(content_type.as_deref(), &partial, code, err));
-        }
-    };
-    let body = maybe_decompress_gzip(content_encoding.as_deref(), raw_body, max_bytes)?;
+    let body = read_reply_body(response, content_type.as_deref(), max_bytes).await?;
     if status >= 500 {
         return Err(classify_non_2xx_body(
             content_type.as_deref(),
@@ -315,34 +312,27 @@ async fn handle_streamed_response(
     parse_entregar_manifestacao_http_reply(content_type.as_deref(), &body)
 }
 
-fn maybe_decompress_gzip(
-    content_encoding: Option<&str>,
-    raw_body: Vec<u8>,
+/// Reads and unpacks the reply. The request has already left, so when the body is cut, damaged or too
+/// large, whatever was readable is still searched for the protocol number.
+async fn read_reply_body(
+    response: StreamedResponse,
+    content_type: Option<&str>,
     max_bytes: usize,
 ) -> Result<Vec<u8>, MniTransportError> {
-    let is_gzip = content_encoding.is_some_and(|enc| enc.split(',').any(|p| p.trim().eq_ignore_ascii_case("gzip")));
-    if !is_gzip {
-        return Ok(raw_body);
+    let gzip = is_gzip_encoded(response.header("content-encoding"));
+    match read_capped_body(response, max_bytes).await {
+        Ok(raw) if gzip => decompress_gzip_reply(content_type, &raw, max_bytes),
+        Ok(raw) => Ok(raw),
+        Err((err, partial)) => {
+            let readable = if gzip {
+                gunzip_capped(&partial, max_bytes).0
+            } else {
+                partial
+            };
+            let code = read_error_code(&err);
+            Err(salvage_from_http_bytes_or(content_type, &readable, code, err))
+        }
     }
-    let mut decoder = GzDecoder::new(raw_body.as_slice()).take((max_bytes as u64).saturating_add(1));
-    let mut out = Vec::new();
-    let read_res = decoder.read_to_end(&mut out);
-    if out.len() > max_bytes {
-        out.truncate(max_bytes);
-        return Err(salvage_from_raw_bytes_or(
-            &out,
-            "court_reply_too_large",
-            MniTransportError::ResponseTooLarge,
-        ));
-    }
-    if read_res.is_err() {
-        return Err(salvage_from_raw_bytes_or(
-            &out,
-            "unreadable_court_reply",
-            MniTransportError::UnreadableReply,
-        ));
-    }
-    Ok(out)
 }
 
 fn read_error_code(err: &MniTransportError) -> &'static str {

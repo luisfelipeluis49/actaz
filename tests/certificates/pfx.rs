@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::services::certificates::{
-    CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES, MAX_PFX_WAITERS,
-    PfxOpenGate, SecretBytes, SecretKey32, mtls_client_builder, sign_cms_detached_at,
+    CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES, PfxOpenGate, SecretBytes,
+    SecretKey32, mtls_client_builder, sign_cms_detached_at,
 };
 use laravel::http::client::reqwest;
 use laravel::time::Timestamp;
@@ -237,7 +237,8 @@ async fn open_on_gate(
 
 #[tokio::test]
 async fn cancellation_keeps_owned_permit_held_and_waiter_cap_returns_busy() {
-    let gate = Arc::new(PfxOpenGate::new(MAX_PFX_WAITERS));
+    const WAITERS: usize = 8;
+    let gate = Arc::new(PfxOpenGate::new(WAITERS));
     // 250k MAC + 250k enc is within 300k/600k limits yet keeps spawn_blocking occupied long enough to test abort.
     let slow_pfx = generate_ecnpj_pfx_with_iters("11222333000181", "Slow#2026", 250_000, 250_000);
     let first = tokio::spawn(open_on_gate(Arc::clone(&gate), slow_pfx.clone(), "Slow#2026"));
@@ -256,7 +257,7 @@ async fn cancellation_keeps_owned_permit_held_and_waiter_cap_returns_busy() {
     );
 
     let mut waiters = Vec::new();
-    for _ in 0..(MAX_PFX_WAITERS + 3) {
+    for _ in 0..(WAITERS + 3) {
         waiters.push(tokio::spawn(open_on_gate(
             Arc::clone(&gate),
             slow_pfx.clone(),

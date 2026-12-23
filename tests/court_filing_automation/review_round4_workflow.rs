@@ -89,14 +89,12 @@ async fn assert_replaced_unconfirmed_same_vs_diff(fx: &AutoFilingFixture, cred_i
 
 async fn assert_discard_reason_encrypted_sigiloso(fx: &AutoFilingFixture, cred_id: i64) -> laravel::Result<()> {
     let sig_fx = fixture_with_new_case(fx, false).await?;
-    db::query!(
-        "UPDATE legal_cases SET is_sealed = FALSE, confidentiality_level = {lvl} WHERE id = {id}",
-        lvl = LEVEL_SIGILOSO,
-        id = sig_fx.legal_case.id
-    )
-    .update()
-    .await?;
     let sig_pkg = trigger_unconfirmed_handoff(&sig_fx, cred_id, "PROT-SIG-1").await?;
+    // Raised after the send: a lawyer outside the access list cannot attach to a sealed case.
+    let (lvl, id) = (LEVEL_SIGILOSO, sig_fx.legal_case.id);
+    db::query!("UPDATE legal_cases SET is_sealed = FALSE, confidentiality_level = {lvl} WHERE id = {id}")
+        .update()
+        .await?;
     let reason = "Conferido no portal: sigilo sensível sem protocolo.";
     record_handoff_court_check_with_reason(&sig_pkg, &sig_fx.lawyer, sig_pkg.revision, true, Some(reason)).await?;
     let log = latest_activity(sig_fx.firm.id, sig_pkg.id, "filing_package.court_check_recorded").await?;
@@ -142,13 +140,10 @@ async fn assert_v1_automated_refused_and_manual_marks_not_comparable(fx: &AutoFi
     let cfx = fixture_with_new_case(fx, false).await?;
     let pkg = prepare_confirmed_package(&cfx, &cfx.lawyer, "Legacy v1 package").await?;
     let v1_sha = compute_legacy_v1_hash(&pkg).await?;
-    db::query!(
-        "UPDATE filing_packages SET confirmation_sha256 = {sha} WHERE id = {id}",
-        sha = v1_sha,
-        id = pkg.id
-    )
-    .update()
-    .await?;
+    let (sha, id) = (v1_sha, pkg.id);
+    db::query!("UPDATE filing_packages SET confirmation_sha256 = {sha} WHERE id = {id}")
+        .update()
+        .await?;
     let v1_pkg = FilingPackage::find_or_fail(pkg.id).await?;
 
     let err = submit_filing(
@@ -157,7 +152,7 @@ async fn assert_v1_automated_refused_and_manual_marks_not_comparable(fx: &AutoFi
         &cfx.lawyer,
         v1_pkg.revision,
         None,
-        &FakeCourtFiler::accept("PROT-UNUSED"),
+        &FakeCourtFiler::succeed_with("PROT-UNUSED", minimal_pdf(), "application/pdf"),
     )
     .await
     .err()
@@ -178,10 +173,10 @@ async fn assert_v1_automated_refused_and_manual_marks_not_comparable(fx: &AutoFi
 async fn assert_automated_refuses_deleted_vault_doc(fx: &AutoFilingFixture) -> laravel::Result<()> {
     let del_fx = fixture_with_new_case(fx, false).await?;
     let del_pkg = prepare_confirmed_package(&del_fx, &del_fx.lawyer, "Deleted vault doc").await?;
+    let id = del_pkg.id;
     db::query!(
         "UPDATE vault_documents SET deleted_at = NOW()
-         WHERE id IN (SELECT vault_document_id FROM filing_package_attachments WHERE filing_package_id = {id})",
-        id = del_pkg.id
+         WHERE id IN (SELECT vault_document_id FROM filing_package_attachments WHERE filing_package_id = {id})"
     )
     .update()
     .await?;
@@ -192,7 +187,7 @@ async fn assert_automated_refuses_deleted_vault_doc(fx: &AutoFilingFixture) -> l
             &del_fx.lawyer,
             del_pkg.revision,
             None,
-            &FakeCourtFiler::accept("PROT-DEL"),
+            &FakeCourtFiler::succeed_with("PROT-DEL", minimal_pdf(), "application/pdf"),
         )
         .await
         .is_err()
@@ -203,19 +198,17 @@ async fn assert_automated_refuses_deleted_vault_doc(fx: &AutoFilingFixture) -> l
 async fn assert_automated_refuses_instance_change_by_hash(fx: &AutoFilingFixture) -> laravel::Result<()> {
     let inst_fx = fixture_with_new_case(fx, false).await?;
     let inst_pkg = prepare_confirmed_package(&inst_fx, &inst_fx.lawyer, "Instance hash change").await?;
-    db::query!(
-        "UPDATE legal_cases SET instance = 'second' WHERE id = {id}",
-        id = inst_fx.legal_case.id
-    )
-    .update()
-    .await?;
+    let id = inst_fx.legal_case.id;
+    db::query!("UPDATE legal_cases SET instance = 'second' WHERE id = {id}")
+        .update()
+        .await?;
     let inst_err = submit_filing(
         &inst_pkg,
         &inst_fx.legal_case,
         &inst_fx.lawyer,
         inst_pkg.revision,
         None,
-        &FakeCourtFiler::accept("PROT-INST"),
+        &FakeCourtFiler::succeed_with("PROT-INST", minimal_pdf(), "application/pdf"),
     )
     .await
     .err()
@@ -293,6 +286,8 @@ async fn assert_double_db_failure_returns_protocol(fx: &AutoFilingFixture) -> la
     let msg = format!("{err:?}");
     assert!(msg.contains("PROT-DOUBLE-DB-99"), "missing protocol in error: {msg}");
     assert!(msg.contains("confira nos autos"));
+    // The framework logs the message of every 5xx, which would put the number in the server log.
+    assert_eq!(err.status(), 409);
     Ok(())
 }
 

@@ -238,7 +238,7 @@ async fn post_enroll(
         .await
 }
 
-async fn count_a1(firm_id: i64) -> laravel::Result<i64> {
+async fn count_a1(firm_id: i64) -> laravel::Result<u64> {
     FilingCredential::query()
         .filter(FilingCredential::firm_id.eq(firm_id) & FilingCredential::kind.eq("a1_pfx"))
         .count()

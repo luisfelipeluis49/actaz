@@ -377,7 +377,7 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     court_connection_failed: 'Não foi possível conectar ao servidor do tribunal (nada foi enviado)',
     court_dns_failed: 'Falha na resolução de endereço do tribunal (nada foi enviado)',
     court_tls_handshake_failed: 'Falha na negociação TLS com o tribunal (nada foi enviado)',
-    rate_limited_locally: 'Limite local de envios atingido (nada foi enviado)',
+    certificate_reader_busy: 'Leitor de certificados ocupado (nada foi enviado)',
     mni_server_busy: 'Limite temporário de envios grandes atingido (nada foi enviado)',
 };
 

@@ -342,11 +342,17 @@ mod tests {
         });
         let xml = valid.as_str().unwrap();
 
-        let swapped_order = xml.replace(
-            "<tip:dataEnvio>20261223120000</tip:dataEnvio></ser:entregarManifestacaoProcessual>",
-            "</ser:entregarManifestacaoProcessual>",
+        let (date, number) = (
+            "<tip:dataEnvio>20261223120000</tip:dataEnvio>",
+            "<tip:numeroProcesso>00012343220235020001</tip:numeroProcesso>",
         );
-        assert!(validate_mni_222_request(&swapped_order).is_err());
+        let without_date = xml.replace(date, "");
+        assert!(validate_mni_222_request(&without_date).is_err());
+
+        let swapped_order = without_date.replace(number, &format!("{date}{number}"));
+        assert_eq!(swapped_order.len(), xml.len(), "only the order may change");
+        let err = validate_mni_222_request(&swapped_order).expect_err("wrong order");
+        assert!(err.contains("out of XSD order"), "refused for another reason: {err}");
 
         let bad_hash = xml.replace(&"a".repeat(64), "NOT-A-SHA256");
         assert!(validate_mni_222_request(&bad_hash).is_err());

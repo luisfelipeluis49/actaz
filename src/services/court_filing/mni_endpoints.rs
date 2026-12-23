@@ -274,47 +274,12 @@ pub fn pje_mni_homologation_enabled() -> bool {
 }
 
 /// Separate allowlist of PJe MNI 2.2.2 **homologation / training** endpoints (#457).
-/// Never shared with `PJE_MNI_ENDPOINTS` (production); every entry stays disabled (`verified = false`)
-/// until its official homologation URL is verified against court documentation. TJSP stays excluded.
+/// Never shared with `PJE_MNI_ENDPOINTS` (production). TJSP stays excluded.
 ///
-/// Audit date: 2026-12-23.
-pub const PJE_MNI_HOMOLOGATION_ENDPOINTS: &[MniHomologationEndpointEntry] = &[
-    MniHomologationEndpointEntry {
-        court_code: "4.01",
-        court_name: "TRF1 (Homologação)",
-        instance: CourtInstance::First,
-        url: "https://pje1g-homologacao.trf1.jus.br/pje/intercomunicacao",
-        verified: false,
-    },
-    MniHomologationEndpointEntry {
-        court_code: "4.03",
-        court_name: "TRF3 (Homologação)",
-        instance: CourtInstance::First,
-        url: "https://pje1g-homologacao.trf3.jus.br/pje/intercomunicacao",
-        verified: false,
-    },
-    MniHomologationEndpointEntry {
-        court_code: "5.02",
-        court_name: "TRT2 (Homologação)",
-        instance: CourtInstance::First,
-        url: "https://pje-homologacao.trt2.jus.br/primeirograu/intercomunicacao",
-        verified: false,
-    },
-    MniHomologationEndpointEntry {
-        court_code: "8.07",
-        court_name: "TJDFT (Homologação)",
-        instance: CourtInstance::First,
-        url: "https://pje-homologacao.tjdft.jus.br/pje/intercomunicacao",
-        verified: false,
-    },
-    MniHomologationEndpointEntry {
-        court_code: "8.19",
-        court_name: "TJRJ (Homologação)",
-        instance: CourtInstance::First,
-        url: "https://www12-homologacao.tjrj.jus.br/mni/Servico.svc",
-        verified: false,
-    },
-];
+/// Empty on purpose: no court publishes an address we could confirm. A probe presents a real lawyer's
+/// certificate, so an entry is added only with the court's official address, its source and the date it
+/// was checked, never with a guessed host name.
+pub const PJE_MNI_HOMOLOGATION_ENDPOINTS: &[MniHomologationEndpointEntry] = &[];
 
 pub fn all_homologation_endpoints() -> &'static [MniHomologationEndpointEntry] {
     PJE_MNI_HOMOLOGATION_ENDPOINTS
@@ -334,21 +299,33 @@ pub fn verified_homologation_endpoint_for_court_instance(
 /// True only when `url` exactly matches a verified HTTPS entry in `PJE_MNI_HOMOLOGATION_ENDPOINTS`
 /// and NEVER matches any production endpoint URL.
 pub fn is_allowlisted_homologation_endpoint(url: &str) -> bool {
-    url.starts_with("https://")
-        && !PJE_MNI_ENDPOINTS.iter().any(|p| p.url == url)
-        && PJE_MNI_HOMOLOGATION_ENDPOINTS
-            .iter()
-            .any(|e| e.is_enabled() && e.url == url)
+    homologation_allows(url, PJE_MNI_ENDPOINTS, PJE_MNI_HOMOLOGATION_ENDPOINTS)
 }
 
 /// True only when `url` exactly matches an enabled HTTPS entry in `PJE_MNI_ENDPOINTS`
 /// and NEVER matches any homologation endpoint URL.
 pub fn is_allowlisted_endpoint(url: &str) -> bool {
+    production_allows(url, PJE_MNI_ENDPOINTS, PJE_MNI_HOMOLOGATION_ENDPOINTS)
+}
+
+fn homologation_allows(
+    url: &str,
+    production: &[MniEndpointEntry],
+    homologation: &[MniHomologationEndpointEntry],
+) -> bool {
     url.starts_with("https://")
-        && !PJE_MNI_HOMOLOGATION_ENDPOINTS.iter().any(|h| h.url == url)
-        && PJE_MNI_ENDPOINTS
-            .iter()
-            .any(|entry| entry.is_enabled() && entry.url == url)
+        && !production.iter().any(|p| p.url == url)
+        && homologation.iter().any(|h| h.is_enabled() && h.url == url)
+}
+
+fn production_allows(
+    url: &str,
+    production: &[MniEndpointEntry],
+    homologation: &[MniHomologationEndpointEntry],
+) -> bool {
+    url.starts_with("https://")
+        && !homologation.iter().any(|h| h.url == url)
+        && production.iter().any(|p| p.is_enabled() && p.url == url)
 }
 
 #[cfg(test)]
@@ -405,5 +382,45 @@ mod tests {
             assert!(!is_allowlisted_endpoint(h.url));
             assert!(!is_allowlisted_homologation_endpoint(h.url));
         }
+    }
+
+    const LIVE: &str = "https://court.example.test/live";
+    const TRAINING: &str = "https://court.example.test/training";
+
+    fn production_entry(url: &'static str) -> MniEndpointEntry {
+        MniEndpointEntry {
+            court_code: "5.02",
+            court_name: "Invented court",
+            instance: CourtInstance::First,
+            url,
+            verified: true,
+            homologated: true,
+        }
+    }
+
+    fn homologation_entry(url: &'static str) -> MniHomologationEndpointEntry {
+        MniHomologationEndpointEntry {
+            court_code: "5.02",
+            court_name: "Invented court (training)",
+            instance: CourtInstance::First,
+            url,
+            verified: true,
+        }
+    }
+
+    #[test]
+    fn switched_on_lists_never_accept_each_others_address() {
+        let (production, homologation) = ([production_entry(LIVE)], [homologation_entry(TRAINING)]);
+        assert!(production_allows(LIVE, &production, &homologation));
+        assert!(!production_allows(TRAINING, &production, &homologation));
+        assert!(homologation_allows(TRAINING, &production, &homologation));
+        assert!(!homologation_allows(LIVE, &production, &homologation));
+    }
+
+    #[test]
+    fn an_address_present_in_both_lists_is_refused_by_both() {
+        let (production, homologation) = ([production_entry(LIVE)], [homologation_entry(LIVE)]);
+        assert!(!production_allows(LIVE, &production, &homologation));
+        assert!(!homologation_allows(LIVE, &production, &homologation));
     }
 }

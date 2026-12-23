@@ -186,6 +186,7 @@ async fn live_mni_transport_mtls_handshake_gzip_and_untrusted_ca(_app: Applicati
 
     assert_mtls_success_and_client_cert_presented(&pfx, &soap_req).await;
     assert_gzip_response_decoded_over_mtls(&pfx, &soap_req).await;
+    assert_cut_and_damaged_gzip_keep_the_protocol(&pfx, &soap_req).await;
     assert_untrusted_server_ca_fails_pre_send(&pfx, &soap_req).await;
     Ok(())
 }
@@ -229,6 +230,41 @@ async fn assert_gzip_response_decoded_over_mtls(pfx: &GeneratedPfx, soap_req: &S
         .expect("gzip MNI reply must decode cleanly");
     let _ = srv.handle.await;
     assert_eq!(resp.protocol_number, "PROT-GZIP-2026-02");
+}
+
+/// Two ways to lose the end of a compressed reply: the connection drops (fewer bytes than announced)
+/// or the court itself sends an incomplete stream. The number at the start must survive both.
+async fn assert_cut_and_damaged_gzip_keep_the_protocol(pfx: &GeneratedPfx, soap_req: &SecretBytes) {
+    let mut gz = GzEncoder::new(Vec::new(), Compression::none());
+    gz.write_all(valid_soap_body("PROT-GZIP-CUT-03").as_bytes())
+        .expect("gzip write");
+    let mut cut = gz.finish().expect("gzip finish");
+    cut.truncate(cut.len() - 60);
+    for (missing, code) in [(60, "connection_lost_after_submit"), (0, "unreadable_court_reply")] {
+        let mut raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/xml; charset=UTF-8\r\nContent-Encoding: gzip\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            cut.len() + missing
+        )
+        .into_bytes();
+        raw.extend_from_slice(&cut);
+        let srv = spawn_tls_server(pfx, true, TlsServerAction::RawBytes(raw)).await;
+        let err = transport_for(&srv.endpoint, Some(&pfx.ca_pem), 5_000)
+            .send_manifestacao(&srv.endpoint, soap_req, client_auth(pfx))
+            .await
+            .expect_err("an incomplete reply is never a success");
+        let _ = srv.handle.await;
+        assert_eq!(
+            err,
+            MniTransportError::HandoffWithProtocol {
+                code,
+                protocol_number: "PROT-GZIP-CUT-03".to_string(),
+                protocol_unconfirmed: true,
+                secondary_protocol: None,
+                court_message: None,
+            }
+        );
+    }
 }
 
 async fn assert_untrusted_server_ca_fails_pre_send(pfx: &GeneratedPfx, soap_req: &SecretBytes) {

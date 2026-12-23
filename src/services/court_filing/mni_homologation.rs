@@ -92,6 +92,7 @@ pub async fn run_homologation_probe_with_transport(
     }
     let (pfx, pin) = credentials::decrypt_a1_material(&credential)?;
     let soap_xml = build_synthetic_homologation_soap(&input.court_code, &pfx, &pin, cert_provider).await?;
+    record_homologation_started(firm.id, actor.id, credential.id, &input).await?;
     let res = transport
         .send_manifestacao(endpoint, &soap_xml, MniClientAuth::A1Pfx { pfx, pin })
         .await;
@@ -164,6 +165,29 @@ pub fn synthetic_homologation_cnj(court_code: &str) -> String {
     let rem = base.bytes().fold(0u64, |acc, b| (acc * 10 + u64::from(b - b'0')) % 97);
     let dd = 98 - rem;
     format!("0000000{dd:02}2026{j}{tr}0000")
+}
+
+/// Written before the send, so a closed page or a crash never hides that the certificate was used.
+async fn record_homologation_started(
+    firm_id: i64,
+    actor_id: i64,
+    credential_id: i64,
+    input: &HomologationProbeInput,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_id),
+        "court_filing.homologation_probe_started",
+        Some("filing_credential"),
+        Some(credential_id),
+        json!({
+            "environment": "homologation",
+            "court_code": input.court_code,
+            "instance": input.instance.as_str(),
+        }),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn record_homologation_outcome(

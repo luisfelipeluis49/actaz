@@ -1,5 +1,5 @@
 import { useForm } from '@inertiajs/react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 
 import {
     CONSENT_VERSION,
@@ -99,6 +99,7 @@ async function requestA1Inspection(file: File, pin: string): Promise<InspectResp
     if (response.ok && json?.fingerprint_sha256) {
         return { ok: true, data: json };
     }
+    if (response.status === 429) return { ok: false, field: 'pfx', message: t.inspectTooMany };
     const pinErr = json?.errors?.pin?.[0];
     if (pinErr) return { ok: false, field: 'pin', message: pinErr };
     const pfxErr = json?.errors?.pfx?.[0] ?? json?.errors?.a1_custody?.[0] ?? json?.message ?? t.inspectError;
@@ -110,6 +111,13 @@ function useA1Inspect(
     setInspected: (cert: InspectedA1Certificate | null) => void,
 ) {
     const [inspecting, setInspecting] = useState(false);
+    // Counts readings, so the answer for a file that was since changed or closed is ignored.
+    const latest = useRef(0);
+    const forget = () => {
+        latest.current += 1;
+        setInspecting(false);
+        setInspected(null);
+    };
     const inspect = async () => {
         form.clearErrors('pfx', 'pin');
         const problem = filePinProblem(form.data);
@@ -117,29 +125,37 @@ function useA1Inspect(
             form.setError(problem[0], problem[1]);
             return;
         }
+        forget();
+        const reading = latest.current;
         setInspecting(true);
         try {
             const result = await requestA1Inspection(form.data.pfx!, form.data.pin);
+            if (reading !== latest.current) return;
             if (result.ok) {
                 setInspected(result.data);
                 return;
             }
-            setInspected(null);
             form.setError(result.field, result.message);
         } catch {
-            setInspected(null);
-            form.setError('pfx', t.inspectError);
+            if (reading === latest.current) form.setError('pfx', t.inspectError);
         } finally {
-            setInspecting(false);
+            if (reading === latest.current) setInspecting(false);
         }
     };
-    return { inspecting, inspect };
+    return { inspecting, inspect, forget };
 }
 
 function useA1Form(onDone: () => void) {
     const form = useForm<A1Data>(EMPTY);
     const [inspected, setInspected] = useState<InspectedA1Certificate | null>(null);
-    const { inspecting, inspect } = useA1Inspect(form, setInspected);
+    const { inspecting, inspect, forget } = useA1Inspect(form, setInspected);
+
+    /** Forgets the password, the file and what was read from it. */
+    const clear = () => {
+        forget();
+        form.reset();
+        form.clearErrors();
+    };
 
     form.transform((data) => a1Payload(data, inspected));
 
@@ -155,14 +171,13 @@ function useA1Form(onDone: () => void) {
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => {
-                form.reset();
-                setInspected(null);
+                clear();
                 onDone();
             },
         });
     };
 
-    return { form, inspected, setInspected, inspecting, inspect, submit };
+    return { form, inspected, inspecting, inspect, forget, clear, submit };
 }
 
 type A1Form = ReturnType<typeof useA1Form>['form'];
@@ -180,6 +195,7 @@ function InspectedSummary({ cert }: { cert: InspectedA1Certificate }) {
                     {formatDay(cert.not_before)} — {formatDay(cert.not_after)}
                 </Detail>
             </dl>
+            <p className="text-sm text-foreground-muted">{t.inspectedOwnership}</p>
         </div>
     );
 }
@@ -325,10 +341,10 @@ function A1DialogFooter({ onClose, disabled }: { onClose: () => void; disabled: 
 /** "Cadastrar certificado A1": reads holder/CPF/validity from the e-CPF file before storing. */
 export default function A1EnrollDialog() {
     const [open, setOpen] = useState(false);
-    const { form, inspected, setInspected, inspecting, inspect, submit } = useA1Form(() => setOpen(false));
+    const { form, inspected, inspecting, inspect, forget, clear, submit } = useA1Form(() => setOpen(false));
     const close = () => {
         setOpen(false);
-        setInspected(null);
+        clear();
     };
     return (
         <>
@@ -356,7 +372,7 @@ export default function A1EnrollDialog() {
                         inspected={inspected}
                         inspecting={inspecting}
                         onInspect={() => void inspect()}
-                        onSecretChange={() => setInspected(null)}
+                        onSecretChange={forget}
                     />
                 </form>
             </Dialog>

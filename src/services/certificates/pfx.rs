@@ -31,7 +31,9 @@ use super::secret::SecretBytes;
 /// Maximum accepted `.pfx`/`.p12` input size (64 KiB) to bound PBKDF2/ASN.1 CPU work.
 pub const MAX_PFX_BYTES: usize = 64 * 1024;
 /// Maximum concurrent callers allowed to wait for the single PFX decode slot before returning `Busy`.
-pub const MAX_PFX_WAITERS: usize = 8;
+/// A waiter holds at most one 64 KiB file, and a filing that is turned away has to be repeated by the
+/// lawyer, so the queue is long enough for several firms filing at the same moment.
+pub const MAX_PFX_WAITERS: usize = 64;
 
 /// Process-level gate serializing PKCS#12 KDF work to one decode at a time with bounded waiters.
 pub struct PfxOpenGate {

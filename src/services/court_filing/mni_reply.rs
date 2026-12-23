@@ -26,8 +26,8 @@ use crate::services::court_filing::pje_mni::{MniResponse, MniTransportError};
 use crate::services::vault;
 
 pub use crate::services::court_filing::mni_salvage::{
-    MAX_COURT_MESSAGE_CHARS, is_plausible_protocol, salvage_from_http_bytes_or, salvage_from_raw_bytes_or,
-    sanitize_court_message, unescape_xml_entities,
+    MAX_COURT_MESSAGE_CHARS, is_plausible_protocol, salvage_from_http_bytes_or, sanitize_court_message,
+    unescape_xml_entities,
 };
 
 pub const NS_XOP: &str = "http://www.w3.org/2004/08/xop/include";

@@ -1,17 +1,18 @@
 //! Group 2 (#457 part b): strict isolation between homologation (test) and production MNI environments.
 //!
 //! Proves:
-//! - Production transport refuses homologation URLs; homologation transport refuses production URLs.
+//! - With both switches off, neither transport sends anything. (That the two address lists never
+//!   accept each other is proven with switched-on lists in the unit tests of `mni_endpoints`.)
 //! - Homologation probes send ONLY invented synthetic data (synthetic PDF + synthetic CNJ) and
 //!   NEVER touch real `legal_cases`, `filing_packages`, `deadlines`, or `filing_proofs`.
 //! - Non-admins get 403 and disabled homologation switch returns 422 over HTTP.
 
 use std::sync::Arc;
 
-use app::models::{ActivityLog, FilingPackage, FilingProof};
+use app::models::{ActivityLog, FilingPackage, FilingProof, Firm};
 use app::services::court_filing::{
     CourtInstance, FakeMniCertificateProvider, FakeMniTransport, HomologationProbeInput, LiveMniTransport,
-    MniClientAuth, MniResponse, MniTransport, PJE_MNI_ENDPOINTS, PJE_MNI_HOMOLOGATION_ENDPOINTS, credentials,
+    MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_ENDPOINTS, credentials,
     run_homologation_probe_with_transport, synthetic_homologation_cnj,
 };
 use laravel::testing::prelude::*;
@@ -20,27 +21,20 @@ use serde_json::json;
 use super::{TEST_A1_PIN, enroll_test_a1, minimal_pdf, prepare_confirmed_package, setup_fixture, test_ecpf_pfx_bytes};
 
 #[laravel::test]
-async fn production_and_homologation_transports_never_accept_each_others_urls(
-    _app: Application,
-) -> laravel::Result<()> {
+async fn switched_off_transports_refuse_every_address(_app: Application) -> laravel::Result<()> {
     let provider = Arc::new(FakeMniCertificateProvider::default());
     let prod_transport = LiveMniTransport::new(provider.clone());
     let hom_transport = LiveMniTransport::for_homologation(provider);
     let soap = credentials::SecretBytes::from_string("<soap/>".to_string());
 
-    for entry in PJE_MNI_HOMOLOGATION_ENDPOINTS {
-        let err = prod_transport
-            .send_manifestacao(entry.url, &soap, sample_auth())
-            .await
-            .expect_err("production transport must reject homologation URL");
-        assert_ne!(format!("{err:?}"), "Ok");
-    }
     for entry in PJE_MNI_ENDPOINTS {
-        let err = hom_transport
-            .send_manifestacao(entry.url, &soap, sample_auth())
-            .await
-            .expect_err("homologation transport must reject production URL");
-        assert_ne!(format!("{err:?}"), "Ok");
+        for transport in [&prod_transport, &hom_transport] {
+            let err = transport
+                .send_manifestacao(entry.url, &soap, sample_auth())
+                .await
+                .expect_err("both environments are switched off");
+            assert_eq!(err, MniTransportError::Disabled);
+        }
     }
     Ok(())
 }
@@ -79,7 +73,8 @@ async fn homologation_probe_sends_only_synthetic_data_and_never_touches_real_pac
     assert!(outcome.accepted);
     assert_eq!(outcome.protocol_number.as_deref(), Some("HOM-TEST-999"));
     assert_synthetic_payload_and_untouched_real_state(&fx, &real_pkg, &transport).await?;
-    assert_http_homologation_guards(&app, &fx, admin_a1.id).await
+    assert_http_homologation_is_off(&app, &fx, admin_a1.id).await?;
+    assert_lawyer_with_own_certificate_is_refused(&firm, &fx).await
 }
 
 async fn assert_synthetic_payload_and_untouched_real_state(
@@ -111,42 +106,60 @@ async fn assert_synthetic_payload_and_untouched_real_state(
         .await?
         .expect("homologation activity logged");
     assert_eq!(log.metadata["environment"], json!("homologation"));
+    let started = ActivityLog::query()
+        .filter(
+            ActivityLog::firm_id.eq(fx.firm.id)
+                & ActivityLog::action.eq("court_filing.homologation_probe_started")
+                & ActivityLog::id.lt(log.id),
+        )
+        .count()
+        .await?;
+    assert_eq!(started, 1, "the use of the certificate is recorded before the send");
     Ok(())
 }
 
-async fn assert_http_homologation_guards(
+async fn assert_http_homologation_is_off(
     app: &Application,
     fx: &super::AutoFilingFixture,
     cred_id: i64,
 ) -> laravel::Result<()> {
-    // Default switch is off -> 422 even for admin.
     app.post("/erp/juridico/certificados/homologacao")
         .acting_as(&fx.admin)
         .json(json!({ "court_code": "5.02", "instance": "first", "credential_id": cred_id }))
         .await
         .assert_status(422);
+    Ok(())
+}
 
-    // Non-admin lawyer is always refused (422 when switch off or 403 when called directly).
-    let direct_err = run_homologation_probe_with_transport(
-        &fx.firm,
+/// Custody is on and the certificate is the lawyer's own, so only the administrator rule can refuse.
+async fn assert_lawyer_with_own_certificate_is_refused(
+    firm: &Firm,
+    fx: &super::AutoFilingFixture,
+) -> laravel::Result<()> {
+    let own = enroll_test_a1(firm, &fx.lawyer).await?;
+    let transport = FakeMniTransport::accept(MniResponse {
+        protocol_number: "HOM-NO".to_string(),
+        filed_at: laravel::now().timestamp(),
+        receipt_pdf: minimal_pdf(),
+        external_reference: None,
+        evidence_screenshots: Vec::new(),
+    });
+    let err = run_homologation_probe_with_transport(
+        firm,
         &fx.lawyer,
         HomologationProbeInput {
             court_code: "5.02".to_string(),
             instance: CourtInstance::First,
-            credential_id: cred_id,
+            credential_id: own.id,
         },
         "https://homologacao-fake.example.test/mni",
         &FakeMniCertificateProvider::default(),
-        &FakeMniTransport::accept(MniResponse {
-            protocol_number: "HOM-NO".to_string(),
-            filed_at: laravel::now().timestamp(),
-            receipt_pdf: minimal_pdf(),
-            external_reference: None,
-            evidence_screenshots: Vec::new(),
-        }),
+        &transport,
     )
-    .await;
-    assert!(direct_err.is_err());
+    .await
+    .expect_err("only an administrator may run the probe");
+    assert!(format!("{err:?}").contains("Somente administradores"), "{err:?}");
+    assert!(transport.recorded_calls().is_empty(), "nothing may be sent");
     Ok(())
 }
 

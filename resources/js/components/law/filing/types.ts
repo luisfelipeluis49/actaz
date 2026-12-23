@@ -76,7 +76,6 @@ export interface UnresolvedCaseHandoff {
     package_id: number;
     status: string;
     protocol_number: string | null;
-    secondary_protocol_number?: string | null;
     protocol_unconfirmed?: boolean;
 }
 

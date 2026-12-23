@@ -253,6 +253,50 @@ await test('A1: inspects e-CPF for confirmation before storing and posts confirm
     assert.match(source, /forceFormData: true/);
 });
 
+const inspectReply = (holder_cn) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+        holder_cn,
+        cpf_masked: '***.***.***-25',
+        issuer_cn: null,
+        serial_number: 'SN',
+        not_before: '2026-01-01T00:00:00Z',
+        not_after: '2028-12-31T23:59:59Z',
+        fingerprint_sha256: 'fp',
+    }),
+});
+
+await test('A1 dialog: closing forgets the password and file, and a late reading is ignored', async () => {
+    await renderCredentials({ firm_a1_custody_enabled: true });
+    const open = async () => {
+        await act(() => buttonByText('Cadastrar certificado A1').click());
+        return openDialog();
+    };
+    const pfx = () => new File([new Uint8Array(16)], 'ana.pfx', { type: 'application/x-pkcs12' });
+    const origFetch = globalThis.fetch;
+    const answers = [];
+    globalThis.fetch = () => new Promise((resolve) => answers.push(resolve));
+    try {
+        let dialog = await open();
+        await fill(dialog, { pin: 's3cr3t' });
+        await act(() => chooseFile(dialog.querySelector('[name="pfx"]'), pfx()));
+        await act(() => dialog.querySelector('[data-cred="a1-inspect-btn"]').click());
+        assert.equal(answers.length, 1);
+        await act(() => buttonByText('Cancelar', dialog).click());
+        dialog = await open();
+        assert.equal(dialog.querySelector('[name="pin"]').value, '');
+        await act(async () => answers[0](inspectReply('OUTRA PESSOA')));
+        assert.equal(Boolean(dialog.querySelector('[data-cred="a1-inspected"]')), false);
+        // The old file is gone too: reading again asks for one and sends nothing.
+        await act(() => dialog.querySelector('[data-cred="a1-inspect-btn"]').click());
+        assert.equal(answers.length, 1);
+        assert.match(dialog.textContent, /Selecione o arquivo \.pfx ou \.p12/);
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+});
+
 await test('table: metadata only, revoke dialog posts to the revoke route', async () => {
     const credentials = [
         credential(9),
@@ -281,6 +325,7 @@ await test('homologation panel: admin-only, clearly marked as test, posts to iso
 
     await renderCredentials({ is_admin: true, homologation_enabled: false, homologation_courts: [] });
     assert.match(text('[data-cred="homologation-warning"]') ?? '', /ambiente de teste.*nenhum processo real/i);
+    assert.match(text('[data-cred="homologation-warning"]') ?? '', /o tribunal recebe o certificado.*o seu CPF/i);
     assert.ok(Boolean($('[data-cred="homologation-disabled"]')));
     assert.equal(Boolean($('[data-cred="homologation-form"]')), false);
 
