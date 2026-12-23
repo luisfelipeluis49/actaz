@@ -20,7 +20,7 @@ import {
 } from '../../ui';
 import { DraftEditor } from './DraftEditor';
 import { InvoiceFilterBar, isFiltered } from './InvoiceFilterBar';
-import { EmitForm, IssuedActions, WithholdingPreviewBox } from './InvoicingForms';
+import { EmitForm, IssuedActions, isActiveProductionNfse, WithholdingPreviewBox } from './InvoicingForms';
 import {
     type DraftItem,
     type ExpenseQueueItem,
@@ -28,11 +28,14 @@ import {
     type InvoicingCategory,
     type InvoicingFilters,
     money,
+    type NfseDocumentSummary,
     type QueueItem,
     shortMonth,
     statusLabel,
     type WithholdingPreview,
 } from './invoicing-types';
+import { NfseInvoicePanel } from './NfseInvoicePanel';
+import { useFocusFallback } from './useFocusFallback';
 
 export type InvoiceListProps = {
     invoices: Invoice[];
@@ -47,6 +50,11 @@ export type InvoiceListProps = {
     legalForm: string;
     today: string;
     filters: InvoicingFilters;
+    nfseEnabled: boolean;
+    nfseEnvironment: 'homologacao' | 'producao';
+    nfseDocuments: Record<number, NfseDocumentSummary>;
+    nfseTestDocuments: Record<number, NfseDocumentSummary>;
+    isAdmin: boolean;
 };
 
 const statusTone: Record<string, BadgeTone> = { rascunho: 'neutral', emitida: 'success', cancelada: 'danger' };
@@ -68,7 +76,9 @@ function RemoveDraft({ invoiceId }: { invoiceId: number }) {
     );
 }
 
-function DraftActions({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
+type ActionsProps = { invoice: Invoice; props: InvoiceListProps };
+
+function DraftActions({ invoice, props }: ActionsProps) {
     const preview = props.withholdingPreviews?.[invoice.id];
     const forClient = <T extends { client_id: number }>(rows: T[]) =>
         rows.filter((row) => row.client_id === invoice.client_contact_id);
@@ -94,10 +104,46 @@ function DraftActions({ invoice, props }: { invoice: Invoice; props: InvoiceList
     );
 }
 
-function InvoiceActions({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
-    const autonomous = props.legalForm === 'autonomo_pf';
+/** Silent while an electronic note is under way: there is nothing to issue or register then. */
+function NsfeWarning({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
+    if (isActiveProductionNfse(props.nfseDocuments[invoice.id])) return null;
     return (
-        <div className="grid gap-3">
+        <p role="status" className="text-warning-emphasis">
+            {props.nfseEnabled ? text.nsfeWarningElectronic : text.nsfeWarning}
+        </p>
+    );
+}
+
+/** Everybody with finance access sees the state of the note; acting on it needs management. */
+function IssuedInvoice({ invoice, props, onClosed }: ActionsProps & { onClosed: () => void }) {
+    const autonomous = props.legalForm === 'autonomo_pf';
+    const doc = props.nfseDocuments[invoice.id];
+    return (
+        <>
+            {!autonomous && (props.canManage || doc) && (
+                <NfseInvoicePanel
+                    invoice={invoice}
+                    doc={doc}
+                    testDoc={props.nfseTestDocuments[invoice.id]}
+                    enabled={props.nfseEnabled}
+                    environment={props.nfseEnvironment}
+                    canManage={props.canManage}
+                    isAdmin={props.isAdmin}
+                    onClosed={onClosed}
+                />
+            )}
+            {props.canManage && (
+                <IssuedActions invoice={invoice} autonomous={autonomous} nfseDoc={doc} onClosed={onClosed} />
+            )}
+        </>
+    );
+}
+
+function InvoiceActions({ invoice, props }: ActionsProps) {
+    const autonomous = props.legalForm === 'autonomo_pf';
+    const { ref, focusCell } = useFocusFallback();
+    return (
+        <div ref={ref} tabIndex={-1} className="ax-focus-ring grid gap-3 rounded-control">
             {invoice.status === 'rascunho' && props.canManage ? (
                 <DraftActions invoice={invoice} props={props} />
             ) : (
@@ -111,13 +157,9 @@ function InvoiceActions({ invoice, props }: { invoice: Invoice; props: InvoiceLi
                 </p>
             )}
             {invoice.status === 'emitida' && !autonomous && !invoice.nsfe_number && (
-                <p role="status" className="text-warning-emphasis">
-                    {text.nsfeWarning}
-                </p>
+                <NsfeWarning invoice={invoice} props={props} />
             )}
-            {invoice.status === 'emitida' && props.canManage && (
-                <IssuedActions invoice={invoice} autonomous={autonomous} />
-            )}
+            {invoice.status === 'emitida' && <IssuedInvoice invoice={invoice} props={props} onClosed={focusCell} />}
         </div>
     );
 }
@@ -179,7 +221,9 @@ export function InvoiceListSection(props: InvoiceListProps) {
                 <CardTitle as="h2" id="invoice-list-title">
                     {text.invoices}
                 </CardTitle>
-                <CardDescription>{text.nsfeNonBlocking}</CardDescription>
+                <CardDescription>
+                    {props.nfseEnabled ? text.nsfeNonBlockingElectronic : text.nsfeNonBlocking}
+                </CardDescription>
             </div>
             <InvoiceFilterBar filters={props.filters} />
             {props.invoices.length === 0 ? (

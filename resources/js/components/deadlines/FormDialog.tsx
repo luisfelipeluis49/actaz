@@ -32,12 +32,18 @@ export type FormDialogProps = {
     title: string;
     description?: ReactNode;
     size?: DialogSize;
+    /** While sending: the dialog cannot be dismissed. */
+    busy?: boolean;
     form: FormState;
     onSubmit: () => void;
     onClose: () => void;
     /** Verb and object: "Registrar protocolo". Without one there is nothing to send yet. */
     submitLabel?: string;
     tone?: 'primary' | 'danger';
+    /** The way back, when "Cancelar" would read as the action itself. */
+    dismissLabel?: string;
+    /** Something the person must do first; say what next to the fields. */
+    submitDisabled?: boolean;
     /** Another way out of the record, at the far end of the buttons: "Excluir tarefa". */
     aside?: ReactNode;
     children: ReactNode;
@@ -48,7 +54,8 @@ export type FormDialogProps = {
  * when it is saved. Draw it only while it is open, so each time starts with fresh fields.
  */
 export function FormDialog(props: FormDialogProps) {
-    const { form, onSubmit, onClose, submitLabel, tone = 'primary', aside, children, ...dialog } = props;
+    const { form, onSubmit, onClose, submitLabel, tone = 'primary', aside, children, ...rest } = props;
+    const { dismissLabel = 'Cancelar', submitDisabled = false, ...dialog } = rest;
     const id = useId();
     const ref = useRef<HTMLFormElement>(null);
     useFocusOnError(ref, form);
@@ -56,10 +63,10 @@ export function FormDialog(props: FormDialogProps) {
         <>
             {aside && <div className="mr-auto">{aside}</div>}
             <Button variant="secondary" onClick={onClose}>
-                Cancelar
+                {dismissLabel}
             </Button>
             {submitLabel && (
-                <Button type="submit" form={id} variant={tone} loading={form.processing}>
+                <Button type="submit" form={id} variant={tone} loading={form.processing} disabled={submitDisabled}>
                     {submitLabel}
                 </Button>
             )}

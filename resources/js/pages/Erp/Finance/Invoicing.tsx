@@ -1,14 +1,19 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import { IssSettingsForm } from '../../../components/finance/part-b/InvoicingForms';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
 import { type DraftCreateData, QueueSection, type Selection } from '../../../components/finance/part-b/InvoicingQueue';
+import { NfseSettingsCard } from '../../../components/finance/part-b/NfseSettingsCard';
 import type {
     DraftItem,
     ExpenseQueueItem,
+    FirmCertificateSummary,
+    FirmNfseSettings,
     Invoice,
     InvoicingCategory,
     InvoicingFilters,
+    NfseDocumentSummary,
+    ProviderRoute,
     QueueItem,
     RestrictedExpenseRow,
     RestrictedRow,
@@ -29,6 +34,7 @@ type Props = {
     categories: InvoicingCategory[];
     can_manage: boolean;
     can_add_manual: boolean;
+    is_admin: boolean;
     month: string;
     today: string;
     legal_form: string;
@@ -36,6 +42,12 @@ type Props = {
     iss_retention_bps: number;
     iss_fixo: boolean;
     filters: InvoicingFilters;
+    nfse_settings: FirmNfseSettings;
+    nfse_route: ProviderRoute;
+    nfse_cert_custody_enabled: boolean;
+    firm_certificates: FirmCertificateSummary[];
+    nfse_documents: Record<number, NfseDocumentSummary>;
+    nfse_test_documents?: Record<number, NfseDocumentSummary>;
 };
 
 const toggle = (id: number, checked: boolean) => (current: number[]) =>
@@ -99,7 +111,34 @@ function InvoiceList({ props }: { props: Props }) {
             legalForm={props.legal_form}
             today={props.today}
             filters={props.filters}
+            nfseEnabled={props.nfse_settings.enabled}
+            nfseEnvironment={props.nfse_settings.environment}
+            nfseDocuments={props.nfse_documents}
+            nfseTestDocuments={props.nfse_test_documents ?? {}}
+            isAdmin={props.is_admin}
         />
+    );
+}
+
+const NFSE_ERROR_KEYS = ['nfse', 'preview', 'certificate', 'cert_custody', 'reason_text', 'reason_code', 'reason'];
+
+function PageErrorsBanner() {
+    const errors = usePage().props.errors as Record<string, string | undefined> | undefined;
+    const entries = NFSE_ERROR_KEYS.map((key) => errors?.[key]).filter(
+        (msg): msg is string => typeof msg === 'string' && msg.length > 0,
+    );
+    if (entries.length === 0) {
+        return null;
+    }
+    return (
+        <div role="alert" className="grid gap-1 rounded-control border border-border bg-surface-subtle p-4 text-sm">
+            <p className="font-semibold text-danger-emphasis">{text.nfse.errorBannerTitle}</p>
+            <ul className="list-disc pl-5 text-danger-emphasis">
+                {entries.map((msg) => (
+                    <li key={msg}>{msg}</li>
+                ))}
+            </ul>
+        </div>
     );
 }
 
@@ -109,8 +148,17 @@ export default function InvoicingPage(props: Props) {
         <ErpLayout firmName={props.firm.name} title={text.title} description={text.subtitle}>
             <Head title={text.title} />
             <div className="grid gap-6">
+                <PageErrorsBanner />
                 {props.can_manage && (
                     <IssSettingsForm retentionBps={props.iss_retention_bps} issFixo={props.iss_fixo} />
+                )}
+                {props.is_admin && (
+                    <NfseSettingsCard
+                        settings={props.nfse_settings}
+                        route={props.nfse_route}
+                        certCustodyEnabled={props.nfse_cert_custody_enabled}
+                        certificates={props.firm_certificates}
+                    />
                 )}
                 {props.can_manage && (
                     <QueueSection

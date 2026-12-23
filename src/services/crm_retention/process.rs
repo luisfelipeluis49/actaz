@@ -130,6 +130,7 @@ async fn detach_billing(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!("DELETE FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={contact_id}")
         .delete()
         .await?;
+    crate::services::nfse::scrub_contact_on_erasure(firm_id, contact_id).await?;
     crate::services::contact_match_keys::clear_for_contact_db(firm_id, contact_id).await?;
     Ok(())
 }

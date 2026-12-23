@@ -1,0 +1,127 @@
+//! Brazilian NFS-e issuance service, per-firm routing, firm e-CNPJ A1 custody, Sefin Nacional provider,
+//! and DANFSe HTML renderer (#439, ADR 0086).
+
+pub mod custody;
+mod custody_store;
+pub mod danfse;
+pub mod errors;
+pub mod fake;
+pub mod issuance;
+mod issuance_actions;
+mod issuance_cancel;
+mod issuance_conflict;
+mod issuance_finalize;
+mod issuance_queries;
+mod issuance_store;
+pub mod lifecycle;
+pub mod note_verify;
+pub mod preview;
+mod preview_docs;
+pub mod provider;
+pub mod routing;
+pub mod sefin;
+pub mod settings;
+mod settings_store;
+mod tax_checks;
+pub mod xml;
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, RwLock};
+
+pub use custody::{
+    EnrollFirmCertInput, FirmCertificateSummary, MAX_FIRM_PFX_BYTES, active_certificate_summary, enroll_firm_ecnpj,
+    list_firm_certificates, revoke_firm_certificate, set_firm_cert_custody,
+};
+pub use danfse::{DanfseView, build_danfse_pdf_document};
+pub use errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
+pub use fake::FakeNfseProvider;
+pub use issuance::{PreviewConfirmation, issue_for_invoice};
+pub use issuance_actions::{cancel_authorized, reconcile_uncertain, reconcile_uncertain_for};
+pub use issuance_conflict::resolve_identity_conflict;
+pub use lifecycle::{
+    ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx, pseudonymize_member_in, rotate_encrypted_fields,
+    scrub_contact_on_erasure,
+};
+pub use preview::{
+    NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
+    latest_test_documents_by_invoice, preview_for_invoice,
+};
+pub use provider::{
+    AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseEmissionPayload, NfseEnvironment, NfseProvider,
+    NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome, TestModeCapability,
+};
+pub use routing::{
+    IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
+};
+pub use sefin::SefinNacionalProvider;
+pub use settings::{FirmNfseSettings, UpdateNfseSettingsInput, get_settings, save_settings};
+
+/// Flipped to `true` in PR 3 when `SaoPauloNfseProvider` is implemented behind `NfseProvider`.
+pub const SAO_PAULO_PROVIDER_AVAILABLE: bool = false;
+
+/// Real notes stay off for every firm until the follow-ups in issue #459 are done. A reviewed change
+/// flips this, never a setting; `Homologacao` is not affected.
+pub const NFSE_PRODUCTION_RELEASED: bool = false;
+
+pub const PRODUCTION_NOT_RELEASED_MESSAGE: &str =
+    "A emissão em Produção ainda não está liberada no ActaZ. Use o ambiente de Homologação (sem valor fiscal).";
+
+/// True when `firm_id` may work in `producao`: after the release, or with an offline test provider.
+pub fn production_released(firm_id: i64) -> bool {
+    NFSE_PRODUCTION_RELEASED
+        || provider_overrides()
+            .read()
+            .is_ok_and(|guard| guard.contains_key(&firm_id))
+}
+
+fn provider_overrides() -> &'static RwLock<HashMap<i64, Arc<dyn NfseProvider>>> {
+    static OVERRIDES: OnceLock<RwLock<HashMap<i64, Arc<dyn NfseProvider>>>> = OnceLock::new();
+    OVERRIDES.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Resolves the `NfseProvider` instance for `firm_id` according to its resolved `NfseProviderKind`
+/// (or a per-firm test override in offline tests).
+pub fn resolve_provider_instance(firm_id: i64, kind: NfseProviderKind) -> Option<Arc<dyn NfseProvider>> {
+    if let Ok(guard) = provider_overrides().read()
+        && let Some(provider) = guard.get(&firm_id)
+    {
+        return Some(Arc::clone(provider));
+    }
+    match kind {
+        NfseProviderKind::SefinNacional => Some(Arc::new(SefinNacionalProvider::new())),
+        NfseProviderKind::SaoPaulo => None,
+    }
+}
+
+/// Resolves the `NfseProvider` matching a stored `nfse_documents.provider` code (M2).
+pub fn resolve_provider_by_code(firm_id: i64, provider_code: &str) -> Option<Arc<dyn NfseProvider>> {
+    if let Ok(guard) = provider_overrides().read()
+        && let Some(provider) = guard.get(&firm_id)
+    {
+        return Some(Arc::clone(provider));
+    }
+    match provider_code {
+        "sefin_nacional" => Some(Arc::new(SefinNacionalProvider::new())),
+        _ => None,
+    }
+}
+
+/// Installs a per-firm test `NfseProvider` override and removes it automatically on drop.
+pub struct ProviderOverrideGuard {
+    firm_id: i64,
+}
+
+impl Drop for ProviderOverrideGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = provider_overrides().write() {
+            guard.remove(&self.firm_id);
+        }
+    }
+}
+
+pub fn install_test_provider_for_firm(firm_id: i64, provider: Arc<dyn NfseProvider>) -> ProviderOverrideGuard {
+    if let Ok(mut guard) = provider_overrides().write() {
+        guard.insert(firm_id, provider);
+    }
+    ProviderOverrideGuard { firm_id }
+}

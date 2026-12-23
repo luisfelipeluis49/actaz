@@ -150,6 +150,12 @@ pub struct Firm {
     #[default]
     pub court_filing_a1_opted_in_by: Option<i64>,
     #[default]
+    pub nfse_cert_custody_enabled: bool,
+    #[default]
+    pub nfse_cert_opted_in_at: Option<Timestamp>,
+    #[default]
+    pub nfse_cert_opted_in_by: Option<i64>,
+    #[default]
     pub mcp_enabled: bool,
     #[default]
     pub mcp_enabled_at: Option<Timestamp>,

@@ -52,6 +52,7 @@ async fn cancel_invoice_tx(
 ) -> laravel::Result<()> {
     lock_firm(tx, firm_id).await?;
     let (receivable, expense_receivable) = emitted_invoice_titles(tx, firm_id, invoice_id).await?;
+    crate::services::nfse::ensure_invoice_cancellable_tx(tx, firm_id, invoice_id).await?;
     tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
         .statement()
         .await?;
@@ -64,6 +65,16 @@ async fn cancel_invoice_tx(
         audit_user_id,
     )
     .await?;
+    mark_invoice_cancelled_tx(tx, firm_id, invoice_id, encrypted_reason, audit_user_id).await
+}
+
+async fn mark_invoice_cancelled_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+    encrypted_reason: &String,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
     tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
         .bind(encrypted_reason)
         .bind(firm_id)
@@ -79,8 +90,7 @@ async fn cancel_invoice_tx(
         invoice_id,
         metadata,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 /// Locks an emitted invoice and returns its receivable and expense-receivable title ids.
