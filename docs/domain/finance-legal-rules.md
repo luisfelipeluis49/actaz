@@ -66,15 +66,16 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
 
 ## F. Tax documents (#45, #46)
 18. **NFS-e.** Never BLOCK a charge for a missing NFS-e. WARN about the municipal obligation (sociedades uniprofissionais with ISS fixo included), and RECORD the NFS-e number/XML linked to the invoice. An autonomous lawyer issues a receipt/RPA. Basis: LC 116/2003 item 17.14; DL 406/1968 art. 9º §§1º and 3º; LC 214/2025.
-19. **Withholding when the client is a company.**
+19. **Withholding when the client is a company.** **[corrected 2026-12-23, #473]**
     - Firm on Lucro Presumido or Real:
       - IRRF 1,5% (waived when ≤ R$ 10,00);
-      - CSRF 4,65% (PIS 0,65 + COFINS 3,00 + CSLL 1,00; waived when ≤ R$ 10,00, using the sum of the month's payments to the same payer);
-      - ISS retained 0% by default (configurable, never for ISS fixo).
-    - Firm on Simples Nacional: no IRRF or CSRF, plus a notice to attach the Simples declaration.
+      - CSLL 1% (waived when ≤ R$ 10,00, each payment alone). PIS and COFINS leave the withholding with the rules of 2027. For invoices from before those rules start, ActaZ calculates none of the three and says so;
+      - ISS not retained by default (configurable, never for ISS fixo), at the city's rate on the service value of the note.
+    - Firm on Simples Nacional: no IRRF or CSLL, plus a notice to attach the Simples declaration.
     - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA.
-    - Public-body payer: WARN to apply IN RFB 1.234/2012.
-    - Examples: R$ 10.000,00 → net R$ 9.385,00; R$ 500,00 → R$ 476,75; R$ 200,00 → R$ 200,00.
+    - Public-body payer: WARN to check the withholding of public bodies (IN RFB 2.356/2026).
+    - Examples without retained ISS: R$ 10.000,00 → net R$ 9.750,00; R$ 1.000,00 → R$ 985,00; R$ 500,00 → R$ 500,00.
+    - Sources, start date and open questions: ADR [0039](../adr/0039-consolidated-invoicing.md) and [0086](../adr/0086-nfse-issuance.md).
 
 ## G. Books and record keeping (#50, #51)
 20. **Firms** (including sociedades unipessoais): export data for regular bookkeeping. That means the livro-caixa, receipts and expenses on both a cash and an accrual basis, the client/third-party subledger, a withholding report, and an export for the accountant. **Autonomous lawyer:** a monthly Livro-Caixa for the Carnê-Leão. CC art. 1.179 doesn't literally apply to sociedades simples, but bookkeeping is required in tax practice.

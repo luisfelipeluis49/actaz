@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
-- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439); national tax rules and layout 1.02: [#459](https://github.com/luisfelipeluis49/actaz/issues/459) (2026-12-23)
+- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439); national tax rules and layout 1.02: [#459](https://github.com/luisfelipeluis49/actaz/issues/459) (2026-12-23); start date and one split for invoice and note: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23)
 - **Amends:** [ADR 0039 (Consolidated invoicing)](0039-consolidated-invoicing.md)
 - **Related:** [ADR 0008 (Money integer cents)](0008-money-integer-cents.md), [ADR 0079 (Court filing automation — certificate custody)](0079-court-filing-automation.md), [#45](https://github.com/luisfelipeluis49/actaz/issues/45), [#436](https://github.com/luisfelipeluis49/actaz/issues/436), [#440](https://github.com/luisfelipeluis49/actaz/issues/440)
 
@@ -141,9 +141,11 @@ Checked on 2026-12-23 against the official files listed at the end of this secti
 
 **One layout.** ActaZ sends every national note in layout 1.02 to `https://sefin.nfse.gov.br/v2`. The release schedule names that address for releases 1 to 3 of NT 009 (production since 2026-12-08). The event codes are the same as in 1.01. Restricted production has one address. No note was ever issued with ActaZ, so 1.01 was removed. An alphanumeric CNPJ is allowed, and access keys can hold letters.
 
+**The start date: 2027-03-01.** LC 214/2025 (art. 544) set 2027-01-01. On 2026-12-21 the Supreme Court approved an agreement (ADIs 8053 and 8071): CBS and the new IBS rates start on **2027-03-01**, and the rules of 2026-12-31, with PIS and COFINS, stay until 2027-02-28. The decision is in force. A minister asked for a vote of the full court, which has no date yet, so the day can move again. It stands in one place, `RULES_START` in `src/services/nfse/tax_start.rs`. The note, the invoice and the texts on screen read it there, and a test moves it and checks that they follow. ActaZ does not have the rules of January and February 2027.
+
 **What each regime can do**
 
-| Regime | Service or issue date before 2027-01-01 | From 2027-01-01 |
+| Regime | Service or issue date before the start date | From the start date |
 | --- | --- | --- |
 | Outside Simples Nacional | **refused**: issue the note in the system used until then and record it by hand | issued, for service months whose rates are in the table (2027) |
 | Simples Nacional | **refused**, the same | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
@@ -167,14 +169,17 @@ The dates are inputs of the rules, in São Paulo time. The gate stops new reques
 
 **Outside Simples Nacional**
 
-- **ISS rate.** Needed for the split, from 0.01% to 5% (`E1300`). The split uses the rate of the settings, and without it the note is refused. Fixed ISS needs no rate. `pAliq` itself is never sent, because with an active convênio the national system uses the rate of the city (`E0617`, `E0619`, `E0621`, `E0628`). The preview shows the rate, the amount and its base.
+- **ISS rate.** Needed for the split, from 0.01% to 5% (`E1300`; LC 116/2003, art. 8 II). The firm types it once, in "Configuração de ISS" (`firms.iss_rate_bps`, administrators only), for the invoice and the note. A higher rate is refused when it is saved, and without a rate the note is refused. Fixed ISS needs no rate. `pAliq` itself is never sent, because with an active convênio the national system uses the rate of the city (`E0617`, `E0619`, `E0621`, `E0628`). The preview shows the rate, the amount and its base.
 - **30% reduction.** LC 214/2025 art. 127 (CST 200, `cClassTrib` 200052) needs an administrator who confirms the five requirements of the article; ActaZ stores who and when. A note goes out only with 000/000001, or with 200/200052 and that confirmation. Other stored codes can be saved again but not issued. `cIndOp` 100301 is proposed and can be changed.
-- **PIS and COFINS** ended on 2026-12-31 (ADCT, art. 126 II), so no note carries them, the firm's own or withheld. What is left of the 4.65% withholding is CSLL at 1% (LC 214/2025, art. 509). Invoicing still withholds 4.65%, so an invoice with it is refused until invoicing follows the rules of 2027.
+- **PIS and COFINS** end the day before the start date (ADCT, art. 126 II, with the agreement above), so no note carries them, the firm's own or withheld. What is left of the 4.65% withholding is CSLL at 1% (LC 214/2025, art. 509), which the invoice withholds too (ADR 0039).
+- **CSLL alone on the note.** `piscofins` has CST `00` and `tpRetPisCofins` 8 (NT 007), and the amount goes in `vRetCSLL`, IRRF in `vRetIRRF`. `vLiq` subtracts both.
+- **Invoices with other contributions.** An invoice that keeps the old single amount of PIS, COFINS and CSLL, or was issued before the start date without them, has no national note. The message says why.
 - **Public bodies.** A client with a CNPJ must have an answer: not a public body, union, state, federal district or city. State-owned companies do not count. An unknown answer refuses the note (`E0903`), whatever the invoice says; a CPF is never asked. The note of a public body carries `tpEnteGov` and asks for `tpOper` (1 proposed; 2 and 3 need the key of the earlier note, `E0903` to `E0906`). The kind belongs to one note and is not kept on the client. In the split the reducer lowers the rates, the buyer's government gets the whole IBS, and the Union also CBS (LC 214/2025, art. 372, 472 and 473).
 - **Another CPF or CNPJ.** The address, the personal use and the public-body answer belong to the number they were given for. Saving another number clears them. In a merge of two contacts with the same number, the one that stays receives only the answers it does not have. With another number it keeps its own and gets none; the note asks for what is missing.
 - **Client's address.** Required when the place of the operation is at the client (`E0239`, `E0243`), and when ISS is withheld (`E0241`).
 - **Approximate taxes (Lei 12.741/2012).** Federal, state and city percentages with source and date. A missing value refuses the note; `0.00` is not filled in.
-- **ISS rate of the invoice.** `invoices.iss_rate_bps` keeps the rate used when the invoice was issued with ISS withheld. It must be the rate of the settings; otherwise the note is refused, and the message names both and says where to correct them. With 5% withheld and 2% in the city, a split at 5% would end at R$ 1,002.06 for a fee of R$ 1,000.00. A later change of the firm's rate does not block an invoice that agrees with the settings. For an invoice from before the rate was kept, the firm's current rate is compared.
+- **ISS of the invoice.** The invoice and the note calculate it with the same split (`fee_rules.rs`), so the withheld amounts agree. The note is refused if its ISS is not the one of the invoice.
+- **ISS rate of the invoice.** `invoices.iss_rate_bps` keeps the rate used when the invoice was issued with ISS withheld. It must be the rate of the settings; otherwise the note is refused, and the message names both and says where to correct them. With 5% withheld and 2% in the city, a split at 5% would end at R$ 1,002.06 for a fee of R$ 1,000.00. A later change of the firm's rate does not block an invoice that agrees with the settings. An invoice from before the rate was kept is compared by its amount only.
 - **Late cancellation (`E0822`).** The message explains the fiscal analysis (`e101103`) and the request at the city. ActaZ does not send `e101103`.
 
 **Simples Nacional.** The firm already answers how it will pay IBS and CBS from 2027 (`reg_ap_ibscbs_sn`: 1 inside the DAS, 2 CBS inside and IBS outside, 3 both outside). There is no default. The answer is stored and not used yet. When release 4 is published, 1 adds nothing to `vServ`, 2 has the IBS inside the fee and 3 has both, always with the total equal to the fee. Fixed ISS with Simples is refused (`E0175`; LC 123/2006 art. 18 §22-A allows it for accounting offices only).
@@ -188,7 +193,8 @@ The dates are inputs of the rules, in São Paulo time. The gate stops new reques
 - The reducer on IBS. The Senate Resolution speaks of the CBS rates, while the layout and the official calculator apply it to IBS too. ActaZ follows the last two (`TODO(legal)`). The exceptions of art. 472, sole paragraph (bought in person and without tender) have no field in the note.
 - The official calculator has no data for 2027 yet, so the example was not compared with its result.
 - Whether the competence or the issue date decides the rules of 2027. ActaZ requires both.
-- With ISS withheld, the printed note and the invoice ask for different payments: R$ 938.26 against R$ 935.00 for a fee of R$ 1,000.00, ISS 5% and IRRF R$ 15.00. The note takes ISS on `vServ`, the invoice on the fee, and IRRF is still calculated on the fee with CBS and IBS inside. [#473](https://github.com/luisfelipeluis49/actaz/issues/473) moves invoices, tax estimates and reports to the rules of 2027.
+- The text of the Supreme Court decision. Its site refused the request (403); the content comes from the two pages below.
+- Whether the start date will hold, because the full court has not voted.
 - The final form of the Simples fields of release 4. On 2026-12-23 the schedule still called it "in development", and the schemas of production and restricted production were the same files, without those fields.
 - No official table of approximate tax percentages was found, so the firm gives the source.
 
@@ -198,6 +204,7 @@ The dates are inputs of the rules, in São Paulo time. The gate stops new reques
 - `/rtc/nt-009-se-cgnfse-v1-02.pdf`, `/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx`, `/rtc/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx`, `/rtc/anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx`
 - `/documentacao-atual/manual-contribuintes-emissor-publico-api-snnfse-v1.0-20250317.pdf`, `/atualizacoes-e-implantacoes/cronograma-das-releases-da-nota-tecnica-009`, `/apis-prod-restrita-e-producao`
 - Official calculator of Receita Federal: `https://github.com/ReceitaFederal/calculadora-rtc-regime-regular` at commit `0d4b073da96db8d015e50736d1552bbc7623224e` (`docs/adr/ADR003-estrategia-de-precisao-numerica.md`, `CHANGELOG`)
+- Start date: [AGU, 2026-12-21](https://www.gov.br/agu/pt-br/comunicacao/noticias/ministro-toffoli-homologa-acordo-e-adia-inicio-da-reforma-tributaria-1) and [Agência Brasil, 2026-12](https://agenciabrasil.ebc.com.br/justica/noticia/2026-12/dino-pede-destaque-e-stf-levara-reforma-tributaria-ao-plenario-fisico)
 - Laws: ADCT art. 126, LC 214/2025 (art. 12, 127, 344, 347, 372, 472, 473, 509), LC 123/2006 (art. 18 §22-A), Lei 12.741/2012 and Decreto 8.264/2014 at `planalto.gov.br`; Senate Resolution 61/2026 at `https://legis.senado.leg.br/norma/44612226/publicacao/44616287`
 
 ### 3. Shared Certificate Module (`src/services/certificates/`, PR 1)
@@ -226,7 +233,7 @@ Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate ope
 ### 5. Safe Issuance State Machine, Idempotency & Human-in-the-Loop
 
 - **Off by default, test first:** NFS-e issuance is disabled by default per firm (`firm_nfse_settings.enabled = false`, `environment = 'homologacao'`). Switching to `producao` requires an explicit, dated administrator confirmation.
-- **Human-only after preview:** Only an authorized human with `finance.manage` may issue an NFS-e from an emitted (`status = 'emitida'`) invoice after reviewing a tax-field preview (gross fees excluding reimbursable expenses, service code, regime, ISS fixed/retention status, IRRF/CSRF, customer CPF/CNPJ). Never automatic; never exposed to `src/services/agents/`.
+- **Human-only after preview:** Only an authorized human with `finance.manage` may issue an NFS-e from an emitted (`status = 'emitida'`) invoice after reviewing a tax-field preview (gross fees excluding reimbursable expenses, service code, regime, ISS fixed/retention status, IRRF, CSLL, customer CPF/CNPJ). Never automatic; never exposed to `src/services/agents/`.
 - **Deterministic DPS identifier & state machine (`nfse_documents`):**
   - Each invoice receives a deterministic, firm-scoped sequential `(dps_series, dps_number)` and 45-char `dps_id` (`DPS` + 7-digit IBGE + `2` + 14-digit firm CNPJ + 5-digit series + 15-digit number), unique per `(firm_id, dps_id)`.
   - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `nao_localizada`, `cancelando`, `cancelada`, `validada_teste`, `encerrada_conflito`, `descartada`, `encerrada_sem_nota`, `encerrada_nota_manual`.

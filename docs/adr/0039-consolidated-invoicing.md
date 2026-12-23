@@ -1,7 +1,7 @@
 # ADR 0039: Consolidated invoicing
 
 - **Status:** Accepted
-- **Issue:** #45
+- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23)
 - **Depends on:** [Finance core (ADR 0035)](0035-finance-core.md), [timesheets (ADR 0036)](0036-timesheets-with-rate-masking.md), [payables and receivables (ADR 0037)](0037-finance-payables-receivables.md)
 - **Legal rules:** 11, 17, 18, 19 and 22 in [finance legal rules](../domain/finance-legal-rules.md)
 
@@ -15,8 +15,8 @@ M1 legal cases link to their client directly through `legal_cases.contact_id`. T
 
 - `invoices` and `invoice_items` are firm-scoped. Entries can be reserved once by a partial unique index over active time-item reservations. Drafts created from the queue default to every selected client's eligible entry; staff may add or remove time items, administrators may add manual items, and draft deletion clears entry links and deletes the draft. An issued invoice is retained.
 - Emission takes the exclusive firm-row lock first, then follows the finance lock order through fiscal settings, revenue category and reserved time-entry rows. The same firm-first order protects invoice numbers, which are serialized by year; cancelled numbers remain counted and are never reused. It snapshots case number, work date, minutes, rate, band, billing mode and `mask_rates` on each time item. Each issued invoice has a same-firm, unique foreign-key link to the receivable title created through the #47 finance service, which also writes the title audit event. The sequence is derived and updated in the same transaction, so a rolled-back emission does not consume a number.
-- Invoice amounts and tax calculations use integer cents and half-up rounding. IRRF is calculated at 1.5% and waived at or below R$ 10,00 per invoice. CSRF is calculated at 4.65% over the current invoice plus earlier emitted, non-cancelled invoices for the same payer and issue month. A firm/client/issue-month advisory lock serializes this calculation. Withholding is the non-negative difference between cumulative tax and amounts already withheld when cumulative tax exceeds R$ 10,00. A cancelled invoice's gross is excluded from later cumulative gross, but its CSRF already withheld remains deducted; a later invoice never creates a refund. Managers configure the ISS retention percentage in basis points; it is suppressed for ISS fixo.
-- PF clients and Simples Nacional firms have no withholding. Simples has a notice to attach its declaration. Autonomous lawyers receive the RPA warning and no IRPF/INSS calculation. The invoice draft can flag a public-body payer for an IN RFB 1.234/2012 notice.
+- Invoice amounts and tax calculations use integer cents and half-up rounding. Withheld taxes follow the section on #473 below.
+- PF clients and Simples Nacional firms have no withholding. Simples has a notice to attach its declaration. Autonomous lawyers receive the RPA warning and no IRPF/INSS calculation. The invoice draft can flag a public-body payer; the page then says that the withholding of public bodies has to be checked.
 - The generic service text is generated at emission from the invoice number and competence month. Time item descriptions are generic; manual descriptions, member-name snapshots and any internal free text are encrypted and included in key rotation. The invoice number, dates, tax amounts, generated description, item amounts and masking snapshots cannot change after emission; time-item client documents render from those immutable snapshots, never from live time entries. Only NFS-e fields or a narrowly checked cancellation may change.
 - NFS-e number/date/XML are optional records and never block emission. XML is checked for well-formedness, limited to 1 MB and encrypted in the database; moving it to the Vault remains TODO(#59). Once any NFS-e value has been recorded, changing it is blocked; only an identical resubmission is a no-op with HTTP 200. Autonomous lawyers use the receipt/RPA label instead; IRPF/INSS remains TODO(#50) because the tomador calculates those values.
 - Cancellation is allowed only without active settlements. It cancels the linked receivable title by foreign key through the #47 service and logs the invoice id and kind in the same transaction. The cancellation reason is encrypted at rest and rewrapped by `sealed:rotate-keys`; linked title and invoice cancellation use the same ciphertext so the database can verify the relationship without plaintext. Standalone #47 cancellation is blocked for invoice-linked titles. An `AFTER` database trigger releases reservations and reverts billed entries in the cancellation transaction. A transaction-local database exception permits only `status` and `invoice_id` to change on the linked billed entries when the invoice cancellation transaction id matches; it cannot change time, rate snapshots or descriptions, and the exception cannot be reused in a later transaction.
@@ -25,9 +25,41 @@ M1 legal cases link to their client directly through `legal_cases.contact_id`. T
 ### #145 Reimbursable case expenses
 
 - Invoice items may reference a case expense as `despesa`. Draft assembly reserves that expense through `case_expenses.invoice_id`; database guards require an eligible office advance, a same-client case, a receipt and no active reimbursement title. The row lock and firm lock serialize invoice drafting against #44 reimbursement requests. The database rejects duplicate expense items on one invoice and an expense can have only one current invoice reservation. Draft deletion, item removal and invoice cancellation release the reservation; emitted invoices keep the matching #44 expense-title link until that title is settled or canceled.
-- Invoice `gross_cents` and all withholding calculations are the fee subtotal only. `expense_cents` is separate and is never included in IRRF, CSRF or ISS calculations. Emission creates the fee receivable under the selected fee category and a second receivable under `reembolso_despesas`, linked to the same client; the invoice's total due is the fee net plus the expense subtotal. The #44 lifecycle hook allocates settlements against the reimbursement title's expense shares. Cancellation cancels both receivables in the same transaction and returns expenses to the unbilled queue.
+- Invoice `gross_cents` and all withholding calculations are the fee subtotal only. `expense_cents` is separate and is never included in IRRF, CSLL or ISS calculations. Emission creates the fee receivable under the selected fee category and a second receivable under `reembolso_despesas`, linked to the same client; the invoice's total due is the fee net plus the expense subtotal. The #44 lifecycle hook allocates settlements against the reimbursement title's expense shares. Cancellation cancels both receivables in the same transaction and returns expenses to the unbilled queue.
 - An expense invoice line has the generic text “Reembolso de despesas”. The issued service description remains the generic invoice number and competence text required by rule 17. Queue and client-document views replace sealed or inaccessible case data with “Processo restrito”; they do not expose a case id, expense description or supplier. Missing receipts block draft reservation and are rechecked at emission.
 - Expense item audit records use only `kind` and item id. The invoice-issued event stores title ids and kinds only. All reservation, item, title and audit changes occur in their caller's transaction.
+
+### #473 Withholding under the rules of 2027
+
+ActaZ does not ship before 2027, so only the new rules are calculated. Amounts stored on issued invoices never change.
+
+| Tax | Rule | Source |
+| --- | --- | --- |
+| IRRF | 1.5% of the fee | RIR/2018, art. 714; IN RFB 2.356/2026, art. 3 II |
+| CSLL | 1% of the fee. PIS and COFINS leave the withholding, so 4.65% becomes 1% | Lei 10.833/2003, arts. 30 and 31, as in LC 214/2025, art. 509; IN RFB 2.356/2026, art. 6 |
+| Waiver | IRRF or CSLL of up to R$ 10.00 is not withheld. Each payment counts alone, without a monthly sum | IN RFB 2.356/2026, art. 135 §1 |
+| ISS | City rate on the service value of the note, only when the firm says that clients withhold it | national layout (`E1289`); LC 116/2003, arts. 7 and 8 II |
+
+- **Sources.** IN RFB 2.356 of 2026-12-15 (DOU 2026-12-16) replaces IN SRF 459/2004 and IN RFB 1.234/2012. It was read in [a copy at LegisWeb](https://www.legisweb.com.br/legislacao/?id=506286) on 2026-12-23.
+- **One split.** `nfse/fee_rules.rs` splits the fee for the invoice and the note, so both withhold the same ISS and ask for the same payment.
+- **Example.** Lucro presumido, ISS 5% withheld, 30% reduction of CBS and IBS:
+
+| Fee | IRRF | CSLL | ISS | The client pays (invoice, note and printed note) |
+| --- | --- | --- | --- | --- |
+| R$ 1,000.00 | 15.00 | 0.00 (10.00 is waived) | 46.74 | 938.26 |
+| R$ 10,000.00 | 150.00 | 100.00 | 467.37 | 9,282.63 |
+
+- **Before the start date** (ADR 0086: 2027-03-01) the client still withholds 4.65%, which ActaZ does not calculate. The invoice has no amount for these contributions, `contributions_calculated` is false, and the draft, the invoice, the PDF, the books and the export say "not calculated". ISS is then taken on the whole fee. There is no field to type a withheld amount.
+- **ISS settings.** The firm answers whether clients withhold ISS (`firms.iss_withheld`) and types the rate once (`firms.iss_rate_bps`, up to 5%, administrators only). Before #473 the invoicing and the NFS-e settings each had a rate. The migration keeps a rate that both agree on, or the only one there is. If they differ, or are too high, it stores no rate, lists the old ones in `firms.iss_rate_options`, and the page asks for the right one. Until then no invoice with ISS withheld and no note can be issued.
+- **Missing answers.** An invoice with ISS withheld needs the rate, the answer about the 30% reduction, and the CBS and IBS rates of its year. Without one of them it is not issued, and the draft says which one is missing.
+- **Old amounts.** `csrf_cents` stays readable on an invoice, a report or an export that has it. Nothing calculates it any more. `csrf_cumulative_cents` was read by nothing and was removed.
+- **Public bodies** have their own withholding (IN RFB 2.356/2026, arts. 13 to 18), which ActaZ does not calculate. The ordinary amounts are shown with a sentence that asks to check them.
+
+Open legal questions (`TODO(legal)` in `withholding.rs` and `fee_rules.rs`):
+
+1. **Base of IRRF and CSLL.** No official text says whether "the gross value of the note" includes the CBS and IBS that the note states apart. ActaZ uses the whole fee, which never withholds too little.
+2. **CSLL alone in January and February 2027.** IN RFB 2.356/2026 is older than the Supreme Court agreement and does not mention it. ActaZ reads that the agreement postpones this rule too.
+3. **Base of ISS.** The Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes but does not name ISS, and a city may want them inside it. ActaZ follows the national layout.
 
 ## Consequences
 
