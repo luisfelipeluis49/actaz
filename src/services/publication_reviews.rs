@@ -1,6 +1,11 @@
 //! Flagging of the open deadlines derived from a publication that the source later cancelled or changed (#27).
 
-use super::*;
+use laravel::model::{create, update};
+use serde_json::json;
+
+use crate::models::publication_review::{DEADLINE_SUBJECT, KIND_CANCELLED, KIND_CHANGED, STATUS_PENDING};
+use crate::models::{Deadline, Publication, PublicationDeadline, PublicationReview, record_activity};
+use crate::services::notifications::events::notify_publication_review;
 
 /// Flags every open deadline created from `publication` after the source cancelled it or changed its content.
 /// Called by the import (`refresh`) with the hash the row had before the change. System-level: no user, so it sees
@@ -70,7 +75,7 @@ async fn flag(
     };
 
     log_flag_activity(deadline, publication, &review, action).await?;
-    crate::services::notifications::events::notify_publication_review(publication, deadline, &review, updated).await?;
+    notify_publication_review(publication, deadline, &review, updated).await?;
     Ok(())
 }
 

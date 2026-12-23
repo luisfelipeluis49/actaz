@@ -4,7 +4,10 @@
 use laravel::crypt;
 use laravel::db::{self, Transaction};
 
-use super::{FilingProof, extension_for};
+use super::FilingProofFiles;
+use super::migration::migrate_one;
+use crate::models::FilingProof;
+use crate::models::filing_proof::extension_for;
 
 enum ResealStep {
     Complete,
@@ -18,7 +21,7 @@ pub(super) async fn reseal_to_completion(firm_id: i64, proof_id: i64, sealed: bo
         match Box::pin(reseal_one(firm_id, proof_id, sealed)).await? {
             ResealStep::Complete => return Ok(()),
             ResealStep::MigrateToVault => {
-                crate::console::vault::migrate_one(firm_id, proof_id).await?;
+                migrate_one(firm_id, proof_id).await?;
             }
             ResealStep::DeleteOldObject { disk, path } => {
                 laravel::storage::disk(&disk)?.delete(&path).await?;

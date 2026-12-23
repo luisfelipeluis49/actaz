@@ -5,7 +5,9 @@ use laravel::event::{Event, listener};
 use laravel::model::{Created, Updated};
 
 use crate::events::{ContactCreated, ContactInteractionLogged, UserLoggedIn, UserProfileUpdated};
+use crate::models::deadline_review::CalendarProposalMade;
 use crate::models::{Contact, record_activity};
+use crate::services::notifications::events::notify_calendar_proposal;
 
 #[listener]
 pub async fn log_user_logged_in(event: Event<UserLoggedIn>) -> laravel::Result<()> {
@@ -83,5 +85,12 @@ pub async fn sync_contact_match_keys_on_update(event: Event<Updated<Contact>>) -
     {
         crate::services::contact_match_keys::recompute_for_contact_db(event.model.firm_id, event.model.id).await?;
     }
+    Ok(())
+}
+
+/// The deadline's lawyer hears of a proposal in the transaction that stores it.
+#[listener(at_dispatch)]
+pub async fn notify_of_calendar_proposal(event: Event<CalendarProposalMade>) -> laravel::Result<()> {
+    notify_calendar_proposal(&event.deadline, &event.review).await?;
     Ok(())
 }

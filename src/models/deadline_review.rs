@@ -1,5 +1,6 @@
 use laravel::auth::policy;
 use laravel::db::Condition;
+use laravel::event::Event;
 use laravel::model::{create, model, update};
 use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::InvalidInput;
@@ -39,6 +40,13 @@ pub struct DeadlineReview {
     pub resolved_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// A calendar change led to a proposal for this deadline. The deadline's lawyer is notified in the same transaction.
+#[derive(Clone, Debug, Event)]
+pub struct CalendarProposalMade {
+    pub deadline: Deadline,
+    pub review: DeadlineReview,
 }
 
 pub struct DeadlineReviewPolicy;
@@ -298,7 +306,12 @@ async fn record_proposal(
         }),
     )
     .await?;
-    crate::services::notifications::events::notify_calendar_proposal(deadline, &review).await?;
+    CalendarProposalMade {
+        deadline: deadline.clone(),
+        review,
+    }
+    .dispatch()
+    .await?;
     Ok(())
 }
 
