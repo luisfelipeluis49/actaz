@@ -143,7 +143,7 @@ Checked on 2026-12-23 against the official files listed at the end of this secti
 
 | Regime | Competence until 2026-12-31 | Competence from 2027-01-01 |
 | --- | --- | --- |
-| Simples Nacional | issued, without the IBS/CBS group | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
+| Simples Nacional | sent without the IBS/CBS group; from the competence of October 2026 the authority may refuse it (`E0855`, see Unverified) | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
 | Outside Simples Nacional | issued, with IBS/CBS and own PIS/COFINS, if the issue date is in 2026 too | **refused**, by competence or by issue date: see "Price from 2027" |
 
 A Simples note for a 2026 competence can still be issued in 2027. The gate stops new requests only; a stored signed request can be resent. São Paulo keeps its own refusals.
@@ -167,12 +167,12 @@ A Simples note for a 2026 competence can still be issued in 2027. The gate stops
 - **Public bodies.** A client with a CNPJ can be marked as union, state, federal district or city. State-owned companies do not count. The note then carries `tpEnteGov` and asks for `tpOper` (1 proposed; 2 and 3 need the key of the earlier note, `E0903` to `E0906`). The kind belongs to one note and is not kept on the client.
 - **Late cancellation (`E0822`).** The message explains the fiscal analysis (`e101103`) and the request at the city. ActaZ does not send `e101103`.
 
-**Price from 2027.** `vServ` holds the value of the service. IBS and CBS are added on top: the layout says `vTotNF = vLiq` in 2026 and `vTotNF = vLiq + vCBS + vIBSTot` from 2027 (`E1555`). A fee of R$ 1,000.00 outside Simples would give a note of about R$ 1,073.50 (CBS 10.5% less 0.1 points, plus IBS 0.1%, both with the 30% reduction) while the ActaZ invoice asks for R$ 1,000.00. The owner must decide whether an agreed fee includes these taxes. Until then notes from 2027 stay refused outside Simples. In Simples, value 1 of `regApIBSCBSSN` adds nothing, 2 adds the IBS, and 3 adds both.
+**Price from 2027.** `vServ` holds the value of the service. IBS and CBS are added on top: the layout says `vTotNF = vLiq` in 2026 and `vTotNF = vLiq + vCBS + vIBSTot` from 2027 (`E1555`). The base of both is the fee less ISS. Example outside Simples, for a fee of R$ 1,000.00 with 5% ISS: the base is R$ 950.00, CBS and IBS with the 30% reduction are 7.28% and 0.07% (reference rates 10.5% less 0.1 points, and 0.1%), and the note shows about R$ 1,069.83. Without ISS in the base it would be R$ 1,073.50. The ActaZ invoice asks for R$ 1,000.00. The owner must decide whether an agreed fee includes these taxes. Until then notes from 2027 stay refused outside Simples. In Simples, value 1 of `regApIBSCBSSN` adds nothing, 2 adds the IBS, and 3 adds both.
 
 **Unverified**
 
 - The paths under `/v2` are those of the contributor manual v1.0; no public document lists them for `/v2`.
-- `E0855` has no written exception for Simples Nacional. ActaZ follows NT 009, which starts the group for Simples in 2027, and does not send it.
+- `E0855` asks for the IBS/CBS group from the competence of October 2026 and has no written exception for Simples Nacional. ActaZ follows NT 009, which starts the group for Simples in 2027, and does not send it. If the authority reads the rule literally, it refuses the note; no wrong note is created.
 - Whether the competence or the issue date decides the 2027 total. ActaZ refuses both.
 - The ISS withheld on the note is calculated by the national system with the rate of the city, and can differ from the invoice. The preview says so.
 - The end date of layout 1.01, and the final form of the Simples fields of release 4. On 2026-12-23 the schedule still called release 4 "in development", and the schemas of production and restricted production were the same files, without those fields.
