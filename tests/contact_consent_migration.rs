@@ -13,8 +13,8 @@ mod contact_interactions;
 const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE IF EXISTS firm_certificate_usage_logs",
     "DROP FUNCTION IF EXISTS reject_firm_certificate_usage_log_mutation()",
-    "DROP TABLE IF EXISTS firm_certificates",
     "DROP TABLE IF EXISTS nfse_documents",
+    "DROP TABLE IF EXISTS firm_certificates",
     "DROP TABLE IF EXISTS firm_nfse_settings",
     "DROP TABLE IF EXISTS case_act_explanations",
     "DROP TABLE IF EXISTS federal_norm_revisions",

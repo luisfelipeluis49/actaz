@@ -6,7 +6,7 @@ use app::models::{FirmUser, User};
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::member_removal;
 use app::services::nfse::{
-    self, FakeNfseProvider, NfseTransportError, QueryCancellationOutcome, UpdateNfseSettingsInput,
+    self, CancelNfseOutcome, FakeNfseProvider, NfseTransportError, QueryCancellationOutcome, UpdateNfseSettingsInput,
     install_test_provider_for_firm,
 };
 use laravel::db;
@@ -48,6 +48,16 @@ async fn timeout_cancel_once(
     nfse::cancel_authorized(fx.firm.id, fx.invoice_id, "1", reason, &fx.admin).await
 }
 
+async fn age_cancelando_doc(invoice_id: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE nfse_documents SET updated_at = NOW() - interval '5 minutes'
+         WHERE invoice_id = {invoice_id} AND status = 'cancelando'"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 #[laravel::test]
 async fn cancellation_timeout_stays_cancelando_and_resolves_via_event_query(_app: Application) -> laravel::Result<()> {
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
@@ -60,21 +70,63 @@ async fn cancellation_timeout_stays_cancelando_and_resolves_via_event_query(_app
     let pending = timeout_cancel_once(&fx, &fake, "Timeout simulado no cancelamento").await?;
     assert_eq!(pending.status, "cancelando");
 
-    fake.push_cancel_query(Ok(QueryCancellationOutcome::NotFound));
-    let reverted = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
-    assert_eq!(reverted.status, "autorizada");
+    // #3: immediate lookup before 120s window must be refused
+    assert!(
+        nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin)
+            .await
+            .is_err()
+    );
 
-    timeout_cancel_once(&fx, &fake, "Segundo timeout de cancelamento").await?;
+    // #3: after 120s, a 404 NotFound MUST keep `cancelando` (never revert to `autorizada`)
+    age_cancelando_doc(fx.invoice_id).await?;
+    fake.push_cancel_query(Ok(QueryCancellationOutcome::NotFound));
+    let still_pending = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!(still_pending.status, "cancelando");
+    assert_eq!(
+        still_pending.rejection_code.as_deref(),
+        Some("CANCELAMENTO_NAO_LOCALIZADO")
+    );
+
+    age_cancelando_doc(fx.invoice_id).await?;
     fake.push_cancel_query(Ok(QueryCancellationOutcome::Cancelled {
         event_xml: "<evento><infEvento><cStat>135</cStat><e101101/></infEvento></evento>".to_owned(),
     }));
     let cancelled = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
     assert_eq!(cancelled.status, "cancelada");
-    let nsfe_num = db::query!("SELECT nsfe_number FROM invoices WHERE id = {fx.invoice_id}")
+    assert_eq!(invoice_nsfe_number_opt(fx.invoice_id).await?, None);
+    assert_explicit_cancel_refusal_reverts(&fx, &fake, &confirm).await
+}
+
+async fn invoice_nsfe_number_opt(invoice_id: i64) -> laravel::Result<Option<String>> {
+    Ok(db::query!("SELECT nsfe_number FROM invoices WHERE id = {invoice_id}")
         .scalar::<Option<String>>()
         .await?
-        .flatten();
-    assert_eq!(nsfe_num, None);
+        .flatten())
+}
+
+async fn assert_explicit_cancel_refusal_reverts(
+    fx: &super::lifecycle_and_http::NfseFixture,
+    fake: &FakeNfseProvider,
+    confirm: &nfse::PreviewConfirmation,
+) -> laravel::Result<()> {
+    nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, confirm, fake).await?;
+    fake.push_cancel(Ok(CancelNfseOutcome::Rejected {
+        code: "E0822".to_owned(),
+        message: "Prazo de cancelamento encerrado".to_owned(),
+    }));
+    assert!(
+        nfse::cancel_authorized(
+            fx.firm.id,
+            fx.invoice_id,
+            "1",
+            "Tentativa fora do prazo municipal",
+            &fx.admin
+        )
+        .await
+        .is_err()
+    );
+    let latest = nfse::latest_documents_by_invoice(fx.firm.id).await?;
+    assert_eq!(latest[&fx.invoice_id].status, "autorizada");
     Ok(())
 }
 

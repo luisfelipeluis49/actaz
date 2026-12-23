@@ -23,6 +23,7 @@ pub struct RecordedEmit {
 
 #[derive(Clone, Debug)]
 pub struct RecordedCancel {
+    pub environment: String,
     pub access_key: Option<String>,
     pub nfse_number: Option<String>,
     pub reason_code: String,
@@ -37,8 +38,10 @@ struct FakeState {
     cancel_query_queue: VecDeque<Result<QueryCancellationOutcome, NfseTransportError>>,
     emits: Vec<RecordedEmit>,
     queries: Vec<String>,
+    query_envs: Vec<String>,
     cancels: Vec<RecordedCancel>,
     cancel_queries: Vec<String>,
+    cancel_query_envs: Vec<String>,
 }
 
 /// Queue-driven fake NFS-e provider used in integration tests; never opens a socket.
@@ -106,6 +109,14 @@ impl FakeNfseProvider {
 
     pub fn recorded_cancel_queries(&self) -> Vec<String> {
         self.state.lock().expect("fake lock").cancel_queries.clone()
+    }
+
+    pub fn recorded_query_envs(&self) -> Vec<String> {
+        self.state.lock().expect("fake lock").query_envs.clone()
+    }
+
+    pub fn recorded_cancel_query_envs(&self) -> Vec<String> {
+        self.state.lock().expect("fake lock").cancel_query_envs.clone()
     }
 
     pub fn sample_authorized(dps_id: &str, nfse_number: &str, issued_at: Timestamp) -> AuthorizedNote {
@@ -238,6 +249,7 @@ impl NfseProvider for FakeNfseProvider {
     ) -> BoxFuture<'a, Result<QueryDpsOutcome, NfseTransportError>> {
         let mut state = self.state.lock().expect("fake lock");
         state.queries.push(request.dps_id.to_owned());
+        state.query_envs.push(request.environment.as_db().to_owned());
         let resp = state.query_queue.pop_front().unwrap_or(Ok(QueryDpsOutcome::NotFound));
         Box::pin(async move { resp })
     }
@@ -248,6 +260,7 @@ impl NfseProvider for FakeNfseProvider {
     ) -> BoxFuture<'a, Result<CancelNfseOutcome, NfseTransportError>> {
         let mut state = self.state.lock().expect("fake lock");
         state.cancels.push(RecordedCancel {
+            environment: request.environment.as_db().to_owned(),
             access_key: request.access_key.map(str::to_owned),
             nfse_number: request.nfse_number.map(str::to_owned),
             reason_code: request.reason_code.to_owned(),
@@ -277,6 +290,7 @@ impl NfseProvider for FakeNfseProvider {
                 .unwrap_or_default()
                 .to_owned(),
         );
+        state.cancel_query_envs.push(request.environment.as_db().to_owned());
         let resp = state
             .cancel_query_queue
             .pop_front()

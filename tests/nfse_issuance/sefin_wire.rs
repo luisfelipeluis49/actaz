@@ -227,7 +227,7 @@ async fn assert_sefin_edge_responses(provider: &SefinNacionalProvider, cert: &Lo
     assert!(matches!(emit_ok, EmitDpsOutcome::Authorized(n) if n.nfse_number.is_none()));
 }
 
-async fn spawn_scripted_sefin_server(
+pub(super) async fn spawn_scripted_sefin_server(
     ca_der: &[u8],
     ca_key_pem: &str,
     responses: Vec<(u16, String)>,
@@ -331,8 +331,10 @@ fn handle_mock_sefin_request(raw: &str) -> (String, String) {
         return (String::new(), json!({ "chaveAcesso": ACCESS_KEY }).to_string());
     }
     if first_line.starts_with("GET /API/SefinNacional/nfse/") && first_line.contains("/eventos ") {
-        let ev_b64 = gzip_base64_encode("<evento><infEvento><cStat>135</cStat><e101101/></infEvento></evento>")
-            .expect("gzip ev");
+        let ev_xml = format!(
+            "<evento><infEvento><chNFSe>{ACCESS_KEY}</chNFSe><cStat>135</cStat><e101101/></infEvento></evento>"
+        );
+        let ev_b64 = gzip_base64_encode(&ev_xml).expect("gzip ev");
         return (
             String::new(),
             json!({ "eventos": [{ "tipoEvento": "e101101", "eventoXmlGZipB64": ev_b64 }] }).to_string(),
