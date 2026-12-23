@@ -6,7 +6,8 @@ use crate::models::deadline_workflow::invalid;
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
 use super::errors::is_duplicate_rejection_code;
 use super::issuance_finalize::{
-    finalize_authorized, finalize_rejected, finalize_validated_only, mark_identity_conflict, mark_uncertain,
+    brt_datetime_parts, finalize_authorized, finalize_rejected, finalize_validated_only, mark_identity_conflict,
+    mark_uncertain,
 };
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
@@ -358,16 +359,6 @@ fn resolve_payload_iss_rate(configured: Option<i32>, iss_retained: bool) -> lara
 }
 
 pub(super) fn current_sao_paulo_iso() -> String {
-    let brt = laravel::time::tz::TimeZone::fixed(laravel::time::tz::offset(-3));
-    let sp = laravel::now().timestamp().to_zoned(brt);
-    let (date, time) = (sp.date(), sp.time());
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}-03:00",
-        date.year(),
-        date.month(),
-        date.day(),
-        time.hour(),
-        time.minute(),
-        time.second()
-    )
+    let (y, m, d, hh, mm, ss) = brt_datetime_parts(laravel::now().timestamp());
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}-03:00")
 }

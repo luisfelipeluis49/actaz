@@ -15,11 +15,38 @@ use crate::models::record_activity;
 use super::errors::explain_rejection;
 use super::provider::AuthorizedNote;
 
-/// Derives the `YYYY-MM-DD` fiscal issue date in Brasília time (`UTC-03:00`, permanently fixed
-/// since Decreto nº 9.772/2019 abolished DST) infallibly — never falls back to a literal date.
+/// Converts a UTC `Timestamp` to `(year, month, day, hour, minute, second)` in fixed Brasília
+/// time (`UTC-03:00`, permanently fixed since Decreto nº 9.772/2019 abolished DST), infallibly.
+pub(super) fn brt_datetime_parts(ts: laravel::time::Timestamp) -> (i32, u8, u8, u8, u8, u8) {
+    let secs = ts.as_second() - 3 * 3600;
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
+    if m <= 2 {
+        y += 1;
+    }
+    (
+        y as i32,
+        m,
+        d,
+        (sod / 3600) as u8,
+        ((sod % 3600) / 60) as u8,
+        (sod % 60) as u8,
+    )
+}
+
+/// Derives the `YYYY-MM-DD` fiscal issue date in Brasília time (`UTC-03:00`) infallibly — never falls back to a literal date.
 pub(super) fn issued_on_brt_date(ts: laravel::time::Timestamp) -> String {
-    let brt = laravel::time::tz::TimeZone::fixed(laravel::time::tz::offset(-3));
-    ts.to_zoned(brt).date().to_string()
+    let (y, m, d, _, _, _) = brt_datetime_parts(ts);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// Finalizes an authorized NFS-e with strict revision check (M1), syncing `invoices.nsfe_*` ONLY in
@@ -396,13 +423,16 @@ pub(super) async fn mark_identity_conflict(
     detail: &str,
 ) -> laravel::Result<()> {
     let enc_xml = crypt::encrypt_string(&note.xml)?;
+    let access_key = note.access_key.as_deref();
+    let nfse_number = note.nfse_number.as_deref();
+    let issued_at = note.issued_at;
     let guidance = "Confira no portal da NFS-e qual nota usou este número. Um administrador pode encerrar esta tentativa em conflito e configurar uma série exclusiva de DPS que nenhum outro sistema utilize antes de emitir novamente.";
     let updated = db::query!(
         "UPDATE nfse_documents
          SET status = 'incerta',
-             access_key = COALESCE({note.access_key.as_deref()}, access_key),
-             nfse_number = COALESCE({note.nfse_number.as_deref()}, nfse_number),
-             issued_at = COALESCE({note.issued_at}, issued_at),
+             access_key = COALESCE({access_key}, access_key),
+             nfse_number = COALESCE({nfse_number}, nfse_number),
+             issued_at = COALESCE({issued_at}, issued_at),
              authorized_xml_encrypted = {enc_xml},
              rejection_code = 'CONFLITO_NOTA',
              rejection_message = {detail}, rejection_guidance = {guidance},

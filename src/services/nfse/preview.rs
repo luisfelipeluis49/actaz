@@ -13,7 +13,7 @@ pub use super::preview_docs::{
     NfseDocumentSummary, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
     latest_test_documents_by_invoice,
 };
-pub(crate) use super::preview_docs::{latest_doc_for_invoice, latest_doc_for_invoice_env, load_doc_summary_by_id};
+pub(crate) use super::preview_docs::{latest_doc_for_invoice_env, load_doc_summary_by_id};
 use super::provider::TestModeCapability;
 use super::routing::{NfseProviderKind, ProviderRoute};
 use super::settings::{FirmNfseSettings, get_settings};
