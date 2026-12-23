@@ -7,7 +7,7 @@ use laravel::db::Transaction;
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_credential::{KIND_A1_PFX, STATUS_ACTIVE};
 use crate::models::filing_package::{STATUS_FILED, STATUS_SUBMITTING};
-use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_NORMAL};
+use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_NORMAL, LEVEL_SIGILOSO};
 use crate::services::court_filing::checklist::ConfirmedAttachmentInput;
 use crate::services::court_filing::mni_endpoints::{CourtInstance, mni_endpoint_entry_for_instance};
 use crate::services::court_filing::workflow_claim::load_attachment_rows;
@@ -20,6 +20,13 @@ pub(super) struct LockedCaseState {
     pub confidentiality_level: String,
     pub instance: Option<String>,
     pub phase: Option<String>,
+}
+
+impl LockedCaseState {
+    /// Single secrecy expression shared by confirmation hashing, claim verification, and MNI sends (#457).
+    pub(super) fn effective_sealed(&self) -> bool {
+        self.is_sealed || self.confidentiality_level == LEVEL_SIGILOSO
+    }
 }
 
 /// Lock order invariant across `court_filing`: whenever a transaction locks both `legal_cases`
@@ -206,10 +213,11 @@ async fn load_selected_credential_kind_tx(
 pub(super) struct ConfirmedAttachments {
     pub paired: Vec<(FilingPackageAttachment, String)>,
     pub inputs: Vec<ConfirmedAttachmentInput>,
+    pub had_missing_vault_doc: bool,
 }
 
 /// Loads all package attachments together with their CURRENT `vault_documents.confidentiality_level`
-/// inside the active transaction (#457). Fails when any non-recovery document was deleted or erased.
+/// inside the active transaction (#457). Fails when any non-manual/non-recovery document was deleted.
 pub(super) async fn load_confirmed_attachments_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -220,8 +228,10 @@ pub(super) async fn load_confirmed_attachments_tx(
     let levels = load_vault_confidentiality_map_tx(tx, firm_id, &rows).await?;
     let mut paired = Vec::with_capacity(rows.len());
     let mut inputs = Vec::with_capacity(rows.len());
+    let mut had_missing_vault_doc = false;
     for row in rows {
-        let level = resolve_doc_level(&levels, row.vault_document_id, allow_missing_vault_doc)?;
+        let (level, missing) = resolve_doc_level(&levels, row.vault_document_id, allow_missing_vault_doc)?;
+        had_missing_vault_doc |= missing;
         inputs.push(ConfirmedAttachmentInput {
             position: row.position,
             role: row.role.clone(),
@@ -231,19 +241,23 @@ pub(super) async fn load_confirmed_attachments_tx(
         });
         paired.push((row, level));
     }
-    Ok(ConfirmedAttachments { paired, inputs })
+    Ok(ConfirmedAttachments {
+        paired,
+        inputs,
+        had_missing_vault_doc,
+    })
 }
 
 fn resolve_doc_level(
     levels: &HashMap<i64, String>,
     vault_document_id: i64,
     allow_missing: bool,
-) -> laravel::Result<String> {
+) -> laravel::Result<(String, bool)> {
     if let Some(lvl) = levels.get(&vault_document_id) {
-        return Ok(lvl.clone());
+        return Ok((lvl.clone(), false));
     }
     if allow_missing {
-        return Ok(LEVEL_NORMAL.to_string());
+        return Ok((LEVEL_NORMAL.to_string(), true));
     }
     Err(invalid(
         "attachments",

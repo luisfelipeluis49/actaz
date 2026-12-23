@@ -13,7 +13,9 @@ use crate::models::{FilingCredential, Firm};
 use crate::services::court_filing::cloud_a3::CloudA3Signer;
 use crate::services::court_filing::credentials::{self, SecretBytes};
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
-use crate::services::court_filing::mni_endpoints::{CourtInstance, mni_endpoint_for_court_instance};
+use crate::services::court_filing::mni_endpoints::{
+    CourtInstance, mni_endpoint_entry_for_instance, mni_endpoint_for_court_instance,
+};
 use crate::services::court_filing::mni_schema::{
     MniManifestacaoRequest, build_entregar_manifestacao_soap, format_mni_datetime,
 };
@@ -87,6 +89,8 @@ pub enum MniTransportError {
     HandoffWithProtocol {
         code: &'static str,
         protocol_number: String,
+        protocol_unconfirmed: bool,
+        secondary_protocol: Option<String>,
     },
     /// Channel disabled before sending.
     Disabled,
@@ -206,17 +210,26 @@ impl PjeMniCourtFiler {
     }
 
     fn resolve_endpoint(&self, request: &FilingRequest) -> Result<&'static str, CourtFilerError> {
-        let instance = CourtInstance::parse(request.case_instance.as_deref());
-        if instance.is_none() {
+        let Some(instance) = CourtInstance::parse(request.case_instance.as_deref()) else {
             return Err(CourtFilerError::validation("instance_unknown"));
-        }
-        if request.case_phase.as_deref().map(str::trim) == Some("appeal") && instance == Some(CourtInstance::First) {
+        };
+        let on_appeal = request.case_phase.as_deref().map(str::trim) == Some("appeal");
+        if on_appeal && instance == CourtInstance::First {
             return Err(CourtFilerError::validation("case_on_appeal"));
+        }
+        if mni_endpoint_entry_for_instance(&request.court_code, instance).is_none() {
+            return Err(CourtFilerError::validation(
+                if on_appeal || instance != CourtInstance::First {
+                    "case_on_appeal"
+                } else {
+                    "instance_unsupported"
+                },
+            ));
         }
         if let Some(ep) = self.test_endpoint_override {
             return Ok(ep);
         }
-        mni_endpoint_for_court_instance(&request.court_code, instance)
+        mni_endpoint_for_court_instance(&request.court_code, Some(instance))
     }
 
     async fn execute_submit(&self, request: &FilingRequest) -> Result<FilingSubmissionResult, CourtFilerError> {
@@ -399,8 +412,11 @@ pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
         MniTransportError::ResponseTooLarge => CourtFilerError::handoff("court_reply_too_large"),
         MniTransportError::MissingProtocolNumber => CourtFilerError::handoff("missing_protocol_number"),
         MniTransportError::Fault(code) => CourtFilerError::handoff(code),
-        MniTransportError::HandoffWithProtocol { code, protocol_number } => {
-            CourtFilerError::handoff_with_protocol(code, protocol_number)
-        }
+        MniTransportError::HandoffWithProtocol {
+            code,
+            protocol_number,
+            protocol_unconfirmed,
+            secondary_protocol,
+        } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol),
     }
 }

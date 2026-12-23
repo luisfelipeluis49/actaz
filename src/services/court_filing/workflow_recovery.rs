@@ -1,25 +1,27 @@
-//! Recovery of stale `submitting` packages, late-reply recording, and court-check clearance (#436).
+//! Recovery of stale `submitting` packages and late-reply recording (#436, #457).
 
 use std::time::Duration;
 
 use laravel::db::{self, Transaction};
 use laravel::time::Timestamp;
-use serde::Serialize;
 use serde_json::json;
 
-use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
     ATTEMPT_STATUS_HANDOFF_REQUIRED, ATTEMPT_STATUS_SUBMITTED, STATUS_FILED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING,
 };
 use crate::models::{FilingAttempt, FilingPackage, LegalCase, User, record_activity};
 use crate::services::court_filing::FilingSubmissionResult;
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, log_package_event, protocol_sha256,
-    reject_submitting,
+    conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256,
 };
 use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 use crate::services::court_filing::workflow_storage::ReceiptStorage;
 use crate::services::court_filing::workflow_submit::SubmitOutcome;
+
+pub use crate::services::court_filing::workflow_court_check::{
+    UnresolvedCaseHandoff, find_unresolved_case_handoff, record_handoff_court_check,
+    record_handoff_court_check_with_reason,
+};
 
 /// Packages stuck in `submitting` longer than this threshold are moved to `handoff_required`.
 pub const STALE_SUBMITTING_MINUTES: i64 = 5;
@@ -29,118 +31,6 @@ const STALLED_ERROR_CODE: &str = "submitting_stalled_timeout";
 const LATE_REPLY_ERROR_CODE: &str = "late_reply_after_sweep";
 const LATE_REPLY_ALREADY_FILED_CODE: &str = "late_reply_on_filed_package";
 const LATE_REPLY_ALREADY_FILED_CONFIRMED_CODE: &str = "late_reply_confirmed_filed_protocol";
-
-#[derive(Clone, Debug, Serialize)]
-pub struct UnresolvedCaseHandoff {
-    pub package_id: i64,
-    pub status: String,
-    pub protocol_number: Option<String>,
-}
-
-/// Finds any other package on the same case (including a `cancelled` or `submitting` one)
-/// that blocks confirming or sending a new package until resolved.
-pub async fn find_unresolved_case_handoff(
-    firm_id: i64,
-    legal_case_id: i64,
-    exclude_package_id: i64,
-) -> laravel::Result<Option<UnresolvedCaseHandoff>> {
-    let blocking_state = (FilingPackage::handoff_requires_court_check.eq(true)
-        & FilingPackage::status.ne(STATUS_FILED))
-        | FilingPackage::status.eq(STATUS_SUBMITTING);
-    let row = FilingPackage::query()
-        .filter(
-            FilingPackage::firm_id.eq(firm_id)
-                & FilingPackage::legal_case_id.eq(legal_case_id)
-                & FilingPackage::id.ne(exclude_package_id)
-                & blocking_state,
-        )
-        .order_by(FilingPackage::updated_at.desc())
-        .order_by(FilingPackage::id.desc())
-        .first()
-        .await?;
-    Ok(row.map(|p| UnresolvedCaseHandoff {
-        package_id: p.id,
-        protocol_number: p.protocol_number_text(),
-        status: p.status,
-    }))
-}
-
-/// Records that a human lawyer checked the court portal after an unclear attempt and found no filing.
-/// Refuses when the court already returned a protocol number (in that case, upload the receipt).
-/// Allowed on `cancelled` flagged packages so the lawyer can unblock new packages for the same case.
-pub async fn record_handoff_court_check(
-    package: &FilingPackage,
-    actor: &User,
-    expected_revision: i64,
-    confirmed_absent: bool,
-) -> laravel::Result<FilingPackage> {
-    if !confirmed_absent {
-        return Err(invalid(
-            "confirmed_absent",
-            "Confirme que você conferiu no portal do tribunal e que o protocolo não consta nos autos.",
-        ));
-    }
-    db::transaction(async |tx| {
-        record_court_check_tx(tx, package.firm_id, package.id, actor.id, expected_revision).await
-    })
-    .await?;
-    log_package_event(
-        package.firm_id,
-        actor.id,
-        "filing_package.court_check_recorded",
-        package.id,
-        json!({ "checked_by_user_id": actor.id }),
-    )
-    .await?;
-    FilingPackage::find_or_fail(package.id).await
-}
-
-async fn record_court_check_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    package_id: i64,
-    actor_id: i64,
-    expected_revision: i64,
-) -> laravel::Result<()> {
-    let locked = lock_package(tx, firm_id, package_id).await?;
-    ensure_court_check_allowed(&locked, expected_revision)?;
-    tx.query(
-        "UPDATE filing_packages
-         SET handoff_requires_court_check = FALSE,
-             court_checked_by_user_id = $1,
-             court_checked_at = NOW(),
-             revision = revision + 1,
-             updated_at = NOW()
-         WHERE firm_id = $2 AND id = $3",
-    )
-    .bind(actor_id)
-    .bind(locked.firm_id)
-    .bind(locked.id)
-    .update()
-    .await?;
-    Ok(())
-}
-
-fn ensure_court_check_allowed(locked: &FilingPackage, expected_revision: i64) -> laravel::Result<()> {
-    if locked.status == STATUS_FILED {
-        return Err(invalid("status", "Este pacote já foi protocolado."));
-    }
-    reject_submitting(locked)?;
-    check_revision(locked, expected_revision)?;
-    if !locked.handoff_requires_court_check {
-        return Err(invalid(
-            "handoff",
-            "Este pacote não possui conferência pendente após envio inconclusivo.",
-        ));
-    }
-    if locked.protocol_number_encrypted.is_some() {
-        return Err(invalid(
-            "handoff",
-            "O tribunal já retornou um número de protocolo para este pacote. Não é possível declarar ausência de protocolo; confira no tribunal e registre o comprovante manualmente.",
-        ));
-    }
-    Ok(())
-}
 
 /// Moves every `filing_packages` row stuck in `submitting` with `updated_at <= cutoff` to
 /// `handoff_required`, locking rows with `FOR UPDATE SKIP LOCKED` so concurrent sweeps are safe.
@@ -282,6 +172,7 @@ pub(super) async fn record_late_reply(
                 package: final_pkg,
                 attempt,
                 error_code: LATE_REPLY_ERROR_CODE.to_string(),
+                secondary_protocol: None,
             })
         }
     }
@@ -320,7 +211,11 @@ async fn record_late_reply_tx(
     if locked.status == STATUS_FILED {
         return record_late_reply_on_filed_tx(tx, locked, actor_id, input).await;
     }
-    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain);
+    let conflict_sha = if locked.protocol_unconfirmed {
+        None
+    } else {
+        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain)
+    };
     let attempt = insert_attempt_returning(
         tx,
         locked.firm_id,
@@ -376,7 +271,11 @@ async fn record_late_reply_on_filed_tx(
     actor_id: i64,
     input: &LateReplyInput<'_>,
 ) -> laravel::Result<LateReplyTxResult> {
-    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain);
+    let conflict_sha = if locked.protocol_unconfirmed {
+        None
+    } else {
+        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain)
+    };
     let matches_existing = conflict_sha.is_none();
     let (attempt_status, error_code) = if matches_existing {
         (ATTEMPT_STATUS_SUBMITTED, LATE_REPLY_ALREADY_FILED_CONFIRMED_CODE)
@@ -444,7 +343,11 @@ async fn update_package_late_reply_tx(
              handoff_requires_court_check = TRUE,
              court_checked_by_user_id = NULL,
              court_checked_at = NULL,
-             protocol_number_encrypted = COALESCE(protocol_number_encrypted, $2),
+             protocol_number_encrypted = CASE
+                 WHEN protocol_unconfirmed THEN $2
+                 ELSE COALESCE(protocol_number_encrypted, $2)
+             END,
+             protocol_unconfirmed = FALSE,
              revision = revision + 1,
              updated_at = NOW()
          WHERE firm_id = $3 AND id = $4

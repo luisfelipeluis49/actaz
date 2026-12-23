@@ -182,17 +182,26 @@ const bot = {
         'O envio anterior não teve confirmação conclusiva: confira no tribunal antes de protocolar de novo.',
     submittingTitle: 'Protocolo em andamento',
     submittingDescription:
-        'O envio está em andamento. Aguarde a conclusão e confira no tribunal antes de protocolar de novo.',
+        'O envio está em andamento. Esta página atualiza automaticamente; se o envio travar, o status será atualizado em até cerca de 5 minutos. Confira no tribunal antes de protocolar de novo.',
     courtCheckBlocked:
         'Houve tentativa anterior sem confirmação conclusiva. Confira no tribunal antes de protocolar de novo e registre que o protocolo não consta nos autos para liberar novo envio automático.',
     protocolAlreadyReturned: (protocol: string, hasReceiptForm: boolean) =>
         hasReceiptForm
             ? `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo e registre o comprovante abaixo; não é possível declarar ausência de protocolo.`
             : `O tribunal retornou o protocolo ${protocol}. Confira no tribunal antes de protocolar de novo; não é possível declarar ausência de protocolo.`,
+    protocolUnconfirmedNotice: (protocol: string, hasReceiptForm: boolean) =>
+        hasReceiptForm
+            ? `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos: registre o comprovante abaixo com o número efetivo encontrado no tribunal ou informe uma justificativa por escrito para descartar este número e declarar que o protocolo não consta.`
+            : `A resposta do tribunal foi inconclusiva e citou o número ${protocol} (não confirmado). Confira nos autos antes de protocolar de novo ou informe uma justificativa por escrito para descartar este número e declarar que o protocolo não consta.`,
     caseUnresolvedHandoff:
         'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal: confira no tribunal antes de protocolar de novo.',
     courtCheckLabel: 'Confirmo que conferi os autos no portal do tribunal e o protocolo não consta',
     courtCheckRequired: 'Marque a confirmação de que conferiu no tribunal antes de registrar.',
+    courtCheckReasonLabel: 'Justificativa para descartar o número não confirmado',
+    courtCheckReasonHint:
+        'Obrigatório quando o tribunal citou um número em resposta inconclusiva (5 a 500 caracteres).',
+    courtCheckReasonRequired:
+        'Informe a justificativa por escrito (entre 5 e 500 caracteres) para descartar o número não confirmado.',
     courtCheckSubmit: 'Registrar conferência no tribunal',
     channels: 'Canais disponíveis',
     channel: 'Canal',

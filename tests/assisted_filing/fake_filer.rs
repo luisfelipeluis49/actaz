@@ -22,6 +22,7 @@ async fn fake_court_filer_supports_handoff_and_submitted_outcomes(_app: Applicat
         attempt: filed_attempt,
         filing_proof_id,
         receipt_vault_document_id,
+        ..
     } = outcome
     else {
         panic!("expected Filed");
@@ -48,6 +49,7 @@ async fn run_handoff_step(fx: &super::FilingFixture, confirmed: &FilingPackage) 
         package: handed,
         attempt,
         error_code,
+        ..
     } = outcome
     else {
         panic!("expected HandoffRequired");

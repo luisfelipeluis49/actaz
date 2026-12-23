@@ -75,6 +75,7 @@ export interface UnresolvedCaseHandoff {
     package_id: number;
     status: string;
     protocol_number: string | null;
+    protocol_unconfirmed?: boolean;
 }
 
 export interface PackageDetail {
@@ -82,6 +83,8 @@ export interface PackageDetail {
     legal_case_id: number;
     case_title: string;
     case_is_sealed: boolean;
+    case_instance?: string | null;
+    case_instance_label?: string;
     deadline_id: number | null;
     title: string;
     cnj_number: string;
@@ -111,6 +114,7 @@ export interface PackageDetail {
     filed_by_name: string | null;
     filed_at: string | null;
     protocol_number: string | null;
+    protocol_unconfirmed?: boolean;
     filing_proof_id: number | null;
     receipt_vault_document_id: number | null;
     receipt_download_url: string | null;

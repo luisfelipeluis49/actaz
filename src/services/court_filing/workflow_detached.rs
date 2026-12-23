@@ -83,8 +83,20 @@ pub async fn submit_filing_detached_with_storage(
             return Err(err);
         }
     };
-    rx.await
-        .map_err(|_| laravel::abort_with(500, "A tarefa de protocolo foi interrompida inesperadamente."))?
+    await_detached_outcome(revert.1, rx).await
+}
+
+pub async fn await_detached_outcome(
+    package_id: i64,
+    rx: tokio::sync::oneshot::Receiver<laravel::Result<SubmitOutcome>>,
+) -> laravel::Result<SubmitOutcome> {
+    rx.await.map_err(|_| {
+        tracing::error!(package_id, "detached court filing task panicked");
+        laravel::abort_with(
+            500,
+            "A tarefa de protocolo foi interrompida inesperadamente. A petição pode ter sido protocolada no tribunal; confira nos autos antes de tentar enviar novamente.",
+        )
+    })?
 }
 
 fn launch_detached_submission(
@@ -96,6 +108,7 @@ fn launch_detached_submission(
     config: DetachedStorageConfig,
 ) -> laravel::Result<tokio::sync::oneshot::Receiver<laravel::Result<SubmitOutcome>>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
+    let package_id = package.id;
     let work = async move {
         let out = run_claimed_submission(
             &package,
@@ -108,20 +121,29 @@ fn launch_detached_submission(
             config.storage.as_ref(),
         )
         .await;
-        let _ = tx.send(out);
+        let failed = out.is_err();
+        let receiver_dropped = tx.send(out).is_err();
+        if failed {
+            tracing::error!(package_id, receiver_dropped, "detached court filing failed");
+        }
     };
-    spawn_disconnect_safe(work)?;
+    spawn_disconnect_safe_with_mode(laravel::foundation::host().is_some(), work)?;
     Ok(rx)
 }
 
-fn spawn_disconnect_safe(future: impl std::future::Future<Output = ()> + Send + 'static) -> laravel::Result<()> {
-    if laravel::foundation::host().is_some() {
+/// Spawns a disconnect-safe task using `laravel::task::background` in production hosts (so
+/// graceful shutdown waits for in-flight court calls) or `laravel::task::spawn` in tests.
+pub fn spawn_disconnect_safe_with_mode(
+    use_background: bool,
+    future: impl std::future::Future<Output = ()> + Send + 'static,
+) -> laravel::Result<()> {
+    if use_background {
         laravel::task::background(async move {
             future.await;
             Ok(())
         })?;
         return Ok(());
     }
-    let _ = laravel::task::spawn(future);
+    drop(laravel::task::spawn(future));
     Ok(())
 }

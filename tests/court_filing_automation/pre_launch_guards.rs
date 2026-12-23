@@ -7,12 +7,12 @@
 
 use std::sync::Arc;
 
-use app::models::{FilingCredential, FilingPackage, Firm, LEVEL_SIGILOSO};
+use app::models::{FilingCredential, FilingPackage, Firm, LEVEL_NORMAL, LEVEL_SIGILOSO, LegalCase};
 use app::services::court_filing::{
-    AttachDocumentInput, ChannelCapabilities, ChannelCapabilitySource, CourtFilingRateLimiter, CreatePackageInput,
-    DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, IcpBrasilA1CertificateProvider, LiveMniTransport,
-    MAX_MNI_RESPONSE_BYTES, PjeMniCourtFiler, SubmitOutcome, attach_document, confirm_package, create_package,
-    credentials, run_preflight, submit_filing,
+    AttachDocumentInput, ChannelCapabilities, ChannelCapabilitySource, CourtFiler, CourtFilingRateLimiter,
+    CreatePackageInput, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FilingRequest,
+    IcpBrasilA1CertificateProvider, LiveMniTransport, MAX_MNI_RESPONSE_BYTES, PjeMniCourtFiler, SubmitOutcome,
+    attach_document, confirm_package, create_package, credentials, run_preflight, submit_filing,
 };
 use app::services::vault::{self, NewDocument};
 use base64::Engine;
@@ -59,7 +59,7 @@ async fn petition_sent_first_with_linked_attachments_pem_newlines_and_clean_xml(
             .status(200)
             .body(mni_success_xml("MNI-ORDER-01", &minimal_pdf())),
     );
-    let filer = build_real_a1_filer(fx.lawyer.id, a1.id);
+    let filer = build_filer(fx.lawyer.id, a1.id, Arc::new(IcpBrasilA1CertificateProvider));
     let out = submit_filing(&confirmed, &fx.legal_case, &fx.lawyer, confirmed.revision, None, &filer).await?;
     assert!(matches!(out, SubmitOutcome::Filed { .. }));
 
@@ -149,29 +149,51 @@ async fn assert_case_secrecy_change_refused(fx: &AutoFilingFixture, filer: &PjeM
     Ok(())
 }
 
+/// Attaches a normal document while the case is STILL UNSEALED (so `sealed_label_encrypted` is
+/// `None`), seals the case in DB before confirm, then passes a stale `is_sealed = false` struct
+/// to `submit_filing` — proving the claim reads fresh `legal_cases.is_sealed` from DB.
 async fn assert_fresh_sealed_case_read_inside_claim(
     fx: &AutoFilingFixture,
     filer: &PjeMniCourtFiler,
 ) -> laravel::Result<()> {
-    let fx3 = fixture_with_new_case(fx, true).await?;
-    let pkg = prepare_confirmed_package(&fx3, &fx3.lawyer, "Pacote Sigilo Fresco").await?;
+    let (fx3, confirmed) = prepare_sealed_after_attach_package(fx).await?;
     let mut stale_case = fx3.legal_case.clone();
     stale_case.is_sealed = false;
     let http = client::fake().with(
         MOCK_HTTPS_MNI,
         client::response()
             .status(200)
-            .body(mni_success_xml("MNI-SEALED-FRESH", &minimal_pdf())),
+            .body(mni_success_xml("MNI-SEALED-FRESH-1", &minimal_pdf())),
     );
-    let out = submit_filing(&pkg, &stale_case, &fx3.lawyer, pkg.revision, None, filer).await?;
+    let out = submit_filing(&confirmed, &stale_case, &fx3.lawyer, confirmed.revision, None, filer).await?;
     assert!(matches!(out, SubmitOutcome::Filed { .. }));
     let recorded = http.recorded();
     let xml = std::str::from_utf8(recorded[0].0.body()).expect("utf8");
     assert!(
         xml.contains("nivelSigilo=\"1\""),
-        "must read fresh is_sealed inside claim"
+        "must read fresh is_sealed inside claim even when attachment has no sealed_label_encrypted"
     );
     Ok(())
+}
+
+async fn prepare_sealed_after_attach_package(
+    fx: &AutoFilingFixture,
+) -> laravel::Result<(AutoFilingFixture, FilingPackage)> {
+    let fx3 = fixture_with_new_case(fx, false).await?;
+    let doc = store_doc(&fx3, "Petição Normal", "petition", &minimal_pdf()).await?;
+    let pkg = create_manifestacao(&fx3, "manifestacao").await?;
+    let input = AttachDocumentInput {
+        vault_document_id: doc.id,
+        role: "petition".to_string(),
+        label: None,
+    };
+    attach_document(&pkg, &fx3.legal_case, &fx3.lawyer, input).await?;
+    db::query!("UPDATE legal_cases SET is_sealed = TRUE WHERE firm_id = {fx3.firm.id} AND id = {fx3.legal_case.id}")
+        .update()
+        .await?;
+    let ready = run_preflight(&pkg, &fx3.lawyer).await?;
+    let confirmed = confirm_package(&ready, &fx3.lawyer, ready.revision, true, None).await?;
+    Ok((fx3, confirmed))
 }
 
 #[laravel::test]
@@ -246,7 +268,57 @@ async fn assert_target_refused(
     let resp = post_bot(app, &cfx.lawyer, confirmed.id, cred_id, confirmed.revision).await;
     resp.assert_status(422);
     assert!(resp.text().contains(expected_field));
+    assert_target_refused_directly(&cfx, &confirmed, cred_id, kind, instance, phase, expected_reason).await
+}
+
+async fn assert_target_refused_directly(
+    cfx: &AutoFilingFixture,
+    confirmed: &FilingPackage,
+    cred_id: i64,
+    kind: &str,
+    instance: Option<&str>,
+    phase: Option<&str>,
+    expected_reason: &str,
+) -> laravel::Result<()> {
+    let filer = build_mock_filer(cfx.lawyer.id, cred_id);
+    let fresh_case = LegalCase::find_or_fail(cfx.legal_case.id).await?;
+    let http = client::fake().with("*", 200);
+    assert!(
+        submit_filing(confirmed, &fresh_case, &cfx.lawyer, confirmed.revision, None, &filer)
+            .await
+            .is_err(),
+        "claim transaction must directly refuse {expected_reason}"
+    );
+    let raw_req = raw_target_request(cfx, confirmed.id, kind, instance, phase);
+    let filer_err = filer.submit(&raw_req).await.err().expect("filer must directly refuse");
+    assert_eq!(filer_err.code, expected_reason);
+    http.assert_nothing_sent();
     Ok(())
+}
+
+fn raw_target_request(
+    fx: &AutoFilingFixture,
+    package_id: i64,
+    kind: &str,
+    instance: Option<&str>,
+    phase: Option<&str>,
+) -> FilingRequest {
+    FilingRequest {
+        firm_id: fx.firm.id,
+        package_id,
+        case_is_sealed: false,
+        case_confidentiality_level: LEVEL_NORMAL.to_string(),
+        case_instance: instance.map(str::to_string),
+        case_phase: phase.map(str::to_string),
+        cnj_digits: "00012343220235020001".to_string(),
+        court_code: "5.02".to_string(),
+        court_system: "pje".to_string(),
+        petition_kind: kind.to_string(),
+        confirmation_sha256: "0".repeat(64),
+        confirmed_by_user_id: fx.lawyer.id,
+        attachments: Vec::new(),
+        manual_receipt: None,
+    }
 }
 
 async fn enroll_real_ecpf(firm: &Firm, lawyer: &app::models::User) -> laravel::Result<FilingCredential> {
@@ -377,8 +449,11 @@ async fn store_doc(
     .await
 }
 
-fn build_real_a1_filer(user_id: i64, cred_id: i64) -> PjeMniCourtFiler {
-    let cert_provider = Arc::new(IcpBrasilA1CertificateProvider);
+fn build_filer(
+    user_id: i64,
+    cred_id: i64,
+    cert_provider: Arc<dyn app::services::court_filing::MniCertificateProvider>,
+) -> PjeMniCourtFiler {
     let transport = Arc::new(LiveMniTransport::for_mock_https_test(
         MOCK_HTTPS_MNI,
         cert_provider.clone(),
@@ -389,28 +464,14 @@ fn build_real_a1_filer(user_id: i64, cred_id: i64) -> PjeMniCourtFiler {
         Some(cred_id),
         transport,
         Arc::new(DisabledCloudA3Signer),
-        limiter(),
+        Arc::new(CourtFilingRateLimiter::new(20, 60_000, Arc::new(FakeClock::new(100)))),
     )
     .with_cert_provider(cert_provider)
     .with_test_endpoint(MOCK_HTTPS_MNI)
 }
 
 fn build_mock_filer(user_id: i64, cred_id: i64) -> PjeMniCourtFiler {
-    let cert_provider = Arc::new(FakeMniCertificateProvider::default());
-    let transport = Arc::new(LiveMniTransport::for_mock_https_test(
-        MOCK_HTTPS_MNI,
-        cert_provider.clone(),
-        MAX_MNI_RESPONSE_BYTES,
-    ));
-    PjeMniCourtFiler::new(
-        user_id,
-        Some(cred_id),
-        transport,
-        Arc::new(DisabledCloudA3Signer),
-        limiter(),
-    )
-    .with_cert_provider(cert_provider)
-    .with_test_endpoint(MOCK_HTTPS_MNI)
+    build_filer(user_id, cred_id, Arc::new(FakeMniCertificateProvider::default()))
 }
 
 fn mni_success_xml(protocol: &str, receipt_pdf: &[u8]) -> String {
@@ -430,8 +491,4 @@ fn mni_success_xml(protocol: &str, receipt_pdf: &[u8]) -> String {
          </ser:entregarManifestacaoProcessualResposta>\
          </soapenv:Body></soapenv:Envelope>"
     )
-}
-
-fn limiter() -> Arc<CourtFilingRateLimiter> {
-    Arc::new(CourtFilingRateLimiter::new(20, 60_000, Arc::new(FakeClock::new(100))))
 }

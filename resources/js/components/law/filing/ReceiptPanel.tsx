@@ -22,7 +22,7 @@ const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 function useReceiptForm(pkg: PackageDetail) {
     const form = useForm<ReceiptData>({
         revision: String(pkg.revision),
-        protocol_number: pkg.protocol_number ?? '',
+        protocol_number: pkg.protocol_unconfirmed ? '' : (pkg.protocol_number ?? ''),
         filed_at: '',
         receipt: null,
     });
@@ -146,7 +146,9 @@ function Pending({
     if (pkg.status !== 'filed' && pkg.protocol_number) {
         return (
             <Notice tone="warning" data-filing="handoff-protocol">
-                {t.receipt.savedProtocolNotice(pkg.protocol_number, hasReceiptForm)}
+                {pkg.protocol_unconfirmed
+                    ? t.receipt.unconfirmedProtocolNotice(pkg.protocol_number, hasReceiptForm)
+                    : t.receipt.savedProtocolNotice(pkg.protocol_number, hasReceiptForm)}
             </Notice>
         );
     }

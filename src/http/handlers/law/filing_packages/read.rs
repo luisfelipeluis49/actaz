@@ -56,6 +56,7 @@ struct PackageAuditFields {
     filed_by_name: Option<String>,
     filed_at: Option<Timestamp>,
     protocol_number: Option<String>,
+    protocol_unconfirmed: bool,
     filing_proof_id: Option<i64>,
     receipt_vault_document_id: Option<i64>,
     receipt_download_url: Option<String>,
@@ -75,6 +76,8 @@ struct PackageDetailView {
     legal_case_id: i64,
     case_title: String,
     case_is_sealed: bool,
+    case_instance: Option<String>,
+    case_instance_label: &'static str,
     deadline_id: Option<i64>,
     title: String,
     cnj_number: String,
@@ -291,6 +294,8 @@ fn assemble_detail_view(
         legal_case_id: pkg.legal_case_id,
         case_title: legal_case.text().title,
         case_is_sealed: legal_case.is_sealed,
+        case_instance: legal_case.instance.clone(),
+        case_instance_label: case_instance_label(legal_case.instance.as_deref()),
         deadline_id: pkg.deadline_id,
         title: meta.title,
         cnj_number: meta.cnj_number,
@@ -331,6 +336,7 @@ fn build_audit_fields(
         filed_by_name: lookup(pkg.filed_by_user_id),
         filed_at: pkg.filed_at,
         protocol_number: pkg.protocol_number_text(),
+        protocol_unconfirmed: pkg.protocol_unconfirmed,
         filing_proof_id: pkg.filing_proof_id,
         receipt_vault_document_id: pkg.receipt_vault_document_id,
         receipt_download_url: receipt_download_url(pkg),
@@ -342,6 +348,15 @@ fn build_audit_fields(
         revision: pkg.revision,
         created_at: pkg.created_at,
         updated_at: pkg.updated_at,
+    }
+}
+
+fn case_instance_label(instance: Option<&str>) -> &'static str {
+    match instance.map(str::trim) {
+        Some("first") => "1º grau",
+        Some("second") => "2º grau",
+        Some("superior") => "Tribunal superior",
+        _ => "Não informada",
     }
 }
 

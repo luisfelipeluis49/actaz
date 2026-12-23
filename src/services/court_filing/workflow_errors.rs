@@ -10,7 +10,7 @@ use crate::models::filing_package::{
 use crate::models::{FilingAttempt, FilingPackage, User};
 use crate::services::court_filing::CourtFilerError;
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, reject_terminal,
+    check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256, reject_terminal,
 };
 use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 use crate::services::court_filing::workflow_submit::SubmitOutcome;
@@ -21,6 +21,8 @@ pub(super) struct ErrorAttemptCtx<'a> {
     pub channel: &'static str,
     pub protocol_plain: Option<&'a str>,
     pub protocol_encrypted: Option<&'a str>,
+    pub protocol_unconfirmed: bool,
+    pub secondary_protocol_plain: Option<&'a str>,
 }
 
 pub(super) async fn revert_submitting_status(
@@ -66,6 +68,7 @@ pub(super) async fn handle_filer_error(
             package: updated_pkg,
             attempt,
             error_code,
+            secondary_protocol: err.secondary_protocol,
         });
     }
     Ok(SubmitOutcome::Failed {
@@ -106,7 +109,8 @@ async fn record_error_attempt_tx(
     .await?;
     let conflict_sha = ctx
         .protocol_plain
-        .and_then(|plain| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), plain));
+        .and_then(|plain| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), plain))
+        .or_else(|| ctx.secondary_protocol_plain.map(protocol_sha256));
     let updated = update_package_after_error_tx(tx, &locked, ctx, err.handoff_required).await?;
     log_error_activity_tx(tx, &updated, actor_id, attempt.id, ctx, err, conflict_sha).await?;
     Ok((updated, attempt))
@@ -137,6 +141,7 @@ async fn log_error_activity_tx(
             "attempt_id": attempt_id,
             "channel": ctx.channel,
             "error_code": err.code,
+            "protocol_unconfirmed": ctx.protocol_unconfirmed && ctx.protocol_encrypted.is_some(),
             "second_protocol_sha256": second_protocol_sha256,
         }),
     )
@@ -153,7 +158,14 @@ async fn update_package_after_error_tx(
         return Ok(locked.clone());
     }
     if handoff_required {
-        return flag_handoff_keeping_protocol_tx(tx, locked.firm_id, locked.id, ctx.protocol_encrypted).await;
+        return flag_handoff_keeping_protocol_tx(
+            tx,
+            locked.firm_id,
+            locked.id,
+            ctx.protocol_encrypted,
+            ctx.protocol_unconfirmed,
+        )
+        .await;
     }
     tx.query(
         "UPDATE filing_packages
@@ -171,11 +183,15 @@ async fn update_package_after_error_tx(
     .ok_or_else(|| laravel::abort(500))
 }
 
+/// Marks the package `handoff_required` while preserving any already-saved confirmed protocol.
+/// An incoming confirmed protocol upgrades an unconfirmed candidate; an incoming unconfirmed
+/// protocol is stored only when the package has no protocol yet.
 async fn flag_handoff_keeping_protocol_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     package_id: i64,
     protocol_encrypted: Option<&str>,
+    protocol_unconfirmed: bool,
 ) -> laravel::Result<FilingPackage> {
     tx.query(
         "UPDATE filing_packages
@@ -183,14 +199,24 @@ async fn flag_handoff_keeping_protocol_tx(
              handoff_requires_court_check = TRUE,
              court_checked_by_user_id = NULL,
              court_checked_at = NULL,
-             protocol_number_encrypted = COALESCE(protocol_number_encrypted, $2),
+             protocol_number_encrypted = CASE
+                 WHEN protocol_number_encrypted IS NULL THEN $2::text
+                 WHEN protocol_unconfirmed = TRUE AND $2::text IS NOT NULL AND $3 = FALSE THEN $2::text
+                 ELSE protocol_number_encrypted
+             END,
+             protocol_unconfirmed = CASE
+                 WHEN protocol_number_encrypted IS NULL THEN ($2::text IS NOT NULL AND $3)
+                 WHEN protocol_unconfirmed = TRUE AND $2::text IS NOT NULL AND $3 = FALSE THEN FALSE
+                 ELSE protocol_unconfirmed
+             END,
              revision = revision + 1,
              updated_at = NOW()
-         WHERE firm_id = $3 AND id = $4
+         WHERE firm_id = $4 AND id = $5
          RETURNING *",
     )
     .bind(STATUS_HANDOFF_REQUIRED)
     .bind(protocol_encrypted)
+    .bind(protocol_unconfirmed)
     .bind(firm_id)
     .bind(package_id)
     .select_as::<FilingPackage>()

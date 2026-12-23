@@ -119,6 +119,7 @@ fn check_manifest_and_limits(request: &FilingRequest) -> Result<(), CourtFilerEr
         &request.petition_kind,
         request.case_is_sealed,
         &request.case_confidentiality_level,
+        request.case_instance.as_deref(),
         &confirmed_inputs,
     );
     if manifest != request.confirmation_sha256 {
