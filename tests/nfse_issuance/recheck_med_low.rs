@@ -399,7 +399,7 @@ fn sample_danfse_view() -> DanfseView {
         environment: NfseEnvironment::Producao,
         status: "autorizada".to_owned(),
         nfse_number: "20260001".to_owned(),
-        access_key: "35503082211222333000181000000000100126120000000010".to_owned(),
+        access_key: "355030822112223330001810000000001001261200000A7K00".to_owned(),
         dps_id: "DPS355030821122233300018100001000000000000001".to_owned(),
         issued_on_br: "22/12/2026".to_owned(),
         competence_br: "12/2026".to_owned(),

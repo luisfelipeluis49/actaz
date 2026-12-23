@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use app::services::nfse::note_verify::{ExpectedNoteIdentity, verify_authorized_note_matches_doc};
-use app::services::nfse::xml::{DpsPayload, TakerData, build_dps_id, build_dps_xml};
+use app::services::nfse::xml::build_dps_id;
 use app::services::nfse::{
     self, EmitDpsOutcome, FakeNfseProvider, NfseEnvironment, NfseTransportError, install_test_provider_for_firm,
 };
@@ -175,9 +175,11 @@ async fn assert_note_xml_date(
     Ok(())
 }
 
+/// Layout 1.02 takes the alphanumeric CNPJ (`TSCNPJ`, `TSIdDPS`), and no letter is ever dropped.
 #[laravel::test]
-async fn f1_alphanumeric_cnpj_refused_in_preview_and_xml_never_shortened(_app: Application) -> laravel::Result<()> {
-    assert!(build_dps_id("3550308", ALPHANUM_CNPJ, "00001", 1).is_err());
+async fn f1_alphanumeric_cnpj_reaches_the_note_with_all_its_letters(_app: Application) -> laravel::Result<()> {
+    let dps_id = build_dps_id("3550308", ALPHANUM_CNPJ, "00001", 1).expect("dps id");
+    assert_eq!(dps_id, format!("DPS35503082{ALPHANUM_CNPJ}00001000000000000001"));
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
     let contact_id = db::query!("SELECT client_contact_id FROM invoices WHERE id = {fx.invoice_id}")
         .scalar::<i64>()
@@ -185,57 +187,14 @@ async fn f1_alphanumeric_cnpj_refused_in_preview_and_xml_never_shortened(_app: A
         .expect("contact");
     let member_id = crate::common::finance::member_id(fx.firm.id, fx.admin.id).await?;
     payments::save_payer_document(fx.firm.id, contact_id, "cnpj", ALPHANUM_CNPJ, member_id, fx.admin.id).await?;
-
-    let p_taker = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(!p_taker.can_issue && p_taker.blocking_issues.iter().any(|m| m.contains("alfanumérico")));
-
-    payments::save_payer_document(fx.firm.id, contact_id, "cnpj", TAKER_CNPJ, member_id, fx.admin.id).await?;
-    let mut alpha_issuer = sao_paulo_simples_settings();
-    alpha_issuer.cnpj = Some(ALPHANUM_CNPJ.to_owned());
-    nfse::save_settings(&fx.firm, &fx.admin, alpha_issuer).await?;
-    let p_issuer = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(!p_issuer.can_issue && p_issuer.blocking_issues.iter().any(|m| m.contains("alfanumérico")));
-
-    assert_xml_builder_refuses_alphanum();
+    let fake = FakeNfseProvider::new();
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
+    nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
+    let sent = fake.recorded_emits().remove(0).signed_xml;
+    assert!(sent.contains(&format!("<toma><CNPJ>{ALPHANUM_CNPJ}</CNPJ>")), "{sent}");
+    super::routing_and_xsd::assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &sent);
     assert_note_verify_preserves_alphanum_letters();
     Ok(())
-}
-
-fn assert_xml_builder_refuses_alphanum() {
-    let payload = DpsPayload {
-        environment: NfseEnvironment::Homologacao,
-        issued_at_iso: "2026-12-22T14:30:00-03:00".to_owned(),
-        competence_date: "2026-12-01".to_owned(),
-        dps_series: "00001".to_owned(),
-        dps_number: 1,
-        dps_id: "DPS355030821122233300018100001000000000000001".to_owned(),
-        municipality_ibge: "3550308".to_owned(),
-        issuer_cnpj: TEST_CNPJ.to_owned(),
-        municipal_registration: None,
-        op_simp_nac: "3".to_owned(),
-        reg_ap_trib_sn: Some("1".to_owned()),
-        reg_esp_trib: "0".to_owned(),
-        taker: Some(TakerData {
-            document_kind: "cnpj".to_owned(),
-            document_digits: ALPHANUM_CNPJ.to_owned(),
-            name: "Cliente Alfa".to_owned(),
-            email: None,
-            address: None,
-            personal_use: None,
-        }),
-        national_service_code: "171401".to_owned(),
-        municipal_service_code: None,
-        nbs_code: None,
-        ibscbs: None,
-        public_body_payer: false,
-        service_description: "Servicos".to_owned(),
-        service_gross_cents: 100_000,
-        iss_retained: false,
-        iss_rate_bps: None,
-        irrf_cents: 0,
-        csrf_cents: 0,
-    };
-    assert!(build_dps_xml(&payload).is_err());
 }
 
 fn assert_note_verify_preserves_alphanum_letters() {

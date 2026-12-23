@@ -1,4 +1,4 @@
-//! Sistema Nacional NFS-e (Sefin Nacional v1.01) REST + mTLS provider implementation (#439, ADR 0086).
+//! Sistema Nacional NFS-e (Sefin Nacional, layout 1.02) REST + mTLS provider implementation (#439, #459, ADR 0086).
 
 use std::time::Duration;
 
@@ -33,8 +33,11 @@ use super::xml::{
     gzip_base64_encode,
 };
 
+/// Restricted production has one address, and its published schema is 1.02.
 pub const SEFIN_HOMOLOGACAO_BASE_URL: &str = "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional";
-pub const SEFIN_PRODUCAO_BASE_URL: &str = "https://sefin.nfse.gov.br/SefinNacional";
+/// Production receives layout 1.02 at `/v2`; `/SefinNacional` is the old layout 1.01. The contributor manual only
+/// describes the paths under the old address, so their use under `/v2` is still unproven (ADR 0086).
+pub const SEFIN_PRODUCAO_BASE_URL: &str = "https://sefin.nfse.gov.br/v2";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Sefin Nacional API client (REST/JSON over rustls mTLS).

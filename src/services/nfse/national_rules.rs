@@ -3,7 +3,6 @@
 
 use super::contract::{EmissionCheck, ProviderTexts, SettingsIssue, StateText};
 use super::settings::FirmNfseSettings;
-use super::xml::is_numeric_cnpj;
 
 pub(super) const NATIONAL_TEXTS: ProviderTexts = ProviderTexts {
     duplicate_document: "A autoridade informou que este identificador já existe. Consulte o resultado para recuperar a nota.",
@@ -34,7 +33,6 @@ pub(super) fn national_settings_issues(_settings: &FirmNfseSettings) -> Vec<Sett
 
 pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String> {
     let mut issues = Vec::new();
-    check_numeric_tax_ids(check, &mut issues);
     if check
         .settings
         .national_service_code
@@ -45,25 +43,6 @@ pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String>
     }
     check_non_simples_ibscbs(check, &mut issues);
     issues
-}
-
-fn check_numeric_tax_ids(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    let firm_cnpj = check.settings.cnpj.as_deref().filter(|v| !v.is_empty());
-    if firm_cnpj.is_some_and(|cnpj| !is_numeric_cnpj(cnpj)) {
-        issues.push(
-            "O CNPJ alfanumérico do escritório ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
-                .to_owned(),
-        );
-    }
-    if check
-        .taker
-        .is_some_and(|t| t.document_kind == "cnpj" && !is_numeric_cnpj(&t.document_digits))
-    {
-        issues.push(
-            "O CNPJ alfanumérico do cliente (tomador) ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
-                .to_owned(),
-        );
-    }
 }
 
 /// IBS/CBS rules in force for firms outside Simples Nacional (LC 214/2025, NT 007/009, Anexo I; H8).

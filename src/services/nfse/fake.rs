@@ -248,18 +248,18 @@ impl FakeNfseProvider {
             "{:0>13}",
             nfse_number.chars().filter(char::is_ascii_digit).collect::<String>()
         );
-        let access_key = format!("355030822{issuer_cnpj}{num_pad}26120000000010");
+        let access_key = format!("355030822{issuer_cnpj}{num_pad}2612000010A7K0");
         let v_serv = format_cents_decimal(gross_cents);
         let taker_tag = if taker_doc.len() == 11 { "CPF" } else { "CNPJ" };
         let tp_amb = environment.tp_amb();
         let dh_tag = dh_proc.map(|v| format!("<dhProc>{v}</dhProc>")).unwrap_or_default();
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
+<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.02\">\
 <infNFSe Id=\"NFS{access_key}\"><nNFSe>{nfse_number}</nNFSe>{dh_tag}\
 <emit><CNPJ>{issuer_cnpj}</CNPJ><xNome>Escritorio Modelo</xNome></emit>\
 <valores><vLiq>{v_serv}</vLiq></valores>\
-<DPS versao=\"1.01\"><infDPS Id=\"{dps_id}\"><tpAmb>{tp_amb}</tpAmb><dCompet>2026-12-01</dCompet>\
+<DPS versao=\"1.02\"><infDPS Id=\"{dps_id}\"><tpAmb>{tp_amb}</tpAmb><dCompet>2026-12-01</dCompet>\
 <cLocEmi>3550308</cLocEmi><prest><CNPJ>{issuer_cnpj}</CNPJ><regTrib><opSimpNac>3</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>\
 <toma><{taker_tag}>{taker_doc}</{taker_tag}><xNome>Cliente Modelo Ltda</xNome></toma>\
 <serv><cServ><cTribNac>171401</cTribNac><xDescServ>Servicos advocaticios</xDescServ></cServ></serv>\
@@ -409,7 +409,7 @@ impl NfseProvider for FakeNfseProvider {
             Ok(CancelNfseOutcome::Cancelled {
                 event_xml: format!(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\"><infEvento Id=\"EVT{}\"><e101101/></infEvento></evento>",
+<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.02\"><infEvento Id=\"EVT{}\"><e101101/></infEvento></evento>",
                     request.access_key.or(request.nfse_number).unwrap_or("0")
                 ),
             })

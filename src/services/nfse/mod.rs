@@ -40,6 +40,8 @@ mod state_notes;
 mod tax_checks;
 mod wire;
 pub mod xml;
+mod xml_dps;
+mod xml_text;
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};

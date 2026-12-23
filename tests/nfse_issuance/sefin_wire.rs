@@ -25,7 +25,7 @@ use crate::common::certs::{generate_ecnpj_pfx, generate_localhost_server_cert};
 use super::routing_and_xsd::assert_valid_xsd;
 
 const TEST_CNPJ: &str = "11222333000181";
-const ACCESS_KEY: &str = "35503082211222333000181000000000100126120000000010";
+const ACCESS_KEY: &str = "355030822112223330001810000000001001261200000A7K00";
 
 fn fixed_now() -> Timestamp {
     Timestamp::from_second(1_797_950_000).expect("valid timestamp")
@@ -104,8 +104,8 @@ async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
 
     let received = handle.await.expect("server join");
     assert_eq!(received.len(), 5);
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &received[0]);
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &received[3]);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &received[0]);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/pedRegEvento_v1.02.xsd", &received[3]);
 }
 
 async fn assert_query_and_cancel_round_trip(

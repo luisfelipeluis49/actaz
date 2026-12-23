@@ -16,7 +16,7 @@ use crate::common::certs::generate_ecnpj_pfx;
 use super::lifecycle_and_http::TEST_CNPJ;
 use super::sefin_wire::spawn_scripted_sefin_server;
 
-const KEY: &str = "35503082211222333000181000010110100126120000000010";
+const KEY: &str = "355030822112223330001810000101101001261200000A7K00";
 const DPS_ID: &str = "DPS355030821122233300018100001000000000000001";
 
 /// A provider that talks to a server on this machine, which gives these answers in order.

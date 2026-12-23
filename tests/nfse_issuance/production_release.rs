@@ -92,7 +92,7 @@ async fn sefin_client_refuses_to_create_or_cancel_a_production_note_before_conne
         .cancel_nfse(CancelNfseRequest {
             environment: NfseEnvironment::Producao,
             dps_id: "DPS355030821122233300018100001000000000000001",
-            access_key: Some("35503082211222333000181000000000100126120000000010"),
+            access_key: Some("355030822112223330001810000000001001261200000A7K00"),
             nfse_number: Some("20260001"),
             issuer_cnpj: TEST_CNPJ,
             issuer_im: None,

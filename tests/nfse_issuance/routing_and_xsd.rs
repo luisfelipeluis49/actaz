@@ -1,4 +1,4 @@
-//! Table-style provider routing tests, official XSD v1.01 schema validation, and DANFSe HTML tests (#439).
+//! Table-style provider routing tests, official XSD v1.02 schema validation, and DANFSe HTML tests (#439).
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -19,28 +19,13 @@ use laravel::time::Timestamp;
 use crate::common::certs::generate_ecnpj_pfx;
 
 const XSD_VALIDATE_PY: &str = r#"
-import os, sys
+import sys
 from lxml import etree
 
 xsd_path = sys.argv[1]
 xml_bytes = sys.stdin.read().encode("utf-8")
 
-# Official v1.01 tiposSimples_v1.01.xsd:161 uses PCRE anchors `^0{0,4}\d{1,5}$` on TSSerieDPS,
-# which .NET accepts but strict W3C XSD 1.0 (libxml2) treats as literal '^'/'$' (fixed by RFB in v1.02).
-# Keep the committed official XSD file verbatim and normalize only that single facet in memory.
-class V101CompatResolver(etree.Resolver):
-    def resolve(self, url, pubid, context):
-        if url.endswith("tiposSimples_v1.01.xsd"):
-            path = os.path.join(os.path.dirname(xsd_path), "tiposSimples_v1.01.xsd")
-            text = open(path, "r", encoding="utf-8").read().replace(
-                'value="^0{0,4}\\d{1,5}$"', 'value="[0-9]{1,4}|[0-8][0-9]{4}"'
-            )
-            return self.resolve_string(text, context)
-        return None
-
-parser = etree.XMLParser()
-parser.resolvers.add(V101CompatResolver())
-schema = etree.XMLSchema(etree.parse(xsd_path, parser))
+schema = etree.XMLSchema(etree.parse(xsd_path))
 doc = etree.fromstring(xml_bytes)
 schema.assertValid(doc)
 "#;
@@ -195,7 +180,7 @@ fn provider_routing_table_covers_sao_paulo_and_national_cases_without_defaults()
 }
 
 #[tokio::test]
-async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
+async fn signed_dps_and_cancel_event_xml_validate_against_official_v102_xsds() {
     let pfx = generate_ecnpj_pfx("11222333000181", "XsdTest#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -209,7 +194,7 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
     assert_eq!(sn_id.len(), 45);
     let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0))).expect("sn xml");
     let sn_signed = sign_xml_enveloped(&cert, &sn_xml, &sn_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sn");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sn_signed);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &sn_signed);
 
     assert_lp_and_sup_dps_valid_xsd(&cert);
     assert_cancel_event_valid_xsd(&cert);
@@ -232,13 +217,13 @@ fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
     assert!(!lp_xml.contains("<vPis>") && !lp_xml.contains("<vCofins>"));
     assert!(lp_xml.contains("<IBSCBS>") && lp_xml.contains("<cClassTrib>000001</cClassTrib>"));
     let lp_signed = sign_xml_enveloped(cert, &lp_xml, &lp_id, XmlSignatureAlgorithm::RsaSha256).expect("sign lp");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &lp_signed);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &lp_signed);
 
     let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3).expect("sup id");
     let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0))).expect("sup xml");
     assert!(!sup_xml.contains("<pAliq>") && sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
     let sup_signed = sign_xml_enveloped(cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sup_signed);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &sup_signed);
 }
 
 #[test]
@@ -255,7 +240,8 @@ fn iss_rate_out_of_layout_range_and_gzip_bomb_are_refused() {
 }
 
 fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
-    let access_key = "35503082211222333000181000000000100126120000000010";
+    // The random part of a 1.02 key may have letters (NT 009, item 2.17).
+    let access_key = "355030822112223330001810000000001001261200000A7K00";
     let event_id = build_cancel_event_id(access_key);
     let cancel_xml = build_cancel_event_xml(&CancelEventPayload {
         environment: NfseEnvironment::Homologacao,
@@ -268,7 +254,7 @@ fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
     .expect("cancel xml");
     let cancel_signed =
         sign_xml_enveloped(cert, &cancel_xml, &event_id, XmlSignatureAlgorithm::RsaSha256).expect("sign cancel");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &cancel_signed);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/pedRegEvento_v1.02.xsd", &cancel_signed);
 }
 
 #[tokio::test]
@@ -277,7 +263,7 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
         environment: NfseEnvironment::Homologacao,
         status: "cancelada".to_owned(),
         nfse_number: "1001".to_owned(),
-        access_key: "35503082211222333000181000000000100126120000000010".to_owned(),
+        access_key: "355030822112223330001810000000001001261200000A7K00".to_owned(),
         dps_id: build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1).expect("dps id"),
         issued_on_br: "22/12/2026".to_owned(),
         competence_br: "12/2026".to_owned(),
