@@ -321,7 +321,7 @@ await test('A1 dialog: cannot be closed while the certificate is being stored', 
 await test('a protocol number that could not be saved is shown with what to do next', async () => {
     await resetMount();
     installDom();
-    setPage({ url: '/erp/juridico/peticionamento/7/protocolar-bot', props: {} });
+    setPage({ url: '/erp/juridico/peticionamento/7/protocolar-bot', props: { auth: AUTH } });
     activeMount = await mount(h(ProtocolNotSaved, { package_id: 7, protocol_number: '5021234-11.2026.4.03.6100' }));
     assert.match(text('[role="alert"]') ?? '', /5021234-11\.2026\.4\.03\.6100/);
     assert.match(document.body.textContent, /Confira nos autos antes de enviar novamente/);
