@@ -52,7 +52,7 @@ One line changed, then `cargo test --test filing --no-run` with four jobs. Measu
 - rustc needed 2.8 GB for a handler edit instead of 6.0 GB, and 3.5 GB for a service edit instead of 4.8 GB.
 - kache gives a fresh worktree `actaz-core` when its sources are the same and a build without incremental state has stored it. Builds after an edit are not stored.
 
-- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`). `cargo build -p app` alone does **not** update `target/debug/app`: that program belongs to `actaz-server`.
+- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`), but only a build updates `target/debug/app`. After `cargo test`, `make test` or `cargo build -p app` that program is missing or old, because it belongs to `actaz-server`: run `make dev-build` before you start or migrate the app. CI builds it after the tests, so a link error still shows up.
 - `target/debug/actaz` is a small program for the `laravel` command, which starts only a program of the root package. It hands over to `target/debug/app`.
 
 ## One integration-test binary

@@ -118,6 +118,12 @@ class CheckLayers(unittest.TestCase):
         self.assert_fails("models/a.rs", "use super::super::{self as root};\n", 1, "crate")
         self.assert_fails("models/mod.rs", "use super as root;\n", 1, "crate")
 
+    def test_a_second_name_for_the_crate_fails(self):
+        for name in ("models/a.rs", "lib.rs"):
+            code, out = run({name: "// extern crate self\nextern crate self as root;\nextern crate alloc;\n"})
+            self.assertEqual((code, out.count("FAIL")), (1, 1), out)
+            self.assertIn(f"FAIL src/{name}:2: `extern crate self`", out)
+
     def test_the_own_module_under_another_name_passes(self):
         self.assert_passes("models/a.rs", "use super as models;\nuse self::b::{self as c};\nfn f() { self as i64 }\n")
 

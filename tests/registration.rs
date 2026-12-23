@@ -32,11 +32,15 @@ fn rust_files(folder: &Path, files: &mut Vec<PathBuf>) {
 
 /// The attribute lines (`#[...]`) of all code that the application compiles.
 fn attributes() -> Vec<String> {
+    attributes_in(&["src", "crates", "database/seeders"])
+}
+
+fn attributes_in(folders: &[&str]) -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    rust_files(&root.join("src"), &mut files);
-    rust_files(&root.join("crates"), &mut files);
-    rust_files(&root.join("database/seeders"), &mut files);
+    for folder in folders {
+        rust_files(&root.join(folder), &mut files);
+    }
     let source = files.iter().map(|file| fs::read_to_string(file).expect("source file"));
     source
         .flat_map(|text| text.lines().map(|line| line.trim().to_owned()).collect::<Vec<_>>())
@@ -237,5 +241,26 @@ fn both_crates_are_the_ones_searched() {
         names,
         BTreeSet::from(CRATES),
         "register the new crate and add it to CRATES"
+    );
+}
+
+/// `CoreServiceProvider` does not register these two kinds, so laravel-rust would ignore them in the core crate.
+#[test]
+fn seeders_and_auth_pages_stay_in_app() {
+    let core = [
+        "src/config",
+        "src/events",
+        "src/mail",
+        "src/models",
+        "src/services",
+        "src/support",
+    ];
+    let ignored: Vec<String> = attributes_in(&core)
+        .into_iter()
+        .filter(|line| line.contains("seeder") || line.contains("auth_page"))
+        .collect();
+    assert!(
+        ignored.is_empty(),
+        "move these to `app`, or register them for the core crate: {ignored:?}"
     );
 }

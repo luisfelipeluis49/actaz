@@ -47,7 +47,8 @@ A job that a service dispatches lives with that service, and `jobs` lists it aga
 
 laravel-rust names a job, queued listener, workflow, callback and notification after its module path unless
 `name = "..."` is given, and stores that name in the queue. **Every one of them gets a name.** The jobs that had none are
-pinned to the name they already had, and a test in `src/jobs/mod.rs` holds these names.
+pinned to the name they already had, and a test in `src/jobs/mod.rs` holds these names. `check-layers.py` checks only
+`#[job]`: the app has no queued listener, workflow, callback or notification yet. Whoever adds the first one extends it.
 
 ### 4. The first cut: below `http`
 
@@ -74,13 +75,14 @@ today. A crate below the core brings nothing for edits in it, because everything
 
 ### 5. Registration is explicit and tested
 
-laravel-rust finds listeners, commands, scheduled tasks, config sections, services and seeders by crate, and searches only
-`app` without being asked. Anything in another crate is **silently ignored** until that crate is registered; a listener
+laravel-rust finds listeners, commands, scheduled tasks, config sections, services, seeders and auth pages by crate, and
+searches only `app` without being asked. Anything in another crate is **silently ignored** until that crate is registered; a listener
 that seals the copies of a case would then never run. `actaz_core::CoreServiceProvider`, added in `src/app.rs`, registers
 the core crate. `tests/registration.rs` compares the attributes in the source with what the compiled crates offer and with
 what the application holds, for both crates.
 
-Listeners and commands stay in `app`: they are entry points.
+Listeners, commands, seeders and auth pages stay in `app`: they are entry points. The provider does not register the last
+two, and a test fails when one of them appears in a core folder.
 
 ## Consequences
 

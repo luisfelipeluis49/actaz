@@ -202,6 +202,16 @@ def job_failures(file: Path, name: str) -> list[str]:
     ]
 
 
+def self_alias_failures(file: Path, name: str) -> list[str]:
+    """`extern crate self as root;` gives the crate a second name, and `root::http::x` is no path that Scanner reads."""
+    texts = tokens(file.read_text())
+    return [
+        f"FAIL {name}:{first.line}: `extern crate self` hides links to higher layers. Write `crate::` instead"
+        for first, second, third in zip(texts, texts[1:], texts[2:])
+        if (first.text, second.text, third.text) == ("extern", "crate", "self")
+    ]
+
+
 def core_failures(root: Path) -> list[str]:
     file = root / CORE_ROOT
     modules = CORE_MODULE.findall(file.read_text()) if file.is_file() else []
@@ -209,6 +219,8 @@ def core_failures(root: Path) -> list[str]:
     found = {name for folder, name in modules if folder == name}
     extra = sorted({f.relative_to(root).as_posix() for f in (root / "crates").rglob("*.rs")} - CRATE_FILES)
     failures = [f"FAIL {name}:1: code belongs in src/, where every guard reads it" for name in extra]
+    for name in sorted(CRATE_FILES):
+        failures += self_alias_failures(root / name, name) if (root / name).is_file() else []
     if found == expected and len(modules) == len(expected):
         return failures
     return failures + [f"FAIL {CORE_ROOT}:1: has the modules {sorted(found)}, but the layers up to `services` are {sorted(expected)}"]
@@ -227,7 +239,7 @@ def main(root: Path) -> int:
     ]
     for file in files:
         module, name = module_of(file, src), file.relative_to(root).as_posix()
-        failures += job_failures(file, name)
+        failures += job_failures(file, name) + self_alias_failures(file, name)
         if module[0] in RANK:
             failures += file_failures(file, name, module)
     print("\n".join(failures), end="\n" if failures else "")
