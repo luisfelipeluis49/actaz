@@ -8,10 +8,13 @@ import { cn } from '../../ui';
  */
 export const FLEXIBLE = 'max-w-0 in-[[inert]]:max-w-none';
 
-/** The name of a row: what the line is about, and one muted line with its context. */
+/**
+ * The name of a row: what the line is about, and one muted line with its context. It never gets narrower
+ * than a few words: on a phone the table scrolls sideways instead.
+ */
 export function NameCell({ share = 'w-full', children }: { share?: string; children: ReactNode }) {
     return (
-        <th scope="row" className={cn('px-4 py-3 text-left align-middle font-normal', share, FLEXIBLE)}>
+        <th scope="row" className={cn('min-w-48 px-4 py-3 text-left align-middle font-normal', share, FLEXIBLE)}>
             {children}
         </th>
     );

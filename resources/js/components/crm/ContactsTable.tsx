@@ -36,7 +36,7 @@ const STATUS_TONES: Record<string, BadgeTone> = {
 function NameCell({ contact }: { contact: ContactRow }) {
     const reach = [contact.email, contact.phone].filter(Boolean).join(' · ');
     return (
-        <th scope="row" className="px-4 py-3 text-left font-normal">
+        <th scope="row" className="min-w-64 px-4 py-3 text-left font-normal">
             <span className="flex items-center gap-3">
                 <Avatar name={contact.name} size="md" />
                 <span className="min-w-0">

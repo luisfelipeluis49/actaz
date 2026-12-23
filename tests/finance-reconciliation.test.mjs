@@ -131,7 +131,7 @@ await test('reconciliation: one press matches a line, and the focus goes on to t
     assert.deepEqual(takeCalls(), [['post', `${URL}/linhas/1/conciliar`, { entry_id: 11 }], ['reload']]);
     await again({ pending_lines: [FEE], summary: { ...SUMMARY, pending_count: 1, reconciled_count: 8 } });
     assert.match(main(container), /1 linha espera conciliação em dezembro/);
-    assert.equal(document.activeElement.getAttribute('aria-label'), 'Criar lançamento para TARIFA');
+    assert.equal(document.activeElement.getAttribute('aria-label'), 'Lançar TARIFA');
 });
 
 await test('reconciliation: another entry of the same amount can be the one', async () => {
@@ -155,7 +155,7 @@ await test('reconciliation: a refusal is read, and the line stays', async () => 
 
 await test('reconciliation: a line the books do not have becomes an entry, with the likely categories first', async () => {
     const { container } = await open();
-    await press('Criar lançamento para TARIFA', container);
+    await press('Lançar TARIFA', container);
     assert.match(plain(dialog()), /R\$ 39,90 que saíram em 18\/12\/2026: TARIFA/);
     const options = [...field('Categoria', dialog()).options].map(({ text }) => text);
     assert.deepEqual(options.slice(1), ['Tarifas bancárias', 'Honorários'], 'clients’ money has its own screens');
