@@ -97,8 +97,8 @@ async fn assert_page_cut_short_stays_signed_out(
         .get("/erp")
         .with_cookies_from(&login)
         .cookie(&session_cookie(app), "");
-    for (name, value) in headers {
-        page = page.header(*name, *value);
+    for &(name, value) in headers {
+        page = page.header(name, value);
     }
     let page = page.await;
     page.assert_status(status);
