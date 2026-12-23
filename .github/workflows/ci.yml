@@ -98,9 +98,11 @@ jobs:
             - name: Test
               run: cargo --config .cargo/cranelift.toml test
 
-            # No test starts the server program, so `cargo test` does not link it.
+            # No test starts the server program, so `cargo test` does not link it. `--tests` keeps the dependency features
+            # of the step above; without it Cargo compiles `actaz-core` and `app` a second time. A build without the
+            # test dependencies runs in release.yml.
             - name: Build the server program
-              run: cargo --config .cargo/cranelift.toml build
+              run: cargo --config .cargo/cranelift.toml build --bins --tests
 
     stylus:
         name: Stylus guard
