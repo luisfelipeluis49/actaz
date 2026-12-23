@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
 import type { NfsePreview } from './invoicing-types';
+import { onRequestFailure } from './request-failure';
 
 const t = text.nfse;
 
@@ -40,18 +41,16 @@ function postEmission(
     preview: NfsePreview,
     on: { sent: () => void; failed: (messages: string[]) => void; done: () => void },
 ) {
-    const broken = () => {
+    const broken = onRequestFailure(() => {
         on.failed([t.emitFailed]);
         on.done();
-        return false;
-    };
+    });
     router.post(`/erp/financeiro/faturamento/${invoiceId}/nfse/emissao`, emitPayload(preview), {
         preserveScroll: true,
         preserveState: true,
         onSuccess: on.sent,
         onError: (errors) => on.failed(Object.values(errors)),
-        onHttpException: broken,
-        onNetworkError: broken,
+        ...broken,
         onFinish: on.done,
     });
 }

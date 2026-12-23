@@ -121,7 +121,7 @@ export type NfseDocumentSummary = {
     cancelled_at: string | null;
     cancellation_reason_code: string | null;
     has_authorized_xml: boolean;
-    invoice_out_of_sync?: boolean;
+    invoice_out_of_sync: boolean;
     is_stale: boolean;
 };
 
@@ -160,6 +160,8 @@ export type NfsePreview = {
     can_issue: boolean;
 };
 
+export const formatCnpj = (value: string) =>
+    value.length === 14 ? value.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, '$1.$2.$3/$4-$5') : value;
 export const money = (value: string) => formatFinanceCents(value);
 export const shortMonth = (value: string) => value.slice(0, 7);
 export const hours = (minutes: number) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;

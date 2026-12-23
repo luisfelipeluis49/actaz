@@ -2,7 +2,7 @@ import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
-import { Button, buttonClasses, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
+import { Button, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
 import {
     type Invoice,
     type InvoicingCategory,
@@ -10,7 +10,8 @@ import {
     type NfseDocumentSummary,
     type WithholdingPreview,
 } from './invoicing-types';
-import { NfseInvoicePanel } from './NfseInvoicePanel';
+import { CancelInvoiceSection, NsfeRecordSection } from './InvoiceRecordDialogs';
+import { isConflict } from './NfseStatusNote';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 
@@ -170,101 +171,6 @@ export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, to
     );
 }
 
-function useNsfeForm(invoice: Invoice) {
-    const nsfe = useForm({
-        nsfe_number: invoice.nsfe_number ?? '',
-        nsfe_issued_on: invoice.nsfe_issued_on ?? '',
-        nsfe_xml: null as File | null,
-    });
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        nsfe.transform((data) => ({
-            nsfe_number: data.nsfe_number || null,
-            nsfe_issued_on: data.nsfe_issued_on || null,
-            nsfe_xml: data.nsfe_xml,
-        }));
-        nsfe.patch(`/erp/financeiro/faturamento/${invoice.id}/nsfe`, { preserveScroll: true, preserveState: 'errors' });
-    }
-    return { nsfe, submit };
-}
-
-function NsfeForm({ invoice }: { invoice: Invoice }) {
-    const { nsfe, submit } = useNsfeForm(invoice);
-    return (
-        <form className="grid gap-2" encType="multipart/form-data" onSubmit={submit}>
-            <FormField label={text.nsfeNumber}>
-                <Input
-                    value={nsfe.data.nsfe_number}
-                    onChange={(event) => nsfe.setData('nsfe_number', event.target.value)}
-                />
-            </FormField>
-            <FormField label={text.nsfeDate}>
-                <Input
-                    type="date"
-                    value={nsfe.data.nsfe_issued_on}
-                    onChange={(event) => nsfe.setData('nsfe_issued_on', event.target.value)}
-                />
-            </FormField>
-            <FormField label={text.nsfeXml}>
-                <Input
-                    className="py-1.5"
-                    type="file"
-                    accept=".xml,application/xml,text/xml"
-                    onChange={(event) => nsfe.setData('nsfe_xml', event.target.files?.[0] ?? null)}
-                />
-            </FormField>
-            <Button type="submit" variant="secondary" disabled={nsfe.processing}>
-                {text.recordNsfe}
-            </Button>
-        </form>
-    );
-}
-
-function CancelForm({ invoiceId }: { invoiceId: number }) {
-    const cancel = useForm({ reason: '' });
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        cancel.post(`/erp/financeiro/faturamento/${invoiceId}/cancelamentos`, {
-            preserveScroll: true,
-            preserveState: 'errors',
-        });
-    }
-    return (
-        <form className="grid gap-2" onSubmit={submit}>
-            <FormField label={text.cancellationReason}>
-                <Input
-                    maxLength={160}
-                    value={cancel.data.reason}
-                    onChange={(event) => cancel.setData('reason', event.target.value)}
-                />
-            </FormField>
-            <Button type="submit" variant="danger" disabled={cancel.processing}>
-                {text.cancelInvoice}
-            </Button>
-        </form>
-    );
-}
-
-function NsfeBlock({ invoice, hasActiveAutomated }: { invoice: Invoice; hasActiveAutomated: boolean }) {
-    const nsfeRecorded = Boolean(invoice.nsfe_number || invoice.nsfe_issued_on || invoice.has_nsfe_xml);
-    return (
-        <>
-            {nsfeRecorded ? (
-                <p role="status" className="text-sm text-foreground-muted">
-                    {text.nsfeImmutable}
-                </p>
-            ) : !hasActiveAutomated ? (
-                <NsfeForm invoice={invoice} />
-            ) : null}
-            {invoice.has_nsfe_xml && (
-                <a className={buttonClasses('secondary')} href={`/erp/financeiro/faturamento/${invoice.id}/nsfe.xml`}>
-                    {text.downloadNsfeXml}
-                </a>
-            )}
-        </>
-    );
-}
-
 export function isActiveProductionNfse(doc: NfseDocumentSummary | undefined): boolean {
     return Boolean(
         doc &&
@@ -277,42 +183,21 @@ type IssuedActionsProps = {
     invoice: Invoice;
     autonomous: boolean;
     nfseDoc: NfseDocumentSummary | undefined;
-    nfseEnabled: boolean;
-    nfseEnvironment: 'homologacao' | 'producao';
-    canManage: boolean;
+    onClosed: () => void;
 };
 
-export function IssuedActions({
-    invoice,
-    autonomous,
-    nfseDoc,
-    nfseEnabled,
-    nfseEnvironment,
-    canManage,
-}: IssuedActionsProps) {
-    const hasActiveProductionNfse = isActiveProductionNfse(nfseDoc);
+/** What only a finance manager does with an issued invoice: record the NFS-e by hand and cancel. */
+export function IssuedActions({ invoice, autonomous, nfseDoc, onClosed }: IssuedActionsProps) {
+    const active = isActiveProductionNfse(nfseDoc);
+    const blocked = isConflict(nfseDoc) ? text.nfse.conflictBlocksCancelNote : text.nfse.invoiceCancelBlockedNote;
     return (
         <>
             {autonomous ? (
                 <p className="text-sm text-foreground-muted">{text.receiptDocument}</p>
             ) : (
-                <>
-                    <NfseInvoicePanel
-                        invoice={invoice}
-                        doc={nfseDoc}
-                        nfseEnabled={nfseEnabled}
-                        nfseEnvironment={nfseEnvironment}
-                        canManage={canManage}
-                    />
-                    <NsfeBlock invoice={invoice} hasActiveAutomated={hasActiveProductionNfse} />
-                </>
+                <NsfeRecordSection invoice={invoice} hasActiveAutomated={active} onClosed={onClosed} />
             )}
-            {hasActiveProductionNfse && (
-                <p role="status" className="text-xs text-warning-emphasis">
-                    {text.nfse.invoiceCancelBlockedNote}
-                </p>
-            )}
-            <CancelForm invoiceId={invoice.id} />
+            <CancelInvoiceSection invoice={invoice} warning={active ? blocked : null} onClosed={onClosed} />
         </>
     );
 }

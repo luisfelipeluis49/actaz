@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Badge, Button, FormField, Input } from '../../ui';
-import type { FirmCertificateSummary } from './invoicing-types';
+import { type FirmCertificateSummary, formatCnpj } from './invoicing-types';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 const t = text.nfse;
@@ -166,7 +166,7 @@ function CertList({ certificates }: { certificates: FirmCertificateSummary[] }) 
                 >
                     <div>
                         <p className="font-medium text-foreground">
-                            {cert.label} · CNPJ {cert.cnpj}
+                            {cert.label} · CNPJ {formatCnpj(cert.cnpj)}
                         </p>
                         <p className="text-xs text-foreground-muted">
                             {cert.subject_cn} · Validade: {cert.expires_at.slice(0, 10)}
