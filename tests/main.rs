@@ -101,6 +101,7 @@ mod retention;
 mod scheduled_reports;
 mod sealed_cases;
 mod sealed_publications;
+mod session_ending;
 mod signatures;
 mod site;
 mod site_identity;

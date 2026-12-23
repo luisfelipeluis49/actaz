@@ -5,6 +5,7 @@ use crate::models::FirmSecurityPolicy;
 
 mod key_rotation;
 mod login_lockout;
+mod remembered;
 mod totp;
 
 pub use key_rotation::rotate_encrypted_fields;
@@ -12,6 +13,7 @@ pub use login_lockout::{
     GLOBAL_SLOWDOWN_SECONDS, GLOBAL_SLOWDOWN_THRESHOLD, TwoFactorVerifyOutcome, check_login_locked,
     clear_login_attempts, email_hash, record_failed_login, verify_two_factor,
 };
+pub use remembered::{REMEMBERED_BY, outlived_its_remember_token};
 pub use totp::{
     compute_totp_code, generate_recovery_codes, generate_totp_secret, hash_recovery_code, totp_uri, verify_totp_code,
 };
@@ -21,16 +23,29 @@ pub const LOGIN_LOCKOUT_MINUTES: i64 = 15;
 pub const MAX_2FA_ATTEMPTS: i32 = 5;
 pub const TWO_FACTOR_LOCKOUT_MINUTES: i64 = 15;
 
-pub async fn revoke_other_sessions(user_id: i64, current_session_id: Option<&str>) -> laravel::Result<u64> {
-    if let Some(sid) = current_session_id {
-        db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {sid}")
-            .delete()
-            .await
-    } else {
-        db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
-            .delete()
-            .await
-    }
+/// Signs the user out on every other device: their stored sessions, and the remember cookies, which would sign in again
+/// without the password and the second factor.
+pub async fn revoke_other_sessions(user_id: i64, current_session_id: &str) -> laravel::Result<()> {
+    let now = laravel::now();
+    db::query!("UPDATE users SET remember_token = NULL, updated_at = {now} WHERE id = {user_id}")
+        .update()
+        .await?;
+    db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {current_session_id}")
+        .delete()
+        .await?;
+    Ok(())
+}
+
+/// Deletes the sessions that were idle for longer than `SESSION_LIFETIME`; returns how many.
+///
+/// laravel-rust does the same on 2 of 100 requests. This run is for the days without requests: a row holds the IP
+/// address and browser of a person, also of a visitor who never signed in.
+pub async fn sweep_expired_sessions() -> laravel::Result<u64> {
+    let lifetime = *laravel::config().session.lifetime;
+    let idle_since = laravel::now().timestamp().checked_sub(lifetime)?;
+    db::query!("DELETE FROM sessions WHERE last_activity < {idle_since}")
+        .delete()
+        .await
 }
 
 pub async fn validate_password_for_user_firms(user_id: i64, password: &str) -> laravel::Result<Result<(), String>> {

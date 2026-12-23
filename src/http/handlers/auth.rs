@@ -10,7 +10,7 @@ use crate::events::UserLoggedIn;
 use crate::http::handlers::erp;
 use crate::models::{FirmUser, User, record_activity};
 use crate::services::security_hardening::{
-    TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, record_failed_login,
+    REMEMBERED_BY, TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, record_failed_login,
     requires_two_factor_enrolment, user_has_enabled_2fa, verify_two_factor,
 };
 
@@ -202,6 +202,7 @@ pub(crate) async fn complete_login(
     let now = laravel::now();
     let now_secs = now.timestamp().as_second();
     if let Ok(session) = request.session() {
+        session.forget(REMEMBERED_BY);
         session.put("current_firm_id", firm_id);
         session.put("session_started_at", now_secs);
         session.put("session_last_activity_at", now_secs);

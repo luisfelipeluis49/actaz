@@ -1,5 +1,6 @@
 mod auth;
 mod lifecycle;
+mod logout;
 mod outbox_and_hardening;
 mod visibility;
 

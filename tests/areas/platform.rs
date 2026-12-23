@@ -40,6 +40,8 @@ mod reports;
 mod retention;
 #[path = "../scheduled_reports.rs"]
 mod scheduled_reports;
+#[path = "../session_ending/mod.rs"]
+mod session_ending;
 #[path = "../signatures/mod.rs"]
 mod signatures;
 #[path = "../tenancy_and_rbac/mod.rs"]

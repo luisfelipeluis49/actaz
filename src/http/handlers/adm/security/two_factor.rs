@@ -10,7 +10,8 @@ use serde_json::json;
 
 use crate::models::{FirmSecurityPolicy, User, UserTwoFactor, record_activity};
 use crate::services::security_hardening::{
-    generate_recovery_codes, generate_totp_secret, is_admin_in_firm, revoke_other_sessions, totp_uri, verify_totp_code,
+    REMEMBERED_BY, generate_recovery_codes, generate_totp_secret, is_admin_in_firm, revoke_other_sessions, totp_uri,
+    verify_totp_code,
 };
 
 #[laravel::input]
@@ -165,8 +166,7 @@ pub async fn confirm_two_factor(
     let user_id = user.id;
     let step = enable_two_factor(user_id, &input.code, now).await?;
 
-    let current_sid = input.request().session().ok().map(|s| s.id().to_string());
-    let _ = revoke_other_sessions(user_id, current_sid.as_deref()).await?;
+    sign_out_other_devices(input.request(), user_id).await?;
 
     if let Ok(session) = input.request().session() {
         session.forget("two_factor_recovery_codes_once");
@@ -183,6 +183,14 @@ pub async fn confirm_two_factor(
     .await?;
 
     Ok(Redirect::to("/seguranca/2fa").with("status", "Autenticação em duas etapas ativada com sucesso."))
+}
+
+/// This device stays signed in, also when a remember cookie opened its session, but must tick "remember me" again.
+async fn sign_out_other_devices(request: &Request, user_id: i64) -> laravel::Result<()> {
+    let session = request.session()?;
+    revoke_other_sessions(user_id, &session.id()).await?;
+    session.forget(REMEMBERED_BY);
+    Ok(())
 }
 
 /// Confirms the pending secret with a TOTP code and activates the second factor; returns the accepted step.
@@ -228,8 +236,7 @@ pub async fn disable_two_factor(
     db::query!("DELETE FROM user_two_factor WHERE user_id = {user.id}")
         .delete()
         .await?;
-    let current_sid = input.request().session().ok().map(|s| s.id().to_string());
-    let _ = revoke_other_sessions(user.id, current_sid.as_deref()).await?;
+    sign_out_other_devices(input.request(), user.id).await?;
 
     record_activity(
         None,

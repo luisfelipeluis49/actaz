@@ -172,7 +172,12 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(register_services)
         // Runs once after every provider boots, before the first request; an error stops the app (ADR 0076).
-        .booted(async |_| crate::services::db_role_check::boot_check().await)
+        .booted(async |_| start_checks().await)
+}
+
+async fn start_checks() -> laravel::Result<()> {
+    crate::services::session_driver_check::boot_check()?;
+    crate::services::db_role_check::boot_check().await
 }
 
 /// Logs production settings that silently lose data or disable delivery (WhatsApp fake provider, container-local disks).
