@@ -72,6 +72,8 @@ pub struct DanfseView {
     pub iss_fixo: bool,
     /// Approximate total taxes as the note states them (Lei 12.741/2012).
     pub total_taxes: String,
+    /// Fee net of the invoice, when known; used to show a 1–2 cent rounding note without altering XML amounts.
+    pub invoice_net_cents: Option<i64>,
 }
 
 /// Builds a `pdf::Document` ready for `crate::services::pdf::render(&*renderer, doc)`.
@@ -168,6 +170,22 @@ fn append_service_and_totals(body: &mut Html, view: &DanfseView) {
     let payable = amounts.total_cents() - amounts.iss_cents - amounts.irrf_cents - amounts.csll_cents;
     money_row(body, "Valor a pagar", payable, true);
     body.markup("</table>");
+    append_rounding_note(body, payable, view.invoice_net_cents);
+}
+
+fn append_rounding_note(body: &mut Html, note_payable: i64, invoice_net: Option<i64>) {
+    let Some(invoice_net) = invoice_net.filter(|&net| net != note_payable) else {
+        return;
+    };
+    let diff = (invoice_net - note_payable).abs();
+    if diff > 2 {
+        return;
+    }
+    body.markup("<p class=\"foot\">Diferença de arredondamento de ")
+        .text(&Money::brl(diff).format_pt_br())
+        .markup(" em relação à fatura (valor líquido a pagar na fatura: ")
+        .text(&Money::brl(invoice_net).format_pt_br())
+        .markup(").</p>");
 }
 
 fn kv_row(body: &mut Html, label: &'static str, value: &str) {

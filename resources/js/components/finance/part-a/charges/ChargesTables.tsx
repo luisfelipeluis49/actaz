@@ -71,7 +71,12 @@ function ChargeRow({ charge, canManage }: { charge: Charge; canManage: boolean }
             <TableCell>
                 {t.titleNumber} {charge.title_id}
             </TableCell>
-            <TableCell className="tabular-nums">{formatFinanceCents(charge.amount_cents)}</TableCell>
+            <TableCell className="tabular-nums">
+                <p>{formatFinanceCents(charge.amount_cents)}</p>
+                {charge.contributions_not_calculated && (
+                    <p className="mt-0.5 text-xs text-warning-emphasis">Retenção de PIS/COFINS/CSLL não calculada</p>
+                )}
+            </TableCell>
             <TableCell className="tabular-nums">{datePtBr(charge.due_on)}</TableCell>
             <TableCell>{t.statusLabels[charge.status] ?? charge.status}</TableCell>
             <PaymentCell charge={charge} />

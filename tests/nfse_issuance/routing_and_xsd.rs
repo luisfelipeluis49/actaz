@@ -279,6 +279,7 @@ fn cancelled_test_note() -> DanfseView {
         tax_regime_label: "Não Optante (Lucro Presumido / Real)".to_owned(),
         iss_fixo: false,
         total_taxes: "federais 13,45%, estaduais 0,00%, municipais 2,00%.".to_owned(),
+        invoice_net_cents: None,
     }
 }
 

@@ -55,7 +55,7 @@ impl Scene {
 #[laravel::test]
 async fn invoices_of_the_same_client_and_month_are_not_added_up(_: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
-    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
+    query!("UPDATE contacts SET is_company=true, is_simples_nacional=false WHERE firm_id={firm.id} AND id={client.id}")
         .update()
         .await?;
     query!("UPDATE firms SET tax_regime='lucro_real' WHERE id={firm.id}")

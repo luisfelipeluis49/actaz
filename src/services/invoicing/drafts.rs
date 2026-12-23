@@ -130,15 +130,42 @@ async fn ensure_client_tx(tx: &mut Transaction<'_>, firm_id: i64, client_id: i64
 /// Records whether the client is a company, when the request says so.
 async fn classify_client_tx(tx: &mut Transaction<'_>, req: &DraftRequest<'_>) -> laravel::Result<()> {
     if let Some(is_company) = req.client_is_company {
-        tx.query("UPDATE contacts SET is_company=$1 WHERE firm_id=$2 AND id=$3 AND contact_type='client'")
-            .bind(is_company)
-            .bind(req.firm_id)
-            .bind(req.client_id)
-            .update()
-            .await?;
+        tx.query(
+            "UPDATE contacts SET is_company=$1, is_simples_nacional=CASE WHEN $1 THEN is_simples_nacional ELSE NULL END
+             WHERE firm_id=$2 AND id=$3 AND contact_type='client'",
+        )
+        .bind(is_company)
+        .bind(req.firm_id)
+        .bind(req.client_id)
+        .update()
+        .await?;
         audit_contact_classification_tx(tx, req.firm_id, req.created_by, req.client_id).await?;
     }
     Ok(())
+}
+
+/// Records whether a company client is optante pelo Simples Nacional (IN RFB 2.356/2026, art. 27).
+pub async fn set_client_simples_nacional(
+    firm_id: i64,
+    client_id: i64,
+    is_simples_nacional: bool,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        ensure_client_tx(tx, firm_id, client_id).await?;
+        tx.query(
+            "UPDATE contacts SET is_simples_nacional=$1, updated_at=now()
+             WHERE firm_id=$2 AND id=$3 AND contact_type='client'",
+        )
+        .bind(is_simples_nacional)
+        .bind(firm_id)
+        .bind(client_id)
+        .update()
+        .await?;
+        audit_contact_classification_tx(tx, firm_id, actor_id, client_id).await
+    })
+    .await
 }
 
 async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> laravel::Result<i64> {

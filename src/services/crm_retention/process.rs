@@ -281,7 +281,7 @@ async fn remove_contact(firm_id: i64, contact_id: i64, client: bool) -> laravel:
     if client {
         query!(
             "UPDATE contacts SET name = 'Cliente anonimizado', email = NULL, phone = NULL, subject = NULL,
-                 description = NULL, privacy_acknowledged_at = NULL, legal_basis = NULL,
+                 description = NULL, is_simples_nacional = NULL, privacy_acknowledged_at = NULL, legal_basis = NULL,
                  anonymized_at = now() AT TIME ZONE 'UTC', updated_at = now() AT TIME ZONE 'UTC'
              WHERE firm_id = {firm_id} AND id = {contact_id}"
         )

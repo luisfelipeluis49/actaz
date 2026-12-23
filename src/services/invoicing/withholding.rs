@@ -11,6 +11,13 @@ const IRRF_BPS: i32 = 150;
 const CSLL_BPS: i32 = 100;
 /// A withheld tax of up to R$ 10.00 is waived, for each payment (IN RFB 2.356/2026, art. 135).
 const WAIVED_CENTS: i64 = 1_000;
+const MISSING_CLIENT_SIMPLES: &str = "Informe se o cliente é optante pelo Simples Nacional na classificação fiscal do cliente (neste rascunho ou na fila de faturamento). Empresas do Simples Nacional são dispensadas de reter IRRF e CSLL (IN RFB 2.356/2026, art. 27).";
+
+/// Whether the payer is a public-law body: true when the draft checkbox is ticked or when the
+/// client's stored `public_body_level` names a government (`1` to `4`, i.e., neither `None` nor `"0"`).
+pub fn is_public_body_payer(draft_flag: bool, public_body_level: Option<&str>) -> bool {
+    draft_flag || matches!(public_body_level, Some(level) if !level.is_empty() && level != "0")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Withholding {
@@ -78,6 +85,7 @@ struct FirmFiscal {
 #[derive(db::FromRow)]
 struct PayerFiscal {
     is_company: bool,
+    is_simples_nacional: Option<bool>,
     public_body_level: Option<String>,
 }
 
@@ -94,15 +102,46 @@ pub(super) async fn withholding_for(
         return Ok(Ok(Withholding::NONE));
     };
     let start = nfse::tax_start().await?;
-    let mut tax = federal_withholding(fee.gross_cents, fee.issued_on, start);
+    let mut tax = match federal_for_payer(fee, &payer, start) {
+        Ok(tax) => tax,
+        Err(missing) => return Ok(Err(missing)),
+    };
     if !firm.iss_withheld || firm.iss_fixo {
         return Ok(Ok(tax));
     }
+    withheld_iss_tx(tx, fee, &payer, start, &mut tax).await
+}
+
+/// Applies IN RFB 2.356/2026 art. 27 when the client's Simples Nacional status changes IRRF or CSLL.
+fn federal_for_payer(fee: &TaxedFee<'_>, payer: &PayerFiscal, start: TaxStart) -> Result<Withholding, String> {
+    let mut tax = federal_withholding(fee.gross_cents, fee.issued_on, start);
+    let public_body = is_public_body_payer(fee.public_body_payer, payer.public_body_level.as_deref());
+    if !start.covers(fee.issued_on) || public_body || (tax.irrf_cents == 0 && tax.csll_cents == 0) {
+        return Ok(tax);
+    }
+    match payer.is_simples_nacional {
+        Some(true) => {
+            tax.irrf_cents = 0;
+            tax.csll_cents = 0;
+            Ok(tax)
+        }
+        Some(false) => Ok(tax),
+        None => Err(MISSING_CLIENT_SIMPLES.to_owned()),
+    }
+}
+
+async fn withheld_iss_tx(
+    tx: &mut Transaction<'_>,
+    fee: &TaxedFee<'_>,
+    payer: &PayerFiscal,
+    start: TaxStart,
+    tax: &mut Withholding,
+) -> laravel::Result<Result<Withholding, String>> {
     let settings = nfse::load_settings_tx(tx, fee.firm_id).await?;
     let facts = FeeFacts {
         settings: &settings,
         fixed_iss: false,
-        public_level: public_level(&payer, fee.public_body_payer),
+        public_level: public_level(payer, fee.public_body_payer),
         competence_date: fee.competence_month,
         start,
     };
@@ -110,10 +149,27 @@ pub(super) async fn withholding_for(
         Ok(iss_cents) => {
             tax.iss_cents = iss_cents;
             tax.iss_rate_bps = settings.iss_rate_bps.filter(|_| iss_cents > 0);
-            Ok(tax)
+            Ok(*tax)
         }
         Err(missing) => Err(missing_text(missing, fee.competence_month)),
     })
+}
+
+/// Resolves whether a client is a public-law body using both the draft flag and the stored client level.
+pub(super) async fn payer_public_body_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_contact_id: i64,
+    draft_flag: bool,
+) -> laravel::Result<bool> {
+    let level = tx
+        .query("SELECT public_body_level FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
+        .bind(firm_id)
+        .bind(client_contact_id)
+        .scalar::<Option<String>>()
+        .await?
+        .flatten();
+    Ok(is_public_body_payer(draft_flag, level.as_deref()))
 }
 
 async fn load_parties(
@@ -128,7 +184,7 @@ async fn load_parties(
         .ok_or_else(|| laravel::abort(404))?;
     let payer = tx
         .query(
-            "SELECT c.is_company,d.public_body_level FROM contacts c
+            "SELECT c.is_company,c.is_simples_nacional,d.public_body_level FROM contacts c
              LEFT JOIN finance_contact_documents d ON d.firm_id=c.firm_id AND d.contact_id=c.id
              WHERE c.firm_id=$1 AND c.id=$2",
         )
@@ -143,10 +199,12 @@ async fn load_parties(
 /// the payer box of the draft decides. Which government it is moves the ISS by one cent at most, and the note refuses
 /// an invoice whose ISS is not its own.
 fn public_level(payer: &PayerFiscal, public_body_payer: bool) -> Option<&str> {
+    if !is_public_body_payer(public_body_payer, payer.public_body_level.as_deref()) {
+        return None;
+    }
     match payer.public_body_level.as_deref() {
-        Some("0") => None,
-        Some(level) => Some(level),
-        None => public_body_payer.then_some("2"),
+        Some(level) if !level.is_empty() && level != "0" => Some(level),
+        _ => Some("2"),
     }
 }
 
@@ -186,8 +244,14 @@ pub async fn preview_withholding(firm_id: i64, invoice_id: i64) -> laravel::Resu
             issued_on: &today,
             public_body_payer,
         };
+        let resolved_public_body = payer_public_body_tx(tx, firm_id, client_contact_id, public_body_payer).await?;
         let tax = withholding_for(tx, &fee).await?;
-        Ok(Some(WithholdingPreview::new(fee.gross_cents, tax, start)))
+        Ok(Some(WithholdingPreview::new(
+            fee.gross_cents,
+            tax,
+            start,
+            resolved_public_body,
+        )))
     })
     .await
 }
@@ -218,15 +282,18 @@ pub struct WithholdingPreview {
     pub missing_answer: Option<String>,
     /// First day from which PIS, COFINS and CSLL are calculated, when that is still to come (`YYYY-MM-DD`).
     pub contributions_from: Option<String>,
+    /// True when the draft checkbox is ticked or the client's stored `public_body_level` names a government.
+    pub public_body_payer: bool,
 }
 
 impl WithholdingPreview {
-    fn new(gross_cents: i64, tax: Result<Withholding, String>, start: TaxStart) -> Self {
+    fn new(gross_cents: i64, tax: Result<Withholding, String>, start: TaxStart, public_body_payer: bool) -> Self {
         let gross = gross_cents.to_string();
         match tax {
             Err(missing) => Self {
                 gross_cents: gross,
                 missing_answer: Some(missing),
+                public_body_payer,
                 ..Self::default()
             },
             Ok(tax) => Self {
@@ -237,6 +304,7 @@ impl WithholdingPreview {
                 net_cents: Some((gross_cents - tax.total_cents()).to_string()),
                 missing_answer: None,
                 contributions_from: (!tax.contributions_calculated).then(|| start.date().to_owned()),
+                public_body_payer,
             },
         }
     }

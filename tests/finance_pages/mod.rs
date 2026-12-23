@@ -47,7 +47,7 @@ async fn office() -> laravel::Result<Books> {
         .update()
         .await?;
     let client = client_named(firm.id, "Empresa Alfa").await?;
-    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client}")
+    query!("UPDATE contacts SET is_company=true, is_simples_nacional=false WHERE firm_id={firm.id} AND id={client}")
         .update()
         .await?;
     let secret_client = client_named(firm.id, "Cliente Secreto").await?;

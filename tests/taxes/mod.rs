@@ -46,7 +46,7 @@ async fn fixture() -> laravel::Result<Fixture> {
         .first_or_fail()
         .await?;
     let client = create!(Contact::factory() { firm_id: firm.id, contact_type: "client", status: "active", name: "Cliente Tributos" }).await?;
-    query!("UPDATE contacts SET is_company = true WHERE firm_id = {firm.id} AND id = {client.id}")
+    query!("UPDATE contacts SET is_company = true, is_simples_nacional = false WHERE firm_id = {firm.id} AND id = {client.id}")
         .update()
         .await?;
     let case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(client.id), responsible_user_id: Some(admin.id) }).await?;

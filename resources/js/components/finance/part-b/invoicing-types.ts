@@ -22,6 +22,8 @@ export type Invoice = {
     id: number;
     client_contact_id: number;
     client_name: string;
+    client_is_company?: boolean;
+    client_is_simples_nacional?: boolean | null;
     status: string;
     invoice_number: string | null;
     issued_on: string | null;
@@ -59,6 +61,8 @@ export type WithholdingPreview = {
     missing_answer: string | null;
     /** First day from which PIS, COFINS and CSLL are calculated, while it is still to come. */
     contributions_from: string | null;
+    /** True when the draft checkbox is ticked or the client's stored `public_body_level` names a government. */
+    public_body_payer?: boolean;
 };
 /** The one ISS rate of the firm, for the invoice and the note. */
 export type IssSettings = { iss_rate_bps: number | null; iss_withheld: boolean; iss_fixo: boolean };
@@ -230,6 +234,7 @@ export type NfsePreview = {
     /** Present only when the issuer asks something about the client. */
     client_details: NfseClientDetails | null;
     client_questions: NfseClientQuestions;
+    public_body_payer?: boolean;
     blocking_issues: string[];
     can_issue: boolean;
 };

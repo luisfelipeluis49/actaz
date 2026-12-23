@@ -30,6 +30,11 @@ function PreviewWarnings({ preview, errors }: { preview: NfsePreview | null; err
                     {isValidateOnly(preview) && <p className="mt-1">{t.validateOnlyNotice}</p>}
                 </Notice>
             )}
+            {preview?.public_body_payer && (
+                <Notice tone="warning" role="status">
+                    {text.publicPayerClientNotice}
+                </Notice>
+            )}
             {errors.length > 0 && (
                 <Notice tone="danger" role="alert">
                     {errors.map((error) => (
@@ -72,7 +77,7 @@ function PreviewContent({ invoiceId, preview, previous, state, onSaved }: BodyCo
             {resend && <p className="text-sm font-medium">{resend.notice}</p>}
             <BlockingIssues issues={preview.blocking_issues} />
             <PreviewAmounts preview={preview} />
-            {preview.fee_split && <PreviewFeeSplit split={preview.fee_split} />}
+            {preview.fee_split && <PreviewFeeSplit split={preview.fee_split} invoiceNet={preview.net_cents} />}
             {!preview.taker_document_masked && <TakerDocumentForm invoiceId={invoiceId} onSaved={onSaved} />}
             {preview.client_details && (
                 <ClientDetailsSection

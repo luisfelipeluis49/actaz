@@ -70,6 +70,7 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
     - Firm on Lucro Presumido or Real:
       - IRRF 1,5% (waived when ≤ R$ 10,00);
       - CSLL 1% (waived when ≤ R$ 10,00, each payment alone). PIS and COFINS leave the withholding with the rules of 2027. For invoices from before those rules start, ActaZ calculates none of the three and says so;
+      - Client company in Simples Nacional: exempt from withholding both IRRF and CSLL (IN RFB 2.356/2026, art. 27; expanding Lei 10.833/2003, art. 30 §2º); ISS is untouched. From the start date onward, emission is BLOCKED when the client's Simples Nacional status is unanswered and would change withholding;
       - ISS not retained by default (configurable, never for ISS fixo), at the city's rate on the service value of the note.
     - Firm on Simples Nacional: no IRRF or CSLL, plus a notice to attach the Simples declaration.
     - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA.

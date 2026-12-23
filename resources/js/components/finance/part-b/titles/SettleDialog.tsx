@@ -163,6 +163,12 @@ export function SettleDialog({ title, accounts, chargePreview, previewDate, onCl
                     Cadastre uma conta ativa para registrar a baixa.
                 </Notice>
             )}
+            {title.contributions_not_calculated && (
+                <Notice tone="warning" className={WIDE}>
+                    A retenção de PIS, COFINS e CSLL não está calculada na fatura. Se o cliente retiver esses tributos,
+                    o valor recebido será menor.
+                </Notice>
+            )}
             <DateAndAccount accounts={active} state={state} />
             <Amounts title={title} state={state} />
             {receiving && <Charges state={state} />}

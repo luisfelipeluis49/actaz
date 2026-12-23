@@ -371,7 +371,7 @@ async fn create_company_client_and_case(firm_id: i64, admin_id: i64) -> laravel:
         name: "Empresa Tomadora Ltda",
     })
     .await?;
-    db::query!("UPDATE contacts SET is_company = TRUE WHERE id = {client.id}")
+    db::query!("UPDATE contacts SET is_company = TRUE, is_simples_nacional = FALSE WHERE id = {client.id}")
         .update()
         .await?;
     let case = create!(LegalCase::factory() {

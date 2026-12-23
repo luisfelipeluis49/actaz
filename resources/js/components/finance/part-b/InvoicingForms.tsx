@@ -53,6 +53,7 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
                 {preview.missing_answer === null && <WithheldAmounts preview={preview} />}
             </dl>
             {preview.missing_answer !== null && <p className="mt-2 text-warning-emphasis">{preview.missing_answer}</p>}
+            {preview.public_body_payer && <p className="mt-2 text-warning-emphasis">{text.publicPayerClientNotice}</p>}
             {preview.contributions_from !== null && (
                 <p className="mt-2 text-warning-emphasis">
                     {labels.contributionsFrom(brDate(preview.contributions_from))}
@@ -63,15 +64,63 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
     );
 }
 
+/** Inline selector on a draft invoice so staff can answer whether a company client is Simples Nacional. */
+export function ClientSimplesForm({ clientId, value }: { clientId: number; value: boolean | null }) {
+    const form = useForm({ is_simples_nacional: value === null ? '' : String(value) });
+    function submit(event: FormEvent) {
+        event.preventDefault();
+        if (form.data.is_simples_nacional === '') return;
+        form.transform((data) => ({ is_simples_nacional: data.is_simples_nacional === 'true' }));
+        form.patch(`/erp/financeiro/faturamento/clientes/${clientId}/simples`, {
+            preserveScroll: true,
+            preserveState: 'errors',
+        });
+    }
+    return (
+        <form className="grid gap-2 rounded-control border border-border bg-surface-subtle p-3" onSubmit={submit}>
+            <FormField label={text.clientSimplesLabel} hint={text.clientSimplesHint}>
+                <Select
+                    value={form.data.is_simples_nacional}
+                    onChange={(event) => form.setData('is_simples_nacional', event.target.value)}
+                >
+                    <option value="">{text.clientSimplesUnset}</option>
+                    <option value="false">{text.clientSimplesNo}</option>
+                    <option value="true">{text.clientSimplesYes}</option>
+                </Select>
+            </FormField>
+            <Button
+                type="submit"
+                size="sm"
+                variant="secondary"
+                className="justify-self-start"
+                disabled={form.processing || form.data.is_simples_nacional === ''}
+            >
+                {text.saveClientSimples}
+            </Button>
+        </form>
+    );
+}
+
 const percent = (bps: number) => (bps / 100).toFixed(2);
 type IssForm = InertiaFormProps<{ iss_rate_percent: string; iss_withheld: boolean; iss_fixo: boolean }>;
 
-function IssCheck({ form, name, label }: { form: IssForm; name: 'iss_withheld' | 'iss_fixo'; label: string }) {
+function IssCheck({
+    form,
+    name,
+    label,
+    disabled = false,
+}: {
+    form: IssForm;
+    name: 'iss_withheld' | 'iss_fixo';
+    label: string;
+    disabled?: boolean;
+}) {
     return (
         <label className="flex min-h-11 items-center gap-3 text-sm text-foreground">
             <input
                 className={checkbox}
                 type="checkbox"
+                disabled={disabled}
                 checked={form.data[name]}
                 onChange={(event) => form.setData(name, event.target.checked)}
             />
@@ -134,7 +183,7 @@ export function IssSettingsForm({ settings, rateOptions, isAdmin }: IssSettingsP
             <form className="grid max-w-xl gap-3" onSubmit={submit}>
                 <IssRateField form={form} isAdmin={isAdmin} />
                 <div>
-                    <IssCheck form={form} name="iss_withheld" label={text.issWithheldByCompanies} />
+                    <IssCheck form={form} name="iss_withheld" label={text.issWithheldByCompanies} disabled={!isAdmin} />
                     <IssCheck form={form} name="iss_fixo" label={text.issFixed} />
                 </div>
                 <p className="text-sm text-foreground-muted">{text.issFixedNote}</p>

@@ -19,7 +19,7 @@ export const invoicingText = {
     issSettingsDescription: 'Vale para a fatura e para a NFS-e.',
     issRate: 'Alíquota de ISS da prefeitura (%)',
     issRateHint: 'Até 5%. O ActaZ também a usa para separar CBS e IBS do valor combinado.',
-    issRateAdminOnly: 'Só um administrador altera a alíquota.',
+    issRateAdminOnly: 'Só um administrador altera a alíquota e a retenção de ISS.',
     issRatesDiffer: (invoiced: string, noted: string) =>
         `O ActaZ tinha duas alíquotas de ISS: ${invoiced}% nas faturas e ${noted}% na NFS-e. Agora existe uma só. Informe a alíquota da prefeitura; até lá, o ActaZ não calcula ISS retido nem emite nota.`,
     issRateTooHigh: (rate: string) =>
@@ -42,6 +42,13 @@ export const invoicingText = {
     individual: 'Pessoa física',
     company: 'Pessoa jurídica',
     classificationFutureNotice: 'A alteração vale também para cálculos de retenção futuros.',
+    clientSimplesLabel: 'Cliente optante pelo Simples Nacional',
+    clientSimplesHint: 'Empresas do Simples Nacional não retêm IRRF nem CSLL (IN RFB 2.356/2026, art. 27).',
+    clientSimplesUnset: 'Não informado',
+    clientSimplesKeep: 'Manter resposta atual',
+    clientSimplesYes: 'Sim (Simples Nacional)',
+    clientSimplesNo: 'Não (Lucro Presumido / Real)',
+    saveClientSimples: 'Salvar regime do cliente',
     freeTextLabel: 'Texto adicional para conferência interna',
     freeTextNotice:
         'O texto livre gera um aviso e fica criptografado; a descrição enviada ao cliente continua genérica.',
@@ -132,6 +139,8 @@ export const invoicingText = {
     issue: 'Emissão',
     due: 'Vencimento',
     publicPayerClientNotice: 'Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026).',
+    publicPayerLegacyClientNotice: 'Conferir retenções aplicáveis a órgão público pagador (IN RFB nº 1.234/2012).',
+    contributionsNotCalculatedShort: 'PIS/COFINS/CSLL não calculados',
     nsfeClientWarning: 'Aviso: registrar a NFS-e conforme obrigação municipal. A ausência não bloqueia esta cobrança.',
     services: 'Serviços',
     case: 'Processo',

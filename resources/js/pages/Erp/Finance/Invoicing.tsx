@@ -67,6 +67,7 @@ function useDraftQueue(props: Props) {
         competence_month: props.month,
         public_body_payer: false,
         client_is_company: null,
+        client_is_simples_nacional: null,
         free_text: '',
     });
     const selection: Selection = {

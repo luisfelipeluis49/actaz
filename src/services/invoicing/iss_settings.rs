@@ -35,10 +35,12 @@ pub async fn iss_settings(firm_id: i64) -> laravel::Result<IssSettings> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-/// Saves the ISS settings. The note calculates with the rate, so only an administrator changes it, as with every other
-/// setting of the note.
+/// Saves the ISS settings. The note calculates with the rate and turning retention off has the same
+/// effect as a 0% rate, so only an administrator changes either `iss_rate_bps` or `iss_withheld`.
 pub async fn save_iss_settings(firm: &Firm, actor: &User, new: IssSettings) -> laravel::Result<()> {
     let is_admin = FirmPolicy::manage_site_identity(actor, firm).await;
+    let current = iss_settings(firm.id).await?;
+    ensure_iss_change_authorized(current, new, is_admin)?;
     if let Some(rate) = new.iss_rate_bps {
         ensure_acceptable_rate(firm.id, rate).await?;
     }
@@ -56,16 +58,24 @@ pub async fn save_iss_settings(firm: &Firm, actor: &User, new: IssSettings) -> l
             .select_one_as::<IssSettings>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        if old.iss_rate_bps != new.iss_rate_bps && !is_admin {
-            return Err(field_error(
-                "iss_rate_percent",
-                "Só um administrador do escritório pode alterar a alíquota de ISS.",
-            ));
-        }
+        ensure_iss_change_authorized(old, new, is_admin)?;
         store_tx(tx, firm.id, new).await?;
         audit_tx(tx, firm.id, actor.id, (old, new)).await
     })
     .await
+}
+
+fn ensure_iss_change_authorized(old: IssSettings, new: IssSettings, is_admin: bool) -> laravel::Result<()> {
+    if old.iss_withheld != new.iss_withheld && !is_admin {
+        return Err(laravel::abort(403));
+    }
+    if old.iss_rate_bps != new.iss_rate_bps && !is_admin {
+        return Err(field_error(
+            "iss_rate_percent",
+            "Só um administrador do escritório pode alterar a alíquota de ISS.",
+        ));
+    }
+    Ok(())
 }
 
 async fn ensure_acceptable_rate(firm_id: i64, rate: i32) -> laravel::Result<()> {

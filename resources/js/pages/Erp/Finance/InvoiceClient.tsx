@@ -23,6 +23,7 @@ type Invoice = {
     nsfe_number: string | null;
     nsfe_issued_on: string | null;
     public_body_payer: boolean;
+    legacy_tax_rules?: boolean;
     autonomous: boolean;
     simples_nacional: boolean;
     total_minutes: number;
@@ -75,7 +76,7 @@ function InvoiceNotices({ invoice }: { invoice: Invoice }) {
         <>
             {invoice.public_body_payer && (
                 <p role="status" className={noticeClass}>
-                    {text.publicPayerClientNotice}
+                    {invoice.legacy_tax_rules ? text.publicPayerLegacyClientNotice : text.publicPayerClientNotice}
                 </p>
             )}
             {invoice.csll_cents === null && (
@@ -173,7 +174,7 @@ function ServicesTable({ items }: { items: Item[] }) {
 /** An old invoice has PIS, COFINS and CSLL in one amount. */
 function ContributionRow({ invoice }: { invoice: Invoice }) {
     if (invoice.csrf_cents !== '0') return <Row label={text.csrfWithheld} value={`− ${money(invoice.csrf_cents)}`} />;
-    if (invoice.csll_cents === null) return null;
+    if (invoice.csll_cents === null || invoice.legacy_tax_rules) return null;
     return <Row label={text.csllWithheld} value={`− ${money(invoice.csll_cents)}`} />;
 }
 

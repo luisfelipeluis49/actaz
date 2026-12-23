@@ -94,7 +94,12 @@ fn heading(body: &mut Html, document: &ClientDocument, title: &str) {
         .text(&dates)
         .markup("</p>");
     if invoice.public_body_payer {
-        body.markup("<p class=\"note\">Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026).</p>");
+        let notice = if invoice.legacy_tax_rules {
+            "Conferir retenções aplicáveis a órgão público pagador (IN RFB nº 1.234/2012)."
+        } else {
+            "Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026)."
+        };
+        body.markup("<p class=\"note\">").text(notice).markup("</p>");
     }
     if invoice.csll_cents.is_none() {
         body.markup("<p class=\"note\">")
@@ -131,7 +136,10 @@ fn services(body: &mut Html, lines: &[Value]) {
 fn summary(body: &mut Html, invoice: &ClientInvoice) {
     let less = |cents: &str| format!("− {}", money(cents));
     let old_contributions = (invoice.csrf_cents != "0").then(|| less(&invoice.csrf_cents));
-    let csll = invoice.csll_cents.as_deref().filter(|_| old_contributions.is_none());
+    let csll = invoice
+        .csll_cents
+        .as_deref()
+        .filter(|_| old_contributions.is_none() && !invoice.legacy_tax_rules);
     let rows = [
         ("Honorários brutos", Some(money(&invoice.gross_cents))),
         ("IRRF retido (1,5%)", Some(less(&invoice.irrf_cents))),
@@ -210,6 +218,7 @@ mod tests {
                 nsfe_number: None,
                 nsfe_issued_on: None,
                 public_body_payer: false,
+                legacy_tax_rules: false,
                 autonomous: false,
                 simples_nacional: false,
             },
@@ -274,5 +283,18 @@ mod tests {
             assert!(text.contains(expected), "{expected:?} is missing from: {text}");
         }
         assert!(!text.contains("Valor líquido"));
+    }
+
+    #[test]
+    fn a_legacy_invoice_omits_csll_and_keeps_in_1234() {
+        let mut document = issued();
+        document.invoice.legacy_tax_rules = true;
+        document.invoice.public_body_payer = true;
+        document.invoice.csrf_cents = "0".to_string();
+        document.invoice.csll_cents = Some("0".to_string());
+        let text = printed(&document);
+        assert!(text.contains("IN RFB nº 1.234/2012"), "{text}");
+        assert!(!text.contains("IN RFB 2.356/2026"), "{text}");
+        assert!(!text.contains("CSLL retida"), "{text}");
     }
 }

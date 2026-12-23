@@ -66,6 +66,8 @@ pub struct NfsePreview {
     /// Stored client details, present only when the provider asks for them.
     pub client_details: Option<ClientDetails>,
     pub client_questions: ClientQuestions,
+    /// True when the draft checkbox is ticked or the client's stored `public_body_level` names a government.
+    pub public_body_payer: bool,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
 }
@@ -218,7 +220,10 @@ pub(super) fn emission_check<'a>(
         competence_date: inv.competence_month.get(..10).unwrap_or_default(),
         issue_date: now_iso.get(..10).unwrap_or_default(),
         start,
-        public_body_payer: inv.public_body_payer || taker.is_some_and(|taker| taker.public_level().is_some()),
+        public_body_payer: crate::services::invoicing::is_public_body_payer(
+            inv.public_body_payer,
+            taker.and_then(TakerData::public_level),
+        ),
         service_description: description,
         service_gross_cents: inv.gross_cents,
         withheld: WithheldTaxes {
@@ -259,6 +264,10 @@ fn assemble_preview(
     preview.taker_document_kind = taker_kind;
     preview.taker_document_masked = taker_masked;
     preview.taker_digest = compute_taker_digest(&inv.client_name, taker)?;
+    preview.public_body_payer = crate::services::invoicing::is_public_body_payer(
+        inv.public_body_payer,
+        taker.and_then(TakerData::public_level),
+    );
     Ok(preview)
 }
 
@@ -293,6 +302,7 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         provider_lines: Vec::new(),
         client_details: None,
         client_questions: ClientQuestions::default(),
+        public_body_payer: false,
         can_issue: false,
         blocking_issues: Vec::new(),
     }

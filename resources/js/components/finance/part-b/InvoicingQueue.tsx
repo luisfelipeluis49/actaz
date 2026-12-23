@@ -37,6 +37,7 @@ export type DraftCreateData = {
     competence_month: string;
     public_body_payer: boolean;
     client_is_company: boolean | null;
+    client_is_simples_nacional: boolean | null;
     free_text: string;
 };
 export type DraftCreateForm = InertiaFormProps<DraftCreateData>;
@@ -72,6 +73,28 @@ function ClassificationField({ create }: { create: DraftCreateForm }) {
     );
 }
 
+function SimplesField({ create }: { create: DraftCreateForm }) {
+    const value = create.data.client_is_simples_nacional === null ? '' : String(create.data.client_is_simples_nacional);
+    return (
+        <FormField label={text.clientSimplesLabel} hint={text.clientSimplesHint} className="max-w-sm">
+            <Select
+                className={tall}
+                value={value}
+                onChange={(event) =>
+                    create.setData(
+                        'client_is_simples_nacional',
+                        event.target.value === '' ? null : event.target.value === 'true',
+                    )
+                }
+            >
+                <option value="">{text.clientSimplesKeep}</option>
+                <option value="false">{text.clientSimplesNo}</option>
+                <option value="true">{text.clientSimplesYes}</option>
+            </Select>
+        </FormField>
+    );
+}
+
 function DraftOptions({ create, canAddManual }: { create: DraftCreateForm; canAddManual: boolean }) {
     return (
         <>
@@ -95,6 +118,7 @@ function DraftOptions({ create, canAddManual }: { create: DraftCreateForm; canAd
                 </span>
             </label>
             {canAddManual && <ClassificationField create={create} />}
+            <SimplesField create={create} />
             <FormField
                 label={text.freeTextLabel}
                 hint={<span className="text-warning-emphasis">{text.freeTextNotice}</span>}

@@ -31,6 +31,8 @@ pub struct InvoiceRow {
     pub id: i64,
     pub client_contact_id: i64,
     pub client_name: String,
+    pub client_is_company: bool,
+    pub client_is_simples_nacional: Option<bool>,
     pub status: String,
     pub invoice_number: Option<String>,
     pub issued_on: Option<String>,

@@ -81,6 +81,15 @@ const CASES: [Case; 2] = [
 
 /// A company that answered every question of the note, and a draft invoice for it.
 async fn company_draft(fx: &NfseFixture, fee_cents: i64, competence: &str) -> laravel::Result<i64> {
+    company_draft_with_regime(fx, fee_cents, competence, Some(false)).await
+}
+
+async fn company_draft_with_regime(
+    fx: &NfseFixture,
+    fee_cents: i64,
+    competence: &str,
+    is_simples: Option<bool>,
+) -> laravel::Result<i64> {
     let (firm_id, admin_id) = (fx.firm.id, fx.admin.id);
     let client = create!(Contact::factory() {
         firm_id: firm_id,
@@ -88,6 +97,7 @@ async fn company_draft(fx: &NfseFixture, fee_cents: i64, competence: &str) -> la
         status: "active",
         name: "Empresa Tomadora Ltda",
         is_company: true,
+        is_simples_nacional: is_simples,
     })
     .await?;
     let case = create!(LegalCase::factory() {
@@ -323,5 +333,105 @@ async fn assert_waits(fx: &NfseFixture, draft: i64, expected: &str) -> laravel::
         .scalar::<String>()
         .await?;
     assert_eq!(status.as_deref(), Some("rascunho"));
+    Ok(())
+}
+
+/// IN RFB 2.356/2026 art. 27: Simples Nacional client company is exempt from IRRF and CSLL (ISS untouched).
+/// R$ 10,000.00 / ISS 5% / 30% reduction -> net R$ 9,532.63 across invoice, receivable, NFS-e XML, and DANFSe.
+#[laravel::test]
+async fn a_simples_nacional_client_is_blocked_until_answered_then_zeroes_irrf_and_csll(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut fx = ordinary_firm(&app).await?;
+    fx.invoice_id = company_draft_with_regime(&fx, 1_000_000, COMPETENCE, None).await?;
+    assert_waits(&fx, fx.invoice_id, "Simples Nacional").await?;
+    answer_client_simples_via_route(&app, &fx, true).await?;
+    emit(&fx, fx.invoice_id, "2027-03-05").await?;
+    assert_eq!(stored_amounts(fx.invoice_id).await?, (0, 0, 46_737, 953_263));
+    assert_eq!(fee_title_amount(fx.invoice_id).await?, Some(953_263));
+
+    let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    assert_eq!(shown.blocking_issues, Vec::<String>::new());
+    assert_eq!(shown.amounts.net_cents, "953263");
+    let taxes = Calculated {
+        iss: "467.37",
+        cbs: "646.46",
+        ibs: "6.22",
+    };
+    let request = issue_and_find(&fx, &shown, &taxes).await?;
+    assert_valid_xsd(DPS_XSD, &request);
+    assert!(
+        request.contains("<vServ>9347.32</vServ>") && !request.contains("<tribFed>"),
+        "{request}"
+    );
+    assert_printed(&fx, &["9.347,32", "467,37", "9.532,63"]).await
+}
+
+async fn answer_client_simples_via_route(app: &Application, fx: &NfseFixture, value: bool) -> laravel::Result<()> {
+    let client_id = db::query!("SELECT client_contact_id FROM invoices WHERE id = {fx.invoice_id}")
+        .scalar::<i64>()
+        .await?
+        .expect("client");
+    app.patch(format!("/erp/financeiro/faturamento/clientes/{client_id}/simples"))
+        .acting_as(&fx.admin)
+        .json(serde_json::json!({ "is_simples_nacional": value }))
+        .await
+        .assert_redirect();
+    Ok(())
+}
+
+async fn fee_title_amount(invoice_id: i64) -> laravel::Result<Option<i64>> {
+    db::query!(
+        "SELECT t.amount_cents FROM finance_titles t JOIN invoices i ON i.receivable_title_id = t.id WHERE i.id = {invoice_id}"
+    )
+    .scalar::<i64>()
+    .await
+}
+
+/// R$ 123,456.78 at 5% ISS without 30% reduction: no integer-cent `vServ` reaches the exact fee (1 cent shortfall).
+/// Invoice net is R$ 114,757.41; printed DANFSe keeps XML payable R$ 114,757.40 and prints the rounding note.
+#[laravel::test]
+async fn rounding_shortfall_of_one_cent_is_noted_on_printed_danfse(app: Application) -> laravel::Result<()> {
+    let mut fx = national_fixture(&app).await?;
+    set_iss(fx.firm.id, Some(500), true).await?;
+    fx.invoice_id = company_draft(&fx, 12_345_678, COMPETENCE).await?;
+    emit(&fx, fx.invoice_id, "2027-03-05").await?;
+    let (irrf, csll, iss, net) = stored_amounts(fx.invoice_id).await?;
+    assert_eq!((irrf, csll, iss, net), (185_185, 123_457, 561_295, 11_475_741));
+
+    let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    let split = shown.fee_split.as_ref().expect("split");
+    assert_eq!(split.shortfall_cents, "1");
+    let taxes = Calculated {
+        iss: "5612.95",
+        cbs: "11091.18",
+        ibs: "106.64",
+    };
+    let _ = issue_and_find(&fx, &shown, &taxes).await?;
+    assert_printed(
+        &fx,
+        &[
+            "114.757,40",
+            "Diferença de arredondamento de R$ 0,01 em relação à fatura (valor líquido a pagar na fatura: R$ 114.757,41).",
+        ],
+    )
+    .await
+}
+
+/// Public-body level on the client activates `public_body_payer` in the NFS-e preview even when the draft box was unchecked.
+#[laravel::test]
+async fn public_body_level_sets_warning_in_nfse_preview(app: Application) -> laravel::Result<()> {
+    let mut fx = ordinary_firm(&app).await?;
+    fx.invoice_id = company_draft(&fx, 1_000_000, COMPETENCE).await?;
+    let client_id = db::query!("SELECT client_contact_id FROM invoices WHERE id = {fx.invoice_id}")
+        .scalar::<i64>()
+        .await?
+        .expect("client");
+    emit(&fx, fx.invoice_id, "2027-03-05").await?;
+    let mut details = city_client();
+    details.public_body_level = Some("1".to_owned());
+    nfse::save_client_details(fx.firm.id, client_id, fx.admin.id, details).await?;
+    let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+    assert!(shown.public_body_payer);
     Ok(())
 }

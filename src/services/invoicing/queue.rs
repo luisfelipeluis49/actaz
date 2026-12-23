@@ -93,7 +93,8 @@ fn compare_expense_rows(left: &ExpenseQueueRow, right: &ExpenseQueueRow) -> std:
 
 pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
     db::query!(
-        "SELECT i.id,i.client_contact_id,c.name AS client_name,i.status,i.invoice_number,i.issued_on::text AS issued_on,
+        "SELECT i.id,i.client_contact_id,c.name AS client_name,c.is_company AS client_is_company,
+         c.is_simples_nacional AS client_is_simples_nacional,i.status,i.invoice_number,i.issued_on::text AS issued_on,
          i.due_on::text AS due_on,i.competence_month::text AS competence_month,i.gross_cents::text AS gross_cents,
          i.expense_cents::text AS expense_cents,
          i.irrf_cents::text AS irrf_cents,CASE WHEN i.contributions_calculated THEN i.csll_cents::text END AS csll_cents,

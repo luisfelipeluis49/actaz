@@ -28,7 +28,7 @@ pub(super) async fn lucro_presumido_client_case(
     client_name: &str,
     case_title: &str,
 ) -> laravel::Result<(i64, i64)> {
-    let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:client_name }).await?;
+    let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,is_simples_nacional:Some(false),status:"active",name:client_name }).await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:case_title }).await?;
     query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")

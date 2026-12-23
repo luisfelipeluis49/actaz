@@ -30,6 +30,8 @@ pub struct FinanceTitle {
     #[serde(skip)]
     pub legal_case_id: Option<i64>,
     pub case_reference: Option<String>,
+    /// True when the linked invoice was issued before `tax_start` without calculating PIS/COFINS/CSLL.
+    pub contributions_not_calculated: bool,
 }
 
 #[derive(FromRow)]
@@ -56,6 +58,7 @@ struct StoredFinanceTitle {
     contact_phone_available: bool,
     legal_case_id: Option<i64>,
     case_reference: Option<String>,
+    contributions_not_calculated: bool,
 }
 
 pub struct NewTitle<'a> {
@@ -159,7 +162,8 @@ async fn titles_matching(firm_id: i64, kind: &str, only: Option<Vec<i64>>) -> la
          t.status, (t.due_on < {today}::date AND t.status NOT IN ('quitado','cancelado')) AS overdue,
          t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name,
          (ct.email IS NOT NULL) AS contact_email_available,(ct.phone IS NOT NULL) AS contact_phone_available,l.legal_case_id,
-         NULL::text AS case_reference
+         NULL::text AS case_reference,
+         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND NOT i.contributions_calculated) AS contributions_not_calculated
          FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
          LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
          LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
@@ -301,5 +305,6 @@ fn to_finance_title(row: StoredFinanceTitle) -> laravel::Result<FinanceTitle> {
         contact_phone_available: row.contact_phone_available,
         legal_case_id: row.legal_case_id,
         case_reference: row.case_reference,
+        contributions_not_calculated: row.contributions_not_calculated,
     })
 }

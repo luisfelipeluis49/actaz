@@ -12,6 +12,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .await?;
     add_firm_iss_rate(tx).await?;
     merge_iss_rates(tx).await?;
+    tx.query("ALTER TABLE contacts ADD COLUMN is_simples_nacional BOOLEAN NULL")
+        .statement()
+        .await?;
     for sql in [
         "ALTER TABLE firms DROP COLUMN iss_retention_bps",
         "ALTER TABLE firm_nfse_settings DROP COLUMN iss_rate_bps",

@@ -65,29 +65,53 @@ async fn an_administrator_saves_the_rate_and_an_open_preview_becomes_old(app: Ap
     Ok(())
 }
 
-/// The note calculates with the rate, and only an administrator changes what the note calculates with.
-#[laravel::test]
-async fn a_finance_manager_changes_the_rest_and_never_the_rate(app: Application) -> laravel::Result<()> {
-    let fx = national_fixture(&app).await?;
-    let colleague = create_non_admin_member(fx.firm.id).await?;
+async fn finance_manager(firm_id: i64) -> laravel::Result<app::models::User> {
+    let colleague = create_non_admin_member(firm_id).await?;
     db::query!(
         "INSERT INTO profile_permission (profile_id, permission_id)
          SELECT m.profile_id, p.id FROM firm_user m, permissions p
-         WHERE m.firm_id = {fx.firm.id} AND m.user_id = {colleague.id} AND p.key = 'finance.manage' ON CONFLICT DO NOTHING"
+         WHERE m.firm_id = {firm_id} AND m.user_id = {colleague.id} AND p.key = 'finance.manage' ON CONFLICT DO NOTHING"
     )
     .insert()
     .await?;
+    Ok(colleague)
+}
+
+/// The note calculates with the rate, and turning `iss_withheld` off has the effect of a 0% rate:
+/// only an administrator changes either of them.
+#[laravel::test]
+async fn a_finance_manager_changes_the_rest_and_never_the_rate_or_withholding(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
+    let colleague = finance_manager(fx.firm.id).await?;
     app.patch(SETTINGS)
         .acting_as(&colleague)
-        .json(body("2.00", true))
+        .json(body("2.00", false))
         .await
         .assert_invalid(&["iss_rate_percent"]);
+    // Non-admin toggling `iss_withheld` on (false -> true) is forbidden (403).
     app.patch(SETTINGS)
         .acting_as(&colleague)
         .json(body("5.00", true))
         .await
+        .assert_status(403);
+    // Admin turns `iss_withheld` on; non-admin trying to turn it back off (true -> false) also gets 403.
+    app.patch(SETTINGS)
+        .acting_as(&fx.admin)
+        .json(body("5.00", true))
+        .await
         .assert_redirect();
-    assert_eq!(stored(fx.firm.id).await?, (Some(500), true, false, None));
+    app.patch(SETTINGS)
+        .acting_as(&colleague)
+        .json(body("5.00", false))
+        .await
+        .assert_status(403);
+    // Non-admin keeping rate and `iss_withheld` unchanged can still toggle `iss_fixo`.
+    app.patch(SETTINGS)
+        .acting_as(&colleague)
+        .json(json!({ "iss_rate_percent": "5.00", "iss_withheld": true, "iss_fixo": true }))
+        .await
+        .assert_redirect();
+    assert_eq!(stored(fx.firm.id).await?, (Some(500), true, true, None));
     Ok(())
 }
 
@@ -98,6 +122,7 @@ async fn restore_old_shape(firms: &[(i64, i32, Option<i32>)]) -> laravel::Result
             "ALTER TABLE firms DROP COLUMN iss_rate_bps, DROP COLUMN iss_withheld, DROP COLUMN iss_rate_options,
                 ADD COLUMN iss_retention_bps INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE firm_nfse_settings ADD COLUMN iss_rate_bps INTEGER",
+            "ALTER TABLE contacts DROP COLUMN is_simples_nacional",
             "ALTER TABLE invoices DROP CONSTRAINT invoices_contributions_calculated, DROP COLUMN csll_cents,
                 DROP COLUMN contributions_calculated, ADD COLUMN csrf_cumulative_cents BIGINT NOT NULL DEFAULT 0",
         ] {

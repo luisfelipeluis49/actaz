@@ -34,6 +34,28 @@ pub(super) async fn store_draft(
         user.id,
     )
     .await?;
+    if let Some(is_simples) = fields.client_is_simples_nacional
+        && fields.client_is_company != Some(false)
+    {
+        invoicing::set_client_simples_nacional(ctx.firm.id, client_id, is_simples, user.id).await?;
+    }
+    Ok(Redirect::to(PATH))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct ClientSimplesInput {
+    is_simples_nacional: bool,
+}
+
+pub(super) async fn update_client_simples(
+    Authenticated(user): Authenticated<User>,
+    Params(client_id): Params<i64>,
+    Valid(input): Valid<ClientSimplesInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    invoicing::set_client_simples_nacional(ctx.firm.id, client_id, input.is_simples_nacional, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -158,27 +180,29 @@ async fn check_queued_ids(
 /// Draft flags and free text, validated, plus the competence month (defaults to the current month).
 struct DraftFields<'a> {
     client_is_company: Option<bool>,
+    client_is_simples_nacional: Option<bool>,
     public_body_payer: bool,
     free_text: Option<&'a str>,
     month: String,
 }
 
-fn draft_fields(input: &Value) -> laravel::Result<DraftFields<'_>> {
-    let client_is_company = match input.get("client_is_company") {
-        None | Some(Value::Null) => None,
-        Some(Value::Bool(value)) => Some(*value),
-        Some(_) => return Err(field_error("client_is_company", "Informe pessoa física ou jurídica.")),
-    };
-    let public_body_payer = input.get("public_body_payer").and_then(Value::as_bool).unwrap_or(false);
-    if input
-        .get("public_body_payer")
-        .is_some_and(|value| !value.is_null() && !value.is_boolean())
-    {
-        return Err(field_error(
-            "public_body_payer",
-            "Informe se o pagador é órgão público.",
-        ));
+fn optional_bool(input: &Value, field: &str, message: &str) -> laravel::Result<Option<bool>> {
+    match input.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(field_error(field, message)),
     }
+}
+
+fn draft_fields(input: &Value) -> laravel::Result<DraftFields<'_>> {
+    let client_is_company = optional_bool(input, "client_is_company", "Informe pessoa física ou jurídica.")?;
+    let client_is_simples_nacional = optional_bool(
+        input,
+        "client_is_simples_nacional",
+        "Informe se o cliente é optante pelo Simples Nacional.",
+    )?;
+    let public_body_payer =
+        optional_bool(input, "public_body_payer", "Informe se o pagador é órgão público.")?.unwrap_or(false);
     let free_text = match input.get("free_text") {
         None | Some(Value::Null) => None,
         Some(Value::String(value)) => Some(value.as_str()),
@@ -187,6 +211,7 @@ fn draft_fields(input: &Value) -> laravel::Result<DraftFields<'_>> {
     let month = competence_month(input)?;
     Ok(DraftFields {
         client_is_company,
+        client_is_simples_nacional,
         public_body_payer,
         free_text,
         month,

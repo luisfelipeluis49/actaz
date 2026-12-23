@@ -38,8 +38,8 @@ export const nfseTaxText = {
         ibs: 'IBS',
         total: 'Total da nota',
         included: 'CBS e IBS já estão dentro do valor combinado: o cliente não paga nada a mais.',
-        shortfall: (amount: string) =>
-            `Faltam ${amount} para o valor combinado. Nenhum valor de serviço chega ao total exato, e a nota nunca passa dele.`,
+        shortfall: (amount: string, invoiceNet: string) =>
+            `Faltam ${amount} para o valor combinado (diferença de arredondamento): nenhum valor de serviço chega ao total exato, e a nota nunca passa dele. O valor líquido a pagar na fatura permanece ${invoiceNet}.`,
     },
     differingTotal: (amount: string) =>
         `O total desta nota é ${amount}, diferente do que a prévia mostrou. A prefeitura pode ter outra alíquota de ISS. A nota vale e a fatura não muda; confira com seu contador.`,

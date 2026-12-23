@@ -61,6 +61,8 @@ impl TitleContact {
     }
 }
 
+pub const CONTRIBUTIONS_NOT_CALCULATED_REMINDER: &str = "Observação: a retenção de PIS, COFINS e CSLL não está calculada na fatura. Se aplicável ao pagamento, o valor líquido será menor.";
+
 /// Rebuilds the neutral pt-BR e-mail reminder subject and body from current title and firm data.
 pub fn build_email_content(
     title_id: i64,

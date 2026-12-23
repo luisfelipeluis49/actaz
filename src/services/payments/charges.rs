@@ -33,6 +33,7 @@ pub struct Charge {
     pub generic_description: String,
     pub payment_payload: Option<String>,
     pub payment_line: Option<String>,
+    pub contributions_not_calculated: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -47,6 +48,7 @@ struct StoredCharge {
     generic_description: String,
     payment_payload_encrypted: Option<Encrypted<String>>,
     payment_line_encrypted: Option<Encrypted<String>>,
+    contributions_not_calculated: bool,
 }
 
 pub async fn connection(firm_id: i64) -> laravel::Result<Option<Connection>> {
@@ -55,8 +57,15 @@ pub async fn connection(firm_id: i64) -> laravel::Result<Option<Connection>> {
 }
 
 pub async fn charges(firm_id: i64) -> laravel::Result<Vec<Charge>> {
-    let rows = db::query!("SELECT c.id,c.title_id,l.legal_case_id,c.kind,c.amount_cents,c.due_on::text AS due_on,c.status,c.generic_description,c.payment_payload_encrypted,c.payment_line_encrypted FROM finance_charges c LEFT JOIN finance_title_links l ON l.firm_id=c.firm_id AND l.title_id=c.title_id WHERE c.firm_id={firm_id} ORDER BY c.created_at DESC,c.id DESC LIMIT 200")
-        .select_as::<StoredCharge>().await?;
+    let rows = db::query!(
+        "SELECT c.id,c.title_id,l.legal_case_id,c.kind,c.amount_cents,c.due_on::text AS due_on,c.status,
+         c.generic_description,c.payment_payload_encrypted,c.payment_line_encrypted,
+         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=c.firm_id AND i.receivable_title_id=c.title_id AND NOT i.contributions_calculated) AS contributions_not_calculated
+         FROM finance_charges c LEFT JOIN finance_title_links l ON l.firm_id=c.firm_id AND l.title_id=c.title_id
+         WHERE c.firm_id={firm_id} ORDER BY c.created_at DESC,c.id DESC LIMIT 200"
+    )
+    .select_as::<StoredCharge>()
+    .await?;
     rows.into_iter()
         .map(|row| {
             Ok(Charge {
@@ -70,6 +79,7 @@ pub async fn charges(firm_id: i64) -> laravel::Result<Vec<Charge>> {
                 generic_description: row.generic_description,
                 payment_payload: row.payment_payload_encrypted.map(|value| value.as_str().to_owned()),
                 payment_line: row.payment_line_encrypted.map(|value| value.as_str().to_owned()),
+                contributions_not_calculated: row.contributions_not_calculated,
             })
         })
         .collect()

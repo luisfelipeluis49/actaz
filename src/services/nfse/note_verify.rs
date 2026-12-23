@@ -189,6 +189,7 @@ fn assemble_xml_danfse_view(xml_doc: &Document<'_>, source: &PrintableSource<'_>
         tax_regime_label: regime_label_from_xml(meta.op_simp.as_deref(), &meta.reg_esp),
         iss_fixo: meta.reg_esp == "6",
         total_taxes: total_taxes_text(xml_doc),
+        invoice_net_cents: source.invoice_net_cents,
     }
 }
 

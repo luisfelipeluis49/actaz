@@ -122,4 +122,6 @@ pub struct PrintableSource<'a> {
     pub issued_at: Option<&'a str>,
     pub fallback_issuer_name: &'a str,
     pub fallback_taker_name: &'a str,
+    /// Fee net of the invoice, when known, to note any 1–2 cent rounding difference on the printed note.
+    pub invoice_net_cents: Option<i64>,
 }

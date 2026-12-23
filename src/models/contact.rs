@@ -15,6 +15,7 @@ pub struct Contact {
     pub firm_id: i64,
     pub contact_type: String,
     pub is_company: bool,
+    pub is_simples_nacional: Option<bool>,
     pub status: String,
     pub source: String,
     pub name: String,

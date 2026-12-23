@@ -73,6 +73,7 @@ pub struct ExportedContact {
     pub email: Option<String>,
     pub phone: Option<String>,
     pub contact_type: String,
+    pub is_simples_nacional: Option<bool>,
     pub source: String,
     pub subject: Option<String>,
     pub description: Option<String>,

@@ -98,8 +98,23 @@ await test('the rate is sent with both answers, and only an administrator may ty
 
     const member = await invoicing({ is_admin: false, iss_settings: settings({ iss_rate_bps: 279 }) });
     assert.equal(issForm(member).querySelector('input[type="number"]').disabled, true);
+    const checkboxes = issForm(member).querySelectorAll('input[type="checkbox"]');
+    assert.equal(checkboxes[0].disabled, true);
+    assert.equal(checkboxes[1].disabled, false);
     assert.match(issForm(member).textContent, /Só um administrador/);
     await member.unmount();
+});
+
+await test('invoicing list marks uncalculated contributions under net and draft preview warns on public body', async () => {
+    const view = await invoicing({
+        invoices: [{ ...EMITTED_INVOICE, csll_cents: null }],
+    });
+    assert.match(view.container.textContent, /PIS\/COFINS\/CSLL não calculados/);
+    await view.unmount();
+
+    const pub = await draft({ public_body_payer: true });
+    assert.match(box(pub), /órgão público pagador \(IN RFB 2\.356\/2026\)/);
+    await pub.unmount();
 });
 
 const CLIENT = {
@@ -120,6 +135,11 @@ await test('the client reads the CSLL, the old amount, or that nothing was calcu
             absent: /não está calculada|\(1%\)/,
         },
         { fields: { csll_cents: null }, shown: /não está calculada nesta fatura/, absent: /\(1%\)|4,65%/ },
+        {
+            fields: { csll_cents: '0', csrf_cents: '0', legacy_tax_rules: true, public_body_payer: true },
+            shown: /IN RFB nº 1\.234\/2012/,
+            absent: /CSLL retida|IN RFB 2\.356\/2026/,
+        },
     ];
     for (const { fields, shown, absent } of cases) {
         const view = await show(InvoiceClient, { invoice: { ...CLIENT, ...fields }, items: [] });
@@ -129,9 +149,9 @@ await test('the client reads the CSLL, the old amount, or that nothing was calcu
     }
 });
 
-await test('the note preview does not show zero for a CSLL that was never calculated', async () => {
+await test('the note preview does not show zero for a CSLL that was never calculated and notes rounding shortfall', async () => {
     const fields = 'resources/js/components/finance/part-b/NfsePreviewFields.tsx';
-    const { PreviewAmounts } = await bundle(fields, 'ui-473-preview', alias);
+    const { PreviewAmounts, PreviewFeeSplit } = await bundle(fields, 'ui-473-preview', alias);
     for (const [calculated, shown] of [
         [true, /CSLLR\$\s0,00/],
         [false, /CSLLNão calculada/],
@@ -140,4 +160,18 @@ await test('the note preview does not show zero for a CSLL that was never calcul
         assert.match(view.container.textContent, shown);
         await view.unmount();
     }
+    const splitView = await show(PreviewFeeSplit, {
+        split: {
+            service_cents: '11225895',
+            cbs_cents: '1109118',
+            ibs_cents: '10664',
+            total_cents: '12345677',
+            shortfall_cents: '1',
+        },
+        invoiceNet: '11475741',
+    });
+    assert.match(splitView.container.textContent, /diferença de arredondamento/i);
+    assert.match(splitView.container.textContent, /0,01/);
+    assert.match(splitView.container.textContent, /114\.757,41/);
+    await splitView.unmount();
 });
