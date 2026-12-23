@@ -118,9 +118,7 @@ fn split_before_protocol_close_tag(after_open: &str) -> Option<(&str, &str)> {
     while let Some(rel) = after_open[offset..].find("</") {
         let pos = offset + rel;
         let rest = &after_open[pos + 2..];
-        let Some(gt) = rest.find('>') else {
-            return None;
-        };
+        let gt = rest.find('>')?;
         let close_name = rest[..gt].trim();
         if close_name.rsplit(':').next() == Some(PROTOCOL_TAG) {
             return Some((&after_open[..pos], &rest[gt + 1..]));
