@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
-- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439)
+- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439); national tax rules and layout 1.02: [#459](https://github.com/luisfelipeluis49/actaz/issues/459) (2026-12-23)
 - **Amends:** [ADR 0039 (Consolidated invoicing)](0039-consolidated-invoicing.md)
 - **Related:** [ADR 0008 (Money integer cents)](0008-money-integer-cents.md), [ADR 0079 (Court filing automation — certificate custody)](0079-court-filing-automation.md), [#45](https://github.com/luisfelipeluis49/actaz/issues/45), [#436](https://github.com/luisfelipeluis49/actaz/issues/436), [#440](https://github.com/luisfelipeluis49/actaz/issues/440)
 
@@ -73,7 +73,7 @@ Every claim below cites its official source, URL, and access date (`2026-12-22`)
 - Portal da NFS-e, *Esquemas XSD v1.01* (`esquemas-xsd-v1.01-20260209.zip`) and *v1.02* (`esquemas-xsd-v1.02-20261208.zip`): `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip` and `.../esquemas-xsd-v1.02-20261208.zip`.
 - Portal da NFS-e, *Anexo I (DPS/NFS-e v1.01)*, *Anexo II (Eventos v1.01)*, *Anexo B (NBS2/Lista Nacional v1.01)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/`.
 - SE/CGNFS-e, *Nota Técnica nº 007 — Reforma Tributária / PIS, COFINS, CSLL e IBS/CBS, v1.0 (2026-02-07)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-007-se-cgnfse-v1-0.pdf/@@download/file` (accessed 2026-12-22) — governs withheld federal contributions (`<vRetCSLL>` holds the summed withheld PIS/COFINS/CSLL when paired with `<piscofins><CST>00</CST><tpRetPisCofins>3</tpRetPisCofins></piscofins>`; `<vPis>`/`<vCofins>` are strictly own-tax debits and must never carry withheld taxes). Per official `Anexo I v1.01` (`LEIAUTE DPS_NFS-e` R313–R321, `RN DPS_NFS-e` R517–R530), `tribFed` (`0-1`), `piscofins` (`0-1`), and own-tax `vBCPisCofins`/`pAliqPis`/`pAliqCofins`/`vPis`/`vCofins` (`0-1`) are schema-optional and every validation rule (`E0677`, `E0686`, `E0692`, `E0694`, `E0696`) is conditional (`"Se ... for informado"`).
-- SE/CGNFS-e, *Anexo I v1.01 (`RN DPS_NFS-e` R538–R542)* — governs `<totTrib>` (mandatory `1-1` choice): **E0712** (*"Se a situação do emitente da DPS perante o Simples Nacional na data de competência informada for ME/EPP, o choice indTotTrib nunca poderá ser informado."*), **E0713** (*"Se a situação do emitente da DPS perante o Simples Nacional na data de competência informada for Não Optante, indTotTrib e pTotTribSN nunca poderá ser informado."*). Because `indTotTrib=0` ("not informed") is permitted only for MEI (which law firms cannot be), ActaZ emits `<pTotTrib>` with `0.00%` (valid per `E0706`–`E0708`) and states this accurately in the DANFSe footer (`TODO(legal)` for IBPT parameterization).
+- SE/CGNFS-e, *Anexo I v1.01 (`RN DPS_NFS-e` R538–R542)* — governs `<totTrib>` (mandatory `1-1` choice): **E0712** (*"Se a situação do emitente da DPS perante o Simples Nacional na data de competência informada for ME/EPP, o choice indTotTrib nunca poderá ser informado."*), **E0713** (*"Se a situação do emitente da DPS perante o Simples Nacional na data de competência informada for Não Optante, indTotTrib e pTotTribSN nunca poderá ser informado."*). Because `indTotTrib=0` ("not informed") is permitted only for MEI (which law firms cannot be), the first version sent `<pTotTrib>` with `0.00%`. Since #459 the firm enters the percentages; see "National provider: layout 1.02 and tax rules".
 - SE/CGNFS-e, *Nota Técnica nº 009 — Layout v1.02 / IBS-CBS (2026)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (accessed 2026-12-22) — together with `Anexo I` rules `E0959` (`cClassTrib` prefix matches `CST`) and `E0903` (government purchases require `tpEnteGov`/`tpOper`).
 - SE/CGNFS-e, *Nota Técnica nº 008 — Especificações Técnicas do DANFSe, v1.03.01 (2026-12-15)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf`.
 - Portal da NFS-e, *Manual dos Contribuintes — API ADN v1.1 (2026-11-03)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf`.
@@ -82,8 +82,8 @@ Every claim below cites its official source, URL, and access date (`2026-12-22`)
 ### 3. Explicitly Unverified Items (Require Live Homologation or Legal Review)
 
 1. **XMLDSig digest acceptance in live Sefin Nacional:** Official portal guidance and ITI/ICP-Brasil profiles specify RSA-SHA256 (`http://www.w3.org/2001/04/xmldsig-more#rsa-sha256` + `http://www.w3.org/2001/04/xmlenc#sha256`), whereas `xmldsig-core-schema.xsd` leaves `Algorithm` as `xs:anyURI`. Whether live Sefin Nacional Produção Restrita / Produção accepts only `rsa-sha256` or also `rsa-sha1` is **Unverified** until a firm performs a real homologation test outside automated CI.
-2. **Parallel v1.01 vs v1.02 rollout cutover:** As of 2026-12-18, `sefin.nfse.gov.br/SefinNacional` serves **v1.01** (NT004+NT007) and `sefin.nfse.gov.br/v2` serves **v1.02** (NT009). Production cutover sunset date for v1.01 and exact mandatory IBS/CBS tag enforcement for Simples Nacional Anexo IV law firms from 2027-01-01 onward are **Unverified** (`TODO(legal)`). ActaZ targets **v1.01** first (where `IBSCBS` is optional `minOccurs="0"`, avoiding speculative IBS/CBS tax calculation) while isolating XML generation behind a versioned builder so v1.02 can be added cleanly.
-3. **Exact per-municipality cancellation window and ISS-fixo treatment in Simples Nacional SUP:** Cancellation windows vary per municipality (`E0822`), and whether a specific municipality permits `regEspTrib = 6` alongside `opSimpNac = 3, regApTribSN = 2` is governed by municipal legislation and parametrization (`TODO(legal)`).
+2. **Layout 1.01 vs 1.02:** settled by #459: ActaZ uses 1.02 only. What is still open is listed under "National provider: layout 1.02 and tax rules".
+3. **Exact per-municipality cancellation window:** windows vary per municipality (`E0822`). Fixed ISS together with Simples Nacional is refused since #459 (`E0175`).
 4. **Live Swagger JSON contract details of Sefin Nacional (`POST /nfse`, `GET /dps/{id}`, `POST /nfse/{chaveAcesso}/eventos`):** Because ActaZ agents never contact tax authority hosts (`sefin.*.nfse.gov.br`), field casing (`chaveAcesso`, `nfseXmlGZipB64`, `dpsXmlGZipB64`, `pedidoRegistroEventoXmlGZipB64`, `erros`) is verified from the official manuals and public Swagger mirrors, and exact live HTTP status codes for every rejection edge case remain **Unverified** until firm-operated homologation testing.
 5. **Alphanumeric CNPJ encoding inside real ICP-Brasil certificates:** ActaZ accepts both legacy numeric and alphanumeric CNPJs (12 uppercase ASCII alphanumeric + 2 modulo-11 check digits per ADR 0042 / Receita Federal manual) when decoding ICP-Brasil SAN OtherName OID `2.16.76.1.3.3`, but the exact ASN.1 string encoding used by Brazilian CAs in production alphanumeric e-CNPJ certificates is **Unverified** until real alphanumeric certificates are issued and observed.
 
@@ -132,6 +132,58 @@ Page numbers refer to the manual v3.4.2 of 2026-12-18. The provider was built fr
 - **Schemas.** The city publishes its XSD files without a licence, so they are not in the repository. `scripts/nfse-sao-paulo-schemas.py` downloads them and checks their SHA-256; the tests validate the three request messages against them when `SP_NFSE_SCHEMAS_DIR` is set. CI does not run that check.
 
 **Not proven until a firm uses the real service:** the SOAP version (the manual names 1.2 but is not consistent), the wrapper name of the test operation (`TesteEnvioLoteRPSRequest`), whether an unknown RPS is answered with 1106 or with an empty success (ActaZ would then stop at `incerta` before sending), whether the city returns the series exactly as sent, whether `ValorCSLL` 0 passes rule 644, and whether real issuing already accepts layout v2 (p. 18 names only the test service; the FAQ and alert 1651 point to both).
+
+### National provider: layout 1.02 and tax rules (#459)
+
+Checked on 2026-12-23 against the official files listed at the end of this section. Rule codes (`E....`) are those of Anexo I v1.02.
+
+**One layout.** ActaZ sends every national note in layout 1.02 to `https://sefin.nfse.gov.br/v2`, whatever the month of the service. The release schedule names that address for releases 1 to 3 of NT 009 (production since 2026-12-08), and 1.02 takes competences of 2026. The event codes are the same as in 1.01. Restricted production has one address. No note was ever issued with ActaZ, so 1.01 was removed. A test request signed in 1.01 and still open is resent exactly as it was signed; discard it and issue a new test note. An alphanumeric CNPJ is allowed, and access keys can hold letters.
+
+**What each regime can do**
+
+| Regime | Competence until 2026-12-31 | Competence from 2027-01-01 |
+| --- | --- | --- |
+| Simples Nacional | issued, without the IBS/CBS group | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
+| Outside Simples Nacional | issued, with IBS/CBS and own PIS/COFINS, if the issue date is in 2026 too | **refused**, by competence or by issue date: see "Price from 2027" |
+
+A Simples note for a 2026 competence can still be issued in 2027. The gate stops new requests only; a stored signed request can be resent. São Paulo keeps its own refusals.
+
+**Simples Nacional**
+
+- `regApTribSN` is always sent (`E0166`). The values 2 and 3 are accepted only where the city uses the national issuer. Fixed ISS (`regEspTrib` other than 0) with Simples is refused (`E0175`; LC 123/2006 art. 18 §22-A allows it for accounting offices only). A Simples note for an invoice with withheld taxes is refused: the invoice was probably issued under another regime.
+- The firm already answers how it will pay IBS and CBS from 2027 (`reg_ap_ibscbs_sn`: 1 inside the DAS, 2 CBS inside and IBS outside, 3 both outside). There is no default. The answer is stored and not sent. `gTribSN` exists only in the reply of the authority.
+
+**Outside Simples Nacional**
+
+- **IBS/CBS group.** Required since 2026-10-01 (`E0855`). The 30% reduction of LC 214/2025 art. 127 (CST 200, `cClassTrib` 200052) needs an administrator who confirms the five requirements of the article; ActaZ stores who and when. Without it the codes are 000 and 000001. `cIndOp` 100301 is proposed and can be changed. Codes saved before this change stay valid until the firm changes them, and the preview then says that no confirmation is stored. No IBS or CBS rate is in the code, because the note does not need one.
+- **Own PIS and COFINS.** Sent for 2026 with CST 01, the rates of the settings and half-even rounding (NT 007); `E0694` and `E0696` check that amount = base x rate. The base has no default: `conservadora` is the full fee, `tema_118` also takes off the ISS, and refuses the note while the ISS rate is unknown. With fixed ISS nothing is taken off (`TODO(legal)`). The calculation is in `own_taxes.rs`, ready for São Paulo.
+
+**Both regimes**
+
+- **`pAliq` is never sent.** With an active convênio the national system uses the rate of the city (`E0617`, `E0619`, `E0621`, `E0628`). The preview shows the rate that ActaZ knows.
+- **ISS rate of the invoice.** `invoices.iss_rate_bps` keeps the rate used when the invoice was issued with ISS withheld. A later change of the firm's rate does not block that invoice. An invoice without a stored rate (older, or without withheld ISS) is compared with the rate in the settings, as before. For the same invoices the `tema_118` base uses the current rate.
+- **Approximate taxes (Lei 12.741/2012).** Simples: `pTotTribSN` is the effective rate with its month. Outside Simples: federal, state and city percentages with source and date. A missing value refuses the note; `0.00` is no longer filled in.
+- **Client's address.** Required when IBS/CBS is sent and the place of the operation is at the client (`E0239`, `E0243`), and when ISS is withheld (`E0241`).
+- **Public bodies.** A client with a CNPJ can be marked as union, state, federal district or city. State-owned companies do not count. The note then carries `tpEnteGov` and asks for `tpOper` (1 proposed; 2 and 3 need the key of the earlier note, `E0903` to `E0906`). The kind belongs to one note and is not kept on the client.
+- **Late cancellation (`E0822`).** The message explains the fiscal analysis (`e101103`) and the request at the city. ActaZ does not send `e101103`.
+
+**Price from 2027.** `vServ` holds the value of the service. IBS and CBS are added on top: the layout says `vTotNF = vLiq` in 2026 and `vTotNF = vLiq + vCBS + vIBSTot` from 2027 (`E1555`). A fee of R$ 1,000.00 outside Simples would give a note of about R$ 1,073.50 (CBS 10.5% less 0.1 points, plus IBS 0.1%, both with the 30% reduction) while the ActaZ invoice asks for R$ 1,000.00. The owner must decide whether an agreed fee includes these taxes. Until then notes from 2027 stay refused outside Simples. In Simples, value 1 of `regApIBSCBSSN` adds nothing, 2 adds the IBS, and 3 adds both.
+
+**Unverified**
+
+- The paths under `/v2` are those of the contributor manual v1.0; no public document lists them for `/v2`.
+- `E0855` has no written exception for Simples Nacional. ActaZ follows NT 009, which starts the group for Simples in 2027, and does not send it.
+- Whether the competence or the issue date decides the 2027 total. ActaZ refuses both.
+- The ISS withheld on the note is calculated by the national system with the rate of the city, and can differ from the invoice. The preview says so.
+- The end date of layout 1.01, and the final form of the Simples fields of release 4. On 2026-12-23 the schedule still called release 4 "in development", and the schemas of production and restricted production were the same files, without those fields.
+- No official table of approximate tax percentages was found, so the firm gives the source.
+
+**Sources (accessed 2026-12-23).** Under `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica`:
+
+- `/documentacao-atual/esquemas-xsd-v1.02-20261208.zip`, `/documentacao-atual/anexo-i-sefin-adn-dps-nfse-snnfse-v1-02-20261210.xlsx`, `/documentacao-atual/anexo-ii-sefin-adn-pedregevt-evt-snnfse-v1.02-20261208.xlsx`
+- `/rtc/nt-009-se-cgnfse-v1-02.pdf`, `/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx`, `/rtc/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx`, `/rtc/anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx`
+- `/documentacao-atual/manual-contribuintes-emissor-publico-api-snnfse-v1.0-20250317.pdf`, `/atualizacoes-e-implantacoes/cronograma-das-releases-da-nota-tecnica-009`, `/apis-prod-restrita-e-producao`
+- Laws: LC 214/2025 (art. 127, 472), LC 123/2006 (art. 18 §22-A), Lei 12.741/2012 and Decreto 8.264/2014 at `planalto.gov.br`; Senate Resolution 61/2026 at `https://legis.senado.leg.br/norma/44612226/publicacao/44616287`
 
 ### 3. Shared Certificate Module (`src/services/certificates/`, PR 1)
 
@@ -276,7 +328,7 @@ Because the official ADN DANFSe PDF API was suspended on **2026-08-03** (NT 008 
 
 ### 8. Official XSD Validation in Tests
 
-The official Sefin Nacional v1.01 XSD files (`DPS_v1.01.xsd`, `pedRegEvento_v1.01.xsd`, `tiposComplexos_v1.01.xsd`, `tiposSimples_v1.01.xsd`, `tiposEventos_v1.01.xsd`) contain no restrictive copyright header and represent public Brazilian federal technical specifications (Lei 9.610/1998 Art. 8º IV), while `xmldsig-core-schema.xsd` is explicitly licensed under the permissive **W3C Software License**. Therefore, committing the official v1.01 XSD bundle under `tests/fixtures/nfse/xsd/1.01/` (with a provenance `README.md` citing exact `gov.br/nfse` URLs and SHA-256 hashes) is permitted and enables deterministic offline XSD schema validation of every generated DPS and cancellation event XML in CI.
+The official Sefin Nacional v1.02 XSD files (`DPS_v1.02.xsd`, `NFSe_v1.02.xsd`, `pedRegEvento_v1.02.xsd` and the type files they include) contain no restrictive copyright header and represent public Brazilian federal technical specifications (Lei 9.610/1998 Art. 8º IV), while `xmldsig-core-schema.xsd` is explicitly licensed under the permissive **W3C Software License**. Therefore, committing the official v1.02 XSD bundle under `tests/fixtures/nfse/xsd/1.02/` (with a provenance `README.md` citing exact `gov.br/nfse` URLs and SHA-256 hashes) is permitted and enables deterministic offline XSD schema validation of every generated DPS and cancellation event XML in CI.
 
 ---
 
@@ -285,4 +337,4 @@ The official Sefin Nacional v1.01 XSD files (`DPS_v1.01.xsd`, `pedRegEvento_v1.0
 - **Positive:** Both São Paulo routes (Simples Nacional via Sefin Nacional in PR 2; non-Simples Lucro Presumido / Lucro Real / SUP via Nota Fiscal Paulistana in PR 3) and all Simples Nacional / Emissor Nacional firms nationwide share one agnostic `NfseProvider` architecture, custody vault, preview workflow, and timeout-safe state machine.
 - **Positive:** Sharing `src/services/certificates/` eliminates duplicated PFX/mTLS/signing code between NFS-e (#439) and court filing (#436) while keeping personal e-CPF and firm e-CNPJ custody tables strictly isolated.
 - **Trade-off:** Non-Simples firms in other `emissor_proprio` municipalities outside São Paulo receive a clear pt-BR explanation and keep ADR 0039's manual NFS-e recording until their municipal provider is added behind `NfseProvider`; they are never silently routed to Sefin Nacional.
-- **Legal review:** Open questions on IBS/CBS v1.02 cutover for Simples Nacional Anexo IV firms in 2027, municipal cancellation deadlines, and Simples Nacional SUP `regEspTrib = 6` interaction are tagged `TODO(legal)` and tracked in the open AI legal-review round in issue [#81](https://github.com/luisfelipeluis49/actaz/issues/81) per `AGENTS.md` §6 (using the safest reading until answered).
+- **Legal review:** The answers used by #459 come from the AI legal review ([#81](https://github.com/luisfelipeluis49/actaz/issues/81)) and were checked against the official documents. Where they differ, the official document was followed. What nobody has confirmed stays refused or is listed as unverified above.
