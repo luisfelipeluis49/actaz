@@ -176,12 +176,12 @@ fn validate_documento(node: Node<'_, '_>, doc_ids: &mut HashSet<String>) -> Resu
     if !doc_ids.insert(id.to_string()) {
         return Err(format!("duplicate idDocumento '{id}'"));
     }
-    if let Some(linked) = node.attribute("idDocumentoVinculado") {
-        if !doc_ids.contains(linked) {
-            return Err(format!(
-                "idDocumentoVinculado '{linked}' must reference an earlier document"
-            ));
-        }
+    if let Some(linked) = node.attribute("idDocumentoVinculado")
+        && !doc_ids.contains(linked)
+    {
+        return Err(format!(
+            "idDocumentoVinculado '{linked}' must reference an earlier document"
+        ));
     }
     validate_documento_attrs(node)?;
     validate_documento_children(node)
