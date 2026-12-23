@@ -1,0 +1,128 @@
+//! Database persistence for `firm_nfse_settings` with atomic sequence locking (#439, ADR 0086).
+
+use laravel::db::{self, Transaction};
+
+use super::settings::{FirmNfseSettings, ValidatedSettings};
+
+pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<FirmNfseSettings>> {
+    db::query!(
+        "SELECT firm_id, enabled, environment, production_confirmed_at::text AS production_confirmed_at,
+                cnpj, municipal_registration, municipality_ibge, municipality_convenio,
+                formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
+                national_service_code, municipal_service_code, nbs_code,
+                ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
+                iss_rate_bps, dps_series, next_dps_number, revision
+         FROM firm_nfse_settings WHERE firm_id = {firm_id}"
+    )
+    .select_one_as::<FirmNfseSettings>()
+    .await
+}
+
+pub(super) async fn lock_existing_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+) -> laravel::Result<Option<FirmNfseSettings>> {
+    tx.query(
+        "SELECT firm_id, enabled, environment, production_confirmed_at::text AS production_confirmed_at,
+                cnpj, municipal_registration, municipality_ibge, municipality_convenio,
+                formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
+                national_service_code, municipal_service_code, nbs_code,
+                ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
+                iss_rate_bps, dps_series, next_dps_number, revision
+         FROM firm_nfse_settings WHERE firm_id = $1 FOR UPDATE",
+    )
+    .bind(firm_id)
+    .select_one_as::<FirmNfseSettings>()
+    .await
+}
+
+const INSERT_SETTINGS_SQL: &str = "INSERT INTO firm_nfse_settings (
+    firm_id, enabled, environment, production_confirmed_at, production_confirmed_by,
+    cnpj, municipal_registration, municipality_ibge, municipality_convenio,
+    formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
+    national_service_code, municipal_service_code, nbs_code,
+    ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
+    iss_rate_bps, dps_series, next_dps_number, revision, created_at, updated_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,1,NOW(),NOW())";
+
+const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
+ SET enabled = $1, environment = $2, production_confirmed_at = $3, production_confirmed_by = $4,
+     cnpj = $5, municipal_registration = $6, municipality_ibge = $7, municipality_convenio = $8,
+     formerly_simples_migrated = $9, op_simp_nac = $10, reg_ap_trib_sn = $11, reg_esp_trib = $12,
+     national_service_code = $13, municipal_service_code = $14, nbs_code = $15,
+     ibscbs_c_ind_op = $16, ibscbs_cst = $17, ibscbs_c_class_trib = $18,
+     iss_rate_bps = $19, dps_series = $20, next_dps_number = $21,
+     revision = revision + 1, updated_at = NOW()
+ WHERE firm_id = $22";
+
+pub(super) async fn insert_new_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    v: &ValidatedSettings,
+    next_dps_number: i64,
+    prod_at: Option<laravel::time::Timestamp>,
+    prod_by: Option<i64>,
+) -> laravel::Result<()> {
+    tx.query(INSERT_SETTINGS_SQL)
+        .bind(firm_id)
+        .bind(v.enabled)
+        .bind(&v.environment)
+        .bind(prod_at)
+        .bind(prod_by)
+        .bind(v.cnpj.as_deref())
+        .bind(v.municipal_registration.as_deref())
+        .bind(v.municipality_ibge.as_deref())
+        .bind(&v.municipality_convenio)
+        .bind(v.formerly_simples_migrated)
+        .bind(v.op_simp_nac.as_deref())
+        .bind(v.reg_ap_trib_sn.as_deref())
+        .bind(&v.reg_esp_trib)
+        .bind(v.national_service_code.as_deref())
+        .bind(v.municipal_service_code.as_deref())
+        .bind(v.nbs_code.as_deref())
+        .bind(v.ibscbs_c_ind_op.as_deref())
+        .bind(v.ibscbs_cst.as_deref())
+        .bind(v.ibscbs_c_class_trib.as_deref())
+        .bind(v.iss_rate_bps)
+        .bind(v.dps_series.as_deref())
+        .bind(next_dps_number)
+        .insert()
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn update_existing_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    v: &ValidatedSettings,
+    next_dps_number: i64,
+    prod_at: Option<laravel::time::Timestamp>,
+    prod_by: Option<i64>,
+) -> laravel::Result<()> {
+    tx.query(UPDATE_SETTINGS_SQL)
+        .bind(v.enabled)
+        .bind(&v.environment)
+        .bind(prod_at)
+        .bind(prod_by)
+        .bind(v.cnpj.as_deref())
+        .bind(v.municipal_registration.as_deref())
+        .bind(v.municipality_ibge.as_deref())
+        .bind(&v.municipality_convenio)
+        .bind(v.formerly_simples_migrated)
+        .bind(v.op_simp_nac.as_deref())
+        .bind(v.reg_ap_trib_sn.as_deref())
+        .bind(&v.reg_esp_trib)
+        .bind(v.national_service_code.as_deref())
+        .bind(v.municipal_service_code.as_deref())
+        .bind(v.nbs_code.as_deref())
+        .bind(v.ibscbs_c_ind_op.as_deref())
+        .bind(v.ibscbs_cst.as_deref())
+        .bind(v.ibscbs_c_class_trib.as_deref())
+        .bind(v.iss_rate_bps)
+        .bind(v.dps_series.as_deref())
+        .bind(next_dps_number)
+        .bind(firm_id)
+        .update()
+        .await?;
+    Ok(())
+}

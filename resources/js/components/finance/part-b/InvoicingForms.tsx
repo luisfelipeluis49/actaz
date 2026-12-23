@@ -265,33 +265,49 @@ function NsfeBlock({ invoice, hasActiveAutomated }: { invoice: Invoice; hasActiv
     );
 }
 
+function isActiveProductionNfse(doc: NfseDocumentSummary | undefined): boolean {
+    return Boolean(
+        doc &&
+        doc.environment === 'producao' &&
+        ['preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando'].includes(doc.status),
+    );
+}
+
+type IssuedActionsProps = {
+    invoice: Invoice;
+    autonomous: boolean;
+    nfseDoc: NfseDocumentSummary | undefined;
+    nfseEnabled: boolean;
+    nfseEnvironment: 'homologacao' | 'producao';
+    canManage: boolean;
+};
+
 export function IssuedActions({
     invoice,
     autonomous,
     nfseDoc,
     nfseEnabled,
+    nfseEnvironment,
     canManage,
-}: {
-    invoice: Invoice;
-    autonomous: boolean;
-    nfseDoc: NfseDocumentSummary | undefined;
-    nfseEnabled: boolean;
-    canManage: boolean;
-}) {
-    const hasActiveAutomated = Boolean(
-        nfseDoc && ['preparada', 'enviando', 'autorizada', 'incerta'].includes(nfseDoc.status),
-    );
+}: IssuedActionsProps) {
+    const hasActiveProductionNfse = isActiveProductionNfse(nfseDoc);
     return (
         <>
             {autonomous ? (
                 <p className="text-sm text-foreground-muted">{text.receiptDocument}</p>
             ) : (
                 <>
-                    <NfseInvoicePanel invoice={invoice} doc={nfseDoc} nfseEnabled={nfseEnabled} canManage={canManage} />
-                    <NsfeBlock invoice={invoice} hasActiveAutomated={hasActiveAutomated} />
+                    <NfseInvoicePanel
+                        invoice={invoice}
+                        doc={nfseDoc}
+                        nfseEnabled={nfseEnabled}
+                        nfseEnvironment={nfseEnvironment}
+                        canManage={canManage}
+                    />
+                    <NsfeBlock invoice={invoice} hasActiveAutomated={hasActiveProductionNfse} />
                 </>
             )}
-            {hasActiveAutomated && (
+            {hasActiveProductionNfse && (
                 <p role="status" className="text-xs text-warning-emphasis">
                     {text.nfse.invoiceCancelBlockedNote}
                 </p>

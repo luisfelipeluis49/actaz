@@ -1,5 +1,6 @@
 //! HTTP handlers for firm e-CNPJ A1 custody, agnostic NFS-e settings, per-firm routing, preview,
-//! human-confirmed issuance, uncertain-state lookup, cancellation, XML download, and DANFSe HTML (#439, ADR 0086).
+//! preview-bound human-confirmed issuance, uncertain/cancel reconciliation, cancellation, XML download,
+//! and XML-sourced DANFSe PDF (#439, ADR 0086).
 
 use std::sync::Arc;
 
@@ -13,8 +14,8 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, User};
 use crate::services::certificates::SecretBytes;
 use crate::services::nfse::{
-    self, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, ProviderRoute, SAO_PAULO_PROVIDER_AVAILABLE,
-    UpdateNfseSettingsInput, build_danfse_pdf_document, resolve_provider_instance,
+    self, EnrollFirmCertInput, MAX_FIRM_PFX_BYTES, NfseProvider, PreviewConfirmation, ProviderRoute,
+    SAO_PAULO_PROVIDER_AVAILABLE, UpdateNfseSettingsInput, build_danfse_pdf_document, resolve_provider_instance,
 };
 use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
@@ -45,8 +46,12 @@ pub(super) struct NfseSettingsInput {
     pub national_service_code: Option<String>,
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
+    pub ibscbs_c_ind_op: Option<String>,
+    pub ibscbs_cst: Option<String>,
+    pub ibscbs_c_class_trib: Option<String>,
     pub iss_rate_percent: Option<String>,
     pub dps_series: Option<String>,
+    pub next_dps_number: Option<i64>,
 }
 
 #[laravel::input]
@@ -54,6 +59,18 @@ pub(super) struct NfseSettingsInput {
 pub(super) struct TakerDocumentInput {
     pub document_kind: String,
     pub document: String,
+}
+
+/// Echoes the previewed environment, amounts, and settings revision so confirmation cannot drift (H5).
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct IssueNfseInput {
+    pub environment: String,
+    pub settings_revision: i64,
+    pub service_gross_cents: String,
+    pub iss_cents: String,
+    pub irrf_cents: String,
+    pub csrf_cents: String,
 }
 
 #[laravel::input]
@@ -127,8 +144,12 @@ fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSe
         national_service_code: input.national_service_code,
         municipal_service_code: input.municipal_service_code,
         nbs_code: input.nbs_code,
+        ibscbs_c_ind_op: input.ibscbs_c_ind_op,
+        ibscbs_cst: input.ibscbs_cst,
+        ibscbs_c_class_trib: input.ibscbs_c_class_trib,
         iss_rate_bps,
         dps_series: input.dps_series,
+        next_dps_number: input.next_dps_number,
     })
 }
 
@@ -231,20 +252,44 @@ pub(super) async fn preview_nfse(
 pub(super) async fn issue_nfse(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
+    Valid(input): Valid<IssueNfseInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let confirmation = parse_preview_confirmation(&input)?;
     let provider = resolve_firm_provider(ctx.firm.id).await?;
-    let doc = nfse::issue_for_invoice(ctx.firm.id, id, &user, provider.as_ref()).await?;
+    let doc = nfse::issue_for_invoice(ctx.firm.id, id, &user, &confirmation, provider.as_ref()).await?;
     let msg = match doc.status.as_str() {
+        "autorizada" if doc.environment == "homologacao" => {
+            "NFS-e de teste autorizada em Homologação (SEM VALOR FISCAL; a fatura real não foi alterada)."
+        }
         "autorizada" => "NFS-e autorizada com sucesso pela autoridade fiscal.",
-        "validada_teste" => "Envio validado em modo de teste: nenhuma nota fiscal foi criada.",
+        "validada_teste" => "Envio validado em modo de teste (SEM VALOR FISCAL): nenhuma nota fiscal foi criada.",
         "incerta" => {
-            "Tempo esgotado na transmissão. A nota está em estado 'incerta'; consulte o resultado antes de qualquer nova ação."
+            "Resultado incerto na transmissão. Consulte o resultado na autoridade fiscal antes de qualquer nova ação."
         }
         _ => "A autoridade fiscal rejeitou a NFS-e. Veja o motivo e como corrigir na fatura.",
     };
     Ok(Redirect::to(PATH).with("status", msg))
+}
+
+fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<PreviewConfirmation> {
+    let parse = |raw: &str| {
+        raw.trim().parse::<i64>().map_err(|_| {
+            field_error(
+                "preview",
+                "Dados da prévia inválidos. Recarregue a prévia antes de emitir.",
+            )
+        })
+    };
+    Ok(PreviewConfirmation {
+        environment: input.environment.trim().to_owned(),
+        settings_revision: input.settings_revision,
+        service_gross_cents: parse(&input.service_gross_cents)?,
+        iss_cents: parse(&input.iss_cents)?,
+        irrf_cents: parse(&input.irrf_cents)?,
+        csrf_cents: parse(&input.csrf_cents)?,
+    })
 }
 
 pub(super) async fn query_nfse(
@@ -253,12 +298,15 @@ pub(super) async fn query_nfse(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let provider = resolve_firm_provider(ctx.firm.id).await?;
-    let doc = nfse::reconcile_uncertain(ctx.firm.id, id, &user, provider.as_ref()).await?;
+    let doc = nfse::reconcile_uncertain(ctx.firm.id, id, &user).await?;
     let msg = match doc.status.as_str() {
-        "autorizada" => "Consulta concluída: a NFS-e foi autorizada e sincronizada com a fatura.",
-        "rejeitada" => "Consulta concluída: o envio não gerou nota autorizada.",
-        _ => "A autoridade fiscal ainda não respondeu; a nota permanece em estado 'incerta'.",
+        "autorizada" => "Consulta concluída: a NFS-e está autorizada na autoridade fiscal.",
+        "cancelada" => "Consulta concluída: o cancelamento foi confirmado pela autoridade fiscal.",
+        "nao_localizada" => {
+            "Consulta retornou 404 (não localizada). Isso não comprova ausência de emissão; reenvie o mesmo XML assinado."
+        }
+        "cancelando" => "A autoridade fiscal ainda não confirmou o cancelamento; tente consultar novamente.",
+        _ => "A autoridade fiscal ainda não confirmou o resultado; a nota permanece em estado 'incerta'.",
     };
     Ok(Redirect::to(PATH).with("status", msg))
 }
@@ -270,20 +318,13 @@ pub(super) async fn cancel_nfse(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let provider = resolve_firm_provider(ctx.firm.id).await?;
-    nfse::cancel_authorized(
-        ctx.firm.id,
-        id,
-        &input.reason_code,
-        &input.reason_text,
-        &user,
-        provider.as_ref(),
-    )
-    .await?;
-    Ok(Redirect::to(PATH).with(
-        "status",
-        "NFS-e cancelada na autoridade fiscal. Agora você pode cancelar a fatura se desejar.",
-    ))
+    let doc = nfse::cancel_authorized(ctx.firm.id, id, &input.reason_code, &input.reason_text, &user).await?;
+    let msg = if doc.status == "cancelando" {
+        "Resposta do cancelamento não recebida. A nota está em 'cancelando'; consulte o resultado antes de cancelar a fatura ou reemitir."
+    } else {
+        "NFS-e cancelada na autoridade fiscal. Agora você pode cancelar a fatura ou emitir nova NFS-e se desejar."
+    };
+    Ok(Redirect::to(PATH).with("status", msg))
 }
 
 pub(super) async fn download_nfse_danfse(

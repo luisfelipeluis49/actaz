@@ -1,4 +1,9 @@
 //! Sistema Nacional NFS-e v1.01 XML builders (`DPS_v1.01.xsd` and `pedRegEvento_v1.01.xsd`) (#439, ADR 0086).
+//!
+//! Follows official Nota Técnica SE/CGNFS-e nº 007 v1.0 (2026-02-07) for PIS/COFINS/CSLL:
+//! withheld social contributions (CSRF = PIS + COFINS + CSLL) are summed in `<vRetCSLL>` with
+//! `<piscofins><CST>00</CST><tpRetPisCofins>3</tpRetPisCofins></piscofins>`, never placed in
+//! `<vPis>`/`<vCofins>` (which are strictly own-tax debits).
 
 use std::io::{Read, Write};
 
@@ -12,6 +17,11 @@ use super::provider::{NfseEmissionPayload, NfseEnvironment, NfseTransportError};
 const NFSE_NS: &str = "http://www.sped.fazenda.gov.br/nfse";
 const VER_APLIC: &str = "ActaZ-1.0";
 
+/// Maximum base64-encoded payload accepted from a provider (2 MiB).
+pub const MAX_BASE64_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum uncompressed XML payload accepted after gunzip (4 MiB) to stop gzip bombs.
+pub const MAX_UNPACKED_XML_BYTES: usize = 4 * 1024 * 1024;
+
 /// Customer identification for the `<toma>` block of the DPS (only schema-required fields).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TakerData {
@@ -19,6 +29,14 @@ pub struct TakerData {
     pub document_digits: String,
     pub name: String,
     pub email: Option<String>,
+}
+
+/// Firm-configured IBS/CBS classification (no default; validated against Anexo I / NT 007 / NT 009).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IbsCbsClassification {
+    pub c_ind_op: String,     // 6 digits (Anexo VII / LC 214/2025 Art. 11)
+    pub cst: String,          // 3 digits
+    pub c_class_trib: String, // 6 digits starting with cst (E0959)
 }
 
 /// Complete deterministic input required to build a schema-valid v1.01 DPS XML document.
@@ -40,6 +58,8 @@ pub struct DpsPayload {
     pub national_service_code: String, // 6 digits, e.g. "171401"
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
+    pub ibscbs: Option<IbsCbsClassification>,
+    pub public_body_payer: bool,
     pub service_description: String,
     pub service_gross_cents: i64, // Fee gross ONLY — never reimbursable expenses
     pub iss_retained: bool,
@@ -55,6 +75,11 @@ impl DpsPayload {
             .clone()
             .filter(|v| v.len() == 6)
             .ok_or_else(|| NfseTransportError::Config("missing 6-digit national_service_code".to_owned()))?;
+        if !(0..=999).contains(&src.iss_rate_bps) {
+            return Err(NfseTransportError::Config(
+                "ISS rate exceeds TSDec1V2 maximum (9.99%)".to_owned(),
+            ));
+        }
         Ok(Self {
             environment: src.environment,
             issued_at_iso: src.issued_at_iso.clone(),
@@ -72,6 +97,8 @@ impl DpsPayload {
             national_service_code,
             municipal_service_code: src.municipal_service_code.clone(),
             nbs_code: src.nbs_code.clone(),
+            ibscbs: src.ibscbs.clone(),
+            public_body_payer: src.public_body_payer,
             service_description: src.service_description.clone(),
             service_gross_cents: src.service_gross_cents,
             iss_retained: src.iss_retained,
@@ -109,7 +136,12 @@ pub fn build_cancel_event_id(access_key: &str) -> String {
 }
 
 /// Builds an unsigned, UTF-8, prefix-free v1.01 `<DPS>` XML conforming to `DPS_v1.01.xsd`.
-pub fn build_dps_xml(payload: &DpsPayload) -> String {
+pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError> {
+    if !(0..=999).contains(&payload.iss_rate_bps) {
+        return Err(NfseTransportError::Config(
+            "ISS rate outside layout TSDec1V2 range (0.00%..=9.99%)".to_owned(),
+        ));
+    }
     let mut xml = String::with_capacity(2048);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     xml.push_str(&format!("<DPS xmlns=\"{NFSE_NS}\" versao=\"1.01\">"));
@@ -120,9 +152,12 @@ pub fn build_dps_xml(payload: &DpsPayload) -> String {
         write_tomador(&mut xml, taker);
     }
     write_servico(&mut xml, payload);
-    write_valores(&mut xml, payload);
+    write_valores(&mut xml, payload)?;
+    if let Some(ibscbs) = &payload.ibscbs {
+        write_ibscbs(&mut xml, ibscbs)?;
+    }
     xml.push_str("</infDPS></DPS>");
-    xml
+    Ok(xml)
 }
 
 /// Builds an unsigned, UTF-8, prefix-free v1.01 `<pedRegEvento>` XML for event `e101101`.
@@ -153,17 +188,25 @@ pub fn gzip_base64_encode(xml: &str) -> Result<String, std::io::Error> {
     Ok(base64::engine::general_purpose::STANDARD.encode(compressed))
 }
 
-/// Decodes a Base64-encoded GZip XML payload returned by Sefin Nacional (`nfseXmlGZipB64` / `eventoXmlGZipB64`).
+/// Decodes a Base64-encoded GZip XML payload with strict input and decompressed size caps (L1).
 pub fn gzip_base64_decode(encoded: &str) -> Result<String, String> {
+    let trimmed = encoded.trim();
+    if trimmed.len() > MAX_BASE64_PAYLOAD_BYTES {
+        return Err("encoded XML payload exceeds size limit".to_owned());
+    }
     let compressed = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
+        .decode(trimmed)
         .map_err(|_| "invalid base64 payload".to_owned())?;
-    let mut decoder = GzDecoder::new(compressed.as_slice());
-    let mut xml = String::new();
+    let decoder = GzDecoder::new(compressed.as_slice());
+    let mut buf = Vec::new();
     decoder
-        .read_to_string(&mut xml)
+        .take((MAX_UNPACKED_XML_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
         .map_err(|_| "invalid gzip payload".to_owned())?;
-    Ok(xml)
+    if buf.len() > MAX_UNPACKED_XML_BYTES {
+        return Err("decompressed XML payload exceeds size limit".to_owned());
+    }
+    String::from_utf8(buf).map_err(|_| "XML payload is not valid UTF-8".to_owned())
 }
 
 /// Formats integer cents as `TSDec15V2` (e.g. `125000` -> `"1250.00"`).
@@ -172,10 +215,14 @@ pub fn format_cents_decimal(cents: i64) -> String {
     format!("{}.{:02}", safe / 100, safe % 100)
 }
 
-/// Formats basis points (e.g. `200` = 2.00%) as `TSDec1V2` (`"2.00"`).
-pub fn format_bps_rate(bps: i32) -> String {
-    let safe = bps.clamp(0, 999);
-    format!("{}.{:02}", safe / 100, safe % 100)
+/// Formats basis points (e.g. `200` = 2.00%) as `TSDec1V2` (`"2.00"`). Refuses values outside `0..=999` (L2).
+pub fn format_bps_rate(bps: i32) -> Result<String, NfseTransportError> {
+    if !(0..=999).contains(&bps) {
+        return Err(NfseTransportError::Config(
+            "ISS rate outside layout TSDec1V2 range (0.00%..=9.99%)".to_owned(),
+        ));
+    }
+    Ok(format!("{}.{:02}", bps / 100, bps % 100))
 }
 
 fn write_dps_header(xml: &mut String, payload: &DpsPayload) {
@@ -251,20 +298,22 @@ fn write_servico(xml: &mut String, payload: &DpsPayload) {
     xml.push_str("</cServ></serv>");
 }
 
-fn write_valores(xml: &mut String, payload: &DpsPayload) {
+fn write_valores(xml: &mut String, payload: &DpsPayload) -> Result<(), NfseTransportError> {
     xml.push_str("<valores><vServPrest>");
     push_tag(xml, "vServ", &format_cents_decimal(payload.service_gross_cents));
     xml.push_str("</vServPrest><trib>");
-    write_trib_mun(xml, payload);
+    write_trib_mun(xml, payload)?;
     write_trib_fed(xml, payload);
-    // TODO(legal): Lei 12.741/2012 approximate tax disclosure uses indTotTrib=0 (Decree 8.264/2014) until IBPT table config is reviewed.
-    xml.push_str("<totTrib><indTotTrib>0</indTotTrib></totTrib>");
+    // Anexo I rules E0712/E0713 forbid `<indTotTrib>` for both ME/EPP (3) and Não Optante (1);
+    // `<pTotTrib>` with 0.00% satisfies E0706-E0708 until IBPT percentages are reviewed (`TODO(legal)`).
+    xml.push_str("<totTrib><pTotTrib><pTotTribFed>0.00</pTotTribFed><pTotTribEst>0.00</pTotTribEst><pTotTribMun>0.00</pTotTribMun></pTotTrib></totTrib>");
     xml.push_str("</trib></valores>");
+    Ok(())
 }
 
-fn write_trib_mun(xml: &mut String, payload: &DpsPayload) {
+fn write_trib_mun(xml: &mut String, payload: &DpsPayload) -> Result<(), NfseTransportError> {
     let is_special_regime = payload.reg_esp_trib != "0";
-    // Anexo I rules E0588 and E0604 forbid ISS retention and pAliq when regEspTrib != 0 (e.g. Sociedade de Profissionais / ISS fixo).
+    // Anexo I rules E0588 and E0604 forbid ISS retention and pAliq when regEspTrib != 0 (Sociedade de Profissionais / ISS fixo).
     let tp_ret = if payload.iss_retained && !is_special_regime {
         "2"
     } else {
@@ -274,43 +323,55 @@ fn write_trib_mun(xml: &mut String, payload: &DpsPayload) {
     push_tag(xml, "tribISSQN", "1");
     push_tag(xml, "tpRetISSQN", tp_ret);
     if payload.op_simp_nac == "1" && !is_special_regime && payload.iss_rate_bps > 0 {
-        push_tag(xml, "pAliq", &format_bps_rate(payload.iss_rate_bps));
+        let rate = format_bps_rate(payload.iss_rate_bps)?;
+        push_tag(xml, "pAliq", &rate);
     }
     xml.push_str("</tribMun>");
+    Ok(())
 }
 
+/// Official NT SE/CGNFS-e nº 007 v1.0 (2026-02-07, §2.c, pp. 4–6) & Anexo I rules E0720/E0724:
+/// - `<vPis>` and `<vCofins>` are strictly for OWN-tax debits (`apuração própria`) and MUST NOT hold withheld taxes;
+/// - withheld PIS/COFINS/CSLL (CSRF 4.65%) MUST be summed in `<vRetCSLL>` paired with `<tpRetPisCofins>3</tpRetPisCofins>`.
+/// - TODO(legal): confirm whether Lucro Presumido/Real firms must also declare own-tax PIS/COFINS (`vBCPisCofins`/`vPis`/`vCofins`).
 fn write_trib_fed(xml: &mut String, payload: &DpsPayload) {
     if payload.op_simp_nac == "3" || (payload.irrf_cents <= 0 && payload.csrf_cents <= 0) {
         return;
     }
     xml.push_str("<tribFed>");
-    // TODO(legal): confirm whether per-tax rounding of combined 4.65% CSRF (0.65% PIS + 3.00% COFINS + 1.00% CSLL) requires separate stored columns.
-    let (pis, cofins, csll) = split_csrf_cents(payload.csrf_cents);
     if payload.csrf_cents > 0 {
         xml.push_str("<piscofins>");
-        push_tag(xml, "CST", "01");
-        push_tag(xml, "vPis", &format_cents_decimal(pis));
-        push_tag(xml, "vCofins", &format_cents_decimal(cofins));
+        push_tag(xml, "CST", "00");
         push_tag(xml, "tpRetPisCofins", "3");
         xml.push_str("</piscofins>");
     }
     if payload.irrf_cents > 0 {
         push_tag(xml, "vRetIRRF", &format_cents_decimal(payload.irrf_cents));
     }
-    if csll > 0 {
-        push_tag(xml, "vRetCSLL", &format_cents_decimal(csll));
+    if payload.csrf_cents > 0 {
+        push_tag(xml, "vRetCSLL", &format_cents_decimal(payload.csrf_cents));
     }
     xml.push_str("</tribFed>");
 }
 
-fn split_csrf_cents(csrf_cents: i64) -> (i64, i64, i64) {
-    if csrf_cents <= 0 {
-        return (0, 0, 0);
+fn write_ibscbs(xml: &mut String, ibscbs: &IbsCbsClassification) -> Result<(), NfseTransportError> {
+    let c_ind_op = digits_only(&ibscbs.c_ind_op);
+    let cst = digits_only(&ibscbs.cst);
+    let c_class_trib = digits_only(&ibscbs.c_class_trib);
+    if c_ind_op.len() != 6 || cst.len() != 3 || c_class_trib.len() != 6 || !c_class_trib.starts_with(&cst) {
+        return Err(NfseTransportError::Config(
+            "invalid IBS/CBS classification (cIndOp/CST/cClassTrib)".to_owned(),
+        ));
     }
-    let pis = (csrf_cents * 65 + 232) / 465;
-    let csll = (csrf_cents * 100 + 232) / 465;
-    let cofins = (csrf_cents - pis - csll).max(0);
-    (pis, cofins, csll)
+    xml.push_str("<IBSCBS>");
+    push_tag(xml, "finNFSe", "0");
+    push_tag(xml, "cIndOp", &c_ind_op);
+    push_tag(xml, "indDest", "0");
+    xml.push_str("<valores><trib><gIBSCBS>");
+    push_tag(xml, "CST", &cst);
+    push_tag(xml, "cClassTrib", &c_class_trib);
+    xml.push_str("</gIBSCBS></trib></valores></IBSCBS>");
+    Ok(())
 }
 
 fn push_tag(xml: &mut String, name: &str, value: &str) {

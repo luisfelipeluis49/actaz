@@ -1,4 +1,5 @@
-//! NFS-e preview, status summaries, encrypted XML retrieval, and DANFSe view assembly (#439, ADR 0086).
+//! NFS-e preview, tax consistency & IBS/CBS guards, status summaries, encrypted XML retrieval,
+//! and XML-sourced DANFSe view assembly (#439, ADR 0086).
 
 use std::collections::BTreeMap;
 
@@ -10,9 +11,12 @@ use crate::support::br_documents::format_cnpj;
 
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::danfse::DanfseView;
-use super::provider::{NfseEnvironment, TestModeCapability};
+use super::issuance_queries::recover_stale_sending_for_invoice;
+use super::note_verify::parse_danfse_from_authorized_xml;
+use super::provider::TestModeCapability;
 use super::routing::{NfseProviderKind, ProviderRoute};
 use super::settings::{FirmNfseSettings, get_settings};
+use super::tax_checks::{collect_ibscbs_issues, collect_tax_consistency_issues};
 use super::xml::TakerData;
 
 /// Latest NFS-e document summary attached to an invoice row in the invoicing list.
@@ -42,6 +46,8 @@ pub struct NfsePreview {
     pub invoice_number: String,
     pub competence_month: String,
     pub environment: String,
+    pub settings_revision: i64,
+    pub is_same_id_resend: bool,
     pub provider_code: Option<String>,
     pub provider_label: Option<String>,
     pub test_mode_capability: Option<TestModeCapability>,
@@ -78,19 +84,24 @@ pub(crate) struct InvoiceForNfse {
     pub issued_on: Option<String>,
     pub competence_month: String,
     pub service_description: Option<Encrypted<String>>,
+    pub public_body_payer: bool,
     pub gross_cents: i64,
     pub expense_cents: i64,
     pub irrf_cents: i64,
     pub csrf_cents: i64,
     pub iss_cents: i64,
+    pub has_recorded_nsfe: bool,
     pub client_name: String,
     pub client_email: Option<String>,
     pub firm_name: String,
     pub firm_legal_form: String,
+    pub firm_tax_regime: String,
     pub firm_iss_fixo: bool,
+    pub firm_iss_retention_bps: i32,
 }
 
-/// Returns a map of `invoice_id -> latest NfseDocumentSummary` for all firm invoices.
+/// Returns a map of `invoice_id -> latest NfseDocumentSummary` for all firm invoices,
+/// preferring a production document when both test and production records exist (B4).
 pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeMap<i64, NfseDocumentSummary>> {
     let rows = db::query!(
         "SELECT DISTINCT ON (invoice_id)
@@ -100,7 +111,7 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
             (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
          FROM nfse_documents
          WHERE firm_id = {firm_id}
-         ORDER BY invoice_id, id DESC"
+         ORDER BY invoice_id, (environment = 'producao') DESC, id DESC"
     )
     .select_as::<NfseDocumentSummary>()
     .await?;
@@ -109,6 +120,7 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
 
 /// Builds the full tax-field preview shown to a human before issuing an NFS-e.
 pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<NfsePreview> {
+    recover_stale_sending_for_invoice(firm_id, invoice_id).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
     let settings = get_settings(firm_id).await?;
     let route = settings.resolve_route(&inv.firm_legal_form, super::SAO_PAULO_PROVIDER_AVAILABLE);
@@ -120,16 +132,36 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
         inv.client_email.as_deref(),
     )
     .await?;
-    let active_doc = latest_doc_for_invoice(firm_id, invoice_id).await?;
-    let blocking = collect_blocking_issues(
+    let env_doc = latest_doc_for_invoice_env(firm_id, invoice_id, &settings.environment).await?;
+    let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada");
+    let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), env_doc.as_ref());
+    Ok(assemble_preview(
         &inv,
         &settings,
-        &route,
-        cert.as_ref(),
+        route,
         taker.as_ref(),
-        active_doc.as_ref(),
-    );
-    Ok(assemble_preview(&inv, &settings, route, taker.as_ref(), blocking))
+        is_resend,
+        blocking,
+    ))
+}
+
+fn preview_provider_meta(route: &ProviderRoute) -> (Option<String>, Option<String>, Option<TestModeCapability>) {
+    let kind = route.provider();
+    (
+        kind.map(|k| k.code().to_owned()),
+        kind.map(|k| k.label_pt_br().to_owned()),
+        kind.map(provider_test_capability),
+    )
+}
+
+fn taker_preview_fields(taker: Option<&TakerData>) -> (Option<String>, Option<String>) {
+    match taker {
+        Some(t) => (
+            Some(t.document_kind.clone()),
+            Some(mask_tax_id(&t.document_kind, &t.document_digits)),
+        ),
+        None => (None, None),
+    }
 }
 
 fn assemble_preview(
@@ -137,17 +169,37 @@ fn assemble_preview(
     settings: &FirmNfseSettings,
     route: ProviderRoute,
     taker: Option<&TakerData>,
+    is_same_id_resend: bool,
     blocking: Vec<String>,
 ) -> NfsePreview {
-    let resolved_kind = route.provider();
+    let mut preview = build_preview_shell(inv, settings, route);
+    let (taker_kind, taker_masked) = taker_preview_fields(taker);
+    preview.is_same_id_resend = is_same_id_resend;
+    preview.can_issue = blocking.is_empty();
+    preview.blocking_issues = blocking;
+    preview.taker_document_kind = taker_kind;
+    preview.taker_document_masked = taker_masked;
+    preview.service_gross_cents = inv.gross_cents.to_string();
+    preview.expense_excluded_cents = inv.expense_cents.to_string();
+    preview.iss_cents = inv.iss_cents.to_string();
+    preview.irrf_cents = inv.irrf_cents.to_string();
+    preview.csrf_cents = inv.csrf_cents.to_string();
+    preview.net_cents = (inv.gross_cents - inv.irrf_cents - inv.csrf_cents - inv.iss_cents).to_string();
+    preview
+}
+
+fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route: ProviderRoute) -> NfsePreview {
+    let (provider_code, provider_label, test_mode_capability) = preview_provider_meta(&route);
     NfsePreview {
         invoice_id: inv.id,
         invoice_number: inv.invoice_number.clone().unwrap_or_default(),
         competence_month: inv.competence_month[..7].to_owned(),
         environment: settings.environment.clone(),
-        provider_code: resolved_kind.map(|k| k.code().to_owned()),
-        provider_label: resolved_kind.map(|k| k.label_pt_br().to_owned()),
-        test_mode_capability: resolved_kind.map(provider_test_capability),
+        settings_revision: settings.revision,
+        is_same_id_resend: false,
+        provider_code,
+        provider_label,
+        test_mode_capability,
         route,
         issuer_name: inv.firm_name.clone(),
         issuer_cnpj: settings.cnpj.as_deref().map(format_cnpj),
@@ -160,16 +212,16 @@ fn assemble_preview(
         nbs_code: settings.nbs_code.clone(),
         service_description: resolved_service_description(inv),
         taker_name: inv.client_name.clone(),
-        taker_document_kind: taker.map(|t| t.document_kind.clone()),
-        taker_document_masked: taker.map(|t| mask_tax_id(&t.document_kind, &t.document_digits)),
-        service_gross_cents: inv.gross_cents.to_string(),
-        expense_excluded_cents: inv.expense_cents.to_string(),
-        iss_cents: inv.iss_cents.to_string(),
-        irrf_cents: inv.irrf_cents.to_string(),
-        csrf_cents: inv.csrf_cents.to_string(),
-        net_cents: (inv.gross_cents - inv.irrf_cents - inv.csrf_cents - inv.iss_cents).to_string(),
-        can_issue: blocking.is_empty(),
-        blocking_issues: blocking,
+        taker_document_kind: None,
+        taker_document_masked: None,
+        service_gross_cents: String::new(),
+        expense_excluded_cents: String::new(),
+        iss_cents: String::new(),
+        irrf_cents: String::new(),
+        csrf_cents: String::new(),
+        net_cents: String::new(),
+        can_issue: false,
+        blocking_issues: Vec::new(),
     }
 }
 
@@ -180,81 +232,32 @@ pub async fn authorized_xml_for_invoice(firm_id: i64, invoice_id: i64) -> larave
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
            AND authorized_xml_encrypted IS NOT NULL
-         ORDER BY id DESC LIMIT 1"
+         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
     )
     .select_one_as::<(String, Option<Encrypted<String>>)>()
     .await?;
     Ok(row.and_then(|(label, xml)| xml.map(|val| (label, val.as_str().to_owned()))))
 }
 
-/// Loads all fields needed to render the NT 008 DANFSe HTML for an authorized or cancelled NFS-e.
+/// Loads all fields needed to render the printable DANFSe directly from the stored authorized XML (M5).
 pub async fn danfse_view_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<DanfseView> {
     let inv = load_invoice_any_issued(firm_id, invoice_id).await?;
     let doc = latest_doc_for_invoice(firm_id, invoice_id)
         .await?
-        .filter(|d| matches!(d.status.as_str(), "autorizada" | "cancelada"))
+        .filter(|d| matches!(d.status.as_str(), "autorizada" | "cancelada" | "cancelando"))
         .ok_or_else(|| laravel::abort(404))?;
-    let settings = get_settings(firm_id).await?;
-    let taker = load_taker_data(
-        firm_id,
-        inv.client_contact_id,
-        &inv.client_name,
-        inv.client_email.as_deref(),
-    )
-    .await?;
-    Ok(assemble_danfse_view(&inv, doc, &settings, taker.as_ref()))
+    let xml = load_authorized_xml_by_doc_id(firm_id, doc.id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    parse_danfse_from_authorized_xml(&xml, &doc, &inv.firm_name, &inv.client_name).map_err(|_| laravel::abort(500))
 }
 
-fn assemble_danfse_view(
-    inv: &InvoiceForNfse,
-    doc: NfseDocumentSummary,
-    settings: &FirmNfseSettings,
-    taker: Option<&TakerData>,
-) -> DanfseView {
-    let issued_on = doc
-        .issued_at
-        .as_deref()
-        .and_then(|s| s.get(..10))
-        .or(inv.issued_on.as_deref())
-        .unwrap_or("");
-    DanfseView {
-        environment: NfseEnvironment::from_db(&doc.environment),
-        status: doc.status,
-        nfse_number: doc.nfse_number.unwrap_or_else(|| doc.dps_id.clone()),
-        access_key: doc.access_key.unwrap_or_default(),
-        dps_id: doc.dps_id,
-        issued_on_br: format_br_date(issued_on),
-        competence_br: format!("{}/{}", &inv.competence_month[5..7], &inv.competence_month[..4]),
-        issuer_name: inv.firm_name.clone(),
-        issuer_cnpj: settings.cnpj.clone().unwrap_or_default(),
-        issuer_im: settings.municipal_registration.clone(),
-        municipality_ibge: settings.municipality_ibge.clone().unwrap_or_default(),
-        taker_name: inv.client_name.clone(),
-        taker_document: taker_doc_display(taker),
-        service_code: primary_service_code(settings),
-        service_description: resolved_service_description(inv),
-        gross_cents: inv.gross_cents,
-        iss_cents: inv.iss_cents,
-        irrf_cents: inv.irrf_cents,
-        csrf_cents: inv.csrf_cents,
-        net_cents: inv.gross_cents - inv.irrf_cents - inv.csrf_cents - inv.iss_cents,
-        tax_regime_label: regime_label(settings),
-        iss_fixo: inv.firm_iss_fixo || settings.reg_esp_trib == "6",
-    }
-}
-
-fn taker_doc_display(taker: Option<&TakerData>) -> String {
-    taker
-        .map(|t| format_tax_id(&t.document_kind, &t.document_digits))
-        .unwrap_or_else(|| "Não informado".to_owned())
-}
-
-fn primary_service_code(settings: &FirmNfseSettings) -> String {
-    settings
-        .national_service_code
-        .clone()
-        .or_else(|| settings.municipal_service_code.clone())
-        .unwrap_or_default()
+async fn load_authorized_xml_by_doc_id(firm_id: i64, doc_id: i64) -> laravel::Result<Option<String>> {
+    let row =
+        db::query!("SELECT authorized_xml_encrypted FROM nfse_documents WHERE firm_id = {firm_id} AND id = {doc_id}")
+            .select_one_as::<(Option<Encrypted<String>>,)>()
+            .await?;
+    Ok(row.and_then(|(v,)| v.map(|enc| enc.as_str().to_owned())))
 }
 
 pub(crate) async fn load_emitted_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<InvoiceForNfse> {
@@ -269,9 +272,12 @@ async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> laravel::Resu
     db::query!(
         "SELECT i.id, i.client_contact_id, i.status, i.invoice_number,
                 i.issued_on::text AS issued_on, i.competence_month::text AS competence_month,
-                i.service_description, i.gross_cents, i.expense_cents, i.irrf_cents, i.csrf_cents,
-                i.iss_cents, c.name AS client_name, c.email AS client_email,
-                f.name AS firm_name, f.legal_form AS firm_legal_form, f.iss_fixo AS firm_iss_fixo
+                i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
+                i.irrf_cents, i.csrf_cents, i.iss_cents,
+                (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
+                c.name AS client_name, c.email AS client_email,
+                f.name AS firm_name, f.legal_form AS firm_legal_form, f.tax_regime AS firm_tax_regime,
+                f.iss_fixo AS firm_iss_fixo, f.iss_retention_bps AS firm_iss_retention_bps
          FROM invoices i
          JOIN contacts c ON c.firm_id = i.firm_id AND c.id = i.client_contact_id
          JOIN firms f ON f.id = i.firm_id
@@ -314,6 +320,24 @@ pub(crate) async fn latest_doc_for_invoice(
                 (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
+         ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
+    )
+    .select_one_as::<NfseDocumentSummary>()
+    .await
+}
+
+pub(crate) async fn latest_doc_for_invoice_env(
+    firm_id: i64,
+    invoice_id: i64,
+    environment: &str,
+) -> laravel::Result<Option<NfseDocumentSummary>> {
+    db::query!(
+        "SELECT id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
+                issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
+                cancelled_at::text AS cancelled_at, cancellation_reason_code,
+                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
+         FROM nfse_documents
+         WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND environment = {environment}
          ORDER BY id DESC LIMIT 1"
     )
     .select_one_as::<NfseDocumentSummary>()
@@ -349,9 +373,27 @@ fn collect_blocking_issues(
     if !settings.enabled {
         issues.push("A emissão eletrônica de NFS-e está desativada nas configurações do escritório.".to_owned());
     }
+    if inv.has_recorded_nsfe && settings.environment == "producao" {
+        issues.push(
+            "Esta fatura já possui uma NFS-e registrada. Para emitir novamente, cancele primeiro a NFS-e eletrônica ativa ou utilize o registro manual existente."
+                .to_owned(),
+        );
+    }
     check_required_firm_fields(settings, route.provider(), &mut issues);
+    collect_tax_consistency_issues(inv, settings, &mut issues);
+    collect_ibscbs_issues(inv, settings, route.provider(), &mut issues);
+    check_cert_taker_and_doc(cert, taker, doc, &mut issues);
+    issues
+}
+
+fn check_cert_taker_and_doc(
+    cert: Option<&FirmCertificateSummary>,
+    taker: Option<&TakerData>,
+    doc: Option<&NfseDocumentSummary>,
+    issues: &mut Vec<String>,
+) {
     if cert.is_none() {
-        issues.push("Cadastre um certificado e-CNPJ A1 ativo e válido para o escritório.".to_owned());
+        issues.push("Cadastre um certificado e-CNPJ A1 ativo (com custódia habilitada) para o escritório.".to_owned());
     }
     if taker.is_none() {
         issues.push("Informe o CPF ou CNPJ do cliente (tomador) antes de emitir a NFS-e.".to_owned());
@@ -359,15 +401,14 @@ fn collect_blocking_issues(
     if let Some(existing) = doc
         && matches!(
             existing.status.as_str(),
-            "preparada" | "enviando" | "autorizada" | "incerta"
+            "preparada" | "enviando" | "autorizada" | "incerta" | "cancelando"
         )
     {
         issues.push(format!(
-            "Já existe uma NFS-e em estado '{}' para esta fatura.",
+            "Já existe uma NFS-e em estado '{}' neste ambiente para esta fatura.",
             existing.status
         ));
     }
-    issues
 }
 
 fn check_required_firm_fields(
@@ -414,25 +455,6 @@ fn regime_label(settings: &FirmNfseSettings) -> String {
         (Some("1"), _) => "Não Optante (Lucro Presumido / Real)".to_owned(),
         _ => "Não configurado".to_owned(),
     }
-}
-
-fn format_br_date(iso: &str) -> String {
-    let parts: Vec<&str> = iso.split('-').collect();
-    if parts.len() == 3 {
-        format!("{}/{}/{}", parts[2], parts[1], parts[0])
-    } else {
-        iso.to_owned()
-    }
-}
-
-fn format_tax_id(kind: &str, digits: &str) -> String {
-    if kind == "cnpj" {
-        return format_cnpj(digits);
-    }
-    if digits.len() == 11 {
-        return format!("{}.{}.{}-{}", &digits[..3], &digits[3..6], &digits[6..9], &digits[9..]);
-    }
-    digits.to_owned()
 }
 
 fn mask_tax_id(kind: &str, digits: &str) -> String {

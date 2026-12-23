@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import { IssSettingsForm } from '../../../components/finance/part-b/InvoicingForms';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
@@ -111,8 +111,31 @@ function InvoiceList({ props }: { props: Props }) {
             today={props.today}
             filters={props.filters}
             nfseEnabled={props.nfse_settings.enabled}
+            nfseEnvironment={props.nfse_settings.environment}
             nfseDocuments={props.nfse_documents}
         />
+    );
+}
+
+const NFSE_ERROR_KEYS = ['nfse', 'preview', 'certificate', 'cert_custody', 'reason_text', 'reason_code', 'reason'];
+
+function PageErrorsBanner() {
+    const errors = usePage().props.errors as Record<string, string | undefined> | undefined;
+    const entries = NFSE_ERROR_KEYS.map((key) => errors?.[key]).filter(
+        (msg): msg is string => typeof msg === 'string' && msg.length > 0,
+    );
+    if (entries.length === 0) {
+        return null;
+    }
+    return (
+        <div role="alert" className="grid gap-1 rounded-control border border-border bg-surface-subtle p-4 text-sm">
+            <p className="font-semibold text-danger-emphasis">{text.nfse.errorBannerTitle}</p>
+            <ul className="list-disc pl-5 text-danger-emphasis">
+                {entries.map((msg) => (
+                    <li key={msg}>{msg}</li>
+                ))}
+            </ul>
+        </div>
     );
 }
 
@@ -122,6 +145,7 @@ export default function InvoicingPage(props: Props) {
         <ErpLayout firmName={props.firm.name} title={text.title} description={text.subtitle}>
             <Head title={text.title} />
             <div className="grid gap-6">
+                <PageErrorsBanner />
                 {props.can_manage && (
                     <IssSettingsForm retentionBps={props.iss_retention_bps} issFixo={props.iss_fixo} />
                 )}

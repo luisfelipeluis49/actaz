@@ -49,6 +49,7 @@ export type InvoiceListProps = {
     today: string;
     filters: InvoicingFilters;
     nfseEnabled: boolean;
+    nfseEnvironment: 'homologacao' | 'producao';
     nfseDocuments: Record<number, NfseDocumentSummary>;
 };
 
@@ -124,6 +125,7 @@ function InvoiceActions({ invoice, props }: { invoice: Invoice; props: InvoiceLi
                     autonomous={autonomous}
                     nfseDoc={props.nfseDocuments[invoice.id]}
                     nfseEnabled={props.nfseEnabled}
+                    nfseEnvironment={props.nfseEnvironment}
                     canManage={props.canManage}
                 />
             )}

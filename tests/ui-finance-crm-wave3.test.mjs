@@ -97,9 +97,13 @@ function invoicingProps(overrides = {}) {
             national_service_code: null,
             municipal_service_code: null,
             nbs_code: null,
+            ibscbs_c_ind_op: null,
+            ibscbs_cst: null,
+            ibscbs_c_class_trib: null,
             iss_rate_bps: null,
             dps_series: null,
             next_dps_number: 1,
+            revision: 0,
         },
         nfse_route: {
             kind: 'unsupported',

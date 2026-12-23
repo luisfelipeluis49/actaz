@@ -71,12 +71,12 @@ export type ProviderRoute =
 export type FirmNfseSettings = {
     firm_id: number;
     enabled: boolean;
-    environment: 'homologacao' | 'producao' | string;
+    environment: 'homologacao' | 'producao';
     production_confirmed_at: string | null;
     cnpj: string | null;
     municipal_registration: string | null;
     municipality_ibge: string | null;
-    municipality_convenio: 'desconhecido' | 'emissor_nacional' | 'emissor_proprio' | string;
+    municipality_convenio: 'desconhecido' | 'emissor_nacional' | 'emissor_proprio';
     formerly_simples_migrated: boolean;
     op_simp_nac: string | null;
     reg_ap_trib_sn: string | null;
@@ -84,9 +84,13 @@ export type FirmNfseSettings = {
     national_service_code: string | null;
     municipal_service_code: string | null;
     nbs_code: string | null;
+    ibscbs_c_ind_op: string | null;
+    ibscbs_cst: string | null;
+    ibscbs_c_class_trib: string | null;
     iss_rate_bps: number | null;
     dps_series: string | null;
     next_dps_number: number;
+    revision: number;
 };
 
 export type FirmCertificateSummary = {
@@ -124,6 +128,8 @@ export type NfsePreview = {
     invoice_number: string;
     competence_month: string;
     environment: string;
+    settings_revision: number;
+    is_same_id_resend: boolean;
     provider_code: string | null;
     provider_label: string | null;
     test_mode_capability: 'sandbox' | 'validate_only' | null;

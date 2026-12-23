@@ -1,9 +1,10 @@
-import { router, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Badge, Button, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
 import type { FirmCertificateSummary, FirmNfseSettings, ProviderRoute } from './invoicing-types';
+import { FormErrorsList, NfseCertCustodySection } from './NfseCertCustodySection';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 const t = text.nfse;
@@ -15,162 +16,12 @@ type Props = {
     certificates: FirmCertificateSummary[];
 };
 
-function CertOptInForm({ enabled }: { enabled: boolean }) {
-    const form = useForm({ enabled, acknowledged: enabled });
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        form.post('/erp/financeiro/faturamento/nfse/certificado/opt-in', {
-            preserveScroll: true,
-            preserveState: 'errors',
-        });
-    }
-    return (
-        <form className="grid gap-3 rounded-control border border-border bg-surface-subtle p-4" onSubmit={submit}>
-            <label className="flex items-center gap-3 text-sm text-foreground">
-                <input
-                    className={checkbox}
-                    type="checkbox"
-                    checked={form.data.enabled}
-                    onChange={(event) => form.setData('enabled', event.target.checked)}
-                />
-                {t.certOptInCheck}
-            </label>
-            {form.data.enabled && (
-                <label className="flex items-center gap-3 text-sm text-foreground-muted">
-                    <input
-                        className={checkbox}
-                        type="checkbox"
-                        checked={form.data.acknowledged}
-                        onChange={(event) => form.setData('acknowledged', event.target.checked)}
-                    />
-                    {t.certOptInAck}
-                </label>
-            )}
-            <Button type="submit" variant="secondary" className="justify-self-start" disabled={form.processing}>
-                {t.saveCertOptIn}
-            </Button>
-        </form>
-    );
-}
-
-function useCertUploadForm() {
-    return useForm({
-        label: '',
-        pfx: null as File | null,
-        pin: '',
-        consent_accepted: false,
-        consent_version: 'v1',
-    });
-}
-
-type CertUpload = ReturnType<typeof useCertUploadForm>;
-
-function CertUploadFields({ form }: { form: CertUpload }) {
-    return (
-        <>
-            <FormField label={t.certLabel}>
-                <Input required value={form.data.label} onChange={(e) => form.setData('label', e.target.value)} />
-            </FormField>
-            <FormField label={t.certPin}>
-                <Input
-                    required
-                    type="password"
-                    autoComplete="new-password"
-                    value={form.data.pin}
-                    onChange={(e) => form.setData('pin', e.target.value)}
-                />
-            </FormField>
-            <div className="sm:col-span-2">
-                <FormField label={t.certFile}>
-                    <Input
-                        required
-                        className="py-1.5"
-                        type="file"
-                        accept=".pfx,.p12,application/x-pkcs12"
-                        onChange={(e) => form.setData('pfx', e.target.files?.[0] ?? null)}
-                    />
-                </FormField>
-            </div>
-        </>
-    );
-}
-
-function CertUploadForm() {
-    const form = useCertUploadForm();
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        form.post('/erp/financeiro/faturamento/nfse/certificado', {
-            forceFormData: true,
-            preserveScroll: true,
-            preserveState: 'errors',
-            onSuccess: () => form.reset('pin', 'pfx'),
-        });
-    }
-    return (
-        <form className="grid gap-3 sm:grid-cols-2" encType="multipart/form-data" onSubmit={submit}>
-            <CertUploadFields form={form} />
-            <label className="flex items-center gap-3 text-sm text-foreground sm:col-span-2">
-                <input
-                    className={checkbox}
-                    type="checkbox"
-                    checked={form.data.consent_accepted}
-                    onChange={(e) => form.setData('consent_accepted', e.target.checked)}
-                />
-                {t.certConsent}
-            </label>
-            <Button type="submit" variant="secondary" className="justify-self-start" disabled={form.processing}>
-                {t.uploadCert}
-            </Button>
-        </form>
-    );
-}
-
-function CertList({ certificates }: { certificates: FirmCertificateSummary[] }) {
-    if (certificates.length === 0) {
-        return <p className="text-sm text-foreground-muted">{t.noCerts}</p>;
-    }
-    return (
-        <ul className="grid gap-2">
-            {certificates.map((cert) => (
-                <li
-                    key={cert.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border p-3 text-sm"
-                >
-                    <div>
-                        <p className="font-medium text-foreground">
-                            {cert.label} · CNPJ {cert.cnpj}
-                        </p>
-                        <p className="text-xs text-foreground-muted">
-                            {cert.subject_cn} · Validade: {cert.expires_at.slice(0, 10)}
-                        </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <Badge tone={cert.status === 'active' ? 'success' : 'neutral'}>{cert.status}</Badge>
-                        {cert.status === 'active' && (
-                            <Button
-                                type="button"
-                                variant="danger"
-                                onClick={() =>
-                                    router.delete(`/erp/financeiro/faturamento/nfse/certificado/${cert.id}`, {
-                                        preserveScroll: true,
-                                    })
-                                }
-                            >
-                                {t.revokeCert}
-                            </Button>
-                        )}
-                    </div>
-                </li>
-            ))}
-        </ul>
-    );
-}
-
 function useSettingsForm(settings: FirmNfseSettings) {
     return useForm({
         enabled: settings.enabled,
         environment: settings.environment,
-        confirm_production: Boolean(settings.production_confirmed_at),
+        // M4: production confirmation checkbox NEVER arrives pre-ticked.
+        confirm_production: false,
         cnpj: settings.cnpj ?? '',
         municipal_registration: settings.municipal_registration ?? '',
         municipality_ibge: settings.municipality_ibge ?? '',
@@ -182,8 +33,12 @@ function useSettingsForm(settings: FirmNfseSettings) {
         national_service_code: settings.national_service_code ?? '',
         municipal_service_code: settings.municipal_service_code ?? '',
         nbs_code: settings.nbs_code ?? '',
+        ibscbs_c_ind_op: settings.ibscbs_c_ind_op ?? '',
+        ibscbs_cst: settings.ibscbs_cst ?? '',
+        ibscbs_c_class_trib: settings.ibscbs_c_class_trib ?? '',
         iss_rate_percent: settings.iss_rate_bps !== null ? (settings.iss_rate_bps / 100).toFixed(2) : '',
         dps_series: settings.dps_series ?? '',
+        next_dps_number: settings.next_dps_number,
     });
 }
 
@@ -192,22 +47,28 @@ type SettingsForm = ReturnType<typeof useSettingsForm>;
 function LocationCoreFields({ form }: { form: SettingsForm }) {
     return (
         <>
-            <FormField label={t.environmentLabel}>
-                <Select value={form.data.environment} onChange={(e) => form.setData('environment', e.target.value)}>
+            <FormField label={t.environmentLabel} error={form.errors.environment}>
+                <Select
+                    value={form.data.environment}
+                    onChange={(e) => {
+                        form.setData('environment', e.target.value as 'homologacao' | 'producao');
+                        form.setData('confirm_production', false);
+                    }}
+                >
                     <option value="homologacao">{t.envHomologacao}</option>
                     <option value="producao">{t.envProducao}</option>
                 </Select>
             </FormField>
-            <FormField label={t.cnpjLabel}>
+            <FormField label={t.cnpjLabel} error={form.errors.cnpj}>
                 <Input value={form.data.cnpj} onChange={(e) => form.setData('cnpj', e.target.value)} />
             </FormField>
-            <FormField label={t.imLabel}>
+            <FormField label={t.imLabel} error={form.errors.municipal_registration}>
                 <Input
                     value={form.data.municipal_registration}
                     onChange={(e) => form.setData('municipal_registration', e.target.value)}
                 />
             </FormField>
-            <FormField label={t.ibgeLabel}>
+            <FormField label={t.ibgeLabel} error={form.errors.municipality_ibge}>
                 <Input
                     maxLength={7}
                     value={form.data.municipality_ibge}
@@ -223,7 +84,7 @@ function SimplesApuracaoField({ form }: { form: SettingsForm }) {
         return null;
     }
     return (
-        <FormField label={t.regApTribSnLabel}>
+        <FormField label={t.regApTribSnLabel} error={form.errors.reg_ap_trib_sn}>
             <Select value={form.data.reg_ap_trib_sn} onChange={(e) => form.setData('reg_ap_trib_sn', e.target.value)}>
                 <option value="">{t.regApSnUnset}</option>
                 <option value="1">{t.regApSnAll}</option>
@@ -237,17 +98,22 @@ function SimplesApuracaoField({ form }: { form: SettingsForm }) {
 function RegimeFields({ form }: { form: SettingsForm }) {
     return (
         <>
-            <FormField label={t.convenioLabel}>
+            <FormField label={t.convenioLabel} error={form.errors.municipality_convenio}>
                 <Select
                     value={form.data.municipality_convenio}
-                    onChange={(e) => form.setData('municipality_convenio', e.target.value)}
+                    onChange={(e) =>
+                        form.setData(
+                            'municipality_convenio',
+                            e.target.value as 'desconhecido' | 'emissor_nacional' | 'emissor_proprio',
+                        )
+                    }
                 >
                     <option value="desconhecido">{t.convenioUnknown}</option>
                     <option value="emissor_nacional">{t.convenioNacional}</option>
                     <option value="emissor_proprio">{t.convenioProprio}</option>
                 </Select>
             </FormField>
-            <FormField label={t.opSimpNacLabel}>
+            <FormField label={t.opSimpNacLabel} error={form.errors.op_simp_nac}>
                 <Select value={form.data.op_simp_nac} onChange={(e) => form.setData('op_simp_nac', e.target.value)}>
                     <option value="">{t.opSimpNacUnset}</option>
                     <option value="3">{t.opSimpNacYes}</option>
@@ -255,7 +121,7 @@ function RegimeFields({ form }: { form: SettingsForm }) {
                 </Select>
             </FormField>
             <SimplesApuracaoField form={form} />
-            <FormField label={t.regEspTribLabel}>
+            <FormField label={t.regEspTribLabel} error={form.errors.reg_esp_trib}>
                 <Select value={form.data.reg_esp_trib} onChange={(e) => form.setData('reg_esp_trib', e.target.value)}>
                     <option value="0">{t.regEspNone}</option>
                     <option value="6">{t.regEspSup}</option>
@@ -268,20 +134,20 @@ function RegimeFields({ form }: { form: SettingsForm }) {
 function ServiceCodeFields({ form }: { form: SettingsForm }) {
     return (
         <>
-            <FormField label={t.cTribNacLabel}>
+            <FormField label={t.cTribNacLabel} error={form.errors.national_service_code}>
                 <Input
                     maxLength={6}
                     value={form.data.national_service_code}
                     onChange={(e) => form.setData('national_service_code', e.target.value)}
                 />
             </FormField>
-            <FormField label={t.cTribMunLabel}>
+            <FormField label={t.cTribMunLabel} error={form.errors.municipal_service_code}>
                 <Input
                     value={form.data.municipal_service_code}
                     onChange={(e) => form.setData('municipal_service_code', e.target.value)}
                 />
             </FormField>
-            <FormField label={t.nbsLabel}>
+            <FormField label={t.nbsLabel} error={form.errors.nbs_code}>
                 <Input
                     maxLength={9}
                     value={form.data.nbs_code}
@@ -292,24 +158,63 @@ function ServiceCodeFields({ form }: { form: SettingsForm }) {
     );
 }
 
-function IssAndSeriesFields({ form }: { form: SettingsForm }) {
+function IbsCbsFields({ form }: { form: SettingsForm }) {
     return (
         <>
-            <FormField label={t.issRateLabel}>
+            <p className="text-xs text-foreground-muted sm:col-span-2">{t.ibscbsSectionNote}</p>
+            <FormField label={t.ibscbsCIndOpLabel} error={form.errors.ibscbs_c_ind_op}>
+                <Input
+                    maxLength={6}
+                    value={form.data.ibscbs_c_ind_op}
+                    onChange={(e) => form.setData('ibscbs_c_ind_op', e.target.value)}
+                />
+            </FormField>
+            <FormField label={t.ibscbsCstLabel} error={form.errors.ibscbs_cst}>
+                <Input
+                    maxLength={3}
+                    value={form.data.ibscbs_cst}
+                    onChange={(e) => form.setData('ibscbs_cst', e.target.value)}
+                />
+            </FormField>
+            <FormField label={t.ibscbsCClassTribLabel} error={form.errors.ibscbs_c_class_trib}>
+                <Input
+                    maxLength={6}
+                    value={form.data.ibscbs_c_class_trib}
+                    onChange={(e) => form.setData('ibscbs_c_class_trib', e.target.value)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function IssAndSeriesFields({ form }: { form: SettingsForm }) {
+    const errors = form.errors as Record<string, string | undefined>;
+    return (
+        <>
+            <FormField label={t.issRateLabel} error={errors.iss_rate_percent ?? errors.iss_rate_bps}>
                 <Input
                     type="number"
                     min="0"
-                    max="10"
+                    max="9.99"
                     step="0.01"
                     value={form.data.iss_rate_percent}
                     onChange={(e) => form.setData('iss_rate_percent', e.target.value)}
                 />
             </FormField>
-            <FormField label={t.dpsSeriesLabel}>
+            <FormField label={t.dpsSeriesLabel} error={form.errors.dps_series}>
                 <Input
                     maxLength={5}
                     value={form.data.dps_series}
                     onChange={(e) => form.setData('dps_series', e.target.value)}
+                />
+            </FormField>
+            <FormField label={t.nextDpsNumberLabel} error={form.errors.next_dps_number}>
+                <Input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={String(form.data.next_dps_number)}
+                    onChange={(e) => form.setData('next_dps_number', Number(e.target.value) || 1)}
                 />
             </FormField>
         </>
@@ -352,6 +257,7 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
         form.patch('/erp/financeiro/faturamento/nfse/configuracoes', {
             preserveScroll: true,
             preserveState: 'errors',
+            onSuccess: () => form.setData('confirm_production', false),
         });
     }
     return (
@@ -369,9 +275,11 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
                 <LocationCoreFields form={form} />
                 <RegimeFields form={form} />
                 <ServiceCodeFields form={form} />
+                <IbsCbsFields form={form} />
                 <IssAndSeriesFields form={form} />
             </div>
             <EmitterConfirmChecks form={form} />
+            <FormErrorsList errors={form.errors} />
             <Button type="submit" variant="secondary" className="justify-self-start" disabled={form.processing}>
                 {t.saveSettings}
             </Button>
@@ -403,7 +311,7 @@ export function NfseSettingsCard({ settings, route, certCustodyEnabled, certific
                     {settings.enabled
                         ? settings.environment === 'producao'
                             ? 'Ativa · Produção'
-                            : 'Ativa · Homologação'
+                            : 'Ativa · Homologação (sem valor fiscal)'
                         : 'Desativada'}
                 </Badge>
             </div>
@@ -412,13 +320,7 @@ export function NfseSettingsCard({ settings, route, certCustodyEnabled, certific
                 <summary className="cursor-pointer text-sm font-medium text-primary">{t.toggleSummary}</summary>
                 <div className="mt-4 grid gap-6">
                     <EmitterSettingsForm settings={settings} />
-                    <div className="grid gap-3 border-t border-border pt-4">
-                        <h3 className="text-base font-semibold text-foreground">{t.certTitle}</h3>
-                        <p className="text-sm text-foreground-muted">{t.certNote}</p>
-                        <CertOptInForm enabled={certCustodyEnabled} />
-                        {certCustodyEnabled && <CertUploadForm />}
-                        <CertList certificates={certificates} />
-                    </div>
+                    <NfseCertCustodySection certCustodyEnabled={certCustodyEnabled} certificates={certificates} />
                 </div>
             </details>
         </Card>

@@ -13,6 +13,8 @@ const nfseTone: Record<string, BadgeTone> = {
     autorizada: 'success',
     rejeitada: 'danger',
     incerta: 'warning',
+    nao_localizada: 'warning',
+    cancelando: 'warning',
     cancelada: 'neutral',
     validada_teste: 'neutral',
 };
@@ -30,13 +32,13 @@ function TakerDocumentInlineForm({ invoiceId, onSaved }: { invoiceId: number; on
     return (
         <form className="grid gap-2 rounded-control border border-border p-3" onSubmit={submit}>
             <p className="text-xs font-semibold text-foreground">{t.takerDocTitle}</p>
-            <FormField label={t.takerDocKind}>
+            <FormField label={t.takerDocKind} error={form.errors.document_kind}>
                 <Select value={form.data.document_kind} onChange={(e) => form.setData('document_kind', e.target.value)}>
                     <option value="cnpj">CNPJ</option>
                     <option value="cpf">CPF</option>
                 </Select>
             </FormField>
-            <FormField label={t.takerDocValue}>
+            <FormField label={t.takerDocValue} error={form.errors.document}>
                 <Input required value={form.data.document} onChange={(e) => form.setData('document', e.target.value)} />
             </FormField>
             <Button type="submit" variant="secondary" disabled={form.processing}>
@@ -53,7 +55,9 @@ function PreviewMetadataRows({ preview }: { preview: NfsePreview }) {
             <dt>Provedor</dt>
             <dd className="text-right font-medium">{preview.provider_label ?? 'Não resolvido'}</dd>
             <dt>Ambiente</dt>
-            <dd className="text-right font-medium">{preview.environment}</dd>
+            <dd className="text-right font-medium">
+                {preview.environment === 'homologacao' ? 'Homologação (SEM VALOR FISCAL)' : 'Produção'}
+            </dd>
             <dt>Prestador (CNPJ)</dt>
             <dd className="text-right">{preview.issuer_cnpj ?? '—'}</dd>
             <dt>Município (IBGE)</dt>
@@ -107,8 +111,15 @@ type PreviewBodyProps = {
     onConfirm: () => void;
 };
 
+function resolvePreviewButtonLabel(preview: NfsePreview, issuing: boolean, isValidateOnly: boolean) {
+    if (issuing) return t.issuing;
+    if (isValidateOnly) return t.confirmValidateOnly;
+    return preview.is_same_id_resend ? t.confirmResend : t.confirmIssue;
+}
+
 function PreviewBody({ invoiceId, preview, issuing, onClose, onReload, onConfirm }: PreviewBodyProps) {
     const isValidateOnly = preview.environment === 'homologacao' && preview.test_mode_capability === 'validate_only';
+    const buttonLabel = resolvePreviewButtonLabel(preview, issuing, isValidateOnly);
     return (
         <section className="grid gap-3 rounded-control border border-border bg-surface-subtle p-3 text-sm">
             <div className="flex items-center justify-between gap-2">
@@ -118,69 +129,98 @@ function PreviewBody({ invoiceId, preview, issuing, onClose, onReload, onConfirm
                 </Button>
             </div>
             <p className="text-xs text-foreground-muted">{t.previewNotice}</p>
+            {preview.environment === 'homologacao' && (
+                <p className="text-xs font-semibold text-warning-emphasis">{t.homologacaoBanner}</p>
+            )}
             {isValidateOnly && <p className="text-xs font-medium text-warning-emphasis">{t.validateOnlyNotice}</p>}
+            {preview.is_same_id_resend && <p className="text-xs font-medium text-foreground">{t.sameIdResendNotice}</p>}
             <PreviewDetails preview={preview} />
             {!preview.taker_document_masked && <TakerDocumentInlineForm invoiceId={invoiceId} onSaved={onReload} />}
             {preview.blocking_issues.length > 0 && (
-                <ul className="list-disc pl-4 text-xs text-danger-emphasis">
+                <ul role="alert" className="list-disc pl-4 text-xs text-danger-emphasis">
                     {preview.blocking_issues.map((issue) => (
                         <li key={issue}>{issue}</li>
                     ))}
                 </ul>
             )}
             <Button type="button" disabled={!preview.can_issue || issuing} onClick={onConfirm}>
-                {issuing ? t.issuing : isValidateOnly ? t.confirmValidateOnly : t.confirmIssue}
+                {buttonLabel}
             </Button>
         </section>
     );
 }
 
+function buildEmitPayload(preview: NfsePreview) {
+    return {
+        environment: preview.environment,
+        settings_revision: preview.settings_revision,
+        service_gross_cents: preview.service_gross_cents,
+        iss_cents: preview.iss_cents,
+        irrf_cents: preview.irrf_cents,
+        csrf_cents: preview.csrf_cents,
+    };
+}
+
+async function fetchNfsePreview(invoiceId: number): Promise<{ preview: NfsePreview | null; error: string | null }> {
+    try {
+        const resp = await fetch(`/erp/financeiro/faturamento/${invoiceId}/nfse/previa`, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
+        if (!resp.ok) {
+            return { preview: null, error: `${t.previewLoadError} (HTTP ${resp.status})` };
+        }
+        return { preview: (await resp.json()) as NfsePreview, error: null };
+    } catch {
+        return { preview: null, error: t.previewLoadError };
+    }
+}
+
 function useNfsePreview(invoiceId: number) {
     const [preview, setPreview] = useState<NfsePreview | null>(null);
+    const [previewError, setPreviewError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [issuing, setIssuing] = useState(false);
 
     async function loadPreview() {
         setLoading(true);
-        try {
-            const resp = await fetch(`/erp/financeiro/faturamento/${invoiceId}/nfse/previa`, {
-                headers: { Accept: 'application/json' },
-                credentials: 'same-origin',
-            });
-            if (resp.ok) {
-                setPreview((await resp.json()) as NfsePreview);
-            }
-        } finally {
-            setLoading(false);
-        }
+        const result = await fetchNfsePreview(invoiceId);
+        setPreview(result.preview);
+        setPreviewError(result.error);
+        setLoading(false);
     }
 
     function confirmEmit() {
-        router.post(
-            `/erp/financeiro/faturamento/${invoiceId}/nfse/emissao`,
-            {},
-            {
-                preserveScroll: true,
-                preserveState: 'errors',
-                onStart: () => setIssuing(true),
-                onFinish: () => {
-                    setIssuing(false);
-                    setPreview(null);
-                },
-            },
-        );
+        if (!preview) {
+            return;
+        }
+        router.post(`/erp/financeiro/faturamento/${invoiceId}/nfse/emissao`, buildEmitPayload(preview), {
+            preserveScroll: true,
+            preserveState: 'errors',
+            onStart: () => setIssuing(true),
+            onSuccess: () => setPreview(null),
+            onError: () => void loadPreview(),
+            onFinish: () => setIssuing(false),
+        });
     }
 
-    return { preview, setPreview, loading, issuing, loadPreview, confirmEmit };
+    return { preview, setPreview, previewError, loading, issuing, loadPreview, confirmEmit };
 }
 
 function PreviewSection({ invoiceId }: { invoiceId: number }) {
-    const { preview, setPreview, loading, issuing, loadPreview, confirmEmit } = useNfsePreview(invoiceId);
+    const { preview, setPreview, previewError, loading, issuing, loadPreview, confirmEmit } = useNfsePreview(invoiceId);
     if (!preview) {
         return (
-            <Button type="button" variant="secondary" disabled={loading} onClick={() => void loadPreview()}>
-                {t.previewButton}
-            </Button>
+            <div className="grid gap-1">
+                <Button type="button" variant="secondary" disabled={loading} onClick={() => void loadPreview()}>
+                    {t.previewButton}
+                </Button>
+                {previewError && (
+                    <p role="alert" className="text-xs text-danger-emphasis">
+                        {previewError}
+                    </p>
+                )}
+            </div>
         );
     }
     return (
@@ -209,14 +249,14 @@ function CancelNfseForm({ invoiceId }: { invoiceId: number }) {
             <summary className="cursor-pointer font-medium text-danger-emphasis">{t.cancelTitle}</summary>
             <p className="mt-2 text-xs text-foreground-muted">{t.cancelExplain}</p>
             <form className="mt-3 grid gap-2" onSubmit={submit}>
-                <FormField label={t.cancelReasonCode}>
+                <FormField label={t.cancelReasonCode} error={form.errors.reason_code}>
                     <Select value={form.data.reason_code} onChange={(e) => form.setData('reason_code', e.target.value)}>
                         <option value="1">{t.cancelReason1}</option>
                         <option value="2">{t.cancelReason2}</option>
                         <option value="9">{t.cancelReason9}</option>
                     </Select>
                 </FormField>
-                <FormField label={t.cancelReasonText}>
+                <FormField label={t.cancelReasonText} error={form.errors.reason_text}>
                     <Input
                         required
                         minLength={15}
@@ -233,7 +273,17 @@ function CancelNfseForm({ invoiceId }: { invoiceId: number }) {
     );
 }
 
-function UncertainBox({ invoiceId }: { invoiceId: number }) {
+function QueryAuthorityBox({
+    invoiceId,
+    title,
+    explain,
+    detail,
+}: {
+    invoiceId: number;
+    title: string;
+    explain: string;
+    detail?: string | null;
+}) {
     const [checking, setChecking] = useState(false);
     function queryResult() {
         router.post(
@@ -249,8 +299,8 @@ function UncertainBox({ invoiceId }: { invoiceId: number }) {
     }
     return (
         <div role="alert" className="grid gap-2 rounded-control border border-border bg-surface-subtle p-3 text-xs">
-            <p className="font-semibold text-warning-emphasis">{t.uncertainTitle}</p>
-            <p className="text-foreground-muted">{t.uncertainExplain}</p>
+            <p className="font-semibold text-warning-emphasis">{title}</p>
+            <p className="text-foreground-muted">{detail || explain}</p>
             <Button type="button" variant="secondary" disabled={checking} onClick={queryResult}>
                 {t.queryButton}
             </Button>
@@ -258,18 +308,15 @@ function UncertainBox({ invoiceId }: { invoiceId: number }) {
     );
 }
 
-function StatusAlerts({
-    doc,
-    invoiceId,
-    canManage,
-}: {
-    doc: NfseDocumentSummary;
-    invoiceId: number;
-    canManage: boolean;
-}) {
+function RejectionAndTestAlerts({ doc }: { doc: NfseDocumentSummary }) {
     return (
         <>
-            {doc.status === 'incerta' && canManage && <UncertainBox invoiceId={invoiceId} />}
+            {doc.status === 'nao_localizada' && (
+                <div role="alert" className="rounded-control border border-border bg-surface-subtle p-2 text-xs">
+                    <p className="font-semibold text-warning-emphasis">{t.notFoundTitle}</p>
+                    <p className="mt-1 text-foreground-muted">{t.notFoundExplain}</p>
+                </div>
+            )}
             {doc.status === 'validada_teste' && (
                 <div role="status" className="rounded-control border border-border bg-surface-subtle p-2 text-xs">
                     <p className="font-semibold text-foreground">{t.validatedOnlyTitle}</p>
@@ -292,8 +339,39 @@ function StatusAlerts({
     );
 }
 
+function StatusAlerts({
+    doc,
+    invoiceId,
+    canManage,
+}: {
+    doc: NfseDocumentSummary;
+    invoiceId: number;
+    canManage: boolean;
+}) {
+    return (
+        <>
+            {doc.status === 'incerta' && canManage && (
+                <QueryAuthorityBox
+                    invoiceId={invoiceId}
+                    title={t.uncertainTitle}
+                    explain={t.uncertainExplain}
+                    detail={doc.rejection_message}
+                />
+            )}
+            {doc.status === 'cancelando' && canManage && (
+                <QueryAuthorityBox
+                    invoiceId={invoiceId}
+                    title={t.cancelPendingTitle}
+                    explain={t.cancelPendingExplain}
+                />
+            )}
+            <RejectionAndTestAlerts doc={doc} />
+        </>
+    );
+}
+
 function NfseDownloadLinks({ invoiceId, doc }: { invoiceId: number; doc: NfseDocumentSummary }) {
-    if (doc.status !== 'autorizada' && doc.status !== 'cancelada') {
+    if (!['autorizada', 'cancelada', 'cancelando'].includes(doc.status)) {
         return null;
     }
     return (
@@ -319,18 +397,21 @@ export function NfseInvoicePanel({
     invoice,
     doc,
     nfseEnabled,
+    nfseEnvironment,
     canManage,
 }: {
     invoice: Invoice;
     doc: NfseDocumentSummary | undefined;
     nfseEnabled: boolean;
+    nfseEnvironment: 'homologacao' | 'producao';
     canManage: boolean;
 }) {
-    const canStartPreview =
-        canManage &&
-        invoice.status === 'emitida' &&
-        nfseEnabled &&
-        (!doc || doc.status === 'rejeitada' || doc.status === 'cancelada' || doc.status === 'validada_teste');
+    const blockedInTargetEnv = Boolean(
+        doc &&
+        doc.environment === nfseEnvironment &&
+        ['preparada', 'enviando', 'autorizada', 'incerta', 'cancelando'].includes(doc.status),
+    );
+    const canStartPreview = canManage && invoice.status === 'emitida' && nfseEnabled && !blockedInTargetEnv;
 
     return (
         <div className="grid gap-2">
@@ -338,7 +419,11 @@ export function NfseInvoicePanel({
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                     <Badge tone={nfseTone[doc.status] ?? 'neutral'}>{t.statuses[doc.status] ?? doc.status}</Badge>
                     {doc.nfse_number && <span>nº {doc.nfse_number}</span>}
-                    <span className="text-foreground-muted">({doc.environment})</span>
+                    {doc.environment === 'homologacao' ? (
+                        <Badge tone="warning">SEM VALOR FISCAL · Homologação</Badge>
+                    ) : (
+                        <span className="text-foreground-muted">(Produção)</span>
+                    )}
                 </div>
             )}
             {doc && <StatusAlerts doc={doc} invoiceId={invoice.id} canManage={canManage} />}

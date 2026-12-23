@@ -87,10 +87,15 @@ fn append_header_and_banners(body: &mut Html, view: &DanfseView) {
         .text(&view.nfse_number)
         .markup("</h1><p class=\"sub\">Padrão Nacional (NT SE/CGNFS-e nº 008 v1.03.01)</p>");
     if view.environment == NfseEnvironment::Homologacao {
-        body.markup("<p class=\"banner\">NFS-e SEM VALIDADE JURÍDICA — Emitida em ambiente de Produção Restrita (Homologação)</p>");
+        body.markup(
+            "<p class=\"banner\">SEM VALOR FISCAL — NFS-e SEM VALIDADE JURÍDICA (Ambiente de Homologação / Testes)</p>",
+        );
     }
     if view.status == "cancelada" {
         body.markup("<p class=\"banner danger\">DOCUMENTO CANCELADO NA AUTORIDADE FISCAL</p>");
+    }
+    if view.status == "cancelando" {
+        body.markup("<p class=\"banner danger\">CANCELAMENTO EM PROCESSAMENTO — CONSULTE A AUTORIDADE FISCAL</p>");
     }
 }
 

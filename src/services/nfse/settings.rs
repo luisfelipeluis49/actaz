@@ -1,6 +1,6 @@
 //! Firm NFS-e issuer settings with no hardcoded municipal/regime/code defaults (#439, ADR 0086).
 
-use laravel::db;
+use laravel::db::{self, Transaction};
 use serde::Serialize;
 use serde_json::json;
 
@@ -9,6 +9,10 @@ use crate::models::{Firm, FirmPolicy, User, record_activity};
 use crate::support::br_documents::parse_cnpj;
 
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
+use super::settings_store::{
+    insert_new_settings_tx, load_settings_row, lock_existing_settings_tx, update_existing_settings_tx,
+};
+use super::xml::IbsCbsClassification;
 
 /// Stored firm-level NFS-e emitter settings. All fiscal parameters are per-firm settings; none are hardcoded.
 #[derive(Clone, Debug, Serialize, db::FromRow)]
@@ -28,9 +32,13 @@ pub struct FirmNfseSettings {
     pub national_service_code: Option<String>,
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
+    pub ibscbs_c_ind_op: Option<String>,
+    pub ibscbs_cst: Option<String>,
+    pub ibscbs_c_class_trib: Option<String>,
     pub iss_rate_bps: Option<i32>,
     pub dps_series: Option<String>,
     pub next_dps_number: i64,
+    pub revision: i64,
 }
 
 impl FirmNfseSettings {
@@ -51,9 +59,13 @@ impl FirmNfseSettings {
             national_service_code: None,
             municipal_service_code: None,
             nbs_code: None,
+            ibscbs_c_ind_op: None,
+            ibscbs_cst: None,
+            ibscbs_c_class_trib: None,
             iss_rate_bps: None,
             dps_series: None,
             next_dps_number: 1,
+            revision: 0,
         }
     }
 
@@ -65,6 +77,17 @@ impl FirmNfseSettings {
             municipality_convenio: MunicipalityConvenio::from_db(&self.municipality_convenio),
             formerly_simples_migrated: self.formerly_simples_migrated,
             sao_paulo_provider_available,
+        })
+    }
+
+    pub fn ibscbs_classification(&self) -> Option<IbsCbsClassification> {
+        let c_ind_op = self.ibscbs_c_ind_op.as_deref().filter(|v| v.len() == 6)?;
+        let cst = self.ibscbs_cst.as_deref().filter(|v| v.len() == 3)?;
+        let c_class_trib = self.ibscbs_c_class_trib.as_deref().filter(|v| v.len() == 6)?;
+        Some(IbsCbsClassification {
+            c_ind_op: c_ind_op.to_owned(),
+            cst: cst.to_owned(),
+            c_class_trib: c_class_trib.to_owned(),
         })
     }
 }
@@ -84,24 +107,21 @@ pub struct UpdateNfseSettingsInput {
     pub national_service_code: Option<String>,
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
+    pub ibscbs_c_ind_op: Option<String>,
+    pub ibscbs_cst: Option<String>,
+    pub ibscbs_c_class_trib: Option<String>,
     pub iss_rate_bps: Option<i32>,
     pub dps_series: Option<String>,
+    pub next_dps_number: Option<i64>,
 }
 
 pub async fn get_settings(firm_id: i64) -> laravel::Result<FirmNfseSettings> {
-    let row = db::query!(
-        "SELECT firm_id, enabled, environment, production_confirmed_at::text AS production_confirmed_at,
-                cnpj, municipal_registration, municipality_ibge, municipality_convenio,
-                formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
-                national_service_code, municipal_service_code, nbs_code, iss_rate_bps, dps_series, next_dps_number
-         FROM firm_nfse_settings WHERE firm_id = {firm_id}"
-    )
-    .select_one_as::<FirmNfseSettings>()
-    .await?;
+    let row = load_settings_row(firm_id).await?;
     Ok(row.unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id)))
 }
 
-/// Administrator-only update of NFS-e issuer settings. Production requires explicit confirmation.
+/// Administrator-only update of NFS-e issuer settings.
+/// Production activation always requires fresh explicit confirmation (M4); `next_dps_number` moves upward only (M6).
 pub async fn save_settings(
     firm: &Firm,
     actor: &User,
@@ -114,59 +134,111 @@ pub async fn save_settings(
         ));
     }
     let validated = validate_settings_input(input)?;
-    let existing = get_settings(firm.id).await?;
-    let (prod_at, prod_by) = resolve_production_gate(&existing, &validated, actor.id)?;
-    upsert_settings(firm.id, &validated, prod_at, prod_by).await?;
-    record_activity(
-        Some(firm.id),
-        Some(actor.id),
-        "finance.nfse.settings_updated",
-        Some("Firm"),
-        Some(firm.id),
-        json!({ "enabled": validated.enabled, "environment": validated.environment }),
-    )
-    .await?;
+    let seq_audit = db::transaction(async |tx| persist_settings_tx(tx, firm.id, actor.id, &validated).await).await?;
+    record_settings_audits(firm.id, actor.id, &validated, seq_audit).await?;
     get_settings(firm.id).await
 }
 
-struct ValidatedSettings {
-    enabled: bool,
-    environment: String,
-    confirm_production: bool,
-    cnpj: Option<String>,
-    municipal_registration: Option<String>,
-    municipality_ibge: Option<String>,
-    municipality_convenio: String,
-    formerly_simples_migrated: bool,
-    op_simp_nac: Option<String>,
-    reg_ap_trib_sn: Option<String>,
-    reg_esp_trib: String,
-    national_service_code: Option<String>,
-    municipal_service_code: Option<String>,
-    nbs_code: Option<String>,
-    iss_rate_bps: Option<i32>,
-    dps_series: Option<String>,
+struct SequenceAdjustmentAudit {
+    previous_series: Option<String>,
+    new_series: Option<String>,
+    previous_next_number: i64,
+    new_next_number: i64,
+}
+
+async fn persist_settings_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    actor_id: i64,
+    v: &ValidatedSettings,
+) -> laravel::Result<Option<SequenceAdjustmentAudit>> {
+    let existing = lock_existing_settings_tx(tx, firm_id).await?;
+    let current = existing.clone().unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id));
+    let (prod_at, prod_by) = resolve_production_gate(&current, v, actor_id)?;
+    let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, v)?;
+    if existing.is_some() {
+        update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
+    } else {
+        insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
+    }
+    Ok(seq_audit)
+}
+
+async fn record_settings_audits(
+    firm_id: i64,
+    actor_id: i64,
+    v: &ValidatedSettings,
+    seq_audit: Option<SequenceAdjustmentAudit>,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_id),
+        "finance.nfse.settings_updated",
+        Some("Firm"),
+        Some(firm_id),
+        json!({ "enabled": v.enabled, "environment": v.environment }),
+    )
+    .await?;
+    if let Some(adj) = seq_audit {
+        record_activity(
+            Some(firm_id),
+            Some(actor_id),
+            "finance.nfse.sequence_adjusted",
+            Some("Firm"),
+            Some(firm_id),
+            json!({
+                "previous_series": adj.previous_series,
+                "new_series": adj.new_series,
+                "previous_next_number": adj.previous_next_number,
+                "new_next_number": adj.new_next_number
+            }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub(super) struct ValidatedSettings {
+    pub enabled: bool,
+    pub environment: String,
+    pub confirm_production: bool,
+    pub cnpj: Option<String>,
+    pub municipal_registration: Option<String>,
+    pub municipality_ibge: Option<String>,
+    pub municipality_convenio: String,
+    pub formerly_simples_migrated: bool,
+    pub op_simp_nac: Option<String>,
+    pub reg_ap_trib_sn: Option<String>,
+    pub reg_esp_trib: String,
+    pub national_service_code: Option<String>,
+    pub municipal_service_code: Option<String>,
+    pub nbs_code: Option<String>,
+    pub ibscbs_c_ind_op: Option<String>,
+    pub ibscbs_cst: Option<String>,
+    pub ibscbs_c_class_trib: Option<String>,
+    pub iss_rate_bps: Option<i32>,
+    pub dps_series: Option<String>,
+    pub next_dps_number: Option<i64>,
+}
+
+fn validate_env_and_convenio(env: &str, convenio: &str) -> laravel::Result<()> {
+    if !matches!(env, "homologacao" | "producao") {
+        return Err(invalid("environment", "Selecione Homologação ou Produção."));
+    }
+    if !matches!(convenio, "desconhecido" | "emissor_nacional" | "emissor_proprio") {
+        return Err(invalid("municipality_convenio", "Convênio municipal inválido."));
+    }
+    Ok(())
 }
 
 fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel::Result<ValidatedSettings> {
-    if !matches!(input.environment.as_str(), "homologacao" | "producao") {
-        return Err(invalid("environment", "Selecione Homologação ou Produção."));
-    }
-    if !matches!(
-        input.municipality_convenio.as_str(),
-        "desconhecido" | "emissor_nacional" | "emissor_proprio"
-    ) {
-        return Err(invalid("municipality_convenio", "Convênio municipal inválido."));
-    }
+    validate_env_and_convenio(&input.environment, &input.municipality_convenio)?;
     let cnpj = parse_optional_cnpj(input.cnpj.as_deref())?;
     let municipality_ibge = parse_optional_ibge(input.municipality_ibge.as_deref())?;
     let (op_simp_nac, reg_ap_trib_sn, reg_esp_trib) = validate_regime(&input)?;
     let (national_service_code, nbs_code, dps_series) = validate_codes(&input)?;
-    if let Some(bps) = input.iss_rate_bps
-        && !(0..=1000).contains(&bps)
-    {
-        return Err(invalid("iss_rate_bps", "Informe uma alíquota de ISS entre 0% e 10%."));
-    }
+    let (ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib) = validate_ibscbs(&input)?;
+    validate_iss_and_sequence(input.iss_rate_bps, input.next_dps_number)?;
     Ok(ValidatedSettings {
         enabled: input.enabled,
         environment: input.environment,
@@ -182,9 +254,72 @@ fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel::Result<Va
         national_service_code,
         municipal_service_code: clean_opt(input.municipal_service_code.as_deref(), 20),
         nbs_code,
+        ibscbs_c_ind_op,
+        ibscbs_cst,
+        ibscbs_c_class_trib,
         iss_rate_bps: input.iss_rate_bps,
         dps_series,
+        next_dps_number: input.next_dps_number,
     })
+}
+
+fn validate_iss_and_sequence(iss_rate_bps: Option<i32>, next_dps_number: Option<i64>) -> laravel::Result<()> {
+    if let Some(bps) = iss_rate_bps
+        && !(0..=999).contains(&bps)
+    {
+        return Err(invalid(
+            "iss_rate_bps",
+            "Informe uma alíquota de ISS entre 0,00% e 9,99% (limite TSDec1V2 do layout oficial).",
+        ));
+    }
+    if let Some(num) = next_dps_number
+        && num < 1
+    {
+        return Err(invalid(
+            "next_dps_number",
+            "O próximo número da DPS/RPS deve ser um inteiro positivo (>= 1).",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_ibscbs(
+    input: &UpdateNfseSettingsInput,
+) -> laravel::Result<(Option<String>, Option<String>, Option<String>)> {
+    let c_ind_op = parse_fixed_digits(
+        input.ibscbs_c_ind_op.as_deref(),
+        6,
+        "ibscbs_c_ind_op",
+        "O código indicador da operação IBS/CBS (cIndOp) deve ter 6 dígitos.",
+    )?;
+    let cst = parse_fixed_digits(
+        input.ibscbs_cst.as_deref(),
+        3,
+        "ibscbs_cst",
+        "O CST IBS/CBS deve ter 3 dígitos.",
+    )?;
+    let c_class_trib = parse_fixed_digits(
+        input.ibscbs_c_class_trib.as_deref(),
+        6,
+        "ibscbs_c_class_trib",
+        "O código de classificação tributária IBS/CBS (cClassTrib) deve ter 6 dígitos.",
+    )?;
+    let count = usize::from(c_ind_op.is_some()) + usize::from(cst.is_some()) + usize::from(c_class_trib.is_some());
+    if count != 0 && count != 3 {
+        return Err(invalid(
+            "ibscbs_c_class_trib",
+            "Para informar IBS/CBS, preencha os três campos (cIndOp, CST e cClassTrib) ou deixe todos em branco.",
+        ));
+    }
+    if let (Some(c), Some(cls)) = (cst.as_deref(), c_class_trib.as_deref())
+        && !cls.starts_with(c)
+    {
+        return Err(invalid(
+            "ibscbs_c_class_trib",
+            "Os 3 primeiros dígitos do cClassTrib devem coincidir com o CST IBS/CBS (regra E0959).",
+        ));
+    }
+    Ok((c_ind_op, cst, c_class_trib))
 }
 
 fn parse_optional_cnpj(raw: Option<&str>) -> laravel::Result<Option<String>> {
@@ -252,7 +387,6 @@ fn validate_reg_ap_sn(
             "Regime de apuração do Simples Nacional inválido.",
         ));
     }
-    // Anexo I rule E0175: Simples Nacional paying ISS inside DAS (regApTribSN = 1) must have regEspTrib = 0.
     if code == "1" && reg_esp_trib != "0" {
         return Err(invalid(
             "reg_esp_trib",
@@ -305,6 +439,8 @@ fn parse_fixed_digits(raw: Option<&str>, len: usize, field: &str, message: &str)
     Ok(Some(digits))
 }
 
+/// Production requires fresh explicit confirmation on EVERY activation: switching from `homologacao`
+/// to `producao`, or re-enabling issuance while in `producao` (M4).
 fn resolve_production_gate(
     existing: &FirmNfseSettings,
     validated: &ValidatedSettings,
@@ -313,7 +449,10 @@ fn resolve_production_gate(
     if validated.environment != "producao" {
         return Ok((None, None));
     }
-    if existing.environment == "producao" && existing.production_confirmed_at.is_some() {
+    let already_active_prod = existing.environment == "producao"
+        && existing.production_confirmed_at.is_some()
+        && (existing.enabled || !validated.enabled);
+    if already_active_prod {
         return Ok((Some(laravel::now().timestamp()), Some(actor_id)));
     }
     if !validated.confirm_production {
@@ -325,72 +464,27 @@ fn resolve_production_gate(
     Ok((Some(laravel::now().timestamp()), Some(actor_id)))
 }
 
-async fn upsert_settings(
-    firm_id: i64,
+/// Allows an administrator to advance `next_dps_number` upward only (or switch series) with audit trail (M6).
+fn resolve_sequence_adjustment(
+    existing: &FirmNfseSettings,
     v: &ValidatedSettings,
-    prod_at: Option<laravel::time::Timestamp>,
-    prod_by: Option<i64>,
-) -> laravel::Result<()> {
-    let exists = db::query!("SELECT 1 FROM firm_nfse_settings WHERE firm_id = {firm_id}")
-        .scalar::<i32>()
-        .await?
-        .is_some();
-    if exists {
-        update_existing_settings(firm_id, v, prod_at, prod_by).await
-    } else {
-        insert_new_settings(firm_id, v, prod_at, prod_by).await
+) -> laravel::Result<(i64, Option<SequenceAdjustmentAudit>)> {
+    let series_changed = existing.dps_series != v.dps_series;
+    let target = v.next_dps_number.unwrap_or(existing.next_dps_number);
+    if !series_changed && target < existing.next_dps_number {
+        return Err(invalid(
+            "next_dps_number",
+            "O próximo número da DPS/RPS só pode ser ajustado para cima na mesma série para evitar colisões.",
+        ));
     }
-}
-
-async fn insert_new_settings(
-    firm_id: i64,
-    v: &ValidatedSettings,
-    prod_at: Option<laravel::time::Timestamp>,
-    prod_by: Option<i64>,
-) -> laravel::Result<()> {
-    db::query!(
-        "INSERT INTO firm_nfse_settings (
-            firm_id, enabled, environment, production_confirmed_at, production_confirmed_by,
-            cnpj, municipal_registration, municipality_ibge, municipality_convenio,
-            formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
-            national_service_code, municipal_service_code, nbs_code, iss_rate_bps, dps_series,
-            created_at, updated_at
-        ) VALUES (
-            {firm_id}, {v.enabled}, {v.environment}, {prod_at}, {prod_by},
-            {v.cnpj}, {v.municipal_registration}, {v.municipality_ibge}, {v.municipality_convenio},
-            {v.formerly_simples_migrated}, {v.op_simp_nac}, {v.reg_ap_trib_sn}, {v.reg_esp_trib},
-            {v.national_service_code}, {v.municipal_service_code}, {v.nbs_code}, {v.iss_rate_bps},
-            {v.dps_series}, NOW(), NOW()
-        )"
-    )
-    .insert()
-    .await?;
-    Ok(())
-}
-
-async fn update_existing_settings(
-    firm_id: i64,
-    v: &ValidatedSettings,
-    prod_at: Option<laravel::time::Timestamp>,
-    prod_by: Option<i64>,
-) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE firm_nfse_settings SET
-            enabled = {v.enabled}, environment = {v.environment},
-            production_confirmed_at = COALESCE(production_confirmed_at, {prod_at}),
-            production_confirmed_by = COALESCE(production_confirmed_by, {prod_by}),
-            cnpj = {v.cnpj}, municipal_registration = {v.municipal_registration},
-            municipality_ibge = {v.municipality_ibge}, municipality_convenio = {v.municipality_convenio},
-            formerly_simples_migrated = {v.formerly_simples_migrated}, op_simp_nac = {v.op_simp_nac},
-            reg_ap_trib_sn = {v.reg_ap_trib_sn}, reg_esp_trib = {v.reg_esp_trib},
-            national_service_code = {v.national_service_code},
-            municipal_service_code = {v.municipal_service_code}, nbs_code = {v.nbs_code},
-            iss_rate_bps = {v.iss_rate_bps}, dps_series = {v.dps_series}, updated_at = NOW()
-         WHERE firm_id = {firm_id}"
-    )
-    .update()
-    .await?;
-    Ok(())
+    let changed = series_changed || target != existing.next_dps_number;
+    let audit = changed.then(|| SequenceAdjustmentAudit {
+        previous_series: existing.dps_series.clone(),
+        new_series: v.dps_series.clone(),
+        previous_next_number: existing.next_dps_number,
+        new_next_number: target,
+    });
+    Ok((target, audit))
 }
 
 fn clean_opt(raw: Option<&str>, max_chars: usize) -> Option<String> {
