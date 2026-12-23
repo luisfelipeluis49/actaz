@@ -1,11 +1,9 @@
-import { useRef } from 'react';
-
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Badge, type BadgeTone, buttonClasses } from '../../ui';
 import type { Invoice, NfseDocumentSummary } from './invoicing-types';
 import { NfseCancelSection } from './NfseCancelDialog';
 import { NfsePreviewSection } from './NfsePreviewDialog';
-import { NfseStatusNote } from './NfseStatusNote';
+import { isConflict, NfseStatusNote } from './NfseStatusNote';
 
 const t = text.nfse;
 
@@ -19,6 +17,7 @@ const nfseTone: Record<string, BadgeTone> = {
     cancelando: 'warning',
     cancelada: 'neutral',
     validada_teste: 'neutral',
+    encerrada_conflito: 'neutral',
 };
 
 function NfseDownloadLinks({ invoiceId, doc }: { invoiceId: number; doc: NfseDocumentSummary }) {
@@ -45,10 +44,12 @@ function NfseDownloadLinks({ invoiceId, doc }: { invoiceId: number; doc: NfseDoc
 }
 
 function StatusBadges({ doc }: { doc: NfseDocumentSummary }) {
+    /* After a conflict the number on the document is the other system's note, not the firm's. */
+    const found = isConflict(doc) || doc.status === 'encerrada_conflito';
     return (
         <div className="flex flex-wrap items-center gap-2 text-xs">
             <Badge tone={nfseTone[doc.status] ?? 'neutral'}>{t.statuses[doc.status] ?? doc.status}</Badge>
-            {doc.nfse_number && <span>nº {doc.nfse_number}</span>}
+            {doc.nfse_number && <span>{found ? t.foundBadge(doc.nfse_number) : `nº ${doc.nfse_number}`}</span>}
             {doc.environment === 'homologacao' ? (
                 <Badge tone="warning">{t.testBadge}</Badge>
             ) : (
@@ -59,52 +60,62 @@ function StatusBadges({ doc }: { doc: NfseDocumentSummary }) {
 }
 
 /** A note in the target environment blocks a new one, except a `preparada` whose request died. */
-function blocksPreview(doc: NfseDocumentSummary | undefined, environment: string) {
-    if (!doc || doc.environment !== environment) return false;
+function blocksPreview(doc: NfseDocumentSummary | undefined) {
+    if (!doc) return false;
     if (doc.status === 'preparada') return !doc.is_stale;
     return ['enviando', 'autorizada', 'incerta', 'cancelando'].includes(doc.status);
 }
 
-/** When the button that opened a dialog is gone, the focus stays in this cell. */
-function useFocusFallback() {
-    const ref = useRef<HTMLDivElement>(null);
-    /* After a moment: the dialog gives the focus back only once React has closed it. */
-    const focusCell = () =>
-        setTimeout(() => {
-            if (document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
-        }, 100);
-    return { ref, focusCell };
+const OPEN = ['preparada', 'enviando', 'incerta', 'nao_localizada', 'cancelando'];
+
+/** The server takes the production note first: while that one can be looked up, the test note cannot. */
+function serverWouldPickAnother(doc: NfseDocumentSummary) {
+    if (doc.invoice_out_of_sync || ['incerta', 'cancelando'].includes(doc.status)) return true;
+    return doc.status === 'enviando' && doc.is_stale;
+}
+
+type NoteContext = { enabled: boolean; environment: string; canManage: boolean; isAdmin: boolean };
+
+/** A test note still open beside a production one. It never gets cancellation or downloads. */
+function TestNote({ doc, actions, context }: { doc: NfseDocumentSummary; actions: boolean; context: NoteContext }) {
+    return (
+        <section aria-label={t.testNoteTitle} className="grid gap-2 border-t border-border pt-2">
+            <p className="text-xs font-semibold text-foreground">{t.testNoteTitle}</p>
+            <StatusBadges doc={doc} />
+            <NfseStatusNote doc={doc} actions={actions} retry={false} {...context} />
+        </section>
+    );
 }
 
 export function NfseInvoicePanel({
     invoice,
     doc,
-    nfseEnabled,
-    nfseEnvironment,
-    canManage,
-}: {
+    testDoc,
+    onClosed,
+    ...context
+}: NoteContext & {
     invoice: Invoice;
     doc: NfseDocumentSummary | undefined;
-    nfseEnabled: boolean;
-    nfseEnvironment: 'homologacao' | 'producao';
-    canManage: boolean;
+    testDoc: NfseDocumentSummary | undefined;
+    onClosed: () => void;
 }) {
-    const { ref, focusCell } = useFocusFallback();
-    const canStart = canManage && invoice.status === 'emitida' && nfseEnabled && !blocksPreview(doc, nfseEnvironment);
+    const { canManage, enabled, environment } = context;
+    const target = [doc, testDoc].find((note) => note?.environment === environment);
+    const canStart = canManage && invoice.status === 'emitida' && enabled && !blocksPreview(target);
+    const beside = doc?.environment === 'producao' && testDoc && OPEN.includes(testDoc.status) ? testDoc : null;
 
     return (
-        <div ref={ref} tabIndex={-1} className="ax-focus-ring grid gap-2 rounded-control">
+        <div className="grid gap-2">
             {doc && <StatusBadges doc={doc} />}
-            {doc && (
-                <NfseStatusNote doc={doc} canManage={canManage} enabled={nfseEnabled} environment={nfseEnvironment} />
-            )}
+            {doc && <NfseStatusNote doc={doc} onClosed={onClosed} {...context} />}
             {doc && <NfseDownloadLinks invoiceId={invoice.id} doc={doc} />}
             <NfseCancelSection
                 invoiceId={invoice.id}
                 canCancel={doc?.status === 'autorizada' && canManage}
-                onClosed={focusCell}
+                onClosed={onClosed}
             />
-            <NfsePreviewSection invoiceId={invoice.id} previous={doc} canStart={canStart} onClosed={focusCell} />
+            {doc && beside && <TestNote doc={beside} actions={!serverWouldPickAnother(doc)} context={context} />}
+            <NfsePreviewSection invoiceId={invoice.id} previous={target} canStart={canStart} onClosed={onClosed} />
         </div>
     );
 }

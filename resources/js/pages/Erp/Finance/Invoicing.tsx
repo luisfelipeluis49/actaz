@@ -47,6 +47,7 @@ type Props = {
     nfse_cert_custody_enabled: boolean;
     firm_certificates: FirmCertificateSummary[];
     nfse_documents: Record<number, NfseDocumentSummary>;
+    nfse_test_documents?: Record<number, NfseDocumentSummary>;
 };
 
 const toggle = (id: number, checked: boolean) => (current: number[]) =>
@@ -113,6 +114,8 @@ function InvoiceList({ props }: { props: Props }) {
             nfseEnabled={props.nfse_settings.enabled}
             nfseEnvironment={props.nfse_settings.environment}
             nfseDocuments={props.nfse_documents}
+            nfseTestDocuments={props.nfse_test_documents ?? {}}
+            isAdmin={props.is_admin}
         />
     );
 }

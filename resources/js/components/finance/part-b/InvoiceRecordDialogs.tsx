@@ -1,0 +1,175 @@
+import { useForm } from '@inertiajs/react';
+import { useState } from 'react';
+
+import { invoicingText as text } from '../../../i18n/invoicing';
+import { FormDialog, WIDE } from '../../deadlines/FormDialog';
+import { Button, buttonClasses, FormField, Input, Notice } from '../../ui';
+import type { Invoice } from './invoicing-types';
+import { formFailure } from './request-failure';
+
+type DialogProps = { invoice: Invoice; onClose: () => void };
+
+function useNsfeForm({ invoice, onClose }: DialogProps) {
+    const form = useForm({
+        nsfe_number: invoice.nsfe_number ?? '',
+        nsfe_issued_on: invoice.nsfe_issued_on ?? '',
+        nsfe_xml: null as File | null,
+    });
+    function send() {
+        form.transform((data) => ({
+            nsfe_number: data.nsfe_number || null,
+            nsfe_issued_on: data.nsfe_issued_on || null,
+            nsfe_xml: data.nsfe_xml,
+        }));
+        form.patch(`/erp/financeiro/faturamento/${invoice.id}/nsfe`, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: onClose,
+            ...formFailure(form, text.recordFailed),
+        });
+    }
+    return { form, send };
+}
+
+type NsfeFormState = ReturnType<typeof useNsfeForm>['form'];
+
+function NsfeFields({ form }: { form: NsfeFormState }) {
+    return (
+        <>
+            <FormField label={text.nsfeNumber} error={form.errors.nsfe_number}>
+                <Input value={form.data.nsfe_number} onChange={(e) => form.setData('nsfe_number', e.target.value)} />
+            </FormField>
+            <FormField label={text.nsfeDate} error={form.errors.nsfe_issued_on}>
+                <Input
+                    type="date"
+                    value={form.data.nsfe_issued_on}
+                    onChange={(e) => form.setData('nsfe_issued_on', e.target.value)}
+                />
+            </FormField>
+            <FormField label={text.nsfeXml} error={form.errors.nsfe_xml} className={WIDE}>
+                <Input
+                    className="py-1.5"
+                    type="file"
+                    accept=".xml,application/xml,text/xml"
+                    onChange={(e) => form.setData('nsfe_xml', e.target.files?.[0] ?? null)}
+                />
+            </FormField>
+        </>
+    );
+}
+
+function NsfeDialog({ invoice, onClose }: DialogProps) {
+    const { form, send } = useNsfeForm({ invoice, onClose });
+    return (
+        <FormDialog
+            title={text.recordNsfe}
+            description={text.invoiceReference(invoice.invoice_number ?? String(invoice.id), invoice.client_name)}
+            form={form}
+            busy={form.processing}
+            onSubmit={send}
+            onClose={() => !form.processing && onClose()}
+            submitLabel={text.recordNsfe}
+        >
+            <NsfeFields form={form} />
+        </FormDialog>
+    );
+}
+
+function CancelInvoiceDialog({ invoice, warning, onClose }: DialogProps & { warning: string | null }) {
+    const form = useForm({ reason: '' });
+    const send = () =>
+        form.post(`/erp/financeiro/faturamento/${invoice.id}/cancelamentos`, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: onClose,
+            ...formFailure(form, text.cancelInvoiceFailed),
+        });
+    return (
+        <FormDialog
+            title={text.cancelInvoice}
+            description={text.invoiceReference(invoice.invoice_number ?? String(invoice.id), invoice.client_name)}
+            form={form}
+            busy={form.processing}
+            onSubmit={send}
+            onClose={() => !form.processing && onClose()}
+            submitLabel={text.cancelInvoice}
+            dismissLabel={text.back}
+            tone="danger"
+        >
+            {warning && (
+                <Notice tone="warning" className={WIDE}>
+                    {warning}
+                </Notice>
+            )}
+            <FormField label={text.cancellationReason} error={form.errors.reason} className={WIDE}>
+                <Input
+                    maxLength={160}
+                    value={form.data.reason}
+                    onChange={(e) => form.setData('reason', e.target.value)}
+                />
+            </FormField>
+        </FormDialog>
+    );
+}
+
+/** The manual NFS-e record of a society: what is recorded stays, otherwise the button to record it. */
+export function NsfeRecordSection({
+    invoice,
+    hasActiveAutomated,
+    onClosed,
+}: {
+    invoice: Invoice;
+    hasActiveAutomated: boolean;
+    onClosed: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const close = () => {
+        setOpen(false);
+        onClosed();
+    };
+    const recorded = Boolean(invoice.nsfe_number || invoice.nsfe_issued_on || invoice.has_nsfe_xml);
+    return (
+        <>
+            {recorded && (
+                <p role="status" className="text-sm text-foreground-muted">
+                    {text.nsfeImmutable}
+                </p>
+            )}
+            {!recorded && !hasActiveAutomated && (
+                <Button variant="secondary" onClick={() => setOpen(true)}>
+                    {text.recordNsfe}
+                </Button>
+            )}
+            {invoice.has_nsfe_xml && (
+                <a className={buttonClasses('secondary')} href={`/erp/financeiro/faturamento/${invoice.id}/nsfe.xml`}>
+                    {text.downloadNsfeXml}
+                </a>
+            )}
+            {open && <NsfeDialog invoice={invoice} onClose={close} />}
+        </>
+    );
+}
+
+export function CancelInvoiceSection({
+    invoice,
+    warning,
+    onClosed,
+}: {
+    invoice: Invoice;
+    warning: string | null;
+    onClosed: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const close = () => {
+        setOpen(false);
+        onClosed();
+    };
+    return (
+        <>
+            <Button variant="danger" onClick={() => setOpen(true)}>
+                {text.cancelInvoice}
+            </Button>
+            {open && <CancelInvoiceDialog invoice={invoice} warning={warning} onClose={close} />}
+        </>
+    );
+}

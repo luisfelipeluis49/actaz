@@ -3,28 +3,26 @@ import { useState } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { FormDialog, WIDE } from '../../deadlines/FormDialog';
-import { Button, FormField, Input, Select } from '../../ui';
+import { Button, FormField, Input, Notice, Select } from '../../ui';
+import { formFailure } from './request-failure';
 
 const t = text.nfse;
 
 function useCancelForm(invoiceId: number, onSent: () => void) {
     const form = useForm({ reason_code: '1', reason_text: '' });
-    const broken = () => {
-        form.setError('nfse' as 'reason_text', t.cancelFailed);
-        return false;
-    };
     const send = () =>
         form.post(`/erp/financeiro/faturamento/${invoiceId}/nfse/cancelamento`, {
             preserveScroll: true,
             preserveState: true,
             onSuccess: onSent,
-            onHttpException: broken,
-            onNetworkError: broken,
+            ...formFailure(form, t.cancelFailed),
         });
     return { form, send };
 }
 
-function CancelDialog({ invoiceId, onClose }: { invoiceId: number; onClose: () => void }) {
+type CancelDialogProps = { invoiceId: number; onClose: () => void; notice?: string };
+
+export function CancelDialog({ invoiceId, onClose, notice }: CancelDialogProps) {
     const { form, send } = useCancelForm(invoiceId, onClose);
     return (
         <FormDialog
@@ -35,8 +33,14 @@ function CancelDialog({ invoiceId, onClose }: { invoiceId: number; onClose: () =
             onSubmit={send}
             onClose={() => !form.processing && onClose()}
             submitLabel={t.cancelSubmit}
+            dismissLabel={text.back}
             tone="danger"
         >
+            {notice && (
+                <Notice tone="info" className={WIDE}>
+                    {notice}
+                </Notice>
+            )}
             <FormField label={t.cancelReasonCode} error={form.errors.reason_code} className={WIDE}>
                 <Select value={form.data.reason_code} onChange={(e) => form.setData('reason_code', e.target.value)}>
                     <option value="1">{t.cancelReason1}</option>
@@ -79,6 +83,23 @@ export function NfseCancelSection({
                 </Button>
             )}
             {open && <CancelDialog invoiceId={invoiceId} onClose={close} />}
+        </>
+    );
+}
+
+/** A cancellation whose answer never came: the same dialog and route, after the server looks first. */
+export function CancelRetry({ invoiceId, onClosed }: { invoiceId: number; onClosed?: () => void }) {
+    const [open, setOpen] = useState(false);
+    const close = () => {
+        setOpen(false);
+        onClosed?.();
+    };
+    return (
+        <>
+            <Button variant="danger" onClick={() => setOpen(true)}>
+                {t.retryCancel}
+            </Button>
+            {open && <CancelDialog invoiceId={invoiceId} notice={t.retryCancelNotice} onClose={close} />}
         </>
     );
 }
