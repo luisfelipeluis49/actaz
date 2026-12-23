@@ -1,0 +1,161 @@
+# ADR 0086: NFS-e Issuance from ActaZ Invoices
+
+- **Status:** Accepted
+- **Date:** 2026-12-22
+- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439)
+- **Amends:** [ADR 0039 (Consolidated invoicing)](0039-consolidated-invoicing.md)
+- **Related:** [ADR 0008 (Money integer cents)](0008-money-integer-cents.md), [ADR 0079 (Court filing automation — certificate custody)](0079-court-filing-automation.md), [#45](https://github.com/luisfelipeluis49/actaz/issues/45), [#436](https://github.com/luisfelipeluis49/actaz/issues/436), [#440](https://github.com/luisfelipeluis49/actaz/issues/440)
+
+---
+
+## Context
+
+Today, ActaZ records only the number, issue date, and optional XML of an NFS-e (*Nota Fiscal de Serviços Eletrônica*) issued externally, and blocks mutating those fields once recorded ([ADR 0039](0039-consolidated-invoicing.md)). Brazilian law firms using ActaZ want to issue NFS-e directly from an emitted ActaZ invoice without re-typing invoice data into a government portal, while keeping strict legal safety, human approval, idempotency across network timeouts, and e-CNPJ A1 custody isolation.
+
+Because Brazilian municipal tax-note infrastructure changed materially in 2025–2026 under the Consumption Tax Reform (*Reforma Tributária do Consumo* — LC 214/2025) and Simples Nacional resolutions, this ADR documents the verified regulatory and technical landscape for a Brazilian law firm as of **December 2026** before choosing the first provider.
+
+---
+
+## Regulatory & Technical Research (December 2026)
+
+Every claim below cites its official source, URL, and access date (`2026-12-22`). Items that could not be verified directly against an official primary text or live endpoint (remembering ActaZ never calls tax authorities during development) are explicitly marked **Unverified**.
+
+### 1. When Is the National System Required vs. a Municipal Web Service?
+
+1. **Municipal obligation under LC 214/2025, Art. 62 (effective 2026-01-01):**
+   - LC 214/2025 (enacted 2025-01-16) requires all Municipalities and the Federal District, from **1 January 2026**, to either (a) authorize taxpayers to issue the national-standard NFS-e directly via the **Emissor Público Nacional (Sefin Nacional)**, or (b) keep their own municipal issuing system while adapting its layout to the national IBS/CBS fields and sharing all generated documents with the **Ambiente de Dados Nacional (ADN)**.
+   - *Sources:* Prefeitura de São Paulo, *Legislação Reforma Tributária* (`https://notadomilhao.sf.prefeitura.sp.gov.br/legislacao-reforma-tributaria/`, accessed 2026-12-22); LC 214/2025 (`https://www.planalto.gov.br/ccivil_03/leis/lcp/Lcp214.htm`, accessed 2026-12-22 — **Unverified verbatim**: `planalto.gov.br` closed connections from this environment; Art. 62 §1º obligation corroborated via `normas.leg.br` and municipal/federal portals).
+
+2. **Simples Nacional law firms — mandatory Emissor Nacional nationwide (effective 2026-11-01):**
+   - Law firms (*sociedade de advogados* and *sociedade unipessoal de advocacia*) cannot be MEI, so Resolução CGSN nº 169/2022 (MEI mandate since 2023-09-01) did not apply to them.
+   - However, **Resolução CGSN nº 191/2026** (published 2026-08-04, amending Resolução CGSN nº 140/2018) made emission exclusively through the **Emissor Público Nacional** mandatory for **all ME and EPP opted into Simples Nacional** starting **1 November 2026**, regardless of whether the municipality operates its own system.
+   - *Sources:* Portal da NFS-e (`https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/atualizacoes-e-implantacoes`, modified 2026-12-18, accessed 2026-12-22); Prefeitura de São Paulo (`https://notadomilhao.sf.prefeitura.sp.gov.br/categoria_prestador/pessoa-juridica/` and `https://notadomilhao.sf.prefeitura.sp.gov.br/categoria_prestador/simples-nacional/`, accessed 2026-12-22). **Unverified verbatim:** exact article numbering of Resolução CGSN nº 191/2026 in the DOU (`in.gov.br`) was confirmed through official summaries and municipal normative acts implementing it, not raw DOU HTML.
+
+3. **Explicit Case — Municipality of São Paulo (IBGE `3550308`) in December 2026:**
+   - Implemented locally by **IN SF/SUREM nº 13, de 4 de novembro de 2026**, amending **IN SF/SUREM nº 10/2011 (Art. 1º-A and Art. 10)**:
+     - **MUST use Emissor Nacional (Sefin Nacional) — municipal emitter blocked:**
+       - ME and EPP opted into **Simples Nacional** (including pending option or impediment under Res. CGSN 140/2018 Art. 12) — blocked in Nota Fiscal Paulistana since **2026-11-01**;
+       - **Sociedades Uniprofissionais (SUP) opted into Simples Nacional** — blocked since **2026-11-01**;
+       - **ME/EPP/SUP subsequently excluded from Simples Nacional** after migrating must remain on the Emissor Nacional;
+       - **Autonomous lawyers / liberal professionals** exempt under Lei Municipal nº 14.864/2008 Art. 1º — blocked in Nota Fiscal Paulistana since **2026-08-01**.
+     - **MUST use São Paulo's own municipal Web Service (Nota Fiscal Paulistana):**
+       - Non-Simples **Lucro Presumido**, **Lucro Real**, and **non-Simples Sociedades Uniprofissionais (SUP)** established in São Paulo continue issuing via São Paulo's own municipal system (which shares documents to ADN).
+     - Nota Fiscal Paulistana remains available to Simples Nacional taxpayers only for querying historical notes and retroactive issuance for taxable events up to 2026-10-31.
+   - *Sources:* Prefeitura de São Paulo — *Pessoa Jurídica* (`https://notadomilhao.sf.prefeitura.sp.gov.br/categoria_prestador/pessoa-juridica/`, accessed 2026-12-22), *Simples Nacional* (`https://notadomilhao.sf.prefeitura.sp.gov.br/categoria_prestador/simples-nacional/`, accessed 2026-12-22), and *Atualizações e Implantações da Reforma Tributária* (`https://notadomilhao.sf.prefeitura.sp.gov.br/atualizacoes-e-implantacoes-reforma-tributaria/`, accessed 2026-12-22).
+
+4. **General National Case (Rest of Brazil) in December 2026:**
+   - **Simples Nacional law firms (Anexo IV):** MUST use **Sefin Nacional** in **every** Brazilian municipality as of 2026-11-01.
+   - **Lucro Presumido / Lucro Real / non-Simples SUP law firms:**
+     - If their municipality's convênio opted into the **Emissor Público Nacional** (discoverable via `GET /parametros_municipais/{codigoMunicipio}/convenio`), they issue through **Sefin Nacional**.
+     - If their municipality kept an **Emissor Próprio + ADN** (such as São Paulo and several other state capitals/large municipalities), they issue through that municipality's own web service (e.g., Nota Fiscal Paulistana SOAP, ABRASF 2.04, Ginfes, ISSNet, etc.).
+   - *Source:* Portal da NFS-e — *Manual dos Contribuintes: Guia para utilização das APIs do Emissor Público Nacional* (`https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-emissor-publico-api-snnfse-v1.0-20250317.pdf` and SP mirror v1.2 `https://notadomilhao.sf.prefeitura.sp.gov.br/wp-content/uploads/2026/08/manual-contribuintes-emissor-publico-api-sistema-nacional-nfs-e-v1-2-out2025.pdf`, accessed 2026-12-22).
+
+---
+
+### 2. Technical Requirements Comparison
+
+| Dimension | Sistema Nacional NFS-e (Sefin Nacional API) | São Paulo Municipal Web Service (Nota Fiscal Paulistana) |
+| --- | --- | --- |
+| **Protocol & Endpoints** | REST + JSON wrapping GZip+Base64 XML. **Produção Restrita:** `https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional`. **Produção v1.01 (NT004+NT007):** `https://sefin.nfse.gov.br/SefinNacional`. **Produção v1.02 (NT009):** `https://sefin.nfse.gov.br/v2`. | SOAP 1.2 Document/Literal wrapped. Sync WSDL: `https://nfews.prefeitura.sp.gov.br/lotenfe.asmx?WSDL` (v1 & v2). Async WSDL: `https://nfews.prefeitura.sp.gov.br/lotenfeasync.asmx?WSDL`. Legacy `nfe.prefeitura.sp.gov.br/ws/lotenfe.asmx` does not accept v2. |
+| **Transport Auth** | HTTPS with **mTLS** using ICP-Brasil e-CNPJ (or e-CPF / electronic power of attorney registered at RFB). | TLS 1.2 with **mTLS** using ICP-Brasil e-CNPJ A1/A3/A4 matching `CPFCNPJRemetente`. |
+| **Certificate Rules** | X.509 v3, non-CA (`BasicConstraints.ca = false`), `KeyUsage` Digital Signature, ICP-Brasil SAN OtherName OID `2.16.76.1.3.3` (CNPJ) or `2.16.76.1.3.1` (CPF). ActaZ checks certificate shape, private-key-to-SPKI match, owner tax ID, and validity dates; the tax authority verifies the ICP-Brasil trust chain and revocation (CRL/OCSP). | X.509 v3, ICP-Brasil A1/A3/A4, `KeyUsage` Digital Signature (type A, never type S), containing issuer CNPJ; `EndCertOnly` in XMLDSig. |
+| **XML Signature** | Enveloped XMLDSig on `<infDPS Id="DPS...">` (and `<infPedReg Id="PRE...">` for events), no namespace prefix (`<Signature xmlns="...">`, avoiding `E1228`), Transforms `enveloped-signature` + `c14n-20010315`, `KeyInfo`/`X509Data` EndCertOnly. Uses RSA-SHA256 / SHA-256 (**Unverified** against live Sefin Nacional whether `rsa-sha1` is still accepted alongside `rsa-sha256`). | Enveloped XMLDSig (`c14n-20010315`, **RSA-SHA1**, **SHA-1**) on outer request message PLUS per-RPS custom RSA-SHA1 signature over fixed-width ASCII string (`Assinatura` / `AssinaturaCancelamento`: 8-digit CCM + 12-digit NFe). |
+| **Registration** | Active CNPJ, municipal enrollment (`IM` when required by municipality), active municipal convênio or mandatory Simples Nacional status; initial setup on Portal Nacional (`nfse.gov.br`). | Active **CCM** (*Cadastro de Contribuintes Mobiliários*), valid SP municipal service code linked to CCM, and emission authorization enabled in Nota Fiscal Paulistana. |
+| **Key Law-Firm Fields** | `cLocEmi` / `cLocPrestacao` (7-digit IBGE), `opSimpNac` (`1`=Não Optante, `3`=ME/EPP), `regApTribSN` (`1`/`2`/`3` when SN), `regEspTrib` (`0`=Nenhum, `6`=Sociedade de Profissionais — forbids `pAliq` (`E0604`) and ISS retention (`E0588`)), `cTribNac` (`171401` Advocacia), optional `cNBS` (9 digits), `cTribMun`, `vServ`, `tribISSQN`, `tpRetISSQN`, `tribFed` (IRRF/PIS/COFINS/CSLL), `totTrib`. | 8-digit CCM, SP 4–5 digit municipal service code, RPS series/number, `TributacaoRPS`, `CodigoServico`, `ValorServicos` (v1) / v2 RTC fields (`vAjusteBC`, IBS/CBS groups per Manual v3.4.2). |
+| **Test Environment** | Dedicated official sandbox (**Produção Restrita** `sefin.producaorestrita.nfse.gov.br`, `tpAmb = 2`) with zero legal validity. | **No separate sandbox.** Uses `TesteEnvioLoteRPS` / `TesteEnvioLoteRpsAsync` against production endpoint (validates without issuing). |
+| **Idempotency** | Deterministic 45-char `infDPS/@Id`: `"DPS" + IBGE(7) + tipoInsc(1) + CNPJ(14) + serie(5) + nDPS(15)`. After a timeout, `GET /dps/{id}` recovers `chaveAcesso` and `GET /nfse/{chaveAcesso}` fetches the authorized XML. | Deterministic `(SerieRPS, NumeroRPS)` queried via `ConsultaNFe` with `ChaveRPS`. |
+| **Cancellation & Replacement** | Signed event `pedRegEvento` with `e101101` (`POST /nfse/{chaveAcesso}/eventos`): `cMotivo` ∈ `{1: Erro na Emissão, 2: Serviço não Prestado, 9: Outros}` + `xMotivo` (15–255 chars). Deadline is parameterized per municipality (`E0822`; default system cap 730 days if unset; expired deadline requires Fiscal Analysis request `e101103`). Replacement uses a new DPS with `<subst>` generating event `e105102`. | `CancelamentoNFe` SOAP call with `ChaveNFe` + RSA-SHA1 `AssinaturaCancelamento` (up to 50 notes/batch); municipal statutory deadline and unpaid-ISS restrictions apply. |
+| **Printable PDF (DANFSe)** | **API suspended on 2026-08-03** (`adn.nfse.gov.br/danfse` deactivated per **NT 008 v1.03.01, 2026-12-15, §1**). ERPs must render DANFSe locally per NT 008, including mandatory `"NFS-e SEM VALIDADE JURÍDICA"` banner when `tpAmb = 2`. | No PDF returned by SOAP API; ERP renders from XML or links to municipal verification page. |
+
+*Sources (all accessed 2026-12-22):*
+- Portal da NFS-e, *APIs — Produção e Produção Restrita*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/apis-prod-restrita-e-producao` (modified 2026-12-18).
+- Portal da NFS-e, *Documentação Atual (Produção)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (modified 2026-12-18).
+- Portal da NFS-e, *Esquemas XSD v1.01* (`esquemas-xsd-v1.01-20260209.zip`) and *v1.02* (`esquemas-xsd-v1.02-20261208.zip`): `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip` and `.../esquemas-xsd-v1.02-20261208.zip`.
+- Portal da NFS-e, *Anexo I (DPS/NFS-e v1.01)*, *Anexo II (Eventos v1.01)*, *Anexo B (NBS2/Lista Nacional v1.01)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/`.
+- SE/CGNFS-e, *Nota Técnica nº 008 — Especificações Técnicas do DANFSe, v1.03.01 (2026-12-15)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf`.
+- Portal da NFS-e, *Manual dos Contribuintes — API ADN v1.1 (2026-11-03)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf`.
+- Prefeitura de São Paulo, *Manual de Utilização Web Service NFS-e, Versão 3.4.2 (2026-12-18)*: `https://notadomilhao.sf.prefeitura.sp.gov.br/manuais-reforma-tributaria/` (`https://notadomilhao.sf.prefeitura.sp.gov.br/wp-content/uploads/2026/12/NFe_Web_Service-1.pdf`).
+
+### 3. Explicitly Unverified Items (Require Live Homologation or Legal Review)
+
+1. **XMLDSig digest acceptance in live Sefin Nacional:** Official portal guidance and ITI/ICP-Brasil profiles specify RSA-SHA256 (`http://www.w3.org/2001/04/xmldsig-more#rsa-sha256` + `http://www.w3.org/2001/04/xmlenc#sha256`), whereas `xmldsig-core-schema.xsd` leaves `Algorithm` as `xs:anyURI`. Whether live Sefin Nacional Produção Restrita / Produção accepts only `rsa-sha256` or also `rsa-sha1` is **Unverified** until a firm performs a real homologation test outside automated CI.
+2. **Parallel v1.01 vs v1.02 rollout cutover:** As of 2026-12-18, `sefin.nfse.gov.br/SefinNacional` serves **v1.01** (NT004+NT007) and `sefin.nfse.gov.br/v2` serves **v1.02** (NT009). Production cutover sunset date for v1.01 and exact mandatory IBS/CBS tag enforcement for Simples Nacional Anexo IV law firms from 2027-01-01 onward are **Unverified** (`TODO(legal)`). ActaZ targets **v1.01** first (where `IBSCBS` is optional `minOccurs="0"`, avoiding speculative IBS/CBS tax calculation) while isolating XML generation behind a versioned builder so v1.02 can be added cleanly.
+3. **Exact per-municipality cancellation window and ISS-fixo treatment in Simples Nacional SUP:** Cancellation windows vary per municipality (`E0822`), and whether a specific municipality permits `regEspTrib = 6` alongside `opSimpNac = 3, regApTribSN = 2` is governed by municipal legislation and parametrization (`TODO(legal)`).
+4. **Live Swagger JSON contract details of Sefin Nacional (`POST /nfse`, `GET /dps/{id}`, `POST /nfse/{chaveAcesso}/eventos`):** Because ActaZ agents never contact tax authority hosts (`sefin.*.nfse.gov.br`), field casing (`chaveAcesso`, `nfseXmlGZipB64`, `dpsXmlGZipB64`, `pedidoRegistroEventoXmlGZipB64`, `erros`) is verified from the official manuals and public Swagger mirrors, and exact live HTTP status codes for every rejection edge case remain **Unverified** until firm-operated homologation testing.
+5. **Alphanumeric CNPJ encoding inside real ICP-Brasil certificates:** ActaZ accepts both legacy numeric and alphanumeric CNPJs (12 uppercase ASCII alphanumeric + 2 modulo-11 check digits per ADR 0042 / Receita Federal manual) when decoding ICP-Brasil SAN OtherName OID `2.16.76.1.3.3`, but the exact ASN.1 string encoding used by Brazilian CAs in production alphanumeric e-CNPJ certificates is **Unverified** until real alphanumeric certificates are issued and observed.
+
+---
+
+## Decision
+
+### 1. First Provider: Sistema Nacional NFS-e (`SefinNacionalProvider`)
+
+ActaZ will implement a provider-agnostic `NfseProvider` trait under `src/services/nfse/` with **`SefinNacionalProvider` (Sistema Nacional NFS-e, layout v1.01)** as the first real provider (plus `FakeNfseProvider` for offline tests).
+
+**Evidence-based rationale:**
+1. **Broadest legal coverage as of December 2026:** Starting 2026-11-01 (Res. CGSN nº 191/2026; IN SF/SUREM nº 13/2026 in São Paulo), **100% of Simples Nacional law firms nationwide — including in São Paulo city — are legally required to use the Emissor Nacional**. It also covers all autonomous lawyers in São Paulo and all Lucro Presumido / Lucro Real firms in municipalities that adopted the Emissor Nacional under LC 214/2025 Art. 62.
+2. **São Paulo's municipal SOAP Web Service is narrower:** Nota Fiscal Paulistana SOAP (Manual v3.4.2) now covers only non-Simples PJ / non-Simples SUP firms within a single municipality, uses legacy RSA-SHA1 + custom fixed-width RPS signatures, and has no isolated sandbox. It fits naturally as the **second provider** behind `NfseProvider` in a follow-up issue.
+3. **Cleaner safety properties:** Sefin Nacional provides a true sandbox (**Produção Restrita**, `tpAmb = 2`), deterministic 45-char DPS identifiers with `GET /dps/{id}` timeout recovery, and REST+JSON transport over rustls mTLS.
+
+### 2. Shared Certificate Module (`src/services/certificates/`, PR 1)
+
+Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate operations, ActaZ introduces a pure-Rust shared module `src/services/certificates/` (no OpenSSL; Cranelift-compatible; sharing `SecretBytes` / `SecretKey32` / volatile wiping with `src/services/court_filing/credentials/crypto.rs`):
+- Open PKCS#12 (`.pfx`/`.p12`) in a single pass with our own budgeted decoder (`pfx_decode.rs` + `pfx_pbe.rs`, replacing `p12-keystore::Pkcs12Archive::from_pkcs12` in production so no bag is decrypted twice and inner bags cannot bypass limits):
+  - **Pre-queue size cap & backpressure:** checks the 64 KiB file cap before waiting, bounds waiting callers (`MAX_PFX_WAITERS = 4`, returning `Busy` when full), and moves an owned 1-at-a-time per-process semaphore permit into `spawn_blocking` so cancelling a caller request never releases the permit while CPU work is still running (synchronous `open_sync` is private to the module).
+  - **Strict allowlist & single cumulative KDF budget:** accepts only `Data` / `EncryptedData` in `AuthenticatedSafe` and only `keyBag`, `pkcs8ShroudedKeyBag`, X.509 `certBag`, and zero-cost `crlBag` in `SafeContents` (refusing `secretBag`, nested `safeContentsBag`, and unknown OIDs at top level and inside decrypted `EncryptedData`); allows only PBES2+PBKDF2 and legacy ICP-Brasil PKCS#12 PBES1 (refusing `scrypt` and other algorithms); charges every derivation (MAC, outer `EncryptedData`, and inner `pkcs8ShroudedKeyBag`, with PBES1 charged twice for key+IV) against a single cumulative budget (300,000 per derivation, 600,000 total per file).
+  - **Key/chain/shape verification:** matches the RSA private key's SPKI against the leaf certificate's SPKI, orders `chain_der` by `issuer -> subject` (`intermediate(s) -> root`) while omitting unrelated certificates, checks X.509 v3 end-entity shape (`BasicConstraints.ca = false`, `KeyUsage::DigitalSignature`), validity dates, and ICP-Brasil SAN OtherName CPF (`2.16.76.1.3.1`) / numeric or alphanumeric CNPJ (`2.16.76.1.3.3`); returns typed errors carrying only kind/position (never passwords, XML text, or Ids).
+  - **Scope of check:** ActaZ validates shape, key match, owner tax ID, and validity dates — it does **not** verify the ICP-Brasil CA signature chain or CRL/OCSP revocation, which are verified by the receiving tax authority or court portal.
+  - **Zeroization limits:** ActaZ volatile-wipes its own key buffers (`SecretBytes`, `SecretKey32`, `rsa::PrivateKey` via `ZeroizeOnDrop`, and exact-sized PEM scratch buffers in `mtls.rs`), whereas upstream decode buffers and the HTTP client copy inside `reqwest::Identity` / `rustls` are not wiped.
+- Build a `reqwest::Identity` for mutual TLS compatible with `laravel-rust`'s `reqwest 0.13` (`rustls-no-provider` + `ring` crypto provider), encoding ActaZ's intermediate PEM buffers into preallocated exact-sized `SecretBytes` volatile-wiped on drop (while upstream decode buffers and `reqwest::Identity` / `rustls` are not wiped).
+- Produce Enveloped XMLDSig (`c14n-20010315` + `enveloped-signature`, canonicalizing `<SignedInfo>` in its full ancestor namespace and `xml:*` scope, matching only unnamespaced `Id`/`ID`/`id` attributes while refusing conflicting `xml:id` values, refusing whole-document signing when processing instructions appear outside the root element, checking `<Reference URI>` so a sibling `<Signature>` does not block root signing while refusing duplicate root signing across `URI=""` and `#rootId`, configurable `Sha256` default for Sefin Nacional or `Sha1` for legacy municipal APIs like São Paulo, `EndCertOnly`, no namespace prefix) and detached PKCS#7/CMS signatures (`SignedData`, SHA-256) over arbitrary bytes for court filing.
+
+### 3. Firm e-CNPJ A1 Custody (Separate from Lawyer Personal Credentials)
+
+- The firm's own **e-CNPJ A1** certificate is stored in dedicated tables **`firm_certificates`** and **`firm_certificate_usage_logs`** — strictly separated from `filing_credentials` (which holds individual lawyers' personal e-CPF certificates under ADR 0079).
+- Applies the same binding custody rules as ADR 0079 §4:
+  - Firm-level opt-in disabled by default (`firms.nfse_cert_custody_enabled`, dated administrator confirmation);
+  - Administrator-only upload, validated on upload as a valid, non-expired e-CNPJ A1 matching the firm's CNPJ when configured;
+  - Per-certificate AES-256-GCM envelope encryption with fresh 256-bit DEK and AAD binding `(firm_id, firm_certificate_id, purpose)`, wrapped with domain-separated KEK derived from `APP_KEY`;
+  - Covered by `sealed:rotate-keys`, instant purge on revocation (`actaz.erasure = 'on'`), write-only handling (never logged, flashed, or returned to the browser), and append-only `firm_certificate_usage_logs` (with member-removal pseudonymization).
+
+### 4. Safe Issuance State Machine, Idempotency & Human-in-the-Loop
+
+- **Off by default, test first:** NFS-e issuance is disabled by default per firm (`firm_nfse_settings.enabled = false`, `environment = 'homologacao'`). Switching to `producao` requires an explicit, dated administrator confirmation.
+- **Human-only after preview:** Only an authorized human with `finance.manage` may issue an NFS-e from an emitted (`status = 'emitida'`) invoice after reviewing a tax-field preview (gross fees excluding reimbursable expenses, service code, regime, ISS fixed/retention status, IRRF/CSRF, customer CPF/CNPJ). Never automatic; never exposed to `src/services/agents/`.
+- **Deterministic DPS identifier & state machine (`nfse_documents`):**
+  - Each invoice receives a deterministic, firm-scoped sequential `(dps_series, dps_number)` and 45-char `dps_id` (`DPS` + 7-digit IBGE + `2` + 14-digit firm CNPJ + 5-digit series + 15-digit number), unique per `(firm_id, dps_id)`.
+  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `cancelada`.
+  - Atomic claims under `SELECT ... FOR UPDATE` prevent concurrent double-sending.
+  - On network timeout, ambiguous transport error, non-business HTTP 4xx (401/408/409/429), or a **duplicate-identifier rejection** (e.g. Sefin `E0014` or São Paulo duplicate RPS), the document transitions to **`incerta`** — re-issuing with a new number is blocked; the only permitted remote action is **consulting the provider by `dps_id`** (`GET /dps/{id}` → `GET /nfse/{chaveAcesso}`, or `ConsultaNFe` by `ChaveRPS` for São Paulo) to resolve the outcome:
+    - If the provider returns the authorized note (and its signed XML matches our `dps_id`, issuer, taker, and amount), the document transitions to `autorizada`.
+    - If the provider returns `404 NotFound` on `/dps/{id}` (or not found in `ConsultaNFe`), the first POST may still be in flight; allocating a new DPS/RPS number would risk issuing two NFS-e for one invoice. Therefore, `404 NotFound` keeps the attempt active for a **same-identifier resend** of the exact stored signed XML (`(dps_series, dps_number, dps_id)` / `ChaveRPS`); if the first POST succeeds late, the resend receives a duplicate-identifier response and returns to `incerta` + lookup to adopt that single authorized note.
+    - If the lookup itself times out or `/nfse/{chave}` returns 404 after `/dps` returned a key, the document stays `incerta`.
+  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection returned by the tax authority (never after a timeout, `404 NotFound`, or duplicate-identifier error). Same rule applies to São Paulo RPS numbers.
+  - Authorized NFS-e XML and cancellation event XML are stored encrypted (`Encrypted<String>`, rotated by `sealed:rotate-keys`). Rejections are mapped to plain pt-BR messages with actionable fix guidance.
+
+### 5. Amendment to ADR 0039 (Recording & Cancellation Coordination)
+
+This ADR amends [ADR 0039](0039-consolidated-invoicing.md) in two narrow ways:
+1. **Authorized NFS-e synchronization to `invoices`:** While manual `PATCH /erp/financeiro/faturamento/{id}/nsfe` remains write-once (blocking changes once any manual or authorized NFS-e is recorded), ActaZ's own issuance service writes the authorized `nsfe_number`, `nsfe_issued_on`, and encrypted `nsfe_xml_encrypted` into `invoices` atomically when `nfse_documents` transitions to `autorizada` (inside `actaz.invoice_nsfe_write = 'on'`), and blocks manual `PATCH .../nsfe` while an automated NFS-e is active (`enviando`, `incerta`, `autorizada`).
+2. **Invoice + NFS-e cancellation alignment (no silent drift):**
+   - An emitted invoice with an NFS-e in `enviando` or `incerta` **cannot be cancelled** until the uncertain submission is resolved via provider lookup.
+   - An emitted invoice with an **`autorizada`** NFS-e **cannot be cancelled independently** in ActaZ without first cancelling the NFS-e at the tax authority (via `e101101` with `cMotivo` + `xMotivo`, 15–255 chars) — or, if the municipal cancellation deadline has expired (`E0822`), recording the administrative fiscal-analysis/substitution workflow explicitly so accounting and fiscal records never drift silently.
+   - Once the NFS-e reaches `cancelada`, cancelling the ActaZ invoice proceeds under ADR 0039's existing guards (no active settlements, cancelling linked receivables, releasing time/expense reservations).
+   - The invoicing UI explains the municipal deadline rule, valid statutory reasons (`Erro na Emissão`, `Serviço não Prestado`, `Outros`), and replacement (`Substituição`) before cancellation.
+
+### 6. Printable Document (DANFSe)
+
+Because the official ADN DANFSe PDF API was suspended on **2026-08-03** (NT 008 v1.03.01, §1), ActaZ provides a single clearly named HTML rendering function `crate::services::nfse::danfse::render_danfse_html(...)` conforming to NT 008's required blocks (access key, `"NFS-e SEM VALIDADE JURÍDICA"` banner in homologation, cancellation watermark when cancelled, issuer, taker, service description, municipal/federal taxes, totals, and Lei 12.741/2012 notice), ready for the shared HTML-to-PDF service (`#440`, `src/services/pdf`) to render downloadable PDFs.
+
+### 7. Official XSD Validation in Tests
+
+The official Sefin Nacional v1.01 XSD files (`DPS_v1.01.xsd`, `pedRegEvento_v1.01.xsd`, `tiposComplexos_v1.01.xsd`, `tiposSimples_v1.01.xsd`, `tiposEventos_v1.01.xsd`) contain no restrictive copyright header and represent public Brazilian federal technical specifications (Lei 9.610/1998 Art. 8º IV), while `xmldsig-core-schema.xsd` is explicitly licensed under the permissive **W3C Software License**. Therefore, committing the official v1.01 XSD bundle under `tests/fixtures/nfse/xsd/1.01/` (with a provenance `README.md` citing exact `gov.br/nfse` URLs and SHA-256 hashes) is permitted and enables deterministic offline XSD schema validation of every generated DPS and cancellation event XML in CI.
+
+---
+
+## Consequences
+
+- **Positive:** Law firms on Simples Nacional (the majority of Brazilian small/mid-size firms, including in São Paulo) and firms in Emissor Nacional municipalities gain compliant, idempotent, human-approved NFS-e issuance from one provider implementation.
+- **Positive:** Sharing `src/services/certificates/` eliminates duplicated PFX/mTLS/signing code between NFS-e (#439) and court filing (#436) while keeping personal e-CPF and firm e-CNPJ custody tables strictly isolated.
+- **Trade-off:** Non-Simples Lucro Presumido / Lucro Real / non-Simples SUP firms in municipalities with their own web service (e.g., São Paulo city) must wait for a municipal provider adapter (e.g., `SaoPauloNfseProvider`) behind `NfseProvider`, continuing to use ADR 0039's manual NFS-e recording in the interim.
+- **Legal review:** Open questions on IBS/CBS v1.02 cutover for Simples Nacional Anexo IV firms in 2027, municipal cancellation deadlines, and Simples Nacional SUP `regEspTrib = 6` interaction are tagged `TODO(legal)` and tracked in the open AI legal-review round in issue [#81](https://github.com/luisfelipeluis49/actaz/issues/81) per `AGENTS.md` §6 (using the safest reading until answered).

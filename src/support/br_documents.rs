@@ -15,16 +15,40 @@ pub fn parse_cpf(input: &str) -> Option<String> {
     (numbers[9] == first && numbers[10] == second).then_some(digits)
 }
 
-/// The 14 digits of a valid CNPJ, masked (`00.000.000/0000-00`) or not.
+/// The 14 characters of a valid numeric or alphanumeric CNPJ (ADR 0042, Receita Federal manual),
+/// uppercased and stripped of separators (`00.000.000/0000-00` or `12.ABC.345/01DE-35`).
 pub fn parse_cnpj(input: &str) -> Option<String> {
-    let digits = only_digits(input, &['.', '-', '/', ' '])?;
-    if digits.len() != 14 || is_repeated(&digits) {
+    let trimmed = input.trim();
+    if trimmed
+        .chars()
+        .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '/' | ' '))
+    {
         return None;
     }
-    let numbers: Vec<u32> = digits.chars().filter_map(|c| c.to_digit(10)).collect();
-    let first = cnpj_digit(&numbers[..12]);
-    let second = cnpj_digit(&numbers[..13]);
-    (numbers[12] == first && numbers[13] == second).then_some(digits)
+    let cleaned: String = trimmed
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    valid_cnpj(&cleaned).then_some(cleaned)
+}
+
+/// Validates a normalized 14-character numeric or alphanumeric CNPJ (Receita Federal modulo-11).
+pub fn valid_cnpj(cnpj: &str) -> bool {
+    if cnpj.len() != 14 {
+        return false;
+    }
+    let bytes = cnpj.as_bytes();
+    if !bytes[..12].iter().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        || !bytes[12..].iter().all(u8::is_ascii_digit)
+        || is_repeated(cnpj)
+    {
+        return false;
+    }
+    let (Some(first), Some(second)) = (cnpj_check_digit(&bytes[..12]), cnpj_check_digit(&bytes[..13])) else {
+        return false;
+    };
+    bytes[12] == b'0' + first && bytes[13] == b'0' + second
 }
 
 /// `00.000.000/0000-00`.
@@ -70,15 +94,21 @@ fn cpf_digit(numbers: &[u32]) -> u32 {
     if rest == 10 { 0 } else { rest }
 }
 
-fn cnpj_digit(numbers: &[u32]) -> u32 {
-    let weights: &[u32] = if numbers.len() == 12 {
-        &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-    } else {
-        &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+fn cnpj_check_digit(body: &[u8]) -> Option<u8> {
+    let weights: &[i32] = match body.len() {
+        12 => &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
+        13 => &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
+        _ => return None,
     };
-    let sum: u32 = numbers.iter().zip(weights).map(|(n, w)| n * w).sum();
+    let sum = body.iter().zip(weights).try_fold(0_i32, |sum, (byte, weight)| {
+        let value = match byte {
+            b'0'..=b'9' | b'A'..=b'Z' => i32::from(*byte - b'0'),
+            _ => return None,
+        };
+        sum.checked_add(value * weight)
+    })?;
     let rest = sum % 11;
-    if rest < 2 { 0 } else { 11 - rest }
+    Some(if rest < 2 { 0 } else { (11 - rest) as u8 })
 }
 
 #[cfg(test)]
@@ -99,6 +129,9 @@ mod tests {
     fn validates_cnpj_check_digits() {
         assert_eq!(parse_cnpj("11.222.333/0001-81").as_deref(), Some("11222333000181"));
         assert_eq!(parse_cnpj("11222333000181").as_deref(), Some("11222333000181"));
+        assert_eq!(parse_cnpj("12.ABC.345/01DE-35").as_deref(), Some("12ABC34501DE35"));
+        assert_eq!(parse_cnpj("12abc34501de35").as_deref(), Some("12ABC34501DE35"));
+        assert_eq!(parse_cnpj("12.ABC.345/01DE-36"), None);
         assert_eq!(parse_cnpj("11.222.333/0001-80"), None);
         assert_eq!(parse_cnpj("00.000.000/0000-00"), None);
         assert_eq!(format_cnpj("11222333000181"), "11.222.333/0001-81");

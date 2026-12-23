@@ -112,9 +112,7 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
                 .json(body)
                 .send()
                 .await
-                .map_err(|_| WhatsappError {
-                    kind: WhatsappErrorKind::Transport,
-                })?;
+                .map_err(classify_post_error)?;
             let status = resp.status().as_u16();
             let content_type = resp
                 .headers()
@@ -127,7 +125,7 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
             let bytes = resp.bytes().await.map_err(|_| WhatsappError {
-                kind: WhatsappErrorKind::Transport,
+                kind: WhatsappErrorKind::Timeout,
             })?;
             Ok(TransportResponse {
                 status,
@@ -154,6 +152,17 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
                 .map_err(|_| transport_error())?;
             read_capped(resp).await
         })
+    }
+}
+
+fn classify_post_error(err: reqwest::Error) -> WhatsappError {
+    if err.is_connect() {
+        return WhatsappError {
+            kind: WhatsappErrorKind::Transport,
+        };
+    }
+    WhatsappError {
+        kind: WhatsappErrorKind::Timeout,
     }
 }
 

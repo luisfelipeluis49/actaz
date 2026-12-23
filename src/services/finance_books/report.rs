@@ -89,6 +89,71 @@ pub async fn books_report(firm_id: i64, user_id: i64, from: &str, until: &str) -
     })
 }
 
+/// Income and expense recognised in one month, as the books page shows them.
+#[derive(Debug, Serialize)]
+pub struct MonthResult {
+    pub month: String,
+    /// The firm's revenue recognition: `caixa` or `competencia`.
+    pub recognition: String,
+    pub income_cents: String,
+    pub expense_cents: String,
+    pub result_cents: String,
+}
+
+/// The month's result on the firm's basis; an autônomo's books are always on the cash basis.
+pub async fn month_result(firm_id: i64, month: &str) -> laravel::Result<MonthResult> {
+    let fiscal = db::query!("SELECT legal_form,revenue_recognition FROM firms WHERE id={firm_id}")
+        .select_one_as::<(String, String)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let autonomo = fiscal.0 == "autonomo_pf";
+    let recognition = if autonomo { "caixa".to_owned() } else { fiscal.1 };
+    let (income, expense) = if autonomo {
+        autonomo_totals(&autonomo_rows(firm_id, month, month).await?)?
+    } else {
+        let basis = if recognition == "caixa" { "cash" } else { "accrual" };
+        basis_totals(&basis_rows(firm_id, month, month, basis).await?)?
+    };
+    Ok(MonthResult {
+        month: month.to_owned(),
+        recognition,
+        income_cents: income.to_string(),
+        expense_cents: expense.to_string(),
+        result_cents: (income - expense).to_string(),
+    })
+}
+
+fn basis_totals(rows: &[BasisRow]) -> laravel::Result<(i128, i128)> {
+    let mut totals = (0, 0);
+    for row in rows {
+        let amount = cents(&row.total_cents)?;
+        if row.direction == "entrada" {
+            totals.0 += amount;
+        } else {
+            totals.1 += amount;
+        }
+    }
+    Ok(totals)
+}
+
+/// Autônomo rows are signed: those without a payer type are deductible expenses, the others receipts.
+fn autonomo_totals(rows: &[AutonomoRow]) -> laravel::Result<(i128, i128)> {
+    let mut totals = (0, 0);
+    for row in rows {
+        let amount = cents(&row.total_cents)?;
+        if row.payer_type == "—" {
+            totals.1 += amount;
+        } else {
+            totals.0 += amount;
+        }
+    }
+    Ok(totals)
+}
+
+fn cents(value: &str) -> laravel::Result<i128> {
+    value.parse().map_err(|_| laravel::abort(500))
+}
+
 /// Withheld taxes per invoice, and their totals per payer and month.
 async fn withholding_sections(
     firm_id: i64,

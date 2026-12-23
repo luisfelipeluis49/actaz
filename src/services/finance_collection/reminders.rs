@@ -3,11 +3,12 @@ use std::str::FromStr;
 
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::ToSpan;
-use laravel::time::civil::{Date, Weekday};
+use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
+use super::delivery::cancel_title_outbox_tx;
+use super::window::next_send_slot;
 
 #[derive(FromRow, Serialize)]
 pub struct ReminderRow {
@@ -18,6 +19,10 @@ pub struct ReminderRow {
     pub timezone: String,
     pub scheduled_at: String,
     pub status: String,
+    pub active: bool,
+    pub delivery_status: String,
+    pub failure_reason: Option<String>,
+    pub sent_at: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,38 +61,31 @@ impl TitleContact {
     }
 }
 
-pub fn national_business_day(date: Date) -> bool {
-    !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
-        && !NationalCalendar
-            .non_working_reason(&CourtRef::unknown(), date)
-            .is_some_and(|reason| reason.kind == NonWorkingKind::Holiday)
-}
-
-pub fn next_reminder_date(mut date: Date) -> Date {
-    for _ in 0..14 {
-        if national_business_day(date) {
-            return date;
-        }
-        date = date.checked_add(1.day()).expect("reminder dates stay within calendar");
-    }
-    date
-}
-
-pub fn next_send_slot(date: Date, hour: u8, minute: u8) -> (Date, u8, u8) {
-    if national_business_day(date) {
-        if hour < 8 {
-            return (date, 9, 0);
-        }
-        if hour < 18 || (hour == 18 && minute == 0) {
-            return (date, hour, minute);
-        }
-    }
-    let next = if national_business_day(date) && (hour > 18 || (hour == 18 && minute > 0)) {
-        date.checked_add(1.day()).expect("reminder dates stay within calendar")
-    } else {
-        date
+/// Rebuilds the neutral pt-BR e-mail reminder subject and body from current title and firm data.
+pub fn build_email_content(
+    title_id: i64,
+    due_on: Date,
+    amount_cents: i64,
+    firm_name: &str,
+    firm_phone: Option<&str>,
+) -> (String, String) {
+    let subject = format!(
+        "Honorários advocatícios — Fatura/Título nº {title_id} — Ref. {:02}/{:04}",
+        due_on.month(),
+        due_on.year()
+    );
+    let contact_line = match firm_phone.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(phone) => format!("{firm_name} — {phone}"),
+        None => firm_name.to_string(),
     };
-    (next_reminder_date(next), 9, 0)
+    let body = format!(
+        "Honorários advocatícios. Título nº {title_id}. Valor: R$ {}, vencimento em {:02}/{:02}/{:04}.\n{contact_line}",
+        format_cents(amount_cents),
+        due_on.day(),
+        due_on.month(),
+        due_on.year()
+    );
+    (subject, body)
 }
 
 /// Fixed pt-BR collection content always references the finance title id.
@@ -111,14 +109,127 @@ fn format_cents(cents: i64) -> String {
     format!("{},{:02}", cents / 100, cents.unsigned_abs() % 100)
 }
 
+#[derive(FromRow)]
+struct RawReminderRow {
+    id: i64,
+    title_id: i64,
+    offset_days: i16,
+    channel: String,
+    timezone: String,
+    scheduled_at: String,
+    status: String,
+    active: bool,
+    outbox_status: Option<String>,
+    outbox_failure_reason: Option<String>,
+    outbox_sent_at: Option<String>,
+    firm_auto_send: bool,
+}
+
+fn to_reminder_row(raw: RawReminderRow) -> ReminderRow {
+    let (delivery_status, failure_reason) = derive_delivery_state(
+        &raw.status,
+        raw.outbox_status.as_deref(),
+        raw.outbox_failure_reason,
+        raw.firm_auto_send,
+    );
+    ReminderRow {
+        id: raw.id,
+        title_id: raw.title_id,
+        offset_days: raw.offset_days,
+        channel: raw.channel,
+        timezone: raw.timezone,
+        scheduled_at: raw.scheduled_at,
+        status: raw.status,
+        active: raw.active,
+        delivery_status: delivery_status.to_string(),
+        failure_reason,
+        sent_at: raw.outbox_sent_at,
+    }
+}
+
+fn derive_delivery_state(
+    reminder_status: &str,
+    outbox_status: Option<&str>,
+    outbox_reason: Option<String>,
+    firm_auto_send: bool,
+) -> (&'static str, Option<String>) {
+    match outbox_status {
+        Some("enviado") => ("enviado", None),
+        Some("nao_confirmado") => (
+            "nao_confirmado",
+            outbox_reason.or_else(|| Some("whatsapp_nao_confirmado".to_string())),
+        ),
+        Some("cancelado" | "falhou") => ("nao_enviado", outbox_reason),
+        Some("pendente") if !firm_auto_send => ("nao_enviado", Some("auto_envio_desativado".to_string())),
+        Some("pendente" | "processando" | "enfileirado") => ("agendado", None),
+        _ if reminder_status == "sem_destinatario" => ("nao_enviado", Some("contato_sem_canal".to_string())),
+        _ => ("agendado", None),
+    }
+}
+
 pub async fn title_reminders(firm_id: i64, title_id: i64) -> laravel::Result<Vec<ReminderRow>> {
-    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at,status FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} AND active=true ORDER BY offset_days,channel")
-        .select_as::<ReminderRow>().await
+    let rows = db::query!(
+        "SELECT r.id, r.title_id, r.offset_days, r.channel, r.timezone,
+                r.scheduled_at::text AS scheduled_at, r.status, r.active,
+                o.status AS outbox_status, o.failure_reason AS outbox_failure_reason,
+                o.sent_at::text AS outbox_sent_at, f.collection_reminders_auto_send AS firm_auto_send
+         FROM collection_reminders r
+         JOIN firms f ON f.id = r.firm_id
+         LEFT JOIN collection_outbox o ON o.firm_id = r.firm_id AND o.reminder_id = r.id
+         WHERE r.firm_id = {firm_id} AND r.title_id = {title_id} AND (r.active = true OR o.id IS NOT NULL)
+         ORDER BY r.active DESC, r.offset_days, r.channel, r.id"
+    )
+    .select_as::<RawReminderRow>()
+    .await?;
+    Ok(rows.into_iter().map(to_reminder_row).collect())
 }
 
 pub async fn reminders_for_titles(firm_id: i64) -> laravel::Result<Vec<ReminderRow>> {
-    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at,status FROM collection_reminders WHERE firm_id={firm_id} AND active=true ORDER BY title_id,offset_days,channel")
-        .select_as::<ReminderRow>().await
+    let rows = db::query!(
+        "SELECT r.id, r.title_id, r.offset_days, r.channel, r.timezone,
+                r.scheduled_at::text AS scheduled_at, r.status, r.active,
+                o.status AS outbox_status, o.failure_reason AS outbox_failure_reason,
+                o.sent_at::text AS outbox_sent_at, f.collection_reminders_auto_send AS firm_auto_send
+         FROM collection_reminders r
+         JOIN firms f ON f.id = r.firm_id
+         LEFT JOIN collection_outbox o ON o.firm_id = r.firm_id AND o.reminder_id = r.id
+         WHERE r.firm_id = {firm_id} AND (r.active = true OR o.id IS NOT NULL)
+         ORDER BY r.title_id, r.active DESC, r.offset_days, r.channel, r.id"
+    )
+    .select_as::<RawReminderRow>()
+    .await?;
+    Ok(rows.into_iter().map(to_reminder_row).collect())
+}
+
+/// Toggles the firm-level automatic billing reminder sending switch with an IDs-only audit entry.
+pub async fn set_auto_send(firm_id: i64, enabled: bool, user_id: i64) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        tx.query("UPDATE firms SET collection_reminders_auto_send = $1, updated_at = $2 WHERE id = $3")
+            .bind(enabled)
+            .bind(now)
+            .bind(firm_id)
+            .update()
+            .await?;
+        tx.query(
+            "INSERT INTO activity_log(firm_id, user_id, action, subject_type, subject_id, metadata, created_at)
+             VALUES($1, $2, 'finance.collection_reminders.auto_send_updated', 'Firm', $1, $3, $4)",
+        )
+        .bind(firm_id)
+        .bind(user_id)
+        .bind(json!({"enabled": enabled}))
+        .bind(now)
+        .insert()
+        .await?;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn save_reminders(
@@ -174,11 +285,14 @@ async fn load_receivable_title(firm_id: i64, title_id: i64) -> laravel::Result<(
 }
 
 fn validate_reminder_request(offsets: &[i16], channels: &[String]) -> laravel::Result<()> {
+    let whatsapp_only_overdue =
+        channels.len() == 1 && channels[0] == "whatsapp" && !offsets.is_empty() && offsets.iter().all(|d| *d > 0);
     if offsets.len() > 5
         || offsets.iter().any(|d| !(-30..=30).contains(d))
         || offsets.iter().collect::<BTreeSet<_>>().len() != offsets.len()
         || channels.iter().any(|c| !matches!(c.as_str(), "email" | "whatsapp"))
         || channels.iter().collect::<BTreeSet<_>>().len() != channels.len()
+        || whatsapp_only_overdue
     {
         return Err(laravel::validation::InvalidInput::new().into());
     }
@@ -228,13 +342,9 @@ async fn save_reminders_tx(
     Ok(())
 }
 
-/// Cancels queued dispatches and removes the title's reminders that have no dispatch yet.
+/// Cancels queued dispatches (including pending `mail_outbox` rows) and removes unqueued reminders.
 async fn cancel_pending_reminders_tx(tx: &mut Transaction<'_>, firm_id: i64, title_id: i64) -> laravel::Result<()> {
-    tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
-        .bind(firm_id)
-        .bind(title_id)
-        .update()
-        .await?;
+    cancel_title_outbox_tx(tx, firm_id, title_id, "agenda_substituida").await?;
     tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
         .bind(firm_id)
         .bind(title_id)
@@ -263,6 +373,9 @@ async fn insert_reminder_rows_tx(
             .map_err(|_| laravel::abort(500))?;
         let date = next_send_slot(due_date, 9, 0).0;
         for channel in schedule.channels {
+            if channel == "whatsapp" && *offset > 0 {
+                continue;
+            }
             let status = if contact.has_recipient(channel) {
                 "agendada"
             } else {

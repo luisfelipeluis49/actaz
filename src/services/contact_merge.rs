@@ -389,6 +389,7 @@ async fn move_funds_and_billing(tx: &mut Transaction<'_>, ids: Ids, moved: &mut 
         moved.insert(key.into(), json!(run_update(tx, ids, sql).await?));
     }
     move_fund_bank_details(tx, ids, moved).await?;
+    crate::services::finance_collection::cancel_contact_outbox_on_merge_tx(tx, ids.firm_id, ids.source_id).await?;
     let tail = [
         (
             "finance_title_links",

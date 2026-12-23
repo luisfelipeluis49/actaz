@@ -53,6 +53,8 @@ const NO_FILTERS = {
     due_until: null,
     category_id: null,
     contact_id: null,
+    legal_case_id: null,
+    forecast: null,
 };
 
 async function open(props = {}, permissions = ['finance.view', 'finance.manage']) {
@@ -194,4 +196,21 @@ await test('titles: who may only look has no way to create, receive or cancel', 
     assert.equal(isThere(control('Nova conta a receber', container)), false);
     assert.equal(isThere(control('Receber', container.querySelector('tbody'))), false);
     assert.match(container.querySelector('tbody').textContent, /Honorários de dezembro/);
+});
+
+await test('titles: a case filter shows as chosen and says what it leaves out, whatever it lists', async () => {
+    const sentence = 'Faturas e reembolsos que também incluem um processo restrito não aparecem nesta lista.';
+    const plain = await open();
+    assert.equal(plain.textContent.includes(sentence), false);
+    const container = await open({
+        titles: [],
+        filters: { ...NO_FILTERS, legal_case_id: 4, forecast: true },
+        case_label: null,
+    });
+    assert.ok(container.textContent.includes(sentence), 'said also when the case cannot be named');
+    for (const name of ['Processo selecionado', 'Só o que entra na previsão']) {
+        assert.equal(control(name, container)?.getAttribute('aria-pressed'), 'true', name);
+    }
+    await press('Só o que entra na previsão', container);
+    assert.deepEqual(takeCalls(), [['get', '/erp/financeiro/titulos', { kind: 'receber', legal_case_id: '4' }]]);
 });
