@@ -137,45 +137,59 @@ Page numbers refer to the manual v3.4.2 of 2026-12-18. The provider was built fr
 
 Checked on 2026-12-23 against the official files listed at the end of this section. Rule codes (`E....`) are those of Anexo I v1.02.
 
-**One layout.** ActaZ sends every national note in layout 1.02 to `https://sefin.nfse.gov.br/v2`, whatever the month of the service. The release schedule names that address for releases 1 to 3 of NT 009 (production since 2026-12-08), and 1.02 takes competences of 2026. The event codes are the same as in 1.01. Restricted production has one address. No note was ever issued with ActaZ, so 1.01 was removed. A test request signed in 1.01 and still open is resent exactly as it was signed; discard it and issue a new test note. An alphanumeric CNPJ is allowed, and access keys can hold letters.
+**Two decisions of the owner (2026-12-23).** The fee that a firm agrees with its client already includes CBS and IBS: the client pays exactly the agreed fee, and the note splits it. ActaZ issues national notes only under the rules of 2027, because it does not ship before; rules that existed only for 2026 are not in the code.
+
+**One layout.** ActaZ sends every national note in layout 1.02 to `https://sefin.nfse.gov.br/v2`. The release schedule names that address for releases 1 to 3 of NT 009 (production since 2026-12-08). The event codes are the same as in 1.01. Restricted production has one address. No note was ever issued with ActaZ, so 1.01 was removed. An alphanumeric CNPJ is allowed, and access keys can hold letters.
 
 **What each regime can do**
 
-| Regime | Competence until 2026-12-31 | Competence from 2027-01-01 |
+| Regime | Service or issue date before 2027-01-01 | From 2027-01-01 |
 | --- | --- | --- |
-| Simples Nacional | sent without the IBS/CBS group; from the competence of October 2026 the authority may refuse it (`E0855`, see Unverified) | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
-| Outside Simples Nacional | issued, with IBS/CBS and own PIS/COFINS, if the issue date is in 2026 too | **refused**, by competence or by issue date: see "Price from 2027" |
+| Outside Simples Nacional | **refused**: issue the note in the system used until then and record it by hand | issued, for service months whose rates are in the table (2027) |
+| Simples Nacional | **refused**, the same | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
 
-A Simples note for a 2026 competence can still be issued in 2027. The gate stops new requests only; a stored signed request can be resent. São Paulo keeps its own refusals.
+The dates are inputs of the rules, in São Paulo time. The gate stops new requests only; a stored signed request can be resent. São Paulo keeps its own refusals.
 
-**Simples Nacional**
+**Splitting the fee** (`fee_split.rs`). CBS and IBS are stated outside `vServ`: from 2027 `vTotNF = vLiq + vCBS + vIBSTot` (`E1555`). ActaZ therefore looks for the `vServ` for which `vServ + vCBS + vIBSTot` is the fee of the invoice, before withheld taxes and without reimbursed expenses.
 
-- `regApTribSN` is always sent (`E0166`). The values 2 and 3 are accepted only where the city uses the national issuer. Fixed ISS (`regEspTrib` other than 0) with Simples is refused (`E0175`; LC 123/2006 art. 18 §22-A allows it for accounting offices only). A Simples note for an invoice with withheld taxes is refused: the invoice was probably issued under another regime.
-- The firm already answers how it will pay IBS and CBS from 2027 (`reg_ap_ibscbs_sn`: 1 inside the DAS, 2 CBS inside and IBS outside, 3 both outside). There is no default. The answer is stored and not sent. `gTribSN` exists only in the reply of the authority.
+- ISS = `vServ` x the rate of the city. The base of CBS and IBS is `vServ` less ISS (`E1530`; LC 214/2025, art. 12 §2 V). With fixed ISS the note has no ISS amount (`E1307`), so nothing is taken off.
+- Rounding follows the official calculator (its ADR003 and version 1.7.2): half to even, an effective rate has 4 decimals, each amount is rounded once to the cent, and the state and city parts of IBS are rounded apart and then added.
+- Example: fee R$ 1,000.00, ISS 5%, 30% reduction. `vServ` 934.73, ISS 46.74, base 887.99, CBS 7.28% = 64.65, IBS 0.035% + 0.035% = 0.31 + 0.31, total 1,000.00.
+- **The missing cent.** For some amounts no `vServ` gives the fee to the cent: one cent more of service can add a second cent of tax. The layout has no field for that cent. A conditional discount (`vDescCond`) depends on a later event and stays in the base (LC 214/2025, art. 12 §1 III and §3), and an unconditional one (`vDescIncond`) only moves `vServ`. ActaZ takes the largest `vServ` whose total is **not above** the fee, and the preview shows the difference. It is one cent almost always and never more than two cents in the test, which compares every amount up to R$ 200.00 and larger ones up to R$ 900,000.00, at seven ISS rates and with and without the reduction.
+- **Where the values are.** `nfse_documents.service_gross_cents` and the human confirmation keep the agreed fee. `vServ` exists only in the signed request, so a note that comes back is compared with that request, and a document without it is never adopted.
+- **After issuing.** The national system calculates ISS with the city's own rate. `nfse_documents.note_total_cents` keeps `vServ + vCBS + vIBSTot` of the reply (not `vTotNF`, which is net of withheld taxes). If it is not the fee, the note stays, because it exists, and the invoice page shows the difference. The invoice never changes.
+
+**Rates** (`tax_rates.rs`). One table by year of the service month. A year that is not in it refuses the note, so 2028 needs a new entry with its law.
+
+| Year | CBS | IBS state + city | Reducer for public bodies | Source |
+| --- | --- | --- | --- | --- |
+| 2027 | 10.4% (10.5% less 0.1 point) | 0.05% + 0.05% | 39.7% | Senate Resolution 61/2026, art. 1 and 2; LC 214/2025, art. 344 and 347 |
 
 **Outside Simples Nacional**
 
-- **IBS/CBS group.** Required since 2026-10-01 (`E0855`). The 30% reduction of LC 214/2025 art. 127 (CST 200, `cClassTrib` 200052) needs an administrator who confirms the five requirements of the article; ActaZ stores who and when. Without it the codes are 000 and 000001. `cIndOp` 100301 is proposed and can be changed. Codes saved before this change stay valid until the firm changes them, and the preview then says that no confirmation is stored. No IBS or CBS rate is in the code, because the note does not need one.
-- **Own PIS and COFINS.** Sent for 2026 with CST 01, the rates of the settings and half-even rounding (NT 007); `E0694` and `E0696` check that amount = base x rate. The base has no default: `conservadora` is the full fee, `tema_118` also takes off the ISS, and refuses the note while the ISS rate is unknown. With fixed ISS nothing is taken off (`TODO(legal)`). The calculation is in `own_taxes.rs`, ready for São Paulo.
-
-**Both regimes**
-
-- **`pAliq` is never sent.** With an active convênio the national system uses the rate of the city (`E0617`, `E0619`, `E0621`, `E0628`). The preview shows the rate that ActaZ knows.
-- **ISS rate of the invoice.** `invoices.iss_rate_bps` keeps the rate used when the invoice was issued with ISS withheld. A later change of the firm's rate does not block that invoice. An invoice without a stored rate (older, or without withheld ISS) is compared with the rate in the settings, as before. For the same invoices the `tema_118` base uses the current rate.
-- **Approximate taxes (Lei 12.741/2012).** Simples: `pTotTribSN` is the effective rate with its month. Outside Simples: federal, state and city percentages with source and date. A missing value refuses the note; `0.00` is no longer filled in.
-- **Client's address.** Required when IBS/CBS is sent and the place of the operation is at the client (`E0239`, `E0243`), and when ISS is withheld (`E0241`).
-- **Public bodies.** A client with a CNPJ can be marked as union, state, federal district or city. State-owned companies do not count. The note then carries `tpEnteGov` and asks for `tpOper` (1 proposed; 2 and 3 need the key of the earlier note, `E0903` to `E0906`). The kind belongs to one note and is not kept on the client.
+- **ISS rate.** Needed for the split, from 0.01% to 5% (`E1300`). While the firm has not entered it the note is refused, except with fixed ISS. `pAliq` itself is never sent, because with an active convênio the national system uses the rate of the city (`E0617`, `E0619`, `E0621`, `E0628`). The preview shows the rate, the amount and its base.
+- **30% reduction.** LC 214/2025 art. 127 (CST 200, `cClassTrib` 200052) needs an administrator who confirms the five requirements of the article; ActaZ stores who and when. A note goes out only with 000/000001, or with 200/200052 and that confirmation. Other stored codes can be saved again but not issued. `cIndOp` 100301 is proposed and can be changed.
+- **PIS and COFINS** ended on 2026-12-31 (ADCT, art. 126 II), so no note carries them, the firm's own or withheld. What is left of the 4.65% withholding is CSLL at 1% (LC 214/2025, art. 509). Invoicing still withholds 4.65%, so an invoice with it is refused until invoicing follows the rules of 2027.
+- **Public bodies.** A client with a CNPJ must have an answer: not a public body, union, state, federal district or city. State-owned companies do not count. An unknown answer refuses the note (`E0903`), whatever the invoice says; a CPF is never asked. The note of a public body carries `tpEnteGov` and asks for `tpOper` (1 proposed; 2 and 3 need the key of the earlier note, `E0903` to `E0906`). The kind belongs to one note and is not kept on the client. In the split the reducer lowers the rates, the buyer's government gets the whole IBS, and the Union also CBS (LC 214/2025, art. 372, 472 and 473).
+- **Another CPF or CNPJ.** The address, the personal use and the public-body answer belong to the number they were given for. Saving another number clears them, and a merge of contacts does not copy the public-body answer to a contact that keeps its own number.
+- **Client's address.** Required when the place of the operation is at the client (`E0239`, `E0243`), and when ISS is withheld (`E0241`).
+- **Approximate taxes (Lei 12.741/2012).** Federal, state and city percentages with source and date. A missing value refuses the note; `0.00` is not filled in.
+- **ISS rate of the invoice.** `invoices.iss_rate_bps` keeps the rate used when the invoice was issued with ISS withheld. A later change of the firm's rate does not block that invoice. An invoice without a stored rate is compared with the rate in the settings.
 - **Late cancellation (`E0822`).** The message explains the fiscal analysis (`e101103`) and the request at the city. ActaZ does not send `e101103`.
 
-**Price from 2027.** `vServ` holds the value of the service. IBS and CBS are added on top: the layout says `vTotNF = vLiq` in 2026 and `vTotNF = vLiq + vCBS + vIBSTot` from 2027 (`E1555`). The base of both is the fee less ISS. Example outside Simples, for a fee of R$ 1,000.00 with 5% ISS: the base is R$ 950.00, CBS and IBS with the 30% reduction are 7.28% and 0.07% (reference rates 10.5% less 0.1 points, and 0.1%), and the note shows about R$ 1,069.83. Without ISS in the base it would be R$ 1,073.50. The ActaZ invoice asks for R$ 1,000.00. The owner must decide whether an agreed fee includes these taxes. Until then notes from 2027 stay refused outside Simples. In Simples, value 1 of `regApIBSCBSSN` adds nothing, 2 adds the IBS, and 3 adds both.
+**Simples Nacional.** The firm already answers how it will pay IBS and CBS from 2027 (`reg_ap_ibscbs_sn`: 1 inside the DAS, 2 CBS inside and IBS outside, 3 both outside). There is no default. The answer is stored and not used yet. When release 4 is published, 1 adds nothing to `vServ`, 2 has the IBS inside the fee and 3 has both, always with the total equal to the fee. Fixed ISS with Simples is refused (`E0175`; LC 123/2006 art. 18 §22-A allows it for accounting offices only).
+
+**The warning.** Beside every field where a person types an agreed fee (fee agreement of a case, item of an invoice draft, proposal, hourly rate) a button explains that CBS and IBS are inside. Its example for R$ 1,000.00 is calculated on the server with the firm's own answers. Without them, or in Simples, the text has no number.
 
 **Unverified**
 
 - The paths under `/v2` are those of the contributor manual v1.0; no public document lists them for `/v2`.
-- `E0855` asks for the IBS/CBS group from the competence of October 2026 and has no written exception for Simples Nacional. ActaZ follows NT 009, which starts the group for Simples in 2027, and does not send it. If the authority reads the rule literally, it refuses the note; no wrong note is created.
-- Whether the competence or the issue date decides the 2027 total. ActaZ refuses both.
-- The ISS withheld on the note is calculated by the national system with the rate of the city, and can differ from the invoice. The preview says so.
-- The end date of layout 1.01, and the final form of the Simples fields of release 4. On 2026-12-23 the schedule still called release 4 "in development", and the schemas of production and restricted production were the same files, without those fields.
+- How the national system rounds `vISSQN`. The rules give the formula only; ActaZ rounds half to even like the other amounts.
+- The reducer on IBS. The Senate Resolution speaks of the CBS rates, while the layout and the official calculator apply it to IBS too. ActaZ follows the last two (`TODO(legal)`). The exceptions of art. 472, sole paragraph (bought in person and without tender) have no field in the note.
+- The official calculator has no data for 2027 yet, so the example was not compared with its result.
+- Whether the competence or the issue date decides the rules of 2027. ActaZ requires both.
+- ISS withheld on the note is calculated on `vServ` (R$ 46.74 in the example), while the invoice withholds it on the fee (R$ 50.00). The preview says so; invoicing has to follow.
+- The final form of the Simples fields of release 4. On 2026-12-23 the schedule still called it "in development", and the schemas of production and restricted production were the same files, without those fields.
 - No official table of approximate tax percentages was found, so the firm gives the source.
 
 **Sources (accessed 2026-12-23).** Under `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica`:
@@ -183,7 +197,8 @@ A Simples note for a 2026 competence can still be issued in 2027. The gate stops
 - `/documentacao-atual/esquemas-xsd-v1.02-20261208.zip`, `/documentacao-atual/anexo-i-sefin-adn-dps-nfse-snnfse-v1-02-20261210.xlsx`, `/documentacao-atual/anexo-ii-sefin-adn-pedregevt-evt-snnfse-v1.02-20261208.xlsx`
 - `/rtc/nt-009-se-cgnfse-v1-02.pdf`, `/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx`, `/rtc/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx`, `/rtc/anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx`
 - `/documentacao-atual/manual-contribuintes-emissor-publico-api-snnfse-v1.0-20250317.pdf`, `/atualizacoes-e-implantacoes/cronograma-das-releases-da-nota-tecnica-009`, `/apis-prod-restrita-e-producao`
-- Laws: LC 214/2025 (art. 127, 472), LC 123/2006 (art. 18 §22-A), Lei 12.741/2012 and Decreto 8.264/2014 at `planalto.gov.br`; Senate Resolution 61/2026 at `https://legis.senado.leg.br/norma/44612226/publicacao/44616287`
+- Official calculator of Receita Federal: `https://github.com/ReceitaFederal/calculadora-rtc-regime-regular` at commit `0d4b073da96db8d015e50736d1552bbc7623224e` (`docs/adr/ADR003-estrategia-de-precisao-numerica.md`, `CHANGELOG`)
+- Laws: ADCT art. 126, LC 214/2025 (art. 12, 127, 344, 347, 372, 472, 473, 509), LC 123/2006 (art. 18 §22-A), Lei 12.741/2012 and Decreto 8.264/2014 at `planalto.gov.br`; Senate Resolution 61/2026 at `https://legis.senado.leg.br/norma/44612226/publicacao/44616287`
 
 ### 3. Shared Certificate Module (`src/services/certificates/`, PR 1)
 

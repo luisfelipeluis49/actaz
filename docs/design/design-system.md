@@ -129,7 +129,7 @@ Import from `components/ui`. Copy is pt-BR. Every control has a visible focus ri
 | `Dialog` | `open`, `onClose`, `title`, `description`, `footer`, `size`, `closeOnBackdrop` | Native `<dialog>`. Set `closeOnBackdrop={false}` when typed text could be lost |
 | `useConfirm()` | `if (await confirm({ title, description, confirmLabel, tone }))` | Instead of `window.confirm`. Name the action on the button ("Excluir modelo"), not "OK" |
 | `Menu` | `label`, `items` `{ label, href, onSelect, tone, separated, … }`, `trigger` | The actions of one thing: a "…" at the end of a row, or "Mais" beside the main action. A dialog opened from it grows out of the item and folds back into the button |
-| `Popover`, `CommandMenu` | `trigger`, `label`, `align`; `groups` | Escape closes and returns focus |
+| `Popover`, `CommandMenu` | `trigger`, `label`, `align`, `floating` (over dialogs and scrolling boxes, inside the window); `groups` | Escape closes and returns focus |
 | `useToast()` | `notify({ title, description, tone })` | Results of actions whose place on screen is gone |
 | `Table`, `TableHead`, `TableBody`, `TableRow`, `TableHeaderCell`, `TableCell`, `TableEmpty` | `caption` (required), `captionHidden`; `sort`, `onSort` | Scrolls inside itself. Rows need stable keys, so they can move |
 | `Badge` | `tone`, `dot` | The words carry the meaning |
