@@ -2,6 +2,7 @@ mod correction;
 pub mod deletion;
 pub mod export;
 mod export_flow;
+mod export_job;
 mod intake;
 mod response;
 mod rotation;
@@ -10,6 +11,7 @@ pub mod zip;
 
 pub use correction::{execute_consent_revocation, record_correction};
 pub use export_flow::{download_export, enqueue_export};
+pub use export_job::GenerateLgpdExport;
 pub use intake::{create_portal_request, create_staff_request, verify_identity};
 pub use response::{default_response_template, send_response};
 pub use rotation::{purge_expired, rotate_encrypted_fields};

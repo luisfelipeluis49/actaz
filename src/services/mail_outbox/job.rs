@@ -1,7 +1,5 @@
 use laravel::queue::{Queueable, job};
 
-use crate::services::mail_outbox;
-
 const DEFAULT_BATCH_SIZE: i64 = 50;
 
 #[derive(Queueable)]
@@ -20,7 +18,7 @@ impl Default for DeliverMailOutbox {
 #[job(name = "app::jobs::deliver_mail_outbox::DeliverMailOutbox")]
 impl DeliverMailOutbox {
     pub async fn handle(self) -> laravel::Result<()> {
-        mail_outbox::deliver_batch(self.limit.clamp(1, 200)).await?;
+        super::deliver_batch(self.limit.clamp(1, 200)).await?;
         Ok(())
     }
 }

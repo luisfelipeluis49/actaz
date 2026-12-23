@@ -24,6 +24,7 @@ use crate::services::agents::{
 };
 use crate::services::vault;
 
+pub mod jobs;
 mod maintenance;
 mod search;
 mod sources;

@@ -78,7 +78,7 @@ async fn load_document(firm_id: i64, document_id: i64) -> laravel::Result<VaultD
 }
 
 async fn index_new_document(firm_id: i64, document_id: i64) {
-    let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+    let _ = laravel::queue::dispatch(crate::services::rag::jobs::IndexRagSource {
         firm_id,
         source_type: crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT.to_string(),
         source_id: document_id,

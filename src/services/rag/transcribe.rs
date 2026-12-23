@@ -94,7 +94,7 @@ pub fn content_part_for_bytes(mime_type: &str, bytes: &[u8]) -> Option<ContentPa
 
 #[inline(never)]
 async fn dispatch_transcribe_vault_document(firm_id: i64, document_id: i64) {
-    let _ = laravel::queue::dispatch(crate::jobs::TranscribeVaultDocument { firm_id, document_id }).await;
+    let _ = laravel::queue::dispatch(super::jobs::TranscribeVaultDocument { firm_id, document_id }).await;
 }
 
 /// Transcribes or OCRs an active, unsealed Vault document via `LlmProvider` when the AI gate is on (#57).

@@ -1,10 +1,9 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use crate::jobs::DeliverMailOutbox;
 use crate::mail::PortalLoginCodeMail;
 use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken};
-use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, NewOutboxMail};
+use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, DeliverMailOutbox, NewOutboxMail};
 use laravel::config::app::Environment;
 use laravel::crypt;
 use laravel::db;

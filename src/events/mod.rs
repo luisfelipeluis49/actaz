@@ -65,3 +65,12 @@ pub struct ProposalChanged {
     pub actor_user_id: Option<i64>,
     pub kind: crate::models::proposal::ProposalEventKind,
 }
+
+/// A client document waits for its automatic validation (#60). Its listener queues the job at dispatch.
+#[derive(Clone, Debug, Event)]
+pub struct DocumentValidationRequested {
+    pub firm_id: i64,
+    pub user_id: Option<i64>,
+    pub requirement_id: i64,
+    pub vault_document_id: i64,
+}
