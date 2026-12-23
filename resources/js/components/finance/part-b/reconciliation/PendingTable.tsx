@@ -73,7 +73,7 @@ function MainAction({ line, busy, onMatch, onTask }: RowProps) {
             {...NEXT_ROW}
             size="sm"
             variant="secondary"
-            aria-label={`Criar lançamento para ${nameOf(line)}`}
+            aria-label={`Lançar ${nameOf(line)}`}
             onClick={() => onTask('entry', line)}
         >
             Lançar
