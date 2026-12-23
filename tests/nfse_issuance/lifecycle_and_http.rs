@@ -56,12 +56,6 @@ pub(super) async fn seeded_firm_and_admin() -> laravel::Result<(Firm, User)> {
         active: true,
     })
     .await?;
-    db::query!(
-        "INSERT INTO finance_categories (firm_id, code, name, nature)
-         VALUES ({firm.id}, 'honorarios_contratuais', 'Honorários Contratuais', 'receita')"
-    )
-    .insert()
-    .await?;
     Ok((firm, admin))
 }
 

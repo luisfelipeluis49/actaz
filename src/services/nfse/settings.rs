@@ -155,7 +155,7 @@ async fn persist_settings_tx(
     let existing = lock_existing_settings_tx(tx, firm_id).await?;
     let current = existing.clone().unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id));
     let (prod_at, prod_by) = resolve_production_gate(&current, v, actor_id)?;
-    let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, v)?;
+    let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, existing.is_some(), v)?;
     if existing.is_some() {
         update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
     } else {
@@ -467,6 +467,7 @@ fn resolve_production_gate(
 /// Allows an administrator to advance `next_dps_number` upward only (or switch series) with audit trail (M6).
 fn resolve_sequence_adjustment(
     existing: &FirmNfseSettings,
+    has_existing_row: bool,
     v: &ValidatedSettings,
 ) -> laravel::Result<(i64, Option<SequenceAdjustmentAudit>)> {
     let series_changed = existing.dps_series != v.dps_series;
@@ -477,7 +478,7 @@ fn resolve_sequence_adjustment(
             "O próximo número da DPS/RPS só pode ser ajustado para cima na mesma série para evitar colisões.",
         ));
     }
-    let changed = series_changed || target != existing.next_dps_number;
+    let changed = has_existing_row && (series_changed || target != existing.next_dps_number);
     let audit = changed.then(|| SequenceAdjustmentAudit {
         previous_series: existing.dps_series.clone(),
         new_series: v.dps_series.clone(),

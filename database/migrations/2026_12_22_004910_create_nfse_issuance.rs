@@ -121,18 +121,18 @@ async fn link_certificate_usage_logs(tx: &mut Transaction<'_>) -> laravel::Resul
     Ok(())
 }
 
-/// Amends `guard_invoice_immutable()` (ADR 0039 -> ADR 0086): manual NFS-e records stay write-once,
+/// Amends `guard_invoice()` (ADR 0039 -> ADR 0086): manual NFS-e records stay write-once,
 /// while automated production notes mirrored onto `invoices.nsfe_*` may be cleared/replaced ONLY
 /// when `actaz.invoice_nsfe_replace = 'on'` AND a confirmed `cancelada` production `nfse_documents`
 /// row exists with no remaining `autorizada` row holding the previous number.
 async fn amend_invoice_immutability_trigger_for_nfse_reissue(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
-        r#"CREATE OR REPLACE FUNCTION guard_invoice_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+        r#"CREATE OR REPLACE FUNCTION guard_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE old_has_nsfe BOOLEAN;
             DECLARE can_replace_cancelled BOOLEAN;
             BEGIN
                 IF TG_OP='DELETE' THEN
-                    IF OLD.status='rascunho' THEN RETURN OLD; END IF;
+                    IF OLD.status='rascunho' AND COALESCE(current_setting('actaz.invoice_draft_delete',true),'')='on' THEN RETURN OLD; END IF;
                     RAISE EXCEPTION 'invoices are retained';
                 END IF;
                 IF TG_OP='UPDATE' AND OLD.status='rascunho' AND NEW.status='rascunho' THEN RETURN NEW; END IF;
