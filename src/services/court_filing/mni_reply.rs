@@ -19,14 +19,16 @@ use roxmltree::{Document, Node, ParsingOptions};
 use crate::models::filing_proof::{MAX_PROOF_KILOBYTES, PROOF_MIME_TYPES};
 use crate::services::court_filing::mni_mtom::{normalize_cid, unpack_http_reply};
 use crate::services::court_filing::mni_salvage::{
-    MAX_XML_DEPTH, normalize_protocol_candidate, salvage_unconfirmed_from_xml, unconfirmed_handoff_or,
+    MAX_XML_DEPTH, normalize_protocol_candidate, salvage_unconfirmed_from_xml, sanitize_court_message,
+    unconfirmed_handoff_or,
 };
 use crate::services::court_filing::mni_schema::{NS_INTER, NS_SERVICE, NS_SOAP, NS_TYPES, parse_mni_datetime};
 use crate::services::court_filing::pje_mni::{MniResponse, MniTransportError};
 use crate::services::vault;
 
 pub use crate::services::court_filing::mni_salvage::{
-    is_plausible_protocol, salvage_from_raw_bytes_or, unescape_xml_entities,
+    MAX_COURT_MESSAGE_CHARS, is_plausible_protocol, salvage_from_raw_bytes_or, sanitize_court_message,
+    unescape_xml_entities,
 };
 
 pub const NS_XOP: &str = "http://www.w3.org/2004/08/xop/include";
@@ -296,6 +298,7 @@ fn finalize_extracted_reply(
             protocol_number,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         });
     };
     let Ok(receipt_pdf) = resolve_receipt_bytes(&extracted, attachments) else {
@@ -304,6 +307,7 @@ fn finalize_extracted_reply(
             protocol_number,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         });
     };
     Ok(MniResponse {
@@ -320,12 +324,14 @@ fn check_reply_status(
     protocol: Option<&str>,
     secondary: Option<&str>,
 ) -> Result<(), MniTransportError> {
+    let court_msg = sanitize_court_message(extracted.mensagem.as_deref());
     if extracted.has_fault {
         return Err(unconfirmed_handoff_or(
             protocol.map(str::to_string),
             secondary.map(str::to_string),
             "mni_soap_fault",
-            MniTransportError::Fault("mni_soap_fault"),
+            court_msg.clone(),
+            fault_with_optional_message("mni_soap_fault", court_msg),
         ));
     }
     if !extracted.has_response || extracted.structural_error {
@@ -333,6 +339,7 @@ fn check_reply_status(
             protocol.map(str::to_string),
             secondary.map(str::to_string),
             "unreadable_court_reply",
+            court_msg,
             MniTransportError::UnreadableReply,
         ));
     }
@@ -342,10 +349,21 @@ fn check_reply_status(
             protocol.map(str::to_string),
             secondary.map(str::to_string),
             "mni_rejected_by_court",
-            MniTransportError::Fault("mni_rejected_by_court"),
+            court_msg.clone(),
+            fault_with_optional_message("mni_rejected_by_court", court_msg),
         ));
     }
     Ok(())
+}
+
+fn fault_with_optional_message(code: &'static str, court_message: Option<String>) -> MniTransportError {
+    match court_message {
+        Some(msg) => MniTransportError::FaultWithMessage {
+            code,
+            court_message: msg,
+        },
+        None => MniTransportError::Fault(code),
+    }
 }
 
 fn resolve_receipt_bytes(

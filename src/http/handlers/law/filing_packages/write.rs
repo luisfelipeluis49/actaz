@@ -357,12 +357,12 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
         }
         SubmitOutcome::HandoffRequired {
             package,
-            secondary_protocol: Some(second),
+            secondary_protocol,
+            court_message,
             ..
-        } => redirect.with("warning", dual_protocol_warning(package, second)),
-        SubmitOutcome::HandoffRequired { .. } => redirect.with(
+        } => redirect.with(
             "warning",
-            "Ação manual necessária: confira no tribunal antes de tentar de novo.",
+            format_handoff_warning(package, secondary_protocol.as_deref(), court_message.as_deref()),
         ),
         SubmitOutcome::AlreadyFiledLateReply {
             matches_existing: true,
@@ -375,7 +375,56 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
             "warning",
             "Atenção: o tribunal respondeu tardiamente com outro protocolo para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade.",
         ),
-        SubmitOutcome::Failed { .. } => redirect.with("warning", "Não foi possível concluir o protocolo."),
+        SubmitOutcome::Failed { error_code, .. } => redirect.with("warning", format_submit_failure_message(error_code)),
+    }
+}
+
+fn format_handoff_warning(
+    package: &FilingPackage,
+    secondary_protocol: Option<&str>,
+    court_message: Option<&str>,
+) -> String {
+    let mut base = match secondary_protocol {
+        Some(second) => dual_protocol_warning(package, second),
+        None => "Ação manual necessária: confira no tribunal antes de tentar de novo.".to_string(),
+    };
+    if let Some(msg) = court_message.map(str::trim).filter(|m| !m.is_empty()) {
+        let safe = msg.replace(['«', '»'], "\"");
+        base.push_str(&format!(" Mensagem do tribunal: «{safe}»."));
+    }
+    base
+}
+
+fn format_submit_failure_message(error_code: &str) -> &'static str {
+    match error_code {
+        "a1_wrong_pin" => {
+            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_expired" => {
+            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_not_yet_valid" => {
+            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
+        }
+        "a1_cnpj_not_allowed" => {
+            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
+        }
+        "court_connection_failed" => {
+            "Não foi possível conectar ao servidor do tribunal. Nada foi enviado e você pode tentar novamente."
+        }
+        "court_dns_failed" => {
+            "Não foi possível resolver o endereço do servidor do tribunal. Nada foi enviado e você pode tentar novamente."
+        }
+        "court_tls_handshake_failed" => {
+            "Falha na negociação TLS com o servidor do tribunal. Nada foi enviado e você pode tentar novamente."
+        }
+        "rate_limited_locally" => {
+            "Limite local de envios ao tribunal atingido. Aguarde alguns instantes e tente novamente; nada foi enviado."
+        }
+        "mni_server_busy" => {
+            "Muitos envios grandes em andamento no momento. Aguarde alguns instantes e tente novamente; nada foi enviado."
+        }
+        _ => "Não foi possível concluir o protocolo.",
     }
 }
 
@@ -387,5 +436,29 @@ fn dual_protocol_warning(package: &FilingPackage, second: &str) -> String {
         None => format!(
             "Atenção: a resposta do tribunal foi inconclusiva e citou o número {second}. Confira nos autos antes de tentar de novo."
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_messages_cover_pin_expiry_and_pre_send_connect_errors() {
+        let pin = format_submit_failure_message("a1_wrong_pin");
+        assert!(pin.contains("senha") && pin.contains("nada foi enviado"));
+        let expired = format_submit_failure_message("a1_certificate_expired");
+        assert!(expired.contains("expirado") && expired.contains("nada foi enviado"));
+        let conn = format_submit_failure_message("court_connection_failed");
+        assert!(conn.contains("Nada foi enviado") && conn.contains("tentar novamente"));
+        let tls = format_submit_failure_message("court_tls_handshake_failed");
+        assert!(tls.contains("TLS") && tls.contains("Nada foi enviado"));
+    }
+
+    #[test]
+    fn court_message_framing_neutralizes_guillemets() {
+        let pkg = FilingPackage::default();
+        let warning = format_handoff_warning(&pkg, None, Some("Processo «arquivado» pelo juízo"));
+        assert!(warning.contains("Mensagem do tribunal: «Processo \"arquivado\" pelo juízo»."));
     }
 }

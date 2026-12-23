@@ -69,6 +69,7 @@ pub(super) async fn handle_filer_error(
             attempt,
             error_code,
             secondary_protocol: err.secondary_protocol,
+            court_message: err.court_message,
         });
     }
     Ok(SubmitOutcome::Failed {

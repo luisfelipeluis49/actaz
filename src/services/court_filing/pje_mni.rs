@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use crate::models::filing_credential::{
     ACTION_MNI_AUTH, ACTION_SIGNED_HASH, KIND_A1_PFX, KIND_CLOUD_A3, OUTCOME_DENIED, OUTCOME_ERROR, OUTCOME_OK,
 };
-use crate::models::{FilingCredential, Firm};
+use crate::models::{FilingCredential, Firm, LEVEL_SIGILOSO};
 use crate::services::court_filing::cloud_a3::CloudA3Signer;
 use crate::services::court_filing::credentials::{self, SecretBytes};
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
@@ -85,12 +85,15 @@ pub enum MniTransportError {
     MissingProtocolNumber,
     /// SOAP Fault, HTTP 5xx, or court rejection after sending: may mean the court processed the act.
     Fault(&'static str),
+    /// Court rejection or fault carrying a sanitized, length-capped `<mensagem>` from the court (#457).
+    FaultWithMessage { code: &'static str, court_message: String },
     /// Any unclear/error reply that still carried a readable protocol number from the court (#457).
     HandoffWithProtocol {
         code: &'static str,
         protocol_number: String,
         protocol_unconfirmed: bool,
         secondary_protocol: Option<String>,
+        court_message: Option<String>,
     },
     /// Channel disabled before sending.
     Disabled,
@@ -243,11 +246,18 @@ impl PjeMniCourtFiler {
             .map_err(|_| CourtFilerError::validation("missing_active_credential"))?;
         let auth = self.build_auth(request, &credential).await?;
         let soap_xml = self.build_verified_soap(request, &auth).await?;
+        let case_sealed = request.case_is_sealed || request.case_confidentiality_level == LEVEL_SIGILOSO;
         let resp = self
             .transport
             .send_manifestacao(endpoint, &soap_xml, auth)
             .await
-            .map_err(map_transport_error)?;
+            .map_err(|err| {
+                let mut mapped = map_transport_error(err);
+                if case_sealed {
+                    mapped.court_message = None;
+                }
+                mapped
+            })?;
         drop(soap_xml);
         Ok(FilingSubmissionResult {
             protocol_number: resp.protocol_number,
@@ -412,11 +422,16 @@ pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
         MniTransportError::ResponseTooLarge => CourtFilerError::handoff("court_reply_too_large"),
         MniTransportError::MissingProtocolNumber => CourtFilerError::handoff("missing_protocol_number"),
         MniTransportError::Fault(code) => CourtFilerError::handoff(code),
+        MniTransportError::FaultWithMessage { code, court_message } => {
+            CourtFilerError::handoff(code).with_court_message(Some(court_message))
+        }
         MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             protocol_unconfirmed,
             secondary_protocol,
-        } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol),
+            court_message,
+        } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol)
+            .with_court_message(court_message),
     }
 }

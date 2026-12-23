@@ -9,6 +9,7 @@
 //! - Fixed endpoint allowlist (`is_allowlisted_endpoint`); never accepts arbitrary URLs.
 //! - Request/response bodies and credentials are never logged or returned in error strings.
 
+use std::error::Error as StdError;
 use std::sync::Arc;
 
 use laravel::http::client::{Client, Error as HttpError, StreamedResponse, reqwest};
@@ -168,7 +169,7 @@ impl LiveMniTransport {
             .body(soap_xml.as_slice().to_vec(), "text/xml; charset=utf-8")
             .stream()
             .await
-            .map_err(map_http_error)?;
+            .map_err(map_send_http_error)?;
         handle_streamed_response(response, self.max_response_bytes).await
     }
 }
@@ -266,19 +267,26 @@ fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: 
             protocol_number: resp.protocol_number,
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         },
         Err(MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             secondary_protocol,
+            court_message,
             ..
         }) => MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             protocol_unconfirmed: true,
             secondary_protocol,
+            court_message,
         },
-        Err(err @ (MniTransportError::Fault(_) | MniTransportError::CaptchaOrBlock)) => err,
+        Err(
+            err @ (MniTransportError::Fault(_)
+            | MniTransportError::FaultWithMessage { .. }
+            | MniTransportError::CaptchaOrBlock),
+        ) => err,
         Err(_) => MniTransportError::Fault(default_code),
     }
 }
@@ -293,7 +301,7 @@ async fn read_capped_body(
         match chunks.try_next().await {
             Ok(Some(chunk)) => append_capped_chunk(&mut out, &chunk, max_bytes)?,
             Ok(None) => return Ok(out),
-            Err(err) => return Err((map_http_error(err), out)),
+            Err(err) => return Err((map_body_http_error(err), out)),
         }
     }
 }
@@ -308,12 +316,59 @@ fn append_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Res
     Ok(())
 }
 
-fn map_http_error(err: HttpError) -> MniTransportError {
+/// Maps request-send failures. ONLY errors guaranteed to happen in the connector phase before any
+/// HTTP request byte left (DNS, TCP connect refused/timeout, TLS handshake) return `PreSend`
+/// (`retryable = true`); all other errors become `handoff_required` (`TimeoutAfterSubmit` / `ConnectionLost`).
+fn map_send_http_error(err: HttpError) -> MniTransportError {
     match err {
         HttpError::Invalid(_) => MniTransportError::PreSend {
             code: "mni_invalid_request",
             retryable: false,
         },
+        HttpError::Connection(conn) => classify_connect_or_post_send(&conn),
+        other => map_body_http_error(other),
+    }
+}
+
+fn classify_connect_or_post_send(conn: &laravel::http::client::ConnectionError) -> MniTransportError {
+    if let Some(code) = detect_certain_pre_send_connect_error(conn) {
+        return MniTransportError::PreSend { code, retryable: true };
+    }
+    if conn.is_timeout() {
+        return MniTransportError::TimeoutAfterSubmit;
+    }
+    MniTransportError::ConnectionLost
+}
+
+fn detect_certain_pre_send_connect_error(conn: &laravel::http::client::ConnectionError) -> Option<&'static str> {
+    let req_err = conn.source()?.downcast_ref::<reqwest::Error>()?;
+    if !req_err.is_connect() {
+        return None;
+    }
+    if req_err.is_dns() {
+        return Some("court_dns_failed");
+    }
+    if has_tls_cause(req_err) {
+        return Some("court_tls_handshake_failed");
+    }
+    Some("court_connection_failed")
+}
+
+fn has_tls_cause(err: &(dyn StdError + 'static)) -> bool {
+    let mut current: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(cause) = current {
+        if cause.is::<rustls::Error>() {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
+
+/// Maps errors raised while streaming response headers/body: the request has already left, so
+/// these NEVER return `PreSend`.
+fn map_body_http_error(err: HttpError) -> MniTransportError {
+    match err {
         HttpError::Connection(conn) if conn.is_timeout() => MniTransportError::TimeoutAfterSubmit,
         HttpError::Connection(_) => MniTransportError::ConnectionLost,
         HttpError::Status(resp) => match resp.status().as_u16() {

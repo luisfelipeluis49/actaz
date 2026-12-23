@@ -157,6 +157,7 @@ pub struct CourtFilerError {
     pub protocol_number: Option<String>,
     pub protocol_unconfirmed: bool,
     pub secondary_protocol: Option<String>,
+    pub court_message: Option<String>,
 }
 
 impl CourtFilerError {
@@ -168,6 +169,7 @@ impl CourtFilerError {
             protocol_number: None,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
     }
 
@@ -179,6 +181,7 @@ impl CourtFilerError {
             protocol_number: None,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
     }
 
@@ -195,6 +198,7 @@ impl CourtFilerError {
             protocol_number: Some(protocol_number),
             protocol_unconfirmed,
             secondary_protocol,
+            court_message: None,
         }
     }
 
@@ -206,7 +210,13 @@ impl CourtFilerError {
             protocol_number: None,
             protocol_unconfirmed: false,
             secondary_protocol: None,
+            court_message: None,
         }
+    }
+
+    pub fn with_court_message(mut self, court_message: Option<String>) -> Self {
+        self.court_message = court_message;
+        self
     }
 }
 

@@ -6,7 +6,7 @@ use std::time::Duration;
 use laravel::db;
 use sha2::{Digest, Sha256};
 
-use crate::models::{FilingAttempt, FilingPackage, LegalCase, User};
+use crate::models::{FilingAttempt, FilingPackage, LEVEL_SIGILOSO, LegalCase, User};
 use crate::services::court_filing::workflow_claim::{
     ClaimedSubmission, ProtocolSaveState, persist_claimed_protocol, prepare_filing_request,
     validate_and_encrypt_protocol, validate_filed_at,
@@ -39,6 +39,7 @@ pub enum SubmitOutcome {
         attempt: FilingAttempt,
         error_code: String,
         secondary_protocol: Option<String>,
+        court_message: Option<String>,
     },
     AlreadyFiledLateReply {
         package: FilingPackage,
@@ -195,7 +196,7 @@ pub(super) async fn run_claimed_submission(
     };
     match tokio::time::timeout(submit_timeout, filer.submit(&claimed.request)).await {
         Ok(Ok(result)) => Box::pin(complete_filed_submission(&ctx, claimed, result)).await,
-        Ok(Err(err)) => handle_filer_error_preserving_protocol(package, actor, &claimed, err).await,
+        Ok(Err(err)) => handle_filer_error_preserving_protocol(package, legal_case, actor, &claimed, err).await,
         Err(_) => {
             let err = CourtFilerError::handoff("submit_timeout");
             handle_filer_error(package, actor, error_ctx(&claimed, None, None, false, None), err).await
@@ -205,10 +206,14 @@ pub(super) async fn run_claimed_submission(
 
 async fn handle_filer_error_preserving_protocol(
     package: &FilingPackage,
+    legal_case: &LegalCase,
     actor: &User,
     claimed: &ClaimedSubmission,
-    err: CourtFilerError,
+    mut err: CourtFilerError,
 ) -> laravel::Result<SubmitOutcome> {
+    if legal_case.is_sealed || legal_case.confidentiality_level == LEVEL_SIGILOSO {
+        err.court_message = None;
+    }
     let raw_proto = err.protocol_number.clone();
     let secondary = err.secondary_protocol.clone();
     let unconfirmed = err.protocol_unconfirmed;

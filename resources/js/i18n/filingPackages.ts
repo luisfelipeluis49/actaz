@@ -363,10 +363,16 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     a1_wrong_pin: 'Senha do certificado A1 incorreta',
     a1_certificate_expired: 'Certificado A1 expirado',
     a1_certificate_not_yet_valid: 'Certificado A1 ainda não vigente',
+    a1_cnpj_not_allowed: 'Certificado de pessoa jurídica (e-CNPJ) não aceito',
     a1_not_icp_brasil: 'Certificado não pertence à cadeia ICP-Brasil',
     a1_sign_failed: 'Falha ao assinar documento com certificado A1',
     invalid_a1_certificate: 'Certificado A1 inválido',
     invalid_mtls_identity: 'Falha ao montar identidade mTLS do certificado',
+    court_connection_failed: 'Não foi possível conectar ao servidor do tribunal (nada foi enviado)',
+    court_dns_failed: 'Falha na resolução de endereço do tribunal (nada foi enviado)',
+    court_tls_handshake_failed: 'Falha na negociação TLS com o tribunal (nada foi enviado)',
+    rate_limited_locally: 'Limite local de envios atingido (nada foi enviado)',
+    mni_server_busy: 'Limite temporário de envios grandes atingido (nada foi enviado)',
 };
 
 export function attemptErrorLabel(code: string | null | undefined): string {

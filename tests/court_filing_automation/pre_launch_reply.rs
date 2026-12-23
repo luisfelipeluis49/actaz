@@ -173,6 +173,7 @@ fn assert_unbalanced_and_depth_refused() {
             protocol_number: "PROT-DEEP-70".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         }
     );
 }
@@ -196,6 +197,7 @@ fn assert_repeated_field_refused(pdf_b64: &str) {
             protocol_number: "PROT-DUP-FIELD-1".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         }
     );
 }
@@ -225,6 +227,7 @@ fn assert_foreign_namespace_refused(pdf_b64: &str) {
             protocol_number: "PROT-REAL-NS-1".to_string(),
             protocol_unconfirmed: true,
             secondary_protocol: None,
+            court_message: None,
         }
     );
 }
