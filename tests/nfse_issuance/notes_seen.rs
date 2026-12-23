@@ -11,7 +11,8 @@ use super::exits::{
     production_firm, sent_and_not_found,
 };
 use super::exits_lookup::{note, unclear};
-use super::lifecycle_and_http::{NfseFixture, sao_paulo_simples_settings};
+use super::fixtures::{SERVICE_CENTS, national_settings};
+use super::lifecycle_and_http::NfseFixture;
 
 const SEEN: &str = "A autoridade fiscal localizou uma nota ilegível.";
 
@@ -46,7 +47,7 @@ async fn assert_blocked(app: &Application, fx: &NfseFixture, fake: &FakeNfseProv
 
 #[laravel::test]
 async fn no_later_answer_takes_back_a_note_that_was_seen(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(seen(Some("321"))));
     let doc = issue(&fx, &fake).await?;
     five_minutes_later(fx.invoice_id).await?;
@@ -66,7 +67,7 @@ async fn no_later_answer_takes_back_a_note_that_was_seen(app: Application) -> la
     }
     fake.push_query(Ok(QueryDpsOutcome::Found(note(
         &doc.dps_id,
-        100_000,
+        SERVICE_CENTS,
         Some("2026-12-22T10:00:00-03:00"),
     ))));
     let settled = look_up(&fx).await?;
@@ -77,7 +78,7 @@ async fn no_later_answer_takes_back_a_note_that_was_seen(app: Application) -> la
 /// "This document already exists" is a note without a number, also for the first sending.
 #[laravel::test]
 async fn a_duplicate_answer_counts_as_a_note_that_was_seen(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Ok(refusal("E0014")));
     let doc = issue(&fx, &fake).await?;
     assert_eq!(doc.rejection_code.as_deref(), Some("NOTA_LOCALIZADA"));
@@ -96,8 +97,8 @@ async fn register(fx: &NfseFixture, user_id: i64, number: &str) -> laravel::Resu
 }
 
 #[laravel::test]
-async fn an_administrator_registers_a_note_that_was_seen(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn an_administrator_registers_a_note_that_was_seen(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(seen(Some("321"))));
     let doc = issue(&fx, &fake).await?;
     let colleague = finance_colleague(fx.firm.id).await?;
@@ -120,8 +121,8 @@ async fn an_administrator_registers_a_note_that_was_seen(_app: Application) -> l
 /// Without a number from the authority the administrator reads it on the portal. Any other open attempt still
 /// excludes the manual record.
 #[laravel::test]
-async fn only_a_note_that_was_seen_is_registered_beside_an_attempt(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn only_a_note_that_was_seen_is_registered_beside_an_attempt(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     issue(&fx, &fake).await?;
     assert!(register(&fx, fx.admin.id, "555").await.is_err());
@@ -141,7 +142,7 @@ async fn only_a_note_that_was_seen_is_registered_beside_an_attempt(_app: Applica
 /// The first request keeps its unknown result, and the page keeps saying why a resend does not help.
 #[laravel::test]
 async fn a_refused_resend_settles_nothing_and_keeps_its_reason(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     let first = sent_and_not_found(&fx, &fake).await?;
     fake.push_emit(Ok(refusal("E0999")));
     let doc = issue(&fx, &fake).await?;
@@ -172,8 +173,8 @@ async fn a_refused_resend_settles_nothing_and_keeps_its_reason(app: Application)
 
 /// Only the refusal of a first request settles the attempt, because nothing else had left.
 #[laravel::test]
-async fn a_refused_first_request_gets_a_new_number_next_time(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_refused_first_request_gets_a_new_number_next_time(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Ok(refusal("E0999")));
     let refused = issue(&fx, &fake).await?;
     assert_eq!(
@@ -189,11 +190,11 @@ async fn a_refused_first_request_gets_a_new_number_next_time(_app: Application) 
 /// Otherwise the page would hide the warning before the invoice is cancelled.
 #[laravel::test]
 async fn a_closed_production_attempt_is_shown_beside_an_open_test_note(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     let closed = sent_and_not_found(&fx, &fake).await?;
     let body = json!({ "document_id": closed.id, "reason_text": REASON, "confirm_no_note": true });
     post(&app, &fx, &fx.admin, "encerramento", body).await.assert_redirect();
-    nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_simples_settings()).await?;
+    nfse::save_settings(&fx.firm, &fx.admin, national_settings()).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     let test = issue(&fx, &fake).await?;
     assert_eq!(
@@ -209,7 +210,7 @@ async fn a_closed_production_attempt_is_shown_beside_an_open_test_note(app: Appl
 
 #[laravel::test]
 async fn an_empty_reason_is_explained_in_portuguese(app: Application) -> laravel::Result<()> {
-    let (fx, _fake, _guard) = production_firm().await?;
+    let (fx, _fake, _guard) = production_firm(&app).await?;
     let cancel = json!({ "reason_code": "1", "reason_text": "" });
     let conflict = json!({ "reason_text": "", "confirm_not_ours": true });
     for (action, body, text) in [

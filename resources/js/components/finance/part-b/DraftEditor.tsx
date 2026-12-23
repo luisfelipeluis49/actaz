@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
 import { Button, FormField, Input, Select } from '../../ui';
+import { AgreedFeeInfo } from '../AgreedFeeInfo';
 import {
     brDate,
     type DraftItem,
@@ -163,7 +164,7 @@ function ManualItemForm({ invoiceId }: { invoiceId: number }) {
                     onChange={(event) => manual.setData('description', event.target.value)}
                 />
             </FormField>
-            <FormField label={text.amountBrl}>
+            <FormField label={text.amountBrl} aside={<AgreedFeeInfo />}>
                 <Input
                     inputMode="decimal"
                     placeholder={text.amountPlaceholder}

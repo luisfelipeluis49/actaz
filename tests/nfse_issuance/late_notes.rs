@@ -16,6 +16,7 @@ use super::exits::{
     sent_and_not_found,
 };
 use super::exits_lookup::{note, stopped_before_sending, unclear};
+use super::fixtures::{SERVICE_CENTS, national_fixture};
 use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, TEST_CNPJ};
 use super::notes_seen::seen;
 
@@ -54,7 +55,7 @@ async fn look_up_during(
 
 fn found(dps_id: &str) -> Lookup {
     let issued = Some("2026-12-22T10:00:00-03:00");
-    Ok(QueryDpsOutcome::Found(note(dps_id, 100_000, issued)))
+    Ok(QueryDpsOutcome::Found(note(dps_id, SERVICE_CENTS, issued)))
 }
 
 async fn close(fx: &NfseFixture, document_id: i64) -> laravel::Result<()> {
@@ -93,8 +94,8 @@ const CONFLICT: (&str, Option<&str>, Option<&str>) = ("incerta", Some("CONFLITO_
 
 /// An earlier "not found" is no reason to close while a new lookup is on its way.
 #[laravel::test]
-async fn closing_waits_for_a_lookup_that_is_on_its_way(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn closing_waits_for_a_lookup_that_is_on_its_way(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     let doc = sent_and_not_found(&fx, &fake).await?;
     assert!(doc.not_found_confirmed);
     let refused = async || {
@@ -113,7 +114,7 @@ async fn closing_waits_for_a_lookup_that_is_on_its_way(_app: Application) -> lar
 
 #[laravel::test]
 async fn a_note_found_after_the_closing_opens_the_attempt_again(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     let closing = async || {
@@ -134,8 +135,8 @@ async fn a_note_found_after_the_closing_opens_the_attempt_again(app: Application
 
 /// A person decides first; the next lookup then adopts the note, so that it can be cancelled from ActaZ.
 #[laravel::test]
-async fn a_note_found_after_the_invoice_was_cancelled_is_a_conflict(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_note_found_after_the_invoice_was_cancelled_is_a_conflict(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     let closing = async || {
@@ -158,7 +159,7 @@ async fn a_note_found_after_the_invoice_was_cancelled_is_a_conflict(_app: Applic
 /// Two notes for one invoice: both stay visible, nothing more is sent, and an administrator closes the late one.
 #[laravel::test]
 async fn a_note_found_beside_another_one_is_a_conflict(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     let closing_and_issuing = async || {
@@ -188,7 +189,7 @@ async fn a_note_found_beside_another_one_is_a_conflict(app: Application) -> lara
 /// Also when the other attempt ended without a note: ActaZ holds a note that matches this invoice.
 #[laravel::test]
 async fn a_late_note_that_was_closed_still_forbids_another_one(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     let closing_and_starting = async || {
@@ -224,9 +225,9 @@ async fn register(fx: &NfseFixture, number: &str) -> laravel::Result<()> {
 /// The page asks for both, a new lookup and then the manual record, so they can cross. A person may type zeros
 /// in front of the number, which does not make it another note.
 #[laravel::test]
-async fn the_note_that_was_registered_by_hand_is_the_one_that_comes(_app: Application) -> laravel::Result<()> {
+async fn the_note_that_was_registered_by_hand_is_the_one_that_comes(app: Application) -> laravel::Result<()> {
     for number in [Some("20265555"), None] {
-        let (fx, fake, _guard) = production_firm().await?;
+        let (fx, fake, _guard) = production_firm(&app).await?;
         fake.push_emit(Err(seen(number)));
         let doc = issue(&fx, &fake).await?;
         let registering = async || register(&fx, "0020265555").await;
@@ -242,8 +243,8 @@ async fn the_note_that_was_registered_by_hand_is_the_one_that_comes(_app: Applic
 const BY_HAND: (&str, Option<&str>) = ("encerrada_nota_manual", Some("20265555"));
 
 #[laravel::test]
-async fn a_note_registered_by_hand_is_adopted_when_it_comes(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_note_registered_by_hand_is_adopted_when_it_comes(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(seen(Some("20265555"))));
     let doc = issue(&fx, &fake).await?;
     let registering = async || register(&fx, "0020265555").await;
@@ -258,8 +259,8 @@ async fn a_note_registered_by_hand_is_adopted_when_it_comes(_app: Application) -
 
 /// The same for an attempt that was closed and then registered like any other note.
 #[laravel::test]
-async fn a_late_note_with_the_registered_number_is_no_second_note(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_late_note_with_the_registered_number_is_no_second_note(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     let closing_and_registering = async || {
@@ -272,8 +273,8 @@ async fn a_late_note_with_the_registered_number_is_no_second_note(_app: Applicat
 }
 
 #[laravel::test]
-async fn a_note_only_seen_after_the_closing_opens_the_attempt_again(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_note_only_seen_after_the_closing_opens_the_attempt_again(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     let closing = async || close(&fx, doc.id).await;
@@ -286,13 +287,13 @@ async fn a_note_only_seen_after_the_closing_opens_the_attempt_again(_app: Applic
 
 /// An unclear answer brings no note, so it never opens a closed attempt.
 #[laravel::test]
-async fn an_answer_without_a_note_leaves_a_closed_attempt_closed(_app: Application) -> laravel::Result<()> {
+async fn an_answer_without_a_note_leaves_a_closed_attempt_closed(app: Application) -> laravel::Result<()> {
     for reply in [
         Ok(QueryDpsOutcome::NotFound),
         Err(unclear()),
         Err(NfseTransportError::Timeout),
     ] {
-        let (fx, fake, _guard) = production_firm().await?;
+        let (fx, fake, _guard) = production_firm(&app).await?;
         fake.push_emit(stopped_before_sending());
         let doc = issue(&fx, &fake).await?;
         let closing = async || close(&fx, doc.id).await;
@@ -304,15 +305,16 @@ async fn an_answer_without_a_note_leaves_a_closed_attempt_closed(_app: Applicati
 
 /// A test attempt can be closed at any time, also while a lookup is on its way.
 #[laravel::test]
-async fn a_test_note_found_after_the_closing_never_touches_the_invoice(_app: Application) -> laravel::Result<()> {
-    let fx = super::lifecycle_and_http::setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn a_test_note_found_after_the_closing_never_touches_the_invoice(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = nfse::install_test_provider_for_firm(fx.firm.id, std::sync::Arc::new(fake.clone()));
     fake.push_emit(Err(NfseTransportError::Timeout));
     issue(&fx, &fake).await?;
     let doc = look_up(&fx).await?;
     let now = laravel::now().timestamp();
-    let test_note = FakeNfseProvider::sample_authorized_full(&doc.dps_id, "77", TEST_CNPJ, TAKER_CNPJ, 100_000, now);
+    let test_note =
+        FakeNfseProvider::sample_authorized_full(&doc.dps_id, "77", TEST_CNPJ, TAKER_CNPJ, SERVICE_CENTS, now);
     let closing = async || close(&fx, doc.id).await;
     let late = look_up_during(&fx, &fake, Ok(QueryDpsOutcome::Found(test_note)), closing).await?;
     assert_eq!(state(&late), ("autorizada", None, Some("77")));
@@ -322,13 +324,13 @@ async fn a_test_note_found_after_the_closing_never_touches_the_invoice(_app: App
 
 /// A sending that was given up for lost answers after the attempt was closed.
 #[laravel::test]
-async fn a_late_answer_to_the_sending_is_never_lost(_app: Application) -> laravel::Result<()> {
+async fn a_late_answer_to_the_sending_is_never_lost(app: Application) -> laravel::Result<()> {
     let refusal = EmitDpsOutcome::Rejected {
         code: "E0999".to_owned(),
         message: "Recusada".to_owned(),
     };
     for refused in [false, true] {
-        let (fx, fake, _guard) = production_firm().await?;
+        let (fx, fake, _guard) = production_firm(&app).await?;
         let held = fake.hold_next_emit();
         if refused {
             fake.push_emit(Ok(refusal.clone()));

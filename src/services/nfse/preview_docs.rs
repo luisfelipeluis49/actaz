@@ -62,6 +62,8 @@ pub struct NfseDocumentSummary {
     pub replaced: bool,
     /// The note of this attempt came after somebody had closed it. No other one is issued for the invoice.
     pub reopened_late: bool,
+    /// Total of a valid note with CBS and IBS, only when it is not the one the preview announced.
+    pub differing_total_cents: Option<String>,
 }
 
 /// Returns a map of `invoice_id -> primary NfseDocumentSummary` for all firm invoices.
@@ -81,7 +83,8 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
             (d.status IN ('preparada', 'enviando', 'cancelando')
              AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
             d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
-            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late,
+            (CASE WHEN d.status <> 'cancelada' AND d.note_total_cents <> d.announced_total_cents THEN d.note_total_cents END)::text AS differing_total_cents
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id}
@@ -113,7 +116,8 @@ pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<B
             (d.status IN ('preparada', 'enviando', 'cancelando')
              AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
             d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
-            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late,
+            (CASE WHEN d.status <> 'cancelada' AND d.note_total_cents <> d.announced_total_cents THEN d.note_total_cents END)::text AS differing_total_cents
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.environment = 'homologacao'
@@ -135,7 +139,8 @@ pub(crate) async fn load_doc_summary_by_id(firm_id: i64, doc_id: i64) -> laravel
                 (d.status IN ('preparada', 'enviando', 'cancelando')
                  AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
             d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
-            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late,
+            (CASE WHEN d.status <> 'cancelada' AND d.note_total_cents <> d.announced_total_cents THEN d.note_total_cents END)::text AS differing_total_cents
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.id = {doc_id}"
@@ -158,7 +163,8 @@ pub(crate) async fn latest_doc_for_invoice(
                 (d.status IN ('preparada', 'enviando', 'cancelando')
                  AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
             d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
-            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late,
+            (CASE WHEN d.status <> 'cancelada' AND d.note_total_cents <> d.announced_total_cents THEN d.note_total_cents END)::text AS differing_total_cents
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id}
@@ -184,7 +190,8 @@ pub(crate) async fn latest_doc_for_invoice_env(
                 (d.status IN ('preparada', 'enviando', 'cancelando')
                  AND COALESCE(d.last_request_at, d.updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale,
             d.nothing_sent, (d.not_found_confirmed_at IS NOT NULL) AS not_found_confirmed,
-            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late
+            (d.status = 'cancelada' AND COALESCE(d.rejection_code, '') = 'NOTA_SUBSTITUIDA') AS replaced, d.reopened_late,
+            (CASE WHEN d.status <> 'cancelada' AND d.note_total_cents <> d.announced_total_cents THEN d.note_total_cents END)::text AS differing_total_cents
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.invoice_id = {invoice_id} AND d.environment = {environment}

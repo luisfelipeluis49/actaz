@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use app::services::nfse::note_verify::{ExpectedNoteIdentity, verify_authorized_note_matches_doc};
-use app::services::nfse::xml::{DpsPayload, TakerData, build_dps_id, build_dps_xml};
+use app::services::nfse::xml::build_dps_id;
 use app::services::nfse::{
     self, EmitDpsOutcome, FakeNfseProvider, NfseEnvironment, NfseTransportError, install_test_provider_for_firm,
 };
@@ -15,11 +15,10 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::lifecycle_and_http::{
-    TAKER_CNPJ, TEST_CNPJ, current_confirmation, sao_paulo_simples_settings,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::fixtures::{SERVICE_CENTS, national_fixture, national_settings};
+use super::lifecycle_and_http::{TAKER_CNPJ, TEST_CNPJ, current_confirmation};
 use super::recheck2_fixes::enable_prod;
+use super::sao_paulo_city::city_client;
 
 const ALPHANUM_CNPJ: &str = "12ABC34501DE35";
 
@@ -27,7 +26,7 @@ const ALPHANUM_CNPJ: &str = "12ABC34501DE35";
 async fn m3_conflict_close_refuses_unparseable_xml_and_finalizes_matching_note_as_authorized(
     app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -63,7 +62,7 @@ async fn assert_matching_xml_finalizes_instead_of_closing(
         "20264444",
         TEST_CNPJ,
         TAKER_CNPJ,
-        100_000,
+        SERVICE_CENTS,
         laravel::now().timestamp(),
     );
     let enc_ours = crypt::encrypt_string(&ours.xml)?;
@@ -92,20 +91,20 @@ async fn assert_matching_xml_finalizes_instead_of_closing(
 
 #[laravel::test]
 async fn m4_authorized_note_with_missing_date_stores_xml_and_waits_out_of_sync(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
-    let dps_id = "DPS355030821122233300018100001000000000000001";
+    let dps_id = "DPS410690221122233300018100001000000000000001";
     let no_date = FakeNfseProvider::sample_authorized_with_dh_proc(
         NfseEnvironment::Producao,
         dps_id,
         "20265555",
         TEST_CNPJ,
         TAKER_CNPJ,
-        100_000,
+        SERVICE_CENTS,
         None,
     );
     let expected_key = no_date.access_key.clone();
@@ -126,8 +125,8 @@ async fn m4_authorized_note_with_missing_date_stores_xml_and_waits_out_of_sync(
 }
 
 #[laravel::test]
-async fn date_finalize_preserves_note_xml_local_date_for_manaus_and_noronha(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn date_finalize_preserves_note_xml_local_date_for_manaus_and_noronha(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_prod(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -155,14 +154,14 @@ async fn assert_note_xml_date(
     dh_proc: &str,
     expected_date: &str,
 ) -> laravel::Result<()> {
-    let dps_id = format!("DPS355030821122233300018100001{seq:015}");
+    let dps_id = format!("DPS410690221122233300018100001{seq:015}");
     let note = FakeNfseProvider::sample_authorized_with_dh_proc(
         NfseEnvironment::Producao,
         &dps_id,
         &format!("2026061{seq}"),
         TEST_CNPJ,
         TAKER_CNPJ,
-        100_000,
+        SERVICE_CENTS,
         Some(dh_proc),
     );
     fake.push_emit(Ok(EmitDpsOutcome::Authorized(note)));
@@ -175,86 +174,48 @@ async fn assert_note_xml_date(
     Ok(())
 }
 
+/// Layout 1.02 takes the alphanumeric CNPJ (`TSCNPJ`, `TSIdDPS`), and no letter is ever dropped.
 #[laravel::test]
-async fn f1_alphanumeric_cnpj_refused_in_preview_and_xml_never_shortened(_app: Application) -> laravel::Result<()> {
-    assert!(build_dps_id("3550308", ALPHANUM_CNPJ, "00001", 1).is_err());
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn f1_alphanumeric_cnpj_reaches_the_note_with_all_its_letters(app: Application) -> laravel::Result<()> {
+    let dps_id = build_dps_id("4106902", ALPHANUM_CNPJ, "00001", 1).expect("dps id");
+    assert_eq!(dps_id, format!("DPS41069022{ALPHANUM_CNPJ}00001000000000000001"));
+    let fx = national_fixture(&app).await?;
     let contact_id = db::query!("SELECT client_contact_id FROM invoices WHERE id = {fx.invoice_id}")
         .scalar::<i64>()
         .await?
         .expect("contact");
     let member_id = crate::common::finance::member_id(fx.firm.id, fx.admin.id).await?;
     payments::save_payer_document(fx.firm.id, contact_id, "cnpj", ALPHANUM_CNPJ, member_id, fx.admin.id).await?;
-
-    let p_taker = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(!p_taker.can_issue && p_taker.blocking_issues.iter().any(|m| m.contains("alfanumérico")));
-
-    payments::save_payer_document(fx.firm.id, contact_id, "cnpj", TAKER_CNPJ, member_id, fx.admin.id).await?;
-    let mut alpha_issuer = sao_paulo_simples_settings();
-    alpha_issuer.cnpj = Some(ALPHANUM_CNPJ.to_owned());
-    nfse::save_settings(&fx.firm, &fx.admin, alpha_issuer).await?;
-    let p_issuer = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(!p_issuer.can_issue && p_issuer.blocking_issues.iter().any(|m| m.contains("alfanumérico")));
-
-    assert_xml_builder_refuses_alphanum();
+    let mut answers = city_client();
+    answers.public_body_level = Some("0".to_owned());
+    nfse::save_client_details(fx.firm.id, contact_id, fx.admin.id, answers).await?;
+    let fake = FakeNfseProvider::new();
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
+    nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
+    let sent = fake.recorded_emits().remove(0).signed_xml;
+    assert!(sent.contains(&format!("<toma><CNPJ>{ALPHANUM_CNPJ}</CNPJ>")), "{sent}");
+    super::routing_and_xsd::assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &sent);
     assert_note_verify_preserves_alphanum_letters();
     Ok(())
 }
 
-fn assert_xml_builder_refuses_alphanum() {
-    let payload = DpsPayload {
-        environment: NfseEnvironment::Homologacao,
-        issued_at_iso: "2026-12-22T14:30:00-03:00".to_owned(),
-        competence_date: "2026-12-01".to_owned(),
-        dps_series: "00001".to_owned(),
-        dps_number: 1,
-        dps_id: "DPS355030821122233300018100001000000000000001".to_owned(),
-        municipality_ibge: "3550308".to_owned(),
-        issuer_cnpj: TEST_CNPJ.to_owned(),
-        municipal_registration: None,
-        op_simp_nac: "3".to_owned(),
-        reg_ap_trib_sn: Some("1".to_owned()),
-        reg_esp_trib: "0".to_owned(),
-        taker: Some(TakerData {
-            document_kind: "cnpj".to_owned(),
-            document_digits: ALPHANUM_CNPJ.to_owned(),
-            name: "Cliente Alfa".to_owned(),
-            email: None,
-            address: None,
-            personal_use: None,
-        }),
-        national_service_code: "171401".to_owned(),
-        municipal_service_code: None,
-        nbs_code: None,
-        ibscbs: None,
-        public_body_payer: false,
-        service_description: "Servicos".to_owned(),
-        service_gross_cents: 100_000,
-        iss_retained: false,
-        iss_rate_bps: None,
-        irrf_cents: 0,
-        csrf_cents: 0,
-    };
-    assert!(build_dps_xml(&payload).is_err());
-}
-
 fn assert_note_verify_preserves_alphanum_letters() {
-    let dps_id = "DPS355030821122233300018100001000000000000001";
+    let dps_id = "DPS410690221122233300018100001000000000000001";
     let note = FakeNfseProvider::sample_authorized_for_env(
         NfseEnvironment::Homologacao,
         dps_id,
         "10",
         TEST_CNPJ,
         ALPHANUM_CNPJ,
-        100_000,
+        SERVICE_CENTS,
         laravel::now().timestamp(),
     );
     let exp_same = ExpectedNoteIdentity {
         dps_id,
         issuer_cnpj: TEST_CNPJ,
         taker_document_digits: Some(ALPHANUM_CNPJ),
-        service_gross_cents: 100_000,
-        signed_request_xml: None,
+        service_gross_cents: SERVICE_CENTS,
+        signed_request_xml: Some(&note.xml),
     };
     let exp_diff = ExpectedNoteIdentity {
         taker_document_digits: Some("12XYZ34501DE35"),
@@ -262,28 +223,36 @@ fn assert_note_verify_preserves_alphanum_letters() {
     };
     assert!(verify_authorized_note_matches_doc(&note, &exp_same).is_ok());
     assert!(verify_authorized_note_matches_doc(&note, &exp_diff).is_err());
+    // The service value is compared with the request, so a note without one cannot be ours.
+    for request in [None, Some("<DPS><vServ>1000.00</vServ></DPS>")] {
+        let other = ExpectedNoteIdentity {
+            signed_request_xml: request,
+            ..exp_same
+        };
+        assert!(verify_authorized_note_matches_doc(&note, &other).is_err());
+    }
 }
 
 #[laravel::test]
-async fn f2_max_used_dps_number_blocks_reuse_across_environments(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn f2_max_used_dps_number_blocks_reuse_across_environments(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
     nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
 
-    let mut s2 = sao_paulo_simples_settings();
+    let mut s2 = national_settings();
     s2.dps_series = Some("00002".to_owned());
     s2.next_dps_number = Some(1);
     nfse::save_settings(&fx.firm, &fx.admin, s2).await?;
 
-    let mut prod_low = sao_paulo_simples_settings();
+    let mut prod_low = national_settings();
     prod_low.environment = "producao".to_owned();
     prod_low.confirm_production = true;
     prod_low.dps_series = Some("00001".to_owned());
     prod_low.next_dps_number = Some(1);
     assert!(nfse::save_settings(&fx.firm, &fx.admin, prod_low).await.is_err());
 
-    let mut prod_ok = sao_paulo_simples_settings();
+    let mut prod_ok = national_settings();
     prod_ok.environment = "producao".to_owned();
     prod_ok.confirm_production = true;
     prod_ok.dps_series = Some("00001".to_owned());
@@ -296,8 +265,8 @@ async fn f2_max_used_dps_number_blocks_reuse_across_environments(_app: Applicati
 }
 
 #[laravel::test]
-async fn f5_taker_digest_is_app_key_hmac_not_plain_sha256(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn f5_taker_digest_is_app_key_hmac_not_plain_sha256(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     let mut hasher = Sha256::new();
     hasher.update(preview.taker_name.trim().as_bytes());

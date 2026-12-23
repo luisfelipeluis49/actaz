@@ -36,7 +36,7 @@ async fn unanswered_cancellation(fx: &NfseFixture, fake: &FakeNfseProvider) -> l
 
 #[laravel::test]
 async fn a_retry_whose_lookup_fails_stays_pending_and_sends_nothing(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     unanswered_cancellation(&fx, &fake).await?;
     fake.push_cancel_query(Err(NfseTransportError::Timeout));
     let body = json!({ "reason_code": "1", "reason_text": WHY });
@@ -55,8 +55,8 @@ async fn a_retry_whose_lookup_fails_stays_pending_and_sends_nothing(app: Applica
 
 /// Both retries have looked the note up before either of them may send, so they claim the same revision.
 #[laravel::test]
-async fn two_retries_at_the_same_time_send_once(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, guard) = production_firm().await?;
+async fn two_retries_at_the_same_time_send_once(app: Application) -> laravel::Result<()> {
+    let (fx, fake, guard) = production_firm(&app).await?;
     unanswered_cancellation(&fx, &fake).await?;
     drop(guard);
     let in_step = fake.clone().with_cancel_lookups_in_step(2);
@@ -78,8 +78,8 @@ async fn two_retries_at_the_same_time_send_once(_app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn a_refusal_keeps_its_reason_until_it_is_confirmed(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_refusal_keeps_its_reason_until_it_is_confirmed(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     issue(&fx, &fake).await?;
     fake.push_cancel(Ok(CancelNfseOutcome::Rejected {
         code: "E9999".to_owned(),
@@ -110,8 +110,8 @@ fn assert_refusal_is_shown(doc: &NfseDocumentSummary) {
 }
 
 #[laravel::test]
-async fn a_lookup_does_not_start_the_wait_again(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_lookup_does_not_start_the_wait_again(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     unanswered_cancellation(&fx, &fake).await?;
     for _ in 0..2 {
         let doc = look_up(&fx).await?;
@@ -128,8 +128,8 @@ async fn a_lookup_does_not_start_the_wait_again(_app: Application) -> laravel::R
 
 /// The substitute note is valid: a new one would be the second, and a cancelled invoice would hide it.
 #[laravel::test]
-async fn a_replaced_note_allows_only_its_substitute(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_replaced_note_allows_only_its_substitute(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     unanswered_cancellation(&fx, &fake).await?;
     let key = "4".repeat(50);
     fake.push_cancel_query(Ok(QueryCancellationOutcome::Replaced {

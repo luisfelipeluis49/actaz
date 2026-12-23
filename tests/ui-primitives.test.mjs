@@ -315,7 +315,9 @@ await test('Popover: aria-expanded, Escape returns focus, outside click closes',
     assert.equal(panel.getAttribute('role'), 'dialog');
     assert.equal(panel.getAttribute('aria-label'), 'Filtros');
     assert.equal(document.activeElement.textContent, 'Aplicar', 'focus moves into the panel');
-    await act(() => key(document.activeElement, 'Escape'));
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(() => document.activeElement.dispatchEvent(escape));
+    assert.equal(escape.defaultPrevented, true, 'a dialog around it stays open');
     assert.equal(trigger.getAttribute('aria-expanded'), 'false');
     assert.equal(document.activeElement, trigger);
     await act(() => trigger.click());
@@ -323,6 +325,47 @@ await test('Popover: aria-expanded, Escape returns focus, outside click closes',
         document.getElementById('outside').dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true })),
     );
     assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+});
+
+/** jsdom has no layout and no `popover`: a 300 px window, and a panel of 256 x 100 px. */
+function fakeLayout(anchor) {
+    const { prototype } = window.HTMLElement;
+    const size = { width: 256, height: 100 };
+    const root = document.documentElement;
+    const layout = [
+        [prototype, 'showPopover', { value: () => {} }],
+        [prototype, 'offsetWidth', { get: () => size.width }],
+        [prototype, 'offsetHeight', { get: () => size.height }],
+        [prototype, 'getBoundingClientRect', { value: () => anchor }],
+        [root, 'clientWidth', { value: 300 }],
+        [root, 'clientHeight', { value: 300 }],
+    ].map(([target, name, how]) => {
+        const before = Object.getOwnPropertyDescriptor(target, name);
+        Object.defineProperty(target, name, Object.assign(how, { configurable: true }));
+        return () => (before ? Object.defineProperty(target, name, before) : delete target[name]);
+    });
+    return { size, restore: () => layout.forEach((undo) => undo()) };
+}
+
+await test('Popover: a floating panel stays inside the window, also after a scroll while it still grows', async () => {
+    reset();
+    for (const [anchor, left, top] of [
+        [{ left: 250, top: 20, bottom: 40 }, '36px', '48px'],
+        [{ left: 10, top: 250, bottom: 270 }, '10px', '142px'],
+    ]) {
+        const { size, restore } = fakeLayout(anchor);
+        const view = await mount(
+            h(ui.Popover, { label: 'Ajuda', floating: true, trigger: h('button', null, '?') }, 'a'),
+        );
+        await act(() => view.container.querySelector('button').click());
+        const { style } = view.container.querySelector('[role="dialog"]');
+        assert.deepEqual([style.left, style.top], [left, top]);
+        size.width = 34;
+        window.dispatchEvent(new window.Event('scroll'));
+        assert.deepEqual([style.left, style.top], [left, top]);
+        await view.unmount();
+        restore();
+    }
 });
 
 await test('Button: type=button by default and an announced, inert loading state', async () => {

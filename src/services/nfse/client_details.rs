@@ -1,4 +1,5 @@
-//! Client data some cities ask for beyond name and CPF/CNPJ: address and personal use (#439, ADR 0086).
+//! Client data an authority may ask for beyond name and CPF/CNPJ: address, personal use, and the level of a
+//! public-law body (#439, #459, ADR 0086).
 //!
 //! Kept beside the client's document in `finance_contact_documents`. The address is encrypted as one JSON
 //! value; nothing searches it.
@@ -129,19 +130,26 @@ impl ClientAddress {
     }
 }
 
-/// Address and personal-use answer as stored; both may be missing.
+/// The stored answers; each may be missing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ClientDetails {
     pub address: Option<ClientAddress>,
     pub personal_use: Option<bool>,
+    /// `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city (`tpEnteGov`).
+    pub public_body_level: Option<String>,
 }
 
 impl ClientDetails {
     /// Reads the stored columns. An unreadable address counts as missing, so the user fills it in again.
-    pub(super) fn from_columns(address: Option<Encrypted<String>>, personal_use: Option<bool>) -> Self {
+    pub(super) fn from_columns(
+        address: Option<Encrypted<String>>,
+        personal_use: Option<bool>,
+        public_body_level: Option<String>,
+    ) -> Self {
         Self {
             address: address.and_then(|raw| serde_json::from_str(raw.as_str()).ok()),
             personal_use,
+            public_body_level,
         }
     }
 }
@@ -152,14 +160,14 @@ pub async fn save_client_details(
     firm_id: i64,
     contact_id: i64,
     actor_id: i64,
-    address: Option<ClientAddress>,
-    personal_use: Option<bool>,
+    details: ClientDetails,
 ) -> laravel::Result<()> {
-    let address = address
-        .map(ClientAddress::normalized)
-        .transpose()?
-        .filter(|a| !a.is_blank());
-    if address.is_none() && personal_use.is_none() {
+    let ClientDetails {
+        address,
+        personal_use,
+        public_body_level,
+    } = checked_details(details)?;
+    if address.is_none() && personal_use.is_none() && public_body_level.is_none() {
         return Ok(());
     }
     let encrypted = match &address {
@@ -169,7 +177,8 @@ pub async fn save_client_details(
     let updated = db::query!(
         "UPDATE finance_contact_documents
          SET address_encrypted = COALESCE({encrypted}, address_encrypted),
-             personal_use = COALESCE({personal_use}, personal_use), updated_at = NOW()
+             personal_use = COALESCE({personal_use}, personal_use),
+             public_body_level = COALESCE({public_body_level}, public_body_level), updated_at = NOW()
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
     )
     .update()
@@ -177,13 +186,47 @@ pub async fn save_client_details(
     if updated == 0 {
         return Err(invalid("document", "Informe primeiro o CPF ou CNPJ do cliente."));
     }
+    // Which answers changed, never the answers themselves.
+    let answered = json!({
+        "address": address.is_some(),
+        "personal_use": personal_use.is_some(),
+        "public_body_level": public_body_level.is_some(),
+    });
+    record_client_update(firm_id, contact_id, actor_id, answered).await
+}
+
+fn checked_details(details: ClientDetails) -> laravel::Result<ClientDetails> {
+    if details
+        .public_body_level
+        .as_deref()
+        .is_some_and(|level| !matches!(level, "0" | "1" | "2" | "3" | "4"))
+    {
+        return Err(invalid(
+            "public_body_level",
+            "Responda se o cliente é um órgão público e de qual ente.",
+        ));
+    }
+    let address = details
+        .address
+        .map(ClientAddress::normalized)
+        .transpose()?
+        .filter(|a| !a.is_blank());
+    Ok(ClientDetails { address, ..details })
+}
+
+async fn record_client_update(
+    firm_id: i64,
+    contact_id: i64,
+    actor_id: i64,
+    answered: serde_json::Value,
+) -> laravel::Result<()> {
     record_activity(
         Some(firm_id),
         Some(actor_id),
         "finance.nfse.client_details_updated",
         Some("Contact"),
         Some(contact_id),
-        json!({ "address": address.is_some(), "personal_use": personal_use.is_some() }),
+        answered,
     )
     .await?;
     Ok(())
@@ -192,17 +235,23 @@ pub async fn save_client_details(
 /// The stored details for the client's own data export (LGPD).
 pub async fn export_client_details(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ClientDetails>> {
     let row = db::query!(
-        "SELECT address_encrypted, personal_use FROM finance_contact_documents
+        "SELECT address_encrypted, personal_use, public_body_level FROM finance_contact_documents
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-           AND (address_encrypted IS NOT NULL OR personal_use IS NOT NULL)"
+           AND (address_encrypted IS NOT NULL OR personal_use IS NOT NULL OR public_body_level IS NOT NULL)"
     )
-    .select_one_as::<(Option<Encrypted<String>>, Option<bool>)>()
+    .select_one_as::<(Option<Encrypted<String>>, Option<bool>, Option<String>)>()
     .await?;
-    Ok(row.map(|(address, personal_use)| ClientDetails::from_columns(address, personal_use)))
+    Ok(row.map(|(address, personal_use, level)| ClientDetails::from_columns(address, personal_use, level)))
 }
 
 /// Row used to rebuild the client inside a transaction.
-pub(super) type ClientRow = (String, Encrypted<String>, Option<Encrypted<String>>, Option<bool>);
+pub(super) type ClientRow = (
+    String,
+    Encrypted<String>,
+    Option<Encrypted<String>>,
+    Option<bool>,
+    Option<String>,
+);
 
 pub(super) async fn client_row_tx(
     tx: &mut Transaction<'_>,
@@ -210,7 +259,7 @@ pub(super) async fn client_row_tx(
     contact_id: i64,
 ) -> laravel::Result<Option<ClientRow>> {
     tx.query(
-        "SELECT document_kind, document_encrypted, address_encrypted, personal_use
+        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level
          FROM finance_contact_documents WHERE firm_id = $1 AND contact_id = $2",
     )
     .bind(firm_id)

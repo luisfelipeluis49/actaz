@@ -9,13 +9,11 @@ use app::services::nfse::{
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use super::lifecycle_and_http::{
-    TAKER_CNPJ, TEST_CNPJ, current_confirmation, sao_paulo_simples_settings,
-    setup_sao_paulo_simples_firm_and_emitted_invoice,
-};
+use super::fixtures::{national_fixture, national_settings};
+use super::lifecycle_and_http::{TAKER_CNPJ, TEST_CNPJ, current_confirmation};
 
 async fn enable_production(firm: &app::models::Firm, admin: &app::models::User) -> laravel::Result<()> {
-    let mut prod = sao_paulo_simples_settings();
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     nfse::save_settings(firm, admin, prod).await?;
@@ -23,8 +21,8 @@ async fn enable_production(firm: &app::models::Firm, admin: &app::models::User) 
 }
 
 #[laravel::test]
-async fn e0014_on_resend_transitions_to_incerta_and_recovers_single_note(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn e0014_on_resend_transitions_to_incerta_and_recovers_single_note(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_production(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -60,9 +58,9 @@ async fn e0014_on_resend_transitions_to_incerta_and_recovers_single_note(_app: A
 
 #[laravel::test]
 async fn recovered_note_with_mismatched_identity_is_refused_with_conflito_nota(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_production(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -93,8 +91,8 @@ async fn recovered_note_with_mismatched_identity_is_refused_with_conflito_nota(
 }
 
 #[laravel::test]
-async fn manual_recorded_nsfe_blocks_preview_and_claim_in_production(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn manual_recorded_nsfe_blocks_preview_and_claim_in_production(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     enable_production(&fx.firm, &fx.admin).await?;
     invoicing::update_nsfe(
         fx.firm.id,
@@ -108,7 +106,7 @@ async fn manual_recorded_nsfe_blocks_preview_and_claim_in_production(_app: Appli
 
     let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     assert!(!preview.can_issue, "B2: preview must block when manual NFS-e exists");
-    let confirm = super::lifecycle_and_http::confirm_from_preview(&preview);
+    let confirm = super::fixtures::confirm_from_preview(&preview);
     let fake = FakeNfseProvider::new();
     let res = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await;
     assert!(res.is_err(), "B2: claim must refuse when manual NFS-e exists");
@@ -123,6 +121,11 @@ async fn invoice_nsfe_number(invoice_id: i64) -> laravel::Result<Option<String>>
         .flatten())
 }
 
+/// The part of a request that the answer is compared with: the service value of `sample_authorized`.
+const SENT_REQUEST: &str =
+    "<DPS><infDPS><valores><vServPrest><vServ>909.30</vServ></vServPrest></valores></infDPS></DPS>";
+
+/// Every attempt that left ActaZ keeps the request it sent.
 pub(super) async fn insert_stale_doc(
     firm_id: i64,
     invoice_id: i64,
@@ -132,13 +135,17 @@ pub(super) async fn insert_stale_doc(
     dps_id: &str,
 ) -> laravel::Result<()> {
     let enc_taker = laravel::crypt::encrypt_string(TAKER_CNPJ)?;
+    let sent = match status {
+        "preparada" => None,
+        _ => Some(laravel::crypt::encrypt_string(SENT_REQUEST)?),
+    };
     db::query!(
         "INSERT INTO nfse_documents (
             firm_id, invoice_id, provider, environment, status, dps_series, dps_number, dps_id,
-            issuer_cnpj, taker_document_encrypted, service_gross_cents, created_at, updated_at
+            issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted, created_at, updated_at
          ) VALUES (
             {firm_id}, {invoice_id}, 'sefin_nacional', {env}, {status}, '00001', {num}, {dps_id},
-            {TEST_CNPJ}, {enc_taker}, 100000, NOW() - interval '5 minutes', NOW() - interval '5 minutes'
+            {TEST_CNPJ}, {enc_taker}, 100000, {sent}, NOW() - interval '5 minutes', NOW() - interval '5 minutes'
          )"
     )
     .insert()
@@ -148,9 +155,9 @@ pub(super) async fn insert_stale_doc(
 
 #[laravel::test]
 async fn cancel_then_reissue_in_production_updates_invoice_mirror_and_preserves_history(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     enable_production(&fx.firm, &fx.admin).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
@@ -189,7 +196,7 @@ async fn cancel_then_reissue_in_production_updates_invoice_mirror_and_preserves_
 async fn test_environment_note_leaves_invoice_untouched_and_does_not_block_production(
     app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
     let confirm_hom = current_confirmation(fx.firm.id, fx.invoice_id).await?;
@@ -227,12 +234,12 @@ async fn test_environment_note_leaves_invoice_untouched_and_does_not_block_produ
 
 #[laravel::test]
 async fn stale_enviando_auto_promotes_to_incerta_and_stale_preparada_resumes_same_dps(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
-    let dps_id = "DPS355030821122233300018100001000000000000077";
+    let dps_id = "DPS410690221122233300018100001000000000000077";
 
     insert_stale_doc(fx.firm.id, fx.invoice_id, "homologacao", "enviando", 77, dps_id).await?;
     let recovered = FakeNfseProvider::sample_authorized(dps_id, "20260077", laravel::now().timestamp());
@@ -243,12 +250,12 @@ async fn stale_enviando_auto_promotes_to_incerta_and_stale_preparada_resumes_sam
         "B5: stale enviando must recover via lookup"
     );
 
-    let mut prod = sao_paulo_simples_settings();
+    let mut prod = national_settings();
     prod.environment = "producao".to_owned();
     prod.confirm_production = true;
     prod.next_dps_number = Some(78);
     nfse::save_settings(&fx.firm, &fx.admin, prod).await?;
-    let prep_id = "DPS355030821122233300018100001000000000000088";
+    let prep_id = "DPS410690221122233300018100001000000000000088";
     insert_stale_doc(fx.firm.id, fx.invoice_id, "producao", "preparada", 88, prep_id).await?;
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
     let resumed = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
@@ -258,9 +265,9 @@ async fn stale_enviando_auto_promotes_to_incerta_and_stale_preparada_resumes_sam
 }
 
 #[laravel::test]
-async fn summary_marks_only_abandoned_inflight_rows_as_stale(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
-    let dps_id = "DPS355030821122233300018100001000000000000091";
+async fn summary_marks_only_abandoned_inflight_rows_as_stale(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
+    let dps_id = "DPS410690221122233300018100001000000000000091";
     insert_stale_doc(fx.firm.id, fx.invoice_id, "homologacao", "preparada", 91, dps_id).await?;
     for status in ["preparada", "enviando"] {
         for (age_secs, expected) in [(0_i64, false), (121, true)] {
@@ -282,8 +289,8 @@ async fn summary_marks_only_abandoned_inflight_rows_as_stale(_app: Application) 
 }
 
 #[laravel::test]
-async fn two_concurrent_issue_clicks_produce_at_most_one_emission(_app: Application) -> laravel::Result<()> {
-    let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn two_concurrent_issue_clicks_produce_at_most_one_emission(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::new();
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
 

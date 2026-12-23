@@ -8,6 +8,8 @@ mod custody_store;
 pub mod danfse;
 pub mod errors;
 pub mod fake;
+mod fee_notice;
+pub mod fee_split;
 pub mod issuance;
 mod issuance_actions;
 mod issuance_cancel;
@@ -24,6 +26,8 @@ mod issuance_queries;
 mod issuance_store;
 mod issuance_unsettled;
 pub mod lifecycle;
+pub mod national_fields;
+mod national_lines;
 mod national_rules;
 pub mod note_verify;
 pub mod preview;
@@ -38,15 +42,20 @@ mod settings_store;
 mod settings_validation;
 mod state_notes;
 mod tax_checks;
+pub mod tax_rates;
+mod tax_rules;
 mod wire;
 pub mod xml;
+mod xml_dps;
+mod xml_text;
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 pub use client_details::{ClientAddress, ClientDetails, export_client_details, save_client_details};
 pub use contract::{
-    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
+    StateText, WithheldTaxes,
 };
 pub use custody::{
     EnrollFirmCertInput, FirmCertificateSummary, MAX_FIRM_PFX_BYTES, active_certificate_summary, enroll_firm_ecnpj,
@@ -55,6 +64,8 @@ pub use custody::{
 pub use danfse::{DanfseView, build_danfse_pdf_document};
 pub use errors::PlainRejection;
 pub use fake::FakeNfseProvider;
+pub use fee_notice::{FeeTaxNotice, fee_tax_notice};
+pub use fee_split::{FeeSplit, SplitRules, split_fee};
 pub use issuance::{PreviewConfirmation, issue_for_invoice};
 pub use issuance_actions::{reconcile_uncertain, reconcile_uncertain_for};
 pub use issuance_cancel_request::{CancellationOutcome, cancel_authorized, request_cancellation};
@@ -65,6 +76,7 @@ pub use lifecycle::{
     ManualRecord, SeenNote, end_with_manual_record_tx, ensure_invoice_cancellable_tx, ensure_manual_nsfe_allowed_tx,
     pseudonymize_member_in, rotate_encrypted_fields, scrub_contact_on_erasure,
 };
+pub use national_fields::{ApproximateTaxes, GovernmentPurchase, NationalFields, PublicSale};
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, latest_documents_by_invoice,
     latest_test_documents_by_invoice, preview_for_invoice, printable_document_for_invoice,
@@ -79,6 +91,7 @@ pub use routing::{
 pub use sao_paulo::SaoPauloNfseProvider;
 pub use sefin::SefinNacionalProvider;
 pub use settings::{FirmNfseSettings, MunicipalTaxSettings, UpdateNfseSettingsInput, get_settings, save_settings};
+pub use tax_rules::{TaxRules, TaxRulesInput};
 
 /// `SaoPauloNfseProvider` is built. Real notes still wait for `NFSE_PRODUCTION_RELEASED`.
 pub const SAO_PAULO_PROVIDER_AVAILABLE: bool = true;

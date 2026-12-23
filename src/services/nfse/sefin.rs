@@ -1,4 +1,4 @@
-//! Sistema Nacional NFS-e (Sefin Nacional v1.01) REST + mTLS provider implementation (#439, ADR 0086).
+//! Sistema Nacional NFS-e (Sefin Nacional, layout 1.02) REST + mTLS provider implementation (#439, #459, ADR 0086).
 
 use std::time::Duration;
 
@@ -8,12 +8,17 @@ use serde_json::json;
 use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
 use crate::services::pdf::Document;
 
-use super::contract::{EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText};
+use super::contract::{
+    ClientQuestions, EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+};
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
+use super::fee_split::FeeSplit;
+use super::national_fields::{national_questions, national_split};
+use super::national_lines::national_preview_lines;
 use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
 use super::note_verify::{
-    ExpectedNoteIdentity, extract_issued_on_date_from_xml, parse_danfse_from_authorized_xml,
+    ExpectedNoteIdentity, extract_issued_on_date_from_xml, national_note_total, parse_danfse_from_authorized_xml,
     verify_authorized_note_matches_doc,
 };
 use super::provider::{
@@ -33,8 +38,11 @@ use super::xml::{
     gzip_base64_encode,
 };
 
+/// Restricted production has one address, and its published schema is 1.02.
 pub const SEFIN_HOMOLOGACAO_BASE_URL: &str = "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional";
-pub const SEFIN_PRODUCAO_BASE_URL: &str = "https://sefin.nfse.gov.br/SefinNacional";
+/// Production receives layout 1.02 at `/v2`; `/SefinNacional` is the old layout 1.01. The contributor manual only
+/// describes the paths under the old address, so their use under `/v2` is still unproven (ADR 0086).
+pub const SEFIN_PRODUCAO_BASE_URL: &str = "https://sefin.nfse.gov.br/v2";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Sefin Nacional API client (REST/JSON over rustls mTLS).
@@ -117,12 +125,16 @@ impl NfseProvider for SefinNacionalProvider {
         national_emission_issues(check)
     }
 
-    fn preview_lines(&self, _check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
-        Vec::new()
+    fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
+        national_preview_lines(check)
     }
 
-    fn asks_client_details(&self) -> bool {
-        false
+    fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit> {
+        national_split(check)
+    }
+
+    fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
+        national_questions(check)
     }
 
     fn is_duplicate_rejection_code(&self, code: &str) -> bool {
@@ -139,6 +151,10 @@ impl NfseProvider for SefinNacionalProvider {
 
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
         extract_issued_on_date_from_xml(xml)
+    }
+
+    fn note_total_cents(&self, xml: &str) -> Option<i64> {
+        national_note_total(xml)
     }
 
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {

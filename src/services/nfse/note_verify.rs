@@ -4,11 +4,11 @@ use roxmltree::{Document, Node};
 
 pub use super::contract::ExpectedNoteIdentity;
 use super::contract::PrintableSource;
-use super::danfse::DanfseView;
+use super::danfse::{DanfseView, NoteAmounts};
 use super::provider::{AuthorizedNote, NfseEnvironment};
 
 /// Verifies that an authorized note returned by the provider actually belongs to our claimed DPS,
-/// issuer, taker, and gross amount before adopting it (prevents adopting another system's note, B1).
+/// issuer, taker, and service amount before adopting it (prevents adopting another system's note, B1).
 pub fn verify_authorized_note_matches_doc(
     note: &AuthorizedNote,
     expected: &ExpectedNoteIdentity<'_>,
@@ -19,8 +19,7 @@ pub fn verify_authorized_note_matches_doc(
     if let Some(taker_doc) = expected.taker_document_digits {
         verify_taker_doc(&doc, taker_doc)?;
     }
-    verify_service_amount(&doc, expected.service_gross_cents)?;
-    Ok(())
+    verify_service_amount(&doc, expected.signed_request_xml)
 }
 
 fn verify_dps_id(doc: &Document<'_>, expected_dps_id: &str) -> Result<(), String> {
@@ -59,14 +58,41 @@ fn verify_taker_doc(doc: &Document<'_>, expected_doc: &str) -> Result<(), String
     }
 }
 
-fn verify_service_amount(doc: &Document<'_>, expected_cents: i64) -> Result<(), String> {
-    let found = first_tag_text(doc, "vServ").and_then(|v| parse_decimal_cents(&v));
-    match found {
-        Some(cents) if cents == expected_cents => Ok(()),
+/// The service value is the fee without CBS and IBS, so it is compared with the request that was sent and not with the
+/// invoice.
+fn verify_service_amount(doc: &Document<'_>, request: Option<&str>) -> Result<(), String> {
+    let service_value = |doc: &Document<'_>| first_tag_text(doc, "vServ").and_then(|v| parse_decimal_cents(&v));
+    let sent = request
+        .and_then(|xml| Document::parse(xml).ok())
+        .and_then(|request| service_value(&request));
+    match (service_value(doc), sent) {
+        (Some(found), Some(sent)) if found == sent => Ok(()),
         _ => Err(mismatch_msg(
-            "o valor dos serviços na nota encontrada diverge da fatura",
+            "o valor dos serviços na nota encontrada diverge do valor enviado",
         )),
     }
+}
+
+/// CBS and IBS totals of a national note. A group that is not there adds nothing to the note.
+fn consumption_taxes(doc: &Document<'_>) -> (i64, i64) {
+    let total = |group: &str, tag: &str| {
+        doc.descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "totCIBS")
+            .and_then(|totals| totals.children().find(|n| n.tag_name().name() == group))
+            .and_then(|group| find_child_text(group, tag))
+            .and_then(|v| parse_decimal_cents(&v))
+            .unwrap_or(0)
+    };
+    (total("gCBS", "vCBS"), total("gIBS", "vIBSTot"))
+}
+
+/// What the client pays before withholdings: service value, CBS and IBS as the national system calculated them.
+/// `vTotNF` is not used, because it is net of the withheld taxes.
+pub(super) fn national_note_total(xml: &str) -> Option<i64> {
+    let doc = Document::parse(xml).ok()?;
+    let service = first_tag_text(&doc, "vServ").and_then(|v| parse_decimal_cents(&v))?;
+    let (cbs, ibs) = consumption_taxes(&doc);
+    Some(service + cbs + ibs)
 }
 
 fn mismatch_msg(detail: &str) -> String {
@@ -80,25 +106,21 @@ fn mismatch_msg(detail: &str) -> String {
 pub fn parse_danfse_from_authorized_xml(source: &PrintableSource<'_>) -> Result<DanfseView, String> {
     let xml_doc =
         Document::parse(source.xml).map_err(|_| "XML autorizado inválido para geração do DANFSe".to_owned())?;
-    let gross_cents = first_tag_text(&xml_doc, "vServ")
+    let service_cents = first_tag_text(&xml_doc, "vServ")
         .and_then(|v| parse_decimal_cents(&v))
         .ok_or_else(|| "XML autorizado sem valor dos serviços (<vServ>)".to_owned())?;
     let irrf_cents = first_tag_text(&xml_doc, "vRetIRRF")
         .and_then(|v| parse_decimal_cents(&v))
         .unwrap_or(0);
-    let csrf_cents = first_tag_text(&xml_doc, "vRetCSLL")
-        .and_then(|v| parse_decimal_cents(&v))
-        .unwrap_or(0);
-    let iss_cents = extract_retained_iss_cents(&xml_doc);
-    let net_cents = first_tag_text(&xml_doc, "vLiq")
-        .and_then(|v| parse_decimal_cents(&v))
-        .unwrap_or(gross_cents - irrf_cents - csrf_cents - iss_cents);
-
-    Ok(assemble_xml_danfse_view(
-        &xml_doc,
-        source,
-        (gross_cents, iss_cents, irrf_cents, csrf_cents, net_cents),
-    ))
+    let (cbs_cents, ibs_cents) = consumption_taxes(&xml_doc);
+    let amounts = NoteAmounts {
+        service_cents,
+        cbs_cents,
+        ibs_cents,
+        iss_cents: extract_retained_iss_cents(&xml_doc),
+        irrf_cents,
+    };
+    Ok(assemble_xml_danfse_view(&xml_doc, source, amounts))
 }
 
 fn extract_xml_issuer_fields(xml_doc: &Document<'_>, fallback_issuer_name: &str) -> (String, String, Option<String>) {
@@ -141,11 +163,7 @@ fn extract_xml_meta(xml_doc: &Document<'_>, source: &PrintableSource<'_>) -> Xml
     }
 }
 
-fn assemble_xml_danfse_view(
-    xml_doc: &Document<'_>,
-    source: &PrintableSource<'_>,
-    amounts: (i64, i64, i64, i64, i64),
-) -> DanfseView {
+fn assemble_xml_danfse_view(xml_doc: &Document<'_>, source: &PrintableSource<'_>, amounts: NoteAmounts) -> DanfseView {
     let meta = extract_xml_meta(xml_doc, source);
     let (issuer_name, issuer_cnpj, issuer_im) = extract_xml_issuer_fields(xml_doc, source.fallback_issuer_name);
     DanfseView {
@@ -164,13 +182,21 @@ fn assemble_xml_danfse_view(
         taker_document: format_xml_taker_doc(xml_doc),
         service_code: meta.service_code,
         service_description: first_tag_text(xml_doc, "xDescServ").unwrap_or_default(),
-        gross_cents: amounts.0,
-        iss_cents: amounts.1,
-        irrf_cents: amounts.2,
-        csrf_cents: amounts.3,
-        net_cents: amounts.4,
+        amounts,
         tax_regime_label: regime_label_from_xml(meta.op_simp.as_deref(), &meta.reg_esp),
         iss_fixo: meta.reg_esp == "6",
+        total_taxes: total_taxes_text(xml_doc),
+    }
+}
+
+/// The percentages written in the note, with a comma for the decimals.
+fn total_taxes_text(xml_doc: &Document<'_>) -> String {
+    let percent = |tag: &str| first_tag_text(xml_doc, tag).map(|raw| format!("{}%", raw.replace('.', ",")));
+    match (percent("pTotTribFed"), percent("pTotTribEst"), percent("pTotTribMun")) {
+        (Some(federal), Some(state), Some(city)) => {
+            format!("federais {federal}, estaduais {state}, municipais {city}.")
+        }
+        _ => "não informados na nota.".to_owned(),
     }
 }
 
@@ -241,6 +267,11 @@ fn child_text_under(doc: &Document<'_>, parent_tag: &str, child_tag: &str) -> Op
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == parent_tag)?;
     find_child_text(parent, child_tag)
+}
+
+/// The text of `tag` directly under `parent`, of a request or of a note.
+pub(super) fn tag_text_under(xml: &str, parent: &str, tag: &str) -> Option<String> {
+    child_text_under(&Document::parse(xml).ok()?, parent, tag)
 }
 
 fn find_child_text(parent: Node<'_, '_>, tag: &str) -> Option<String> {

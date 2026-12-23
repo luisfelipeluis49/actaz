@@ -28,9 +28,11 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
+    StateText,
 };
 use super::errors::PlainRejection;
+use super::fee_split::FeeSplit;
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
@@ -277,8 +279,16 @@ impl NfseProvider for SaoPauloNfseProvider {
         rules::preview_lines(check)
     }
 
-    fn asks_client_details(&self) -> bool {
-        true
+    fn fee_split(&self, _check: &EmissionCheck<'_>) -> Option<FeeSplit> {
+        None
+    }
+
+    fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
+        ClientQuestions {
+            address: check.taker.is_some_and(|taker| taker.document_kind == "cnpj"),
+            personal_use: true,
+            ..ClientQuestions::default()
+        }
     }
 
     /// Codes about a repeated RPS are never reported as a refusal here; they arrive as unclear.
@@ -296,6 +306,10 @@ impl NfseProvider for SaoPauloNfseProvider {
 
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {
         note::issued_on_date(xml)
+    }
+
+    fn note_total_cents(&self, _xml: &str) -> Option<i64> {
+        None
     }
 
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {

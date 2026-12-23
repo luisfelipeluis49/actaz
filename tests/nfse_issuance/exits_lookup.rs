@@ -11,6 +11,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 use super::exits::{REASON, current, five_minutes_later, issue, look_up, post, production_firm};
+use super::fixtures::{SERVICE_CENTS, national_fixture};
 use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, TEST_CNPJ, seeded_firm_and_admin};
 use super::recheck_high::create_non_admin_member;
 
@@ -37,12 +38,12 @@ pub(super) fn note(dps_id: &str, amount: i64, issued: Option<&str>) -> nfse::Aut
 
 #[laravel::test]
 async fn a_note_that_was_not_found_is_found_by_a_later_lookup(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     issue(&fx, &fake).await?;
     let doc = look_up(&fx).await?;
     assert_eq!(doc.status, "nao_localizada");
-    let found = note(&doc.dps_id, 100_000, Some("2026-12-22T10:00:00-03:00"));
+    let found = note(&doc.dps_id, SERVICE_CENTS, Some("2026-12-22T10:00:00-03:00"));
     fake.push_query(Ok(QueryDpsOutcome::Found(found)));
     let body = json!({ "document_id": doc.id });
     post(&app, &fx, &fx.admin, "consulta", body).await.assert_redirect();
@@ -56,8 +57,8 @@ async fn a_note_that_was_not_found_is_found_by_a_later_lookup(app: Application) 
 }
 
 #[laravel::test]
-async fn a_later_unclear_answer_takes_the_way_out_back(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_later_unclear_answer_takes_the_way_out_back(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     issue(&fx, &fake).await?;
     five_minutes_later(fx.invoice_id).await?;
@@ -76,11 +77,11 @@ async fn a_later_unclear_answer_takes_the_way_out_back(_app: Application) -> lar
 
 /// The stored XML may be unreadable, so the note is fetched again; not finding it explains nothing.
 #[laravel::test]
-async fn a_conflict_can_be_looked_up_again(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_conflict_can_be_looked_up_again(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     let sent = issue(&fx, &fake).await?;
-    let mut broken = note(&sent.dps_id, 100_000, None);
+    let mut broken = note(&sent.dps_id, SERVICE_CENTS, None);
     broken.xml = "<NFSe><broken".to_owned();
     fake.push_query(Ok(QueryDpsOutcome::Found(broken)));
     let conflict = look_up(&fx).await?;
@@ -90,7 +91,7 @@ async fn a_conflict_can_be_looked_up_again(_app: Application) -> laravel::Result
         (still.status.as_str(), still.rejection_code.as_deref()),
         ("incerta", Some("CONFLITO_NOTA"))
     );
-    let readable = note(&sent.dps_id, 100_000, Some("2026-12-22T10:00:00-03:00"));
+    let readable = note(&sent.dps_id, SERVICE_CENTS, Some("2026-12-22T10:00:00-03:00"));
     fake.push_query(Ok(QueryDpsOutcome::Found(readable)));
     assert_eq!(look_up(&fx).await?.status, "autorizada");
     Ok(())
@@ -103,7 +104,7 @@ pub(super) fn stopped_before_sending() -> Result<EmitDpsOutcome, NfseTransportEr
 
 #[laravel::test]
 async fn an_attempt_that_never_left_says_so_and_is_closed_with_a_reason(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(stopped_before_sending());
     let doc = issue(&fx, &fake).await?;
     assert_nothing_sent(&doc);
@@ -135,7 +136,7 @@ fn assert_nothing_sent(doc: &NfseDocumentSummary) {
 /// The first request left, so a resend that stops early changes nothing about it.
 #[laravel::test]
 async fn a_resend_that_stops_early_is_not_an_attempt_that_never_left(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     issue(&fx, &fake).await?;
     five_minutes_later(fx.invoice_id).await?;
@@ -154,11 +155,11 @@ async fn a_resend_that_stops_early_is_not_an_attempt_that_never_left(app: Applic
 
 /// `ontem` stands for any unreadable `dhProc`.
 #[laravel::test]
-async fn an_unreadable_processing_date_falls_back_to_the_emission_date(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn an_unreadable_processing_date_falls_back_to_the_emission_date(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     fake.push_emit(Err(NfseTransportError::Timeout));
     let sent = issue(&fx, &fake).await?;
-    let mut found = note(&sent.dps_id, 100_000, Some("ontem"));
+    let mut found = note(&sent.dps_id, SERVICE_CENTS, Some("ontem"));
     let emission = "<dhEmi>2026-12-21T23:30:00-04:00</dhEmi><tpAmb>";
     found.xml = found.xml.replacen("<tpAmb>", emission, 1);
     fake.push_query(Ok(QueryDpsOutcome::Found(found)));
@@ -190,15 +191,17 @@ async fn day(offset: i32) -> laravel::Result<String> {
 async fn note_without_date(fx: &NfseFixture, fake: &FakeNfseProvider) -> laravel::Result<NfseDocumentSummary> {
     fake.push_emit(Err(NfseTransportError::Timeout));
     let sent = issue(fx, fake).await?;
-    fake.push_query(Ok(QueryDpsOutcome::Found(note(&sent.dps_id, 100_000, None))));
+    fake.push_query(Ok(QueryDpsOutcome::Found(note(&sent.dps_id, SERVICE_CENTS, None))));
     look_up(fx).await
 }
 
 #[laravel::test]
 async fn an_administrator_types_the_date_that_the_xml_does_not_have(app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+    let (fx, fake, _guard) = production_firm(&app).await?;
     let doc = note_without_date(&fx, &fake).await?;
     assert_eq!(doc.rejection_code.as_deref(), Some("DATA_EMISSAO_AUSENTE"));
+    // The document is dated by the database, which follows the real clock.
+    app.travel_back();
     let today = day(0).await?;
     let with = |date: &str| json!({ "document_id": doc.id, "issued_on": date });
     let (_, stranger) = seeded_firm_and_admin().await?;
@@ -233,11 +236,12 @@ async fn an_administrator_types_the_date_that_the_xml_does_not_have(app: Applica
 }
 
 #[laravel::test]
-async fn a_typed_date_never_replaces_the_one_in_the_xml(_app: Application) -> laravel::Result<()> {
-    let (fx, fake, _guard) = production_firm().await?;
+async fn a_typed_date_never_replaces_the_one_in_the_xml(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
     let doc = note_without_date(&fx, &fake).await?;
+    app.travel_back();
     let (today, yesterday) = (day(0).await?, day(-1).await?);
-    let dated = note(&doc.dps_id, 100_000, Some(&format!("{yesterday}T10:00:00-03:00")));
+    let dated = note(&doc.dps_id, SERVICE_CENTS, Some(&format!("{yesterday}T10:00:00-03:00")));
     let stored = laravel::crypt::encrypt_string(&dated.xml)?;
     db::query!("UPDATE nfse_documents SET authorized_xml_encrypted = {stored} WHERE id = {doc.id}")
         .update()
@@ -257,8 +261,8 @@ async fn a_typed_date_never_replaces_the_one_in_the_xml(_app: Application) -> la
 
 /// A test mode that only validates keeps nothing, so "not found" would say something that did not happen.
 #[laravel::test]
-async fn a_lookup_in_a_test_mode_without_notes_says_what_it_is(_app: Application) -> laravel::Result<()> {
-    let fx = super::lifecycle_and_http::setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
+async fn a_lookup_in_a_test_mode_without_notes_says_what_it_is(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
     let fake = FakeNfseProvider::validate_only("sefin_nacional");
     let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(fake.clone()));
     fake.push_emit(Err(NfseTransportError::Timeout));

@@ -2,8 +2,22 @@
 //! (#439, ADR 0086). Used by `SefinNacionalProvider` and by the offline fake.
 
 use super::contract::{EmissionCheck, ProviderTexts, SettingsIssue, StateText};
+use super::national_fields::{
+    FIRST_NOTE_DATE, is_outside_simples, is_simples, national_fields, needs_address, sends_ibscbs, usable_iss_rate,
+};
 use super::settings::FirmNfseSettings;
-use super::xml::is_numeric_cnpj;
+use super::tax_rates::rates_on;
+use super::tax_rules::usable_reduction_bps;
+use super::xml::TakerData;
+
+/// `TSNumeroEndereco` and `TSBairro` of the official schema.
+const MAX_SHORT_ADDRESS: usize = 60;
+
+const BEFORE_FIRST_NOTE: &str = "O ActaZ emite notas nacionais só para serviços a partir de 01/01/2027. Emita esta nota no sistema usado até então e registre-a manualmente na fatura.";
+
+// TODO(legal): from 2027 a Simples firm sends cAtvSN and regApIBSCBSSN (NT 009, item 2.4). Release 4 of the layout,
+// which carries both, had no published schema on 2026-12-23. The answer of the firm is stored already.
+const SIMPLES_WAITS: &str = "O ActaZ ainda não emite notas de escritórios do Simples Nacional: o governo não publicou o layout com os campos de IBS e CBS do Simples, obrigatórios a partir de 01/01/2027. Emita no portal da NFS-e e registre a nota manualmente.";
 
 pub(super) const NATIONAL_TEXTS: ProviderTexts = ProviderTexts {
     duplicate_document: "A autoridade informou que este identificador já existe. Consulte o resultado para recuperar a nota.",
@@ -32,57 +46,112 @@ pub(super) fn national_settings_issues(_settings: &FirmNfseSettings) -> Vec<Sett
     Vec::new()
 }
 
+/// A stored request goes again as it was signed, so no rule about its contents applies to it.
 pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String> {
-    let mut issues = Vec::new();
-    check_numeric_tax_ids(check, &mut issues);
-    if check
-        .settings
-        .national_service_code
-        .as_deref()
-        .is_none_or(str::is_empty)
-    {
-        issues.push("Informe o código de tributação nacional (6 dígitos) nas configurações de NFS-e.".to_owned());
+    if check.resends_stored_request {
+        return Vec::new();
     }
-    check_non_simples_ibscbs(check, &mut issues);
+    if check.competence_date < FIRST_NOTE_DATE || check.issue_date < FIRST_NOTE_DATE {
+        return vec![BEFORE_FIRST_NOTE.to_owned()];
+    }
+    if is_simples(check) {
+        return vec![SIMPLES_WAITS.to_owned()];
+    }
+    if !is_outside_simples(check) {
+        return vec!["Informe nas configurações de NFS-e se o escritório está no Simples Nacional.".to_owned()];
+    }
+    let mut issues = Vec::new();
+    settings_answers(check, &mut issues);
+    fee_split_answers(check, &mut issues);
+    client_answers(check, &mut issues);
+    address_issues(check, &mut issues);
     issues
 }
 
-fn check_numeric_tax_ids(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    let firm_cnpj = check.settings.cnpj.as_deref().filter(|v| !v.is_empty());
-    if firm_cnpj.is_some_and(|cnpj| !is_numeric_cnpj(cnpj)) {
-        issues.push(
-            "O CNPJ alfanumérico do escritório ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
-                .to_owned(),
-        );
+fn settings_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let settings = check.settings;
+    let code = settings.national_service_code.as_deref();
+    let required = [
+        (
+            code.is_none_or(str::is_empty),
+            "Informe o código de tributação nacional (6 dígitos) nas configurações de NFS-e.",
+        ),
+        (
+            settings.ibscbs_classification().is_none(),
+            "Informe cIndOp, CST e cClassTrib de IBS/CBS nas configurações de NFS-e. Confirme com seu contador.",
+        ),
+        (
+            settings.ibscbs_classification().is_some() && usable_reduction_bps(settings).is_none(),
+            "Os códigos de IBS e CBS das configurações de NFS-e não podem ser usados. Escolha a alíquota cheia, ou a redução de 30% com a confirmação, por um administrador, dos requisitos do art. 127 da LC 214/2025.",
+        ),
+        (
+            national_fields(check).approximate.is_none(),
+            "Informe nas configurações de NFS-e os percentuais aproximados de tributos federais, estaduais e municipais, com a fonte e a data (Lei 12.741/2012). Peça os valores ao seu contador.",
+        ),
+    ];
+    push_missing(&required, issues);
+}
+
+/// What the split of the fee needs, and the withheld contributions that no longer exist.
+fn fee_split_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let settings = check.settings;
+    if rates_on(check.competence_date).is_none() {
+        let year = check.competence_date.get(..4).unwrap_or_default();
+        issues.push(format!(
+            "O ActaZ ainda não tem as alíquotas de CBS e IBS de {year}, e sem elas não calcula a nota. Emita no portal da NFS-e e registre a nota manualmente."
+        ));
     }
-    if check
-        .taker
-        .is_some_and(|t| t.document_kind == "cnpj" && !is_numeric_cnpj(&t.document_digits))
-    {
+    let required = [
+        (
+            !check.fixed_iss && usable_iss_rate(settings).is_none(),
+            "Informe nas configurações de NFS-e a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.",
+        ),
+        (
+            check.withheld.csrf_cents > 0,
+            "Esta fatura tem retenção de PIS, COFINS e CSLL (4,65%). PIS e COFINS acabaram em 31/12/2026, e a nota não pode levar essa retenção. Emita no portal da NFS-e com os valores confirmados pelo seu contador e registre a nota manualmente.",
+        ),
+    ];
+    push_missing(&required, issues);
+}
+
+/// An unknown answer never goes out as "not a public body": the reducer and the buyer's government depend on it.
+fn client_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let unknown = |taker: &TakerData| taker.is_company() && taker.public_body_level.is_none();
+    if sends_ibscbs(check) && check.taker.is_some_and(unknown) {
         issues.push(
-            "O CNPJ alfanumérico do cliente (tomador) ainda não é aceito pelo schema oficial v1.01 da NFS-e (TSCNPJ exige 14 dígitos numéricos). Utilize o registro manual até a atualização do layout oficial."
+            "Informe nos dados do cliente se ele é um órgão público e de qual ente (regra E0903). A resposta muda o IBS e a CBS da nota."
                 .to_owned(),
         );
     }
 }
 
-/// IBS/CBS rules in force for firms outside Simples Nacional (LC 214/2025, NT 007/009, Anexo I; H8).
-fn check_non_simples_ibscbs(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    if check.settings.op_simp_nac.as_deref() != Some("1") {
+fn push_missing(required: &[(bool, &str)], issues: &mut Vec<String>) {
+    issues.extend(
+        required
+            .iter()
+            .filter(|(missing, _)| *missing)
+            .map(|(_, text)| (*text).to_owned()),
+    );
+}
+
+fn address_issues(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let Some(taker) = check.taker.filter(|_| needs_address(check)) else {
         return;
-    }
-    if check.settings.ibscbs_classification().is_none() {
-        // TODO(legal): confirm mandatory vs optional IBS/CBS group for non-Simples law firms in 2026 test year (Ato Conjunto RFB/CGIBS 7/2026).
+    };
+    let Some(address) = &taker.address else {
         issues.push(
-            "Para escritórios fora do Simples Nacional no Emissor Nacional, informe cIndOp, CST e cClassTrib de IBS/CBS nas configurações de NFS-e (consulte seu contador; sem valor padrão automático)."
+            "Informe o endereço do cliente. O Sistema Nacional exige endereço quando há ISS retido ou quando o IBS e a CBS são devidos no local do cliente (regras E0239, E0241 e E0243)."
                 .to_owned(),
         );
-    }
-    if check.public_body_payer {
-        // TODO(legal): government purchases with IBS/CBS require tpEnteGov and tpOper (Anexo I E0903).
-        issues.push(
-            "Faturas para órgão público com IBS/CBS exigem tpEnteGov e tpOper (regra E0903), ainda não configuráveis nesta versão; utilize o registro manual."
-                .to_owned(),
-        );
+        return;
+    };
+    let limits = [(&address.number, "O número"), (&address.district, "O bairro")];
+    for (_, what) in limits
+        .iter()
+        .filter(|(value, _)| value.chars().count() > MAX_SHORT_ADDRESS)
+    {
+        issues.push(format!(
+            "{what} do endereço do cliente passa de {MAX_SHORT_ADDRESS} caracteres, o limite do Sistema Nacional."
+        ));
     }
 }

@@ -10,7 +10,9 @@ use app::services::nfse::provider::{
 };
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::sefin::SefinNacionalProvider;
-use app::services::nfse::xml::{TakerData, gzip_base64_decode, gzip_base64_encode};
+use app::services::nfse::tax_rates::rates_on;
+use app::services::nfse::xml::{IbsCbsClassification, TakerData, gzip_base64_decode, gzip_base64_encode};
+use app::services::nfse::{ApproximateTaxes, NationalFields, SplitRules, split_fee};
 use laravel::time::Timestamp;
 use rustls::RootCertStore;
 use rustls::server::WebPkiClientVerifier;
@@ -25,24 +27,42 @@ use crate::common::certs::{generate_ecnpj_pfx, generate_localhost_server_cert};
 use super::routing_and_xsd::assert_valid_xsd;
 
 const TEST_CNPJ: &str = "11222333000181";
-const ACCESS_KEY: &str = "35503082211222333000181000000000100126120000000010";
+const ACCESS_KEY: &str = "355030822112223330001810000000001001261200000A7K00";
 
 fn fixed_now() -> Timestamp {
     Timestamp::from_second(1_797_950_000).expect("valid timestamp")
 }
 
+/// The fee of R$ 1.000,00 split at 5% of ISS, without a reduction.
+fn national_fields() -> NationalFields {
+    let rules = SplitRules {
+        rates: rates_on("2027-01-01").expect("rates of 2027"),
+        iss_rate_bps: Some(500),
+        reduction_bps: 0,
+        public_level: None,
+    };
+    NationalFields {
+        split: Some(split_fee(100_000, &rules)),
+        approximate: Some(ApproximateTaxes {
+            federal_bps: 1_345,
+            state_bps: 0,
+            city_bps: 200,
+        }),
+        ..NationalFields::default()
+    }
+}
+
 fn sample_emission_payload() -> NfseEmissionPayload {
     NfseEmissionPayload {
         environment: NfseEnvironment::Homologacao,
-        issued_at_iso: "2026-12-22T14:30:00-03:00".to_owned(),
-        competence_date: "2026-12-01".to_owned(),
+        issued_at_iso: "2027-01-05T14:30:00-03:00".to_owned(),
+        competence_date: "2027-01-01".to_owned(),
         document_series: "00001".to_owned(),
         document_number: 1,
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
         issuer_cnpj: TEST_CNPJ.to_owned(),
         municipal_registration: Some("12345678".to_owned()),
-        op_simp_nac: "3".to_owned(),
-        reg_ap_trib_sn: Some("1".to_owned()),
+        op_simp_nac: "1".to_owned(),
         reg_esp_trib: "0".to_owned(),
         taker: Some(TakerData {
             document_kind: "cnpj".to_owned(),
@@ -51,11 +71,16 @@ fn sample_emission_payload() -> NfseEmissionPayload {
             email: Some("financeiro@cliente.test".to_owned()),
             address: None,
             personal_use: None,
+            public_body_level: None,
         }),
         national_service_code: Some("171401".to_owned()),
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),
-        ibscbs: None,
+        ibscbs: Some(IbsCbsClassification {
+            c_ind_op: "030101".to_owned(),
+            cst: "000".to_owned(),
+            c_class_trib: "000001".to_owned(),
+        }),
         public_body_payer: false,
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 100_000,
@@ -64,6 +89,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         irrf_cents: 0,
         csrf_cents: 0,
         municipal_tax: Default::default(),
+        national: national_fields(),
     }
 }
 
@@ -104,8 +130,8 @@ async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
 
     let received = handle.await.expect("server join");
     assert_eq!(received.len(), 5);
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &received[0]);
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &received[3]);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &received[0]);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/pedRegEvento_v1.02.xsd", &received[3]);
 }
 
 async fn assert_query_and_cancel_round_trip(

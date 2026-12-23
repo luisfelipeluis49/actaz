@@ -11,6 +11,7 @@ mod list;
 mod nfse;
 mod nfse_exits;
 mod nfse_messages;
+mod nfse_settings_form;
 use client::*;
 use client_pdf::client_pdf;
 use draft::*;

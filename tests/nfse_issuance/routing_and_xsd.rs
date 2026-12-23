@@ -1,17 +1,18 @@
-//! Table-style provider routing tests, official XSD v1.01 schema validation, and DANFSe HTML tests (#439).
+//! Table-style provider routing tests, official XSD v1.02 schema validation, and DANFSe HTML tests (#439).
 
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 use app::services::certificates::{LoadedA1Certificate, SecretBytes, XmlSignatureAlgorithm, sign_xml_enveloped};
-use app::services::nfse::danfse::{DanfseView, build_danfse_pdf_document};
+use app::services::nfse::danfse::{DanfseView, NoteAmounts, build_danfse_pdf_document};
+use app::services::nfse::national_fields::ApproximateTaxes;
 use app::services::nfse::provider::NfseEnvironment;
 use app::services::nfse::routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
 };
 use app::services::nfse::xml::{
     CancelEventPayload, DpsPayload, IbsCbsClassification, TakerData, build_cancel_event_id, build_cancel_event_xml,
-    build_dps_id, build_dps_xml, format_bps_rate, gzip_base64_decode, gzip_base64_encode,
+    build_dps_id, build_dps_xml, gzip_base64_decode, gzip_base64_encode,
 };
 use app::services::pdf::{self, FakePdfRenderer};
 use laravel::time::Timestamp;
@@ -19,28 +20,13 @@ use laravel::time::Timestamp;
 use crate::common::certs::generate_ecnpj_pfx;
 
 const XSD_VALIDATE_PY: &str = r#"
-import os, sys
+import sys
 from lxml import etree
 
 xsd_path = sys.argv[1]
 xml_bytes = sys.stdin.read().encode("utf-8")
 
-# Official v1.01 tiposSimples_v1.01.xsd:161 uses PCRE anchors `^0{0,4}\d{1,5}$` on TSSerieDPS,
-# which .NET accepts but strict W3C XSD 1.0 (libxml2) treats as literal '^'/'$' (fixed by RFB in v1.02).
-# Keep the committed official XSD file verbatim and normalize only that single facet in memory.
-class V101CompatResolver(etree.Resolver):
-    def resolve(self, url, pubid, context):
-        if url.endswith("tiposSimples_v1.01.xsd"):
-            path = os.path.join(os.path.dirname(xsd_path), "tiposSimples_v1.01.xsd")
-            text = open(path, "r", encoding="utf-8").read().replace(
-                'value="^0{0,4}\\d{1,5}$"', 'value="[0-9]{1,4}|[0-8][0-9]{4}"'
-            )
-            return self.resolve_string(text, context)
-        return None
-
-parser = etree.XMLParser()
-parser.resolvers.add(V101CompatResolver())
-schema = etree.XMLSchema(etree.parse(xsd_path, parser))
+schema = etree.XMLSchema(etree.parse(xsd_path))
 doc = etree.fromstring(xml_bytes)
 schema.assertValid(doc)
 "#;
@@ -195,7 +181,7 @@ fn provider_routing_table_covers_sao_paulo_and_national_cases_without_defaults()
 }
 
 #[tokio::test]
-async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
+async fn signed_dps_and_cancel_event_xml_validate_against_official_v102_xsds() {
     let pfx = generate_ecnpj_pfx("11222333000181", "XsdTest#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -205,49 +191,41 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v101_xsds() {
     .await
     .expect("open");
 
-    let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1).expect("sn id");
-    assert_eq!(sn_id.len(), 45);
-    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0))).expect("sn xml");
-    let sn_signed = sign_xml_enveloped(&cert, &sn_xml, &sn_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sn");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sn_signed);
-
-    assert_lp_and_sup_dps_valid_xsd(&cert);
+    assert_dps_valid_xsd(&cert);
     assert_cancel_event_valid_xsd(&cert);
 }
 
-fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
-    let lp_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 2).expect("lp id");
-    let mut lp_payload = sample_dps(&lp_id, "1", None, "0", (true, 200, 15000, 46500));
-    lp_payload.ibscbs = Some(IbsCbsClassification {
-        c_ind_op: "030101".to_owned(),
-        cst: "000".to_owned(),
-        c_class_trib: "000001".to_owned(),
-    });
-    let lp_xml = build_dps_xml(&lp_payload).expect("lp xml");
-    assert!(
-        lp_xml.contains("<vRetCSLL>465.00</vRetCSLL>"),
-        "H7: CSRF sum in vRetCSLL"
-    );
-    assert!(lp_xml.contains("<tpRetPisCofins>3</tpRetPisCofins>"));
-    assert!(!lp_xml.contains("<vPis>") && !lp_xml.contains("<vCofins>"));
-    assert!(lp_xml.contains("<IBSCBS>") && lp_xml.contains("<cClassTrib>000001</cClassTrib>"));
-    let lp_signed = sign_xml_enveloped(cert, &lp_xml, &lp_id, XmlSignatureAlgorithm::RsaSha256).expect("sign lp");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &lp_signed);
-
-    let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3).expect("sup id");
-    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0))).expect("sup xml");
-    assert!(!sup_xml.contains("<pAliq>") && sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
-    let sup_signed = sign_xml_enveloped(cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/DPS_v1.01.xsd", &sup_signed);
+/// Full rate and reduction, each with a normal and with a fixed ISS.
+fn assert_dps_valid_xsd(cert: &LoadedA1Certificate) {
+    let cases = [
+        ("0", "000", "000001"),
+        ("0", "200", "200052"),
+        ("6", "000", "000001"),
+        ("6", "200", "200052"),
+    ];
+    for (number, (reg_esp_trib, cst, class)) in (1..).zip(cases) {
+        let id = build_dps_id("4106902", "11222333000181", "00001", number).expect("dps id");
+        assert_eq!(id.len(), 45);
+        let mut payload = sample_dps(&id, reg_esp_trib);
+        payload.ibscbs.cst = cst.to_owned();
+        payload.ibscbs.c_class_trib = class.to_owned();
+        let xml = build_dps_xml(&payload).expect("dps xml");
+        // E0588: a special regime excludes withholding. E0617: the note never carries the city's rate.
+        let withheld = if reg_esp_trib == "0" { "2" } else { "1" };
+        assert!(
+            xml.contains(&format!("<tpRetISSQN>{withheld}</tpRetISSQN></tribMun>")),
+            "{xml}"
+        );
+        assert!(xml.contains("<tribFed><vRetIRRF>150.00</vRetIRRF></tribFed>"), "{xml}");
+        let codes = format!("<CST>{cst}</CST><cClassTrib>{class}</cClassTrib><gIBSCBS></gIBSCBS>");
+        assert!(!xml.contains("<pAliq>") && xml.contains(&codes), "{xml}");
+        let signed = sign_xml_enveloped(cert, &xml, &id, XmlSignatureAlgorithm::RsaSha256).expect("sign");
+        assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &signed);
+    }
 }
 
 #[test]
-fn iss_rate_out_of_layout_range_and_gzip_bomb_are_refused() {
-    assert_eq!(format_bps_rate(0).unwrap(), "0.00");
-    assert_eq!(format_bps_rate(999).unwrap(), "9.99");
-    assert!(format_bps_rate(1000).is_err(), "L2: 10.00% exceeds TSDec1V2");
-    assert!(format_bps_rate(-1).is_err());
-
+fn a_gzip_bomb_is_refused() {
     // L1: 5 MiB of zeros compresses into a tiny gzip payload but exceeds MAX_UNPACKED_XML_BYTES (4 MiB)
     let huge = "A".repeat(5 * 1024 * 1024);
     let b64 = gzip_base64_encode(&huge).expect("compress");
@@ -255,7 +233,8 @@ fn iss_rate_out_of_layout_range_and_gzip_bomb_are_refused() {
 }
 
 fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
-    let access_key = "35503082211222333000181000000000100126120000000010";
+    // The random part of a 1.02 key may have letters (NT 009, item 2.17).
+    let access_key = "355030822112223330001810000000001001261200000A7K00";
     let event_id = build_cancel_event_id(access_key);
     let cancel_xml = build_cancel_event_xml(&CancelEventPayload {
         environment: NfseEnvironment::Homologacao,
@@ -268,19 +247,18 @@ fn assert_cancel_event_valid_xsd(cert: &LoadedA1Certificate) {
     .expect("cancel xml");
     let cancel_signed =
         sign_xml_enveloped(cert, &cancel_xml, &event_id, XmlSignatureAlgorithm::RsaSha256).expect("sign cancel");
-    assert_valid_xsd("tests/fixtures/nfse/xsd/1.01/pedRegEvento_v1.01.xsd", &cancel_signed);
+    assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/pedRegEvento_v1.02.xsd", &cancel_signed);
 }
 
-#[tokio::test]
-async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
-    let view = DanfseView {
+fn cancelled_test_note() -> DanfseView {
+    DanfseView {
         environment: NfseEnvironment::Homologacao,
         status: "cancelada".to_owned(),
         nfse_number: "1001".to_owned(),
-        access_key: "35503082211222333000181000000000100126120000000010".to_owned(),
+        access_key: "355030822112223330001810000000001001261200000A7K00".to_owned(),
         dps_id: build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1).expect("dps id"),
-        issued_on_br: "22/12/2026".to_owned(),
-        competence_br: "12/2026".to_owned(),
+        issued_on_br: "05/01/2027".to_owned(),
+        competence_br: "01/2027".to_owned(),
         issuer_name: "Escritorio <Teste> & Associados".to_owned(),
         issuer_cnpj: "11222333000181".to_owned(),
         issuer_im: Some("12345678".to_owned()),
@@ -289,14 +267,22 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
         taker_document: "99.999.999/0001-91".to_owned(),
         service_code: "171401".to_owned(),
         service_description: "Honorarios advocaticios".to_owned(),
-        gross_cents: 1_000_000,
-        iss_cents: 0,
-        irrf_cents: 0,
-        csrf_cents: 0,
-        net_cents: 1_000_000,
-        tax_regime_label: "Simples Nacional (ME/EPP)".to_owned(),
+        amounts: NoteAmounts {
+            service_cents: 93_473,
+            cbs_cents: 6_465,
+            ibs_cents: 62,
+            iss_cents: 4_674,
+            irrf_cents: 1_500,
+        },
+        tax_regime_label: "Não Optante (Lucro Presumido / Real)".to_owned(),
         iss_fixo: false,
-    };
+        total_taxes: "federais 13,45%, estaduais 0,00%, municipais 2,00%.".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
+    let view = cancelled_test_note();
     let renderer = FakePdfRenderer::new();
     let pdf_bytes = pdf::render(&*renderer, build_danfse_pdf_document(&view))
         .await
@@ -307,6 +293,10 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
     assert!(html.contains("DOCUMENTO CANCELADO"));
     assert!(html.contains("Escritorio &lt;Teste&gt; &amp; Associados"));
     assert!(html.contains("https://www.producaorestrita.nfse.gov.br/ConsultaPublica/?tpc=1&amp;chave="));
+    // Service value, CBS, IBS, the agreed fee, what the client withholds and what it pays.
+    for amount in ["934,73", "64,65", "0,62", "1.000,00", "46,74", "15,00", "938,26"] {
+        assert!(html.contains(amount), "{amount}: {html}");
+    }
     assert!(!html.contains("<Teste>"));
     assert!(!html.contains("<thead"));
 }
@@ -319,41 +309,42 @@ fn sample_taker() -> TakerData {
         email: Some("financeiro@cliente.test".to_owned()),
         address: None,
         personal_use: None,
+        public_body_level: None,
     }
 }
 
-fn sample_dps(
-    dps_id: &str,
-    op_simp_nac: &str,
-    reg_ap: Option<&str>,
-    reg_esp_trib: &str,
-    taxes: (bool, i32, i64, i64),
-) -> DpsPayload {
+fn sample_dps(dps_id: &str, reg_esp_trib: &str) -> DpsPayload {
     DpsPayload {
         environment: NfseEnvironment::Homologacao,
-        issued_at_iso: "2026-12-22T14:30:00-03:00".to_owned(),
-        competence_date: "2026-12-01".to_owned(),
+        issued_at_iso: "2027-01-05T14:30:00-03:00".to_owned(),
+        competence_date: "2027-01-01".to_owned(),
         dps_series: "00001".to_owned(),
         dps_number: 1,
         dps_id: dps_id.to_owned(),
-        municipality_ibge: IBGE_SAO_PAULO.to_owned(),
+        municipality_ibge: "4106902".to_owned(),
         issuer_cnpj: "11222333000181".to_owned(),
         municipal_registration: Some("12345678".to_owned()),
-        op_simp_nac: op_simp_nac.to_owned(),
-        reg_ap_trib_sn: reg_ap.map(str::to_owned),
         reg_esp_trib: reg_esp_trib.to_owned(),
         taker: Some(sample_taker()),
         national_service_code: "171401".to_owned(),
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),
-        ibscbs: None,
-        public_body_payer: false,
-        service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
-        service_gross_cents: 1_000_000,
-        iss_retained: taxes.0,
-        iss_rate_bps: (taxes.1 > 0).then_some(taxes.1),
-        irrf_cents: taxes.2,
-        csrf_cents: taxes.3,
+        ibscbs: IbsCbsClassification {
+            c_ind_op: "030101".to_owned(),
+            cst: "000".to_owned(),
+            c_class_trib: "000001".to_owned(),
+        },
+        service_description: "Servicos advocaticios conforme fatura 2027-0001".to_owned(),
+        service_cents: 934_730,
+        iss_retained: true,
+        irrf_cents: 15_000,
+        approximate: ApproximateTaxes {
+            federal_bps: 1_345,
+            state_bps: 0,
+            city_bps: 200,
+        },
+        public_sale: None,
+        taker_address: None,
     }
 }
 

@@ -1,0 +1,89 @@
+/** Tax questions of the NFS-e settings and preview (#459). Each choice has one short explanation. */
+export const nfseTaxText = {
+    ibscbs: {
+        label: 'IBS e CBS dos honorários',
+        hint: 'Define o CST e o cClassTrib da nota, e com eles a alíquota de IBS e CBS. Confirme com seu contador.',
+        unset: 'Selecione',
+        reduced: 'Redução de 30% (CST 200 / 200052)',
+        full: 'Alíquota cheia (CST 000 / 000001)',
+        kept: (cst: string, classification: string) => `Códigos atuais (CST ${cst} / ${classification})`,
+        operation: 'Código da operação (cIndOp)',
+        operationHint: 'Para honorários, o ActaZ propõe 100301. Confirme com seu contador.',
+        requirementsTitle:
+            'A redução de 30% vale só se o escritório cumpre os cinco requisitos (LC 214/2025, art. 127):',
+        requirements: [
+            'os sócios têm habilitação profissional ligada às atividades do escritório e são fiscalizados pelo conselho profissional (OAB);',
+            'nenhuma empresa é sócia do escritório;',
+            'o escritório não é sócio de outra empresa;',
+            'o escritório só exerce as atividades para as quais os sócios são habilitados;',
+            'os próprios sócios prestam os serviços principais, com ajuda de auxiliares e colaboradores.',
+        ],
+        confirm: 'Confirmo, como administrador, que o escritório cumpre os cinco requisitos.',
+        confirmed: (date: string) => `Requisitos confirmados em ${date}.`,
+    },
+    issRateHint: 'O ActaZ usa esta alíquota para separar CBS e IBS do valor combinado. Use a da prefeitura.',
+    simples: {
+        title: 'Simples Nacional a partir de 2027',
+        note: 'O ActaZ ainda não emite notas de escritórios do Simples: falta o governo publicar o layout com os campos de IBS e CBS.',
+        ibscbs: 'IBS e CBS a partir de 2027',
+        ibscbsHint: 'Define onde o escritório paga IBS e CBS. A resposta fica guardada. Confirme com seu contador.',
+        ibscbsUnset: 'Ainda não informado',
+        inDas: 'Tudo dentro do DAS',
+        ibsOutside: 'CBS no DAS, IBS fora (sublimite)',
+        bothOutside: 'Tudo fora do DAS (regime regular)',
+    },
+    split: {
+        title: 'Como a nota divide o valor combinado',
+        service: 'Valor dos serviços',
+        cbs: 'CBS',
+        ibs: 'IBS',
+        total: 'Total da nota',
+        included: 'CBS e IBS já estão dentro do valor combinado: o cliente não paga nada a mais.',
+        shortfall: (amount: string) =>
+            `Faltam ${amount} para o valor combinado. Nenhum valor de serviço chega ao total exato, e a nota nunca passa dele.`,
+    },
+    differingTotal: (amount: string) =>
+        `O total desta nota é ${amount}, diferente do que a prévia mostrou. A prefeitura pode ter outra alíquota de ISS. A nota vale e a fatura não muda; confira com seu contador.`,
+    /** Beside every field where a person types an agreed fee. */
+    agreedFee: {
+        label: 'CBS e IBS no valor combinado',
+        included: 'O valor combinado já inclui CBS e IBS. Leve isso em conta ao definir o preço.',
+        example: (fee: string, tax: string) => `Em ${fee}, cerca de ${tax} são desses impostos.`,
+    },
+    approximate: {
+        title: 'Total aproximado de tributos (Lei 12.741/2012)',
+        note: 'Percentuais que a nota mostra ao cliente. Peça os valores ao seu contador; se não houver tributo, escreva 0.',
+        federal: 'Tributos federais (%)',
+        state: 'Tributos estaduais (%)',
+        city: 'Tributos municipais (%)',
+        source: 'Fonte dos percentuais',
+        sourceHint: 'De onde vieram os valores (ex.: tabela usada pelo contador).',
+        sourceDate: 'Data da fonte',
+    },
+    publicBody: {
+        label: 'O cliente é um órgão público?',
+        hint: 'Conta a administração direta, autarquias e fundações públicas. Empresas estatais, como bancos públicos e sociedades de economia mista, não contam.',
+        unset: 'Selecione',
+        levels: [
+            { value: '0', label: 'Não' },
+            { value: '1', label: 'Sim, da União' },
+            { value: '2', label: 'Sim, de um estado' },
+            { value: '3', label: 'Sim, do Distrito Federal' },
+            { value: '4', label: 'Sim, de um município' },
+        ],
+    },
+    purchase: {
+        title: 'Venda para órgão público',
+        kind: 'Como o pagamento e o serviço se relacionam?',
+        kindHint: 'A nota para órgão público precisa desta informação. Confirme com seu contador.',
+        kinds: [
+            { value: '1', label: 'Serviço agora, pagamento depois' },
+            { value: '2', label: 'Pagamento de uma nota anterior' },
+            { value: '3', label: 'Serviço já pago em nota anterior' },
+            { value: '4', label: 'Pagamento agora, serviço depois' },
+            { value: '5', label: 'Serviço e pagamento juntos' },
+        ],
+        reference: 'Chave de acesso da nota anterior (50 caracteres)',
+        referenceHint: 'Está na nota emitida antes para este mesmo serviço.',
+    },
+};

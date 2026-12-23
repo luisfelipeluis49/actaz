@@ -8,12 +8,14 @@ use subtle::ConstantTimeEq;
 use crate::models::deadline_workflow::invalid;
 
 use super::client_details::client_row_tx;
-use super::issuance::{PreviewConfirmation, build_emission_payload};
+use super::contract::EmissionCheck;
+use super::issuance::{PreviewConfirmation, build_emission_payload, current_sao_paulo_iso};
 use super::issuance_history::refuse_second_note_tx;
 use super::issuance_locks::share_firm_tx;
 use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
 use super::preview::{
-    InvoiceForNfse, collect_provider_issues, compute_taker_digest, nfse_status_label_pt_br, taker_from_row,
+    InvoiceForNfse, compute_taker_digest, emission_check, nfse_status_label_pt_br, resolved_service_description,
+    taker_from_row,
 };
 use super::provider::{NfseEmissionPayload, NfseProvider};
 use super::settings::FirmNfseSettings;
@@ -86,16 +88,21 @@ fn check_tax_rules_before_claim(req: &ClaimInput<'_>, resends_stored: bool) -> l
     let mut issues = Vec::new();
     collect_tax_consistency_issues(req.inv, req.settings, &mut issues);
     collect_competence_issues(req.inv, &mut issues);
-    collect_provider_issues(
-        req.inv,
-        req.settings,
-        req.taker.as_ref(),
-        req.provider,
-        resends_stored,
-        &mut issues,
-    );
+    let (description, now) = (resolved_service_description(req.inv), current_sao_paulo_iso());
+    let check = EmissionCheck {
+        resends_stored_request: resends_stored,
+        purchase: req.confirm.purchase.as_ref(),
+        ..emission_check(req.inv, req.settings, req.taker.as_ref(), &description, &now)
+    };
+    issues.extend(req.provider.emission_issues(&check));
     if let Some(first) = issues.first() {
         return Err(invalid("nfse", first));
+    }
+    if !resends_stored && req.provider.client_questions(&check).purchase && check.purchase.is_none() {
+        return Err(invalid(
+            "purchase_kind",
+            "O cliente é um órgão público. Informe como o pagamento e o serviço se relacionam (regra E0903).",
+        ));
     }
     Ok(())
 }
@@ -283,14 +290,7 @@ async fn reopen_not_found_with_stored_xml_tx(
         .map(|enc| enc.as_str().to_owned())
         .ok_or_else(|| laravel::abort(500))?;
     mark_not_found_sending_tx(tx, req.firm_id, doc.id, doc.revision, req.actor_id).await?;
-    let payload = build_emission_payload(
-        req.inv,
-        req.settings,
-        &doc.dps_series,
-        doc.dps_number,
-        &doc.environment,
-        req.taker.clone(),
-    )?;
+    let payload = build_emission_payload(req, &doc.dps_series, doc.dps_number, &doc.environment)?;
     Ok(slot_from_active(doc, payload, Some(stored_xml)))
 }
 
@@ -345,14 +345,7 @@ async fn resume_stale_prepared_tx(
     req: &ClaimInput<'_>,
     doc: ActiveDocRow,
 ) -> laravel::Result<ClaimedSlot> {
-    let payload = build_emission_payload(
-        req.inv,
-        req.settings,
-        &doc.dps_series,
-        doc.dps_number,
-        &doc.environment,
-        req.taker.clone(),
-    )?;
+    let payload = build_emission_payload(req, &doc.dps_series, doc.dps_number, &doc.environment)?;
     let dps_id = req
         .provider
         .deterministic_document_id(&payload)
@@ -412,14 +405,7 @@ async fn allocate_new_doc_tx(
     locked: &LockedSettingsRow,
 ) -> laravel::Result<ClaimedSlot> {
     let taker_doc = req.taker.as_ref().map(|t| t.document_digits.clone());
-    let payload = build_emission_payload(
-        req.inv,
-        req.settings,
-        &locked.series,
-        locked.next_num,
-        &locked.env,
-        req.taker.clone(),
-    )?;
+    let payload = build_emission_payload(req, &locked.series, locked.next_num, &locked.env)?;
     let dps_id = req
         .provider
         .deterministic_document_id(&payload)

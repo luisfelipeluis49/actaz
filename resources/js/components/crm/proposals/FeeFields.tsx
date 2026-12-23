@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { feeModes, termsText as text } from '../../../i18n/proposals';
 import { formatCurrencyBRL } from '../../../i18n/pt-BR';
+import { AgreedFeeInfo } from '../../finance/AgreedFeeInfo';
 import { Lively } from '../../motion';
 import { FormField, Select } from '../../ui';
 import { CheckRow } from '../CheckRow';
@@ -13,18 +14,27 @@ type MoneyName = 'fixed' | 'claim' | 'percentage' | 'benefit' | 'sucumbencia';
 type AmountName = MoneyName | 'units';
 
 type AmountKey = 'fixed_cents' | 'claim_cents' | 'percentage_bps' | 'benefit_cents' | 'sucumbencia_cents';
-type AmountSpec = { key: AmountKey; label: (fee: Fee) => string; unit?: Unit; id?: string; hint?: string };
+type AmountSpec = {
+    key: AmountKey;
+    label: (fee: Fee) => string;
+    unit?: Unit;
+    id?: string;
+    hint?: string;
+    aside?: ReactNode;
+};
 
 const AMOUNTS: Record<MoneyName, AmountSpec> = {
     fixed: {
         key: 'fixed_cents',
         id: 'terms-fixed',
+        aside: <AgreedFeeInfo />,
         label: ({ mode }) => (mode && FIXED_LABEL[mode]) ?? text.fixed,
     },
     claim: { key: 'claim_cents', label: () => text.claim },
     percentage: {
         key: 'percentage_bps',
         id: 'terms-percentage',
+        aside: <AgreedFeeInfo general />,
         unit: '%',
         label: (fee) => (isSuccess(fee) ? text.successPercentage : text.percentage),
     },

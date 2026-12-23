@@ -130,7 +130,8 @@ async fn store_authorized_tx(
     let issued_on = readable_issue_date(note, found.provider);
     let waits_for_date = doc.is_production() && issued_on.is_none() && !mirror_is_set;
     let text = waits_for_date.then_some(found.provider.texts().missing_issue_date);
-    mark_authorized_tx(tx, found.attempt, note, &enc_xml, text).await?;
+    let total = found.provider.note_total_cents(&note.xml);
+    mark_authorized_tx(tx, found.attempt, note, (&enc_xml, total), text).await?;
     let (true, Some(date)) = (fill_invoice, issued_on) else {
         return Ok(());
     };
@@ -146,7 +147,7 @@ async fn mark_authorized_tx(
     tx: &mut Transaction<'_>,
     attempt: AttemptRef,
     note: &AuthorizedNote,
-    enc_xml: &str,
+    (enc_xml, total_cents): (&str, Option<i64>),
     waiting: Option<StateText>,
 ) -> laravel::Result<()> {
     tx.query(
@@ -155,8 +156,8 @@ async fn mark_authorized_tx(
              authorized_xml_encrypted = $4, rejection_code = $5, rejection_message = $6, rejection_guidance = $7,
              nothing_sent = FALSE, not_found_confirmed_at = NULL, reopened_late = FALSE,
              cancelled_at = NULL, cancelled_by_user_id = NULL, cancellation_reason_encrypted = NULL,
-             last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = $8 AND id = $9",
+             note_total_cents = $8, last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = $9 AND id = $10",
     )
     .bind(note.access_key.as_deref())
     .bind(note.nfse_number.as_deref())
@@ -165,6 +166,7 @@ async fn mark_authorized_tx(
     .bind(waiting.map(|_| CODE_MISSING_ISSUE_DATE))
     .bind(waiting.map(|text| text.message))
     .bind(waiting.map(|text| text.guidance))
+    .bind(total_cents)
     .bind(attempt.firm_id)
     .bind(attempt.document_id)
     .update()

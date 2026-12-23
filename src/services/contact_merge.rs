@@ -5,6 +5,8 @@ use serde_json::{Map, Value, json};
 use crate::models::{Contact, ContactPolicy, User, record_activity};
 use crate::services::{crm_funnel, crm_retention, follow_ups};
 
+mod payer_document;
+
 /// The firm and the two contacts a merge works on; every query binds them as `$1`, `$2`, `$3`.
 #[derive(Clone, Copy)]
 struct Ids {
@@ -332,29 +334,7 @@ async fn move_portal_and_capture(tx: &mut Transaction<'_>, ids: Ids, moved: &mut
 }
 
 async fn move_finance_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
-    let Ids {
-        firm_id,
-        source_id,
-        target_id,
-    } = ids;
-    let finance_documents = tx
-        .query("SELECT count(*) FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
-        .bind(firm_id)
-        .bind(source_id)
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-    tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,address_encrypted,personal_use,updated_by,updated_at)
-            SELECT firm_id,$3,document_kind,document_encrypted,address_encrypted,personal_use,updated_by,now() FROM finance_contact_documents
-            WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO UPDATE
-            SET address_encrypted=COALESCE(finance_contact_documents.address_encrypted,EXCLUDED.address_encrypted),
-                personal_use=COALESCE(finance_contact_documents.personal_use,EXCLUDED.personal_use)")
-        .bind(firm_id).bind(source_id).bind(target_id).insert().await?;
-    tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
-        .bind(firm_id)
-        .bind(source_id)
-        .delete()
-        .await?;
+    let finance_documents = payer_document::move_payer_document(tx, ids).await?;
     moved.insert("finance_contact_documents".into(), json!(finance_documents));
     let updates = [
         (

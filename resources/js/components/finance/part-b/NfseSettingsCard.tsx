@@ -1,15 +1,15 @@
-import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { nfseTaxText } from '../../../i18n/nfse-tax';
 import { Badge, Button, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
 import type { FirmCertificateSummary, FirmNfseSettings, ProviderRoute } from './invoicing-types';
 import { FormErrorsList, NfseCertCustodySection } from './NfseCertCustodySection';
+import { NfseTaxFields } from './NfseTaxFields';
+import { type SettingsForm, splitsTheFee, useNfseSettingsForm } from './useNfseSettingsForm';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 const t = text.nfse;
-const SAO_PAULO_IBGE = '3550308';
-const percent = (bps: number | null) => (bps === null ? '' : (bps / 100).toFixed(2));
 
 type Props = {
     settings: FirmNfseSettings;
@@ -17,37 +17,6 @@ type Props = {
     certCustodyEnabled: boolean;
     certificates: FirmCertificateSummary[];
 };
-
-function useSettingsForm(settings: FirmNfseSettings) {
-    return useForm({
-        enabled: settings.enabled,
-        environment: settings.environment,
-        // M4: production confirmation checkbox NEVER arrives pre-ticked.
-        confirm_production: false,
-        cnpj: settings.cnpj ?? '',
-        municipal_registration: settings.municipal_registration ?? '',
-        municipality_ibge: settings.municipality_ibge ?? '',
-        municipality_convenio: settings.municipality_convenio,
-        formerly_simples_migrated: settings.formerly_simples_migrated,
-        op_simp_nac: settings.op_simp_nac ?? '',
-        reg_ap_trib_sn: settings.reg_ap_trib_sn ?? '',
-        reg_esp_trib: settings.reg_esp_trib,
-        national_service_code: settings.national_service_code ?? '',
-        municipal_service_code: settings.municipal_service_code ?? '',
-        nbs_code: settings.nbs_code ?? '',
-        ibscbs_c_ind_op: settings.ibscbs_c_ind_op ?? '',
-        ibscbs_cst: settings.ibscbs_cst ?? '',
-        ibscbs_c_class_trib: settings.ibscbs_c_class_trib ?? '',
-        iss_rate_percent: percent(settings.iss_rate_bps),
-        rps_taxation: settings.rps_taxation ?? '',
-        own_pis_rate_percent: percent(settings.own_pis_rate_bps),
-        own_cofins_rate_percent: percent(settings.own_cofins_rate_bps),
-        dps_series: settings.dps_series ?? '',
-        next_dps_number: settings.next_dps_number,
-    });
-}
-
-type SettingsForm = ReturnType<typeof useSettingsForm>;
 
 function LocationCoreFields({ form }: { form: SettingsForm }) {
     return (
@@ -119,20 +88,34 @@ function RegimeFields({ form }: { form: SettingsForm }) {
                 </Select>
             </FormField>
             <FormField label={t.opSimpNacLabel} error={form.errors.op_simp_nac}>
-                <Select value={form.data.op_simp_nac} onChange={(e) => form.setData('op_simp_nac', e.target.value)}>
+                <Select
+                    value={form.data.op_simp_nac}
+                    onChange={(e) => {
+                        form.setData('op_simp_nac', e.target.value);
+                        if (e.target.value === '3') form.setData('reg_esp_trib', '0');
+                    }}
+                >
                     <option value="">{t.opSimpNacUnset}</option>
                     <option value="3">{t.opSimpNacYes}</option>
                     <option value="1">{t.opSimpNacNo}</option>
                 </Select>
             </FormField>
             <SimplesApuracaoField form={form} />
-            <FormField label={t.regEspTribLabel} error={form.errors.reg_esp_trib}>
-                <Select value={form.data.reg_esp_trib} onChange={(e) => form.setData('reg_esp_trib', e.target.value)}>
-                    <option value="0">{t.regEspNone}</option>
-                    <option value="6">{t.regEspSup}</option>
-                </Select>
-            </FormField>
+            <FixedIssField form={form} />
         </>
+    );
+}
+
+/* A law firm in Simples never pays fixed ISS; an old answer stays visible so it can be corrected. */
+function FixedIssField({ form }: { form: SettingsForm }) {
+    if (form.data.op_simp_nac === '3' && form.data.reg_esp_trib === '0') return null;
+    return (
+        <FormField label={t.regEspTribLabel} error={form.errors.reg_esp_trib}>
+            <Select value={form.data.reg_esp_trib} onChange={(e) => form.setData('reg_esp_trib', e.target.value)}>
+                <option value="0">{t.regEspNone}</option>
+                <option value="6">{t.regEspSup}</option>
+            </Select>
+        </FormField>
     );
 }
 
@@ -163,40 +146,15 @@ function ServiceCodeFields({ form }: { form: SettingsForm }) {
     );
 }
 
-function IbsCbsFields({ form }: { form: SettingsForm }) {
-    return (
-        <>
-            <p className="text-xs text-foreground-muted sm:col-span-2">{t.ibscbsSectionNote}</p>
-            <FormField label={t.ibscbsCIndOpLabel} error={form.errors.ibscbs_c_ind_op}>
-                <Input
-                    maxLength={6}
-                    value={form.data.ibscbs_c_ind_op}
-                    onChange={(e) => form.setData('ibscbs_c_ind_op', e.target.value)}
-                />
-            </FormField>
-            <FormField label={t.ibscbsCstLabel} error={form.errors.ibscbs_cst}>
-                <Input
-                    maxLength={3}
-                    value={form.data.ibscbs_cst}
-                    onChange={(e) => form.setData('ibscbs_cst', e.target.value)}
-                />
-            </FormField>
-            <FormField label={t.ibscbsCClassTribLabel} error={form.errors.ibscbs_c_class_trib}>
-                <Input
-                    maxLength={6}
-                    value={form.data.ibscbs_c_class_trib}
-                    onChange={(e) => form.setData('ibscbs_c_class_trib', e.target.value)}
-                />
-            </FormField>
-        </>
-    );
-}
-
 function IssAndSeriesFields({ form }: { form: SettingsForm }) {
     const errors = form.errors as Record<string, string | undefined>;
     return (
         <>
-            <FormField label={t.issRateLabel} error={errors.iss_rate_percent ?? errors.iss_rate_bps}>
+            <FormField
+                label={t.issRateLabel}
+                hint={splitsTheFee(form.data) ? nfseTaxText.issRateHint : undefined}
+                error={errors.iss_rate_percent ?? errors.iss_rate_bps}
+            >
                 <Input
                     type="number"
                     min="0"
@@ -222,41 +180,6 @@ function IssAndSeriesFields({ form }: { form: SettingsForm }) {
                     onChange={(e) => form.setData('next_dps_number', Number(e.target.value) || 1)}
                 />
             </FormField>
-        </>
-    );
-}
-
-/** The firm issues through the city itself: outside Simples in São Paulo, unless it left Simples recently. */
-function issuesThroughSaoPaulo(data: SettingsForm['data']) {
-    return data.op_simp_nac === '1' && data.municipality_ibge === SAO_PAULO_IBGE && !data.formerly_simples_migrated;
-}
-
-function SaoPauloTaxFields({ form }: { form: SettingsForm }) {
-    const rates = [
-        { key: 'own_pis_rate_percent', label: t.ownPisLabel },
-        { key: 'own_cofins_rate_percent', label: t.ownCofinsLabel },
-    ] as const;
-    return (
-        <>
-            <p className="text-xs text-foreground-muted sm:col-span-2">{t.cityTaxNote}</p>
-            <FormField label={t.rpsTaxationLabel} error={form.errors.rps_taxation}>
-                <Select value={form.data.rps_taxation} onChange={(e) => form.setData('rps_taxation', e.target.value)}>
-                    <option value="">{t.rpsTaxationUnset}</option>
-                    <option value="T">{t.rpsTaxationInCity}</option>
-                </Select>
-            </FormField>
-            {rates.map(({ key, label }) => (
-                <FormField key={key} label={label} error={form.errors[key]}>
-                    <Input
-                        type="number"
-                        min="0"
-                        max="9.99"
-                        step="0.01"
-                        value={form.data[key]}
-                        onChange={(e) => form.setData(key, e.target.value)}
-                    />
-                </FormField>
-            ))}
         </>
     );
 }
@@ -291,13 +214,16 @@ function EmitterConfirmChecks({ form }: { form: SettingsForm }) {
 }
 
 function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
-    const form = useSettingsForm(settings);
+    const form = useNfseSettingsForm(settings);
     function submit(event: FormEvent) {
         event.preventDefault();
         form.patch('/erp/financeiro/faturamento/nfse/configuracoes', {
             preserveScroll: true,
             preserveState: 'errors',
-            onSuccess: () => form.setData('confirm_production', false),
+            onSuccess: () => {
+                form.setData('confirm_production', false);
+                form.setData('confirm_ibscbs_reduction', false);
+            },
         });
     }
     return (
@@ -315,9 +241,8 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
                 <LocationCoreFields form={form} />
                 <RegimeFields form={form} />
                 <ServiceCodeFields form={form} />
-                {form.data.op_simp_nac === '1' && <IbsCbsFields form={form} />}
                 <IssAndSeriesFields form={form} />
-                {issuesThroughSaoPaulo(form.data) && <SaoPauloTaxFields form={form} />}
+                <NfseTaxFields form={form} settings={settings} />
             </div>
             <EmitterConfirmChecks form={form} />
             <FormErrorsList errors={form.errors} />
