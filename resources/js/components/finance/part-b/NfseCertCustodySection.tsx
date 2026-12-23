@@ -14,11 +14,13 @@ export function FormErrorsList({ errors }: { errors: Partial<Record<string, stri
         return null;
     }
     return (
-        <ul role="alert" className="list-disc pl-5 text-xs text-danger-emphasis">
-            {msgs.map((msg) => (
-                <li key={msg}>{msg}</li>
-            ))}
-        </ul>
+        <div role="alert">
+            <ul className="list-disc pl-5 text-xs text-danger-emphasis">
+                {msgs.map((msg) => (
+                    <li key={msg}>{msg}</li>
+                ))}
+            </ul>
+        </div>
     );
 }
 

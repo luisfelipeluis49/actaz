@@ -351,9 +351,10 @@ async fn decrypt_and_open_stored_cert(
     )?;
     let pfx = decrypt_field(&dek, &firm_cert_aad(row.firm_id, row.id, PURPOSE_A1_PFX), pfx_ct)?;
     let pin = decrypt_field(&dek, &firm_cert_aad(row.firm_id, row.id, PURPOSE_A1_PIN), pin_ct)?;
+    // The pages that issue, look up and cancel have no file field: a stored certificate reports under `certificate`.
     let loaded = LoadedA1Certificate::open_async(pfx, pin, now)
         .await
-        .map_err(map_cert_open_error)?;
+        .map_err(|err| invalid("certificate", cert_open_problem(&err).1))?;
     Ok((row.id, row.cnpj, loaded))
 }
 
@@ -383,32 +384,27 @@ fn validate_enroll_input(input: &EnrollFirmCertInput) -> laravel::Result<()> {
 }
 
 fn map_cert_open_error(err: CertificateError) -> laravel::Error {
-    match err {
-        CertificateError::WrongPassword => invalid("pin", "Senha do certificado .pfx/.p12 incorreta."),
-        CertificateError::Busy => invalid(
-            "pfx",
-            "O servidor está ocupado validando outros certificados no momento. Tente novamente em alguns segundos.",
-        ),
-        CertificateError::PfxTooLarge { .. } => invalid("pfx", "Arquivo .pfx/.p12 excede o limite de 64 KB."),
-        CertificateError::UnsupportedPfxAlgorithm => {
-            invalid("pfx", "Algoritmo de criptografia do arquivo .pfx/.p12 não suportado.")
+    let (field, message) = cert_open_problem(&err);
+    invalid(field, message)
+}
+
+/// The upload field and the text for a certificate file that cannot be used.
+fn cert_open_problem(err: &CertificateError) -> (&'static str, &'static str) {
+    let message = match err {
+        CertificateError::WrongPassword => return ("pin", "Senha do certificado .pfx/.p12 incorreta."),
+        CertificateError::Busy => {
+            "O servidor está ocupado validando outros certificados no momento. Tente novamente em alguns segundos."
         }
-        CertificateError::ExcessiveKdfWork => invalid(
-            "pfx",
-            "Arquivo .pfx/.p12 rejeitado por excesso de iterações de derivação.",
-        ),
-        CertificateError::KeyCertMismatch => invalid(
-            "pfx",
-            "A chave privada do arquivo .pfx/.p12 não corresponde ao certificado.",
-        ),
-        CertificateError::Expired { .. } => invalid("pfx", "Este certificado e-CNPJ A1 já está expirado."),
-        CertificateError::NotYetValid { .. } => {
-            invalid("pfx", "Este certificado e-CNPJ A1 ainda não entrou em vigência.")
+        CertificateError::PfxTooLarge { .. } => "Arquivo .pfx/.p12 excede o limite de 64 KB.",
+        CertificateError::KeyCertMismatch => "A chave privada do arquivo .pfx/.p12 não corresponde ao certificado.",
+        CertificateError::Expired { .. } => "Este certificado e-CNPJ A1 já está expirado.",
+        CertificateError::NotYetValid { .. } => "Este certificado e-CNPJ A1 ainda não entrou em vigência.",
+        CertificateError::NotIcpBrasil(_) => {
+            "O certificado enviado não tem o formato esperado (X.509 v3, assinatura digital e CNPJ)."
         }
-        CertificateError::NotIcpBrasil(_) => invalid(
-            "pfx",
-            "O certificado enviado não tem o formato esperado (X.509 v3, assinatura digital e CNPJ).",
-        ),
-        _ => invalid("pfx", "Arquivo .pfx/.p12 inválido ou incompatível."),
-    }
+        other => other
+            .refusal_message()
+            .unwrap_or("Arquivo .pfx/.p12 inválido ou incompatível."),
+    };
+    ("pfx", message)
 }

@@ -97,30 +97,6 @@ pub fn generate_mismatched_key_pfx(cnpj: &str, password: &str) -> Vec<u8> {
     )
 }
 
-/// Builds a minimal ASN.1 DER PFX whose EncryptedData bag specifies PBES2 + scrypt (`1.3.6.1.4.1.11591.4.11`).
-pub fn generate_pfx_with_scrypt_kdf() -> Vec<u8> {
-    let oid_data = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.1").to_der().unwrap();
-    let oid_enc = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.6").to_der().unwrap();
-    let oid_pbes2 = ObjectIdentifier::new_unwrap("1.2.840.113549.1.5.13").to_der().unwrap();
-    let oid_scrypt = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.11591.4.11").to_der().unwrap();
-    let kdf_alg = der_wrap(0x30, &[oid_scrypt, der_wrap(0x30, &[])].concat());
-    let enc_scheme = der_wrap(0x30, &oid_data);
-    let pbes2_params = der_wrap(0x30, &[kdf_alg, enc_scheme].concat());
-    let content_alg = der_wrap(0x30, &[oid_pbes2, pbes2_params].concat());
-    let eci = der_wrap(
-        0x30,
-        &[oid_data.clone(), content_alg, der_wrap(0x80, &[0u8; 16])].concat(),
-    );
-    let enc_data = der_wrap(0x30, &[vec![0x02, 0x01, 0x00], eci].concat());
-    let bag_ci = der_wrap(0x30, &[oid_enc, der_wrap(0xA0, &enc_data)].concat());
-    let auth_safe_bytes = der_wrap(0x30, &bag_ci);
-    let auth_safe_ci = der_wrap(
-        0x30,
-        &[oid_data, der_wrap(0xA0, &der_wrap(0x04, &auth_safe_bytes))].concat(),
-    );
-    der_wrap(0x30, &[vec![0x02, 0x01, 0x03], auth_safe_ci].concat())
-}
-
 /// Builds a minimal canonical-DER PFX whose MacData declares `iterations` (e.g. 1,000,000).
 pub fn generate_pfx_with_high_mac_iters(iterations: u32) -> Vec<u8> {
     let oid_data = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.1").to_der().unwrap();

@@ -4,6 +4,7 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
 use crate::services::court_filing::SubmitOutcome;
+use crate::services::court_filing::mni_cert::a1_certificate_failure_message;
 
 /// Returns to the package with a message. A number that could not be saved gets a page of its own: it
 /// needs neither the database nor the session, and either may be what just failed.
@@ -82,19 +83,10 @@ fn format_handoff_warning(
 }
 
 fn format_submit_failure_message(error_code: &str) -> &'static str {
+    if let Some(message) = a1_certificate_failure_message(error_code) {
+        return message;
+    }
     match error_code {
-        "a1_wrong_pin" => {
-            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
-        }
-        "a1_certificate_expired" => {
-            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
-        }
-        "a1_certificate_not_yet_valid" => {
-            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
-        }
-        "a1_cnpj_not_allowed" => {
-            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
-        }
         "missing_active_credential" | "firm_a1_custody_disabled" => {
             "O certificado foi revogado ou a custódia de certificados A1 foi desativada antes do envio; nada foi enviado ao tribunal."
         }
@@ -106,9 +98,6 @@ fn format_submit_failure_message(error_code: &str) -> &'static str {
         }
         "court_tls_handshake_failed" => {
             "Falha na negociação TLS com o servidor do tribunal. Nada foi enviado e você pode tentar novamente."
-        }
-        "certificate_reader_busy" => {
-            "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal."
         }
         "court_rate_limited" => {
             "Limite local de envios ao tribunal atingido. Aguarde alguns instantes e tente novamente; nada foi enviado."
@@ -141,6 +130,18 @@ mod tests {
         assert!(pin.contains("senha") && pin.contains("nada foi enviado"));
         let expired = format_submit_failure_message("a1_certificate_expired");
         assert!(expired.contains("expirado") && expired.contains("nada foi enviado"));
+        for code in [
+            "a1_several_private_keys",
+            "a1_missing_mac",
+            "a1_pbes2_triple_des",
+            "invalid_a1_certificate",
+        ] {
+            let refused = format_submit_failure_message(code);
+            assert!(
+                refused.contains("cadastre-o") && refused.contains("nada foi enviado"),
+                "{code}"
+            );
+        }
         let conn = format_submit_failure_message("court_connection_failed");
         assert!(conn.contains("Nada foi enviado") && conn.contains("tentar novamente"));
         let tls = format_submit_failure_message("court_tls_handshake_failed");

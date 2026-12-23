@@ -162,11 +162,49 @@ fn map_certificate_error(err: CertificateError) -> &'static str {
         CertificateError::Expired { .. } => "a1_certificate_expired",
         CertificateError::NotYetValid { .. } => "a1_certificate_not_yet_valid",
         CertificateError::NotIcpBrasil(_) => "a1_not_icp_brasil",
+        CertificateError::SeveralPrivateKeys => "a1_several_private_keys",
+        CertificateError::MissingMac => "a1_missing_mac",
+        CertificateError::Pbes2TripleDes => "a1_pbes2_triple_des",
         CertificateError::TlsIdentityFailed => "invalid_mtls_identity",
         CertificateError::SigningFailed => "a1_sign_failed",
         CertificateError::Busy => CERTIFICATE_READER_BUSY,
         _ => "invalid_a1_certificate",
     }
+}
+
+/// Why the stored A1 certificate could not be used, in words for the lawyer. Nothing was sent in any of these cases.
+pub fn a1_certificate_failure_message(error_code: &str) -> Option<&'static str> {
+    let message = match error_code {
+        "a1_wrong_pin" => {
+            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_expired" => {
+            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_certificate_not_yet_valid" => {
+            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
+        }
+        "a1_cnpj_not_allowed" => {
+            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
+        }
+        "a1_several_private_keys" => {
+            "O arquivo do certificado A1 cadastrado tem mais de uma chave privada. Exporte novamente só o seu e-CPF e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_missing_mac" => {
+            "O arquivo do certificado A1 cadastrado não tem a verificação de integridade por senha. Exporte o certificado novamente, com senha, e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "a1_pbes2_triple_des" => {
+            "O arquivo do certificado A1 cadastrado usa um formato de criptografia 3DES que não é aceito. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        "invalid_a1_certificate" => {
+            "Não foi possível ler o arquivo do certificado A1 cadastrado. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
+        }
+        CERTIFICATE_READER_BUSY => {
+            "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal."
+        }
+        _ => return None,
+    };
+    Some(message)
 }
 
 /// Deterministic offline test double for tests using synthetic `.pfx` fixtures.

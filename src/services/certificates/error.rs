@@ -27,6 +27,12 @@ pub enum CertificateError {
     PfxTooLarge { max_bytes: usize },
     #[error("PKCS#12 archive uses an unsupported encryption or key-derivation algorithm")]
     UnsupportedPfxAlgorithm,
+    #[error("PKCS#12 archive is encrypted with PBES2 and 3DES, which is not accepted")]
+    Pbes2TripleDes,
+    #[error("PKCS#12 archive has no password integrity check (MAC)")]
+    MissingMac,
+    #[error("PKCS#12 archive contains more than one private key")]
+    SeveralPrivateKeys,
     #[error("PKCS#12 archive exceeds the maximum allowed key-derivation iteration limit")]
     ExcessiveKdfWork,
     #[error("certificate opener is busy; try again shortly")]
@@ -63,4 +69,28 @@ pub enum CertificateError {
     AlreadySigned,
     #[error("cryptographic signing failed")]
     SigningFailed,
+}
+
+impl CertificateError {
+    /// Text for the person who sent a file that has to be exported again; `None` for every other error.
+    pub fn refusal_message(&self) -> Option<&'static str> {
+        match self {
+            Self::SeveralPrivateKeys => Some(
+                "Este arquivo .pfx/.p12 tem mais de uma chave privada. Exporte novamente só o certificado que será usado e envie o novo arquivo.",
+            ),
+            Self::MissingMac => Some(
+                "Este arquivo .pfx/.p12 não tem a verificação de integridade por senha. Exporte o certificado novamente, com senha, e envie o novo arquivo.",
+            ),
+            Self::Pbes2TripleDes => Some(
+                "Este arquivo .pfx/.p12 usa um formato de criptografia 3DES que não é aceito. Exporte o certificado novamente com criptografia AES (no Windows, AES256-SHA256) e envie o novo arquivo.",
+            ),
+            Self::UnsupportedPfxAlgorithm => Some(
+                "Este arquivo .pfx/.p12 usa um formato de criptografia que não é aceito. Exporte o certificado novamente com criptografia AES (no Windows, AES256-SHA256) e envie o novo arquivo.",
+            ),
+            Self::ExcessiveKdfWork => Some(
+                "Este arquivo .pfx/.p12 exige processamento demais para ser aberto. Exporte o certificado novamente com criptografia AES (no Windows, AES256-SHA256) e envie o novo arquivo.",
+            ),
+            _ => None,
+        }
+    }
 }

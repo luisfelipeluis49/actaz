@@ -17,7 +17,9 @@ use sha2::{Digest, Sha256};
 use x509_cert::Certificate;
 use x509_cert::certificate::Version;
 use x509_cert::ext::pkix::name::GeneralName;
-use x509_cert::ext::pkix::{BasicConstraints, KeyUsage, KeyUsages, SubjectAltName};
+use x509_cert::ext::pkix::{
+    AuthorityKeyIdentifier, BasicConstraints, KeyUsage, KeyUsages, SubjectAltName, SubjectKeyIdentifier,
+};
 use x509_cert::name::Name;
 
 use super::error::{CertificateError, IcpBrasilViolation};
@@ -173,36 +175,90 @@ pub fn is_ca_certificate(der: &[u8]) -> bool {
         .is_some_and(|(_, bc)| bc.ca)
 }
 
-/// Orders `candidates` into `intermediate(s) -> root` by matching `issuer -> subject` starting from
-/// `leaf_der`. Unrelated certificates that do not link into the leaf's issuer chain are omitted.
+/// Picks the certificate to use among those issued for the key: a person's or company's before a certificate
+/// authority's, then one that is valid at `now`, then the one that expires last. The first one in the file wins a tie.
+pub(crate) fn preferred_certificate_position(certs: &[Vec<u8>], key_spki: &[u8], now: Timestamp) -> Option<usize> {
+    certs
+        .iter()
+        .enumerate()
+        .filter_map(|(pos, der)| Some((pos, validity_rank(der, key_spki, now)?)))
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })
+        .map(|(pos, _)| pos)
+}
+
+/// `(not a CA, valid at now, expiry)` of a certificate issued for `key_spki`, or `None` for any other certificate.
+fn validity_rank(cert_der: &[u8], key_spki: &[u8], now: Timestamp) -> Option<(bool, bool, Timestamp)> {
+    let cert = Certificate::from_der(cert_der).ok()?;
+    let tbs = cert.tbs_certificate();
+    if tbs.subject_public_key_info().to_der().ok()? != key_spki {
+        return None;
+    }
+    let not_before = x509_time_to_timestamp(tbs.validity().not_before).ok()?;
+    let not_after = x509_time_to_timestamp(tbs.validity().not_after).ok()?;
+    let end_entity = !is_ca_certificate(cert_der);
+    Some((end_entity, (not_before..=not_after).contains(&now), not_after))
+}
+
+/// Orders `candidates` into `intermediate(s) -> root`, following each certificate to its issuer from `leaf_der`.
+/// Unrelated certificates that do not link into the leaf's issuer chain are omitted.
 pub(crate) fn order_certificate_chain(leaf_der: &[u8], candidates: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    let Some((mut cur_subject, mut cur_issuer)) = cert_subject_and_issuer_der(leaf_der) else {
+    let Some(mut current) = ChainLink::parse(leaf_der) else {
         return Vec::new();
     };
-    let mut pool: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = candidates
+    let mut pool: Vec<(ChainLink, Vec<u8>)> = candidates
         .into_iter()
-        .filter_map(|der| {
-            let (subj, iss) = cert_subject_and_issuer_der(&der)?;
-            Some((der, subj, iss))
-        })
+        .filter_map(|der| Some((ChainLink::parse(&der)?, der)))
         .collect();
     let mut ordered = Vec::new();
-    while cur_issuer != cur_subject {
-        let Some(pos) = pool.iter().position(|(_, subj, _)| *subj == cur_issuer) else {
+    while current.issuer != current.subject {
+        let Some(pos) = current.issuer_position(&pool) else {
             break;
         };
-        let (next_der, next_subj, next_iss) = pool.remove(pos);
-        ordered.push(next_der);
-        cur_subject = next_subj;
-        cur_issuer = next_iss;
+        let (link, der) = pool.remove(pos);
+        ordered.push(der);
+        current = link;
     }
     ordered
 }
 
-fn cert_subject_and_issuer_der(cert_der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    let cert = Certificate::from_der(cert_der).ok()?;
-    let tbs = cert.tbs_certificate();
-    Some((tbs.subject().to_der().ok()?, tbs.issuer().to_der().ok()?))
+/// What links a certificate to its issuer: the names and, when the certificates carry them, the key identifiers.
+struct ChainLink {
+    subject: Vec<u8>,
+    issuer: Vec<u8>,
+    subject_key_id: Option<Vec<u8>>,
+    issuer_key_id: Option<Vec<u8>>,
+}
+
+impl ChainLink {
+    fn parse(cert_der: &[u8]) -> Option<Self> {
+        let cert = Certificate::from_der(cert_der).ok()?;
+        let tbs = cert.tbs_certificate();
+        let subject_key = tbs.get_extension::<SubjectKeyIdentifier>().ok().flatten();
+        let issuer_key = tbs.get_extension::<AuthorityKeyIdentifier>().ok().flatten();
+        Some(Self {
+            subject: tbs.subject().to_der().ok()?,
+            issuer: tbs.issuer().to_der().ok()?,
+            subject_key_id: subject_key.map(|(_, id)| id.0.as_bytes().to_vec()),
+            issuer_key_id: issuer_key
+                .and_then(|(_, id)| id.key_identifier)
+                .map(|id| id.as_bytes().to_vec()),
+        })
+    }
+
+    /// CA certificates may share a name. One with the right key identifier comes first, then one that cannot be
+    /// compared because an identifier is missing. One with another identifier is a different CA.
+    fn issuer_position(&self, pool: &[(Self, Vec<u8>)]) -> Option<usize> {
+        let same_name = |candidate: &Self| candidate.subject == self.issuer;
+        let same_key =
+            |candidate: &Self| self.issuer_key_id.is_some() && candidate.subject_key_id == self.issuer_key_id;
+        let not_comparable = |candidate: &Self| self.issuer_key_id.is_none() || candidate.subject_key_id.is_none();
+        pool.iter()
+            .position(|(link, _)| same_name(link) && same_key(link))
+            .or_else(|| {
+                pool.iter()
+                    .position(|(link, _)| same_name(link) && not_comparable(link))
+            })
+    }
 }
 
 fn validate_icp_brasil_shape(cert: &Certificate) -> Result<(), CertificateError> {
