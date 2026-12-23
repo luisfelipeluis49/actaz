@@ -73,7 +73,7 @@ proves too coarse.
 | Agent routing | `src/services/agent_routing/mod.rs` |
 | Document validation (text and media) | `src/services/document_validation.rs` via `jobs/validate_document_requirement.rs` |
 | RAG index and query embeddings | `src/services/rag/mod.rs` via `rag::gemini_provider_from_env` |
-| Vault transcription | `src/services/rag/mod.rs` via `jobs/transcribe_vault_document.rs` |
+| Vault transcription | `src/services/rag/mod.rs` via `services/rag/jobs.rs` |
 | Website assistant | `src/services/site_assistant.rs` via `http/handlers/site.rs` |
 | WhatsApp assistant | `src/services/whatsapp/assistant.rs` via `jobs/process_whatsapp_webhook.rs` |
 
