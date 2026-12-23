@@ -46,6 +46,13 @@ pub struct Opportunity {
     pub updated_at: Timestamp,
 }
 
+pub async fn find_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
+    Opportunity::query()
+        .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
+        .first_or_fail()
+        .await
+}
+
 pub struct OpportunityPolicy;
 
 #[policy]

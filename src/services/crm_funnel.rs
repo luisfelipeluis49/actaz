@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
+pub use crate::models::opportunity::find_opportunity;
 use crate::models::opportunity::Opportunity;
 use crate::models::{User, record_activity};
 use crate::services::{crm_conflicts, follow_ups};
@@ -51,13 +52,6 @@ pub async fn lock_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportun
         .select_one_as::<Opportunity>()
         .await?
         .ok_or_else(|| laravel::abort(404))
-}
-
-pub async fn find_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
-    Opportunity::query()
-        .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
-        .first_or_fail()
-        .await
 }
 
 pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {

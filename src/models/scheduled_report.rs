@@ -2,8 +2,7 @@ use laravel::auth::policy;
 use laravel::model::model;
 use laravel::time::{Timestamp, civil};
 
-use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, User};
-use crate::services::reports;
+use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, User, report};
 
 pub const FREQUENCY_DAILY: &str = "daily";
 pub const FREQUENCY_WEEKLY: &str = "weekly";
@@ -90,7 +89,7 @@ impl ScheduledReportPolicy {
 }
 
 async fn has_base_schedule_permissions(user_id: i64, firm_id: i64) -> bool {
-    let has_reports = FirmUser::user_has_permission(user_id, firm_id, reports::PERMISSION)
+    let has_reports = FirmUser::user_has_permission(user_id, firm_id, report::PERMISSION)
         .await
         .unwrap_or(false);
     let has_export = FirmUser::user_has_permission(user_id, firm_id, EXPORT_DATA_PERMISSION)
@@ -102,13 +101,13 @@ async fn has_base_schedule_permissions(user_id: i64, firm_id: i64) -> bool {
 /// Checks tab-specific extra permissions (`finance.view` for `financeiro`, `jurimetria.ver` for `exito`).
 pub async fn user_has_tab_permission(user_id: i64, firm_id: i64, tab: &str) -> bool {
     match tab {
-        "financeiro" => FirmUser::user_has_permission(user_id, firm_id, reports::FINANCE_PERMISSION)
+        "financeiro" => FirmUser::user_has_permission(user_id, firm_id, report::FINANCE_PERMISSION)
             .await
             .unwrap_or(false),
-        "exito" => FirmUser::user_has_permission(user_id, firm_id, reports::JURIMETRICS_PERMISSION)
+        "exito" => FirmUser::user_has_permission(user_id, firm_id, report::JURIMETRICS_PERMISSION)
             .await
             .unwrap_or(false),
-        other => reports::TABS.contains(&other),
+        other => report::TABS.contains(&other),
     }
 }
 

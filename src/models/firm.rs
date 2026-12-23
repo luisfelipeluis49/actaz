@@ -5,8 +5,8 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{FirmUser, Profile, User};
-use crate::services::agents::ModelTier;
 use crate::support::br_phone::normalize_phone;
+use crate::support::model_tier::ModelTier;
 
 pub const DEFAULT_WEBSITE_TRANSFER_DESTINATION: &str =
     "Estados Unidos e demais países onde o Google mantém infraestrutura";

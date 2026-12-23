@@ -31,6 +31,7 @@ pub mod finance;
 pub mod finance_budget;
 pub mod finance_collection;
 pub mod firm;
+pub mod firm_context;
 pub mod firm_memory;
 pub mod firm_site_theme;
 // Follow-ups (#36)
@@ -56,6 +57,7 @@ pub mod proposal_template;
 pub mod publication;
 pub mod publication_watchlist;
 pub mod rag_chunk;
+pub mod report;
 pub mod scheduled_report;
 pub mod seccional_fee_minimum;
 pub mod signature;
