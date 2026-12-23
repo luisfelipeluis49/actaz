@@ -84,6 +84,12 @@ impl CertificateError {
             Self::Pbes2TripleDes => Some(
                 "Este arquivo .pfx/.p12 usa um formato de criptografia 3DES que não é aceito. Exporte o certificado novamente com criptografia AES (no Windows, AES256-SHA256) e envie o novo arquivo.",
             ),
+            Self::UnsupportedPfxAlgorithm => Some(
+                "Este arquivo .pfx/.p12 usa um formato de criptografia que não é aceito. Exporte o certificado novamente com criptografia AES (no Windows, AES256-SHA256) e envie o novo arquivo.",
+            ),
+            Self::ExcessiveKdfWork => Some(
+                "Este arquivo .pfx/.p12 exige processamento demais para ser aberto. Exporte o certificado novamente com criptografia AES (no Windows, AES256-SHA256) e envie o novo arquivo.",
+            ),
             _ => None,
         }
     }

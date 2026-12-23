@@ -96,9 +96,13 @@ async fn the_certificate_valid_now_is_used_and_among_several_the_one_that_expire
         ca.leaf(2028, 2031),
     );
     let of_another_key = ca.leaf_for(&rsa_keys()[1], 2026, 2032);
+    let mut authority = ca_params("AC TESTE 2");
+    authority.not_after = date_time_ymd(2040, 1, 1);
+    let ca_with_this_key = ca.issue(&authority, &rsa_keys()[0]).der().to_vec();
     let orders = [
         vec![expired.clone(), long.clone()],
         vec![long.clone(), future.clone()],
+        vec![ca_with_this_key, long.clone()],
         vec![future.clone(), short.clone(), long.clone(), expired.clone()],
         vec![of_another_key, expired, long.clone(), short],
     ];

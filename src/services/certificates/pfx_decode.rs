@@ -377,6 +377,24 @@ mod tests {
         )
     }
 
+    /// The whole file around `authenticated_safe`, with a MAC of one iteration that does not match.
+    fn whole_file() -> Vec<u8> {
+        let safe = authenticated_safe();
+        let segment = |part: &[u8]| [&[0x04, part.len() as u8], part].concat();
+        let octets = ber(0x24, &[&safe.chunks(100).flat_map(segment).collect::<Vec<u8>>()]);
+        let sha256 = oid(ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1"));
+        let digest = ber(0x30, &[&ber(0x30, &[&sha256, &[0x05, 0x00]]), &segment(&[9; 32])]);
+        let mac = ber(0x30, &[&digest, &[0x04, 0x02, 1, 2, 0x02, 0x01, 1]]);
+        ber(
+            0x30,
+            &[
+                &[0x02, 1, 3],
+                &ber(0x30, &[&oid(OID_DATA), &ber(0xA0, &[&octets])]),
+                &mac,
+            ],
+        )
+    }
+
     fn decode(safe: &[u8]) -> (Result<(), CertificateError>, DecodedPkcs12) {
         let mut out = DecodedPkcs12::default();
         let result = decode_authenticated_safe(safe, "pw", &mut KdfBudget::default(), &mut 0, &mut out);
@@ -400,7 +418,25 @@ mod tests {
                 let mut changed = safe.clone();
                 changed[position] ^= change;
                 let _ = decode(&changed);
-                let _ = decode_pkcs12_single_pass(&changed, "pw");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_or_changed_file_never_panics() {
+        let file = whole_file();
+        let open = |file: &[u8]| decode_pkcs12_single_pass(file, "pw").err();
+        assert_eq!(
+            open(&file),
+            Some(CertificateError::WrongPassword),
+            "the sample reaches the MAC"
+        );
+        for position in 0..file.len() {
+            assert!(open(&file[..position]).is_some());
+            for change in [0x01, 0x04, 0x20, 0x80, 0xFF] {
+                let mut changed = file.clone();
+                changed[position] ^= change;
+                let _ = open(&changed);
             }
         }
     }

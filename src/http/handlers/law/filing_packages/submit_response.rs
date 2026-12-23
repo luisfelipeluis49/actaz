@@ -4,6 +4,7 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
 use crate::services::court_filing::SubmitOutcome;
+use crate::services::court_filing::mni_cert::a1_certificate_failure_message;
 
 /// Returns to the package with a message. A number that could not be saved gets a page of its own: it
 /// needs neither the database nor the session, and either may be what just failed.
@@ -98,9 +99,6 @@ fn format_submit_failure_message(error_code: &str) -> &'static str {
         "court_tls_handshake_failed" => {
             "Falha na negociação TLS com o servidor do tribunal. Nada foi enviado e você pode tentar novamente."
         }
-        "certificate_reader_busy" => {
-            "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal."
-        }
         "court_rate_limited" => {
             "Limite local de envios ao tribunal atingido. Aguarde alguns instantes e tente novamente; nada foi enviado."
         }
@@ -109,35 +107,6 @@ fn format_submit_failure_message(error_code: &str) -> &'static str {
         }
         _ => "Não foi possível concluir o protocolo.",
     }
-}
-
-/// The stored A1 certificate cannot be used, so the lawyer has to replace it.
-fn a1_certificate_failure_message(error_code: &str) -> Option<&'static str> {
-    let message = match error_code {
-        "a1_wrong_pin" => {
-            "A senha do certificado A1 cadastrado está incorreta. Atualize o certificado em Certificados de peticionamento e tente novamente; nada foi enviado ao tribunal."
-        }
-        "a1_certificate_expired" => {
-            "O certificado A1 cadastrado está expirado. Cadastre um novo e-CPF em Certificados de peticionamento; nada foi enviado ao tribunal."
-        }
-        "a1_certificate_not_yet_valid" => {
-            "O certificado A1 cadastrado ainda não está vigente; nada foi enviado ao tribunal."
-        }
-        "a1_cnpj_not_allowed" => {
-            "Certificados de pessoa jurídica (e-CNPJ) não são aceitos. Cadastre seu e-CPF pessoal; nada foi enviado ao tribunal."
-        }
-        "a1_several_private_keys" => {
-            "O arquivo do certificado A1 cadastrado tem mais de uma chave privada. Exporte novamente só o seu e-CPF e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
-        }
-        "a1_missing_mac" => {
-            "O arquivo do certificado A1 cadastrado não tem a verificação de integridade por senha. Exporte o certificado novamente, com senha, e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
-        }
-        "a1_pbes2_triple_des" => {
-            "O arquivo do certificado A1 cadastrado usa um formato de criptografia 3DES que não é aceito. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
-        }
-        _ => return None,
-    };
-    Some(message)
 }
 
 fn dual_protocol_warning(primary_protocol: Option<&str>, second: &str) -> String {
@@ -161,7 +130,12 @@ mod tests {
         assert!(pin.contains("senha") && pin.contains("nada foi enviado"));
         let expired = format_submit_failure_message("a1_certificate_expired");
         assert!(expired.contains("expirado") && expired.contains("nada foi enviado"));
-        for code in ["a1_several_private_keys", "a1_missing_mac", "a1_pbes2_triple_des"] {
+        for code in [
+            "a1_several_private_keys",
+            "a1_missing_mac",
+            "a1_pbes2_triple_des",
+            "invalid_a1_certificate",
+        ] {
             let refused = format_submit_failure_message(code);
             assert!(
                 refused.contains("cadastre-o") && refused.contains("nada foi enviado"),

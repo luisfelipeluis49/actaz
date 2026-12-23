@@ -175,8 +175,8 @@ pub fn is_ca_certificate(der: &[u8]) -> bool {
         .is_some_and(|(_, bc)| bc.ca)
 }
 
-/// Picks the certificate to use among those issued for the key: one that is valid at `now` before any other,
-/// then the one that expires last. The first one in the file wins a tie.
+/// Picks the certificate to use among those issued for the key: a person's or company's before a certificate
+/// authority's, then one that is valid at `now`, then the one that expires last. The first one in the file wins a tie.
 pub(crate) fn preferred_certificate_position(certs: &[Vec<u8>], key_spki: &[u8], now: Timestamp) -> Option<usize> {
     certs
         .iter()
@@ -186,8 +186,8 @@ pub(crate) fn preferred_certificate_position(certs: &[Vec<u8>], key_spki: &[u8],
         .map(|(pos, _)| pos)
 }
 
-/// `(valid at now, expiry)` of a certificate issued for `key_spki`, or `None` for any other certificate.
-fn validity_rank(cert_der: &[u8], key_spki: &[u8], now: Timestamp) -> Option<(bool, Timestamp)> {
+/// `(not a CA, valid at now, expiry)` of a certificate issued for `key_spki`, or `None` for any other certificate.
+fn validity_rank(cert_der: &[u8], key_spki: &[u8], now: Timestamp) -> Option<(bool, bool, Timestamp)> {
     let cert = Certificate::from_der(cert_der).ok()?;
     let tbs = cert.tbs_certificate();
     if tbs.subject_public_key_info().to_der().ok()? != key_spki {
@@ -195,7 +195,8 @@ fn validity_rank(cert_der: &[u8], key_spki: &[u8], now: Timestamp) -> Option<(bo
     }
     let not_before = x509_time_to_timestamp(tbs.validity().not_before).ok()?;
     let not_after = x509_time_to_timestamp(tbs.validity().not_after).ok()?;
-    Some(((not_before..=not_after).contains(&now), not_after))
+    let end_entity = !is_ca_certificate(cert_der);
+    Some((end_entity, (not_before..=not_after).contains(&now), not_after))
 }
 
 /// Orders `candidates` into `intermediate(s) -> root`, following each certificate to its issuer from `leaf_der`.

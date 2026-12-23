@@ -18,7 +18,7 @@ use crate::models::filing_credential::{ACTION_MNI_AUTH, KIND_A1_PFX, OUTCOME_ERR
 use crate::models::{FilingCredentialPolicy, Firm, User, record_activity};
 use crate::services::court_filing::credentials::{self, SecretBytes};
 use crate::services::court_filing::mni_cert::{
-    CERTIFICATE_READER_BUSY, IcpBrasilA1CertificateProvider, MniCertificateProvider,
+    IcpBrasilA1CertificateProvider, MniCertificateProvider, a1_certificate_failure_message,
 };
 use crate::services::court_filing::mni_endpoints::{
     CourtInstance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
@@ -119,10 +119,10 @@ async fn enforce_homologation_access(firm: &Firm, actor: &User) -> laravel::Resu
 }
 
 fn preparation_problem(code: &str) -> String {
-    if code == CERTIFICATE_READER_BUSY {
-        return "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal.".to_owned();
-    }
-    format!("Falha ao preparar certificado A1 ({code}). Nada foi enviado ao tribunal.")
+    a1_certificate_failure_message(code).map_or_else(
+        || format!("Falha ao preparar certificado A1 ({code}). Nada foi enviado ao tribunal."),
+        ToOwned::to_owned,
+    )
 }
 
 async fn build_synthetic_homologation_soap(

@@ -61,7 +61,7 @@ export function Detail({ term, wide, children }: { term: string; wide?: boolean;
     return (
         <div className={wide ? 'sm:col-span-2' : undefined}>
             <dt className="text-xs text-foreground-muted">{term}</dt>
-            <dd className="mt-0.5 text-sm text-foreground">{children}</dd>
+            <dd className="mt-0.5 text-sm wrap-anywhere text-foreground">{children}</dd>
         </div>
     );
 }
