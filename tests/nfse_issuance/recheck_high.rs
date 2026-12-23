@@ -293,16 +293,19 @@ async fn an_invoice_keeps_its_iss_rate_and_an_older_one_must_match_the_settings(
         .await?;
     assert_eq!(iss, Some(2_000), "2% ISS on R$ 1.000,00 must be R$ 20,00");
 
-    // The invoice keeps the 2% it was issued with, whatever the firm charges later.
+    // The invoice keeps the 2% it was issued with, whatever the firm charges later, and the settings must agree.
     db::query!("UPDATE firms SET iss_retention_bps = 500 WHERE id = {fx.firm.id}")
         .update()
         .await?;
-    for rate in [None, Some(500)] {
-        assert_eq!(
-            iss_issues(&fx.firm, &fx.admin, inv_id, rate).await?,
-            Vec::<String>::new()
-        );
-    }
+    let agreed = iss_issues(&fx.firm, &fx.admin, inv_id, Some(200)).await?;
+    assert_eq!(agreed, Vec::<String>::new());
+    let other = iss_issues(&fx.firm, &fx.admin, inv_id, Some(500)).await?.join("\n");
+    assert!(
+        other.contains("reteve 2,00%") && other.contains("usam 5,00%"),
+        "{other}"
+    );
+    let missing = iss_issues(&fx.firm, &fx.admin, inv_id, None).await?.join("\n");
+    assert!(missing.contains("não está informada"), "{missing}");
     forget_invoice_iss_rate(inv_id).await?;
     an_older_invoice_must_match_the_settings(&fx, inv_id).await
 }
@@ -318,6 +321,11 @@ async fn an_older_invoice_must_match_the_settings(
     assert!(
         other.iter().any(|m| m.contains("Divergência no valor do ISS")),
         "{other:?}"
+    );
+    let unequal = iss_issues(&fx.firm, &fx.admin, inv_id, Some(200)).await?.join("\n");
+    assert!(
+        unequal.contains("usa 5,00%") && unequal.contains("usam 2,00%"),
+        "{unequal}"
     );
     db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {fx.firm.id}")
         .update()

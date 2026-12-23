@@ -9,6 +9,7 @@ mod late_notes;
 mod lifecycle_and_http;
 mod lock_order;
 mod national_tax;
+mod note_total;
 mod notes_seen;
 mod production_release;
 mod recheck2_data;

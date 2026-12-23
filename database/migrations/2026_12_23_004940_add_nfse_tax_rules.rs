@@ -1,5 +1,5 @@
 //! Firm answers the national NFS-e layout 1.02 needs, the level of a public-law client, the ISS rate an invoice was
-//! issued with, and the total of an authorized note (#459, ADR 0086). No default: a missing answer blocks the emission.
+//! issued with, and the announced and returned totals of a note (#459, ADR 0086). No default: a missing answer blocks the emission.
 
 use laravel::db::Transaction;
 
@@ -18,10 +18,15 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     )
     .statement()
     .await?;
-    // Service value, CBS and IBS as the authority calculated them. `NULL` when the note does not state them.
-    tx.query("ALTER TABLE nfse_documents ADD COLUMN note_total_cents BIGINT NULL CHECK (note_total_cents >= 0)")
-        .statement()
-        .await?;
+    // Service value, CBS and IBS: as the preview announced them, and as the authority calculated them. `NULL` when
+    // the provider does not split the fee, or the note does not state them.
+    tx.query(
+        "ALTER TABLE nfse_documents
+            ADD COLUMN announced_total_cents BIGINT NULL CHECK (announced_total_cents >= 0),
+            ADD COLUMN note_total_cents BIGINT NULL CHECK (note_total_cents >= 0)",
+    )
+    .statement()
+    .await?;
     keep_invoice_iss_rate_immutable(tx).await
 }
 

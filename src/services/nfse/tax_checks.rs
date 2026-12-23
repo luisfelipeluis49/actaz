@@ -51,16 +51,6 @@ fn check_iss_consistency(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issu
     }
 }
 
-/// The settings as they apply to one invoice: it keeps the ISS rate it was issued with, so a later change of the
-/// firm's rate never blocks it. An invoice without a stored rate (issued before the rate was kept, or without withheld
-/// ISS) uses the current one.
-pub(super) fn settings_for_invoice(mut settings: FirmNfseSettings, inv: &InvoiceForNfse) -> FirmNfseSettings {
-    if inv.iss_rate_bps.is_some() {
-        settings.iss_rate_bps = inv.iss_rate_bps;
-    }
-    settings
-}
-
 fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issues: &mut Vec<String>) {
     let Some(nfse_bps) = settings.iss_rate_bps.filter(|&bps| bps > 0) else {
         issues.push(
@@ -69,14 +59,9 @@ fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseS
         );
         return;
     };
-    if inv.iss_rate_bps.is_none() && nfse_bps != inv.firm_iss_retention_bps {
-        issues.push(format!(
-            "Divergência de alíquota de ISS: o faturamento usa {},{:02}% e a NFS-e usa {},{:02}%. Alinhe ambas antes de emitir.",
-            inv.firm_iss_retention_bps / 100,
-            inv.firm_iss_retention_bps % 100,
-            nfse_bps / 100,
-            nfse_bps % 100
-        ));
+    if let Some(difference) = other_iss_rate(inv, nfse_bps) {
+        issues.push(difference);
+        return;
     }
     let expected_iss = round_bps(inv.gross_cents, nfse_bps);
     if expected_iss != inv.iss_cents {
@@ -90,6 +75,26 @@ fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseS
             Money::brl(diff).format_pt_br(),
         ));
     }
+}
+
+/// The authority calculates the note with the city's rate, so the invoice and the settings must agree on it. The
+/// invoice keeps the rate it was issued with: a later change of the firm's rate does not matter. Only an invoice from
+/// before that rate was kept is compared with the current one.
+fn other_iss_rate(inv: &InvoiceForNfse, nfse_bps: i32) -> Option<String> {
+    let percent = |bps: i32| format!("{},{:02}%", bps / 100, bps % 100);
+    let invoice_bps = inv.iss_rate_bps.unwrap_or(inv.firm_iss_retention_bps);
+    if invoice_bps == nfse_bps {
+        return None;
+    }
+    let (invoiced, noted) = (percent(invoice_bps), percent(nfse_bps));
+    Some(match inv.iss_rate_bps {
+        Some(_) => format!(
+            "Divergência de alíquota de ISS: a fatura reteve {invoiced} e as configurações de NFS-e usam {noted}. Confira a alíquota da prefeitura. Se for {invoiced}, corrija as configurações de NFS-e. Se for {noted}, cancele a fatura, corrija a \"Configuração de ISS\" do faturamento e emita outra."
+        ),
+        None => format!(
+            "Divergência de alíquota de ISS: a \"Configuração de ISS\" do faturamento usa {invoiced} e as configurações de NFS-e usam {noted}. Deixe as duas com a alíquota da prefeitura."
+        ),
+    })
 }
 
 /// Refuses an invoice without a readable competence, for every provider.

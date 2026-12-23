@@ -23,7 +23,7 @@ pub(crate) use super::preview_docs::{latest_doc_for_invoice_env, load_doc_summar
 use super::provider::{NfseProvider, TestModeCapability};
 use super::routing::ProviderRoute;
 use super::settings::{FirmNfseSettings, get_settings};
-use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues, settings_for_invoice};
+use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
 use super::xml::TakerData;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -126,7 +126,7 @@ pub(crate) struct InvoiceForNfse {
 pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<NfsePreview> {
     recover_stale_sending_for_invoice(firm_id, invoice_id).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
-    let settings = settings_for_invoice(get_settings(firm_id).await?, &inv);
+    let settings = get_settings(firm_id).await?;
     let route = settings.resolve_route(&inv.firm_legal_form, super::SAO_PAULO_PROVIDER_AVAILABLE);
     let cert = active_certificate_summary(firm_id).await?;
     let taker = load_taker_data(

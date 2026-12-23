@@ -21,7 +21,6 @@ use super::provider::{
     NfseTransportError,
 };
 use super::settings::{FirmNfseSettings, get_settings};
-use super::tax_checks::settings_for_invoice;
 
 /// Snapshot echoed by the human confirmation form to prove it matches the preview shown (H5).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +78,7 @@ async fn load_emission_context(
 )> {
     ensure_preview_can_issue(firm_id, invoice_id).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
-    let settings = settings_for_invoice(get_settings(firm_id).await?, &inv);
+    let settings = get_settings(firm_id).await?;
     let taker = load_taker_data(
         firm_id,
         inv.client_contact_id,
@@ -104,7 +103,8 @@ async fn prepare_signed_xml_for_send(
     let built = provider
         .build_and_sign_emission(&claimed.payload, &claimed.dps_id, loaded_cert)
         .map_err(|err| invalid("nfse", &format!("Falha ao montar/assinar o XML da NFS-e: {err}")))?;
-    let rev = store_signed_dps_and_mark_sending(firm_id, claimed.doc_id, claimed.revision, &built).await?;
+    let announced = claimed.payload.national.split.map(|split| split.total_cents());
+    let rev = store_signed_dps_and_mark_sending(firm_id, claimed.doc_id, claimed.revision, (&built, announced)).await?;
     Ok((built, rev))
 }
 

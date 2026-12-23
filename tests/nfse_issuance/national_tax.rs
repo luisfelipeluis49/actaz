@@ -1,16 +1,16 @@
 //! What a national note carries, refuses and shows under the rules of 2027 (#459, ADR 0086).
 
 use app::services::nfse::{
-    self, AuthorizedNote, EmitDpsOutcome, FakeNfseProvider, GovernmentPurchase, NfsePreview, NfseTransportError,
-    QueryDpsOutcome, UpdateNfseSettingsInput,
+    self, EmitDpsOutcome, FakeNfseProvider, GovernmentPurchase, NfsePreview, NfseTransportError, QueryDpsOutcome,
+    UpdateNfseSettingsInput,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
 
 use super::fixtures::{
-    COMPETENCE, SERVICE_CENTS, confirm_from_preview, national_fixture, national_settings, simples_settings, travel,
+    COMPETENCE, confirm_from_preview, national_fixture, national_settings, simples_settings, travel,
 };
-use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, TEST_CNPJ, emit_test_invoice_with_opts};
+use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, emit_test_invoice_with_opts};
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::routing_and_xsd::assert_valid_xsd;
 use super::sao_paulo_city::city_client;
@@ -202,7 +202,33 @@ async fn each_missing_answer_refuses_the_note(app: Application) -> laravel::Resu
     Ok(())
 }
 
-/// An invoice that withheld ISS keeps the rate it was issued with; any other one needs the rate of the settings.
+/// The authority would calculate this note with 2% and reach R$ 1.002,06 for a fee of R$ 1.000,00.
+#[laravel::test]
+async fn an_invoice_that_withheld_another_iss_rate_than_the_settings_is_refused(
+    app: Application,
+) -> laravel::Result<()> {
+    let fx = national_firm(&app).await?;
+    let issues = issues_with(&fx, national_settings(), |s| {
+        reduced(s);
+        s.iss_rate_bps = Some(200);
+    })
+    .await?;
+    for part in [
+        "a fatura reteve 5,00%",
+        "as configurações de NFS-e usam 2,00%",
+        "cancele a fatura",
+    ] {
+        assert!(issues.contains(part), "{part}: {issues}");
+    }
+    let fake = FakeNfseProvider::new();
+    let confirm = confirm_from_preview(&preview(&fx).await?);
+    let refused = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await;
+    assert!(refused.is_err() && fake.recorded_emits().is_empty());
+    assert_eq!(issues_with(&fx, national_settings(), reduced).await?, "");
+    Ok(())
+}
+
+/// The split follows the rate of the settings.
 #[laravel::test]
 async fn without_the_citys_iss_rate_there_is_no_split_and_no_note(app: Application) -> laravel::Result<()> {
     let fx = national_fixture(&app).await?;
@@ -390,40 +416,6 @@ async fn another_cnpj_starts_without_the_answers_of_the_old_one(app: Application
     );
     let details = nfse::export_client_details(fx.firm.id, client_id).await?;
     assert!(details.is_none_or(|d| d.address.is_none() && d.personal_use.is_none() && d.public_body_level.is_none()));
-    Ok(())
-}
-
-/// A note whose taxes the national system calculated.
-fn note_with_taxes(dps_id: &str, cbs: &str, ibs: &str) -> AuthorizedNote {
-    let now = laravel::now().timestamp();
-    let mut note = FakeNfseProvider::sample_authorized_full(dps_id, "77", TEST_CNPJ, TAKER_CNPJ, SERVICE_CENTS, now);
-    let totals = format!(
-        "<IBSCBS><totCIBS><vTotNF>1.00</vTotNF><gIBS><vIBSTot>{ibs}</vIBSTot></gIBS><gCBS><vCBS>{cbs}</vCBS></gCBS></totCIBS></IBSCBS><DPS "
-    );
-    note.xml = note.xml.replacen("<DPS ", &totals, 1);
-    note
-}
-
-/// The city's own rate may differ from the one ActaZ knows. The note exists, so it stays and the difference is shown.
-#[laravel::test]
-async fn a_total_that_differs_from_the_fee_is_shown_and_the_note_is_kept(app: Application) -> laravel::Result<()> {
-    let mut fx = national_fixture(&app).await?;
-    for (cbs, ibs, differing) in [("89.84", "0.86", None), ("92.68", "0.90", Some("100288"))] {
-        let fake = FakeNfseProvider::new();
-        fake.push_emit(Err(NfseTransportError::Timeout));
-        let _guard = nfse::install_test_provider_for_firm(fx.firm.id, std::sync::Arc::new(fake.clone()));
-        let confirm = confirm_from_preview(&preview(&fx).await?);
-        let sent = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await?;
-        let found = note_with_taxes(&sent.dps_id, cbs, ibs);
-        fake.push_query(Ok(QueryDpsOutcome::Found(found)));
-        let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
-        assert_eq!(doc.status, "autorizada");
-        assert_eq!(doc.differing_total_cents.as_deref(), differing);
-        let listed = nfse::latest_documents_by_invoice(fx.firm.id).await?;
-        let listed = &listed.get(&fx.invoice_id).or(listed.values().next()).expect("document");
-        assert_eq!(listed.differing_total_cents, doc.differing_total_cents);
-        fx.invoice_id = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, false).await?;
-    }
     Ok(())
 }
 
