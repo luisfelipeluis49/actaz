@@ -5,7 +5,6 @@ use app::services::contact_merge;
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::nfse::{self, ClientDetails};
 use app::services::payments;
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -146,7 +145,7 @@ async fn new_client(fx: &NfseFixture, name: &str) -> laravel::Result<i64> {
 }
 
 #[laravel::test]
-async fn client_data_is_encrypted_exported_and_follows_a_merge(app: Application) -> laravel::Result<()> {
+async fn client_data_is_encrypted_exported_and_follows_its_number_in_a_merge(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
     let client_id = client_of(&fx).await?;
     let stored = db::query!("SELECT address_encrypted FROM finance_contact_documents WHERE contact_id = {client_id}")
@@ -159,7 +158,7 @@ async fn client_data_is_encrypted_exported_and_follows_a_merge(app: Application)
     assert_eq!(exported.address, Some(client_address()));
 
     // A contact with invoices cannot be merged, so the merge runs between two new ones. The surviving
-    // contact has its own document and no address yet.
+    // contact has its own document, so the answers given for the other number do not reach it.
     let (source, target) = (new_client(&fx, "Origem").await?, new_client(&fx, "Destino").await?);
     let details = ClientDetails {
         public_body_level: Some("4".to_owned()),
@@ -167,16 +166,21 @@ async fn client_data_is_encrypted_exported_and_follows_a_merge(app: Application)
     };
     nfse::save_client_details(fx.firm.id, source, fx.admin.id, details).await?;
     contact_merge::merge(&fx.admin, fx.firm.id, source, target).await?;
-    let merged = db::query!("SELECT address_encrypted FROM finance_contact_documents WHERE contact_id = {target}")
-        .scalar::<Encrypted<String>>()
-        .await?
-        .expect("address");
-    assert!(merged.as_str().contains("Inventada"));
-    let details = nfse::export_client_details(fx.firm.id, target).await?.expect("details");
-    assert_eq!(details.personal_use, Some(false));
-    assert_eq!(
-        details.public_body_level, None,
-        "it belongs to the CNPJ of the other contact"
-    );
+    let kept = nfse::export_client_details(fx.firm.id, target).await?;
+    assert!(kept.is_none_or(|d| d.address.is_none() && d.personal_use.is_none() && d.public_body_level.is_none()));
+
+    // A contact without a CPF or CNPJ receives the number together with its answers.
+    let undocumented = create!(Contact::factory() {
+        firm_id: fx.firm.id,
+        contact_type: "client",
+        status: "active",
+        name: "Sem documento",
+    })
+    .await?;
+    let source = new_client(&fx, "Outra origem").await?;
+    nfse::save_client_details(fx.firm.id, source, fx.admin.id, city_client()).await?;
+    contact_merge::merge(&fx.admin, fx.firm.id, source, undocumented.id).await?;
+    let moved = nfse::export_client_details(fx.firm.id, undocumented.id).await?;
+    assert_eq!(moved.expect("details").address, Some(client_address()));
     Ok(())
 }

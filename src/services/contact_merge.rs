@@ -331,7 +331,7 @@ async fn move_portal_and_capture(tx: &mut Transaction<'_>, ids: Ids, moved: &mut
     Ok(())
 }
 
-/// The target keeps its own CPF or CNPJ, and only that number says if it is a public body.
+/// A target with its own CPF or CNPJ keeps its own answers: the other ones were given for another number.
 async fn move_finance_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
     let Ids {
         firm_id,
@@ -347,9 +347,7 @@ async fn move_finance_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Mo
         .unwrap_or(0);
     tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,address_encrypted,personal_use,public_body_level,updated_by,updated_at)
             SELECT firm_id,$3,document_kind,document_encrypted,address_encrypted,personal_use,public_body_level,updated_by,now() FROM finance_contact_documents
-            WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO UPDATE
-            SET address_encrypted=COALESCE(finance_contact_documents.address_encrypted,EXCLUDED.address_encrypted),
-                personal_use=COALESCE(finance_contact_documents.personal_use,EXCLUDED.personal_use)")
+            WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO NOTHING")
         .bind(firm_id).bind(source_id).bind(target_id).insert().await?;
     tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
         .bind(firm_id)
