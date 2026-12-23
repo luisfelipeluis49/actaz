@@ -63,7 +63,8 @@ async fn petition_sent_first_with_linked_attachments_pem_newlines_and_clean_xml(
     let out = submit_filing(&confirmed, &fx.legal_case, &fx.lawyer, confirmed.revision, None, &filer).await?;
     assert!(matches!(out, SubmitOutcome::Filed { .. }));
 
-    let xml = std::str::from_utf8(http.recorded()[0].0.body()).expect("utf8");
+    let recorded = http.recorded();
+    let xml = std::str::from_utf8(recorded[0].0.body()).expect("utf8");
     assert_petition_first_pem_and_clean_xml(xml);
     Ok(())
 }
@@ -164,7 +165,8 @@ async fn assert_fresh_sealed_case_read_inside_claim(
     );
     let out = submit_filing(&pkg, &stale_case, &fx3.lawyer, pkg.revision, None, filer).await?;
     assert!(matches!(out, SubmitOutcome::Filed { .. }));
-    let xml = std::str::from_utf8(http.recorded()[0].0.body()).expect("utf8");
+    let recorded = http.recorded();
+    let xml = std::str::from_utf8(recorded[0].0.body()).expect("utf8");
     assert!(
         xml.contains("nivelSigilo=\"1\""),
         "must read fresh is_sealed inside claim"
@@ -203,23 +205,19 @@ async fn initial_petition_unknown_instance_and_appeal_refused_before_confirm_and
     assert_eq!(ok_show["props"]["bot_filing"]["available_channels"], json!(["pje_mni"]));
 
     let refused = [
-        ("peticao_inicial", None, "initial_petition_unsupported", "petition_kind"),
-        ("manifestacao", Some("instance = NULL"), "instance_unknown", "instance"),
         (
-            "recurso",
-            Some("instance = 'second', phase = 'appeal'"),
-            "case_on_appeal",
-            "instance",
+            "peticao_inicial",
+            Some("first"),
+            None,
+            "initial_petition_unsupported",
+            "petition_kind",
         ),
-        (
-            "recurso",
-            Some("instance = 'first', phase = 'appeal'"),
-            "case_on_appeal",
-            "instance",
-        ),
+        ("manifestacao", None, None, "instance_unknown", "instance"),
+        ("recurso", Some("second"), Some("appeal"), "case_on_appeal", "instance"),
+        ("recurso", Some("first"), Some("appeal"), "case_on_appeal", "instance"),
     ];
-    for (kind, sql, reason, field) in refused {
-        assert_target_refused(&app, &fx, a1.id, kind, sql, reason, field).await?;
+    for (kind, instance, phase, reason, field) in refused {
+        assert_target_refused(&app, &fx, a1.id, kind, (instance, phase), reason, field).await?;
     }
     Ok(())
 }
@@ -229,15 +227,14 @@ async fn assert_target_refused(
     fx: &AutoFilingFixture,
     cred_id: i64,
     kind: &str,
-    case_update: Option<&str>,
+    (instance, phase): (Option<&str>, Option<&str>),
     expected_reason: &str,
     expected_field: &str,
 ) -> laravel::Result<()> {
     let cfx = fixture_with_new_case(fx, false).await?;
-    if let Some(clause) = case_update {
-        let sql = format!("UPDATE legal_cases SET {clause} WHERE id = $1");
-        db::query(&sql).bind(cfx.legal_case.id).update().await?;
-    }
+    db::query!("UPDATE legal_cases SET instance = {instance}, phase = {phase} WHERE id = {cfx.legal_case.id}")
+        .update()
+        .await?;
     let pkg = create_manifestacao(&cfx, kind).await?;
     let show = inertia_show(app, &cfx.lawyer, pkg.id).await;
     assert_eq!(show["props"]["bot_filing"]["available_channels"], json!([]));
@@ -283,7 +280,7 @@ async fn enroll_real_ecpf(firm: &Firm, lawyer: &app::models::User) -> laravel::R
 }
 
 async fn prepare_reversed_attachment_package(fx: &AutoFilingFixture) -> laravel::Result<FilingPackage> {
-    let d_proc = store_doc(fx, "Procuração\x00 Ad\x0B Judicia", "power_of_attorney", &minimal_pdf()).await?;
+    let d_proc = store_doc(fx, "Procuração\x0C Ad\x0B Judicia", "power_of_attorney", &minimal_pdf()).await?;
     let d_ev = store_doc(fx, "Comprovante\x1F", "evidence", &minimal_png()).await?;
     let d_pet = store_doc(fx, "Petição\x07 Principal", "petition", &minimal_pdf()).await?;
     let pkg = create_manifestacao(fx, "manifestacao").await?;

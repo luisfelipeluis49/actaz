@@ -47,6 +47,7 @@ pub fn parse_entregar_manifestacao_http_reply(
     let opts = ParsingOptions {
         allow_dtd: false,
         nodes_limit: MAX_XML_NODES,
+        ..ParsingOptions::default()
     };
     let doc = match Document::parse_with_options(&xml_text, opts) {
         Ok(doc) => doc,

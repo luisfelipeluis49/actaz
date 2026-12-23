@@ -88,7 +88,7 @@ async fn reads_mtom_multipart_reply_end_to_end(_app: Application) -> laravel::Re
         MOCK_HTTPS_MNI,
         client::response()
             .status(200)
-            .header("content-type", mtom_ct)
+            .header("content-type", &mtom_ct)
             .body(build_mtom_body(boundary, "MNI-MTOM-2026-01", &receipt_pdf)),
     );
     let filer = build_mock_filer(fx.lawyer.id, a1.id);

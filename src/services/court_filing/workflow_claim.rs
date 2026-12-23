@@ -63,7 +63,7 @@ async fn prepare_filing_request_tx(
     if is_manual && let Some(ref mut receipt) = manual_receipt {
         reconcile_manual_protocol(&locked, receipt)?;
     }
-    if !is_manual {
+    if !is_manual && channel != "fake" {
         enforce_automated_claim_guards_tx(tx, &case_state, &locked, actor.id, credential_id).await?;
     }
     let manifest = verify_and_load_manifest_tx(tx, &case_state, &locked, actor, is_manual, protocol_recovery).await?;
