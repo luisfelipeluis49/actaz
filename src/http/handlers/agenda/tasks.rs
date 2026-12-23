@@ -4,10 +4,10 @@ use laravel::prelude::*;
 use laravel::time::civil;
 use serde_json::json;
 
-use super::{ensure_linkable_case, ensure_member};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::task::can_view_linked_case;
 use crate::models::{Task, TaskPolicy, User, record_activity};
+use crate::services::agenda::{ensure_linkable_case, ensure_member};
 
 #[laravel::input]
 #[validate(authenticated)]

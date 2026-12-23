@@ -68,9 +68,7 @@ impl FollowUpPolicy {
     /// Completing or cancelling a follow-up is part of the legal handling of the lead (rule 6; EOAB art. 1º II): only
     /// the responsible lawyer or an Administrator may do it. Unassigned follow-ups go to the Administrators.
     pub async fn handle(user: &User, follow_up: &FollowUp) -> bool {
-        let Ok(opportunity) =
-            find_opportunity(follow_up.firm_id, follow_up.opportunity_id).await
-        else {
+        let Ok(opportunity) = find_opportunity(follow_up.firm_id, follow_up.opportunity_id).await else {
             return false;
         };
         Self::handle_assignment(user, follow_up, &opportunity).await

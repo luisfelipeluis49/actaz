@@ -15,11 +15,11 @@ use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
 use super::publication_ops::{self, PublicationOpsWidget};
-use crate::http::handlers::agenda::TIMEZONE;
 use crate::http::handlers::law::stagnation_alerts::{DashboardSummary, dashboard_summary};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{DeadlinePolicy, FirmUser, LegalCase, PublicationPolicy, User};
 use crate::support::deadlines::is_in_recess;
+use crate::support::local_time::TIMEZONE;
 
 use agenda::{AgendaEntry, Span};
 use deadlines::DeadlineEntry;

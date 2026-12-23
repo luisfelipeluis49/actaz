@@ -1,7 +1,7 @@
-use app::http::handlers::agenda::local_today;
 use app::models::document_obligation::{DEFAULT_LEAD_DAYS, KIND_VENCIMENTO_DOCUMENTO, RECURRENCE_NONE, STATUS_ABERTA};
 use app::models::{Contact, DocumentObligation, Hearing, LegalCase, Publication, StagnationAlert, Task};
 use app::services::{invoicing, timesheets};
+use app::support::local_time::local_today;
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;

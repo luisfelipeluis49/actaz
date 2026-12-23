@@ -5,8 +5,8 @@ use serde_json::json;
 
 use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
-pub use crate::models::opportunity::find_opportunity;
 use crate::models::opportunity::Opportunity;
+pub use crate::models::opportunity::find_opportunity;
 use crate::models::{User, record_activity};
 use crate::services::{crm_conflicts, follow_ups};
 

@@ -1,3 +1,4 @@
+pub mod agenda;
 pub mod agent_routing;
 pub mod agent_run_access;
 pub mod agent_run_control;

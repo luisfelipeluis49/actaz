@@ -3,11 +3,11 @@
 use laravel::db::FromRow;
 use laravel::time::civil::{Date, Time};
 
-use crate::http::handlers::agenda::TIMEZONE;
 use crate::models::agent_runtime::{PROPOSAL_KIND_REGISTER_INTERACTION, SOURCE_CONTACT};
 use crate::models::{Contact, ContactPolicy};
 use crate::services::agent_runtime::clock::long_date_pt;
 use crate::services::agent_runtime::proposals::RegisterInteractionProposalPayload;
+use crate::support::local_time::TIMEZONE;
 
 use super::propose::{PreparedProposal, payload_json};
 use super::*;

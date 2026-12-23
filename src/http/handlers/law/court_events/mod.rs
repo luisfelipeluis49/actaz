@@ -10,7 +10,6 @@ use laravel::time::{Timestamp, ToSpan, civil};
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 
-use crate::http::handlers::agenda::{TIMEZONE, local_day_start, local_today};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::expert_examination::DerivedDeadlineRule;
 use crate::models::hearing::HearingDeadlineRule;
@@ -18,6 +17,7 @@ use crate::models::{
     DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, FirmUser, Hearing, HearingPolicy, LegalCase,
     LegalCasePolicy, User,
 };
+use crate::support::local_time::{TIMEZONE, local_day_start, local_today};
 
 /// Format sent by `<input type="datetime-local">`: a São Paulo wall-clock time without offset.
 pub const LOCAL_DATETIME: &str = "%Y-%m-%dT%H:%M";

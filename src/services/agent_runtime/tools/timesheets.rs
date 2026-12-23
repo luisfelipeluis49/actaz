@@ -3,13 +3,13 @@
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
-use crate::http::handlers::agenda::{TIMEZONE, local_today};
 use crate::http::handlers::erp::timesheets::{can_access_entries, minutes_by_day, minutes_by_day_unsealed};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::agent_runtime::PROPOSAL_KIND_LOG_TIME_ENTRY;
 use crate::services::agent_runtime::clock::{long_date_pt, weekday_pt};
 use crate::services::agent_runtime::proposals::LogTimeEntryProposalPayload;
 use crate::services::timesheets::format_hours;
+use crate::support::local_time::{TIMEZONE, local_today};
 
 use super::propose::{PreparedProposal, Proposing, payload_json};
 use super::*;
