@@ -37,6 +37,8 @@ pub struct NfseDocumentSummary {
     pub cancelled_at: Option<String>,
     pub cancellation_reason_code: Option<String>,
     pub has_authorized_xml: bool,
+    /// A `preparada` or `enviando` row older than `STALE_INFLIGHT_SECS`: its request died.
+    pub is_stale: bool,
 }
 
 /// Complete human-review preview shown before issuing an NFS-e from an emitted invoice.
@@ -107,7 +109,9 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
             id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
             issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
             cancelled_at::text AS cancelled_at, cancellation_reason_code,
-            (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
+            (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
+            (status IN ('preparada', 'enviando')
+             AND updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id}
          ORDER BY invoice_id, (environment = 'producao') DESC, id DESC"
@@ -132,7 +136,7 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     )
     .await?;
     let env_doc = latest_doc_for_invoice_env(firm_id, invoice_id, &settings.environment).await?;
-    let stale_prepared = is_stale_prepared_doc(firm_id, env_doc.as_ref()).await?;
+    let stale_prepared = env_doc.as_ref().is_some_and(|d| d.status == "preparada" && d.is_stale);
     let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada") || stale_prepared;
     let doc_for_guard = if stale_prepared { None } else { env_doc.as_ref() };
     let blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
@@ -318,7 +322,9 @@ pub(crate) async fn latest_doc_for_invoice(
         "SELECT id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
                 issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
                 cancelled_at::text AS cancelled_at, cancellation_reason_code,
-                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
+                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
+                (status IN ('preparada', 'enviando')
+                 AND updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
          ORDER BY (environment = 'producao') DESC, id DESC LIMIT 1"
@@ -336,26 +342,15 @@ pub(crate) async fn latest_doc_for_invoice_env(
         "SELECT id, invoice_id, provider, environment, status, dps_id, access_key, nfse_number,
                 issued_at::text AS issued_at, rejection_code, rejection_message, rejection_guidance,
                 cancelled_at::text AS cancelled_at, cancellation_reason_code,
-                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml
+                (authorized_xml_encrypted IS NOT NULL) AS has_authorized_xml,
+                (status IN ('preparada', 'enviando')
+                 AND updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND environment = {environment}
          ORDER BY id DESC LIMIT 1"
     )
     .select_one_as::<NfseDocumentSummary>()
     .await
-}
-
-async fn is_stale_prepared_doc(firm_id: i64, doc: Option<&NfseDocumentSummary>) -> laravel::Result<bool> {
-    let Some(existing) = doc.filter(|d| d.status == "preparada") else {
-        return Ok(false);
-    };
-    let stale = db::query!(
-        "SELECT (updated_at < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision))
-         FROM nfse_documents WHERE firm_id = {firm_id} AND id = {existing.id}"
-    )
-    .scalar::<bool>()
-    .await?;
-    Ok(stale.unwrap_or(false))
 }
 
 pub(crate) fn resolved_service_description(inv: &InvoiceForNfse) -> String {

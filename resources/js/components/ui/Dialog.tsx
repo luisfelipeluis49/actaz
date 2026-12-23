@@ -19,6 +19,8 @@ export type DialogProps = {
     size?: DialogSize;
     /** Close when the backdrop is clicked. Default true; turn off for forms with unsaved data. */
     closeOnBackdrop?: boolean;
+    /** While something is being sent: Escape, the backdrop and the close button do nothing. */
+    busy?: boolean;
     /** Accessible name of the close button. */
     closeLabel?: string;
     className?: string;
@@ -120,6 +122,22 @@ export function useCloseEvents(ref: RefObject<HTMLDialogElement | null>, onClose
     }, [ref]);
 }
 
+/**
+ * `onClose`, ignored while busy. The keydown is stopped too: a browser may close on a repeated
+ * Escape without asking through `cancel`.
+ */
+function useLockedClose(onClose: Close, busy: boolean): Close {
+    useEffect(() => {
+        if (!busy) return undefined;
+        const block = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') event.preventDefault();
+        };
+        document.addEventListener('keydown', block, true);
+        return () => document.removeEventListener('keydown', block, true);
+    }, [busy]);
+    return busy ? () => undefined : onClose;
+}
+
 function CloseButton({ label, onClose }: { label: string; onClose: Close }) {
     return (
         <button
@@ -178,7 +196,9 @@ function DialogContent({ ids, title, description, footer, closeLabel, onClose, c
                     {children}
                 </div>
             )}
-            {footer && <footer className="flex justify-end gap-2 bg-surface-subtle px-6 py-4">{footer}</footer>}
+            {footer && (
+                <footer className="flex flex-wrap justify-end gap-2 bg-surface-subtle px-6 py-4">{footer}</footer>
+            )}
         </>
     );
 }
@@ -198,10 +218,12 @@ export function Dialog({
     size = 'md',
     closeOnBackdrop = true,
     closeLabel = 'Fechar',
+    busy = false,
     className,
     ...props
 }: DialogProps) {
-    const { open, onClose, description } = props;
+    const { open, description } = props;
+    const onClose = useLockedClose(props.onClose, busy);
     const ref = useRef<HTMLDialogElement>(null);
     const id = useId();
     const ids = { titleId: `${id}-title`, descriptionId: description ? `${id}-description` : undefined };
@@ -223,7 +245,7 @@ export function Dialog({
         >
             {open && (
                 <ModalContent>
-                    <DialogContent {...props} ids={ids} closeLabel={closeLabel} />
+                    <DialogContent {...props} onClose={onClose} ids={ids} closeLabel={closeLabel} />
                 </ModalContent>
             )}
         </dialog>

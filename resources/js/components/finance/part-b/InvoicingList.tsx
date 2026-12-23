@@ -20,7 +20,7 @@ import {
 } from '../../ui';
 import { DraftEditor } from './DraftEditor';
 import { InvoiceFilterBar, isFiltered } from './InvoiceFilterBar';
-import { EmitForm, IssuedActions, WithholdingPreviewBox } from './InvoicingForms';
+import { EmitForm, IssuedActions, isActiveProductionNfse, WithholdingPreviewBox } from './InvoicingForms';
 import {
     type DraftItem,
     type ExpenseQueueItem,
@@ -98,6 +98,16 @@ function DraftActions({ invoice, props }: { invoice: Invoice; props: InvoiceList
     );
 }
 
+/** Silent while an electronic note is under way: there is nothing to issue or register then. */
+function NsfeWarning({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
+    if (isActiveProductionNfse(props.nfseDocuments[invoice.id])) return null;
+    return (
+        <p role="status" className="text-warning-emphasis">
+            {props.nfseEnabled ? text.nsfeWarningElectronic : text.nsfeWarning}
+        </p>
+    );
+}
+
 function InvoiceActions({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
     const autonomous = props.legalForm === 'autonomo_pf';
     return (
@@ -115,9 +125,7 @@ function InvoiceActions({ invoice, props }: { invoice: Invoice; props: InvoiceLi
                 </p>
             )}
             {invoice.status === 'emitida' && !autonomous && !invoice.nsfe_number && (
-                <p role="status" className="text-warning-emphasis">
-                    {text.nsfeWarning}
-                </p>
+                <NsfeWarning invoice={invoice} props={props} />
             )}
             {invoice.status === 'emitida' && props.canManage && (
                 <IssuedActions
@@ -190,7 +198,9 @@ export function InvoiceListSection(props: InvoiceListProps) {
                 <CardTitle as="h2" id="invoice-list-title">
                     {text.invoices}
                 </CardTitle>
-                <CardDescription>{text.nsfeNonBlocking}</CardDescription>
+                <CardDescription>
+                    {props.nfseEnabled ? text.nsfeNonBlockingElectronic : text.nsfeNonBlocking}
+                </CardDescription>
             </div>
             <InvoiceFilterBar filters={props.filters} />
             {props.invoices.length === 0 ? (
