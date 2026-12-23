@@ -137,6 +137,7 @@ const fiscal = {
     iss_fixo: false,
     iss_rate_bps: null,
     reg_ap_ibscbs_sn: null,
+    ibscbs_reduction: null,
 };
 const request = {
     id: 2,

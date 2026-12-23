@@ -56,9 +56,11 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
         <>
             <MonthPicker month={props.month} />
             {props.selected && <ViewingNotice sequence={props.selected.row.sequence} month={props.month} />}
-            <PeriodLine shown={shown} regApIbsCbsSn={props.fiscal.reg_ap_ibscbs_sn} />
+            <PeriodLine shown={shown} regApIbsCbsSn={props.selected ? null : props.fiscal.reg_ap_ibscbs_sn} />
             {shown.not_calculated && (
-                <Notice tone="warning">{t.notCalculated[shown.not_calculated]?.(shortDate(props.rules_start))}</Notice>
+                <Notice tone="warning">
+                    {t.notCalculated[shown.not_calculated]?.(shortDate(props.rules_start)) ?? shown.not_calculated}
+                </Notice>
             )}
             {shown.warnings.map((warning) => (
                 <Notice key={warning} tone="warning">

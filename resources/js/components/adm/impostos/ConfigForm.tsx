@@ -29,6 +29,7 @@ export type IssAnswers = {
     iss_fixo: boolean;
     iss_rate_bps: number | null;
     reg_ap_ibscbs_sn?: string | null;
+    ibscbs_reduction?: string | null;
 };
 
 function profileData(profile: TaxProfile) {
@@ -108,9 +109,15 @@ function SimplesGroup({ form, regApIbsCbsSn }: { form: ConfigForm; regApIbsCbsSn
     );
 }
 
-function PresumidoGroup({ form }: { form: ConfigForm }) {
+function PresumidoGroup({ form, ibscbsReduction }: { form: ConfigForm; ibscbsReduction: string | null }) {
     return (
         <Group legend={t.profile.presumidoTitle}>
+            <div className="text-sm sm:col-span-2">
+                <p className="text-foreground">{t.profile.ibscbsReduction(ibscbsReduction)}</p>
+                <Link className={`${textLink} mt-1 inline-block`} href="/erp/financeiro/faturamento">
+                    {t.profile.invoicingLink}
+                </Link>
+            </div>
             <TextField form={form} id="presumption_percent" label={t.profile.presumption} />
             <TextField form={form} id="irpj_percent" label={t.profile.irpj} />
             <TextField form={form} id="irpj_additional_percent" label={t.profile.irpjAdditional} />
@@ -163,7 +170,7 @@ export function TaxConfigForm({ profile, iss, action }: { profile: TaxProfile; i
                 {t.profile.revision}: {profile.revision}
             </p>
             <SimplesGroup form={form} regApIbsCbsSn={iss.reg_ap_ibscbs_sn ?? null} />
-            <PresumidoGroup form={form} />
+            <PresumidoGroup form={form} ibscbsReduction={iss.ibscbs_reduction ?? null} />
             <IssGroup form={form} iss={iss} />
             <DueGroup form={form} />
             <Button type="submit" disabled={form.processing}>

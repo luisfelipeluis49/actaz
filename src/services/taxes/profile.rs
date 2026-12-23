@@ -14,41 +14,78 @@ pub struct FirmFiscal {
     pub revenue_recognition: String,
     /// `None` when the module does not apply (autonomous lawyer, Carnê-Leão).
     pub regime: Option<&'static str>,
-    /// ISS answers of the firm, typed on the invoicing page.
+    /// ISS answers of the firm, typed on the invoicing page (or `reg_esp_trib = 6` in NFS-e settings).
     pub iss_fixo: bool,
     pub iss_rate_bps: Option<i32>,
     /// How a Simples Nacional firm collects IBS and CBS from 2027 (`1`, `2`, or `3`), from NFS-e settings.
     pub reg_ap_ibscbs_sn: Option<String>,
+    /// Stored 30% CBS/IBS reduction answer from NFS-e settings: `reduzida_30`, `reduzida_pendente`, `cheia`, or `None`.
+    pub ibscbs_reduction: Option<String>,
+}
+
+#[derive(FromRow)]
+struct FirmFiscalRow {
+    legal_form: String,
+    tax_regime: String,
+    revenue_recognition: String,
+    iss_fixo: bool,
+    iss_rate_bps: Option<i32>,
+    reg_ap_ibscbs_sn: Option<String>,
+    ibscbs_c_ind_op: Option<String>,
+    ibscbs_cst: Option<String>,
+    ibscbs_c_class_trib: Option<String>,
+    ibscbs_reduction_confirmed: bool,
 }
 
 pub async fn firm_fiscal(firm_id: i64) -> laravel::Result<FirmFiscal> {
-    let (legal_form, tax_regime, revenue_recognition, iss_fixo, iss_rate_bps, reg_ap_ibscbs_sn) = db::query!(
-        "SELECT f.legal_form, f.tax_regime, f.revenue_recognition, f.iss_fixo, f.iss_rate_bps, s.reg_ap_ibscbs_sn
+    let row = db::query!(
+        "SELECT f.legal_form, f.tax_regime, f.revenue_recognition,
+            (f.iss_fixo OR COALESCE(s.reg_esp_trib, '0') = '6') AS iss_fixo,
+            f.iss_rate_bps, s.reg_ap_ibscbs_sn, s.ibscbs_c_ind_op, s.ibscbs_cst, s.ibscbs_c_class_trib,
+            (s.ibscbs_reduction_confirmed_at IS NOT NULL) AS ibscbs_reduction_confirmed
          FROM firms f LEFT JOIN firm_nfse_settings s ON s.firm_id = f.id
          WHERE f.id = {firm_id}"
     )
-    .select_one_as::<(String, String, String, bool, Option<i32>, Option<String>)>()
+    .select_one_as::<FirmFiscalRow>()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
-    let regime = if legal_form == "autonomo_pf" {
-        None
-    } else {
-        match tax_regime.as_str() {
-            "simples_nacional" => Some(REGIME_SIMPLES),
-            "lucro_presumido" => Some(REGIME_PRESUMIDO),
-            "lucro_real" => Some(REGIME_MANUAL),
-            _ => None,
-        }
-    };
+    let regime = resolve_regime(&row.legal_form, &row.tax_regime);
+    let ibscbs_reduction = classify_ibscbs_reduction(&row).map(str::to_owned);
     Ok(FirmFiscal {
-        legal_form,
-        tax_regime,
-        revenue_recognition,
+        legal_form: row.legal_form,
+        tax_regime: row.tax_regime,
+        revenue_recognition: row.revenue_recognition,
         regime,
-        iss_fixo,
-        iss_rate_bps,
-        reg_ap_ibscbs_sn,
+        iss_fixo: row.iss_fixo,
+        iss_rate_bps: row.iss_rate_bps,
+        reg_ap_ibscbs_sn: row.reg_ap_ibscbs_sn,
+        ibscbs_reduction,
     })
+}
+
+fn resolve_regime(legal_form: &str, tax_regime: &str) -> Option<&'static str> {
+    if legal_form == "autonomo_pf" {
+        return None;
+    }
+    match tax_regime {
+        "simples_nacional" => Some(REGIME_SIMPLES),
+        "lucro_presumido" => Some(REGIME_PRESUMIDO),
+        "lucro_real" => Some(REGIME_MANUAL),
+        _ => None,
+    }
+}
+
+fn classify_ibscbs_reduction(row: &FirmFiscalRow) -> Option<&'static str> {
+    let valid_op = row.ibscbs_c_ind_op.as_deref().is_some_and(|v| v.len() == 6);
+    if !valid_op {
+        return None;
+    }
+    match (row.ibscbs_cst.as_deref(), row.ibscbs_c_class_trib.as_deref()) {
+        (Some("200"), Some("200052")) if row.ibscbs_reduction_confirmed => Some("reduzida_30"),
+        (Some("200"), Some("200052")) => Some("reduzida_pendente"),
+        (Some("000"), Some("000001")) => Some("cheia"),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, Serialize, FromRow)]

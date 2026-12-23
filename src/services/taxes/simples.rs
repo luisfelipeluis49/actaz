@@ -89,8 +89,9 @@ fn rbt12_override(profile: &TaxProfile, month: &str) -> Option<i64> {
     }
 }
 
-/// RBT12: the profile override, else the revenue of the 12 months that end two months before this one, else the
-/// month's revenue x 12. The month just before is not in it (LC 123/2006 art. 18 §1º, as in LC 214/2025 art. 517).
+/// RBT12: the profile override, else the accrual revenue (`competencia`) of the 12 months that end two months before
+/// this one, else the month's revenue x 12. The month just before is not in it (LC 123/2006 art. 18 §1º, as in
+/// LC 214/2025 art. 517).
 async fn rbt12(input: &TaxMonth<'_>, warnings: &mut Vec<&'static str>) -> laravel::Result<Rbt12> {
     if let Some(cents) = rbt12_override(input.profile, &input.month.to_string()) {
         return Ok(Rbt12 {
@@ -99,7 +100,7 @@ async fn rbt12(input: &TaxMonth<'_>, warnings: &mut Vec<&'static str>) -> larave
         });
     }
     let (from, until) = (months_before(input.month, 13)?, months_before(input.month, 1)?);
-    let computed = revenue(input.firm_id, input.basis, from, until)
+    let computed = revenue(input.firm_id, "competencia", from, until)
         .await?
         .gross_cents
         .max(0);

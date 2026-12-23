@@ -120,8 +120,16 @@ function simplesText(simples: NonNullable<Computation['simples']>) {
         .replace('{effective}', formatPpm(simples.effective_ppm));
 }
 
-function CreditsBreakdown({ credits, manual }: { credits?: TaxCredits; manual: boolean }) {
-    if (!credits) return null;
+function CreditsBreakdown({
+    credits,
+    manual,
+    notCalculated,
+}: {
+    credits?: TaxCredits;
+    manual: boolean;
+    notCalculated: boolean;
+}) {
+    if (!credits || notCalculated) return null;
     const csll = credits.csll_cents ?? '0';
     const hasAny =
         credits.irrf_cents !== '0' || csll !== '0' || credits.iss_cents !== '0' || credits.csrf_cents !== '0';
@@ -141,8 +149,9 @@ function CreditsBreakdown({ credits, manual }: { credits?: TaxCredits; manual: b
 }
 
 export function TaxSummary({ shown }: { shown: Computation }) {
+    const notCalculated = Boolean(shown.not_calculated);
     const total = (cents: string) =>
-        shown.not_calculated || shown.lines.length === 0 ? t.summary.notCalculated : money(cents);
+        notCalculated || shown.lines.length === 0 ? t.summary.notCalculated : money(cents);
     return (
         <Section title="Resumo da estimativa">
             <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -151,7 +160,11 @@ export function TaxSummary({ shown }: { shown: Computation }) {
                 <SummaryItem label={t.summary.credits} value={total(shown.credits_applied_cents)} />
                 <SummaryItem label={t.summary.net} value={total(shown.net_due_cents)} strong />
             </dl>
-            <CreditsBreakdown credits={shown.credits} manual={shown.regime === 'lucro_real_manual'} />
+            <CreditsBreakdown
+                credits={shown.credits}
+                manual={shown.regime === 'lucro_real_manual'}
+                notCalculated={notCalculated}
+            />
             {shown.rbt12 && (
                 <p className="mt-3 text-sm text-foreground-muted">
                     {t.summary.rbt12}: {money(shown.rbt12.cents)} ({t.summary.rbt12Source[shown.rbt12.source]})

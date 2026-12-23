@@ -85,8 +85,6 @@ export const impostosPtBR = {
             'O escritório escolheu recolher o IBS fora do DAS (opção 2 — CBS no DAS, IBS no regime regular), e o ActaZ não calcula essa opção com créditos de IBS. Confira os valores com seu contador.',
         simples_ibscbs_fora_do_das: () =>
             'O escritório escolheu recolher IBS e CBS fora do DAS (opção 3 — regime regular), e o ActaZ não calcula essa opção com créditos de IBS e CBS. Confira os valores com seu contador.',
-        simples_fora_do_das: () =>
-            'O escritório escolheu pagar IBS ou CBS fora do DAS, e o ActaZ não calcula essa opção. Confira os valores com seu contador.',
     } as Record<string, (start: string) => string>,
     emptyLines: 'Nenhum tributo calculado automaticamente para este regime.',
     warnings: {
@@ -156,6 +154,18 @@ export const impostosPtBR = {
             return `${impostosPtBR.simplesRegime.label}: ${label}. Altere em Faturamento, nas configurações de NFS-e.`;
         },
         presumidoTitle: 'Lucro Presumido',
+        ibscbsReduction: (status: string | null) => {
+            if (status === 'reduzida_30') {
+                return 'IBS e CBS (2027+): redução de 30% confirmada (CST 200 / 200052). Altere em Faturamento, nas configurações de NFS-e.';
+            }
+            if (status === 'reduzida_pendente') {
+                return 'IBS e CBS (2027+): redução de 30% pendente de confirmação dos cinco requisitos. Confirme em Faturamento, nas configurações de NFS-e.';
+            }
+            if (status === 'cheia') {
+                return 'IBS e CBS (2027+): alíquota cheia (CST 000 / 000001). Altere em Faturamento, nas configurações de NFS-e.';
+            }
+            return 'IBS e CBS (2027+): não informado (obrigatório para estimar CBS e IBS). Informe em Faturamento, nas configurações de NFS-e.';
+        },
         presumption: 'Presunção de lucro (%)',
         irpj: 'IRPJ (%)',
         irpjAdditional: 'Adicional de IRPJ (%)',

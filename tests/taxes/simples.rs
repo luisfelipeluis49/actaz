@@ -104,10 +104,15 @@ async fn assert_simples_http_and_csv(
 async fn cash_basis_in_simples_warns_that_2027_requires_accrual(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     set_regime(f.firm.id, "simples_nacional", "caixa").await?;
-    let june = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
-    assert!(june.warnings.contains(&"simples_regime_caixa".to_owned()));
+    // Unpaid June invoice (no cash settlement): RBT12 for August still reads accrual (`competencia`) revenue.
+    issue_invoice(&f, 1_000_000, "2027-06-01").await?;
+    let august = taxes::compute(f.firm.id, date(2027, 8, 1)).await?;
+    assert!(august.warnings.contains(&"simples_regime_caixa".to_owned()));
+    assert_eq!(august.rbt12.as_ref().map(|r| r.cents), Some(1_000_000));
+    assert_eq!(august.rbt12.as_ref().map(|r| r.source.as_str()), Some("calculado"));
+
     set_regime(f.firm.id, "simples_nacional", "competencia").await?;
-    let accrual = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
+    let accrual = taxes::compute(f.firm.id, date(2027, 8, 1)).await?;
     assert!(!accrual.warnings.contains(&"simples_regime_caixa".to_owned()));
     Ok(())
 }

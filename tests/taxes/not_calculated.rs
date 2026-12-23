@@ -51,17 +51,24 @@ async fn a_month_without_an_estimate_cannot_be_confirmed(app: Application) -> la
     assert_eq!(page.prop("computation.not_calculated").unwrap(), "antes_do_inicio");
     assert_eq!(page.prop("can_confirm"), Some(&serde_json::Value::Bool(false)));
     assert_eq!(page.prop("rules_start").unwrap(), nfse::tax_start().await?.date());
-    app.post("/erp/adm/impostos/conferencias")
-        .acting_as(&f.admin)
-        .form([
-            ("month", "2027-02".to_owned()),
-            ("profile_revision", "1".to_owned()),
-            ("computed_sha256", live.digest()),
-        ])
-        .await
-        .assert_status(422);
+    // Even with a stale/arbitrary digest, an uncalculated month returns 422 rather than 409.
+    for digest in [live.digest(), "0".repeat(64)] {
+        app.post("/erp/adm/impostos/conferencias")
+            .acting_as(&f.admin)
+            .form([
+                ("month", "2027-02".to_owned()),
+                ("profile_revision", "1".to_owned()),
+                ("computed_sha256", digest),
+            ])
+            .await
+            .assert_status(422);
+    }
     assert!(taxes::confirmations(f.firm.id, date(2027, 2, 1)).await?.is_empty());
+    assert_not_calculated_csv(&app, &f).await;
+    Ok(())
+}
 
+async fn assert_not_calculated_csv(app: &Application, f: &super::Fixture) {
     let csv = app
         .get("/erp/adm/impostos/exportacao?month=2027-02")
         .acting_as(&f.admin)
@@ -72,7 +79,6 @@ async fn a_month_without_an_estimate_cannot_be_confirmed(app: Application) -> la
     assert_eq!(rows.len(), 2, "{body}");
     assert_eq!(rows[0], rows[1], "{body}");
     assert!(body.contains("não calculado"), "{body}");
-    Ok(())
 }
 
 /// Moving the start date past an already-confirmed month keeps the stored snapshot and its digest untouched.
@@ -94,7 +100,8 @@ async fn historical_confirmed_month_stays_untouched_when_before_start_date(app: 
     let (row, stored) = taxes::confirmation(f.firm.id, id).await?.expect("historical snapshot");
     assert_eq!(row.computed_sha256, original_digest);
     assert_eq!(stored["net_due_cents"], calculated.net_due_cents.to_string());
-    let (csv, _) = taxes::month_csv(f.firm.id, march).await?;
+    let (csv, rows) = taxes::month_csv(f.firm.id, march).await?;
+    assert_eq!(rows, 1);
     assert!(csv.contains("conferido anteriormente #1"), "{csv}");
     assert!(csv.contains("não calculado"), "{csv}");
     Ok(())

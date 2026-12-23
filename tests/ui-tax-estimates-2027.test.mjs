@@ -178,7 +178,7 @@ await test('lucro presumido 2027 shows CBS, IBS, CSLL credit separate from IRRF,
     await view.unmount();
 });
 
-await test('lucro real displays revenue and withheld credits summary cleanly', async () => {
+await test('lucro real displays revenue and withheld credits summary cleanly, and hides R$ 0,00 when not calculated', async () => {
     const view = await render(
         ImpostosIndex,
         indexProps({
@@ -196,6 +196,50 @@ await test('lucro real displays revenue and withheld credits summary cleanly', a
     assert.ok(text.includes('CSLL retida: R$ 100,00'), text);
     assert.ok(text.includes('Nenhum tributo calculado automaticamente para este regime.'), text);
     await view.unmount();
+
+    const early = await render(
+        ImpostosIndex,
+        indexProps({
+            month: '2027-02',
+            can_confirm: false,
+            fiscal: { regime: 'lucro_real_manual', reg_ap_ibscbs_sn: null },
+            computation: {
+                ...BASE_COMPUTATION,
+                period: '2027-02',
+                regime: 'lucro_real_manual',
+                not_calculated: 'antes_do_inicio',
+                credits: { irrf_cents: '0', csll_cents: '0', csrf_cents: '0', iss_cents: '0' },
+            },
+        }),
+    );
+    const earlyText = spaces(early.container.textContent);
+    assert.doesNotMatch(earlyText, /Retenções no período|IRRF: R\$ 0,00/);
+    await early.unmount();
+});
+
+await test('config displays the 30% CBS/IBS reduction status read-only with link to invoicing', async () => {
+    for (const [status, expected] of [
+        ['reduzida_30', 'redução de 30% confirmada (CST 200 / 200052)'],
+        ['reduzida_pendente', 'redução de 30% pendente de confirmação dos cinco requisitos'],
+        ['cheia', 'alíquota cheia (CST 000 / 000001)'],
+        [null, 'não informado (obrigatório para estimar CBS e IBS)'],
+    ]) {
+        const config = await render(ImpostosConfig, {
+            fiscal: {
+                regime: 'lucro_presumido',
+                tax_regime: 'lucro_presumido',
+                revenue_recognition: 'caixa',
+                iss_fixo: false,
+                iss_rate_bps: 500,
+                reg_ap_ibscbs_sn: null,
+                ibscbs_reduction: status,
+            },
+            profile: BASE_PROFILE,
+            disclaimer: 'Estimativa — confirme com seu contador.',
+        });
+        assert.ok(spaces(config.container.textContent).includes(expected), String(status));
+        await config.unmount();
+    }
 });
 
 await test('simples nacional handles all three regApIBSCBSSN options on report and config', async () => {
@@ -265,6 +309,7 @@ await test('simples nacional handles all three regApIBSCBSSN options on report a
                 iss_fixo: false,
                 iss_rate_bps: 500,
                 reg_ap_ibscbs_sn: item.option,
+                ibscbs_reduction: null,
             },
             profile: BASE_PROFILE,
             disclaimer: 'Estimativa — confirme com seu contador.',
@@ -312,6 +357,7 @@ await test('a historical pre-2027 confirmed snapshot remains readable with PIS, 
         indexProps({
             month: '2026-11',
             can_confirm: false,
+            fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: '2' },
             computation: { ...BASE_COMPUTATION, period: '2026-11', not_calculated: 'antes_do_inicio' },
             selected: {
                 row: {
@@ -333,4 +379,43 @@ await test('a historical pre-2027 confirmed snapshot remains readable with PIS, 
     assert.ok(text.includes('COFINS'), text);
     assert.ok(text.includes('PIS/COFINS/CSLL (regra anterior): R$ 465,00'), text);
     await view.unmount();
+
+    const oldSimples = await render(
+        ImpostosIndex,
+        indexProps({
+            month: '2026-11',
+            can_confirm: false,
+            fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: '2' },
+            computation: {
+                ...BASE_COMPUTATION,
+                period: '2026-11',
+                regime: 'simples_nacional',
+                not_calculated: 'antes_do_inicio',
+            },
+            selected: {
+                row: {
+                    id: 10,
+                    sequence: 1,
+                    period: '2026-11',
+                    computed_sha256: 'c'.repeat(64),
+                    net_due_cents: '45000',
+                    confirmed_by: 'Ana',
+                    confirmed_at: '05/12/2026 10:00',
+                },
+                computed: { ...BASE_COMPUTATION, period: '2026-11', regime: 'simples_nacional', basis: 'competencia' },
+            },
+        }),
+    );
+    assert.doesNotMatch(spaces(oldSimples.container.textContent), /Opção 2 — CBS no DAS/);
+    await oldSimples.unmount();
+
+    const unknown = await render(
+        ImpostosIndex,
+        indexProps({
+            can_confirm: false,
+            computation: { ...BASE_COMPUTATION, not_calculated: 'motivo_desconhecido' },
+        }),
+    );
+    assert.ok(spaces(unknown.container.textContent).includes('motivo_desconhecido'));
+    await unknown.unmount();
 });

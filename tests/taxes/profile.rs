@@ -110,3 +110,97 @@ async fn profile_form_saves_and_a_stale_tab_is_a_409(app: Application) -> larave
         .assert_status(403);
     Ok(())
 }
+
+#[laravel::test]
+async fn config_page_shows_fixed_iss_when_reg_esp_trib_is_six(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    query!("UPDATE firms SET iss_fixo = FALSE WHERE id = {f.firm.id}")
+        .update()
+        .await?;
+    query!("UPDATE firm_nfse_settings SET reg_esp_trib = '6' WHERE firm_id = {f.firm.id}")
+        .update()
+        .await?;
+    let page = app
+        .get("/erp/adm/impostos/config")
+        .acting_as(&f.admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(page.prop("fiscal.iss_fixo"), Some(&serde_json::Value::Bool(true)));
+    Ok(())
+}
+
+#[laravel::test]
+async fn config_page_exposes_ibscbs_reduction_status(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let cases = [
+        ("100301", "200", "200052", true, Some("reduzida_30")),
+        ("100301", "200", "200052", false, Some("reduzida_pendente")),
+        ("100301", "000", "000001", false, Some("cheia")),
+        ("", "", "", false, None),
+    ];
+    for (op, cst, class, confirmed, expected) in cases {
+        let op = (!op.is_empty()).then_some(op);
+        let cst = (!cst.is_empty()).then_some(cst);
+        let class = (!class.is_empty()).then_some(class);
+        query!(
+            "UPDATE firm_nfse_settings
+             SET ibscbs_c_ind_op = {op}, ibscbs_cst = {cst}, ibscbs_c_class_trib = {class},
+                 ibscbs_reduction_confirmed_at = CASE WHEN {confirmed} THEN NOW() ELSE NULL END
+             WHERE firm_id = {f.firm.id}"
+        )
+        .update()
+        .await?;
+        let page = app
+            .get("/erp/adm/impostos/config")
+            .acting_as(&f.admin)
+            .await
+            .assert_ok()
+            .assert_inertia();
+        assert_eq!(
+            page.prop("fiscal.ibscbs_reduction").and_then(|v| v.as_str()),
+            expected,
+            "{op:?} {cst:?} {class:?} {confirmed}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn stale_profile_and_confirm_fields_are_rejected(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let mut stale_json = serde_json::Map::new();
+    for (k, v) in profile_form(1, "9") {
+        stale_json.insert(k.to_owned(), serde_json::Value::String(v));
+    }
+    stale_json.insert("pis_percent".to_owned(), serde_json::json!("0,65"));
+    stale_json.insert("iss_mode".to_owned(), serde_json::json!("aliquota"));
+    let bad_config = app
+        .post("/erp/adm/impostos/config")
+        .acting_as(&f.admin)
+        .json(serde_json::Value::Object(stale_json))
+        .await;
+    assert!(
+        matches!(bad_config.status().as_u16(), 400 | 422),
+        "status={}",
+        bad_config.status()
+    );
+    assert_eq!(taxes::profile(f.firm.id).await?.revision, 1);
+
+    let bad_confirm = app
+        .post("/erp/adm/impostos/conferencias")
+        .acting_as(&f.admin)
+        .json(serde_json::json!({
+            "month": "2027-06",
+            "profile_revision": "1",
+            "computed_sha256": "0".repeat(64),
+            "extra_legacy_field": "1",
+        }))
+        .await;
+    assert!(
+        matches!(bad_confirm.status().as_u16(), 400 | 422),
+        "status={}",
+        bad_confirm.status()
+    );
+    Ok(())
+}

@@ -36,6 +36,7 @@ pub struct MonthQuery {
 }
 
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 #[validate(authenticated)]
 pub struct ConfirmInput {
     month: String,
@@ -44,6 +45,7 @@ pub struct ConfirmInput {
 }
 
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 #[validate(authenticated)]
 pub struct ConfigInput {
     revision: String,

@@ -101,16 +101,16 @@ async fn confirm_tx(
 ) -> laravel::Result<i64> {
     check_profile_revision_tx(tx, firm_id, expected_profile_revision).await?;
     let computation = compute(firm_id, month).await?;
-    if computation.digest() != expected_sha256 {
-        return Err(laravel::abort_with(
-            409,
-            "Os valores mudaram desde que você abriu a página. Recarregue e confira novamente.",
-        ));
-    }
     if computation.not_calculated.is_some() {
         return Err(laravel::abort_with(
             422,
             "O ActaZ não calcula este mês, então não há valores para conferir.",
+        ));
+    }
+    if computation.digest() != expected_sha256 {
+        return Err(laravel::abort_with(
+            409,
+            "Os valores mudaram desde que você abriu a página. Recarregue e confira novamente.",
         ));
     }
     let month_text = month.to_string();
@@ -241,6 +241,7 @@ pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, us
     }
     if let Some(reason) = computation.not_calculated.as_deref() {
         push_not_calculated_csv_row(&mut csv, &computation, &conferido, reason);
+        return Ok((csv, 1));
     }
     Ok((csv, computation.lines.len()))
 }
