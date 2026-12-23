@@ -11,6 +11,7 @@ use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::issuance_queries::{STALE_INFLIGHT_SECS, recover_stale_sending_for_invoice};
 pub use super::preview_docs::{
     NfseDocumentSummary, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
+    latest_test_documents_by_invoice,
 };
 pub(crate) use super::preview_docs::{latest_doc_for_invoice, latest_doc_for_invoice_env, load_doc_summary_by_id};
 use super::provider::TestModeCapability;

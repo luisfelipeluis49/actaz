@@ -202,9 +202,17 @@ impl NfseProvider for SefinNacionalProvider {
             let client = self.build_client(request.cert)?;
             let url = format!("{}/nfse/{access_key}/eventos", self.base_url(request.environment));
             let resp = client.get(&url).send().await.map_err(map_reqwest_err)?;
-            parse_event_query_response(resp).await
+            parse_event_query_response(resp, access_key).await
         })
     }
+}
+
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -221,7 +229,12 @@ struct SefinEmitResponse {
     chave_acesso: Option<String>,
     #[serde(rename = "nfseXmlGZipB64")]
     nfse_xml_gzip_b64: Option<String>,
-    #[serde(alias = "Erros", alias = "erros", default)]
+    #[serde(
+        alias = "Erros",
+        alias = "erros",
+        default,
+        deserialize_with = "deserialize_null_default"
+    )]
     erros: Vec<SefinErrorItem>,
 }
 
@@ -235,13 +248,23 @@ struct DpsLookupResponse {
 struct SefinEventResponse {
     #[serde(rename = "eventoXmlGZipB64")]
     evento_xml_gzip_b64: Option<String>,
-    #[serde(alias = "Erros", alias = "erros", default)]
+    #[serde(
+        alias = "Erros",
+        alias = "erros",
+        default,
+        deserialize_with = "deserialize_null_default"
+    )]
     erros: Vec<SefinErrorItem>,
 }
 
 #[derive(Deserialize)]
 struct SefinEventsListResponse {
-    #[serde(alias = "eventos", alias = "Eventos", default)]
+    #[serde(
+        alias = "eventos",
+        alias = "Eventos",
+        default,
+        deserialize_with = "deserialize_null_default"
+    )]
     eventos: Vec<SefinEventEntry>,
     #[serde(rename = "eventoXmlGZipB64")]
     evento_xml_gzip_b64: Option<String>,
@@ -249,8 +272,6 @@ struct SefinEventsListResponse {
 
 #[derive(Deserialize)]
 struct SefinEventEntry {
-    #[serde(alias = "tipoEvento", alias = "tpEvento", alias = "codigoEvento")]
-    tipo_evento: Option<String>,
     #[serde(rename = "eventoXmlGZipB64", alias = "arquivoXml")]
     evento_xml_gzip_b64: Option<String>,
 }
@@ -351,7 +372,10 @@ async fn parse_cancel_response(resp: reqwest::Response) -> Result<CancelNfseOutc
     Err(NfseTransportError::Ambiguous(format!("HTTP {status}")))
 }
 
-async fn parse_event_query_response(resp: reqwest::Response) -> Result<QueryCancellationOutcome, NfseTransportError> {
+async fn parse_event_query_response(
+    resp: reqwest::Response,
+    expected_access_key: &str,
+) -> Result<QueryCancellationOutcome, NfseTransportError> {
     let status = resp.status().as_u16();
     if status == 404 {
         return Ok(QueryCancellationOutcome::NotFound);
@@ -361,26 +385,62 @@ async fn parse_event_query_response(resp: reqwest::Response) -> Result<QueryCanc
     }
     let body: SefinEventsListResponse = read_bounded_json(resp, "invalid event query JSON").await?;
     for entry in body.eventos {
-        if let Some(xml) = decode_cancel_event_entry(entry)? {
+        if let Some(xml) = decode_cancel_event_entry(entry, expected_access_key)? {
             return Ok(QueryCancellationOutcome::Cancelled { event_xml: xml });
         }
     }
     if let Some(xml_b64) = body.evento_xml_gzip_b64 {
         let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-        if xml.contains("101101") {
+        if is_confirmed_cancel_event_xml(&xml, expected_access_key)? {
             return Ok(QueryCancellationOutcome::Cancelled { event_xml: xml });
         }
     }
     Ok(QueryCancellationOutcome::NotFound)
 }
 
-fn decode_cancel_event_entry(entry: SefinEventEntry) -> Result<Option<String>, NfseTransportError> {
-    let Some(xml_b64) = entry.evento_xml_gzip_b64 else {
-        return Ok(None);
-    };
-    let xml = gzip_base64_decode(&xml_b64).map_err(NfseTransportError::Ambiguous)?;
-    let is_cancel = entry.tipo_evento.as_deref().is_some_and(|t| t.contains("101101")) || xml.contains("101101");
-    Ok(is_cancel.then_some(xml))
+fn decode_cancel_event_entry(
+    entry: SefinEventEntry,
+    expected_access_key: &str,
+) -> Result<Option<String>, NfseTransportError> {
+    let xml_b64 = entry
+        .evento_xml_gzip_b64
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| NfseTransportError::Ambiguous("event entry returned without XML payload".to_owned()))?;
+    let xml = gzip_base64_decode(xml_b64).map_err(NfseTransportError::Ambiguous)?;
+    if is_confirmed_cancel_event_xml(&xml, expected_access_key)? {
+        return Ok(Some(xml));
+    }
+    Ok(None)
+}
+
+/// Parses the decoded event XML element (never raw string `.contains("101101")`) and verifies that
+/// its `<chNFSe>` matches the queried `expected_access_key` (#15).
+fn is_confirmed_cancel_event_xml(xml: &str, expected_access_key: &str) -> Result<bool, NfseTransportError> {
+    let doc =
+        roxmltree::Document::parse(xml).map_err(|_| NfseTransportError::Ambiguous("malformed event XML".to_owned()))?;
+    let has_e101101 = doc
+        .descendants()
+        .any(|n| n.is_element() && n.tag_name().name() == "e101101");
+    let has_tp_101101 = doc
+        .descendants()
+        .any(|n| n.is_element() && n.tag_name().name() == "tpEvento" && n.text().map(str::trim) == Some("101101"));
+    if !has_e101101 && !has_tp_101101 {
+        return Ok(false);
+    }
+    let expected_digits: String = expected_access_key.chars().filter(char::is_ascii_digit).collect();
+    let found_key = doc
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "chNFSe")
+        .and_then(|n| n.text())
+        .map(|v| v.chars().filter(char::is_ascii_digit).collect::<String>());
+    if found_key.as_deref() != Some(expected_digits.as_str()) || expected_digits.is_empty() {
+        return Err(NfseTransportError::Ambiguous(
+            "cancellation event XML access key does not match queried NFS-e".to_owned(),
+        ));
+    }
+    Ok(true)
 }
 
 fn first_error(errors: &[SefinErrorItem], status: u16) -> (String, String) {

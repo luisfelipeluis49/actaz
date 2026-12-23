@@ -62,7 +62,7 @@ pub fn build_danfse_pdf_document(view: &DanfseView) -> Document {
     append_identification_table(&mut body, view);
     append_parties_tables(&mut body, view);
     append_service_and_totals(&mut body, view);
-    body.markup("<p class=\"foot\">Informações complementares: valores aproximados de tributos conforme Lei nº 12.741/2012 e Decreto nº 8.264/2014 (indTotTrib=0).</p>");
+    body.markup("<p class=\"foot\">Informações complementares: valores aproximados de tributos (Lei nº 12.741/2012) informados no XML autorizado (pTotTrib=0,00% até parametrização de tabela IBPT; indTotTrib=0 é vedado para ME/EPP e Não Optante pelas regras E0712 e E0713 do Anexo I).</p>");
     Document {
         title: format!("DANFSe nº {}", view.nfse_number),
         style: DANFSE_STYLE,

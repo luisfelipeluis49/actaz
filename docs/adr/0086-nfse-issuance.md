@@ -72,8 +72,9 @@ Every claim below cites its official source, URL, and access date (`2026-12-22`)
 - Portal da NFS-e, *Documentação Atual (Produção)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (modified 2026-12-18).
 - Portal da NFS-e, *Esquemas XSD v1.01* (`esquemas-xsd-v1.01-20260209.zip`) and *v1.02* (`esquemas-xsd-v1.02-20261208.zip`): `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip` and `.../esquemas-xsd-v1.02-20261208.zip`.
 - Portal da NFS-e, *Anexo I (DPS/NFS-e v1.01)*, *Anexo II (Eventos v1.01)*, *Anexo B (NBS2/Lista Nacional v1.01)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/`.
-- SE/CGNFS-e, *Nota Técnica nº 007 — Reforma Tributária / PIS, COFINS, CSLL e IBS/CBS, v1.0 (2026-02-07)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-007-se-cgnfse-v1-0.pdf/@@download/file` (accessed 2026-12-22) — governs withheld federal contributions (`<vRetCSLL>` holds the summed withheld PIS/COFINS/CSLL when paired with `<piscofins><CST>00</CST><tpRetPisCofins>3</tpRetPisCofins></piscofins>`; `<vPis>`/`<vCofins>` are strictly own-tax debits and must never carry withheld taxes).
-- SE/CGNFS-e, *Nota Técnica nº 009 — Layout v1.02 / IBS-CBS (2026)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (accessed 2026-12-22) — together with `Anexo I` rules `E0712`/`E0713`, `E0959` (`cClassTrib` prefix matches `CST`), and `E0903` (government purchases require `tpEnteGov`/`tpOper`).
+- SE/CGNFS-e, *Nota Técnica nº 007 — Reforma Tributária / PIS, COFINS, CSLL e IBS/CBS, v1.0 (2026-02-07)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-007-se-cgnfse-v1-0.pdf/@@download/file` (accessed 2026-12-22) — governs withheld federal contributions (`<vRetCSLL>` holds the summed withheld PIS/COFINS/CSLL when paired with `<piscofins><CST>00</CST><tpRetPisCofins>3</tpRetPisCofins></piscofins>`; `<vPis>`/`<vCofins>` are strictly own-tax debits and must never carry withheld taxes). Per official `Anexo I v1.01` (`LEIAUTE DPS_NFS-e` R313–R321, `RN DPS_NFS-e` R517–R530), `tribFed` (`0-1`), `piscofins` (`0-1`), and own-tax `vBCPisCofins`/`pAliqPis`/`pAliqCofins`/`vPis`/`vCofins` (`0-1`) are schema-optional and every validation rule (`E0677`, `E0686`, `E0692`, `E0694`, `E0696`) is conditional (`"Se ... for informado"`).
+- SE/CGNFS-e, *Anexo I v1.01 (`RN DPS_NFS-e` R538–R542)* — governs `<totTrib>` (mandatory `1-1` choice): **E0712** (*"Se a situação do emitente da DPS perante o Simples Nacional na data de competência informada for ME/EPP, o choice indTotTrib nunca poderá ser informado."*), **E0713** (*"Se a situação do emitente da DPS perante o Simples Nacional na data de competência informada for Não Optante, indTotTrib e pTotTribSN nunca poderá ser informado."*). Because `indTotTrib=0` ("not informed") is permitted only for MEI (which law firms cannot be), ActaZ emits `<pTotTrib>` with `0.00%` (valid per `E0706`–`E0708`) and states this accurately in the DANFSe footer (`TODO(legal)` for IBPT parameterization).
+- SE/CGNFS-e, *Nota Técnica nº 009 — Layout v1.02 / IBS-CBS (2026)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual` (accessed 2026-12-22) — together with `Anexo I` rules `E0959` (`cClassTrib` prefix matches `CST`) and `E0903` (government purchases require `tpEnteGov`/`tpOper`).
 - SE/CGNFS-e, *Nota Técnica nº 008 — Especificações Técnicas do DANFSe, v1.03.01 (2026-12-15)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf`.
 - Portal da NFS-e, *Manual dos Contribuintes — API ADN v1.1 (2026-11-03)*: `https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf`.
 - Prefeitura de São Paulo, *Manual de Utilização Web Service NFS-e, Versão 3.4.2 (2026-12-18)*: `https://notadomilhao.sf.prefeitura.sp.gov.br/manuais-reforma-tributaria/` (`https://notadomilhao.sf.prefeitura.sp.gov.br/wp-content/uploads/2026/12/NFe_Web_Service-1.pdf`).
@@ -138,36 +139,39 @@ Because court filing (#436) and NFS-e (#439) share ICP-Brasil A1 certificate ope
 - **Human-only after preview:** Only an authorized human with `finance.manage` may issue an NFS-e from an emitted (`status = 'emitida'`) invoice after reviewing a tax-field preview (gross fees excluding reimbursable expenses, service code, regime, ISS fixed/retention status, IRRF/CSRF, customer CPF/CNPJ). Never automatic; never exposed to `src/services/agents/`.
 - **Deterministic DPS identifier & state machine (`nfse_documents`):**
   - Each invoice receives a deterministic, firm-scoped sequential `(dps_series, dps_number)` and 45-char `dps_id` (`DPS` + 7-digit IBGE + `2` + 14-digit firm CNPJ + 5-digit series + 15-digit number), unique per `(firm_id, dps_id)`.
-  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `nao_localizada`, `cancelando`, `cancelada`, `validada_teste`.
+  - Allowed states: `preparada`, `enviando`, `autorizada`, `rejeitada`, `incerta`, `nao_localizada`, `cancelando`, `cancelada`, `validada_teste`, `encerrada_conflito`.
   - The active uniqueness index is scoped per `(firm_id, invoice_id, environment)` across `('preparada', 'enviando', 'autorizada', 'incerta', 'nao_localizada', 'cancelando')`, so test-environment (`homologacao`) notes never block a production note and never write to `invoices.nsfe_*`.
-  - Atomic claims under `SELECT ... FOR UPDATE` bind the human confirmation snapshot (`environment`, `settings_revision`, and invoice tax amounts) and enforce optimistic `revision` checks on every state transition.
-  - Stale in-flight recovery: `enviando` rows older than 120s auto-promote to `incerta` for provider lookup; stale `preparada` rows resume with the exact same `dps_id`.
+  - **Lock order invariant:** every multi-table transaction touching `invoices` and `nfse_documents` locks `invoices` first, then `nfse_documents`. Atomic claims under `SELECT ... FOR UPDATE` bind the human confirmation snapshot (`environment`, `settings_revision`, invoice tax amounts, and SHA-256 `taker_digest` over taker name + CPF/CNPJ) and enforce optimistic `revision` checks on every state transition.
+  - Stale in-flight recovery: `enviando` rows older than 120s auto-promote to `incerta` for provider lookup; stale `preparada` rows refresh their stored `dps_id`, issuer, encrypted taker document, and amount in the resume transaction before signing. If a `producao` `autorizada` row fell back without syncing `invoices.nsfe_*` (`invoice_out_of_sync = true`), lookup repairs the invoice mirror locally from the stored XML with zero network calls.
   - On network timeout, ambiguous transport error, non-business HTTP 4xx (401/403/408/409/429), or a **duplicate-identifier rejection** (e.g. Sefin `E0014` or São Paulo duplicate RPS), the document transitions to **`incerta`** — re-issuing with a new number is blocked; the only permitted remote action is **consulting the provider by `dps_id`** using the document's own `provider`, `environment`, and `issuer_cnpj`:
-    - If the provider returns an authorized note, ActaZ verifies its XML matches `dps_id`, `issuer_cnpj`, taker CPF/CNPJ, and exact `vServ` cents before adopting (`autorizada`); a mismatch keeps `incerta` with `CONFLITO_NOTA` so another system's note is never adopted.
+    - If the provider returns an authorized note, ActaZ verifies its XML matches `dps_id`, `issuer_cnpj`, taker CPF/CNPJ, and exact `vServ` cents before adopting (`autorizada`); a mismatch keeps `incerta` with `CONFLITO_NOTA` while still storing the returned XML and access key encrypted so no authorized response is discarded. Only an administrator may close a `CONFLITO_NOTA` attempt into terminal state `encerrada_conflito` (`POST .../nfse/conflito` with a 15–255 char audit reason) before configuring a dedicated DPS series and issuing a new note.
     - If the provider returns `404 NotFound` on `/dps/{id}` (or not found in `ConsultaNFe`), the attempt moves to **`nao_localizada`** (still active in guards and unique index). The human may resend the **exact stored signed XML** (`(dps_series, dps_number, dps_id)`) only while provider, environment, and issuer CNPJ are unchanged; if the first POST succeeded late, the duplicate response returns to `incerta` + lookup.
     - If the lookup itself times out or `/nfse/{chave}` returns 404 after `/dps` returned a key, the document stays `incerta`.
-  - Cancellation moves `autorizada -> cancelando` before calling the provider; a lost cancellation response stays in `cancelando` and reconciles via `GET /nfse/{chave}/eventos` (`Cancelled -> cancelada`, `NotFound -> autorizada`).
-  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection (`rejeitada`), a validate-only dry run (`validada_teste`), or a confirmed cancellation (`cancelada`).
-  - Authorized NFS-e XML and cancellation event XML are stored encrypted (`Encrypted<String>`, rotated by `sealed:rotate-keys`), and the printable DANFSe is parsed directly from the stored authorized XML. Rejections are mapped to plain pt-BR messages with actionable fix guidance.
+  - Cancellation moves `autorizada -> cancelando` before calling the provider; a lost cancellation response stays in `cancelando` and may be reconciled via `GET /nfse/{chave}/eventos` only after the 120 s window (`Cancelled` with verified `e101101` + matching `<chNFSe>` -> `cancelada`; `NotFound` keeps `cancelando` because a 404 never proves cancellation failed). Only an explicit refusal returned by the authority reverts `cancelando -> autorizada`.
+  - A **new** DPS/RPS number is allocated **only** after an explicit, non-duplicate business rejection (`rejeitada`), a validate-only dry run (`validada_teste`), an admin-closed identity conflict (`encerrada_conflito`), or a confirmed cancellation (`cancelada`).
+  - `taker_document_encrypted`, DPS XML, authorized NFS-e XML, and cancellation event XML/reasons are stored encrypted (`Encrypted<String>`, rotated by `sealed:rotate-keys`), and the printable DANFSe is parsed directly from the stored authorized XML. Rejections are mapped to plain pt-BR messages with actionable fix guidance.
 
 ```mermaid
 stateDiagram-v2
     [*] --> preparada : claim_emission_slot (FOR UPDATE)
-    preparada --> preparada : stale (>120s) resume same dps_id
+    preparada --> preparada : stale (>120s) refresh & resume same dps_number
     preparada --> enviando : store signed XML
     enviando --> autorizada : 200 + XML identity verified
     enviando --> validada_teste : ValidateOnly dry-run OK
     enviando --> rejeitada : explicit business 4xx (not E0014)
     enviando --> incerta : timeout / 5xx / 401-429 / E0014 / stale >120s
     incerta --> autorizada : query Found + XML identity verified
-    incerta --> incerta : query timeout / 404 on /nfse / identity conflict
+    incerta --> incerta : query timeout / 404 on /nfse / CONFLITO_NOTA (XML stored)
+    incerta --> encerrada_conflito : admin closes CONFLITO_NOTA (reason 15..255)
     incerta --> nao_localizada : query 404 on /dps
     nao_localizada --> enviando : human resends exact stored signed XML
     autorizada --> cancelando : begin_cancellation
-    cancelando --> cancelada : cancel OK or event e101101 found
-    cancelando --> autorizada : cancel rejected or event not found
+    cancelando --> cancelada : cancel OK or verified e101101 event found (>120s)
+    cancelando --> cancelando : event query 404 or timeout (>120s)
+    cancelando --> autorizada : explicit authority rejection of cancel
     rejeitada --> [*] : new dps_id allowed
     validada_teste --> [*] : new dps_id allowed
+    encerrada_conflito --> [*] : new dps_id allowed (use exclusive series)
     cancelada --> [*] : reissue allowed (history preserved)
 ```
 

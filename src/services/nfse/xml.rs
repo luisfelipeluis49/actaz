@@ -308,8 +308,10 @@ fn write_valores(xml: &mut String, payload: &DpsPayload) -> Result<(), NfseTrans
     xml.push_str("</vServPrest><trib>");
     write_trib_mun(xml, payload)?;
     write_trib_fed(xml, payload);
-    // Anexo I rules E0712/E0713 forbid `<indTotTrib>` for both ME/EPP (3) and Não Optante (1);
-    // `<pTotTrib>` with 0.00% satisfies E0706-E0708 until IBPT percentages are reviewed (`TODO(legal)`).
+    // Anexo I v1.01 (`LEIAUTE DPS_NFS-e` R325, `RN DPS_NFS-e` R538-R542): `<totTrib>` is mandatory
+    // (`1-1`), and E0712/E0713 strictly forbid `<indTotTrib>0</indTotTrib>` for BOTH ME/EPP and Não
+    // Optante (permitted only for MEI). `<pTotTrib>` 0.00% satisfies E0706-E0708 (`>= 0` and `<= 100%`)
+    // until IBPT percentages are parameterized (`TODO(legal)`).
     xml.push_str("<totTrib><pTotTrib><pTotTribFed>0.00</pTotTribFed><pTotTribEst>0.00</pTotTribEst><pTotTribMun>0.00</pTotTribMun></pTotTrib></totTrib>");
     xml.push_str("</trib></valores>");
     Ok(())
@@ -338,10 +340,13 @@ fn write_trib_mun(xml: &mut String, payload: &DpsPayload) -> Result<(), NfseTran
     Ok(())
 }
 
-/// Official NT SE/CGNFS-e nº 007 v1.0 (2026-02-07, §2.c, pp. 4–6) & Anexo I rules E0720/E0724:
+/// Official NT SE/CGNFS-e nº 007 v1.0 (2026-02-07, §2.c, pp. 4–6) & Anexo I v1.01:
+/// - `tribFed` (R313), `piscofins` (R314), and own-tax `vBCPisCofins`/`pAliqPis`/`pAliqCofins`/`vPis`/`vCofins`
+///   (R316–R320) are all explicitly optional (`0-1`), and every Anexo I validation rule (`E0677`, `E0686`,
+///   `E0692`, `E0694`, `E0696`) is conditional ("Se ... for informado");
 /// - `<vPis>` and `<vCofins>` are strictly for OWN-tax debits (`apuração própria`) and MUST NOT hold withheld taxes;
-/// - withheld PIS/COFINS/CSLL (CSRF 4.65%) MUST be summed in `<vRetCSLL>` paired with `<tpRetPisCofins>3</tpRetPisCofins>`.
-/// - TODO(legal): confirm whether Lucro Presumido/Real firms must also declare own-tax PIS/COFINS (`vBCPisCofins`/`vPis`/`vCofins`).
+/// - withheld PIS/COFINS/CSLL (CSRF 4.65%) MUST be summed in `<vRetCSLL>` paired with `<tpRetPisCofins>3</tpRetPisCofins>` (E0720/E0724).
+/// - TODO(legal): confirm whether RFB practice expects Lucro Presumido/Real firms to opt in to declaring own PIS/COFINS even though Anexo I v1.01 makes them optional (`0-1`).
 fn write_trib_fed(xml: &mut String, payload: &DpsPayload) {
     if payload.op_simp_nac == "3" || (payload.irrf_cents <= 0 && payload.csrf_cents <= 0) {
         return;

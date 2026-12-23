@@ -7,6 +7,12 @@ use crate::models::record_activity;
 
 use super::settings::{FirmNfseSettings, ValidatedSettings};
 
+pub(super) enum ProductionGate {
+    Clear,
+    PreserveExisting,
+    RecordNew(laravel::time::Timestamp, i64),
+}
+
 pub(super) struct SequenceAdjustmentAudit {
     pub previous_series: Option<String>,
     pub new_series: Option<String>,
@@ -56,7 +62,9 @@ const INSERT_SETTINGS_SQL: &str = "INSERT INTO firm_nfse_settings (
 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,1,NOW(),NOW())";
 
 const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
- SET enabled = $1, environment = $2, production_confirmed_at = $3, production_confirmed_by = $4,
+ SET enabled = $1, environment = $2,
+     production_confirmed_at = CASE WHEN $23 THEN production_confirmed_at ELSE $3 END,
+     production_confirmed_by = CASE WHEN $23 THEN production_confirmed_by ELSE $4 END,
      cnpj = $5, municipal_registration = $6, municipality_ibge = $7, municipality_convenio = $8,
      formerly_simples_migrated = $9, op_simp_nac = $10, reg_ap_trib_sn = $11, reg_esp_trib = $12,
      national_service_code = $13, municipal_service_code = $14, nbs_code = $15,
@@ -65,14 +73,22 @@ const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
      revision = revision + 1, updated_at = NOW()
  WHERE firm_id = $22";
 
+fn unpack_production_gate(gate: ProductionGate) -> (bool, Option<laravel::time::Timestamp>, Option<i64>) {
+    match gate {
+        ProductionGate::Clear => (false, None, None),
+        ProductionGate::PreserveExisting => (true, None, None),
+        ProductionGate::RecordNew(at, by) => (false, Some(at), Some(by)),
+    }
+}
+
 pub(super) async fn insert_new_settings_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     v: &ValidatedSettings,
     next_dps_number: i64,
-    prod_at: Option<laravel::time::Timestamp>,
-    prod_by: Option<i64>,
+    gate: ProductionGate,
 ) -> laravel::Result<()> {
+    let (_, prod_at, prod_by) = unpack_production_gate(gate);
     tx.query(INSERT_SETTINGS_SQL)
         .bind(firm_id)
         .bind(v.enabled)
@@ -106,9 +122,9 @@ pub(super) async fn update_existing_settings_tx(
     firm_id: i64,
     v: &ValidatedSettings,
     next_dps_number: i64,
-    prod_at: Option<laravel::time::Timestamp>,
-    prod_by: Option<i64>,
+    gate: ProductionGate,
 ) -> laravel::Result<()> {
+    let (preserve, prod_at, prod_by) = unpack_production_gate(gate);
     tx.query(UPDATE_SETTINGS_SQL)
         .bind(v.enabled)
         .bind(&v.environment)
@@ -132,6 +148,7 @@ pub(super) async fn update_existing_settings_tx(
         .bind(v.dps_series.as_deref())
         .bind(next_dps_number)
         .bind(firm_id)
+        .bind(preserve)
         .update()
         .await?;
     Ok(())

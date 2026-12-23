@@ -12,7 +12,7 @@ use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
 use super::note_verify::{ExpectedNoteIdentity, verify_authorized_note_matches_doc};
 use super::preview::{
-    InvoiceForNfse, NfseDocumentSummary, latest_doc_for_invoice, load_emitted_invoice, load_taker_data,
+    InvoiceForNfse, NfseDocumentSummary, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
     preview_for_invoice, resolved_service_description,
 };
 use super::provider::{
@@ -59,7 +59,7 @@ pub async fn issue_for_invoice(
     })
     .await?;
     transmit_claimed_dps(firm_id, invoice_id, actor.id, cert_id, &loaded_cert, &claimed, provider).await?;
-    latest_doc_for_invoice(firm_id, invoice_id)
+    load_doc_summary_by_id(firm_id, claimed.doc_id)
         .await?
         .ok_or_else(|| laravel::abort(500))
 }

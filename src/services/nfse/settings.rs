@@ -9,7 +9,7 @@ use crate::support::br_documents::parse_cnpj;
 
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
 use super::settings_store::{
-    SequenceAdjustmentAudit, insert_new_settings_tx, load_settings_row, lock_existing_settings_tx,
+    ProductionGate, SequenceAdjustmentAudit, insert_new_settings_tx, load_settings_row, lock_existing_settings_tx,
     max_used_dps_number_tx, record_settings_audits, update_existing_settings_tx,
 };
 use super::xml::IbsCbsClassification;
@@ -147,13 +147,13 @@ async fn persist_settings_tx(
 ) -> laravel::Result<Option<SequenceAdjustmentAudit>> {
     let existing = lock_existing_settings_tx(tx, firm_id).await?;
     let current = existing.clone().unwrap_or_else(|| FirmNfseSettings::empty_for(firm_id));
-    let (prod_at, prod_by) = resolve_production_gate(&current, v, actor_id)?;
+    let prod_gate = resolve_production_gate(&current, v, actor_id)?;
     let max_used = max_used_dps_number_tx(tx, firm_id, &v.environment, v.dps_series.as_deref()).await?;
     let (resolved_next, seq_audit) = resolve_sequence_adjustment(&current, existing.is_some(), v, max_used)?;
     if existing.is_some() {
-        update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
+        update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
     } else {
-        insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_at, prod_by).await?;
+        insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
     }
     Ok(seq_audit)
 }
@@ -400,20 +400,21 @@ fn parse_fixed_digits(raw: Option<&str>, len: usize, field: &str, message: &str)
 }
 
 /// Production requires fresh explicit confirmation on EVERY activation: switching from `homologacao`
-/// to `producao`, or re-enabling issuance while in `producao` (M4).
+/// to `producao`, or re-enabling issuance while in `producao` (M4). Re-saving settings while already
+/// active in `producao` preserves the original `production_confirmed_at` and `production_confirmed_by` (#11).
 fn resolve_production_gate(
     existing: &FirmNfseSettings,
     validated: &ValidatedSettings,
     actor_id: i64,
-) -> laravel::Result<(Option<laravel::time::Timestamp>, Option<i64>)> {
+) -> laravel::Result<ProductionGate> {
     if validated.environment != "producao" {
-        return Ok((None, None));
+        return Ok(ProductionGate::Clear);
     }
     let already_active_prod = existing.environment == "producao"
         && existing.production_confirmed_at.is_some()
         && (existing.enabled || !validated.enabled);
     if already_active_prod {
-        return Ok((Some(laravel::now().timestamp()), Some(actor_id)));
+        return Ok(ProductionGate::PreserveExisting);
     }
     if !validated.confirm_production {
         return Err(invalid(
@@ -421,7 +422,7 @@ fn resolve_production_gate(
             "Confirme explicitamente a ativação do ambiente de Produção antes de emitir NFS-e com validade jurídica.",
         ));
     }
-    Ok((Some(laravel::now().timestamp()), Some(actor_id)))
+    Ok(ProductionGate::RecordNew(laravel::now().timestamp(), actor_id))
 }
 
 /// Allows an administrator to advance `next_dps_number` upward only (or switch series) with audit

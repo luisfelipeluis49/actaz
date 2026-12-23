@@ -38,7 +38,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
         invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3,
-        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents},
+        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents},
     )
     .without_ssr()
     .encrypt_history(true)
@@ -51,6 +51,7 @@ struct NfsePageProps {
     cert_custody_enabled: bool,
     certificates: Vec<nfse::FirmCertificateSummary>,
     documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
+    test_documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
 }
 
 async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String, i32, bool)> {
@@ -65,12 +66,14 @@ async fn load_nfse_props(firm: &crate::models::Firm, legal_form: &str) -> larave
     let route = settings.resolve_route(legal_form, nfse::SAO_PAULO_PROVIDER_AVAILABLE);
     let certificates = nfse::list_firm_certificates(firm.id).await?;
     let documents = nfse::latest_documents_by_invoice(firm.id).await?;
+    let test_documents = nfse::latest_test_documents_by_invoice(firm.id).await?;
     Ok(NfsePageProps {
         settings,
         route,
         cert_custody_enabled: firm.nfse_cert_custody_enabled,
         certificates,
         documents,
+        test_documents,
     })
 }
 

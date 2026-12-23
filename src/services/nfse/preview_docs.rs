@@ -40,14 +40,35 @@ const SUMMARY_SELECT_COLS: &str =
     (d.environment = 'producao' AND d.status = 'autorizada'
      AND i.nsfe_number IS NULL AND i.nsfe_issued_on IS NULL AND i.nsfe_xml_encrypted IS NULL) AS invoice_out_of_sync";
 
-/// Returns a map of `invoice_id -> latest NfseDocumentSummary` for all firm invoices.
+/// Returns a map of `invoice_id -> primary NfseDocumentSummary` for all firm invoices.
+/// Prefers an active production document, then any unresolved document (including `homologacao`
+/// `incerta`/`cancelando`/`nao_localizada`/`enviando` so it is never hidden behind a terminal
+/// production note), then production history, then latest id (#14).
 pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeMap<i64, NfseDocumentSummary>> {
     let sql = format!(
         "SELECT DISTINCT ON (d.invoice_id) {SUMMARY_SELECT_COLS}
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = $1
-         ORDER BY d.invoice_id, (d.environment = 'producao') DESC, d.id DESC"
+         ORDER BY d.invoice_id,
+                  (d.environment = 'producao' AND d.status NOT IN ('cancelada', 'rejeitada', 'encerrada_conflito')) DESC,
+                  (d.status IN ('incerta', 'cancelando', 'nao_localizada', 'enviando', 'preparada')) DESC,
+                  (d.environment = 'producao') DESC,
+                  d.id DESC"
+    );
+    let rows = db::query(&sql).bind(firm_id).select_as::<NfseDocumentSummary>().await?;
+    Ok(rows.into_iter().map(|row| (row.invoice_id, row)).collect())
+}
+
+/// Returns the latest `homologacao` document per invoice so an active/uncertain test note is also
+/// exposed alongside an active production note when both exist (#14).
+pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeMap<i64, NfseDocumentSummary>> {
+    let sql = format!(
+        "SELECT DISTINCT ON (d.invoice_id) {SUMMARY_SELECT_COLS}
+         FROM nfse_documents d
+         JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
+         WHERE d.firm_id = $1 AND d.environment = 'homologacao'
+         ORDER BY d.invoice_id, d.id DESC"
     );
     let rows = db::query(&sql).bind(firm_id).select_as::<NfseDocumentSummary>().await?;
     Ok(rows.into_iter().map(|row| (row.invoice_id, row)).collect())

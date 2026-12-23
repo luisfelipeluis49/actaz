@@ -202,7 +202,8 @@ export const invoicingText = {
         certLabel: 'Rótulo do certificado',
         certFile: 'Arquivo .pfx ou .p12 (e-CNPJ A1, até 64 KB)',
         certPin: 'Senha do certificado',
-        certConsent: 'Confirmo autorização do escritório para custódia temporária e uso exclusivo na emissão de NFS-e.',
+        certConsent:
+            'Confirmo autorização do escritório para custódia criptografada, vigente até revogação por um administrador, com uso exclusivo na emissão de NFS-e.',
         uploadCert: 'Cadastrar e-CNPJ A1',
         revokeCert: 'Revogar e apagar',
         noCerts: 'Nenhum certificado e-CNPJ A1 cadastrado.',

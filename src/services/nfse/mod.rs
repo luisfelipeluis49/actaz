@@ -42,7 +42,7 @@ pub use lifecycle::{
 };
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, danfse_view_for_invoice, latest_documents_by_invoice,
-    preview_for_invoice,
+    latest_test_documents_by_invoice, preview_for_invoice,
 };
 pub use provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseEmissionPayload, NfseEnvironment, NfseProvider,
