@@ -93,7 +93,7 @@ export function NfseInvoicePanel({
     const canStart = canManage && invoice.status === 'emitida' && nfseEnabled && !blocksPreview(doc, nfseEnvironment);
 
     return (
-        <div ref={ref} tabIndex={-1} className="grid gap-2">
+        <div ref={ref} tabIndex={-1} className="ax-focus-ring grid gap-2 rounded-control">
             {doc && <StatusBadges doc={doc} />}
             {doc && (
                 <NfseStatusNote doc={doc} canManage={canManage} enabled={nfseEnabled} environment={nfseEnvironment} />
@@ -104,7 +104,7 @@ export function NfseInvoicePanel({
                 canCancel={doc?.status === 'autorizada' && canManage}
                 onClosed={focusCell}
             />
-            <NfsePreviewSection invoiceId={invoice.id} canStart={canStart} onClosed={focusCell} />
+            <NfsePreviewSection invoiceId={invoice.id} previous={doc} canStart={canStart} onClosed={focusCell} />
         </div>
     );
 }

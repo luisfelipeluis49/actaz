@@ -432,6 +432,7 @@ function nfsePage(document = {}) {
 }
 
 await test('an abandoned NFS-e attempt has a way forward and a live one can be reloaded', async () => {
+    const realFetch = globalThis.fetch;
     for (const status of ['preparada', 'enviando']) {
         const view = await render(Invoicing(), nfsePage({ status }));
         assert.match(view.container.textContent, /Envio em andamento\./);
@@ -443,7 +444,10 @@ await test('an abandoned NFS-e attempt has a way forward and a live one can be r
 
     const prepared = await render(Invoicing(), nfsePage({ status: 'preparada', is_stale: true }));
     assert.match(prepared.container.textContent, /nada foi transmitido\. Abra a prévia para continuar/);
-    assert.ok(button('Prévia e emissão de NFS-e', prepared.container));
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ ...PREVIEW, is_same_id_resend: true }) });
+    await act(() => button('Prévia e emissão de NFS-e', prepared.container).click());
+    assert.match(document.querySelector('dialog[open]').textContent, /nada foi transmitido, e será usado o mesmo/);
+    assert.ok(button('Confirmar e emitir NFS-e', document.querySelector('dialog[open]')));
     await prepared.unmount();
 
     const sending = await render(Invoicing(), nfsePage({ status: 'enviando', is_stale: true }));
@@ -451,6 +455,7 @@ await test('an abandoned NFS-e attempt has a way forward and a live one can be r
     await act(() => button('Consultar resultado na autoridade fiscal', sending.container).click());
     assert.deepEqual(calls(), [['post', '/erp/financeiro/faturamento/42/nfse/consulta']]);
     await sending.unmount();
+    globalThis.fetch = realFetch;
 });
 
 await test('NFS-e preview opens in a dialog that stays put while sending and after a refusal', async () => {

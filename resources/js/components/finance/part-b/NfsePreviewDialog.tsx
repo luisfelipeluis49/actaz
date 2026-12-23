@@ -2,7 +2,8 @@ import { type RefObject, useRef, useState } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Button, Dialog, Notice } from '../../ui';
-import type { NfsePreview } from './invoicing-types';
+import type { NfseDocumentSummary, NfsePreview } from './invoicing-types';
+import { resendOf } from './nfse-resend';
 import { PreviewAmounts, PreviewFacts } from './NfsePreviewFields';
 import { TakerDocumentForm } from './NfseTakerForm';
 import { type PreviewState, useNfsePreview } from './useNfsePreview';
@@ -13,10 +14,10 @@ function isValidateOnly(preview: NfsePreview) {
     return preview.environment === 'homologacao' && preview.test_mode_capability === 'validate_only';
 }
 
-function confirmLabel(preview: NfsePreview | null) {
+function confirmLabel(preview: NfsePreview | null, previous: NfseDocumentSummary | undefined) {
     if (!preview) return t.confirmIssue;
     if (isValidateOnly(preview)) return t.confirmValidateOnly;
-    return preview.is_same_id_resend ? t.confirmResend : t.confirmIssue;
+    return resendOf(preview, previous)?.button ?? t.confirmIssue;
 }
 
 function PreviewWarnings({ preview, errors }: { preview: NfsePreview | null; errors: string[] }) {
@@ -52,14 +53,17 @@ function BlockingIssues({ issues }: { issues: string[] }) {
     );
 }
 
-type BodyProps = { invoiceId: number; state: PreviewState; topRef: RefObject<HTMLDivElement | null> };
+type BodyProps = Previous & { invoiceId: number; state: PreviewState; topRef: RefObject<HTMLDivElement | null> };
 
-type BodyContentProps = { invoiceId: number; preview: NfsePreview; onSaved: () => void };
+type Previous = { previous: NfseDocumentSummary | undefined };
 
-function PreviewContent({ invoiceId, preview, onSaved }: BodyContentProps) {
+type BodyContentProps = Previous & { invoiceId: number; preview: NfsePreview; onSaved: () => void };
+
+function PreviewContent({ invoiceId, preview, previous, onSaved }: BodyContentProps) {
+    const resend = resendOf(preview, previous);
     return (
         <>
-            {preview.is_same_id_resend && <p className="text-sm font-medium">{t.sameIdResendNotice}</p>}
+            {resend && <p className="text-sm font-medium">{resend.notice}</p>}
             <BlockingIssues issues={preview.blocking_issues} />
             <PreviewAmounts preview={preview} />
             {!preview.taker_document_masked && <TakerDocumentForm invoiceId={invoiceId} onSaved={onSaved} />}
@@ -68,7 +72,7 @@ function PreviewContent({ invoiceId, preview, onSaved }: BodyContentProps) {
     );
 }
 
-function PreviewBody({ invoiceId, state, topRef }: BodyProps) {
+function PreviewBody({ invoiceId, previous, state, topRef }: BodyProps) {
     const { preview, loading, loadError, serverErrors, load } = state;
     /* The taker form goes away once saved: the focus goes to the top of the refreshed preview. */
     const reloadAfterSave = () => void load().then(() => topRef.current?.focus());
@@ -93,12 +97,14 @@ function PreviewBody({ invoiceId, state, topRef }: BodyProps) {
                     {loadError}
                 </Notice>
             )}
-            {preview && <PreviewContent invoiceId={invoiceId} preview={preview} onSaved={reloadAfterSave} />}
+            {preview && (
+                <PreviewContent invoiceId={invoiceId} preview={preview} previous={previous} onSaved={reloadAfterSave} />
+            )}
         </div>
     );
 }
 
-function PreviewFooter({ state, onClose }: { state: PreviewState; onClose: () => void }) {
+function PreviewFooter({ previous, state, onClose }: Previous & { state: PreviewState; onClose: () => void }) {
     const { preview, loading, sending, confirm } = state;
     return (
         <>
@@ -111,23 +117,15 @@ function PreviewFooter({ state, onClose }: { state: PreviewState; onClose: () =>
                 disabled={!sending && (loading || !preview?.can_issue)}
                 onClick={confirm}
             >
-                {confirmLabel(preview)}
+                {confirmLabel(preview, previous)}
             </Button>
         </>
     );
 }
 
-function PreviewDialog({
-    invoiceId,
-    open,
-    state,
-    onClose,
-}: {
-    invoiceId: number;
-    open: boolean;
-    state: PreviewState;
-    onClose: () => void;
-}) {
+type PreviewDialogProps = Previous & { invoiceId: number; open: boolean; state: PreviewState; onClose: () => void };
+
+function PreviewDialog({ invoiceId, previous, open, state, onClose }: PreviewDialogProps) {
     const topRef = useRef<HTMLDivElement>(null);
     return (
         <Dialog
@@ -137,9 +135,9 @@ function PreviewDialog({
             closeOnBackdrop={false}
             title={t.previewTitle}
             description={t.previewNotice}
-            footer={<PreviewFooter state={state} onClose={onClose} />}
+            footer={<PreviewFooter previous={previous} state={state} onClose={onClose} />}
         >
-            <PreviewBody invoiceId={invoiceId} state={state} topRef={topRef} />
+            <PreviewBody invoiceId={invoiceId} previous={previous} state={state} topRef={topRef} />
         </Dialog>
     );
 }
@@ -147,9 +145,10 @@ function PreviewDialog({
 /** The trigger stays mounted apart from the dialog: a status change must not take an open preview away. */
 export function NfsePreviewSection({
     invoiceId,
+    previous,
     canStart,
     onClosed,
-}: {
+}: Previous & {
     invoiceId: number;
     canStart: boolean;
     onClosed: () => void;
@@ -172,7 +171,7 @@ export function NfsePreviewSection({
                     {t.previewButton}
                 </Button>
             )}
-            <PreviewDialog invoiceId={invoiceId} open={open} state={state} onClose={close} />
+            <PreviewDialog invoiceId={invoiceId} previous={previous} open={open} state={state} onClose={close} />
         </>
     );
 }

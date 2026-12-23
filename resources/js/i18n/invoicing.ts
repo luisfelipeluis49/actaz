@@ -217,6 +217,9 @@ export const invoicingText = {
         homologacaoBanner: 'SEM VALOR FISCAL — Ambiente de Homologação (testes). A fatura real não é alterada.',
         sameIdResendNotice:
             'Reenvio seguro: será transmitido exatamente o mesmo XML assinado e número de DPS da tentativa anterior.',
+        interruptedResendNotice:
+            'Continuação da tentativa interrompida: nada foi transmitido, e será usado o mesmo número de DPS.',
+        sameNumberNotice: 'Será usado o mesmo número de DPS da tentativa anterior.',
         previewLoadError:
             'Não foi possível carregar a prévia fiscal da NFS-e. Verifique as configurações e tente novamente.',
         errorBannerTitle: 'Ação bloqueada ou rejeitada na NFS-e',
