@@ -8,9 +8,7 @@ use crate::models::filing_package::{
     PETITION_KINDS, SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, STATUS_DRAFT, STATUS_FILED,
     STATUS_HANDOFF_REQUIRED, STATUS_READY_FOR_CONFIRMATION, STATUS_SUBMITTING, SealedFilingPackageMetadata,
 };
-use crate::models::{
-    Deadline, FilingPackage, FilingPackageAttachment, LegalCase, User, VaultDocument, record_activity,
-};
+use crate::models::{Deadline, FilingPackage, LegalCase, User, VaultDocument, record_activity};
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, profile_for_cnj};
 use crate::services::court_filing::workflow::CreatePackageInput;
 use crate::support::cnj::CnjNumber;
@@ -111,6 +109,15 @@ pub(super) fn is_flagged_protocol_recovery(package: &FilingPackage) -> bool {
         && !matches!(package.status.as_str(), STATUS_FILED | STATUS_SUBMITTING)
 }
 
+/// Normalizes a protocol number to lowercase alphanumerics so formatting differences
+/// (spaces, dots, dashes, slashes, case) compare equal (#436).
+pub(super) fn normalized_protocol_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Computes the SHA-256 hex digest of a plaintext protocol number for audit logs (never logs plaintext).
 pub(super) fn protocol_sha256(plain: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -118,10 +125,10 @@ pub(super) fn protocol_sha256(plain: &str) -> String {
 }
 
 /// Returns `Some(sha256(incoming))` when `existing_plain` (decrypted from `Encrypted<String>`)
-/// holds a different protocol than `incoming_plain`.
+/// holds a different protocol than `incoming_plain` (ignoring spaces, punctuation, and case).
 pub(super) fn conflicting_protocol_sha256(existing_plain: Option<&String>, incoming_plain: &str) -> Option<String> {
     let existing = existing_plain?;
-    if existing.trim() == incoming_plain.trim() {
+    if normalized_protocol_key(existing) == normalized_protocol_key(incoming_plain) {
         return None;
     }
     Some(protocol_sha256(incoming_plain))
@@ -183,7 +190,7 @@ pub(super) async fn load_preflight_attachments(
     firm_id: i64,
     package_id: i64,
 ) -> laravel::Result<Vec<PreflightAttachmentInput>> {
-    let rows = load_attachment_rows(tx, firm_id, package_id).await?;
+    let rows = super::workflow_claim::load_attachment_rows(tx, firm_id, package_id).await?;
     Ok(rows
         .into_iter()
         .map(|row| PreflightAttachmentInput {
@@ -194,22 +201,6 @@ pub(super) async fn load_preflight_attachments(
             document_sha256: row.document_sha256,
         })
         .collect())
-}
-
-pub(super) async fn load_attachment_rows(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    package_id: i64,
-) -> laravel::Result<Vec<FilingPackageAttachment>> {
-    tx.query(
-        "SELECT * FROM filing_package_attachments
-         WHERE firm_id = $1 AND filing_package_id = $2
-         ORDER BY position ASC, id ASC",
-    )
-    .bind(firm_id)
-    .bind(package_id)
-    .select_as::<FilingPackageAttachment>()
-    .await
 }
 
 pub(super) async fn log_package_event(

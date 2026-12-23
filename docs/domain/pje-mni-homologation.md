@@ -1,6 +1,9 @@
 # PJe MNI 2.2.2 Per-Court Homologation Checklist
 
-- **Issue:** [#436](https://github.com/luisfelipeluis49/actaz/issues/436)
+> [!CAUTION]
+> **Do not switch on any court before #457 is done.**
+
+- **Issue:** [#436](https://github.com/luisfelipeluis49/actaz/issues/436), [#457](https://github.com/luisfelipeluis49/actaz/issues/457)
 - **Related:** [ADR 0079](../adr/0079-court-filing-automation.md), [Spike 0211](../spikes/0211-court-filing-automation.md), `src/services/court_filing/mni_endpoints.rs`
 - **Default state:** **OFF for every court.** Every entry in `PJE_MNI_ENDPOINTS` starts with `verified = false, homologated = false`, and `PJE_MNI_ENABLED` defaults to `false`.
 

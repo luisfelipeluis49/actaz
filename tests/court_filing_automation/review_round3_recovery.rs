@@ -249,6 +249,94 @@ async fn failed_timezone_lookup_before_storage_leaves_no_orphan_filing_proof(_ap
     assert_no_orphan_proof_or_receipt(dl.id, fx.legal_case.id, pkg.id).await
 }
 
+#[laravel::test]
+async fn manual_receipt_refuses_mismatched_saved_protocol_and_accepts_reformatted_match(
+    _app: Application,
+) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let dl = create_in_progress_deadline(fx.firm.id, fx.legal_case.id).await?;
+    let pkg = prepare_confirmed_deadline_package(&fx, dl.id).await?;
+    let saved = "MNI-2026/001.42";
+    let enc = laravel::crypt::encrypt_string(saved)?;
+    db::query!(
+        "UPDATE filing_packages
+         SET status = 'handoff_required', handoff_requires_court_check = TRUE, protocol_number_encrypted = {enc}
+         WHERE id = {pkg.id}"
+    )
+    .update()
+    .await?;
+    let flagged = FilingPackage::find_or_fail(pkg.id).await?;
+
+    // Different protocol -> refused in claim before storing anything, naming the saved protocol.
+    let mismatch = ManualReceiptInput {
+        protocol_number: "OUTRO-999".to_string(),
+        filed_at: laravel::now().timestamp(),
+        receipt_bytes: minimal_pdf(),
+    };
+    let err = submit_filing(
+        &flagged,
+        &fx.legal_case,
+        &fx.lawyer,
+        flagged.revision,
+        Some(mismatch),
+        &ManualCourtFiler,
+    )
+    .await
+    .err()
+    .expect("mismatched protocol must be refused");
+    assert!(err.to_string().contains(saved), "error must show saved protocol: {err}");
+    assert_zero_proofs_and_receipts(dl.id, fx.legal_case.id).await?;
+
+    // Same letters and digits with different formatting/case -> accepted, canonical saved number in both.
+    assert_reformatted_manual_match_succeeds(&fx, &flagged, saved, "mni 2026-001 42").await
+}
+
+async fn assert_zero_proofs_and_receipts(deadline_id: i64, case_id: i64) -> laravel::Result<()> {
+    let proofs = FilingProof::query()
+        .filter(FilingProof::deadline_id.eq(deadline_id))
+        .count()
+        .await?;
+    let receipts = VaultDocument::query()
+        .filter(VaultDocument::legal_case_id.eq(Some(case_id)) & VaultDocument::kind.eq("receipt"))
+        .count()
+        .await?;
+    assert_eq!((proofs, receipts), (0, 0));
+    Ok(())
+}
+
+async fn assert_reformatted_manual_match_succeeds(
+    fx: &AutoFilingFixture,
+    flagged: &FilingPackage,
+    canonical: &str,
+    typed: &str,
+) -> laravel::Result<()> {
+    let matched = ManualReceiptInput {
+        protocol_number: typed.to_string(),
+        filed_at: laravel::now().timestamp(),
+        receipt_bytes: minimal_pdf(),
+    };
+    let SubmitOutcome::Filed {
+        package,
+        filing_proof_id,
+        ..
+    } = submit_filing(
+        flagged,
+        &fx.legal_case,
+        &fx.lawyer,
+        flagged.revision,
+        Some(matched),
+        &ManualCourtFiler,
+    )
+    .await?
+    else {
+        panic!("expected Filed for reformatted matching protocol");
+    };
+    assert_eq!(package.protocol_number_text().as_deref(), Some(canonical));
+    let proof = FilingProof::find_or_fail(filing_proof_id.expect("proof id")).await?;
+    assert_eq!(proof.protocol_number_text()?, canonical);
+    Ok(())
+}
+
 async fn assert_no_orphan_proof_or_receipt(deadline_id: i64, case_id: i64, package_id: i64) -> laravel::Result<()> {
     let proof_count = FilingProof::query()
         .filter(FilingProof::deadline_id.eq(deadline_id))

@@ -21,11 +21,11 @@ use super::{AutoFilingFixture, fixture_with_new_case, minimal_pdf, prepare_confi
 
 #[derive(Clone, Copy)]
 enum MidFlightAction {
-    SweepOnly,
-    SweepThenCancel,
-    SweepClearAndReconfirm,
-    SweepThenManualFile(&'static str),
-    SweepAndSeedProtocol(&'static str),
+    StallSweep,
+    CancelAfterSweep,
+    ClearAndReconfirm,
+    ManualFile(&'static str),
+    SeedProtocol(&'static str),
 }
 
 struct MidFlightFiler {
@@ -90,14 +90,14 @@ async fn apply_post_sweep_action(
     action: MidFlightAction,
 ) -> Result<(), CourtFilerError> {
     match action {
-        MidFlightAction::SweepOnly => Ok(()),
-        MidFlightAction::SweepThenCancel => cancel_package(swept, actor, swept.revision)
+        MidFlightAction::StallSweep => Ok(()),
+        MidFlightAction::CancelAfterSweep => cancel_package(swept, actor, swept.revision)
             .await
             .map(|_| ())
             .map_err(|_| CourtFilerError::handoff("cancel_failed")),
-        MidFlightAction::SweepClearAndReconfirm => clear_and_reconfirm(swept, actor).await,
-        MidFlightAction::SweepThenManualFile(proto) => file_manual_midflight(swept, legal_case, actor, proto).await,
-        MidFlightAction::SweepAndSeedProtocol(proto) => seed_protocol_midflight(swept.id, proto).await,
+        MidFlightAction::ClearAndReconfirm => clear_and_reconfirm(swept, actor).await,
+        MidFlightAction::ManualFile(proto) => file_manual_midflight(swept, legal_case, actor, proto).await,
+        MidFlightAction::SeedProtocol(proto) => seed_protocol_midflight(swept.id, proto).await,
     }
 }
 
@@ -153,7 +153,7 @@ async fn late_reply_saves_protocol_and_refuses_absent_while_vault_storage_is_hel
     let pkg = prepare_confirmed_deadline_package(&fx, dl.id).await?;
     let storage = ControlledReceiptStorage::new();
     let (entered, release) = (storage.entered.clone(), storage.release.clone());
-    let filer = midflight_filer(&fx, pkg.id, MidFlightAction::SweepOnly, Ok("MNI-B1-HELD"));
+    let filer = midflight_filer(&fx, pkg.id, MidFlightAction::StallSweep, Ok("MNI-B1-HELD"));
     let submit_fut = submit_filing_with_storage(
         &pkg,
         &fx.legal_case,
@@ -212,32 +212,90 @@ async fn verify_b1_state_while_held(
 }
 
 #[laravel::test]
-async fn late_reply_on_already_filed_package_records_attempt_and_audit_without_second_file(
+async fn late_reply_on_already_filed_package_distinguishes_same_and_different_protocol(
     _app: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_fixture(false).await?;
-    let dl = create_in_progress_deadline(fx.firm.id, fx.legal_case.id).await?;
-    let pkg = prepare_confirmed_deadline_package(&fx, dl.id).await?;
-    let filer = midflight_filer(
-        &fx,
-        pkg.id,
-        MidFlightAction::SweepThenManualFile("MANUAL-ORIG-1"),
+    // Case 1: different protocol -> conflict warning attempt + audit hash, no second proof/file.
+    let fx1 = setup_fixture(false).await?;
+    let dl1 = create_in_progress_deadline(fx1.firm.id, fx1.legal_case.id).await?;
+    let pkg1 = prepare_confirmed_deadline_package(&fx1, dl1.id).await?;
+    let f1 = midflight_filer(
+        &fx1,
+        pkg1.id,
+        MidFlightAction::ManualFile("MANUAL-ORIG-1"),
         Ok("COURT-LATE-DUP-2"),
     );
+    assert_already_filed_conflict(&fx1, dl1.id, &pkg1, &f1, "MANUAL-ORIG-1", "COURT-LATE-DUP-2").await?;
 
+    // Case 2: same protocol (ignoring formatting/case) -> confirmed attempt, no false alarm.
+    let fx2 = fixture_with_new_case(&fx1, false).await?;
+    let dl2 = create_in_progress_deadline(fx2.firm.id, fx2.legal_case.id).await?;
+    let pkg2 = prepare_confirmed_deadline_package(&fx2, dl2.id).await?;
+    let f2 = midflight_filer(
+        &fx2,
+        pkg2.id,
+        MidFlightAction::ManualFile("MANUAL-2026/001"),
+        Ok("manual 2026.001"),
+    );
+    assert_already_filed_confirmed(&fx2, dl2.id, &pkg2, &f2, "MANUAL-2026/001").await
+}
+
+async fn assert_already_filed_conflict(
+    fx: &AutoFilingFixture,
+    deadline_id: i64,
+    pkg: &FilingPackage,
+    filer: &MidFlightFiler,
+    orig_proto: &str,
+    second_plain: &str,
+) -> laravel::Result<()> {
     let SubmitOutcome::AlreadyFiledLateReply {
         package,
         attempt,
         error_code,
-    } = submit_filing(&pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, &filer).await?
+        matches_existing,
+    } = submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, filer).await?
     else {
-        panic!("expected AlreadyFiledLateReply");
+        panic!("expected AlreadyFiledLateReply conflict");
     };
+    assert!(!matches_existing);
     assert_eq!(error_code, "late_reply_on_filed_package");
-    assert_eq!(attempt.error_code.as_deref(), Some("late_reply_on_filed_package"));
+    assert_eq!(attempt.status, "handoff_required");
     assert_eq!(package.status, "filed");
-    assert_eq!(package.protocol_number_text().as_deref(), Some("MANUAL-ORIG-1"));
-    assert_already_filed_side_effects(&fx, dl.id, pkg.id, "COURT-LATE-DUP-2").await
+    assert_eq!(package.protocol_number_text().as_deref(), Some(orig_proto));
+    assert_already_filed_side_effects(fx, deadline_id, pkg.id, second_plain).await
+}
+
+async fn assert_already_filed_confirmed(
+    fx: &AutoFilingFixture,
+    deadline_id: i64,
+    pkg: &FilingPackage,
+    filer: &MidFlightFiler,
+    orig_proto: &str,
+) -> laravel::Result<()> {
+    let SubmitOutcome::AlreadyFiledLateReply {
+        package,
+        attempt,
+        error_code,
+        matches_existing,
+    } = submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, filer).await?
+    else {
+        panic!("expected AlreadyFiledLateReply confirmed");
+    };
+    assert!(matches_existing);
+    assert_eq!(error_code, "late_reply_confirmed_filed_protocol");
+    assert_eq!(attempt.status, "submitted");
+    assert_eq!(package.status, "filed");
+    assert_eq!(package.protocol_number_text().as_deref(), Some(orig_proto));
+    let proofs = FilingProof::query()
+        .filter(FilingProof::deadline_id.eq(deadline_id))
+        .count()
+        .await?;
+    let receipts = VaultDocument::query()
+        .filter(VaultDocument::legal_case_id.eq(Some(fx.legal_case.id)) & VaultDocument::kind.eq("receipt"))
+        .count()
+        .await?;
+    assert_eq!((proofs, receipts), (1, 1));
+    Ok(())
 }
 
 async fn assert_already_filed_side_effects(
@@ -283,7 +341,7 @@ async fn saved_protocol_is_never_overwritten_and_second_protocol_is_logged_as_ha
     let filer = midflight_filer(
         &fx,
         pkg.id,
-        MidFlightAction::SweepAndSeedProtocol("MNI-FIRST-KEEP-1"),
+        MidFlightAction::SeedProtocol("MNI-FIRST-KEEP-1"),
         Ok("MNI-SECOND-DROP-2"),
     );
 
@@ -316,7 +374,7 @@ async fn late_unclear_error_after_sweep_clear_and_reconfirm_re_flags_instead_of_
     let filer = midflight_filer(
         &fx,
         pkg.id,
-        MidFlightAction::SweepClearAndReconfirm,
+        MidFlightAction::ClearAndReconfirm,
         Err(CourtFilerError::handoff("timeout_after_submit")),
     );
 
@@ -340,7 +398,7 @@ async fn late_reply_keeps_protocol_and_vault_receipt_when_package_was_cancelled_
     let fx1 = setup_fixture(false).await?;
     let dl1 = create_in_progress_deadline(fx1.firm.id, fx1.legal_case.id).await?;
     let pkg1 = prepare_confirmed_deadline_package(&fx1, dl1.id).await?;
-    let after1 = run_late_ok(&fx1, &pkg1, MidFlightAction::SweepThenCancel, "MNI-LATE-CANCELLED").await?;
+    let after1 = run_late_ok(&fx1, &pkg1, MidFlightAction::CancelAfterSweep, "MNI-LATE-CANCELLED").await?;
     assert!(after1.filing_proof_id.is_none());
     assert_eq!(
         Deadline::find_or_fail(dl1.id).await?.workflow(),
@@ -349,13 +407,7 @@ async fn late_reply_keeps_protocol_and_vault_receipt_when_package_was_cancelled_
 
     let fx2 = fixture_with_new_case(&fx1, false).await?;
     let pkg2 = prepare_confirmed_package(&fx2, &fx2.lawyer, "Pacote Late Reconfirmado").await?;
-    let after2 = run_late_ok(
-        &fx2,
-        &pkg2,
-        MidFlightAction::SweepClearAndReconfirm,
-        "MNI-LATE-RECONFIRMED",
-    )
-    .await?;
+    let after2 = run_late_ok(&fx2, &pkg2, MidFlightAction::ClearAndReconfirm, "MNI-LATE-RECONFIRMED").await?;
     assert!(after2.court_checked_at.is_none());
     Ok(())
 }

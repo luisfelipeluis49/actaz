@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
-    ATTEMPT_STATUS_HANDOFF_REQUIRED, STATUS_FILED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING,
+    ATTEMPT_STATUS_HANDOFF_REQUIRED, ATTEMPT_STATUS_SUBMITTED, STATUS_FILED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING,
 };
 use crate::models::{FilingAttempt, FilingPackage, LegalCase, User, record_activity};
 use crate::services::court_filing::FilingSubmissionResult;
@@ -28,6 +28,7 @@ const SYSTEM_RECOVERY_CHANNEL: &str = "system";
 const STALLED_ERROR_CODE: &str = "submitting_stalled_timeout";
 const LATE_REPLY_ERROR_CODE: &str = "late_reply_after_sweep";
 const LATE_REPLY_ALREADY_FILED_CODE: &str = "late_reply_on_filed_package";
+const LATE_REPLY_ALREADY_FILED_CONFIRMED_CODE: &str = "late_reply_confirmed_filed_protocol";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct UnresolvedCaseHandoff {
@@ -230,6 +231,8 @@ enum LateReplyTxResult {
     AlreadyFiled {
         package: FilingPackage,
         attempt: FilingAttempt,
+        error_code: &'static str,
+        matches_existing: bool,
     },
     Recorded {
         package: FilingPackage,
@@ -255,34 +258,55 @@ pub(super) async fn record_late_reply(
 ) -> laravel::Result<SubmitOutcome> {
     let tx1 = db::transaction(async |tx| record_late_reply_tx(tx, package.firm_id, package.id, actor.id, &input).await)
         .await?;
-    let (mut saved_pkg, attempt, expected_proto) = match tx1 {
-        LateReplyTxResult::AlreadyFiled { package, attempt } => {
-            return Ok(SubmitOutcome::AlreadyFiledLateReply {
-                package,
-                attempt,
-                error_code: LATE_REPLY_ALREADY_FILED_CODE.to_string(),
-            });
-        }
-        LateReplyTxResult::Recorded {
+    match tx1 {
+        LateReplyTxResult::AlreadyFiled {
             package,
             attempt,
+            error_code,
+            matches_existing,
+        } => Ok(SubmitOutcome::AlreadyFiledLateReply {
+            package,
+            attempt,
+            error_code: error_code.to_string(),
+            matches_existing,
+        }),
+        LateReplyTxResult::Recorded {
+            package: saved_pkg,
+            attempt,
             persisted_protocol_plain,
-        } => (package, attempt, persisted_protocol_plain),
-    };
-    if let Some(result) = input.result
-        && let Ok(doc_id) = storage
-            .store_late_reply_vault_receipt(legal_case, actor, result, input.storage_timeout)
-            .await
-    {
-        saved_pkg = attach_late_reply_vault_doc(package.firm_id, package.id, doc_id, &expected_proto)
-            .await
-            .unwrap_or(saved_pkg);
+        } => {
+            let final_pkg =
+                store_and_attach_late_receipt(saved_pkg, legal_case, actor, &input, &persisted_protocol_plain, storage)
+                    .await;
+            Ok(SubmitOutcome::HandoffRequired {
+                package: final_pkg,
+                attempt,
+                error_code: LATE_REPLY_ERROR_CODE.to_string(),
+            })
+        }
     }
-    Ok(SubmitOutcome::HandoffRequired {
-        package: saved_pkg,
-        attempt,
-        error_code: LATE_REPLY_ERROR_CODE.to_string(),
-    })
+}
+
+async fn store_and_attach_late_receipt(
+    saved_pkg: FilingPackage,
+    legal_case: &LegalCase,
+    actor: &User,
+    input: &LateReplyInput<'_>,
+    expected_proto: &str,
+    storage: &dyn ReceiptStorage,
+) -> FilingPackage {
+    let Some(result) = input.result else {
+        return saved_pkg;
+    };
+    let Ok(doc_id) = storage
+        .store_late_reply_vault_receipt(legal_case, actor, result, input.storage_timeout)
+        .await
+    else {
+        return saved_pkg;
+    };
+    attach_late_reply_vault_doc(saved_pkg.firm_id, saved_pkg.id, doc_id, expected_proto)
+        .await
+        .unwrap_or(saved_pkg)
 }
 
 async fn record_late_reply_tx(
@@ -352,18 +376,51 @@ async fn record_late_reply_on_filed_tx(
     actor_id: i64,
     input: &LateReplyInput<'_>,
 ) -> laravel::Result<LateReplyTxResult> {
+    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain);
+    let matches_existing = conflict_sha.is_none();
+    let (attempt_status, error_code) = if matches_existing {
+        (ATTEMPT_STATUS_SUBMITTED, LATE_REPLY_ALREADY_FILED_CONFIRMED_CODE)
+    } else {
+        (ATTEMPT_STATUS_HANDOFF_REQUIRED, LATE_REPLY_ALREADY_FILED_CODE)
+    };
     let attempt = insert_attempt_returning(
         tx,
         locked.firm_id,
         locked.id,
         input.channel,
         actor_id,
-        ATTEMPT_STATUS_HANDOFF_REQUIRED,
-        Some(LATE_REPLY_ALREADY_FILED_CODE),
+        attempt_status,
+        Some(error_code),
         Some(input.receipt_sha256),
     )
     .await?;
-    let conflict_sha = conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain);
+    log_already_filed_late_reply_tx(tx, &locked, actor_id, attempt.id, input, error_code, conflict_sha).await?;
+    Ok(LateReplyTxResult::AlreadyFiled {
+        package: locked,
+        attempt,
+        error_code,
+        matches_existing,
+    })
+}
+
+async fn log_already_filed_late_reply_tx(
+    tx: &mut Transaction<'_>,
+    locked: &FilingPackage,
+    actor_id: i64,
+    attempt_id: i64,
+    input: &LateReplyInput<'_>,
+    error_code: &str,
+    second_protocol_sha256: Option<String>,
+) -> laravel::Result<()> {
+    let meta = json!({
+        "attempt_id": attempt_id,
+        "channel": input.channel,
+        "error_code": error_code,
+        "matches_existing_protocol": second_protocol_sha256.is_none(),
+        "receipt_sha256": input.receipt_sha256,
+        "protocol_sha256": protocol_sha256(input.protocol_plain),
+        "second_protocol_sha256": second_protocol_sha256,
+    });
     insert_activity_tx(
         tx,
         locked.firm_id,
@@ -371,20 +428,9 @@ async fn record_late_reply_on_filed_tx(
         "filing_package.late_reply_on_filed_package",
         "filing_package",
         locked.id,
-        json!({
-            "attempt_id": attempt.id,
-            "channel": input.channel,
-            "error_code": LATE_REPLY_ALREADY_FILED_CODE,
-            "receipt_sha256": input.receipt_sha256,
-            "protocol_sha256": protocol_sha256(input.protocol_plain),
-            "second_protocol_sha256": conflict_sha,
-        }),
+        meta,
     )
-    .await?;
-    Ok(LateReplyTxResult::AlreadyFiled {
-        package: locked,
-        attempt,
-    })
+    .await
 }
 
 async fn update_package_late_reply_tx(
