@@ -60,7 +60,7 @@ async function change(element, value) {
 
 const submit = (form) => act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
 
-await test('the city tax fields appear only for a firm that issues through São Paulo', async () => {
+await test('each firm outside Simples sees only the tax fields its authority needs', async () => {
     const LABELS = ['Tributação do serviço', 'PIS do escritório (%)', 'COFINS do escritório (%)'];
     const city = await render();
     const form = field(city.container, LABELS[0]).closest('form');
@@ -76,10 +76,17 @@ await test('the city tax fields appear only for a firm that issues through São 
     assert.deepEqual([rps_taxation, own_pis_rate_percent, own_cofins_rate_percent], ['T', '0.65', '3.00']);
     await city.unmount();
 
-    const others = [{ op_simp_nac: '3' }, { municipality_ibge: '4106902' }, { formerly_simples_migrated: true }];
-    for (const settings of others) {
+    // Only the city asks for its taxation. The rates of its own PIS and COFINS belong to every firm outside Simples
+    // Nacional since the national note carries them too (#459).
+    const others = [
+        [{ op_simp_nac: '3' }, []],
+        [{ municipality_ibge: '4106902' }, LABELS.slice(1)],
+        [{ formerly_simples_migrated: true }, LABELS.slice(1)],
+    ];
+    for (const [settings, expected] of others) {
         const view = await render(settings);
-        for (const label of LABELS) assert.equal(field(view.container, label), undefined, JSON.stringify(settings));
+        const shown = LABELS.filter((label) => field(view.container, label));
+        assert.deepEqual(shown, expected, JSON.stringify(settings));
         await view.unmount();
     }
 });
@@ -91,7 +98,8 @@ await test('the preview shows what the city receives and asks for missing client
         taker_document_kind: 'cnpj',
         municipal_service_code: '03220',
         provider_lines: [{ label: 'PIS do escritório', value: 'R$ 6,50 (0,65%)' }],
-        client_details: { address: null, personal_use: null },
+        client_details: { address: null, personal_use: null, public_body_level: null },
+        client_questions: { ...PREVIEW.client_questions, address: true, personal_use: true },
         blocking_issues: ['Informe o endereço do cliente.'],
         can_issue: false,
     });
@@ -113,6 +121,7 @@ await test('the preview shows what the city receives and asks for missing client
     assert.deepEqual(sent.slice(0, 2), ['post', '/erp/financeiro/faturamento/42/nfse/tomador-dados']);
     assert.deepEqual(sent[2], {
         personal_use: 'nao',
+        public_body_level: '',
         address_street: 'Rua Inventada',
         address_number: '100',
         address_complement: '',
@@ -136,10 +145,11 @@ await test('client data is asked for only when the issuer needs it', async () =>
     const city = await render();
     const dialog = await openPreview(city, {
         taker_document_kind: 'cpf',
-        client_details: { address: null, personal_use: true },
+        client_details: { address: null, personal_use: true, public_body_level: null },
+        client_questions: { ...PREVIEW.client_questions, personal_use: true },
     });
     assert.ok(dialog.querySelector('details summary'));
-    assert.equal(field(dialog, 'CEP'), undefined);
+    assert.equal(Boolean(field(dialog, 'CEP')), false);
     globalThis.fetch = realFetch;
     await city.unmount();
 });

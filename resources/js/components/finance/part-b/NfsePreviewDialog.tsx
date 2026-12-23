@@ -5,6 +5,7 @@ import { Button, Dialog, Notice } from '../../ui';
 import type { NfseDocumentSummary, NfsePreview } from './invoicing-types';
 import { resendOf } from './nfse-resend';
 import { PreviewAmounts, PreviewFacts } from './NfsePreviewFields';
+import { PurchaseFields } from './NfsePurchaseFields';
 import { ClientDetailsSection, TakerDocumentForm } from './NfseTakerForm';
 import { type PreviewState, useNfsePreview } from './useNfsePreview';
 
@@ -57,9 +58,14 @@ type BodyProps = Previous & { invoiceId: number; state: PreviewState; topRef: Re
 
 type Previous = { previous: NfseDocumentSummary | undefined };
 
-type BodyContentProps = Previous & { invoiceId: number; preview: NfsePreview; onSaved: () => void };
+type BodyContentProps = Previous & {
+    invoiceId: number;
+    preview: NfsePreview;
+    state: PreviewState;
+    onSaved: () => void;
+};
 
-function PreviewContent({ invoiceId, preview, previous, onSaved }: BodyContentProps) {
+function PreviewContent({ invoiceId, preview, previous, state, onSaved }: BodyContentProps) {
     const resend = resendOf(preview, previous);
     return (
         <>
@@ -71,9 +77,12 @@ function PreviewContent({ invoiceId, preview, previous, onSaved }: BodyContentPr
                 <ClientDetailsSection
                     invoiceId={invoiceId}
                     details={preview.client_details}
-                    needsAddress={preview.taker_document_kind === 'cnpj'}
+                    questions={preview.client_questions}
                     onSaved={onSaved}
                 />
+            )}
+            {preview.client_questions.purchase && (
+                <PurchaseFields purchase={state.purchase} onChange={state.setPurchase} />
             )}
             <PreviewFacts preview={preview} />
         </>
@@ -106,7 +115,13 @@ function PreviewBody({ invoiceId, previous, state, topRef }: BodyProps) {
                 </Notice>
             )}
             {preview && (
-                <PreviewContent invoiceId={invoiceId} preview={preview} previous={previous} onSaved={reloadAfterSave} />
+                <PreviewContent
+                    invoiceId={invoiceId}
+                    preview={preview}
+                    previous={previous}
+                    state={state}
+                    onSaved={reloadAfterSave}
+                />
             )}
         </div>
     );

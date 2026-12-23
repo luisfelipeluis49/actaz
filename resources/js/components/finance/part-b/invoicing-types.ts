@@ -91,6 +91,16 @@ export type FirmNfseSettings = {
     rps_taxation: string | null;
     own_pis_rate_bps: number | null;
     own_cofins_rate_bps: number | null;
+    reg_ap_ibscbs_sn: string | null;
+    ibscbs_reduction_confirmed_at: string | null;
+    own_tax_base: 'conservadora' | 'tema_118' | null;
+    simples_effective_rate_bps: number | null;
+    simples_effective_rate_month: string | null;
+    approx_federal_bps: number | null;
+    approx_state_bps: number | null;
+    approx_city_bps: number | null;
+    approx_source: string | null;
+    approx_source_date: string | null;
     dps_series: string | null;
     next_dps_number: number;
     revision: number;
@@ -146,7 +156,21 @@ export type NfseClientAddress = {
     postal_code: string;
 };
 
-export type NfseClientDetails = { address: NfseClientAddress | null; personal_use: boolean | null };
+export type NfseClientDetails = {
+    address: NfseClientAddress | null;
+    personal_use: boolean | null;
+    /** `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city. */
+    public_body_level: string | null;
+};
+
+/** What the issuer needs to know about the client for this note. */
+export type NfseClientQuestions = {
+    address: boolean;
+    personal_use: boolean;
+    public_body: boolean;
+    /** How payment and service relate; asked for each note. */
+    purchase: boolean;
+};
 
 export type NfsePreview = {
     invoice_id: number;
@@ -180,8 +204,9 @@ export type NfsePreview = {
     csrf_cents: string;
     net_cents: string;
     provider_lines: { label: string; value: string }[];
-    /** Present only when the issuer asks for the client's address and personal-use answer. */
+    /** Present only when the issuer asks something about the client. */
     client_details: NfseClientDetails | null;
+    client_questions: NfseClientQuestions;
     blocking_issues: string[];
     can_issue: boolean;
 };

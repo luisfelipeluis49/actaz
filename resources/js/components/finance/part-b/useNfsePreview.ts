@@ -8,6 +8,10 @@ import { onRequestFailure } from './request-failure';
 
 const t = text.nfse;
 
+/** How payment and service relate in a sale to a public body; a person confirms it for each note. */
+export type NfsePurchase = { kind: string; reference: string };
+const PROPOSED_PURCHASE: NfsePurchase = { kind: '1', reference: '' };
+
 type Loaded = { preview: NfsePreview | null; error: string | null };
 
 async function fetchPreview(invoiceId: number): Promise<Loaded> {
@@ -24,7 +28,10 @@ async function fetchPreview(invoiceId: number): Promise<Loaded> {
 }
 
 /** What the person confirms: the server refuses the emission if any of it has changed since. */
-function emitPayload(preview: NfsePreview) {
+function emitPayload(preview: NfsePreview, purchase: NfsePurchase) {
+    const answer = preview.client_questions.purchase
+        ? { purchase_kind: purchase.kind, purchase_reference: purchase.reference }
+        : {};
     return {
         environment: preview.environment,
         settings_revision: preview.settings_revision,
@@ -33,19 +40,20 @@ function emitPayload(preview: NfsePreview) {
         irrf_cents: preview.irrf_cents,
         csrf_cents: preview.csrf_cents,
         taker_digest: preview.taker_digest,
+        ...answer,
     };
 }
 
 function postEmission(
     invoiceId: number,
-    preview: NfsePreview,
+    payload: ReturnType<typeof emitPayload>,
     on: { sent: () => void; failed: (messages: string[]) => void; done: () => void },
 ) {
     const broken = onRequestFailure(() => {
         on.failed([t.emitFailed]);
         on.done();
     });
-    router.post(`/erp/financeiro/faturamento/${invoiceId}/nfse/emissao`, emitPayload(preview), {
+    router.post(`/erp/financeiro/faturamento/${invoiceId}/nfse/emissao`, payload, {
         preserveScroll: true,
         preserveState: true,
         onSuccess: on.sent,
@@ -79,6 +87,7 @@ function usePreviewLoad(invoiceId: number) {
 export function useNfsePreview(invoiceId: number, onSent: () => void) {
     const { preview, loadError, loading, load, clear } = usePreviewLoad(invoiceId);
     const [serverErrors, setServerErrors] = useState<string[]>([]);
+    const [purchase, setPurchase] = useState<NfsePurchase>(PROPOSED_PURCHASE);
     const { run, sending } = useSingleFlight();
     const failed = (messages: string[]) => {
         setServerErrors(messages);
@@ -88,14 +97,15 @@ export function useNfsePreview(invoiceId: number, onSent: () => void) {
         if (!preview || loading) return;
         void run((done) => {
             setServerErrors([]);
-            postEmission(invoiceId, preview, { sent: onSent, failed, done });
+            postEmission(invoiceId, emitPayload(preview, purchase), { sent: onSent, failed, done });
         });
     };
     const reset = () => {
         clear();
+        setPurchase(PROPOSED_PURCHASE);
         setServerErrors([]);
     };
-    return { preview, loadError, loading, serverErrors, sending, load, confirm, reset };
+    return { preview, loadError, loading, serverErrors, sending, purchase, setPurchase, load, confirm, reset };
 }
 
 export type PreviewState = ReturnType<typeof useNfsePreview>;

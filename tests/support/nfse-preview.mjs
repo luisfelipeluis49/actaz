@@ -15,6 +15,7 @@ export const PREVIEW = {
     net_cents: '98500',
     provider_lines: [],
     client_details: null,
+    client_questions: { address: false, personal_use: false, public_body: false, purchase: false },
     blocking_issues: [],
     can_issue: true,
 };
