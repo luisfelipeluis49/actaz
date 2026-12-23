@@ -7,11 +7,12 @@ use laravel::db;
 use sha2::{Digest, Sha256};
 
 use crate::models::{FilingAttempt, FilingPackage, LEVEL_SIGILOSO, LegalCase, User};
-use crate::services::court_filing::workflow_claim::{
-    ClaimedSubmission, ProtocolSaveState, persist_claimed_protocol, prepare_filing_request,
-    validate_and_encrypt_protocol, validate_filed_at,
-};
+use crate::services::court_filing::workflow_claim::{ClaimedSubmission, prepare_filing_request};
 use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, handle_filer_error, revert_submitting_status};
+use crate::services::court_filing::workflow_protocol::{
+    ProtocolSaveState, double_db_protocol_loss_error, persist_claimed_protocol, validate_and_encrypt_protocol,
+    validate_filed_at,
+};
 use crate::services::court_filing::workflow_receipt::{
     DeadlineFilingPlan, FiledRecord, FinalizedFiling, finalize_filed_tx, prepare_deadline_precheck,
 };
@@ -292,9 +293,15 @@ async fn save_claimed_protocol_or_late_reply(
             Ok(None)
         }
         Ok(ProtocolSaveState::ClaimLost) => Ok(Some(record_late_from_reply(ctx, claimed, reply).await?)),
-        Err(db_err) => match record_late_from_reply(ctx, claimed, reply).await {
+        Err(_) => match record_late_from_reply(ctx, claimed, reply).await {
             Ok(outcome) => Ok(Some(outcome)),
-            Err(_) => Err(db_err),
+            Err(_) => {
+                tracing::error!(
+                    package_id = ctx.package.id,
+                    "both protocol persistence writes failed after court replied"
+                );
+                Err(double_db_protocol_loss_error(reply.protocol_plain))
+            }
         },
     }
 }
@@ -345,6 +352,7 @@ async fn persist_and_finalize(
         filing_proof_id: proof_id,
         receipt_vault_document_id: vault_doc_id,
         manifest_drifted: claimed.manifest_drifted,
+        manifest_verification: claimed.manifest_verification,
     };
     finalize_filed_outcome(ctx, claimed, record, plan.as_ref()).await
 }

@@ -3,7 +3,7 @@
 //! Any protocol extracted through this module is ALWAYS marked `protocol_unconfirmed = true`
 //! because it did not come from a cleanly validated `sucesso=true` SOAP envelope.
 
-use crate::services::court_filing::mni_mtom::decode_bytes_lenient;
+use crate::services::court_filing::mni_mtom::{decode_bytes_lenient, decode_http_bytes_lenient};
 use crate::services::court_filing::mni_schema::strip_invalid_xml_chars;
 use crate::services::court_filing::pje_mni::MniTransportError;
 
@@ -86,8 +86,26 @@ pub fn salvage_from_raw_bytes_or(
     code: &'static str,
     fallback: MniTransportError,
 ) -> MniTransportError {
-    let text = decode_bytes_lenient(raw_bytes);
-    salvage_unconfirmed_from_xml(&text, code).unwrap_or(fallback)
+    salvage_from_http_bytes_or(None, raw_bytes, code, fallback)
+}
+
+/// Like `salvage_from_raw_bytes_or`, but also unwraps cut `multipart/related` root parts (UTF-16/base64).
+pub fn salvage_from_http_bytes_or(
+    content_type: Option<&str>,
+    raw_bytes: &[u8],
+    code: &'static str,
+    fallback: MniTransportError,
+) -> MniTransportError {
+    let text = decode_http_bytes_lenient(content_type, raw_bytes);
+    salvage_unconfirmed_from_xml(&text, code)
+        .or_else(|| {
+            if content_type.is_some() {
+                salvage_unconfirmed_from_xml(&decode_bytes_lenient(raw_bytes), code)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(fallback)
 }
 
 pub(super) fn salvage_unconfirmed_from_xml(xml: &str, code: &'static str) -> Option<MniTransportError> {
@@ -168,10 +186,7 @@ fn split_before_protocol_close_tag(after_open: &str) -> Option<(&str, &str)> {
 fn extract_salvage_text(mut inner: &str) -> String {
     let mut out = String::new();
     while !inner.is_empty() {
-        if let Some(rest) = inner.strip_prefix("<!--") {
-            let Some(end) = rest.find("-->") else { break };
-            inner = &rest[end + 3..];
-        } else if let Some(rest) = inner.strip_prefix("<![CDATA[") {
+        if let Some(rest) = inner.strip_prefix("<![CDATA[") {
             let Some(end) = rest.find("]]>") else { break };
             out.push_str(&rest[..end]);
             inner = &rest[end + 3..];

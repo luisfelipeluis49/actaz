@@ -141,11 +141,17 @@ async fn assert_discard_audit_logged(firm_id: i64, package_id: i64) -> laravel::
         .first()
         .await?
         .expect("court_check_recorded activity");
-    assert_eq!(
-        log.metadata["reason"],
-        serde_json::json!("Conferido no PJe: não há protocolo nos autos.")
+    assert_eq!(log.metadata["has_discard_reason"], serde_json::json!(true));
+    assert!(
+        log.metadata.get("reason").is_none(),
+        "reason must never be plaintext in activity_log"
     );
     assert!(log.metadata["discarded_unconfirmed_protocol_sha256"].is_string());
+    let reloaded = app::models::FilingPackage::find_or_fail(package_id).await?;
+    assert_eq!(
+        reloaded.court_check_reason_text().as_deref(),
+        Some("Conferido no PJe: não há protocolo nos autos.")
+    );
     Ok(())
 }
 

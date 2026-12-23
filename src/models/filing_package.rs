@@ -98,6 +98,11 @@ pub struct FilingPackage {
     #[default]
     #[serde(skip)]
     pub protocol_number_encrypted: Option<Encrypted<String>>,
+    /// Second distinct protocol returned in the same inconclusive court reply (#457).
+    /// Persisted encrypted so page reloads show every number until a human resolves the handoff.
+    #[default]
+    #[serde(skip)]
+    pub secondary_protocol_encrypted: Option<Encrypted<String>>,
     /// True when `protocol_number_encrypted` was extracted from an unclear/non-success reply
     /// rather than a clean `sucesso=true` response (#457). Unconfirmed numbers do not lock out
     /// a different manual receipt or an explicit court-check clearance with a written reason.
@@ -109,6 +114,10 @@ pub struct FilingPackage {
     pub handoff_requires_court_check: bool,
     pub court_checked_by_user_id: Option<i64>,
     pub court_checked_at: Option<Timestamp>,
+    /// Lawyer's written court-check discard justification, stored encrypted for every case (#457).
+    #[default]
+    #[serde(skip)]
+    pub court_check_reason_encrypted: Option<Encrypted<String>>,
     #[default]
     pub revision: i64,
     pub created_at: Timestamp,
@@ -237,6 +246,18 @@ impl FilingPackage {
 
     pub fn protocol_number_text(&self) -> Option<String> {
         self.protocol_number_encrypted.as_ref().map(|v| v.as_str().to_string())
+    }
+
+    pub fn secondary_protocol_text(&self) -> Option<String> {
+        self.secondary_protocol_encrypted
+            .as_ref()
+            .map(|v| v.as_str().to_string())
+    }
+
+    pub fn court_check_reason_text(&self) -> Option<String> {
+        self.court_check_reason_encrypted
+            .as_ref()
+            .map(|v| v.as_str().to_string())
     }
 }
 

@@ -38,6 +38,7 @@ mod workflow_detached;
 mod workflow_errors;
 mod workflow_guards;
 mod workflow_helpers;
+mod workflow_protocol;
 mod workflow_receipt;
 pub mod workflow_recovery;
 mod workflow_storage;

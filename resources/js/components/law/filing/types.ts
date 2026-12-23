@@ -35,6 +35,7 @@ export interface PackageSummaryRow {
     confirmed_at: string | null;
     filed_at: string | null;
     protocol_number: string | null;
+    protocol_unconfirmed?: boolean;
     revision: number;
     updated_at: string;
 }
@@ -75,6 +76,7 @@ export interface UnresolvedCaseHandoff {
     package_id: number;
     status: string;
     protocol_number: string | null;
+    secondary_protocol_number?: string | null;
     protocol_unconfirmed?: boolean;
 }
 
@@ -114,6 +116,7 @@ export interface PackageDetail {
     filed_by_name: string | null;
     filed_at: string | null;
     protocol_number: string | null;
+    secondary_protocol_number?: string | null;
     protocol_unconfirmed?: boolean;
     filing_proof_id: number | null;
     receipt_vault_document_id: number | null;
@@ -192,6 +195,7 @@ export interface DossierPackageSummary {
     preflight_passed: boolean;
     double_check_required: boolean;
     protocol_number: string | null;
+    protocol_unconfirmed?: boolean;
     filed_at: string | null;
     updated_at: string;
 }

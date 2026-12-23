@@ -1,5 +1,6 @@
 //! Case-level unresolved handoff lookup and human court-check clearance (#436, #457).
 
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde::Serialize;
 use serde_json::json;
@@ -97,6 +98,18 @@ pub async fn record_handoff_court_check_with_reason(
     FilingPackage::find_or_fail(package.id).await
 }
 
+const CLEAR_COURT_CHECK_SQL: &str = "UPDATE filing_packages
+    SET handoff_requires_court_check = FALSE,
+        protocol_number_encrypted = CASE WHEN protocol_unconfirmed THEN NULL ELSE protocol_number_encrypted END,
+        secondary_protocol_encrypted = CASE WHEN protocol_unconfirmed THEN NULL ELSE secondary_protocol_encrypted END,
+        protocol_unconfirmed = FALSE,
+        court_checked_by_user_id = $1,
+        court_checked_at = NOW(),
+        court_check_reason_encrypted = COALESCE($2::text, court_check_reason_encrypted),
+        revision = revision + 1,
+        updated_at = NOW()
+    WHERE firm_id = $3 AND id = $4";
+
 async fn record_court_check_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -107,23 +120,16 @@ async fn record_court_check_tx(
 ) -> laravel::Result<()> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     let discarded_sha = ensure_court_check_allowed(&locked, expected_revision, reason)?;
-    tx.query(
-        "UPDATE filing_packages
-         SET handoff_requires_court_check = FALSE,
-             protocol_number_encrypted = CASE WHEN protocol_unconfirmed THEN NULL ELSE protocol_number_encrypted END,
-             protocol_unconfirmed = FALSE,
-             court_checked_by_user_id = $1,
-             court_checked_at = NOW(),
-             revision = revision + 1,
-             updated_at = NOW()
-         WHERE firm_id = $2 AND id = $3",
-    )
-    .bind(actor_id)
-    .bind(locked.firm_id)
-    .bind(locked.id)
-    .update()
-    .await?;
-    let meta = build_court_check_audit_meta(&locked, actor_id, discarded_sha, reason);
+    let discarded_secondary_sha = locked.secondary_protocol_text().as_deref().map(protocol_sha256);
+    let reason_encrypted = reason.map(crypt::encrypt_string).transpose()?;
+    tx.query(CLEAR_COURT_CHECK_SQL)
+        .bind(actor_id)
+        .bind(reason_encrypted)
+        .bind(locked.firm_id)
+        .bind(locked.id)
+        .update()
+        .await?;
+    let meta = build_court_check_audit_meta(actor_id, discarded_sha, discarded_secondary_sha, reason.is_some());
     insert_activity_tx(
         tx,
         locked.firm_id,
@@ -177,21 +183,15 @@ fn validate_discard_reason(reason: Option<&str>) -> laravel::Result<()> {
 }
 
 fn build_court_check_audit_meta(
-    locked: &FilingPackage,
     actor_id: i64,
     discarded_unconfirmed_protocol_sha256: Option<String>,
-    reason: Option<&str>,
+    discarded_secondary_protocol_sha256: Option<String>,
+    has_discard_reason: bool,
 ) -> serde_json::Value {
-    let stored_reason = reason.map(|r| {
-        if locked.sealed_metadata_encrypted.is_some() {
-            "[redacted_sealed_case]"
-        } else {
-            r
-        }
-    });
     json!({
         "checked_by_user_id": actor_id,
         "discarded_unconfirmed_protocol_sha256": discarded_unconfirmed_protocol_sha256,
-        "reason": stored_reason,
+        "discarded_secondary_protocol_sha256": discarded_secondary_protocol_sha256,
+        "has_discard_reason": has_discard_reason,
     })
 }

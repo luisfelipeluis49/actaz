@@ -212,7 +212,13 @@ fn assert_foreign_namespace_refused(pdf_b64: &str) {
     );
     assert_eq!(
         parse_entregar_manifestacao_reply(foreign_wrap.as_bytes()).unwrap_err(),
-        MniTransportError::UnreadableReply
+        MniTransportError::HandoffWithProtocol {
+            code: "unreadable_court_reply",
+            protocol_number: "EVIL-999".to_string(),
+            protocol_unconfirmed: true,
+            secondary_protocol: None,
+            court_message: None,
+        }
     );
 
     let foreign_child = soap_reply(&format!(

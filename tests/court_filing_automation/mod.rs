@@ -25,6 +25,8 @@ mod review_round2;
 mod review_round3_late;
 mod review_round3_locks;
 mod review_round3_recovery;
+mod review_round4_parser;
+mod review_round4_workflow;
 mod revocation_and_lifecycle;
 mod vault_and_opt_in;
 

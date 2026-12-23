@@ -48,6 +48,7 @@ pub struct PackageSummaryRow {
     pub confirmed_at: Option<Timestamp>,
     pub filed_at: Option<Timestamp>,
     pub protocol_number: Option<String>,
+    pub protocol_unconfirmed: bool,
     pub revision: i64,
     pub updated_at: Timestamp,
 }
@@ -65,6 +66,7 @@ pub struct DossierPackageSummary {
     pub preflight_passed: bool,
     pub double_check_required: bool,
     pub protocol_number: Option<String>,
+    pub protocol_unconfirmed: bool,
     pub filed_at: Option<Timestamp>,
     pub updated_at: Timestamp,
 }
@@ -96,6 +98,7 @@ fn to_dossier_summary(pkg: FilingPackage) -> laravel::Result<DossierPackageSumma
         preflight_passed: pkg.preflight_passed,
         double_check_required: pkg.double_check_required,
         protocol_number,
+        protocol_unconfirmed: pkg.protocol_unconfirmed,
         filed_at: pkg.filed_at,
         updated_at: pkg.updated_at,
     })
@@ -163,6 +166,7 @@ pub(super) fn summary_row(
         confirmed_at: pkg.confirmed_at,
         filed_at: pkg.filed_at,
         protocol_number,
+        protocol_unconfirmed: pkg.protocol_unconfirmed,
         revision: pkg.revision,
         updated_at: pkg.updated_at,
     })

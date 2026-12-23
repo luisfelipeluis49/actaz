@@ -493,3 +493,148 @@ await test('static scan: filing sources use semantic tokens only', async () => {
         assert.doesNotMatch(source, PALETTE, file);
     }
 });
+
+await test('list views mark unconfirmed protocols and show displays secondary protocol on reload', async () => {
+    const unconfirmedRow = summary(5, {
+        status: 'handoff_required',
+        status_label: 'Ação manual necessária',
+        protocol_number: 'PROT-UNC-44',
+        protocol_unconfirmed: true,
+    });
+    const confirmedRow = summary(6, {
+        status: 'filed',
+        status_label: 'Protocolado',
+        protocol_number: 'PROT-CONF-66',
+        protocol_unconfirmed: false,
+    });
+    await renderIndex({ packages: [unconfirmedRow, confirmedRow] });
+    const tableRowText = text('[data-package-id="5"]') ?? '';
+    assert.match(tableRowText, /PROT-UNC-44/);
+    assert.match(tableRowText, /não confirmado/);
+    assert.doesNotMatch(text('[data-package-id="6"]') ?? '', /não confirmado/);
+
+    installDom();
+    setPage({ url: '/erp/juridico/cases/11', props: { auth: AUTH } });
+    await mount(
+        h(DossierSection, {
+            caseId: 11,
+            packages: [
+                {
+                    id: 5,
+                    title: 'Pacote inconclusivo',
+                    petition_kind: 'manifestacao',
+                    petition_kind_label: 'Manifestação',
+                    court_code: '5.02',
+                    court_system: 'pje',
+                    status: 'handoff_required',
+                    status_label: 'Ação manual necessária',
+                    preflight_passed: true,
+                    double_check_required: false,
+                    protocol_number: 'PROT-UNC-44',
+                    protocol_unconfirmed: true,
+                    filed_at: null,
+                    updated_at: '2026-12-23T12:00:00Z',
+                },
+            ],
+        }),
+    );
+    const dossierText = text('[data-package-id="5"]') ?? '';
+    assert.match(dossierText, /PROT-UNC-44/);
+    assert.match(dossierText, /não confirmado/);
+
+    await renderShow(
+        {
+            ...CONFIRMED,
+            status: 'handoff_required',
+            status_label: 'Ação manual necessária',
+            handoff_requires_court_check: true,
+            protocol_number: 'PROT-FIRST-11',
+            secondary_protocol_number: 'PROT-SECOND-22',
+            protocol_unconfirmed: true,
+        },
+        {
+            attempts: [
+                {
+                    id: 9,
+                    filer_channel: 'pje_mni',
+                    actor_user_id: ME,
+                    actor_name: 'Ana Souza',
+                    status: 'handoff_required',
+                    error_code: 'unrecognized_court_status',
+                    receipt_sha256: null,
+                    created_at: '2026-12-23T12:00:00Z',
+                },
+            ],
+            bot_filing: {
+                available_channels: [],
+                cloud_a3_available: false,
+                actor_credentials: [],
+                preferred_channel: null,
+                unavailable_reason: 'disabled',
+            },
+        },
+    );
+    assert.match(text('[data-filing="bot-handoff"]') ?? '', /PROT-FIRST-11/);
+    assert.match(text('[data-filing="bot-handoff"]') ?? '', /PROT-SECOND-22/);
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /PROT-FIRST-11/);
+    assert.match(text('[data-filing="handoff-protocol"]') ?? '', /PROT-SECOND-22/);
+    assert.match(text('[data-attempt-id="9"]') ?? '', /sem confirmação clara do resultado/);
+});
+
+await test('submitting poll pauses when hidden, avoids overlapping reloads, and stops on status change', async () => {
+    installDom();
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    let tickFn = null;
+    let cleared = 0;
+    const origSetInterval = window.setInterval;
+    const origClearInterval = window.clearInterval;
+    window.setInterval = (fn) => {
+        tickFn = fn;
+        return 999;
+    };
+    window.clearInterval = (id) => {
+        if (id === 999) cleared += 1;
+    };
+    const makeProps = (status, status_label) => ({
+        firm: FIRM,
+        package: detail({ ...CONFIRMED, status, status_label }),
+        court_profile: PROFILE,
+        linked_deadline: null,
+        attachments: [],
+        available_documents: DOCS,
+        attempts: [],
+        attachment_roles: ROLES,
+        can_manage: true,
+        can_double_check: false,
+    });
+    try {
+        const subProps = makeProps('submitting', 'Protocolando');
+        setPage({ url: '/erp/juridico/peticionamento/5', props: { auth: AUTH, ...subProps } });
+        const view = await mount(h(ShowPage, subProps));
+        assert.equal(typeof tickFn, 'function');
+        const reloads = () => calls().filter(([m]) => m === 'reload');
+        tickFn();
+        assert.equal(reloads().length, 1);
+        // Second tick while first reload hasn't called onFinish must not overlap.
+        tickFn();
+        assert.equal(reloads().length, 1);
+        globalThis.__INERTIA_RELOAD_OPTIONS__.onFinish();
+        // Hidden tab pauses polling.
+        hidden = true;
+        tickFn();
+        assert.equal(reloads().length, 1);
+        hidden = false;
+        tickFn();
+        assert.equal(reloads().length, 2);
+        // Changing status away from submitting stops polling and clears interval.
+        const filedProps = makeProps('filed', 'Protocolado');
+        setPage({ url: '/erp/juridico/peticionamento/5', props: { auth: AUTH, ...filedProps } });
+        await view.rerender(h(ShowPage, filedProps));
+        assert.equal(cleared, 1, 'interval must be cleared when status leaves submitting');
+        await view.unmount();
+    } finally {
+        window.setInterval = origSetInterval;
+        window.clearInterval = origClearInterval;
+    }
+});

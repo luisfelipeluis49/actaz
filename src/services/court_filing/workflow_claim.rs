@@ -1,9 +1,6 @@
 //! Atomic filing-package claim transaction and confirmation verification (#212, #436, #457, ADR 0079).
 
-use laravel::crypt;
 use laravel::db::{self, Transaction};
-use laravel::time::{Timestamp, ToSpan};
-use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{STATUS_CONFIRMED, STATUS_HANDOFF_REQUIRED, STATUS_SUBMITTING};
@@ -17,10 +14,14 @@ use crate::services::court_filing::workflow_guards::{
     lock_case_and_package_checking_blockers_tx, lock_case_state_tx,
 };
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, conflicting_protocol_sha256, insert_activity_tx, is_flagged_protocol_recovery, lock_package,
-    normalized_protocol_key, parse_package_cnj_digits, reject_submitting, reject_terminal,
+    check_revision, is_flagged_protocol_recovery, lock_package, normalized_protocol_key, parse_package_cnj_digits,
+    reject_submitting, reject_terminal,
 };
 use crate::services::court_filing::{FilingAttachmentSpec, FilingRequest, ManualReceiptInput};
+
+pub(super) const MANIFEST_VERIFIED_V2: &str = "verified_v2";
+pub(super) const MANIFEST_V1_NOT_COMPARABLE: &str = "v1_secrecy_not_comparable";
+pub(super) const MANIFEST_DRIFTED: &str = "drifted";
 
 pub(super) struct ClaimedSubmission {
     pub request: FilingRequest,
@@ -28,6 +29,7 @@ pub(super) struct ClaimedSubmission {
     pub previous_status: String,
     pub channel: &'static str,
     pub manifest_drifted: bool,
+    pub manifest_verification: &'static str,
 }
 
 pub(super) async fn prepare_filing_request(
@@ -72,6 +74,7 @@ async fn prepare_filing_request_tx(
     }
     let manifest = verify_and_load_manifest_tx(tx, &case_state, &locked, actor, is_manual, protocol_recovery).await?;
     let manifest_drifted = manifest.manifest_drifted;
+    let manifest_verification = manifest.manifest_verification;
     let previous_status = locked.status.clone();
     let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
     let request = build_filing_request(locked, case_state, manifest, manual_receipt);
@@ -81,6 +84,7 @@ async fn prepare_filing_request_tx(
         previous_status,
         channel,
         manifest_drifted,
+        manifest_verification,
     })
 }
 
@@ -160,6 +164,7 @@ struct VerifiedManifest {
     cnj_digits: String,
     attachments: Vec<(FilingPackageAttachment, String)>,
     manifest_drifted: bool,
+    manifest_verification: &'static str,
 }
 
 async fn verify_and_load_manifest_tx(
@@ -182,7 +187,7 @@ async fn verify_and_load_manifest_tx(
         &confirmed.inputs,
     );
     let v1_manifest = compute_v1_manifest(&cnj_digits, locked, &confirmed.paired);
-    let (confirmed_by_user_id, confirmation_sha256, manifest_drifted) = resolve_confirmation_for_channel(
+    let (confirmed_by_user_id, confirmation_sha256, manifest_verification) = resolve_confirmation_for_channel(
         locked,
         actor,
         is_manual,
@@ -196,8 +201,22 @@ async fn verify_and_load_manifest_tx(
         confirmation_sha256,
         cnj_digits,
         attachments: confirmed.paired,
-        manifest_drifted,
+        manifest_drifted: manifest_verification == MANIFEST_DRIFTED,
+        manifest_verification,
     })
+}
+
+fn classify_manual_manifest(had_missing_vault_doc: bool, sha: &str, v2: &str, v1: &str) -> &'static str {
+    if had_missing_vault_doc {
+        return MANIFEST_DRIFTED;
+    }
+    if sha == v2 {
+        return MANIFEST_VERIFIED_V2;
+    }
+    if sha == v1 {
+        return MANIFEST_V1_NOT_COMPARABLE;
+    }
+    MANIFEST_DRIFTED
 }
 
 fn compute_v1_manifest(
@@ -226,27 +245,33 @@ fn resolve_confirmation_for_channel(
     had_missing_vault_doc: bool,
     v2_manifest: &str,
     v1_manifest: &str,
-) -> laravel::Result<(i64, String, bool)> {
+) -> laravel::Result<(i64, String, &'static str)> {
     if legacy_recovery {
         let sha = locked
             .confirmation_sha256
             .clone()
             .unwrap_or_else(|| v2_manifest.to_string());
-        let drifted = had_missing_vault_doc || (sha != v2_manifest && sha != v1_manifest);
-        return Ok((locked.confirmed_by_user_id.unwrap_or(actor.id), sha, drifted));
+        let state = classify_manual_manifest(had_missing_vault_doc, &sha, v2_manifest, v1_manifest);
+        return Ok((locked.confirmed_by_user_id.unwrap_or(actor.id), sha, state));
     }
     let (confirmed_by, sha) = verify_confirmation(locked, actor, is_manual)?;
     if is_manual {
-        let drifted = had_missing_vault_doc || (sha != v2_manifest && sha != v1_manifest);
-        return Ok((confirmed_by, sha, drifted));
+        let state = classify_manual_manifest(had_missing_vault_doc, &sha, v2_manifest, v1_manifest);
+        return Ok((confirmed_by, sha, state));
     }
     if v2_manifest != sha {
+        if v1_manifest == sha {
+            return Err(invalid(
+                "confirmation",
+                "Este pacote foi confirmado em um formato anterior e precisa de nova confirmação antes do envio automatizado.",
+            ));
+        }
         return Err(invalid(
             "confirmation",
             "O conteúdo, a instância ou o nível de sigilo do processo ou de um documento foi alterado após a confirmação. Execute nova conferência e confirme novamente.",
         ));
     }
-    Ok((confirmed_by, sha, false))
+    Ok((confirmed_by, sha, MANIFEST_VERIFIED_V2))
 }
 
 async fn claim_submitting_tx(
@@ -359,116 +384,4 @@ fn verify_double_check(package: &FilingPackage, confirmed_by: i64, actor_id: i64
         ));
     }
     Ok(())
-}
-
-pub(super) enum ProtocolSaveState {
-    Saved(i64),
-    ClaimLost,
-}
-
-pub(super) fn validate_filed_at(filed_at: Timestamp) -> laravel::Result<()> {
-    if filed_at > laravel::now().timestamp() + 1.minute() {
-        return Err(invalid(
-            "filed_at",
-            "A data e hora do protocolo não podem estar no futuro.",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_and_encrypt_protocol(raw: &str) -> Result<(&str, String), (&'static str, laravel::Error)> {
-    let trimmed = raw.trim();
-    if !is_plausible_protocol(trimmed) {
-        let err = invalid(
-            "protocol_number",
-            "Informe um número de protocolo válido com ao menos um dígito diferente de zero (até 120 caracteres).",
-        );
-        return Err(("missing_protocol_number", err));
-    }
-    let enc = crypt::encrypt_string(trimmed).map_err(|err| ("protocol_encrypt_failed", err))?;
-    Ok((trimmed, enc))
-}
-
-/// Persists `protocol_number_encrypted` on the claimed `submitting` row in its own transaction
-/// BEFORE any receipt storage runs (never overwriting an already-saved protocol).
-pub(super) async fn persist_claimed_protocol(
-    firm_id: i64,
-    package_id: i64,
-    actor_id: i64,
-    claimed_revision: i64,
-    protocol_plain: &str,
-    protocol_encrypted: &str,
-) -> laravel::Result<ProtocolSaveState> {
-    db::transaction(async |tx| {
-        persist_claimed_protocol_tx(
-            tx,
-            firm_id,
-            package_id,
-            actor_id,
-            claimed_revision,
-            protocol_plain,
-            protocol_encrypted,
-        )
-        .await
-    })
-    .await
-}
-
-async fn persist_claimed_protocol_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    package_id: i64,
-    actor_id: i64,
-    claimed_revision: i64,
-    protocol_plain: &str,
-    protocol_encrypted: &str,
-) -> laravel::Result<ProtocolSaveState> {
-    let locked = lock_package(tx, firm_id, package_id).await?;
-    if locked.status != STATUS_SUBMITTING || locked.revision != claimed_revision {
-        return Ok(ProtocolSaveState::ClaimLost);
-    }
-    let conflict_sha = if locked.protocol_unconfirmed {
-        None
-    } else {
-        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), protocol_plain)
-    };
-    tx.query(
-        "UPDATE filing_packages
-         SET protocol_number_encrypted = CASE
-                 WHEN protocol_unconfirmed THEN $1
-                 ELSE COALESCE(protocol_number_encrypted, $1)
-             END,
-             protocol_unconfirmed = FALSE,
-             revision = revision + 1, updated_at = NOW()
-         WHERE firm_id = $2 AND id = $3",
-    )
-    .bind(protocol_encrypted)
-    .bind(firm_id)
-    .bind(package_id)
-    .update()
-    .await?;
-    log_conflicting_protocol_tx(tx, firm_id, actor_id, package_id, conflict_sha).await?;
-    Ok(ProtocolSaveState::Saved(claimed_revision + 1))
-}
-
-async fn log_conflicting_protocol_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    actor_id: i64,
-    package_id: i64,
-    conflict_sha: Option<String>,
-) -> laravel::Result<()> {
-    let Some(sha) = conflict_sha else {
-        return Ok(());
-    };
-    insert_activity_tx(
-        tx,
-        firm_id,
-        actor_id,
-        "filing_package.conflicting_protocol_received",
-        "filing_package",
-        package_id,
-        json!({ "second_protocol_sha256": sha }),
-    )
-    .await
 }

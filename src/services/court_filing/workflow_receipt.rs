@@ -7,8 +7,10 @@ use serde_json::json;
 use crate::models::deadline_workflow::{self, WorkflowStatus};
 use crate::models::filing_package::{ATTEMPT_STATUS_SUBMITTED, STATUS_FILED, STATUS_SUBMITTING};
 use crate::models::{Deadline, FilingAttempt, FilingPackage, LegalCase};
+use crate::services::court_filing::workflow_claim::MANIFEST_V1_NOT_COMPARABLE;
 use crate::services::court_filing::workflow_helpers::{
     check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, reject_terminal,
+    replaced_unconfirmed_protocol_sha256,
 };
 
 pub(super) struct FiledRecord<'a> {
@@ -20,6 +22,7 @@ pub(super) struct FiledRecord<'a> {
     pub filing_proof_id: Option<i64>,
     pub receipt_vault_document_id: Option<i64>,
     pub manifest_drifted: bool,
+    pub manifest_verification: &'static str,
 }
 
 pub(super) struct DeadlinePrecheck {
@@ -58,7 +61,7 @@ pub(super) struct FinalizedFiling {
 struct FiledAuditMeta {
     attempt_id: i64,
     second_protocol_sha256: Option<String>,
-    replaced_unconfirmed_protocol: bool,
+    replaced_unconfirmed_protocol_sha256: Option<String>,
 }
 
 /// Runs all fallible deadline/timezone lookups BEFORE any receipt file or `FilingProof` is stored.
@@ -103,7 +106,7 @@ pub(super) async fn finalize_filed_tx(
     deadline_plan: Option<&DeadlineFilingPlan>,
 ) -> laravel::Result<FinalizedFiling> {
     let locked = lock_claimed_for_finalize_tx(tx, firm_id, package_id, claimed_revision).await?;
-    let replaced_unconfirmed = locked.protocol_unconfirmed && locked.protocol_number_encrypted.is_some();
+    let replaced_unconfirmed_sha = replaced_unconfirmed_protocol_sha256(&locked, record.protocol_plain);
     let conflict_sha = finalize_conflict_sha(&locked, record.protocol_plain);
     let attempt = insert_attempt_returning(
         tx,
@@ -121,7 +124,7 @@ pub(super) async fn finalize_filed_tx(
     let audit = FiledAuditMeta {
         attempt_id: attempt.id,
         second_protocol_sha256: conflict_sha,
-        replaced_unconfirmed_protocol: replaced_unconfirmed,
+        replaced_unconfirmed_protocol_sha256: replaced_unconfirmed_sha,
     };
     log_package_filed_tx(tx, locked.firm_id, actor_id, locked.id, record, &audit).await?;
     Ok(FinalizedFiling {
@@ -164,6 +167,11 @@ async fn log_package_filed_tx(
     record: &FiledRecord<'_>,
     audit: &FiledAuditMeta,
 ) -> laravel::Result<()> {
+    let changed_field = if record.manifest_verification == MANIFEST_V1_NOT_COMPARABLE {
+        serde_json::Value::Null
+    } else {
+        json!(record.manifest_drifted)
+    };
     insert_activity_tx(
         tx,
         firm_id,
@@ -177,8 +185,10 @@ async fn log_package_filed_tx(
             "filing_proof_id": record.filing_proof_id,
             "receipt_vault_document_id": record.receipt_vault_document_id,
             "second_protocol_sha256": audit.second_protocol_sha256,
-            "manifest_changed_since_confirmation": record.manifest_drifted,
-            "replaced_unconfirmed_protocol": audit.replaced_unconfirmed_protocol,
+            "manifest_changed_since_confirmation": changed_field,
+            "manifest_verification": record.manifest_verification,
+            "replaced_unconfirmed_protocol": audit.replaced_unconfirmed_protocol_sha256.is_some(),
+            "replaced_unconfirmed_protocol_sha256": audit.replaced_unconfirmed_protocol_sha256,
         }),
     )
     .await
@@ -272,6 +282,7 @@ async fn update_package_filed(
                  WHEN protocol_unconfirmed THEN $4
                  ELSE COALESCE(protocol_number_encrypted, $4)
              END,
+             secondary_protocol_encrypted = NULL,
              protocol_unconfirmed = FALSE,
              filing_proof_id = $5,
              receipt_vault_document_id = $6, handoff_requires_court_check = FALSE,

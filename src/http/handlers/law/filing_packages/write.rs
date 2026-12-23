@@ -350,7 +350,7 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
             ..
         } => redirect.with(
             "status",
-            "Protocolo registrado e comprovante arquivado no Cofre. O conteúdo ou o sigilo do pacote diferia da confirmação original; a divergência foi registrada na auditoria.",
+            "Protocolo registrado e comprovante arquivado no Cofre. O pacote, a instância, o sigilo ou os anexos no Cofre diferiam da confirmação original; a divergência foi registrada na auditoria.",
         ),
         SubmitOutcome::Filed { .. } => {
             redirect.with("status", "Protocolo registrado e comprovante arquivado no Cofre.")

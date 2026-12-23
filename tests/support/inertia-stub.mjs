@@ -32,7 +32,10 @@ export const router = {
     },
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
     delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),
-    reload: () => globalThis.__INERTIA_CALLS__.push(['reload']),
+    reload: (options) => {
+        globalThis.__INERTIA_RELOAD_OPTIONS__ = options;
+        globalThis.__INERTIA_CALLS__.push(['reload']);
+    },
 };
 
 /** useForm subset supporting both __INERTIA_FORM_ERRORS__ (initial) and __INERTIA_ERRORS__ (submit). */

@@ -24,7 +24,7 @@ use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, Mn
 use crate::services::court_filing::mni_endpoints::{
     MniEnvironment, is_allowlisted_endpoint, is_allowlisted_homologation_endpoint, pje_mni_homologation_enabled,
 };
-use crate::services::court_filing::mni_reply::salvage_from_raw_bytes_or;
+use crate::services::court_filing::mni_reply::{salvage_from_http_bytes_or, salvage_from_raw_bytes_or};
 use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
 use crate::services::court_filing::pje_mni::{
     MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
@@ -294,7 +294,7 @@ async fn handle_streamed_response(
         Ok(bytes) => bytes,
         Err((err, partial)) => {
             let code = read_error_code(&err);
-            return Err(salvage_from_raw_bytes_or(&partial, code, err));
+            return Err(salvage_from_http_bytes_or(content_type.as_deref(), &partial, code, err));
         }
     };
     let body = maybe_decompress_gzip(content_encoding.as_deref(), raw_body, max_bytes)?;

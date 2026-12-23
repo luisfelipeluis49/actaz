@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { FILING_BASE, formatDateTime, filingText as t } from '../../../i18n/filingPackages';
+import { Badge } from '../../ui';
 import { linkClass, SectionCard } from '../../deadlines/surface';
 import { FilingStatusBadge, PreflightBadge } from './badges';
 import type { DossierPackageSummary } from './types';
@@ -15,7 +16,12 @@ function PackageItem({ pkg }: { pkg: DossierPackageSummary }) {
                 <p className="text-xs text-foreground-muted">
                     {pkg.petition_kind_label}
                     {pkg.court_code && <span className="font-mono tabular-nums"> · {pkg.court_code}</span>}
-                    {pkg.protocol_number && <span className="font-mono tabular-nums"> · {pkg.protocol_number}</span>}
+                    {pkg.protocol_number && (
+                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                            <span> · {pkg.protocol_number}</span>
+                            {pkg.protocol_unconfirmed && <Badge tone="warning">{t.table.unconfirmedProtocol}</Badge>}
+                        </span>
+                    )}
                     {pkg.filed_at && <span> · {formatDateTime(pkg.filed_at)}</span>}
                 </p>
             </div>
