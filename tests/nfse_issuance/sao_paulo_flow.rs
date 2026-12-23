@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::{
-    self, FakeNfseProvider, NfseDocumentSummary, NfseProvider, NfseTransportError, UpdateNfseSettingsInput,
+    self, AttemptRef, FakeNfseProvider, NfseDocumentSummary, NfseProvider, NfseTransportError, UpdateNfseSettingsInput,
     install_test_provider_for_firm,
 };
 use laravel::db;
@@ -21,8 +21,8 @@ use super::lifecycle_and_http::{
 };
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::sao_paulo_city::{
-    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lot_accepted,
-    lot_refused, lot_reply, not_found, test_certificate,
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lookup_refused,
+    lot_accepted, lot_refused, lot_reply, not_found, test_certificate,
 };
 
 /// Complete settings of a firm outside Simples in São Paulo.
@@ -221,6 +221,42 @@ async fn an_accepted_lot_without_confirmation_is_recovered_by_a_lookup(app: Appl
         ("autorizada", Some("321"))
     );
     assert_eq!(sent_lots(&city).len(), 1);
+    Ok(())
+}
+
+/// The lookup before the first sending got no clear answer: nothing left, and the page can say so. That ends
+/// as soon as the city shows a note for this RPS, because closing the attempt could lead to a second one.
+#[laravel::test]
+async fn a_first_send_stopped_by_an_unclear_lookup_records_that_nothing_left(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "producao").await?;
+    let undated = Note {
+        issued_at: "",
+        ..Note::default()
+    };
+    let (_pfx, city) = city(vec![lookup_refused(&["9999"]), Reply::Http(503), found(&[undated])]).await;
+    let provider = city.released();
+    let _guard = install_test_provider_for_firm(fx.firm.id, Arc::new(provider.clone()));
+    let doc = issue(&fx, &provider).await?;
+    assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", true));
+    assert_eq!(doc.rejection_code.as_deref(), Some("9999"));
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", true));
+
+    let doc = nfse::reconcile_uncertain(fx.firm.id, fx.invoice_id, &fx.admin).await?;
+    assert_eq!((doc.status.as_str(), doc.nothing_sent), ("incerta", false));
+    assert_eq!(doc.rejection_guidance, None);
+    let attempt = AttemptRef {
+        firm_id: fx.firm.id,
+        invoice_id: fx.invoice_id,
+        document_id: doc.id,
+    };
+    let reason = "A consulta nao respondeu e nada foi enviado";
+    assert!(
+        nfse::close_attempt(&fx.firm, attempt, reason, true, &fx.admin)
+            .await
+            .is_err()
+    );
+    assert_eq!(city.actions(), [LOOKUP; 3]);
     Ok(())
 }
 

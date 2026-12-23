@@ -185,8 +185,9 @@ async fn sefin_wire_handles_null_erros_and_strict_cancel_event_xml_parsing() {
 
 fn build_event_and_null_erros_responses() -> Vec<(u16, String)> {
     let ok_xml = "<NFSe><infNFSe><nNFSe>42</nNFSe><dhProc>2026-12-22T14:30:00-03:00</dhProc></infNFSe></NFSe>";
+    // `e105105`: the tax office refused a cancellation request, so the note is still valid.
     let non_cancel_xml =
-        format!("<evento><infEvento><chNFSe>{KEY_WITH_101101}</chNFSe><e105102/></infEvento></evento>");
+        format!("<evento><infEvento><chNFSe>{KEY_WITH_101101}</chNFSe><e105105/></infEvento></evento>");
     let wrong_key_xml = format!("<evento><infEvento><chNFSe>{OTHER_KEY}</chNFSe><e101101/></infEvento></evento>");
     let valid_cancel_xml =
         format!("<evento><infEvento><chNFSe>{KEY_WITH_101101}</chNFSe><e101101/></infEvento></evento>");

@@ -1,6 +1,10 @@
+mod exits;
+mod exits_cancellation;
+mod exits_lookup;
 mod hardening;
 mod hardening_part2;
 mod lifecycle_and_http;
+mod lock_order;
 mod production_release;
 mod recheck2_data;
 mod recheck2_fixes;
@@ -13,5 +17,6 @@ mod sao_paulo_flow;
 mod sao_paulo_settings;
 mod sao_paulo_wire;
 mod sao_paulo_xml;
+mod sefin_events;
 mod sefin_wire;
 mod sefin_wire_edge;

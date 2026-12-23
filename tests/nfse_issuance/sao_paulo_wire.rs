@@ -24,6 +24,8 @@ const REAL: NfseEnvironment = NfseEnvironment::Producao;
 const TEST: NfseEnvironment = NfseEnvironment::Homologacao;
 /// An answer without a code that still settles nothing.
 const UNCLEAR: &str = "unclear:SEM_CONFIRMACAO";
+/// The city has a note for this RPS that ActaZ cannot read or choose.
+const SEEN: &str = "unclear:NOTA_LOCALIZADA";
 
 async fn emit(provider: &SaoPauloNfseProvider, environment: NfseEnvironment, cert: &LoadedA1Certificate) -> Emitted {
     let (id, xml) = signed_lot(environment, cert);
@@ -93,13 +95,15 @@ async fn look_up_cancellation(
         .await
 }
 
-/// `unclear:<code>`, `ambiguous`, `timeout` or `config`; a clear answer names itself.
+/// `unclear:<code>`, `ambiguous`, `timeout` or `config`, after `not sent, ` when the lot never left; a clear
+/// answer names itself.
 fn error_name(error: &NfseTransportError) -> String {
     match error {
         NfseTransportError::UnclearReply { code, .. } => format!("unclear:{code}"),
         NfseTransportError::Ambiguous(_) => "ambiguous".to_owned(),
         NfseTransportError::Timeout => "timeout".to_owned(),
         NfseTransportError::Config(_) => "config".to_owned(),
+        NfseTransportError::NotSent(cause) => format!("not sent, {}", error_name(cause)),
     }
 }
 
@@ -198,10 +202,22 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
     assert_eq!(emit_name(&emit(&city.released(), REAL, &cert).await), "note:321");
     assert_eq!(city.actions(), [LOOKUP]);
 
-    // An unclear lookup proves nothing, so nothing is sent either.
-    let city = MockCity::start(&pfx, vec![lookup_refused(&["9999"])]).await;
-    assert_eq!(emit_name(&emit(&city.released(), REAL, &cert).await), "unclear:9999");
-    assert_eq!(city.actions(), [LOOKUP]);
+    // An unclear lookup proves nothing, so nothing is sent either. When the city does have a note, the
+    // result does not say "not sent": that would let the attempt be closed as harmless.
+    let undated = Note {
+        issued_at: "",
+        ..Note::default()
+    };
+    for (reply, expected) in [
+        (lookup_refused(&["9999"]), "not sent, unclear:9999"),
+        (Reply::Http(503), "not sent, ambiguous"),
+        (found(&[undated]), SEEN),
+        (found(&[note(1, "N"), note(2, "N")]), SEEN),
+    ] {
+        let city = MockCity::start(&pfx, vec![reply]).await;
+        assert_eq!(emit_name(&emit(&city.released(), REAL, &cert).await), expected);
+        assert_eq!(city.actions(), [LOOKUP]);
+    }
 }
 
 fn note(number: u64, status: &'static str) -> Note {
@@ -227,9 +243,9 @@ fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
         ("not found", not_found(), "none"),
         ("empty success", found(&[]), UNCLEAR),
         ("not found beside another code", mixed, "unclear:1106"),
-        ("note without a date", found(&[undated]), UNCLEAR),
+        ("note without a date", found(&[undated]), SEEN),
         ("note of another RPS", found(&[foreign]), UNCLEAR),
-        ("two valid notes", found(&[note(1, "N"), note(2, "N")]), UNCLEAR),
+        ("two valid notes", found(&[note(1, "N"), note(2, "N")]), SEEN),
         ("cancelled and valid", found(&[note(5, "C"), note(4, "N")]), "note:4"),
         ("only cancelled", found(&[note(4, "C"), note(5, "C")]), "note:5"),
         ("unknown status", found(&[note(4, "X")]), "ambiguous"),

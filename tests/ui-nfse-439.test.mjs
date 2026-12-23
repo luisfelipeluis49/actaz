@@ -161,7 +161,8 @@ await test('a conflict is explained to everybody and resolved only by an adminis
     await viewer.unmount();
 
     const admin = await render(nfsePage(CONFLICT));
-    assert.equal(button(QUERY, admin.container), undefined);
+    /* The stored XML may be unreadable, and only a lookup can fetch it again (#459). */
+    assert.ok(button(QUERY, admin.container));
     await press('Resolver conflito', admin.container);
     assert.match(open().textContent, /nova nota receberá um novo número/);
     assert.match(open().textContent, /série de DPS\/RPS que nenhum outro sistema utilize/);
@@ -218,8 +219,9 @@ await test('a test note beside a production one is offered a lookup, never a ret
     const states = [
         [{ status: 'enviando', is_stale: true }, true],
         [{ status: 'cancelando', is_stale: true }, true],
-        [{ status: 'incerta', rejection_code: 'CONFLITO_NOTA' }, false],
-        [{ status: 'nao_localizada' }, false],
+        [{ status: 'incerta', rejection_code: 'CONFLITO_NOTA' }, true],
+        [{ status: 'nao_localizada' }, true],
+        [{ status: 'nao_localizada', rejection_code: 'TESTE_SEM_REGISTRO' }, false],
     ];
     for (const [fields, lookup] of states) {
         const beside = { nfse_test_documents: { 42: note({ id: 2, ...fields }) } };
@@ -233,7 +235,7 @@ await test('a test note beside a production one is offered a lookup, never a ret
     }
 });
 
-await test('a note with no readable issue date offers its XML and the reason, not the update', async () => {
+await test('a note with no readable issue date offers its XML, the reason and the date, not the update', async () => {
     const view = await render(
         nfsePage({
             status: 'autorizada',
@@ -250,6 +252,13 @@ await test('a note with no readable issue date offers its XML and the reason, no
     await press('Ver detalhes', view.container);
     assert.match(open().textContent, /Data de emissão ausente no XML\./);
     assert.match(open().textContent, /confira a data no portal/);
+    await press('Fechar', open());
+
+    await press('Informar data de emissão', view.container);
+    await change(open().querySelector('input[type="date"]'), '2026-12-22');
+    await submit();
+    const sent = { document_id: 1, issued_on: '2026-12-22' };
+    assert.deepEqual(calls(), [['post', '/erp/financeiro/faturamento/42/nfse/data-emissao', sent]]);
     await view.unmount();
 });
 
