@@ -25,7 +25,6 @@ export function useNfseSettingsForm(settings: FirmNfseSettings) {
         ibscbs_c_ind_op: settings.ibscbs_c_ind_op ?? '',
         ibscbs_cst: settings.ibscbs_cst ?? '',
         ibscbs_c_class_trib: settings.ibscbs_c_class_trib ?? '',
-        iss_rate_percent: percent(settings.iss_rate_bps),
         rps_taxation: settings.rps_taxation ?? '',
         own_pis_rate_percent: percent(settings.own_pis_rate_bps),
         own_cofins_rate_percent: percent(settings.own_cofins_rate_bps),
@@ -47,9 +46,4 @@ export type SettingsForm = ReturnType<typeof useNfseSettingsForm>;
 /** The firm issues through the city itself: outside Simples in São Paulo, unless it left Simples recently. */
 export function issuesThroughSaoPaulo(data: SettingsForm['data']) {
     return data.op_simp_nac === '1' && data.municipality_ibge === SAO_PAULO_IBGE && !data.formerly_simples_migrated;
-}
-
-/** The national note states CBS and IBS apart, so ActaZ needs the city's ISS rate to split the fee. */
-export function splitsTheFee(data: SettingsForm['data']) {
-    return data.op_simp_nac === '1' && data.reg_esp_trib === '0' && !issuesThroughSaoPaulo(data);
 }

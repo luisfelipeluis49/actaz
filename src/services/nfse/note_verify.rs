@@ -109,16 +109,19 @@ pub fn parse_danfse_from_authorized_xml(source: &PrintableSource<'_>) -> Result<
     let service_cents = first_tag_text(&xml_doc, "vServ")
         .and_then(|v| parse_decimal_cents(&v))
         .ok_or_else(|| "XML autorizado sem valor dos serviços (<vServ>)".to_owned())?;
-    let irrf_cents = first_tag_text(&xml_doc, "vRetIRRF")
-        .and_then(|v| parse_decimal_cents(&v))
-        .unwrap_or(0);
+    let withheld = |tag: &str| {
+        first_tag_text(&xml_doc, tag)
+            .and_then(|v| parse_decimal_cents(&v))
+            .unwrap_or(0)
+    };
     let (cbs_cents, ibs_cents) = consumption_taxes(&xml_doc);
     let amounts = NoteAmounts {
         service_cents,
         cbs_cents,
         ibs_cents,
         iss_cents: extract_retained_iss_cents(&xml_doc),
-        irrf_cents,
+        irrf_cents: withheld("vRetIRRF"),
+        csll_cents: withheld("vRetCSLL"),
     };
     Ok(assemble_xml_danfse_view(&xml_doc, source, amounts))
 }
@@ -186,6 +189,7 @@ fn assemble_xml_danfse_view(xml_doc: &Document<'_>, source: &PrintableSource<'_>
         tax_regime_label: regime_label_from_xml(meta.op_simp.as_deref(), &meta.reg_esp),
         iss_fixo: meta.reg_esp == "6",
         total_taxes: total_taxes_text(xml_doc),
+        invoice_net_cents: source.invoice_net_cents,
     }
 }
 

@@ -145,6 +145,11 @@ function Amount({ title }: { title: FinanceTitle }) {
                     {note}
                 </p>
             ))}
+            {title.contributions_not_calculated && (
+                <p className="mt-0.5 whitespace-normal text-xs text-warning-emphasis">
+                    Retenção de PIS/COFINS/CSLL não calculada na fatura
+                </p>
+            )}
         </TableCell>
     );
 }

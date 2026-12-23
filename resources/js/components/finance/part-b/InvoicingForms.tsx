@@ -1,11 +1,13 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, Fragment } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
-import { Button, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
+import { Button, Card, CardDescription, CardTitle, FormField, Input, Notice, Select } from '../../ui';
 import {
+    brDate,
     type Invoice,
     type InvoicingCategory,
+    type IssSettings,
     money,
     type NfseDocumentSummary,
     type WithholdingPreview,
@@ -14,6 +16,28 @@ import { CancelInvoiceSection, NsfeRecordSection } from './InvoiceRecordDialogs'
 import { isConflict, isLateConflictClosed, isNoteSeen } from './nfse-notes';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
+
+function WithheldAmounts({ preview }: { preview: WithholdingPreview }) {
+    const labels = text.withholdingPreview;
+    const amount = (cents: string | null) => (cents === null ? labels.notCalculated : money(cents));
+    const rows: [string, string | null][] = [
+        [labels.irrf, preview.irrf_cents],
+        [labels.csll, preview.csll_cents],
+        [labels.iss, preview.iss_cents],
+    ];
+    return (
+        <>
+            {rows.map(([label, cents]) => (
+                <Fragment key={label}>
+                    <dt>{label}</dt>
+                    <dd className="text-right">{amount(cents)}</dd>
+                </Fragment>
+            ))}
+            <dt className="font-semibold">{labels.net}</dt>
+            <dd className="text-right font-semibold">{amount(preview.net_cents)}</dd>
+        </>
+    );
+}
 
 export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview }) {
     const labels = text.withholdingPreview;
@@ -26,52 +50,133 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
             <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 tabular-nums">
                 <dt>{labels.gross}</dt>
                 <dd className="text-right">{money(preview.gross_cents)}</dd>
-                <dt>{labels.irrf}</dt>
-                <dd className="text-right">{money(preview.irrf_cents)}</dd>
-                <dt>{labels.csrf}</dt>
-                <dd className="text-right">{money(preview.csrf_cents)}</dd>
-                <dt>{labels.iss}</dt>
-                <dd className="text-right">{money(preview.iss_cents)}</dd>
-                <dt className="font-semibold">{labels.net}</dt>
-                <dd className="text-right font-semibold">{money(preview.net_cents)}</dd>
+                {preview.missing_answer === null && <WithheldAmounts preview={preview} />}
             </dl>
+            {preview.missing_answer !== null && <p className="mt-2 text-warning-emphasis">{preview.missing_answer}</p>}
+            {preview.public_body_payer && (
+                <p className="mt-2 text-warning-emphasis">
+                    {preview.contributions_from !== null
+                        ? text.publicPayerLegacyClientNotice
+                        : text.publicPayerClientNotice}
+                </p>
+            )}
+            {preview.contributions_from !== null && (
+                <p className="mt-2 text-warning-emphasis">
+                    {labels.contributionsFrom(brDate(preview.contributions_from))}
+                </p>
+            )}
             <p className="mt-2 text-xs text-foreground-muted">{labels.note}</p>
         </section>
     );
 }
 
-type IssForm = InertiaFormProps<{ iss_retention_percent: string; iss_fixo: boolean }>;
-
-function IssFields({ form }: { form: IssForm }) {
+/** Inline selector on a draft invoice so staff can answer whether a company client is Simples Nacional. */
+export function ClientSimplesForm({ clientId, value }: { clientId: number; value: boolean | null }) {
+    const form = useForm({ is_simples_nacional: value === null ? '' : String(value) });
+    function submit(event: FormEvent) {
+        event.preventDefault();
+        if (form.data.is_simples_nacional === '') return;
+        form.transform((data) => ({ is_simples_nacional: data.is_simples_nacional === 'true' }));
+        form.patch(`/erp/financeiro/faturamento/clientes/${clientId}/simples`, {
+            preserveScroll: true,
+            preserveState: 'errors',
+        });
+    }
     return (
-        <>
-            <FormField label={text.issRetentionRate}>
-                <Input
-                    className="h-12 text-base"
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    value={form.data.iss_retention_percent}
-                    onChange={(event) => form.setData('iss_retention_percent', event.target.value)}
-                />
+        <form className="grid gap-2 rounded-control border border-border bg-surface-subtle p-3" onSubmit={submit}>
+            <FormField
+                label={text.clientSimplesLabel}
+                hint={text.clientSimplesHint}
+                error={form.errors.is_simples_nacional}
+            >
+                <Select
+                    value={form.data.is_simples_nacional}
+                    onChange={(event) => form.setData('is_simples_nacional', event.target.value)}
+                >
+                    <option value="">{text.clientSimplesUnset}</option>
+                    <option value="false">{text.clientSimplesNo}</option>
+                    <option value="true">{text.clientSimplesYes}</option>
+                </Select>
             </FormField>
-            <label className="flex items-center gap-3 text-sm text-foreground sm:self-end sm:pb-3">
-                <input
-                    className={checkbox}
-                    type="checkbox"
-                    checked={form.data.iss_fixo}
-                    onChange={(event) => form.setData('iss_fixo', event.target.checked)}
-                />
-                {text.issFixed}
-            </label>
-        </>
+            <Button
+                type="submit"
+                size="sm"
+                variant="secondary"
+                className="justify-self-start"
+                disabled={form.processing || form.data.is_simples_nacional === ''}
+            >
+                {text.saveClientSimples}
+            </Button>
+        </form>
     );
 }
 
-export function IssSettingsForm({ retentionBps, issFixo }: { retentionBps: number; issFixo: boolean }) {
-    const form = useForm({ iss_retention_percent: (retentionBps / 100).toFixed(2), iss_fixo: issFixo });
+const percent = (bps: number) => (bps / 100).toFixed(2);
+type IssForm = InertiaFormProps<{ iss_rate_percent: string; iss_withheld: boolean; iss_fixo: boolean }>;
+
+function IssCheck({
+    form,
+    name,
+    label,
+    disabled = false,
+}: {
+    form: IssForm;
+    name: 'iss_withheld' | 'iss_fixo';
+    label: string;
+    disabled?: boolean;
+}) {
+    return (
+        <label className="flex min-h-11 items-center gap-3 text-sm text-foreground">
+            <input
+                className={checkbox}
+                type="checkbox"
+                disabled={disabled}
+                checked={form.data[name]}
+                onChange={(event) => form.setData(name, event.target.checked)}
+            />
+            {label}
+        </label>
+    );
+}
+
+function IssRateField({ form, isAdmin }: { form: IssForm; isAdmin: boolean }) {
+    return (
+        <FormField
+            label={text.issRate}
+            hint={isAdmin ? text.issRateHint : text.issRateAdminOnly}
+            error={form.errors.iss_rate_percent}
+        >
+            <Input
+                className="h-12 text-base"
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                max="5"
+                step="0.01"
+                disabled={!isAdmin}
+                value={form.data.iss_rate_percent}
+                onChange={(event) => form.setData('iss_rate_percent', event.target.value)}
+            />
+        </FormField>
+    );
+}
+
+/** Rates typed before there was one place for them. A person chooses, ActaZ does not. */
+function OldRates({ options }: { options: number[] }) {
+    const [first, second] = options.map((bps) => percent(bps).replace('.', ','));
+    if (first === undefined) return null;
+    const message = second === undefined ? text.issRateTooHigh(first) : text.issRatesDiffer(first, second);
+    return <Notice tone="warning" title={message} />;
+}
+
+type IssSettingsProps = { settings: IssSettings; rateOptions: number[]; isAdmin: boolean };
+
+export function IssSettingsForm({ settings, rateOptions, isAdmin }: IssSettingsProps) {
+    const form = useForm({
+        iss_rate_percent: settings.iss_rate_bps === null ? '' : percent(settings.iss_rate_bps),
+        iss_withheld: settings.iss_withheld,
+        iss_fixo: settings.iss_fixo,
+    });
     function submit(event: FormEvent) {
         event.preventDefault();
         form.patch('/erp/financeiro/faturamento/configuracoes', { preserveScroll: true, preserveState: 'errors' });
@@ -84,15 +189,26 @@ export function IssSettingsForm({ retentionBps, issFixo }: { retentionBps: numbe
                 </CardTitle>
                 <CardDescription>{text.issSettingsDescription}</CardDescription>
             </div>
-            <form className="grid max-w-xl gap-4 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={submit}>
-                <IssFields form={form} />
-                <p className="text-sm text-foreground-muted sm:col-span-2">{text.issFixedNote}</p>
+            <OldRates options={rateOptions} />
+            <form className="grid max-w-xl gap-3" onSubmit={submit}>
+                <IssRateField form={form} isAdmin={isAdmin} />
+                <div>
+                    <IssCheck form={form} name="iss_withheld" label={text.issWithheldByCompanies} disabled={!isAdmin} />
+                    <IssCheck form={form} name="iss_fixo" label={text.issFixed} />
+                </div>
+                <p className="text-sm text-foreground-muted">{text.issFixedNote}</p>
                 <Button type="submit" variant="secondary" className="justify-self-start" disabled={form.processing}>
                     {text.saveIssSettings}
                 </Button>
             </form>
         </Card>
     );
+}
+
+/** What a person must answer before the invoice can be issued. */
+function MissingAnswer({ errors }: { errors: Record<string, string | undefined> }) {
+    const missing = errors.iss_settings;
+    return missing ? <Notice tone="danger" role="alert" title={missing} /> : null;
 }
 
 type EmitProps = {
@@ -164,6 +280,7 @@ export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, to
                     onChange={(event) => form.setData('due_on', event.target.value)}
                 />
             </FormField>
+            <MissingAnswer errors={form.errors} />
             <Button type="submit" disabled={form.processing}>
                 {legalForm === 'autonomo_pf' ? text.emitReceipt : text.emitInvoice}
             </Button>

@@ -70,6 +70,7 @@ async fn enqueue_email_tx(
         row.outstanding_cents,
         &row.firm_name,
         row.firm_phone.as_deref(),
+        row.contributions_not_calculated,
     );
     let mail_id = enqueue_or_find_mail_id_tx(tx, row, email, &subject, &body).await?;
     if mark_enqueued_tx(tx, row, mail_id, &subject, &body, now).await? > 0 {

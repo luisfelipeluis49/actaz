@@ -45,3 +45,33 @@ pub async fn invoice_draft_with_expenses(
     )
     .await
 }
+
+/// Turns an invoice to a company into one from before #473: 4.65% of PIS, COFINS and CSLL withheld in one amount.
+pub async fn as_old_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
+    const OLD_RULE: &str = "WITH old AS (
+            SELECT id, (gross_cents * 465 + 5000) / 10000 - csll_cents AS more FROM invoices WHERE firm_id = $1 AND id = $2
+         ), titled AS (
+            UPDATE finance_titles t SET amount_cents = t.amount_cents - old.more
+            FROM invoices i JOIN old ON old.id = i.id WHERE t.id = i.receivable_title_id
+         )
+         UPDATE invoices i SET csrf_cents = old.more + i.csll_cents, csll_cents = 0, contributions_calculated = TRUE,
+            net_cents = i.net_cents - old.more
+         FROM old WHERE i.id = old.id";
+    laravel::db::transaction(async |tx| {
+        for sql in [
+            "ALTER TABLE invoices DISABLE TRIGGER USER",
+            "ALTER TABLE finance_titles DISABLE TRIGGER USER",
+        ] {
+            tx.query(sql).statement().await?;
+        }
+        tx.query(OLD_RULE).bind(firm_id).bind(invoice_id).update().await?;
+        for sql in [
+            "ALTER TABLE invoices ENABLE TRIGGER USER",
+            "ALTER TABLE finance_titles ENABLE TRIGGER USER",
+        ] {
+            tx.query(sql).statement().await?;
+        }
+        Ok(())
+    })
+    .await
+}

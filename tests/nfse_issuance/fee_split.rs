@@ -5,7 +5,7 @@ use app::services::nfse::{self, FeeSplit, FeeTaxNotice, SplitRules, UpdateNfseSe
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use super::fixtures::{TODAY, national_settings, simples_settings, travel};
+use super::fixtures::{TODAY, national_settings, set_iss, simples_settings, travel};
 use super::lifecycle_and_http::seeded_firm_and_admin;
 
 fn rates() -> &'static YearRates {
@@ -119,16 +119,9 @@ fn only_years_with_a_law_have_rates() {
 
 type Change = fn(&mut UpdateNfseSettingsInput);
 
-/// The warning beside a fee has a number only when the firm answered everything that decides it.
-#[laravel::test]
-async fn the_warning_has_a_number_only_for_a_firm_that_is_set_up(app: Application) -> laravel::Result<()> {
-    travel(&app, TODAY)?;
-    let (firm, admin) = seeded_firm_and_admin().await?;
-    db::query!("UPDATE firms SET tax_regime = 'lucro_presumido' WHERE id = {firm.id}")
-        .update()
-        .await?;
-    assert_eq!(nfse::fee_tax_notice(firm.id).await?, None);
-    let cases: [(Change, Option<&str>); 5] = [
+/// A change of the settings, and the CBS and IBS that the warning then shows for R$ 1,000.00.
+fn notice_cases() -> [(Change, Option<&'static str>); 4] {
+    [
         (|_| {}, Some("9070")),
         (
             |s| {
@@ -138,11 +131,22 @@ async fn the_warning_has_a_number_only_for_a_firm_that_is_set_up(app: Applicatio
             },
             Some("6527"),
         ),
-        (|s| s.iss_rate_bps = None, None),
         (|s| *s = simples_settings(), None),
         (|s| s.op_simp_nac = None, None),
-    ];
-    for (change, expected) in cases {
+    ]
+}
+
+/// The warning beside a fee has a number only when the firm answered everything that decides it.
+#[laravel::test]
+async fn the_warning_has_a_number_only_for_a_firm_that_is_set_up(app: Application) -> laravel::Result<()> {
+    travel(&app, TODAY)?;
+    let (firm, admin) = seeded_firm_and_admin().await?;
+    db::query!("UPDATE firms SET tax_regime = 'lucro_presumido' WHERE id = {firm.id}")
+        .update()
+        .await?;
+    assert_eq!(nfse::fee_tax_notice(firm.id).await?, None);
+    set_iss(firm.id, Some(500), false).await?;
+    for (change, expected) in notice_cases() {
         let mut settings = national_settings();
         change(&mut settings);
         nfse::save_settings(&firm, &admin, settings).await?;
@@ -154,6 +158,10 @@ async fn the_warning_has_a_number_only_for_a_firm_that_is_set_up(app: Applicatio
         assert_eq!(notice, expected);
     }
     nfse::save_settings(&firm, &admin, national_settings()).await?;
+    set_iss(firm.id, None, false).await?;
+    assert_eq!(nfse::fee_tax_notice(firm.id).await?, None);
+    set_iss(firm.id, Some(500), false).await?;
+    assert!(nfse::fee_tax_notice(firm.id).await?.is_some());
     db::query!("UPDATE firms SET tax_regime = 'simples_nacional' WHERE id = {firm.id}")
         .update()
         .await?;
@@ -168,6 +176,7 @@ async fn the_warning_looks_ahead_to_2027_and_never_guesses_2028(app: Application
     db::query!("UPDATE firms SET tax_regime = 'lucro_presumido' WHERE id = {firm.id}")
         .update()
         .await?;
+    set_iss(firm.id, Some(500), false).await?;
     travel(&app, "2026-12-23T15:00:00Z")?;
     nfse::save_settings(&firm, &admin, national_settings()).await?;
     assert!(nfse::fee_tax_notice(firm.id).await?.is_some());

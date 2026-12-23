@@ -1,21 +1,24 @@
 //! Tax consistency (H6) and competence checks (H8) shared between preview and claim (#439, ADR 0086).
 
-use crate::services::invoicing::round_bps;
 use crate::support::money::Money;
 
+use super::contract::EmissionCheck;
+use super::fee_rules::usable_iss_rate;
+use super::national_fields::fee_facts;
 use super::preview::InvoiceForNfse;
-use super::settings::FirmNfseSettings;
+use super::tax_start::TaxStart;
 
-/// First date São Paulo still refuses, until its own IBS/CBS rules for 2027 are done. The national rules decide per
-/// regime (`national_rules`).
+/// First date São Paulo refuses, until its own IBS/CBS rules are done. It closes the provider and does not follow
+/// `tax_start`: moving it would open months whose rules ActaZ does not have.
 pub(super) const FIRST_REFUSED_DATE: &str = "2027-01-01";
 
 /// Checks tax consistency between `firms` (invoicing source) and `firm_nfse_settings` (H6).
 pub(crate) fn collect_tax_consistency_issues(
     inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
+    check: &EmissionCheck<'_>,
     issues: &mut Vec<String>,
 ) {
+    let settings = check.settings;
     let firm_is_simples = inv.firm_tax_regime == "simples_nacional";
     if firm_is_simples && settings.op_simp_nac.as_deref() == Some("1") {
         issues.push(
@@ -29,10 +32,12 @@ pub(crate) fn collect_tax_consistency_issues(
                 .to_owned(),
         );
     }
-    check_iss_consistency(inv, settings, issues);
+    check_contributions(inv, check.start, issues);
+    check_iss_consistency(inv, check, issues);
 }
 
-fn check_iss_consistency(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issues: &mut Vec<String>) {
+fn check_iss_consistency(inv: &InvoiceForNfse, check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let settings = check.settings;
     if settings.op_simp_nac.as_deref() == Some("1") && inv.firm_iss_fixo != (settings.reg_esp_trib == "6") {
         issues.push(
             "Divergência de ISS fixo: alinhe a opção 'ISS fixo' do faturamento com o 'Regime especial (Sociedade de Profissionais)' da NFS-e."
@@ -47,54 +52,50 @@ fn check_iss_consistency(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issu
         return;
     }
     if inv.iss_cents > 0 {
-        check_retained_iss_rate_and_amount(inv, settings, issues);
+        check_retained_iss_rate_and_amount(inv, check, issues);
     }
 }
 
-fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issues: &mut Vec<String>) {
-    let Some(nfse_bps) = settings.iss_rate_bps.filter(|&bps| bps > 0) else {
+/// The authority calculates ISS with the city's rate, so the invoice and the setting must agree on the rate and on the
+/// amount. The invoice keeps the rate it was issued with; an invoice from before that is compared by its amount.
+fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let percent = |bps: i32| format!("{},{:02}%", bps / 100, bps % 100);
+    let Some(noted) = usable_iss_rate(check.settings) else {
         issues.push(
-            "A fatura possui ISS retido maior que zero, mas a alíquota de ISS não está informada nas configurações de NFS-e. Informe a mesma alíquota usada na fatura."
+            "A fatura possui ISS retido maior que zero, mas a alíquota de ISS não está informada na \"Configuração de ISS\" do faturamento. Informe a mesma alíquota usada na fatura."
                 .to_owned(),
         );
         return;
     };
-    if let Some(difference) = other_iss_rate(inv, nfse_bps) {
-        issues.push(difference);
+    if let Some(invoiced) = inv.iss_rate_bps.filter(|bps| *bps != noted) {
+        let (invoiced, noted) = (percent(invoiced), percent(noted));
+        issues.push(format!(
+            "Divergência de alíquota de ISS: a fatura reteve {invoiced} e a \"Configuração de ISS\" do faturamento usa {noted}. Confira a alíquota da prefeitura. Se for {invoiced}, corrija a configuração. Se for {noted}, cancele a fatura e emita outra."
+        ));
         return;
     }
-    let expected_iss = round_bps(inv.gross_cents, nfse_bps);
-    if expected_iss != inv.iss_cents {
-        let diff = (inv.iss_cents - expected_iss).abs();
+    // The rules of the provider ask for an answer that is still missing.
+    let Ok(expected) = fee_facts(check).withheld_iss(inv.gross_cents) else {
+        return;
+    };
+    if expected != inv.iss_cents {
         issues.push(format!(
-            "Divergência no valor do ISS: a fatura registra {} de ISS retido, mas a alíquota configurada na NFS-e ({},{:02}%) sobre os honorários resulta em {} (diferença de {}). Ajuste a alíquota de ISS para corresponder à fatura emitida antes de transmitir.",
+            "Divergência no valor do ISS: a fatura reteve {}, mas a nota calcula {} ({} sobre o valor do serviço) com as configurações e os dados do cliente de hoje. Corrija o que mudou desde a fatura, ou cancele a fatura e emita outra.",
             Money::brl(inv.iss_cents).format_pt_br(),
-            nfse_bps / 100,
-            nfse_bps % 100,
-            Money::brl(expected_iss).format_pt_br(),
-            Money::brl(diff).format_pt_br(),
+            Money::brl(expected).format_pt_br(),
+            percent(noted),
         ));
     }
 }
 
-/// The authority calculates the note with the city's rate, so the invoice and the settings must agree on it. The
-/// invoice keeps the rate it was issued with: a later change of the firm's rate does not matter. Only an invoice from
-/// before that rate was kept is compared with the current one.
-fn other_iss_rate(inv: &InvoiceForNfse, nfse_bps: i32) -> Option<String> {
-    let percent = |bps: i32| format!("{},{:02}%", bps / 100, bps % 100);
-    let invoice_bps = inv.iss_rate_bps.unwrap_or(inv.firm_iss_retention_bps);
-    if invoice_bps == nfse_bps {
-        return None;
+/// A note must not state "nothing withheld" for contributions that ActaZ never calculated.
+fn check_contributions(inv: &InvoiceForNfse, start: TaxStart, issues: &mut Vec<String>) {
+    if !inv.contributions_calculated {
+        issues.push(format!(
+            "Esta fatura foi emitida antes de {}, sem o cálculo da retenção de PIS, COFINS e CSLL, e a nota não pode dizer que ela é zero. Emita no portal da prefeitura ou da NFS-e, com os valores confirmados pelo seu contador, e registre a nota manualmente.",
+            start.br()
+        ));
     }
-    let (invoiced, noted) = (percent(invoice_bps), percent(nfse_bps));
-    Some(match inv.iss_rate_bps {
-        Some(_) => format!(
-            "Divergência de alíquota de ISS: a fatura reteve {invoiced} e as configurações de NFS-e usam {noted}. Confira a alíquota da prefeitura. Se for {invoiced}, corrija as configurações de NFS-e. Se for {noted}, cancele a fatura, corrija a \"Configuração de ISS\" do faturamento e emita outra."
-        ),
-        None => format!(
-            "Divergência de alíquota de ISS: a \"Configuração de ISS\" do faturamento usa {invoiced} e as configurações de NFS-e usam {noted}. Deixe as duas com a alíquota da prefeitura."
-        ),
-    })
 }
 
 /// Refuses an invoice without a readable competence, for every provider.

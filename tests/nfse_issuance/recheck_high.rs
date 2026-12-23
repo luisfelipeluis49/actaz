@@ -14,7 +14,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::fixtures::{COMPETENCE, national_fixture, national_settings};
+use super::fixtures::{COMPETENCE, national_fixture, national_settings, set_iss};
 use super::lifecycle_and_http::{TAKER_CNPJ, TEST_CNPJ, current_confirmation, day_of};
 
 async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
@@ -284,70 +284,39 @@ async fn an_invoice_keeps_its_iss_rate_and_an_older_one_must_match_the_settings(
     app: Application,
 ) -> laravel::Result<()> {
     let fx = national_fixture(&app).await?;
-    db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {fx.firm.id}")
-        .update()
-        .await?;
+    set_iss(fx.firm.id, Some(200), true).await?;
     let inv_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id, COMPETENCE).await?;
     let iss = db::query!("SELECT iss_cents FROM invoices WHERE id = {inv_id}")
         .scalar::<i64>()
         .await?;
-    assert_eq!(iss, Some(2_000), "2% ISS on R$ 1.000,00 must be R$ 20,00");
+    assert_eq!(iss, Some(1_813), "2% ISS on the R$ 906,70 of the service");
 
     // The invoice keeps the 2% it was issued with, whatever the firm charges later, and the settings must agree.
-    db::query!("UPDATE firms SET iss_retention_bps = 500 WHERE id = {fx.firm.id}")
-        .update()
-        .await?;
-    let agreed = iss_issues(&fx.firm, &fx.admin, inv_id, Some(200)).await?;
+    let agreed = iss_issues(fx.firm.id, inv_id, Some(200)).await?;
     assert_eq!(agreed, Vec::<String>::new());
-    let other = iss_issues(&fx.firm, &fx.admin, inv_id, Some(500)).await?.join("\n");
+    let other = iss_issues(fx.firm.id, inv_id, Some(500)).await?.join("\n");
+    assert!(other.contains("reteve 2,00%") && other.contains("usa 5,00%"), "{other}");
+    let missing = iss_issues(fx.firm.id, inv_id, None).await?.join("\n");
+    assert!(missing.contains("não está informada"), "{missing}");
+
+    // An invoice from before the rate was kept is compared by its amount.
+    forget_invoice_iss_rate(inv_id).await?;
+    let missing = iss_issues(fx.firm.id, inv_id, None).await?;
+    assert!(missing.iter().any(|m| m.contains("alíquota de ISS")), "{missing:?}");
+    let other = iss_issues(fx.firm.id, inv_id, Some(500)).await?.join("\n");
     assert!(
-        other.contains("reteve 2,00%") && other.contains("usam 5,00%"),
+        other.contains("Divergência no valor do ISS") && other.contains("45,46"),
         "{other}"
     );
-    let missing = iss_issues(&fx.firm, &fx.admin, inv_id, None).await?.join("\n");
-    assert!(missing.contains("não está informada"), "{missing}");
-    forget_invoice_iss_rate(inv_id).await?;
-    an_older_invoice_must_match_the_settings(&fx, inv_id).await
-}
-
-/// An invoice from before the rate was kept is compared with the current settings (5%, and then 2%).
-async fn an_older_invoice_must_match_the_settings(
-    fx: &super::lifecycle_and_http::NfseFixture,
-    inv_id: i64,
-) -> laravel::Result<()> {
-    let missing = iss_issues(&fx.firm, &fx.admin, inv_id, None).await?;
-    assert!(missing.iter().any(|m| m.contains("alíquota de ISS")), "{missing:?}");
-    let other = iss_issues(&fx.firm, &fx.admin, inv_id, Some(500)).await?;
-    assert!(
-        other.iter().any(|m| m.contains("Divergência no valor do ISS")),
-        "{other:?}"
-    );
-    let unequal = iss_issues(&fx.firm, &fx.admin, inv_id, Some(200)).await?.join("\n");
-    assert!(
-        unequal.contains("usa 5,00%") && unequal.contains("usam 2,00%"),
-        "{unequal}"
-    );
-    db::query!("UPDATE firms SET iss_retention_bps = 200 WHERE id = {fx.firm.id}")
-        .update()
-        .await?;
-    assert_eq!(
-        iss_issues(&fx.firm, &fx.admin, inv_id, Some(200)).await?,
-        Vec::<String>::new()
-    );
+    let agreed = iss_issues(fx.firm.id, inv_id, Some(200)).await?;
+    assert_eq!(agreed, Vec::<String>::new());
     Ok(())
 }
 
-/// What the preview says about ISS with this rate in the settings.
-async fn iss_issues(
-    firm: &app::models::Firm,
-    admin: &User,
-    invoice_id: i64,
-    rate: Option<i32>,
-) -> laravel::Result<Vec<String>> {
-    let mut settings = national_settings();
-    settings.iss_rate_bps = rate;
-    nfse::save_settings(firm, admin, settings).await?;
-    let issues = nfse::preview_for_invoice(firm.id, invoice_id).await?.blocking_issues;
+/// What the preview says about ISS with this rate of the firm.
+async fn iss_issues(firm_id: i64, invoice_id: i64, rate: Option<i32>) -> laravel::Result<Vec<String>> {
+    set_iss(firm_id, rate, true).await?;
+    let issues = nfse::preview_for_invoice(firm_id, invoice_id).await?.blocking_issues;
     Ok(issues
         .into_iter()
         .filter(|m| m.contains("ISS") && !m.contains("endereço"))
@@ -402,7 +371,7 @@ async fn create_company_client_and_case(firm_id: i64, admin_id: i64) -> laravel:
         name: "Empresa Tomadora Ltda",
     })
     .await?;
-    db::query!("UPDATE contacts SET is_company = TRUE WHERE id = {client.id}")
+    db::query!("UPDATE contacts SET is_company = TRUE, is_simples_nacional = FALSE WHERE id = {client.id}")
         .update()
         .await?;
     let case = create!(LegalCase::factory() {

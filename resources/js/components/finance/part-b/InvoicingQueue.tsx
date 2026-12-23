@@ -37,6 +37,7 @@ export type DraftCreateData = {
     competence_month: string;
     public_body_payer: boolean;
     client_is_company: boolean | null;
+    client_is_simples_nacional: boolean | null;
     free_text: string;
 };
 export type DraftCreateForm = InertiaFormProps<DraftCreateData>;
@@ -57,16 +58,37 @@ function ClassificationField({ create }: { create: DraftCreateForm }) {
             <Select
                 className={tall}
                 value={value}
-                onChange={(event) =>
-                    create.setData(
-                        'client_is_company',
-                        event.target.value === '' ? null : event.target.value === 'true',
-                    )
-                }
+                onChange={(event) => {
+                    const next = event.target.value === '' ? null : event.target.value === 'true';
+                    create.setData('client_is_company', next);
+                    if (next === false) create.setData('client_is_simples_nacional', null);
+                }}
             >
                 <option value="">{text.keepClassification}</option>
                 <option value="false">{text.individual}</option>
                 <option value="true">{text.company}</option>
+            </Select>
+        </FormField>
+    );
+}
+
+function SimplesField({ create }: { create: DraftCreateForm }) {
+    const value = create.data.client_is_simples_nacional === null ? '' : String(create.data.client_is_simples_nacional);
+    return (
+        <FormField label={text.clientSimplesLabel} hint={text.clientSimplesHint} className="max-w-sm">
+            <Select
+                className={tall}
+                value={value}
+                onChange={(event) =>
+                    create.setData(
+                        'client_is_simples_nacional',
+                        event.target.value === '' ? null : event.target.value === 'true',
+                    )
+                }
+            >
+                <option value="">{text.clientSimplesKeep}</option>
+                <option value="false">{text.clientSimplesNo}</option>
+                <option value="true">{text.clientSimplesYes}</option>
             </Select>
         </FormField>
     );
@@ -95,6 +117,7 @@ function DraftOptions({ create, canAddManual }: { create: DraftCreateForm; canAd
                 </span>
             </label>
             {canAddManual && <ClassificationField create={create} />}
+            {create.data.client_is_company !== false && <SimplesField create={create} />}
             <FormField
                 label={text.freeTextLabel}
                 hint={<span className="text-warning-emphasis">{text.freeTextNotice}</span>}

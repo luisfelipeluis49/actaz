@@ -1,8 +1,8 @@
 //! The billing-by-case page and the finance overview (#438), over one hand-worked set of books.
 //!
 //! Client "Empresa Alfa" (a company, firm on lucro presumido) has cases A, B and C; "Cliente Secreto" has
-//! the sealed case S. One invoice bills R$ 6.000,00 of A and R$ 4.000,00 of C: IRRF R$ 150,00 and CSRF
-//! R$ 465,00 leave R$ 9.385,00 receivable, of which R$ 1.000,00 is paid. One reimbursement title covers
+//! the sealed case S. One invoice bills R$ 6.000,00 of A and R$ 4.000,00 of C: IRRF R$ 150,00 and CSLL
+//! R$ 100,00 leave R$ 9.750,00 receivable, of which R$ 1.000,00 is paid. One reimbursement title covers
 //! R$ 100,00 of A and R$ 200,00 of B, of which R$ 150,00 is paid (the older expense first).
 
 use crate::common::finance::{category, user};
@@ -47,7 +47,7 @@ async fn office() -> laravel::Result<Books> {
         .update()
         .await?;
     let client = client_named(firm.id, "Empresa Alfa").await?;
-    query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client}")
+    query!("UPDATE contacts SET is_company=true, is_simples_nacional=false WHERE firm_id={firm.id} AND id={client}")
         .update()
         .await?;
     let secret_client = client_named(firm.id, "Cliente Secreto").await?;

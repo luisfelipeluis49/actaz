@@ -12,6 +12,7 @@ import type {
     Invoice,
     InvoicingCategory,
     InvoicingFilters,
+    IssSettings,
     NfseDocumentSummary,
     ProviderRoute,
     QueueItem,
@@ -39,8 +40,8 @@ type Props = {
     today: string;
     legal_form: string;
     tax_regime: string;
-    iss_retention_bps: number;
-    iss_fixo: boolean;
+    iss_settings: IssSettings;
+    iss_rate_options: number[];
     filters: InvoicingFilters;
     nfse_settings: FirmNfseSettings;
     nfse_route: ProviderRoute;
@@ -66,6 +67,7 @@ function useDraftQueue(props: Props) {
         competence_month: props.month,
         public_body_payer: false,
         client_is_company: null,
+        client_is_simples_nacional: null,
         free_text: '',
     });
     const selection: Selection = {
@@ -142,6 +144,28 @@ function PageErrorsBanner() {
     );
 }
 
+function TaxSettings(props: Props) {
+    return (
+        <>
+            {props.can_manage && (
+                <IssSettingsForm
+                    settings={props.iss_settings}
+                    rateOptions={props.iss_settings.iss_fixo ? [] : props.iss_rate_options}
+                    isAdmin={props.is_admin}
+                />
+            )}
+            {props.is_admin && (
+                <NfseSettingsCard
+                    settings={props.nfse_settings}
+                    route={props.nfse_route}
+                    certCustodyEnabled={props.nfse_cert_custody_enabled}
+                    certificates={props.firm_certificates}
+                />
+            )}
+        </>
+    );
+}
+
 export default function InvoicingPage(props: Props) {
     const { create, selection, creating, submitDraft } = useDraftQueue(props);
     return (
@@ -149,17 +173,7 @@ export default function InvoicingPage(props: Props) {
             <Head title={text.title} />
             <div className="grid gap-6">
                 <PageErrorsBanner />
-                {props.can_manage && (
-                    <IssSettingsForm retentionBps={props.iss_retention_bps} issFixo={props.iss_fixo} />
-                )}
-                {props.is_admin && (
-                    <NfseSettingsCard
-                        settings={props.nfse_settings}
-                        route={props.nfse_route}
-                        certCustodyEnabled={props.nfse_cert_custody_enabled}
-                        certificates={props.firm_certificates}
-                    />
-                )}
+                <TaxSettings {...props} />
                 {props.can_manage && (
                     <QueueSection
                         queue={props.queue}
@@ -168,7 +182,7 @@ export default function InvoicingPage(props: Props) {
                         restrictedExpenses={props.restricted_expenses}
                         legalForm={props.legal_form}
                         taxRegime={props.tax_regime}
-                        issFixo={props.iss_fixo}
+                        issFixo={props.iss_settings.iss_fixo}
                         canAddManual={props.can_add_manual}
                         create={create}
                         selection={selection}

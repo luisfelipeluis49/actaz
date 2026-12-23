@@ -35,14 +35,14 @@ async fn each_case_shows_its_hand_worked_position(app: Application) -> laravel::
     let listing = page(&app, &books.admin, BILLING).await?["listing"].clone();
 
     let a = row(&listing, books.case_a);
-    assert_eq!(figures(&a["figures"]), all(60, [35_000, 0, 573_100, 70_000, 503_100]));
+    assert_eq!(figures(&a["figures"]), all(60, [35_000, 0, 595_000, 70_000, 525_000]));
     assert_eq!(a["terms"]["amount_cents"], "500000");
     assert_eq!(a["client_name"], "Empresa Alfa");
     let b = row(&listing, books.case_b);
     assert_eq!(figures(&b["figures"]), all(0, [0, 7_000, 20_000, 5_000, 15_000]));
     assert_eq!(b["terms"], Value::Null);
     let c = row(&listing, books.case_c);
-    assert_eq!(figures(&c["figures"]), all(0, [0, 0, 375_400, 40_000, 335_400]));
+    assert_eq!(figures(&c["figures"]), all(0, [0, 0, 390_000, 40_000, 350_000]));
     assert_eq!(listing["restricted"]["count"], 1);
     // Restricted hours are never shown or summed: beside the amount they would give the rate.
     let restricted = figures(&listing["restricted"]["figures"]);
@@ -50,7 +50,7 @@ async fn each_case_shows_its_hand_worked_position(app: Application) -> laravel::
     assert_eq!(figures(&listing["unassigned"]), all(0, [0, 0, 50_000, 0, 50_000]));
     assert_eq!(
         figures(&listing["totals"]),
-        all(60, [105_000, 7_000, 1_098_500, 115_000, 983_500])
+        all(60, [105_000, 7_000, 1_135_000, 115_000, 1_020_000])
     );
     assert_eq!(listing["fixed_fees_cents"], "500000");
     // What there is to bill comes first.
@@ -95,7 +95,7 @@ async fn filters_narrow_the_list_without_placing_restricted_amounts(app: Applica
     assert_eq!(listing["case_count"], 3);
     assert_eq!(listing["restricted"], Value::Null);
     assert_eq!(listing["unassigned"]["open_cents"], "50000");
-    assert_eq!(listing["totals"]["open_cents"], "903500");
+    assert_eq!(listing["totals"]["open_cents"], "940000");
 
     let secret = format!("{BILLING}?client_id={}", books.secret_client);
     let listing = page(&app, &books.admin, &secret).await?["listing"].clone();
@@ -114,8 +114,8 @@ async fn filters_narrow_the_list_without_placing_restricted_amounts(app: Applica
     assert_eq!(listing["restricted"], Value::Null);
     assert_eq!(listing["unassigned"], Value::Null);
     assert_eq!(listing["totals"]["time_cents"], "35000");
-    assert_eq!(listing["totals"]["invoiced_cents"], "593100");
-    assert_eq!(listing["totals"]["open_cents"], "518100");
+    assert_eq!(listing["totals"]["invoiced_cents"], "615000");
+    assert_eq!(listing["totals"]["open_cents"], "540000");
     Ok(())
 }
 

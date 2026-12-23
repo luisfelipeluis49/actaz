@@ -82,7 +82,7 @@ export function CashBookSection({ rows }: { rows: Book[] }) {
     );
 }
 
-function WithholdingRow({ row }: { row: Withholding }) {
+function WithholdingRow({ row, withOld }: { row: Withholding; withOld: boolean }) {
     return (
         <TableRow>
             <th scope="row" className={rowHeaderClass}>
@@ -93,31 +93,43 @@ function WithholdingRow({ row }: { row: Withholding }) {
             </TableCell>
             <TableCell>{row.invoice_number}</TableCell>
             <TableCell className="tabular-nums">{cents(row.irrf_cents)}</TableCell>
-            <TableCell className="tabular-nums">{cents(row.csrf_cents)}</TableCell>
+            <TableCell className="tabular-nums">
+                {row.csll_cents === null ? 'Não calculada' : cents(row.csll_cents)}
+            </TableCell>
+            {withOld && <TableCell className="tabular-nums">{cents(row.csrf_cents)}</TableCell>}
             <TableCell className="tabular-nums">{cents(row.iss_cents)}</TableCell>
             <TableCell className="tabular-nums">{cents(row.total_cents)}</TableCell>
         </TableRow>
     );
 }
 
+const OLD_CONTRIBUTIONS = 'PIS/COFINS/CSLL';
+
 export function WithholdingSection({ rows }: { rows: Withholding[] }) {
+    const withOld = rows.some((row) => row.csrf_cents !== '0');
+    const old = withOld ? [OLD_CONTRIBUTIONS] : [];
     return (
         <section aria-labelledby="withholding-heading" className="space-y-3">
             <SectionTitle id="withholding-heading">Retenções de notas fiscais</SectionTitle>
             <FinanceTable
                 label="Retenções por mês e pagador"
-                caption="IRRF, CSRF e ISS por mês, pagador e nota. Notas canceladas não são incluídas."
+                caption="IRRF, CSLL e ISS por mês, pagador e nota. Notas canceladas não são incluídas."
                 captionHidden={false}
                 minWidth={minWidth}
             >
-                <HeadRow labels={['Mês', 'Pagador', 'Nota', 'IRRF', 'CSRF', 'ISS', 'Total']} />
+                <HeadRow labels={['Mês', 'Pagador', 'Nota', 'IRRF', 'CSLL', ...old, 'ISS', 'Total']} />
                 <TableBody>
                     {rows.map((row, index) => (
-                        <WithholdingRow key={`${row.invoice_number}:${index}`} row={row} />
+                        <WithholdingRow key={`${row.invoice_number}:${index}`} row={row} withOld={withOld} />
                     ))}
                 </TableBody>
             </FinanceTable>
             {rows.length === 0 && <MutedText>Nenhuma retenção no período.</MutedText>}
+            {rows.some((row) => row.csll_cents === null) && (
+                <MutedText>
+                    Nas notas com CSLL não calculada, o cliente pode ter retido PIS, COFINS e CSLL no pagamento.
+                </MutedText>
+            )}
         </section>
     );
 }
@@ -130,7 +142,7 @@ export function WithholdingTotalsSection({ rows }: { rows: WithholdingTotal[] })
             </SectionTitle>
             <FinanceTable
                 label="Totais de retenção por mês e pagador"
-                caption="Somatório de IRRF, CSRF e ISS para cada contato e mês."
+                caption="Somatório de IRRF, contribuições e ISS para cada contato e mês."
                 captionHidden={false}
                 minWidth={minWidth}
             >
@@ -144,7 +156,10 @@ export function WithholdingTotalsSection({ rows }: { rows: WithholdingTotal[] })
                             <TableCell>
                                 {row.payer} · contato {row.payer_id} · {row.payer_document_masked}
                             </TableCell>
-                            <TableCell className="tabular-nums">{cents(row.total_cents)}</TableCell>
+                            <TableCell className="tabular-nums">
+                                {cents(row.total_cents)}
+                                {row.not_calculated > 0 && ` (sem as contribuições de ${row.not_calculated} nota(s))`}
+                            </TableCell>
                         </TableRow>
                     ))}
                 </TableBody>

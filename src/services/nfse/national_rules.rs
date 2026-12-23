@@ -2,22 +2,27 @@
 //! (#439, ADR 0086). Used by `SefinNacionalProvider` and by the offline fake.
 
 use super::contract::{EmissionCheck, ProviderTexts, SettingsIssue, StateText};
-use super::national_fields::{
-    FIRST_NOTE_DATE, is_outside_simples, is_simples, national_fields, needs_address, sends_ibscbs, usable_iss_rate,
-};
+use super::fee_rules::usable_iss_rate;
+use super::national_fields::{is_outside_simples, is_simples, national_fields, needs_address, sends_ibscbs};
 use super::settings::FirmNfseSettings;
 use super::tax_rates::rates_on;
 use super::tax_rules::usable_reduction_bps;
+use super::tax_start::TaxStart;
 use super::xml::TakerData;
 
 /// `TSNumeroEndereco` and `TSBairro` of the official schema.
 const MAX_SHORT_ADDRESS: usize = 60;
 
-const BEFORE_FIRST_NOTE: &str = "O ActaZ emite notas nacionais só para serviços a partir de 01/01/2027. Emita esta nota no sistema usado até então e registre-a manualmente na fatura.";
+fn before_first_note(start: TaxStart) -> String {
+    format!(
+        "O ActaZ emite notas nacionais só para serviços a partir de {}. Emita esta nota no sistema usado até então e registre-a manualmente na fatura.",
+        start.br()
+    )
+}
 
 // TODO(legal): from 2027 a Simples firm sends cAtvSN and regApIBSCBSSN (NT 009, item 2.4). Release 4 of the layout,
 // which carries both, had no published schema on 2026-12-23. The answer of the firm is stored already.
-const SIMPLES_WAITS: &str = "O ActaZ ainda não emite notas de escritórios do Simples Nacional: o governo não publicou o layout com os campos de IBS e CBS do Simples, obrigatórios a partir de 01/01/2027. Emita no portal da NFS-e e registre a nota manualmente.";
+const SIMPLES_WAITS: &str = "O ActaZ ainda não emite notas de escritórios do Simples Nacional: o governo não publicou o layout com os campos de IBS e CBS do Simples. Emita no portal da NFS-e e registre a nota manualmente.";
 
 pub(super) const NATIONAL_TEXTS: ProviderTexts = ProviderTexts {
     duplicate_document: "A autoridade informou que este identificador já existe. Consulte o resultado para recuperar a nota.",
@@ -51,8 +56,8 @@ pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String>
     if check.resends_stored_request {
         return Vec::new();
     }
-    if check.competence_date < FIRST_NOTE_DATE || check.issue_date < FIRST_NOTE_DATE {
-        return vec![BEFORE_FIRST_NOTE.to_owned()];
+    if !check.start.covers(check.competence_date) || !check.start.covers(check.issue_date) {
+        return vec![before_first_note(check.start)];
     }
     if is_simples(check) {
         return vec![SIMPLES_WAITS.to_owned()];
@@ -92,7 +97,7 @@ fn settings_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
     push_missing(&required, issues);
 }
 
-/// What the split of the fee needs, and the withheld contributions that no longer exist.
+/// What the split of the fee needs, and withheld contributions under the old rule.
 fn fee_split_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
     let settings = check.settings;
     if rates_on(check.competence_date).is_none() {
@@ -104,11 +109,11 @@ fn fee_split_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
     let required = [
         (
             !check.fixed_iss && usable_iss_rate(settings).is_none(),
-            "Informe nas configurações de NFS-e a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.",
+            "Informe na \"Configuração de ISS\" do faturamento a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.",
         ),
         (
             check.withheld.csrf_cents > 0,
-            "Esta fatura tem retenção de PIS, COFINS e CSLL (4,65%). PIS e COFINS acabaram em 31/12/2026, e a nota não pode levar essa retenção. Emita no portal da NFS-e com os valores confirmados pelo seu contador e registre a nota manualmente.",
+            "Esta fatura reteve PIS, COFINS e CSLL juntos (4,65%), pela regra antiga, e a nota só pode levar a CSLL. Emita no portal da NFS-e com os valores confirmados pelo seu contador e registre a nota manualmente.",
         ),
     ];
     push_missing(&required, issues);

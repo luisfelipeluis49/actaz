@@ -416,9 +416,11 @@ fn sample_danfse_view() -> DanfseView {
             ibs_cents: 86,
             iss_cents: 0,
             irrf_cents: 0,
+            csll_cents: 0,
         },
         tax_regime_label: "Não Optante (Lucro Presumido / Real)".to_owned(),
         iss_fixo: false,
         total_taxes: "federais 13,45%, estaduais 0,00%, municipais 2,00%.".to_owned(),
+        invoice_net_cents: None,
     }
 }

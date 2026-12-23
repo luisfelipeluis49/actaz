@@ -12,6 +12,7 @@ mod exports;
 mod receipts;
 mod reports;
 mod retention;
+mod withholding;
 
 async fn setup() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()

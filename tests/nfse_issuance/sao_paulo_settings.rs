@@ -6,6 +6,7 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
+use super::fixtures::set_iss;
 use super::lifecycle_and_http::{TEST_CNPJ, emit_test_invoice_with_opts};
 use super::recheck_high::forget_invoice_iss_rate;
 use super::sao_paulo_flow::{city_firm, sao_paulo_city_settings};
@@ -18,7 +19,7 @@ fn settings_body(changes: Value) -> Value {
         "municipal_registration": "1.234.567-8", "municipality_ibge": IBGE_SAO_PAULO,
         "municipality_convenio": "desconhecido", "op_simp_nac": "1", "reg_esp_trib": "0",
         "municipal_service_code": "03220", "nbs_code": "113011000", "ibscbs_c_ind_op": "030101",
-        "ibscbs_cst": "000", "ibscbs_c_class_trib": "000001", "iss_rate_percent": "2.00",
+        "ibscbs_cst": "000", "ibscbs_c_class_trib": "000001",
         "rps_taxation": "T", "own_pis_rate_percent": "0.65", "own_cofins_rate_percent": "3.00",
         "dps_series": "00001"
     });
@@ -49,7 +50,6 @@ async fn settings_store_the_city_fields_and_refuse_what_the_city_would(app: Appl
     for (field, value) in [
         ("municipal_registration", "123456789"),
         ("municipal_service_code", "171401"),
-        ("iss_rate_percent", "1.00"),
         ("rps_taxation", "I"),
         ("own_pis_rate_percent", "abc"),
         ("own_cofins_rate_percent", "10.00"),
@@ -60,17 +60,24 @@ async fn settings_store_the_city_fields_and_refuse_what_the_city_would(app: Appl
             .await
             .assert_invalid(&[field]);
     }
+    set_iss(fx.firm.id, Some(100), true).await?;
+    app.patch(SETTINGS)
+        .acting_as(&fx.admin)
+        .json(settings_body(json!({})))
+        .await
+        .assert_invalid(&["iss_rate_percent"]);
     Ok(())
 }
 
 #[laravel::test]
 async fn city_limits_do_not_apply_to_the_national_system(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
+    set_iss(fx.firm.id, Some(100), true).await?;
     app.patch(SETTINGS)
         .acting_as(&fx.admin)
         .json(settings_body(json!({
             "op_simp_nac": "3", "reg_ap_trib_sn": "1", "municipal_registration": "123456789",
-            "iss_rate_percent": "1.00", "national_service_code": "171401"
+            "national_service_code": "171401"
         })))
         .await
         .assert_redirect();
@@ -88,11 +95,10 @@ async fn issues_with(
     Ok((preview.provider_code, preview.blocking_issues.join("\n")))
 }
 
-const MISSING_CITY_DATA: [(Change, &str); 9] = [
+const MISSING_CITY_DATA: [(Change, &str); 8] = [
     (|s| s.municipal_registration = None, "Inscrição Municipal"),
     (|s| s.municipal_service_code = None, "código de serviço municipal"),
     (|s| s.nbs_code = None, "código NBS"),
-    (|s| s.iss_rate_bps = None, "alíquota de ISS"),
     (|s| s.rps_taxation = None, "tributação do RPS"),
     (|s| s.own_pis_rate_bps = None, "PIS do escritório"),
     (|s| s.own_cofins_rate_bps = None, "COFINS do escritório"),
@@ -130,6 +136,9 @@ async fn the_firm_decides_the_provider_and_missing_city_data_blocks_the_note(app
         assert_eq!(provider.as_deref(), Some("sao_paulo"));
         assert!(issues.contains(expected), "{expected}: {issues}");
     }
+    set_iss(fx.firm.id, None, false).await?;
+    let (_, issues) = issues_with(&fx, |_| {}).await?;
+    assert!(issues.contains("alíquota de ISS"), "{issues}");
     Ok(())
 }
 

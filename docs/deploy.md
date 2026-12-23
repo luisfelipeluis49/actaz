@@ -38,6 +38,14 @@ workers, and scheduler before running the new binary's migration command. Seed a
 start the new web server, workers, and scheduler. Use a deployment with no rolling overlap. The migration renames
 the privacy acknowledgment column and converts existing triage text to ciphertext in place.
 
+## 2027 tax rules migration (#473)
+
+Schedule downtime for the release containing `2026_12_23_004950_add_tax_rules_from_2027`. This migration drops columns
+read by the previous binary (`invoices.csrf_cumulative_cents`, `firms.iss_retention_bps`, and
+`firm_nfse_settings.iss_rate_bps`), so old and new binaries must **not** serve traffic simultaneously (no rolling
+overlap). Stop the old web server, queue workers, and scheduler before running `./target/release/app migrate --force`
+and `./target/release/app db:seed --force`, then start the new binary.
+
 ## CRM follow-ups job
 
 The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_ups.sweep` job (`SweepFollowUps`, [ADR 0024](adr/0024-crm-follow-ups.md)). It needs the scheduler and a queue worker. No flag or secret is needed. The job is idempotent and only updates `follow_ups` rows. It sends nothing to leads. The migration doesn't backfill: only leads created after the deploy get follow-ups.

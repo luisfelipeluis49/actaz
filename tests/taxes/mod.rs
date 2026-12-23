@@ -46,7 +46,7 @@ async fn fixture() -> laravel::Result<Fixture> {
         .first_or_fail()
         .await?;
     let client = create!(Contact::factory() { firm_id: firm.id, contact_type: "client", status: "active", name: "Cliente Tributos" }).await?;
-    query!("UPDATE contacts SET is_company = true WHERE firm_id = {firm.id} AND id = {client.id}")
+    query!("UPDATE contacts SET is_company = true, is_simples_nacional = false WHERE firm_id = {firm.id} AND id = {client.id}")
         .update()
         .await?;
     let case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(client.id), responsible_user_id: Some(admin.id) }).await?;
@@ -105,12 +105,19 @@ async fn issue_invoice(f: &Fixture, gross_cents: i64, issued_on: &str) -> larave
     )
     .await?;
     let category_id = category(f.firm.id, "honorarios_contratuais").await?;
-    invoicing::emit(f.firm.id, draft, category_id, "2026-12-31", issued_on, f.admin.id).await?;
+    invoicing::emit(f.firm.id, draft, category_id, "2027-12-31", issued_on, f.admin.id).await?;
     let title = query!("SELECT receivable_title_id FROM invoices WHERE firm_id = {f.firm.id} AND id = {draft}")
         .scalar::<i64>()
         .await?
         .expect("fee title");
     Ok((draft, title))
+}
+
+/// An invoice from before #473, with 4.65% of PIS, COFINS and CSLL withheld in one amount.
+async fn issue_old_invoice(f: &Fixture, gross_cents: i64, issued_on: &str) -> laravel::Result<(i64, i64)> {
+    let (invoice, title) = issue_invoice(f, gross_cents, issued_on).await?;
+    crate::common::finance::as_old_invoice(f.firm.id, invoice).await?;
+    Ok((invoice, title))
 }
 
 async fn account(f: &Fixture) -> laravel::Result<i64> {

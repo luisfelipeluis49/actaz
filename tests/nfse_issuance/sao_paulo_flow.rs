@@ -14,8 +14,9 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 
 use crate::common::certs::GeneratedPfx;
+use crate::common::finance::as_old_invoice;
 
-use super::fixtures::{national_fixture, national_settings};
+use super::fixtures::{national_fixture, national_settings, set_iss};
 use super::hardening::insert_stale_doc;
 use super::lifecycle_and_http::{NfseFixture, current_confirmation, enroll_test_certificate, seeded_firm_and_admin};
 use super::recheck_high::emit_company_invoice_for_iss_test;
@@ -35,7 +36,6 @@ pub(super) fn sao_paulo_city_settings(environment: &str) -> UpdateNfseSettingsIn
     settings.municipal_service_code = Some("03220".to_owned());
     settings.nbs_code = Some("113011000".to_owned());
     settings.ibscbs_c_ind_op = Some("030101".to_owned());
-    settings.iss_rate_bps = Some(200);
     settings.rps_taxation = Some("T".to_owned());
     settings.own_pis_rate_bps = Some(65);
     settings.own_cofins_rate_bps = Some(300);
@@ -51,16 +51,17 @@ pub(super) async fn client_of(fx: &NfseFixture) -> laravel::Result<i64> {
     )
 }
 
-/// A firm outside Simples with an emitted invoice to a company, on 22 December 2026.
+/// A firm outside Simples on 22 December 2026, with an invoice to a company from before ActaZ stopped calculating
+/// PIS, COFINS and CSLL for services of 2026.
 pub(super) async fn city_firm(app: &Application, environment: &str) -> laravel::Result<NfseFixture> {
     app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
     let (firm, admin) = seeded_firm_and_admin().await?;
-    db::query!(
-        "UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE, iss_retention_bps = 200 WHERE id = {firm.id}"
-    )
-    .update()
-    .await?;
+    db::query!("UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE WHERE id = {firm.id}")
+        .update()
+        .await?;
+    set_iss(firm.id, Some(200), true).await?;
     let invoice_id = emit_company_invoice_for_iss_test(firm.id, admin.id, "2026-12-01").await?;
+    as_old_invoice(firm.id, invoice_id).await?;
     nfse::save_settings(&firm, &admin, sao_paulo_city_settings(environment)).await?;
     let cert_id = enroll_test_certificate(&firm, &admin).await?;
     let fx = NfseFixture {

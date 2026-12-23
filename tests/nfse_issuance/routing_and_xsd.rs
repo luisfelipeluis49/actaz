@@ -216,7 +216,8 @@ fn assert_dps_valid_xsd(cert: &LoadedA1Certificate) {
             xml.contains(&format!("<tpRetISSQN>{withheld}</tpRetISSQN></tribMun>")),
             "{xml}"
         );
-        assert!(xml.contains("<tribFed><vRetIRRF>150.00</vRetIRRF></tribFed>"), "{xml}");
+        let federal = "<piscofins><CST>00</CST><tpRetPisCofins>8</tpRetPisCofins></piscofins><vRetIRRF>150.00</vRetIRRF><vRetCSLL>100.00</vRetCSLL>";
+        assert!(xml.contains(&format!("<tribFed>{federal}</tribFed>")), "{xml}");
         let codes = format!("<CST>{cst}</CST><cClassTrib>{class}</cClassTrib><gIBSCBS></gIBSCBS>");
         assert!(!xml.contains("<pAliq>") && xml.contains(&codes), "{xml}");
         let signed = sign_xml_enveloped(cert, &xml, &id, XmlSignatureAlgorithm::RsaSha256).expect("sign");
@@ -273,10 +274,12 @@ fn cancelled_test_note() -> DanfseView {
             ibs_cents: 62,
             iss_cents: 4_674,
             irrf_cents: 1_500,
+            csll_cents: 0,
         },
         tax_regime_label: "Não Optante (Lucro Presumido / Real)".to_owned(),
         iss_fixo: false,
         total_taxes: "federais 13,45%, estaduais 0,00%, municipais 2,00%.".to_owned(),
+        invoice_net_cents: None,
     }
 }
 
@@ -338,6 +341,7 @@ fn sample_dps(dps_id: &str, reg_esp_trib: &str) -> DpsPayload {
         service_cents: 934_730,
         iss_retained: true,
         irrf_cents: 15_000,
+        csll_cents: 10_000,
         approximate: ApproximateTaxes {
             federal_bps: 1_345,
             state_bps: 0,

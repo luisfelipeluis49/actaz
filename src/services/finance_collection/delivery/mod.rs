@@ -72,6 +72,7 @@ pub(super) struct ValidatedRow {
     pub contact_email: Option<String>,
     pub contact_phone: Option<String>,
     pub contact_timezone: String,
+    pub contributions_not_calculated: bool,
 }
 
 pub(super) enum PrecheckOutcome {
@@ -276,6 +277,7 @@ struct LockedSnapshot {
     contact_email: Option<String>,
     contact_phone: Option<String>,
     contact_timezone: Option<String>,
+    contributions_not_calculated: bool,
 }
 
 /// Locks firm, title, and outbox row and re-verifies claim ownership and every pre-send invariant.
@@ -383,7 +385,8 @@ async fn fetch_locked_snapshot_tx(
                 ), 0))::bigint AS outstanding_cents,
                 l.contact_id AS linked_contact_id, c.contact_type,
                 (c.anonymized_at IS NOT NULL) AS contact_anonymized,
-                c.email AS contact_email, c.phone AS contact_phone, c.timezone AS contact_timezone
+                c.email AS contact_email, c.phone AS contact_phone, c.timezone AS contact_timezone,
+                EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id = t.firm_id AND i.receivable_title_id = t.id AND NOT i.contributions_calculated) AS contributions_not_calculated
          FROM collection_outbox o
          JOIN collection_reminders r ON r.firm_id = o.firm_id AND r.id = o.reminder_id
          JOIN firms f ON f.id = o.firm_id
@@ -441,6 +444,7 @@ fn to_validated(claimed: &ClaimedOutbox, snap: LockedSnapshot, tz: &str) -> Vali
         contact_email: snap.contact_email,
         contact_phone: snap.contact_phone,
         contact_timezone: tz.to_string(),
+        contributions_not_calculated: snap.contributions_not_calculated,
     }
 }
 

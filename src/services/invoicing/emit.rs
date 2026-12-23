@@ -4,8 +4,8 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::{
-    Withholding, audit_tx, case_visible_to_tx, field_error, lock_firm, member_id, month_ref, valid_date,
-    withholding_for,
+    TaxedFee, Withholding, audit_tx, case_visible_to_tx, field_error, lock_firm, member_id, month_ref,
+    payer_public_body_tx, valid_date, withholding_for,
 };
 
 pub async fn emit(
@@ -48,6 +48,7 @@ struct Emission {
     created_by: i64,
     client_contact_id: i64,
     competence_month: String,
+    public_body_payer: bool,
 }
 
 /// Amounts stored on the issued invoice.
@@ -57,6 +58,7 @@ struct Amounts {
     fee_net: i64,
     total_due: i64,
     tax: Withholding,
+    public_body_payer: bool,
 }
 
 pub async fn emit_in_transaction(
@@ -77,6 +79,7 @@ pub async fn emit_in_transaction(
         created_by,
         client_contact_id: invoice.0,
         competence_month: invoice.1,
+        public_body_payer: invoice.2,
     };
     emission.lock_rows_tx(tx).await?;
     emission.ensure_visible_tx(tx).await?;
@@ -280,7 +283,7 @@ impl Emission {
         Ok(())
     }
 
-    /// Computes the withholding under the monthly CSRF lock and the amounts to receive.
+    /// Computes the withholding and the amounts to receive.
     async fn amounts_tx(
         &self,
         tx: &mut Transaction<'_>,
@@ -288,17 +291,22 @@ impl Emission {
         expense_total: i64,
         issued_on: &str,
     ) -> laravel::Result<Amounts> {
-        let (firm_id, client) = (self.firm_id, self.client_contact_id);
-        tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-            .bind(format!("actaz.invoice.csrf:{firm_id}:{client}:{}", &issued_on[..7]))
-            .statement()
-            .await?;
-        let tax = withholding_for(tx, firm_id, client, gross, issued_on).await?;
-        let withheld = tax
-            .irrf_cents
-            .saturating_add(tax.csrf_cents)
-            .saturating_add(tax.iss_cents);
-        let fee_net = gross.checked_sub(withheld).ok_or_else(|| laravel::abort(422))?;
+        let fee = TaxedFee {
+            firm_id: self.firm_id,
+            client_contact_id: self.client_contact_id,
+            gross_cents: gross,
+            competence_month: &self.competence_month,
+            issued_on,
+            public_body_payer: self.public_body_payer,
+        };
+        let tax = withholding_for(tx, &fee)
+            .await?
+            .map_err(|missing| field_error("iss_settings", &missing))?;
+        let public_body_payer =
+            payer_public_body_tx(tx, self.firm_id, self.client_contact_id, self.public_body_payer).await?;
+        let fee_net = gross
+            .checked_sub(tax.total_cents())
+            .ok_or_else(|| laravel::abort(422))?;
         let total_due = fee_net.checked_add(expense_total).ok_or_else(|| laravel::abort(422))?;
         if total_due <= 0 {
             return Err(field_error(
@@ -312,6 +320,7 @@ impl Emission {
             fee_net,
             total_due,
             tax,
+            public_body_payer,
         })
     }
 
@@ -416,11 +425,11 @@ impl Emission {
             .statement()
             .await?;
         tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
-                gross_cents=$5,expense_cents=$6,irrf_cents=$7,csrf_cents=$8,iss_cents=$9,net_cents=$10,csrf_cumulative_cents=$11,
-                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16
+                gross_cents=$5,expense_cents=$6,irrf_cents=$7,csll_cents=$8,iss_cents=$9,net_cents=$10,contributions_calculated=$11,
+                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16,public_body_payer=$17
                 WHERE firm_id=$14 AND id=$15")
-                .bind(number).bind(issued_on).bind(due_on).bind(enc).bind(amounts.gross).bind(amounts.expense_total).bind(tax.irrf_cents).bind(tax.csrf_cents).bind(tax.iss_cents)
-                .bind(amounts.total_due).bind(tax.csrf_cumulative_cents).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).update().await?;
+                .bind(number).bind(issued_on).bind(due_on).bind(enc).bind(amounts.gross).bind(amounts.expense_total).bind(tax.irrf_cents).bind(tax.csll_cents).bind(tax.iss_cents)
+                .bind(amounts.total_due).bind(tax.contributions_calculated).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).bind(amounts.public_body_payer).update().await?;
         Ok(())
     }
 

@@ -38,6 +38,7 @@ function emitPayload(preview: NfsePreview, purchase: NfsePurchase) {
         service_gross_cents: preview.service_gross_cents,
         iss_cents: preview.iss_cents,
         irrf_cents: preview.irrf_cents,
+        csll_cents: preview.csll_cents,
         csrf_cents: preview.csrf_cents,
         taker_digest: preview.taker_digest,
         ...answer,

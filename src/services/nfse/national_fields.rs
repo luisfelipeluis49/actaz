@@ -6,17 +6,9 @@ use crate::models::deadline_workflow::invalid;
 
 use super::client_details::ClientAddress;
 use super::contract::{ClientQuestions, EmissionCheck};
-use super::fee_split::{FeeSplit, SplitRules, split_fee};
-use super::settings::FirmNfseSettings;
-use super::tax_rates::rates_on;
-use super::tax_rules::usable_reduction_bps;
+use super::fee_rules::FeeFacts;
+use super::fee_split::{FeeSplit, split_fee};
 use super::xml::{TakerData, is_access_key};
-
-/// ActaZ issues national notes only from this day on, under the definitive IBS/CBS rules (LC 214/2025, arts. 344-348).
-pub(super) const FIRST_NOTE_DATE: &str = "2027-01-01";
-
-/// Highest ISS rate the national system applies (E1300), in basis points.
-const MAX_ISS_RATE_BPS: i32 = 500;
 
 /// Approximate total taxes per government (Lei 12.741/2012), in basis points: `pTotTribFed`, `pTotTribEst` and
 /// `pTotTribMun`.
@@ -120,26 +112,22 @@ pub(super) fn sends_ibscbs(check: &EmissionCheck<'_>) -> bool {
     is_outside_simples(check) && check.settings.ibscbs_classification().is_some()
 }
 
-/// The city's rate as the split can use it.
-pub(super) fn usable_iss_rate(settings: &FirmNfseSettings) -> Option<i32> {
-    settings.iss_rate_bps.filter(|bps| (1..=MAX_ISS_RATE_BPS).contains(bps))
+pub(super) fn fee_facts<'a>(check: &EmissionCheck<'a>) -> FeeFacts<'a> {
+    FeeFacts {
+        settings: check.settings,
+        fixed_iss: check.fixed_iss,
+        public_level: public_body_level(check),
+        competence_date: check.competence_date,
+        start: check.start,
+    }
 }
 
 /// The fee of the invoice as service value, CBS and IBS. The refusals ask for what is missing.
 pub(super) fn national_split(check: &EmissionCheck<'_>) -> Option<FeeSplit> {
-    if !is_outside_simples(check) || check.competence_date < FIRST_NOTE_DATE {
+    if !is_outside_simples(check) || !check.start.covers(check.competence_date) {
         return None;
     }
-    let iss_rate_bps = match check.fixed_iss {
-        true => None,
-        false => Some(usable_iss_rate(check.settings)?),
-    };
-    let rules = SplitRules {
-        rates: rates_on(check.competence_date)?,
-        iss_rate_bps,
-        reduction_bps: usable_reduction_bps(check.settings)?,
-        public_level: public_body_level(check),
-    };
+    let rules = fee_facts(check).split_rules().ok()?;
     Some(split_fee(check.service_gross_cents, &rules))
 }
 

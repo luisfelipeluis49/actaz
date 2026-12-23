@@ -6,7 +6,7 @@ use app::services::nfse::{
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use super::fixtures::{COMPETENCE, SERVICE_CENTS, confirm_from_preview, national_fixture, national_settings};
+use super::fixtures::{COMPETENCE, SERVICE_CENTS, confirm_from_preview, national_fixture, set_iss};
 use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, TEST_CNPJ, emit_test_invoice_with_opts};
 
 /// A note whose taxes the national system calculated.
@@ -62,9 +62,7 @@ async fn a_total_that_was_not_announced_is_shown_while_the_note_is_valid(app: Ap
 #[laravel::test]
 async fn an_announced_missing_cent_is_no_difference(app: Application) -> laravel::Result<()> {
     let fx = national_fixture(&app).await?;
-    let mut settings = national_settings();
-    settings.iss_rate_bps = Some(300);
-    nfse::save_settings(&fx.firm, &fx.admin, settings).await?;
+    set_iss(fx.firm.id, Some(300), false).await?;
     let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     let split = shown.fee_split.expect("split");
     assert_eq!(

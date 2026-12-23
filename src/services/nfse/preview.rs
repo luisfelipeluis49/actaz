@@ -24,6 +24,7 @@ use super::provider::{NfseProvider, TestModeCapability};
 use super::routing::ProviderRoute;
 use super::settings::{FirmNfseSettings, get_settings};
 use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
+use super::tax_start::{TaxStart, tax_start};
 use super::xml::TakerData;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -56,12 +57,8 @@ pub struct NfsePreview {
     pub taker_document_kind: Option<String>,
     pub taker_document_masked: Option<String>,
     pub taker_digest: String,
-    pub service_gross_cents: String,
-    pub expense_excluded_cents: String,
-    pub iss_cents: String,
-    pub irrf_cents: String,
-    pub csrf_cents: String,
-    pub net_cents: String,
+    #[serde(flatten)]
+    pub amounts: PreviewAmounts,
     /// The fee as service value, CBS and IBS, when the provider's note states them apart.
     pub fee_split: Option<FeeSplitView>,
     /// Values the provider computes or sends on its own, shown before the human confirms.
@@ -69,8 +66,40 @@ pub struct NfsePreview {
     /// Stored client details, present only when the provider asks for them.
     pub client_details: Option<ClientDetails>,
     pub client_questions: ClientQuestions,
+    /// True when the draft checkbox is ticked or the client's stored `public_body_level` names a government.
+    pub public_body_payer: bool,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
+}
+
+/// What the invoice asks for and what the client withholds, in cents.
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewAmounts {
+    pub service_gross_cents: String,
+    pub expense_excluded_cents: String,
+    pub iss_cents: String,
+    pub irrf_cents: String,
+    pub csll_cents: String,
+    pub csrf_cents: String,
+    pub net_cents: String,
+    /// `false` when `csll_cents` is zero only because the invoice is older than the rules ActaZ knows.
+    pub contributions_calculated: bool,
+}
+
+impl From<&InvoiceForNfse> for PreviewAmounts {
+    fn from(inv: &InvoiceForNfse) -> Self {
+        let withheld_cents = inv.irrf_cents + inv.csll_cents + inv.csrf_cents + inv.iss_cents;
+        Self {
+            service_gross_cents: inv.gross_cents.to_string(),
+            expense_excluded_cents: inv.expense_cents.to_string(),
+            iss_cents: inv.iss_cents.to_string(),
+            irrf_cents: inv.irrf_cents.to_string(),
+            csll_cents: inv.csll_cents.to_string(),
+            csrf_cents: inv.csrf_cents.to_string(),
+            net_cents: (inv.gross_cents - withheld_cents).to_string(),
+            contributions_calculated: inv.contributions_calculated,
+        }
+    }
 }
 
 /// `FeeSplit` for the screen, in cents.
@@ -108,10 +137,13 @@ pub(crate) struct InvoiceForNfse {
     pub gross_cents: i64,
     pub expense_cents: i64,
     pub irrf_cents: i64,
+    pub csll_cents: i64,
     pub csrf_cents: i64,
     pub iss_cents: i64,
     /// Rate the invoice was issued with; `None` for an older invoice or one without withheld ISS.
     pub iss_rate_bps: Option<i32>,
+    /// `false` when ActaZ did not calculate the withheld PIS, COFINS and CSLL of this invoice.
+    pub contributions_calculated: bool,
     pub has_recorded_nsfe: bool,
     pub client_name: String,
     pub client_email: Option<String>,
@@ -119,7 +151,6 @@ pub(crate) struct InvoiceForNfse {
     pub firm_legal_form: String,
     pub firm_tax_regime: String,
     pub firm_iss_fixo: bool,
-    pub firm_iss_retention_bps: i32,
 }
 
 /// Builds the full tax-field preview shown to a human before issuing an NFS-e.
@@ -143,13 +174,14 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     let provider = route
         .provider()
         .and_then(|kind| super::resolve_provider_instance(firm_id, kind));
-    let mut blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
-    blocking.extend(second_note_risk(firm_id, invoice_id, &settings.environment).await?);
     let (description, now) = (resolved_service_description(&inv), current_sao_paulo_iso());
+    let dates = (now.as_str(), tax_start().await?);
     let check = EmissionCheck {
         resends_stored_request: is_resend && !stale_prepared,
-        ..emission_check(&inv, &settings, taker.as_ref(), &description, &now)
+        ..emission_check(&inv, &settings, taker.as_ref(), &description, dates)
     };
+    let mut blocking = collect_blocking_issues(&inv, &check, &route, cert.as_ref(), doc_for_guard);
+    blocking.extend(second_note_risk(firm_id, invoice_id, &settings.environment).await?);
     if let Some(provider) = provider.as_deref() {
         blocking.extend(provider.emission_issues(&check));
     }
@@ -180,19 +212,24 @@ pub(super) fn emission_check<'a>(
     settings: &'a FirmNfseSettings,
     taker: Option<&'a TakerData>,
     description: &'a str,
-    now_iso: &'a str,
+    (now_iso, start): (&'a str, TaxStart),
 ) -> EmissionCheck<'a> {
     EmissionCheck {
         settings,
         taker,
         competence_date: inv.competence_month.get(..10).unwrap_or_default(),
         issue_date: now_iso.get(..10).unwrap_or_default(),
-        public_body_payer: inv.public_body_payer || taker.is_some_and(|taker| taker.public_level().is_some()),
+        start,
+        public_body_payer: crate::services::invoicing::is_public_body_payer(
+            inv.public_body_payer,
+            taker.and_then(TakerData::public_level),
+        ),
         service_description: description,
         service_gross_cents: inv.gross_cents,
         withheld: WithheldTaxes {
             iss_cents: inv.iss_cents,
             irrf_cents: inv.irrf_cents,
+            csll_cents: inv.csll_cents,
             csrf_cents: inv.csrf_cents,
         },
         fixed_iss: inv.firm_iss_fixo || settings.reg_esp_trib == "6",
@@ -227,12 +264,10 @@ fn assemble_preview(
     preview.taker_document_kind = taker_kind;
     preview.taker_document_masked = taker_masked;
     preview.taker_digest = compute_taker_digest(&inv.client_name, taker)?;
-    preview.service_gross_cents = inv.gross_cents.to_string();
-    preview.expense_excluded_cents = inv.expense_cents.to_string();
-    preview.iss_cents = inv.iss_cents.to_string();
-    preview.irrf_cents = inv.irrf_cents.to_string();
-    preview.csrf_cents = inv.csrf_cents.to_string();
-    preview.net_cents = (inv.gross_cents - inv.irrf_cents - inv.csrf_cents - inv.iss_cents).to_string();
+    preview.public_body_payer = crate::services::invoicing::is_public_body_payer(
+        inv.public_body_payer,
+        taker.and_then(TakerData::public_level),
+    );
     Ok(preview)
 }
 
@@ -262,16 +297,12 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         taker_document_kind: None,
         taker_document_masked: None,
         taker_digest: String::new(),
-        service_gross_cents: String::new(),
-        expense_excluded_cents: String::new(),
-        iss_cents: String::new(),
-        irrf_cents: String::new(),
-        csrf_cents: String::new(),
-        net_cents: String::new(),
+        amounts: inv.into(),
         fee_split: None,
         provider_lines: Vec::new(),
         client_details: None,
         client_questions: ClientQuestions::default(),
+        public_body_payer: false,
         can_issue: false,
         blocking_issues: Vec::new(),
     }
@@ -290,11 +321,11 @@ pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> la
         "SELECT i.id, i.client_contact_id, i.status, i.invoice_number,
                 i.competence_month::text AS competence_month,
                 i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
-                i.irrf_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps,
+                i.irrf_cents, i.csll_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps, i.contributions_calculated,
                 (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
                 c.name AS client_name, c.email AS client_email,
                 f.name AS firm_name, f.legal_form AS firm_legal_form, f.tax_regime AS firm_tax_regime,
-                f.iss_fixo AS firm_iss_fixo, f.iss_retention_bps AS firm_iss_retention_bps
+                f.iss_fixo AS firm_iss_fixo
          FROM invoices i
          JOIN contacts c ON c.firm_id = i.firm_id AND c.id = i.client_contact_id
          JOIN firms f ON f.id = i.firm_id
@@ -348,12 +379,12 @@ pub(crate) fn resolved_service_description(inv: &InvoiceForNfse) -> String {
 
 fn collect_blocking_issues(
     inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
+    check: &EmissionCheck<'_>,
     route: &ProviderRoute,
     cert: Option<&FirmCertificateSummary>,
-    taker: Option<&TakerData>,
     doc: Option<&NfseDocumentSummary>,
 ) -> Vec<String> {
+    let settings = check.settings;
     let mut issues = Vec::new();
     if let ProviderRoute::Unsupported { reason } = route {
         issues.push(reason.clone());
@@ -371,9 +402,9 @@ fn collect_blocking_issues(
         );
     }
     check_required_firm_fields(settings, &mut issues);
-    collect_tax_consistency_issues(inv, settings, &mut issues);
+    collect_tax_consistency_issues(inv, check, &mut issues);
     collect_competence_issues(inv, &mut issues);
-    check_cert_taker_and_doc(cert, taker, doc, &mut issues);
+    check_cert_taker_and_doc(cert, check.taker, doc, &mut issues);
     issues
 }
 

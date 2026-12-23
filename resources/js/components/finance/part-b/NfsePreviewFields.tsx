@@ -5,11 +5,13 @@ import { money, type NfseFeeSplit, type NfsePreview } from './invoicing-types';
 
 const t = text.nfse;
 
-function AmountRow({ label, cents, total }: { label: string; cents: string; total?: boolean }) {
+function AmountRow({ label, cents, total }: { label: string; cents: string | null; total?: boolean }) {
     return (
         <div className={cn('flex justify-between gap-4', total && 'border-t border-border pt-1 font-semibold')}>
             <dt>{label}</dt>
-            <dd className="whitespace-nowrap tabular-nums">{money(cents)}</dd>
+            <dd className="whitespace-nowrap tabular-nums">
+                {cents === null ? text.withholdingPreview.notCalculated : money(cents)}
+            </dd>
         </div>
     );
 }
@@ -22,7 +24,11 @@ export function PreviewAmounts({ preview }: { preview: NfsePreview }) {
                 <AmountRow label={t.amounts.expenses} cents={preview.expense_excluded_cents} />
                 <AmountRow label={t.amounts.iss} cents={preview.iss_cents} />
                 <AmountRow label={t.amounts.irrf} cents={preview.irrf_cents} />
-                <AmountRow label={t.amounts.csrf} cents={preview.csrf_cents} />
+                <AmountRow
+                    label={t.amounts.csll}
+                    cents={preview.contributions_calculated ? preview.csll_cents : null}
+                />
+                {preview.csrf_cents !== '0' && <AmountRow label={t.amounts.csrf} cents={preview.csrf_cents} />}
                 <AmountRow label={t.amounts.net} cents={preview.net_cents} total />
             </dl>
         </section>
@@ -30,7 +36,7 @@ export function PreviewAmounts({ preview }: { preview: NfsePreview }) {
 }
 
 /** Always in sight, because the owner of the fee must see what the taxes take from it. */
-export function PreviewFeeSplit({ split }: { split: NfseFeeSplit }) {
+export function PreviewFeeSplit({ split, invoiceNet }: { split: NfseFeeSplit; invoiceNet: string }) {
     const { title, service, cbs, ibs, total, included, shortfall } = nfseTaxText.split;
     return (
         <section aria-label={title} data-nfse="split" className="grid gap-2 border-t border-border pt-4 text-sm">
@@ -42,7 +48,7 @@ export function PreviewFeeSplit({ split }: { split: NfseFeeSplit }) {
                 <AmountRow label={total} cents={split.total_cents} total />
             </dl>
             <p className="text-foreground-muted">{included}</p>
-            {split.shortfall_cents !== '0' && <p>{shortfall(money(split.shortfall_cents))}</p>}
+            {split.shortfall_cents !== '0' && <p>{shortfall(money(split.shortfall_cents), money(invoiceNet))}</p>}
         </section>
     );
 }

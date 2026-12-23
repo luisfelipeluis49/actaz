@@ -30,6 +30,8 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let is_admin = FirmPolicy::manage_site_identity(&user, &ctx.firm).await;
     let categories = finance::categories(ctx.firm.id).await?;
     let fiscal = load_firm_fiscal(ctx.firm.id).await?;
+    let iss = invoicing::iss_settings(ctx.firm.id).await?;
+    let iss_options = invoicing::iss_rate_options(ctx.firm.id).await?;
     let nfse_bundle = load_nfse_props(&ctx.firm, &fiscal.0).await?;
     let notice = nfse::fee_tax_notice(ctx.firm.id).await?;
     let now = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
@@ -38,7 +40,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
         "Erp/Finance/Invoicing",
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
         invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
-        today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3,
+        today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,iss_rate_options=>iss_options,
         nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,fee_tax_notice=>notice},
     )
     .without_ssr()
@@ -55,9 +57,9 @@ struct NfsePageProps {
     test_documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
 }
 
-async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String, i32, bool)> {
-    db::query!("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id={firm_id}")
-        .select_one_as::<(String, String, i32, bool)>()
+async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String)> {
+    db::query!("SELECT legal_form,tax_regime FROM firms WHERE id={firm_id}")
+        .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))
 }
@@ -200,10 +202,10 @@ pub(super) async fn export_csv(
     crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let (invoices, _) = filtered_invoices(ctx.firm.id, &request).await?;
     let row_count = invoices.len();
-    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe".to_owned()];
+    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe".to_owned()];
     for invoice in invoices {
         csv.push(format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             crate::services::timesheets::csv_cell(invoice.invoice_number.as_deref().unwrap_or("Rascunho")),
             crate::services::timesheets::csv_cell(&invoice.client_name),
             crate::services::timesheets::csv_cell(&invoice.status),
@@ -213,6 +215,7 @@ pub(super) async fn export_csv(
             invoice.gross_cents,
             invoice.expense_cents,
             invoice.irrf_cents,
+            invoice.csll_cents.unwrap_or_default(),
             invoice.csrf_cents,
             invoice.iss_cents,
             invoice.net_cents,

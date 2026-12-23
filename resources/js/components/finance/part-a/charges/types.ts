@@ -21,6 +21,7 @@ export type ChargeableTitle = {
     status: string;
     contact_id: number | null;
     contact_name: string | null;
+    contributions_not_calculated?: boolean;
 };
 export type Charge = {
     id: number;
@@ -32,6 +33,7 @@ export type Charge = {
     generic_description: string;
     payment_payload: string | null;
     payment_line: string | null;
+    contributions_not_calculated?: boolean;
 };
 export type InboxError = { id: number; kind: string; error_code: string | null; attempts: number; received_at: string };
 

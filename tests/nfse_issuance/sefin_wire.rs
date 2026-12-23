@@ -52,6 +52,18 @@ fn national_fields() -> NationalFields {
     }
 }
 
+fn sample_taker() -> TakerData {
+    TakerData {
+        document_kind: "cnpj".to_owned(),
+        document_digits: "99999999000191".to_owned(),
+        name: "Cliente Modelo Ltda".to_owned(),
+        email: Some("financeiro@cliente.test".to_owned()),
+        address: None,
+        personal_use: None,
+        public_body_level: None,
+    }
+}
+
 fn sample_emission_payload() -> NfseEmissionPayload {
     NfseEmissionPayload {
         environment: NfseEnvironment::Homologacao,
@@ -64,15 +76,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         municipal_registration: Some("12345678".to_owned()),
         op_simp_nac: "1".to_owned(),
         reg_esp_trib: "0".to_owned(),
-        taker: Some(TakerData {
-            document_kind: "cnpj".to_owned(),
-            document_digits: "99999999000191".to_owned(),
-            name: "Cliente Modelo Ltda".to_owned(),
-            email: Some("financeiro@cliente.test".to_owned()),
-            address: None,
-            personal_use: None,
-            public_body_level: None,
-        }),
+        taker: Some(sample_taker()),
         national_service_code: Some("171401".to_owned()),
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),
@@ -87,6 +91,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         iss_retained: false,
         iss_rate_bps: None,
         irrf_cents: 0,
+        csll_cents: 0,
         csrf_cents: 0,
         municipal_tax: Default::default(),
         national: national_fields(),

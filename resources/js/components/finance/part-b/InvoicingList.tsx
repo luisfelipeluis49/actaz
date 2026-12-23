@@ -21,6 +21,7 @@ import {
 import { DraftEditor } from './DraftEditor';
 import { InvoiceFilterBar, isFiltered } from './InvoiceFilterBar';
 import {
+    ClientSimplesForm,
     EmitForm,
     IssuedActions,
     isActiveProductionNfse,
@@ -98,6 +99,12 @@ function DraftActions({ invoice, props }: ActionsProps) {
                 canAddManual={props.canAddManual}
             />
             {preview ? <WithholdingPreviewBox preview={preview} /> : null}
+            {invoice.client_is_company && !preview?.public_body_payer && (
+                <ClientSimplesForm
+                    clientId={invoice.client_contact_id}
+                    value={invoice.client_is_simples_nacional ?? null}
+                />
+            )}
             <EmitForm
                 invoiceId={invoice.id}
                 categories={props.categories}
@@ -217,7 +224,14 @@ function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListPr
             </TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.gross_cents)}</TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.expense_cents)}</TableCell>
-            <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.net_cents)}</TableCell>
+            <TableCell className="whitespace-nowrap tabular-nums">
+                <p>{money(invoice.net_cents)}</p>
+                {invoice.csll_cents === null && (
+                    <p className="mt-0.5 whitespace-normal text-xs text-warning-emphasis">
+                        {text.contributionsNotCalculatedShort}
+                    </p>
+                )}
+            </TableCell>
             <TableCell className="min-w-72">
                 <InvoiceActions invoice={invoice} props={props} />
             </TableCell>

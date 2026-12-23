@@ -6,6 +6,9 @@ export type Withholding = {
     payer_document_masked: string;
     invoice_number: string;
     irrf_cents: string;
+    /** `null` when it was not calculated. */
+    csll_cents: string | null;
+    /** PIS, COFINS and CSLL in one amount, only on old invoices. */
     csrf_cents: string;
     iss_cents: string;
     total_cents: string;
@@ -16,6 +19,8 @@ export type WithholdingTotal = {
     payer_id: number;
     payer_document_masked: string;
     total_cents: string;
+    /** Invoices whose PIS, COFINS and CSLL were not calculated. */
+    not_calculated: number;
 };
 export type Autonomo = { month: string; payer_type: string; direction: string; total_cents: string };
 export type Book = { category_code: string; category_name: string; direction: string; total_cents: string };

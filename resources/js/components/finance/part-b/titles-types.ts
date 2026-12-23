@@ -22,6 +22,7 @@ export type FinanceTitle = {
     contact_email_available: boolean;
     contact_phone_available: boolean;
     case_reference: string | null;
+    contributions_not_calculated?: boolean;
 };
 export type ChargeConfig = {
     title_id: number;

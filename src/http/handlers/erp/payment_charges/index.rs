@@ -31,6 +31,7 @@ struct ChargeableTitle {
     status: String,
     contact_id: Option<i64>,
     contact_name: Option<String>,
+    contributions_not_calculated: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -108,6 +109,7 @@ async fn chargeable_titles(user: &User, firm_id: i64) -> laravel::Result<Vec<Cha
             status: title.status,
             contact_id: title.contact_id,
             contact_name: title.contact_name,
+            contributions_not_calculated: title.contributions_not_calculated,
         });
     }
     Ok(titles)

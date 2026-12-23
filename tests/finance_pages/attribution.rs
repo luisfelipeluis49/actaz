@@ -39,8 +39,8 @@ async fn an_invoices_expense_title_counts_for_the_expenses_case(app: Application
         cents(&rows.iter().find(|row| row["case_id"] == case_id).expect("row")["figures"]["invoiced_cents"])
     };
     assert_eq!(invoiced(&after, books.case_b) - invoiced(&before, books.case_b), 3_000);
-    // R$ 500,00 of fees: CSRF (R$ 23,25) is withheld and IRRF (R$ 7,50) is under the minimum.
-    assert_eq!(invoiced(&after, books.case_c) - invoiced(&before, books.case_c), 47_675);
+    // R$ 500,00 of fees: IRRF (R$ 7,50) and CSLL (R$ 5,00) are under the minimum.
+    assert_eq!(invoiced(&after, books.case_c) - invoiced(&before, books.case_c), 50_000);
     assert_eq!(after["unassigned"], before["unassigned"]);
     Ok(())
 }

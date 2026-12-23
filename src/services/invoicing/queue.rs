@@ -93,10 +93,12 @@ fn compare_expense_rows(left: &ExpenseQueueRow, right: &ExpenseQueueRow) -> std:
 
 pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
     db::query!(
-        "SELECT i.id,i.client_contact_id,c.name AS client_name,i.status,i.invoice_number,i.issued_on::text AS issued_on,
+        "SELECT i.id,i.client_contact_id,c.name AS client_name,c.is_company AS client_is_company,
+         c.is_simples_nacional AS client_is_simples_nacional,i.status,i.invoice_number,i.issued_on::text AS issued_on,
          i.due_on::text AS due_on,i.competence_month::text AS competence_month,i.gross_cents::text AS gross_cents,
          i.expense_cents::text AS expense_cents,
-         i.irrf_cents::text AS irrf_cents,i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
+         i.irrf_cents::text AS irrf_cents,CASE WHEN i.contributions_calculated THEN i.csll_cents::text END AS csll_cents,
+         i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
          i.net_cents::text AS net_cents,i.nsfe_number,i.nsfe_issued_on::text AS nsfe_issued_on,i.nsfe_xml_encrypted IS NOT NULL AS has_nsfe_xml
          ,(i.free_text_encrypted IS NOT NULL OR EXISTS (
              SELECT 1 FROM invoice_items ii WHERE ii.firm_id=i.firm_id AND ii.invoice_id=i.id AND ii.kind='manual'

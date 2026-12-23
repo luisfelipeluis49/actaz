@@ -48,6 +48,7 @@ struct ChargeTitle {
     competence_month: String,
     contact_id: i64,
     contact_name: String,
+    contributions_not_calculated: bool,
 }
 
 /// The title's late-payment terms, snapshotted on the charge.
@@ -150,8 +151,13 @@ async fn load_draft_tx<'a>(
             "O valor deve ser positivo e não pode exceder o saldo do título.",
         );
     }
+    let suffix = if title.contributions_not_calculated {
+        " — Retenção de PIS/COFINS/CSLL não calculada"
+    } else {
+        ""
+    };
     let description = format!(
-        "Honorários advocatícios — Título nº {} — Ref. {}/{}",
+        "Honorários advocatícios — Título nº {} — Ref. {}/{}{suffix}",
         request.title_id,
         &title.competence_month[5..7],
         &title.competence_month[0..4]
@@ -167,15 +173,25 @@ async fn load_draft_tx<'a>(
     })
 }
 
+type TitleRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    bool,
+);
+
 /// Loads and locks the title; it must be an open receivable linked to a client contact.
 async fn load_chargeable_title_tx(
     tx: &mut Transaction<'_>,
     request: &ChargeRequest<'_>,
     connection: &Connection,
 ) -> laravel::Result<ChargeTitle> {
-    let (firm_id, title_id) = (request.firm_id, request.title_id);
-    let title = tx.query("SELECT t.amount_cents,t.status,t.kind,t.due_on::text,t.competence_month::text,l.contact_id,c.name,c.contact_type FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id WHERE t.firm_id=$1 AND t.id=$2 FOR UPDATE OF t")
-        .bind(firm_id).bind(title_id).select_one_as::<(i64,String,String,String,String,Option<i64>,Option<String>,Option<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
+    let title = fetch_title_for_charge_tx(tx, request.firm_id, request.title_id).await?;
     if title.2 != "receber" || !matches!(title.1.as_str(), "aberto" | "parcial") {
         return validation_error(
             "title_id",
@@ -200,7 +216,22 @@ async fn load_chargeable_title_tx(
         competence_month: title.4,
         contact_id,
         contact_name,
+        contributions_not_calculated: title.8,
     })
+}
+
+async fn fetch_title_for_charge_tx(tx: &mut Transaction<'_>, firm_id: i64, title_id: i64) -> laravel::Result<TitleRow> {
+    tx.query(
+        "SELECT t.amount_cents,t.status,t.kind,t.due_on::text,t.competence_month::text,l.contact_id,c.name,c.contact_type,
+         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND NOT i.contributions_calculated)
+         FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+         LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id WHERE t.firm_id=$1 AND t.id=$2 FOR UPDATE OF t",
+    )
+    .bind(firm_id)
+    .bind(title_id)
+    .select_one_as::<TitleRow>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))
 }
 
 async fn ensure_boleto_released_tx(

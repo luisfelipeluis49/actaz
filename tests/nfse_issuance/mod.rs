@@ -5,6 +5,8 @@ mod fee_split;
 mod fixtures;
 mod hardening;
 mod hardening_part2;
+mod invoice_to_note;
+mod iss_settings;
 mod late_notes;
 mod lifecycle_and_http;
 mod lock_order;

@@ -23,8 +23,12 @@ async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(_
 }
 
 /// Creates a PJ client and a case under a lucro presumido regime, returning `(client_id, case_id)`.
-async fn lucro_presumido_client_case(firm: &Firm, client_name: &str, case_title: &str) -> laravel::Result<(i64, i64)> {
-    let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:client_name }).await?;
+pub(super) async fn lucro_presumido_client_case(
+    firm: &Firm,
+    client_name: &str,
+    case_title: &str,
+) -> laravel::Result<(i64, i64)> {
+    let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,is_simples_nacional:Some(false),status:"active",name:client_name }).await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:case_title }).await?;
     query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
@@ -40,7 +44,7 @@ async fn assert_withholding_matches(
     first: i64,
     second: i64,
 ) -> laravel::Result<()> {
-    let invoice = query!("SELECT invoice_number,irrf_cents+csrf_cents+iss_cents AS total FROM invoices WHERE firm_id={firm.id} AND id={first}")
+    let invoice = query!("SELECT invoice_number,irrf_cents+csll_cents+csrf_cents+iss_cents AS total FROM invoices WHERE firm_id={firm.id} AND id={first}")
         .select_one_as::<(String,i64)>().await?.unwrap();
     assert_eq!(report.withholding[0].invoice_number, invoice.0);
     assert_eq!(report.withholding[0].total_cents, invoice.1.to_string());
@@ -51,7 +55,7 @@ async fn assert_withholding_matches(
             .all(|row| row.payer_id == client_id && row.payer_document_masked == "não informado")
     );
     let invoice_totals: i64 = query!(
-        "SELECT sum(irrf_cents+csrf_cents+iss_cents) FROM invoices WHERE firm_id={firm.id} AND id IN ({first},{second})"
+        "SELECT sum(irrf_cents+csll_cents+csrf_cents+iss_cents) FROM invoices WHERE firm_id={firm.id} AND id IN ({first},{second})"
     )
     .scalar::<i64>()
     .await?

@@ -20,6 +20,7 @@ use super::preview::{
 use super::provider::{NfseEmissionPayload, NfseProvider};
 use super::settings::FirmNfseSettings;
 use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
+use super::tax_start::TaxStart;
 
 #[derive(db::FromRow)]
 struct ActiveDocRow {
@@ -50,6 +51,7 @@ pub(super) struct ClaimInput<'a> {
     pub taker: Option<super::xml::TakerData>,
     pub confirm: &'a PreviewConfirmation,
     pub provider: &'a dyn NfseProvider,
+    pub start: TaxStart,
 }
 
 pub(super) struct ClaimedSlot {
@@ -86,14 +88,20 @@ async fn claim_in_tx(tx: &mut Transaction<'_>, req: &ClaimInput<'_>) -> laravel:
 
 fn check_tax_rules_before_claim(req: &ClaimInput<'_>, resends_stored: bool) -> laravel::Result<()> {
     let mut issues = Vec::new();
-    collect_tax_consistency_issues(req.inv, req.settings, &mut issues);
-    collect_competence_issues(req.inv, &mut issues);
     let (description, now) = (resolved_service_description(req.inv), current_sao_paulo_iso());
     let check = EmissionCheck {
         resends_stored_request: resends_stored,
         purchase: req.confirm.purchase.as_ref(),
-        ..emission_check(req.inv, req.settings, req.taker.as_ref(), &description, &now)
+        ..emission_check(
+            req.inv,
+            req.settings,
+            req.taker.as_ref(),
+            &description,
+            (&now, req.start),
+        )
     };
+    collect_tax_consistency_issues(req.inv, &check, &mut issues);
+    collect_competence_issues(req.inv, &mut issues);
     issues.extend(req.provider.emission_issues(&check));
     if let Some(first) = issues.first() {
         return Err(invalid("nfse", first));
@@ -107,11 +115,15 @@ fn check_tax_rules_before_claim(req: &ClaimInput<'_>, resends_stored: bool) -> l
     Ok(())
 }
 
-fn ensure_preview_amounts_match(actual: (i64, i64, i64, i64), confirm: &PreviewConfirmation) -> laravel::Result<()> {
+fn ensure_preview_amounts_match(
+    actual: (i64, i64, i64, i64, i64),
+    confirm: &PreviewConfirmation,
+) -> laravel::Result<()> {
     let expected = (
         confirm.service_gross_cents,
         confirm.iss_cents,
         confirm.irrf_cents,
+        confirm.csll_cents,
         confirm.csrf_cents,
     );
     if actual != expected {
@@ -132,21 +144,21 @@ async fn verify_invoice_and_preview_tx(
 ) -> laravel::Result<()> {
     let row = tx
         .query(
-            "SELECT status, client_contact_id, gross_cents, iss_cents, irrf_cents, csrf_cents,
+            "SELECT status, client_contact_id, gross_cents, iss_cents, irrf_cents, csll_cents, csrf_cents,
                     (nsfe_number IS NOT NULL OR nsfe_issued_on IS NOT NULL OR nsfe_xml_encrypted IS NOT NULL)
              FROM invoices WHERE firm_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(firm_id)
         .bind(invoice_id)
-        .select_one_as::<(String, i64, i64, i64, i64, i64, bool)>()
+        .select_one_as::<(String, i64, i64, i64, i64, i64, i64, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     if row.0 != "emitida" {
         return Err(invalid("nfse", "Apenas faturas emitidas podem gerar NFS-e."));
     }
-    ensure_preview_amounts_match((row.2, row.3, row.4, row.5), confirm)?;
+    ensure_preview_amounts_match((row.2, row.3, row.4, row.5, row.6), confirm)?;
     ensure_preview_taker_matches_tx(tx, firm_id, row.1, confirm).await?;
-    if target_env == "producao" && row.6 {
+    if target_env == "producao" && row.7 {
         return Err(invalid(
             "nfse",
             "Esta fatura já possui uma NFS-e registrada. Cancele primeiro a nota anterior ou utilize o registro existente.",

@@ -59,6 +59,29 @@ function ChargeForm({ title, connection }: { title: ChargeableTitle; connection:
     );
 }
 
+function TitleSummary({ title }: { title: ChargeableTitle }) {
+    return (
+        <div>
+            <h3 className="font-medium text-foreground">
+                {t.titleNumber} {title.id}
+            </h3>
+            <p className="text-sm">
+                {title.contact_name ?? t.unnamedContact} · {t.balance}{' '}
+                <span className="tabular-nums">{formatFinanceCents(title.outstanding_cents)}</span>
+            </p>
+            <p className="text-sm">
+                {t.currentDueDate} {datePtBr(title.due_on)}
+            </p>
+            {title.contributions_not_calculated && (
+                <p className="mt-1 text-xs text-warning-emphasis">
+                    Retenção de PIS/COFINS/CSLL não calculada na fatura — confira o valor líquido antes de gerar a
+                    cobrança.
+                </p>
+            )}
+        </div>
+    );
+}
+
 function TitleCard({
     title,
     connection,
@@ -73,18 +96,7 @@ function TitleCard({
     );
     return (
         <article className="grid gap-3 rounded-card border border-border bg-surface-subtle p-3 sm:grid-cols-[1fr_2fr]">
-            <div>
-                <h3 className="font-medium text-foreground">
-                    {t.titleNumber} {title.id}
-                </h3>
-                <p className="text-sm">
-                    {title.contact_name ?? t.unnamedContact} · {t.balance}{' '}
-                    <span className="tabular-nums">{formatFinanceCents(title.outstanding_cents)}</span>
-                </p>
-                <p className="text-sm">
-                    {t.currentDueDate} {datePtBr(title.due_on)}
-                </p>
-            </div>
+            <TitleSummary title={title} />
             {currentCharge ? (
                 <p className="text-sm">
                     {t.activeChargeExists} ({currentCharge.kind.toUpperCase()},{' '}

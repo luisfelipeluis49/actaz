@@ -3,6 +3,7 @@
 mod drafts;
 mod emit;
 mod helpers;
+mod iss_settings;
 mod items;
 mod lifecycle;
 mod nsfe;
@@ -14,6 +15,7 @@ pub use drafts::*;
 pub use emit::*;
 pub use helpers::field_error;
 use helpers::*;
+pub use iss_settings::*;
 pub use items::*;
 pub use lifecycle::*;
 pub use nsfe::*;

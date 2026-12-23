@@ -69,12 +69,25 @@ pub(super) async fn client_document(user: &User, ctx: &FirmContext, id: i64) -> 
 }
 
 async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoice> {
-    let invoice=db::query!("SELECT id,status,invoice_number,issued_on::text AS issued_on,due_on::text AS due_on,competence_month::text AS competence_month,
-        gross_cents::text,expense_cents::text,irrf_cents::text,csrf_cents::text,csrf_cumulative_cents::text,iss_cents::text,net_cents::text,nsfe_number,nsfe_issued_on::text,
-        public_body_payer, (SELECT legal_form FROM firms WHERE id=invoices.firm_id)='autonomo_pf' AS autonomous,
-        (SELECT tax_regime FROM firms WHERE id=invoices.firm_id)='simples_nacional' AS simples_nacional
-        FROM invoices WHERE firm_id={ctx.firm.id} AND id={id} AND status IN ('emitida','cancelada')").select_as::<ClientInvoice>().await?.into_iter().next().ok_or_else(||laravel::abort(404))?;
-    Ok(invoice)
+    let row = db::query!(
+        "SELECT i.id,i.status,i.invoice_number,i.issued_on::text AS issued_on,i.due_on::text AS due_on,
+         i.competence_month::text AS competence_month,i.gross_cents::text,i.expense_cents::text,i.irrf_cents::text,
+         CASE WHEN i.contributions_calculated THEN i.csll_cents::text END AS csll_cents,i.csrf_cents::text,
+         i.iss_cents::text,i.net_cents::text,i.nsfe_number,i.nsfe_issued_on::text,
+         i.public_body_payer,d.public_body_level,
+         (SELECT legal_form FROM firms WHERE id=i.firm_id)='autonomo_pf' AS autonomous,
+         (SELECT tax_regime FROM firms WHERE id=i.firm_id)='simples_nacional' AS simples_nacional
+         FROM invoices i
+         LEFT JOIN finance_contact_documents d ON d.firm_id=i.firm_id AND d.contact_id=i.client_contact_id
+         WHERE i.firm_id={ctx.firm.id} AND i.id={id} AND i.status IN ('emitida','cancelada')"
+    )
+    .select_as::<StoredClientInvoice>()
+    .await?
+    .into_iter()
+    .next()
+    .ok_or_else(|| laravel::abort(404))?;
+    let start = crate::services::nfse::tax_start().await?;
+    Ok(ClientInvoice::from_stored(row, start))
 }
 
 async fn load_items(ctx: &FirmContext, id: i64) -> laravel::Result<Vec<ItemRow>> {
@@ -309,13 +322,35 @@ fn push_masked_summary(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
 
 fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, lines: &[Value]) -> Value {
     json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
-        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
-        "csrf_cumulative_cents":invoice.csrf_cumulative_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
-        "public_body_payer":invoice.public_body_payer,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
+        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
+        "csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
+        "public_body_payer":invoice.public_body_payer,"legacy_tax_rules":invoice.legacy_tax_rules,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")})
 }
 
 #[derive(db::FromRow)]
+struct StoredClientInvoice {
+    id: i64,
+    status: String,
+    invoice_number: Option<String>,
+    issued_on: Option<String>,
+    due_on: Option<String>,
+    competence_month: String,
+    gross_cents: String,
+    expense_cents: String,
+    irrf_cents: String,
+    csll_cents: Option<String>,
+    csrf_cents: String,
+    iss_cents: String,
+    net_cents: String,
+    nsfe_number: Option<String>,
+    nsfe_issued_on: Option<String>,
+    public_body_payer: bool,
+    public_body_level: Option<String>,
+    autonomous: bool,
+    simples_nacional: bool,
+}
+
 pub(super) struct ClientInvoice {
     pub(super) id: i64,
     pub(super) status: String,
@@ -326,18 +361,50 @@ pub(super) struct ClientInvoice {
     pub(super) gross_cents: String,
     pub(super) expense_cents: String,
     pub(super) irrf_cents: String,
+    /// `None` when it was not calculated.
+    pub(super) csll_cents: Option<String>,
+    /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub(super) csrf_cents: String,
-    pub(super) csrf_cumulative_cents: String,
     pub(super) iss_cents: String,
     pub(super) net_cents: String,
     pub(super) nsfe_number: Option<String>,
     pub(super) nsfe_issued_on: Option<String>,
     pub(super) public_body_payer: bool,
+    /// True for invoices under the pre-2027 rules (4.65% CSRF or issued before `tax_start`).
+    pub(super) legacy_tax_rules: bool,
     pub(super) autonomous: bool,
     pub(super) simples_nacional: bool,
 }
 
 impl ClientInvoice {
+    fn from_stored(row: StoredClientInvoice, start: crate::services::nfse::TaxStart) -> Self {
+        let public_body_payer =
+            crate::services::invoicing::is_public_body_payer(row.public_body_payer, row.public_body_level.as_deref());
+        let legacy_tax_rules =
+            row.csrf_cents != "0" || row.issued_on.as_deref().is_some_and(|date| !start.covers(date));
+        Self {
+            id: row.id,
+            status: row.status,
+            invoice_number: row.invoice_number,
+            issued_on: row.issued_on,
+            due_on: row.due_on,
+            competence_month: row.competence_month,
+            gross_cents: row.gross_cents,
+            expense_cents: row.expense_cents,
+            irrf_cents: row.irrf_cents,
+            csll_cents: row.csll_cents,
+            csrf_cents: row.csrf_cents,
+            iss_cents: row.iss_cents,
+            net_cents: row.net_cents,
+            nsfe_number: row.nsfe_number,
+            nsfe_issued_on: row.nsfe_issued_on,
+            public_body_payer,
+            legacy_tax_rules,
+            autonomous: row.autonomous,
+            simples_nacional: row.simples_nacional,
+        }
+    }
+
     pub(super) fn is_cancelled(&self) -> bool {
         self.status == "cancelada"
     }

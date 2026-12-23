@@ -1,7 +1,7 @@
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::jobs::SweepCollectionReminders;
 use app::models::{Contact, Firm, LegalCase, User};
-use app::services::{case_expenses, finance, invoicing, timesheets};
+use app::services::{case_expenses, finance, invoicing, nfse, timesheets};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::http::client::Attachment;
@@ -9,7 +9,7 @@ use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::Digest;
 
 const OLD_KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -169,9 +169,11 @@ async fn title_id_for_number(firm_id: i64, number: &str) -> laravel::Result<i64>
 }
 
 mod client_view;
+mod contributions;
 mod expense_emission;
 mod expense_reservations;
 mod guards;
 mod lifecycle;
 mod queue_and_numbering;
+mod simples_guards;
 mod snapshots_and_nsfe;

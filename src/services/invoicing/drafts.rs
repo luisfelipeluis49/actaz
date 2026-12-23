@@ -43,6 +43,7 @@ struct DraftRequest<'a> {
     competence_month: &'a str,
     public_body_payer: bool,
     client_is_company: Option<bool>,
+    client_is_simples_nacional: Option<bool>,
     free_text: Option<&'a str>,
     created_by: i64,
 }
@@ -56,6 +57,35 @@ pub async fn create_draft_with_expenses(
     competence_month: &str,
     public_body_payer: bool,
     client_is_company: Option<bool>,
+    free_text: Option<&str>,
+    created_by: i64,
+) -> laravel::Result<i64> {
+    create_draft_with_fiscal(
+        firm_id,
+        client_id,
+        time_entry_ids,
+        case_expense_ids,
+        competence_month,
+        public_body_payer,
+        client_is_company,
+        None,
+        free_text,
+        created_by,
+    )
+    .await
+}
+
+/// Creates a draft and applies optional client company/Simples classifications atomically in one transaction.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_draft_with_fiscal(
+    firm_id: i64,
+    client_id: i64,
+    time_entry_ids: &[i64],
+    case_expense_ids: &[i64],
+    competence_month: &str,
+    public_body_payer: bool,
+    client_is_company: Option<bool>,
+    client_is_simples_nacional: Option<bool>,
     free_text: Option<&str>,
     created_by: i64,
 ) -> laravel::Result<i64> {
@@ -78,6 +108,7 @@ pub async fn create_draft_with_expenses(
         competence_month,
         public_body_payer,
         client_is_company,
+        client_is_simples_nacional,
         free_text,
         created_by,
     };
@@ -112,38 +143,94 @@ fn unique_ids(ids: &[i64], field: &'static str, message: &'static str) -> larave
     Ok(set)
 }
 
-/// The contact must exist in the firm and be a client.
-async fn ensure_client_tx(tx: &mut Transaction<'_>, firm_id: i64, client_id: i64) -> laravel::Result<()> {
+/// Loads `(is_company, is_anonymized)` for a firm client; returns 404 for missing or non-client contacts.
+async fn load_client_state_tx(tx: &mut Transaction<'_>, firm_id: i64, client_id: i64) -> laravel::Result<(bool, bool)> {
     let client = tx
-        .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
+        .query(
+            "SELECT contact_type, is_company, anonymized_at IS NOT NULL
+             FROM contacts WHERE firm_id=$1 AND id=$2 FOR UPDATE",
+        )
         .bind(firm_id)
         .bind(client_id)
-        .select_one_as::<(String,)>()
+        .select_one_as::<(String, bool, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     if client.0 != "client" {
         return Err(laravel::abort(404));
     }
-    Ok(())
+    Ok((client.1, client.2))
 }
 
-/// Records whether the client is a company, when the request says so.
+/// Records whether the client is a company and/or Simples Nacional inside the caller's transaction.
 async fn classify_client_tx(tx: &mut Transaction<'_>, req: &DraftRequest<'_>) -> laravel::Result<()> {
     if let Some(is_company) = req.client_is_company {
-        tx.query("UPDATE contacts SET is_company=$1 WHERE firm_id=$2 AND id=$3 AND contact_type='client'")
-            .bind(is_company)
-            .bind(req.firm_id)
-            .bind(req.client_id)
-            .update()
-            .await?;
-        audit_contact_classification_tx(tx, req.firm_id, req.created_by, req.client_id).await?;
+        let (_, anonymized) = load_client_state_tx(tx, req.firm_id, req.client_id).await?;
+        if anonymized {
+            return Err(laravel::abort(404));
+        }
+        tx.query(
+            "UPDATE contacts SET is_company=$1, is_simples_nacional=CASE WHEN $1 THEN is_simples_nacional ELSE NULL END
+             WHERE firm_id=$2 AND id=$3 AND contact_type='client' AND anonymized_at IS NULL",
+        )
+        .bind(is_company)
+        .bind(req.firm_id)
+        .bind(req.client_id)
+        .update()
+        .await?;
+        audit_contact_classification_tx(tx, req.firm_id, req.created_by, req.client_id, "company_type").await?;
+    }
+    if let Some(is_simples) = req.client_is_simples_nacional {
+        set_client_simples_nacional_tx(tx, req.firm_id, req.client_id, is_simples, req.created_by).await?;
     }
     Ok(())
 }
 
+async fn set_client_simples_nacional_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+    is_simples_nacional: bool,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    let (is_company, anonymized) = load_client_state_tx(tx, firm_id, client_id).await?;
+    if anonymized {
+        return Err(laravel::abort(404));
+    }
+    if !is_company {
+        return Err(field_error(
+            "is_simples_nacional",
+            "O regime Simples Nacional se aplica apenas a clientes pessoa jurídica.",
+        ));
+    }
+    tx.query(
+        "UPDATE contacts SET is_simples_nacional=$1, updated_at=now()
+         WHERE firm_id=$2 AND id=$3 AND contact_type='client' AND anonymized_at IS NULL AND is_company=true",
+    )
+    .bind(is_simples_nacional)
+    .bind(firm_id)
+    .bind(client_id)
+    .update()
+    .await?;
+    audit_contact_classification_tx(tx, firm_id, actor_id, client_id, "simples_nacional").await
+}
+
+/// Records whether a company client is optante pelo Simples Nacional (IN RFB 2.356/2026, art. 27).
+pub async fn set_client_simples_nacional(
+    firm_id: i64,
+    client_id: i64,
+    is_simples_nacional: bool,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        set_client_simples_nacional_tx(tx, firm_id, client_id, is_simples_nacional, actor_id).await
+    })
+    .await
+}
+
 async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> laravel::Result<i64> {
     lock_firm(tx, req.firm_id).await?;
-    ensure_client_tx(tx, req.firm_id, req.client_id).await?;
+    let _ = load_client_state_tx(tx, req.firm_id, req.client_id).await?;
     let created_by_member = member_id(tx, req.firm_id, req.created_by).await?;
     classify_client_tx(tx, &req).await?;
     let encrypted_free_text = req.free_text.map(crypt::encrypt_string).transpose()?;

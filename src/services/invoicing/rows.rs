@@ -31,6 +31,8 @@ pub struct InvoiceRow {
     pub id: i64,
     pub client_contact_id: i64,
     pub client_name: String,
+    pub client_is_company: bool,
+    pub client_is_simples_nacional: Option<bool>,
     pub status: String,
     pub invoice_number: Option<String>,
     pub issued_on: Option<String>,
@@ -39,6 +41,9 @@ pub struct InvoiceRow {
     pub gross_cents: String,
     pub expense_cents: String,
     pub irrf_cents: String,
+    /// `None` when it was not calculated.
+    pub csll_cents: Option<String>,
+    /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub csrf_cents: String,
     pub iss_cents: String,
     pub net_cents: String,

@@ -7,7 +7,7 @@ use laravel::http::{Download, UploadedFile};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use super::{PATH, field_error, index, parse_iss_retention_percent, value_i64};
+use super::{PATH, field_error, index, parse_optional_rate, value_i64};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -25,7 +25,8 @@ struct CancelInput {
 #[laravel::input]
 #[validate(authenticated)]
 struct IssSettingsInput {
-    iss_retention_percent: String,
+    iss_rate_percent: Option<String>,
+    iss_withheld: bool,
     iss_fixo: bool,
 }
 
@@ -136,12 +137,11 @@ pub(super) async fn update_iss_settings(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let input: IssSettingsInput = request.validate().await?;
-    let bps = parse_iss_retention_percent(&input.iss_retention_percent).ok_or_else(|| {
-        field_error(
-            "iss_retention_percent",
-            "Informe uma alíquota entre 0% e 100%, com até duas casas decimais.",
-        )
-    })?;
-    invoicing::update_iss_settings(ctx.firm.id, bps, input.iss_fixo, user.id).await?;
+    let settings = invoicing::IssSettings {
+        iss_rate_bps: parse_optional_rate(input.iss_rate_percent.as_deref(), "iss_rate_percent")?,
+        iss_withheld: input.iss_withheld,
+        iss_fixo: input.iss_fixo,
+    };
+    invoicing::save_iss_settings(&ctx.firm, &user, settings).await?;
     Ok(Redirect::to(PATH))
 }

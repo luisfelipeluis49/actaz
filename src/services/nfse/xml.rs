@@ -82,6 +82,7 @@ pub struct DpsPayload {
     pub service_cents: i64,
     pub iss_retained: bool,
     pub irrf_cents: i64,
+    pub csll_cents: i64,
     pub approximate: ApproximateTaxes,
     pub public_sale: Option<PublicSale>,
     pub taker_address: Option<ClientAddress>,
@@ -120,6 +121,7 @@ impl DpsPayload {
             service_cents: split.service_cents,
             iss_retained: src.iss_retained,
             irrf_cents: src.irrf_cents,
+            csll_cents: src.csll_cents,
             approximate: national
                 .approximate
                 .ok_or_else(|| missing("approximate total taxes (Lei 12.741/2012)"))?,

@@ -26,6 +26,10 @@ pub fn routes(route: &mut Router) {
     route.get(PATH, index);
     route.get("/erp/financeiro/faturamento.csv", export_csv);
     route.patch("/erp/financeiro/faturamento/configuracoes", update_iss_settings);
+    route.patch(
+        "/erp/financeiro/faturamento/clientes/{client_id}/simples",
+        update_client_simples,
+    );
     route.post(PATH, store_draft);
     route.delete("/erp/financeiro/faturamento/{id}", destroy_draft);
     route.post("/erp/financeiro/faturamento/{id}/itens/tempo", add_time_item);

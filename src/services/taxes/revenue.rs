@@ -24,7 +24,7 @@ pub(super) async fn revenue(firm_id: i64, basis: &str, from: Date, until: Date) 
 async fn cash_revenue(firm_id: i64, from: String, until: String) -> laravel::Result<Revenue> {
     let received = cash_received(firm_id, from.clone(), until.clone()).await?;
     let credits = cash_withholdings(firm_id, from, until).await?;
-    let withheld = credits.irrf_cents + credits.csrf_cents + credits.iss_cents;
+    let withheld = credits.irrf_cents + credits.csll_cents + credits.csrf_cents + credits.iss_cents;
     Ok(Revenue {
         gross_cents: received + withheld,
         credits,
@@ -50,7 +50,7 @@ async fn cash_withholdings(firm_id: i64, from: String, until: String) -> laravel
     // The cash received is net of the withholdings. Each settled part of an invoice's fee title carries the same
     // share of the withheld amounts, taken from the cumulative settled total so the parts add up exactly.
     let invoices = db::query!(
-            "SELECT i.irrf_cents, i.csrf_cents, i.iss_cents, t.amount_cents AS fee_net,
+            "SELECT i.irrf_cents, i.csll_cents, i.csrf_cents, i.iss_cents, t.amount_cents AS fee_net,
                 COALESCE(sum(ev.principal) FILTER (WHERE ev.d < {from}::date), 0)::bigint AS settled_before,
                 COALESCE(sum(ev.principal) FILTER (WHERE ev.d < {until}::date), 0)::bigint AS settled_until
              FROM invoices i
@@ -64,18 +64,19 @@ async fn cash_withholdings(firm_id: i64, from: String, until: String) -> laravel
                   FROM finance_title_settlements s JOIN finance_entries r ON r.firm_id = s.firm_id AND r.id = s.reversed_by_entry_id
                  WHERE s.firm_id = i.firm_id AND s.title_id = i.receivable_title_id
              ) ev ON TRUE
-             WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND (i.irrf_cents + i.csrf_cents + i.iss_cents) > 0
+             WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND (i.irrf_cents + i.csll_cents + i.csrf_cents + i.iss_cents) > 0
              GROUP BY i.id, t.amount_cents"
         )
-        .select_as::<(i64, i64, i64, i64, i64, i64)>()
+        .select_as::<(i64, i64, i64, i64, i64, i64, i64)>()
         .await?;
     let mut credits = Credits::default();
-    for (irrf, csrf, iss, fee_net, before, until_sum) in invoices {
+    for (irrf, csll, csrf, iss, fee_net, before, until_sum) in invoices {
         let part = |total: i64| {
             calc::round_div(i128::from(until_sum.max(0)) * i128::from(total), i128::from(fee_net))
                 - calc::round_div(i128::from(before.max(0)) * i128::from(total), i128::from(fee_net))
         };
         credits.irrf_cents += part(irrf);
+        credits.csll_cents += part(csll);
         credits.csrf_cents += part(csrf);
         credits.iss_cents += part(iss);
     }
@@ -124,16 +125,18 @@ async fn accrual_gross(firm_id: i64, from: String, until: String) -> laravel::Re
 
 /// Withholdings of the issued invoices by competence month.
 async fn accrual_withholdings(firm_id: i64, from: String, until: String) -> laravel::Result<Credits> {
-    let (irrf, csrf, iss) = db::query!(
-            "SELECT COALESCE(sum(irrf_cents), 0)::bigint, COALESCE(sum(csrf_cents), 0)::bigint, COALESCE(sum(iss_cents), 0)::bigint
+    let (irrf, csll, csrf, iss) = db::query!(
+        "SELECT COALESCE(sum(irrf_cents), 0)::bigint, COALESCE(sum(csll_cents), 0)::bigint,
+                COALESCE(sum(csrf_cents), 0)::bigint, COALESCE(sum(iss_cents), 0)::bigint
              FROM invoices WHERE firm_id = {firm_id} AND status = 'emitida'
                AND competence_month >= {from}::date AND competence_month < {until}::date"
-        )
-        .select_one_as::<(i64, i64, i64)>()
-        .await?
-        .unwrap_or((0, 0, 0));
+    )
+    .select_one_as::<(i64, i64, i64, i64)>()
+    .await?
+    .unwrap_or((0, 0, 0, 0));
     Ok(Credits {
         irrf_cents: irrf,
+        csll_cents: csll,
         csrf_cents: csrf,
         iss_cents: iss,
     })

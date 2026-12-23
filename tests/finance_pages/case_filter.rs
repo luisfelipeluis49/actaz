@@ -70,10 +70,10 @@ async fn a_case_filter_lists_every_title_that_is_wholly_or_partly_the_cases(app:
     assert_eq!(b["filters"]["legal_case_id"], books.case_b);
     let c = of_case(&app, &books.admin, books.case_c).await?;
     // The invoice over A and C, whole.
-    assert_eq!(listed(&c).0, [838_500]);
-    assert_eq!(c["totals"]["open_cents"], "838500");
+    assert_eq!(listed(&c).0, [875_000]);
+    assert_eq!(c["totals"]["open_cents"], "875000");
     let a = of_case(&app, &books.admin, books.case_a).await?;
-    assert_eq!(listed(&a).0, [15_000, 838_500]);
+    assert_eq!(listed(&a).0, [15_000, 875_000]);
     Ok(())
 }
 
@@ -159,7 +159,7 @@ async fn a_title_shared_with_a_hidden_case_is_left_out_of_a_case_filter(app: App
     grant(books.firm.id, supervised.id, "exportar.dados").await?;
     remind_all(&books).await?;
     let whole = of_case(&app, &supervised, books.case_a).await?;
-    assert_eq!(listed(&whole).0, [15_000, 838_500]);
+    assert_eq!(listed(&whole).0, [15_000, 875_000]);
     assert_eq!(reminded(&whole).len(), 2);
 
     query!("UPDATE legal_cases SET confidentiality_level='confidencial' WHERE id={books.case_c}")
@@ -168,7 +168,7 @@ async fn a_title_shared_with_a_hidden_case_is_left_out_of_a_case_filter(app: App
     assert_only_the_reimbursement(&app, &books, &supervised).await?;
     assert_eq!(
         listed(&of_case(&app, &books.admin, books.case_a).await?).0,
-        [15_000, 838_500]
+        [15_000, 875_000]
     );
 
     query!("UPDATE legal_cases SET confidentiality_level='normal' WHERE id={books.case_c}")
@@ -181,7 +181,7 @@ async fn a_title_shared_with_a_hidden_case_is_left_out_of_a_case_filter(app: App
     assert_only_the_reimbursement(&app, &books, &supervised).await?;
     assert_eq!(
         listed(&of_case(&app, &books.admin, books.case_a).await?).0,
-        [15_000, 838_500]
+        [15_000, 875_000]
     );
     Ok(())
 }

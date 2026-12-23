@@ -2,7 +2,7 @@
 
 use crate::services::nfse::{TaxRulesInput, UpdateNfseSettingsInput};
 
-use super::{field_error, parse_iss_retention_percent};
+use super::parse_optional_rate;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -24,7 +24,6 @@ pub(super) struct NfseSettingsInput {
     pub ibscbs_c_ind_op: Option<String>,
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
-    pub iss_rate_percent: Option<String>,
     pub rps_taxation: Option<String>,
     pub own_pis_rate_percent: Option<String>,
     pub own_cofins_rate_percent: Option<String>,
@@ -40,17 +39,7 @@ pub(super) struct NfseSettingsInput {
     pub next_dps_number: Option<i64>,
 }
 
-fn parse_optional_rate(raw: Option<&str>, field: &str) -> laravel::Result<Option<i32>> {
-    let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    parse_iss_retention_percent(raw)
-        .map(Some)
-        .ok_or_else(|| field_error(field, "Informe uma alíquota válida (ex.: 2,00)."))
-}
-
 pub(super) fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSettingsInput> {
-    let iss_rate_bps = parse_optional_rate(input.iss_rate_percent.as_deref(), "iss_rate_percent")?;
     let own_pis_rate_bps = parse_optional_rate(input.own_pis_rate_percent.as_deref(), "own_pis_rate_percent")?;
     let own_cofins_rate_bps = parse_optional_rate(input.own_cofins_rate_percent.as_deref(), "own_cofins_rate_percent")?;
     let tax_rules = tax_rules_input(&input)?;
@@ -72,7 +61,6 @@ pub(super) fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<U
         ibscbs_c_ind_op: input.ibscbs_c_ind_op,
         ibscbs_cst: input.ibscbs_cst,
         ibscbs_c_class_trib: input.ibscbs_c_class_trib,
-        iss_rate_bps,
         rps_taxation: input.rps_taxation,
         own_pis_rate_bps,
         own_cofins_rate_bps,
