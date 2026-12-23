@@ -9,8 +9,12 @@ use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Weekday};
 
 /// Bumped whenever a rate table or rounding rule here changes (ADR 0072).
-pub const RULE_VERSION: &str = "2026-12-09.1";
+pub const RULE_VERSION: &str = "2026-12-23.1";
 
+/// Annual revenue up to which the DAS also collects ISS and IBS (LC 123/2006 art. 13-A), in cents.
+pub const SIMPLES_SUBLIMIT_CENTS: i64 = 360_000_000;
+/// Revenue of a quarter above which the presumption rises by 10% (LC 224/2025), in cents.
+pub const PRESUMPTION_LIMIT_CENTS: i64 = 125_000_000;
 /// Annual revenue ceiling of the Simples Nacional (LC 123/2006 art. 3 II), in cents.
 pub const SIMPLES_LIMIT_CENTS: i64 = 480_000_000;
 
@@ -31,14 +35,18 @@ const fn b(up_to_cents: i64, nominal_ppm: i64, deduction_cents: i64) -> Bracket 
     }
 }
 
-// TODO(legal): tables from LC 123/2006 Anexos III, IV and V (as amended by LC 155/2016), confirmed in the #81 round.
+/// First year whose annex tables are not here.
+pub const SIMPLES_TABLES_END: i16 = 2029;
+
+// Tables of 2027 and 2028: Resolução CGSN 196/2026, Anexos III, IV and V (LC 214/2025, Anexos XX to XXII). Only the
+// nominal rate of the last bracket differs from 2026.
 pub const ANNEX_III: [Bracket; 6] = [
     b(18_000_000, 60_000, 0),
     b(36_000_000, 112_000, 936_000),
     b(72_000_000, 135_000, 1_764_000),
     b(180_000_000, 160_000, 3_564_000),
     b(360_000_000, 210_000, 12_564_000),
-    b(480_000_000, 330_000, 64_800_000),
+    b(480_000_000, 329_000, 64_800_000),
 ];
 /// Advocacia: Anexo IV (art. 18 §5º-C IV). The employer's social-security contribution (CPP) is NOT in the DAS.
 pub const ANNEX_IV: [Bracket; 6] = [
@@ -47,7 +55,7 @@ pub const ANNEX_IV: [Bracket; 6] = [
     b(72_000_000, 102_000, 1_242_000),
     b(180_000_000, 140_000, 3_978_000),
     b(360_000_000, 220_000, 18_378_000),
-    b(480_000_000, 330_000, 82_800_000),
+    b(480_000_000, 329_000, 82_800_000),
 ];
 pub const ANNEX_V: [Bracket; 6] = [
     b(18_000_000, 155_000, 0),
@@ -55,7 +63,7 @@ pub const ANNEX_V: [Bracket; 6] = [
     b(72_000_000, 195_000, 990_000),
     b(180_000_000, 205_000, 1_710_000),
     b(360_000_000, 230_000, 6_210_000),
-    b(480_000_000, 305_000, 54_000_000),
+    b(480_000_000, 304_000, 54_000_000),
 ];
 
 pub fn annex_table(annex: &str) -> Option<&'static [Bracket; 6]> {
@@ -131,8 +139,6 @@ pub struct PresumidoRates {
     pub irpj_additional_bps: i32,
     pub irpj_additional_threshold_cents: i64,
     pub csll_bps: i32,
-    pub pis_bps: i32,
-    pub cofins_bps: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,11 +148,9 @@ pub struct PresumidoResult {
     pub irpj_cents: i64,
     pub irpj_additional_cents: i64,
     pub csll_cents: i64,
-    pub pis_cents: i64,
-    pub cofins_cents: i64,
 }
 
-/// Lucro Presumido on the month's revenue. TODO(legal): IRPJ and CSLL are assessed per quarter (Lei 9.430/1996 art. 1º);
+/// IRPJ and CSLL of the Lucro Presumido on the month's revenue. TODO(legal): IRPJ and CSLL are assessed per quarter (Lei 9.430/1996 art. 1º);
 /// the monthly estimate applies the additional over `R$ 20.000` per month, which equals the quarterly `R$ 60.000` only
 /// when revenue is even across the quarter.
 pub fn presumido(revenue_cents: i64, rates: &PresumidoRates) -> PresumidoResult {
@@ -160,36 +164,23 @@ pub fn presumido(revenue_cents: i64, rates: &PresumidoRates) -> PresumidoResult 
             rates.irpj_additional_bps,
         ),
         csll_cents: bps_of(base, rates.csll_bps),
-        pis_cents: bps_of(revenue, rates.pis_bps),
-        cofins_cents: bps_of(revenue, rates.cofins_bps),
     }
 }
 
-/// ISS of the month: a rate over the revenue, or a fixed amount per professional (sociedade uniprofissional,
-/// Decreto-Lei 406/1968 art. 9º §§1º-3º). TODO(legal): the fixed regime is not available inside the Simples Nacional.
-pub fn iss(
-    revenue_cents: i64,
-    mode: &str,
-    rate_bps: i32,
-    fixed_per_professional_cents: i64,
-    professionals: i32,
-) -> i64 {
-    if mode == "fixo_profissional" {
-        fixed_per_professional_cents
-            .saturating_mul(i64::from(professionals.max(0)))
-            .max(0)
-    } else {
-        bps_of(revenue_cents.max(0), rate_bps)
-    }
+/// ISS of a firm that pays a fixed amount per professional (sociedade uniprofissional, Decreto-Lei 406/1968 art. 9º
+/// §§1º-3º).
+pub fn fixed_iss(per_professional_cents: i64, professionals: i32) -> i64 {
+    per_professional_cents
+        .saturating_mul(i64::from(professionals.max(0)))
+        .max(0)
 }
 
-/// Splits the CSRF withheld (4.65 %) into its three contributions: CSLL 1 %, PIS 0.65 %, COFINS 3 % (Lei 10.833/2003
-/// art. 30). CSLL and PIS are rounded half-up; COFINS takes the remainder, so the parts always add up to the total.
-pub fn split_csrf(csrf_cents: i64) -> (i64, i64, i64) {
+/// Splits the 4.65% that invoices from before the rules of 2027 withheld into CSLL (1%) and the rest, which was PIS
+/// and COFINS.
+pub fn split_csrf(csrf_cents: i64) -> (i64, i64) {
     let total = csrf_cents.max(0);
     let csll = round_div(i128::from(total) * 100, 465).min(total);
-    let pis = round_div(i128::from(total) * 65, 465).min(total - csll);
-    (csll, pis, total - csll - pis)
+    (csll, total - csll)
 }
 
 /// Due date of a tribute for `period_month` (the first day of the month): `due_day` of the next month, clamped to the

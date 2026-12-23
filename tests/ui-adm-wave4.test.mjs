@@ -130,7 +130,14 @@ const INCIDENT = {
     revision: 1,
 };
 const COMPUTATION = null;
-const fiscal = { regime: null, tax_regime: '', revenue_recognition: 'cash' };
+const fiscal = {
+    regime: null,
+    tax_regime: '',
+    revenue_recognition: 'caixa',
+    iss_fixo: false,
+    iss_rate_bps: null,
+    reg_ap_ibscbs_sn: null,
+};
 const request = {
     id: 2,
     request_type: 'acesso',
@@ -177,9 +184,23 @@ const PAGES = [
     ['IncidentShow', { incident: INCIDENT, events: [], anpd_deadline_text: '3 dias úteis' }],
     [
         'Impostos/Index',
-        { month: '2026-12', fiscal, computation: COMPUTATION, selected: null, confirmations: [], disclaimer: '' },
+        {
+            month: '2027-06',
+            current_month: '2027-10',
+            fiscal,
+            computation: COMPUTATION,
+            computed_sha256: null,
+            profile_revision: null,
+            selected: null,
+            confirmations: [],
+            can_manage: false,
+            can_export: false,
+            can_confirm: false,
+            rules_start: '2027-03-01',
+            disclaimer: '',
+        },
     ],
-    ['Impostos/Config', { fiscal, profile: {}, withholding_defaults: {}, client_types: [], disclaimer: '' }],
+    ['Impostos/Config', { fiscal, profile: {}, disclaimer: '' }],
 ];
 
 for (const [path, props] of PAGES) {

@@ -107,6 +107,12 @@ async fn confirm_tx(
             "Os valores mudaram desde que você abriu a página. Recarregue e confira novamente.",
         ));
     }
+    if computation.not_calculated.is_some() {
+        return Err(laravel::abort_with(
+            422,
+            "O ActaZ não calcula este mês, então não há valores para conferir.",
+        ));
+    }
     let month_text = month.to_string();
     let sequence = next_sequence_tx(tx, firm_id, &month_text, &computation.digest()).await?;
     let id = insert_confirmation_tx(tx, firm_id, user_id, &month_text, sequence, &computation).await?;
@@ -209,52 +215,84 @@ async fn insert_confirmation_tx(
 // Export and member removal
 // ---------------------------------------------------------------------------------------------------------------------
 
-pub const TRIBUTE_LABELS: [(&str, &str); 7] = [
+pub const TRIBUTE_LABELS: [(&str, &str); 9] = [
     ("das", "DAS (Simples Nacional)"),
     ("irpj", "IRPJ"),
     ("irpj_adicional", "Adicional de IRPJ"),
     ("csll", "CSLL"),
+    ("cbs", "CBS"),
+    ("ibs", "IBS"),
+    // Only in months confirmed before the rules of 2027.
     ("pis", "PIS"),
     ("cofins", "COFINS"),
     ("iss", "ISS"),
 ];
 
+const MONTH_CSV_HEADER: &str = "periodo,regime,base_reconhecimento,tributo,base_centavos,aliquota_ppm,estimado_centavos,credito_retencoes_centavos,liquido_centavos,vencimento,situacao,aviso\r\n";
+
 /// CSV of the month's computation, in cents. Every text cell goes through the formula-neutralising cell writer.
 pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, usize)> {
     let computation = compute(firm_id, month).await?;
     let latest = confirmations(firm_id, month).await?.into_iter().next();
-    let conferido = match &latest {
+    let conferido = confirmation_status(latest.as_ref(), &computation);
+    let mut csv = String::from(MONTH_CSV_HEADER);
+    for line in &computation.lines {
+        push_tribute_csv_row(&mut csv, &computation, line, &conferido);
+    }
+    if let Some(reason) = computation.not_calculated.as_deref() {
+        push_not_calculated_csv_row(&mut csv, &computation, &conferido, reason);
+    }
+    Ok((csv, computation.lines.len()))
+}
+
+fn confirmation_status(latest: Option<&ConfirmationRow>, computation: &TaxComputation) -> String {
+    match latest {
+        Some(row) if computation.not_calculated.is_some() => format!("conferido anteriormente #{}", row.sequence),
         Some(row) if row.computed_sha256 == computation.digest() => format!("conferido #{}", row.sequence),
         Some(row) => format!("alterado após conferência #{}", row.sequence),
         None => "não conferido".to_owned(),
-    };
-    let cell = crate::services::export_guard::csv_cell;
-    let mut csv = String::from(
-        "periodo,regime,base_reconhecimento,tributo,base_centavos,aliquota_ppm,estimado_centavos,credito_retencoes_centavos,liquido_centavos,vencimento,situacao,aviso\r\n",
-    );
-    for line in &computation.lines {
-        let label = TRIBUTE_LABELS
-            .iter()
-            .find(|(code, _)| *code == line.tribute)
-            .map_or(line.tribute.as_str(), |(_, label)| *label);
-        csv.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
-            cell(&computation.period),
-            cell(&computation.regime),
-            cell(&computation.basis),
-            cell(label),
-            line.base_cents,
-            line.rate_ppm,
-            line.estimated_cents,
-            line.credit_cents,
-            line.net_due_cents,
-            cell(line.due_on.as_deref().unwrap_or("")),
-            cell(&conferido),
-            cell("estimativa — confirme com seu contador"),
-        ));
     }
-    let rows = computation.lines.len();
-    Ok((csv, rows))
+}
+
+fn push_tribute_csv_row(csv: &mut String, computation: &TaxComputation, line: &super::TaxLine, conferido: &str) {
+    let cell = crate::services::export_guard::csv_cell;
+    let label = TRIBUTE_LABELS
+        .iter()
+        .find(|(code, _)| *code == line.tribute)
+        .map_or(line.tribute.as_str(), |(_, label)| *label);
+    csv.push_str(&format!(
+        "{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+        cell(&computation.period),
+        cell(&computation.regime),
+        cell(&computation.basis),
+        cell(label),
+        line.base_cents,
+        line.rate_ppm,
+        line.estimated_cents,
+        line.credit_cents,
+        line.net_due_cents,
+        cell(line.due_on.as_deref().unwrap_or("")),
+        cell(conferido),
+        cell("estimativa — confirme com seu contador"),
+    ));
+}
+
+fn push_not_calculated_csv_row(csv: &mut String, computation: &TaxComputation, conferido: &str, reason: &str) {
+    let cell = crate::services::export_guard::csv_cell;
+    let note = match reason {
+        "simples_ibs_fora_do_das" => "IBS fora do DAS (opção 2): não calculado pelo ActaZ",
+        "simples_ibscbs_fora_do_das" => "IBS e CBS fora do DAS (opção 3): não calculado pelo ActaZ",
+        _ => "o ActaZ não calcula este mês",
+    };
+    csv.push_str(&format!(
+        "{},{},{},{},,,,,,,{},{}\r\n",
+        cell(&computation.period),
+        cell(&computation.regime),
+        cell(&computation.basis),
+        cell("não calculado"),
+        cell(conferido),
+        cell(note),
+    ));
 }
 
 /// Member removal: the user id leaves the profile and the snapshots, which keep a pseudonym instead.

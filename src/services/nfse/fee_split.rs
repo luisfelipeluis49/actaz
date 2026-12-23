@@ -20,6 +20,14 @@ pub struct SplitRules<'a> {
     pub public_level: Option<&'a str>,
 }
 
+impl SplitRules<'_> {
+    /// CBS and IBS on the service value less ISS, in parts per million.
+    pub fn rates_ppm(&self) -> (i64, i64) {
+        let (cbs, state, city) = effective_rates(self);
+        (cbs, state + city)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeeSplit {
     pub fee_cents: i64,

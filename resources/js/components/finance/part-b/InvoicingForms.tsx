@@ -163,9 +163,13 @@ function IssRateField({ form, isAdmin }: { form: IssForm; isAdmin: boolean }) {
 
 /** Rates typed before there was one place for them. A person chooses, ActaZ does not. */
 function OldRates({ options }: { options: number[] }) {
-    const [first, second] = options.map((bps) => percent(bps).replace('.', ','));
-    if (first === undefined) return null;
-    const message = second === undefined ? text.issRateTooHigh(first) : text.issRatesDiffer(first, second);
+    const [only] = options;
+    if (only === undefined) return null;
+    const rates = options.map((bps) => percent(bps).replace('.', ','));
+    const message =
+        options.length === 1 && only > 500
+            ? text.issRateTooHigh(rates[0])
+            : text.issRatesFound(rates.map((rate) => `${rate}%`).join(', '));
     return <Notice tone="warning" title={message} />;
 }
 

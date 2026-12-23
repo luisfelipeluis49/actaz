@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, TaxPolicy, User};
 use crate::services::export_guard;
-use crate::services::taxes::{self, CLIENT_TYPES, ProfileUpdate, invalid, parse_percent_bps};
+use crate::services::nfse;
+use crate::services::taxes::{self, ProfileUpdate, invalid, parse_percent_bps};
 use crate::support::money::parse_brl_cents;
 
 const INDEX_PATH: &str = "/erp/adm/impostos";
@@ -49,8 +50,6 @@ pub struct ConfigInput {
     simples_annex: String,
     rbt12_override_brl: Option<String>,
     rbt12_override_month: Option<String>,
-    iss_mode: String,
-    iss_rate_percent: String,
     iss_fixed_per_professional_brl: String,
     iss_professionals_count: String,
     presumption_percent: String,
@@ -58,20 +57,9 @@ pub struct ConfigInput {
     irpj_additional_percent: String,
     irpj_additional_threshold_brl: String,
     csll_percent: String,
-    pis_percent: String,
-    cofins_percent: String,
     das_due_day: String,
     darf_due_day: String,
     iss_due_day: String,
-    pessoa_juridica_irrf_percent: String,
-    pessoa_juridica_csrf_percent: String,
-    pessoa_juridica_iss_retido: bool,
-    pessoa_fisica_irrf_percent: String,
-    pessoa_fisica_csrf_percent: String,
-    pessoa_fisica_iss_retido: bool,
-    orgao_publico_irrf_percent: String,
-    orgao_publico_csrf_percent: String,
-    orgao_publico_iss_retido: bool,
 }
 
 /// Default period: the last month that has ended, the one a firm is normally closing.
@@ -144,7 +132,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
 
     let (computation, confirmations, profile) = load_month_figures(ctx.firm.id, month, fiscal.regime.is_some()).await?;
     let digest = computation.as_ref().map(taxes::TaxComputation::digest);
-    let can_confirm = can_manage && computation.is_some() && month < taxes::current_month()?;
+    let calculated = computation.as_ref().is_some_and(|c| c.not_calculated.is_none());
+    let can_confirm = can_manage && calculated && month < taxes::current_month()?;
 
     Ok(inertia::render(
         "Erp/Adm/Impostos/Index",
@@ -161,6 +150,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
             can_manage => can_manage,
             can_export => can_export,
             can_confirm => can_confirm,
+            rules_start => nfse::tax_start().await?.date(),
             disclaimer => DISCLAIMER,
         },
     )
@@ -209,15 +199,12 @@ pub async fn config_show(Authenticated(user): Authenticated<User>) -> laravel::R
     user.authorize(TaxPolicy::manage, ctx.firm.id).await?;
     let fiscal = taxes::firm_fiscal(ctx.firm.id).await?;
     let profile = taxes::profile(ctx.firm.id).await?;
-    let defaults: Value = serde_json::from_str(&profile.withholding_defaults).unwrap_or(Value::Null);
     Ok(inertia::render(
         "Erp/Adm/Impostos/Config",
         props! {
             firm => ctx.firm,
             fiscal => fiscal,
             profile => profile,
-            withholding_defaults => defaults,
-            client_types => CLIENT_TYPES,
             disclaimer => DISCLAIMER,
         },
     )
@@ -265,52 +252,13 @@ fn rbt12_overrides(input: &ConfigInput) -> laravel::Result<(Option<i64>, Option<
     Ok((override_cents, override_month))
 }
 
-/// Default withholding rates per client type, stored on the profile as JSON.
-fn withholding_defaults(input: &ConfigInput) -> laravel::Result<Value> {
-    let mut defaults = serde_json::Map::new();
-    for (client_type, irrf, csrf, iss_retido) in [
-        (
-            "pessoa_juridica",
-            &input.pessoa_juridica_irrf_percent,
-            &input.pessoa_juridica_csrf_percent,
-            input.pessoa_juridica_iss_retido,
-        ),
-        (
-            "pessoa_fisica",
-            &input.pessoa_fisica_irrf_percent,
-            &input.pessoa_fisica_csrf_percent,
-            input.pessoa_fisica_iss_retido,
-        ),
-        (
-            "orgao_publico",
-            &input.orgao_publico_irrf_percent,
-            &input.orgao_publico_csrf_percent,
-            input.orgao_publico_iss_retido,
-        ),
-    ] {
-        defaults.insert(
-            client_type.to_owned(),
-            json!({
-                "irrf_bps": percent(&format!("{client_type}_irrf_percent"), irrf)?,
-                "csrf_bps": percent(&format!("{client_type}_csrf_percent"), csrf)?,
-                "iss_retido": iss_retido,
-            }),
-        );
-    }
-
-    Ok(Value::Object(defaults))
-}
-
 /// Builds the tributary profile update from the submitted form.
 fn profile_update(input: &ConfigInput) -> laravel::Result<ProfileUpdate> {
     let (override_cents, override_month) = rbt12_overrides(input)?;
-    let withholding_defaults = withholding_defaults(input)?;
     Ok(ProfileUpdate {
         simples_annex: input.simples_annex.trim().to_owned(),
         rbt12_override_cents: override_cents,
         rbt12_override_month: override_month,
-        iss_mode: input.iss_mode.trim().to_owned(),
-        iss_rate_bps: percent("iss_rate_percent", &input.iss_rate_percent)?,
         iss_fixed_per_professional_cents: money(
             "iss_fixed_per_professional_brl",
             &input.iss_fixed_per_professional_brl,
@@ -325,12 +273,9 @@ fn profile_update(input: &ConfigInput) -> laravel::Result<ProfileUpdate> {
         irpj_additional_bps: percent("irpj_additional_percent", &input.irpj_additional_percent)?,
         irpj_additional_threshold_cents: money("irpj_additional_threshold_brl", &input.irpj_additional_threshold_brl)?,
         csll_bps: percent("csll_percent", &input.csll_percent)?,
-        pis_bps: percent("pis_percent", &input.pis_percent)?,
-        cofins_bps: percent("cofins_percent", &input.cofins_percent)?,
         das_due_day: day("das_due_day", &input.das_due_day)?,
         darf_due_day: day("darf_due_day", &input.darf_due_day)?,
         iss_due_day: day("iss_due_day", &input.iss_due_day)?,
-        withholding_defaults,
     })
 }
 

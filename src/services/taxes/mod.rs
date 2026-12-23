@@ -4,14 +4,17 @@
 //! The regime (`firms.tax_regime`) and the revenue recognition (`firms.revenue_recognition`) stay on `firms`; the
 //! profile holds only rates and due days. Revenue comes from the finance module: received money (cash basis) or
 //! issued invoices and titles (accrual), always net of reimbursements, client funds, transfers and personal items.
-//! Credits come from the withholdings stored on issued invoices, never from the profile defaults.
+//! Credits come from the withholdings stored on issued invoices, never from the profile. CBS, IBS and ISS
+//! follow the rules of the note (`services::nfse`).
 
 pub mod calc;
 
 mod computation;
 mod confirmations;
+mod presumido;
 mod profile;
 mod revenue;
+mod simples;
 
 pub use computation::{
     Credits, Rbt12, SimplesInfo, TaxComputation, TaxLine, compute, current_month, month_label, parse_month, today,
@@ -20,7 +23,7 @@ pub use confirmations::{
     ConfirmationRow, TRIBUTE_LABELS, confirm, confirmation, confirmations, month_csv, parse_percent_bps,
     pseudonymize_member_in,
 };
-pub use profile::{CLIENT_TYPES, FirmFiscal, ProfileUpdate, TaxProfile, firm_fiscal, profile, save_profile};
+pub use profile::{FirmFiscal, ProfileUpdate, TaxProfile, firm_fiscal, profile, save_profile};
 
 pub const SUBJECT_PROFILE: &str = "FirmTaxProfile";
 pub const SUBJECT_CONFIRMATION: &str = "TaxPeriodConfirmation";

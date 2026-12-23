@@ -13,14 +13,14 @@ import {
     ViewingNotice,
 } from '../../../../components/adm/impostos/TaxReport';
 import { buttonClasses, EmptyState } from '../../../../components/ui';
-import { impostosPtBR as t } from '../../../../i18n/impostos';
+import { impostosPtBR as t, shortDate } from '../../../../i18n/impostos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
     firm: { name: string };
     month: string;
     current_month: string;
-    fiscal: { regime: string | null };
+    fiscal: { regime: string | null; reg_ap_ibscbs_sn?: string | null };
     computation: Computation | null;
     computed_sha256: string | null;
     profile_revision: number | null;
@@ -29,6 +29,8 @@ interface Props {
     can_manage: boolean;
     can_export: boolean;
     can_confirm: boolean;
+    /** First day of the rules that ActaZ calculates. */
+    rules_start: string;
     disclaimer: string;
 }
 
@@ -54,14 +56,17 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
         <>
             <MonthPicker month={props.month} />
             {props.selected && <ViewingNotice sequence={props.selected.row.sequence} month={props.month} />}
-            <PeriodLine shown={shown} />
+            <PeriodLine shown={shown} regApIbsCbsSn={props.fiscal.reg_ap_ibscbs_sn} />
+            {shown.not_calculated && (
+                <Notice tone="warning">{t.notCalculated[shown.not_calculated]?.(shortDate(props.rules_start))}</Notice>
+            )}
             {shown.warnings.map((warning) => (
                 <Notice key={warning} tone="warning">
                     {t.warnings[warning] ?? warning}
                 </Notice>
             ))}
             <TaxSummary shown={shown} />
-            <TaxLines lines={shown.lines} />
+            <TaxLines lines={shown.lines} notCalculated={Boolean(shown.not_calculated)} />
             <ConfirmSection
                 month={props.month}
                 confirmations={props.confirmations}
@@ -70,6 +75,7 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
                 viewingSnapshot={Boolean(props.selected)}
                 canManage={props.can_manage}
                 canConfirm={props.can_confirm}
+                notCalculated={Boolean(props.computation?.not_calculated)}
             />
         </>
     );

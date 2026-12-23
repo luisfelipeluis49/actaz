@@ -142,6 +142,29 @@ async fn accrual_withholdings(firm_id: i64, from: String, until: String) -> lara
     })
 }
 
+/// The period has an invoice whose PIS, COFINS and CSLL were never calculated: received in it (cash) or of its
+/// competence (accrual). The client may have withheld an amount that the revenue and the credits do not show.
+pub(super) async fn has_uncalculated_withholding(
+    firm_id: i64,
+    basis: &str,
+    from: Date,
+    until: Date,
+) -> laravel::Result<bool> {
+    let (from, until, cash) = (from.to_string(), until.to_string(), basis == "caixa");
+    let found = db::query!(
+        "SELECT EXISTS (
+            SELECT 1 FROM invoices i WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND NOT i.contributions_calculated
+               AND CASE WHEN {cash} THEN EXISTS (
+                    SELECT 1 FROM finance_title_settlements s JOIN finance_entries e ON e.firm_id = s.firm_id AND e.id = s.entry_id
+                     WHERE s.firm_id = i.firm_id AND s.title_id = i.receivable_title_id AND s.reversed_by_entry_id IS NULL
+                       AND e.occurred_on >= {from}::date AND e.occurred_on < {until}::date)
+                   ELSE i.competence_month >= {from}::date AND i.competence_month < {until}::date END)"
+    )
+    .scalar::<bool>()
+    .await?;
+    Ok(found.unwrap_or(false))
+}
+
 /// First competence month with any revenue, to tell whether the 12 months before a period are fully known.
 pub(super) async fn first_revenue_month(firm_id: i64) -> laravel::Result<Option<Date>> {
     let first = db::query!(
