@@ -9,7 +9,7 @@ use sha2::Sha256;
 use crate::support::br_documents::format_cnpj;
 
 use super::client_details::{ClientDetails, ClientRow};
-use super::contract::{EmissionCheck, PreviewLine};
+use super::contract::{ClientQuestions, EmissionCheck, PreviewLine, WithheldTaxes};
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::issuance::current_sao_paulo_iso;
 use super::issuance_history::second_note_risk;
@@ -22,7 +22,7 @@ pub(crate) use super::preview_docs::{latest_doc_for_invoice_env, load_doc_summar
 use super::provider::{NfseProvider, TestModeCapability};
 use super::routing::ProviderRoute;
 use super::settings::{FirmNfseSettings, get_settings};
-use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
+use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues, settings_for_invoice};
 use super::xml::TakerData;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -65,6 +65,7 @@ pub struct NfsePreview {
     pub provider_lines: Vec<PreviewLine>,
     /// Stored client details, present only when the provider asks for them.
     pub client_details: Option<ClientDetails>,
+    pub client_questions: ClientQuestions,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
 }
@@ -83,6 +84,8 @@ pub(crate) struct InvoiceForNfse {
     pub irrf_cents: i64,
     pub csrf_cents: i64,
     pub iss_cents: i64,
+    /// Rate the invoice was issued with; `None` for an older invoice or one without withheld ISS.
+    pub iss_rate_bps: Option<i32>,
     pub has_recorded_nsfe: bool,
     pub client_name: String,
     pub client_email: Option<String>,
@@ -97,7 +100,7 @@ pub(crate) struct InvoiceForNfse {
 pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<NfsePreview> {
     recover_stale_sending_for_invoice(firm_id, invoice_id).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
-    let settings = get_settings(firm_id).await?;
+    let settings = settings_for_invoice(get_settings(firm_id).await?, &inv);
     let route = settings.resolve_route(&inv.firm_legal_form, super::SAO_PAULO_PROVIDER_AVAILABLE);
     let cert = active_certificate_summary(firm_id).await?;
     let taker = load_taker_data(
@@ -116,68 +119,58 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
         .and_then(|kind| super::resolve_provider_instance(firm_id, kind));
     let mut blocking = collect_blocking_issues(&inv, &settings, &route, cert.as_ref(), taker.as_ref(), doc_for_guard);
     blocking.extend(second_note_risk(firm_id, invoice_id, &settings.environment).await?);
-    let mut lines = Vec::new();
-    let (mut capability, mut client_details) = (None, None);
+    let (description, now) = (resolved_service_description(&inv), current_sao_paulo_iso());
+    let check = EmissionCheck {
+        resends_stored_request: is_resend && !stale_prepared,
+        ..emission_check(&inv, &settings, taker.as_ref(), &description, &now)
+    };
     if let Some(provider) = provider.as_deref() {
-        let resends_stored = is_resend && !stale_prepared;
-        collect_provider_issues(&inv, &settings, taker.as_ref(), provider, resends_stored, &mut blocking);
-        lines = provider_preview_lines(&inv, &settings, taker.as_ref(), provider, resends_stored);
-        capability = Some(provider.test_mode_capability());
-        client_details = taker
-            .as_ref()
-            .filter(|_| provider.asks_client_details())
-            .map(TakerData::details);
+        blocking.extend(provider.emission_issues(&check));
     }
     let mut preview = assemble_preview(&inv, &settings, route, taker.as_ref(), is_resend, blocking)?;
-    preview.provider_lines = lines;
-    preview.test_mode_capability = capability;
-    preview.client_details = client_details;
+    if let Some(provider) = provider.as_deref() {
+        add_provider_answers(&mut preview, provider, &check);
+    }
     Ok(preview)
 }
 
-/// Adds what the resolved provider refuses for this invoice (also run under lock before a claim).
-pub(super) fn collect_provider_issues(
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-    taker: Option<&TakerData>,
-    provider: &dyn NfseProvider,
-    resends_stored_request: bool,
-    issues: &mut Vec<String>,
-) {
-    let (description, today) = (resolved_service_description(inv), current_sao_paulo_iso());
-    let check = emission_check(inv, settings, taker, &description, &today, resends_stored_request);
-    issues.extend(provider.emission_issues(&check));
+/// What the resolved provider adds to the preview: its own values, and the questions about the client.
+fn add_provider_answers(preview: &mut NfsePreview, provider: &dyn NfseProvider, check: &EmissionCheck<'_>) {
+    preview.provider_lines = provider.preview_lines(check);
+    preview.test_mode_capability = Some(provider.test_mode_capability());
+    if check.resends_stored_request {
+        return;
+    }
+    let questions = provider.client_questions(check);
+    preview.client_questions = questions;
+    preview.client_details = check.taker.filter(|_| questions.about_client()).map(TakerData::details);
 }
 
-fn provider_preview_lines(
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-    taker: Option<&TakerData>,
-    provider: &dyn NfseProvider,
-    resends_stored_request: bool,
-) -> Vec<PreviewLine> {
-    let (description, today) = (resolved_service_description(inv), current_sao_paulo_iso());
-    let check = emission_check(inv, settings, taker, &description, &today, resends_stored_request);
-    provider.preview_lines(&check)
-}
-
-fn emission_check<'a>(
+/// The invoice as a provider's rules read it. A resend and the answer about a government purchase are added by the
+/// caller that knows them.
+pub(super) fn emission_check<'a>(
     inv: &'a InvoiceForNfse,
     settings: &'a FirmNfseSettings,
     taker: Option<&'a TakerData>,
     description: &'a str,
     now_iso: &'a str,
-    resends_stored_request: bool,
 ) -> EmissionCheck<'a> {
     EmissionCheck {
         settings,
         taker,
         competence_date: inv.competence_month.get(..10).unwrap_or_default(),
         issue_date: now_iso.get(..10).unwrap_or_default(),
-        public_body_payer: inv.public_body_payer,
+        public_body_payer: inv.public_body_payer || taker.is_some_and(|taker| taker.public_level().is_some()),
         service_description: description,
         service_gross_cents: inv.gross_cents,
-        resends_stored_request,
+        withheld: WithheldTaxes {
+            iss_cents: inv.iss_cents,
+            irrf_cents: inv.irrf_cents,
+            csrf_cents: inv.csrf_cents,
+        },
+        fixed_iss: inv.firm_iss_fixo || settings.reg_esp_trib == "6",
+        purchase: None,
+        resends_stored_request: false,
     }
 }
 
@@ -259,6 +252,7 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         net_cents: String::new(),
         provider_lines: Vec::new(),
         client_details: None,
+        client_questions: ClientQuestions::default(),
         can_issue: false,
         blocking_issues: Vec::new(),
     }
@@ -277,7 +271,7 @@ pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> la
         "SELECT i.id, i.client_contact_id, i.status, i.invoice_number,
                 i.competence_month::text AS competence_month,
                 i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
-                i.irrf_cents, i.csrf_cents, i.iss_cents,
+                i.irrf_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps,
                 (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
                 c.name AS client_name, c.email AS client_email,
                 f.name AS firm_name, f.legal_form AS firm_legal_form, f.tax_regime AS firm_tax_regime,
@@ -299,7 +293,7 @@ pub(crate) async fn load_taker_data(
     email: Option<&str>,
 ) -> laravel::Result<Option<TakerData>> {
     let row = db::query!(
-        "SELECT document_kind, document_encrypted, address_encrypted, personal_use
+        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level
          FROM finance_contact_documents
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
     )
@@ -309,8 +303,8 @@ pub(crate) async fn load_taker_data(
 }
 
 pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> TakerData {
-    let (kind, document, address, personal_use) = row;
-    let details = ClientDetails::from_columns(address, personal_use);
+    let (kind, document, address, personal_use, level) = row;
+    let details = ClientDetails::from_columns(address, personal_use, level);
     TakerData {
         document_kind: kind,
         document_digits: document.as_str().to_owned(),
@@ -318,6 +312,7 @@ pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) ->
         email: email.map(str::to_owned),
         address: details.address,
         personal_use: details.personal_use,
+        public_body_level: details.public_body_level,
     }
 }
 
@@ -407,7 +402,7 @@ fn regime_label(settings: &FirmNfseSettings) -> String {
 }
 
 /// Deterministic HMAC-SHA256 hex digest keyed with `APP_KEY` binding the previewed taker name
-/// CPF/CNPJ, address and personal use to confirmation so the digest cannot be forged or probed offline (H5, F5).
+/// CPF/CNPJ, address and other client answers to confirmation so the digest cannot be forged or probed offline (H5, F5).
 pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) -> laravel::Result<String> {
     let encrypter = crypt::Encrypter::from_config(&laravel::config().app)?;
     let mut mac = <HmacSha256 as KeyInit>::new_from_slice(encrypter.key()).map_err(|_| laravel::abort(500))?;
@@ -420,7 +415,7 @@ pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) 
         mac.update(b"\0");
         mac.update(t.document_digits.trim().as_bytes());
         mac.update(b"\0");
-        mac.update(serde_json::to_string(&(&t.address, t.personal_use))?.as_bytes());
+        mac.update(serde_json::to_string(&(&t.address, t.personal_use, &t.public_body_level))?.as_bytes());
     }
     Ok(hex::encode(mac.finalize().into_bytes()))
 }

@@ -13,7 +13,9 @@ use app::services::pdf::{self, FakePdfRenderer};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
+use super::fixtures::national_settings;
 use super::lifecycle_and_http::{
     current_confirmation, emit_test_invoice_with_opts, sao_paulo_simples_settings,
     setup_sao_paulo_simples_firm_and_emitted_invoice,
@@ -28,16 +30,11 @@ async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<
 }
 
 fn non_simples_settings(with_ibscbs: bool) -> UpdateNfseSettingsInput {
-    let mut s = sao_paulo_simples_settings();
-    s.op_simp_nac = Some("1".to_owned());
-    s.reg_ap_trib_sn = None;
-    // São Paulo issues for firms outside Simples itself; this city uses the national system.
-    s.municipality_ibge = Some("4106902".to_owned());
-    s.municipality_convenio = "emissor_nacional".to_owned();
-    if with_ibscbs {
-        s.ibscbs_c_ind_op = Some("030101".to_owned());
-        s.ibscbs_cst = Some("000".to_owned());
-        s.ibscbs_c_class_trib = Some("000001".to_owned());
+    let mut s = national_settings();
+    // This operation is not placed at the client's address, so none is asked for.
+    s.ibscbs_c_ind_op = Some("030101".to_owned());
+    if !with_ibscbs {
+        (s.ibscbs_c_ind_op, s.ibscbs_cst, s.ibscbs_c_class_trib) = (None, None, None);
     }
     s
 }
@@ -151,8 +148,9 @@ async fn settings_changed_between_preview_and_click_is_rejected(_app: Applicatio
 
 #[laravel::test]
 async fn tax_consistency_and_ibscbs_guards_block_contradictions_and_open_2027_or_public_body(
-    _app: Application,
+    app: Application,
 ) -> laravel::Result<()> {
+    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
 
     nfse::save_settings(&fx.firm, &fx.admin, non_simples_settings(false)).await?;

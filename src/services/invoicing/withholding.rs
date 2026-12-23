@@ -7,6 +7,8 @@ pub struct Withholding {
     pub csrf_cents: i64,
     pub iss_cents: i64,
     pub csrf_cumulative_cents: i64,
+    /// Rate behind `iss_cents`; `None` when no ISS was withheld.
+    pub iss_rate_bps: Option<i32>,
 }
 
 // Keep the fiscal facts explicit: callers should be able to audit the exact inputs to each rule.
@@ -28,6 +30,7 @@ pub fn calculate_withholding(
             csrf_cents: 0,
             iss_cents: 0,
             csrf_cumulative_cents: 0,
+            iss_rate_bps: None,
         };
     }
     let irrf = round_bps(gross_cents, 150);
@@ -38,16 +41,13 @@ pub fn calculate_withholding(
     } else {
         0
     };
-    let iss_cents = if iss_fixo {
-        0
-    } else {
-        round_bps(gross_cents, iss_retention_bps)
-    };
+    let iss_cents = round_bps(gross_cents, if iss_fixo { 0 } else { iss_retention_bps });
     Withholding {
         irrf_cents,
         csrf_cents,
         iss_cents,
         csrf_cumulative_cents: cumulative,
+        iss_rate_bps: (iss_cents > 0).then_some(iss_retention_bps),
     }
 }
 

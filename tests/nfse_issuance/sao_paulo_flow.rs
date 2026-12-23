@@ -21,7 +21,7 @@ use super::lifecycle_and_http::{
 };
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::sao_paulo_city::{
-    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, client_address, found, lookup_refused,
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, city_client, found, lookup_refused,
     lot_accepted, lot_refused, lot_reply, not_found, test_certificate,
 };
 
@@ -67,7 +67,7 @@ pub(super) async fn city_firm(app: &Application, environment: &str) -> laravel::
     fx.invoice_id = emit_company_invoice_for_iss_test(fx.firm.id, fx.admin.id).await?;
     nfse::save_settings(&fx.firm, &fx.admin, sao_paulo_city_settings(environment)).await?;
     let contact_id = client_of(&fx).await?;
-    nfse::save_client_details(fx.firm.id, contact_id, fx.admin.id, Some(client_address()), Some(false)).await?;
+    nfse::save_client_details(fx.firm.id, contact_id, fx.admin.id, city_client()).await?;
     Ok(fx)
 }
 

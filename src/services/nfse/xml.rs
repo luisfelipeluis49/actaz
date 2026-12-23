@@ -2,6 +2,7 @@
 //! (#439, #459, ADR 0086). `xml_dps` writes the groups of the DPS.
 
 use super::client_details::{ClientAddress, ClientDetails};
+use super::national_fields::{FIRST_IBSCBS_DATE, NationalFields};
 use super::provider::{NfseEmissionPayload, NfseEnvironment, NfseTransportError};
 use super::xml_dps::{write_dps_header, write_ibscbs, write_prestador, write_servico, write_tomador, write_valores};
 pub use super::xml_text::{
@@ -22,9 +23,10 @@ pub struct TakerData {
     pub document_digits: String,
     pub name: String,
     pub email: Option<String>,
-    /// Only city layouts send the address and the personal-use answer.
     pub address: Option<ClientAddress>,
     pub personal_use: Option<bool>,
+    /// See `ClientDetails::public_body_level`.
+    pub public_body_level: Option<String>,
 }
 
 impl TakerData {
@@ -32,7 +34,15 @@ impl TakerData {
         ClientDetails {
             address: self.address.clone(),
             personal_use: self.personal_use,
+            public_body_level: self.public_body_level.clone(),
         }
+    }
+
+    /// Government of a public-law body (`1` to `4`). Only a company number can belong to one.
+    pub(super) fn public_level(&self) -> Option<&str> {
+        self.public_body_level
+            .as_deref()
+            .filter(|level| self.document_kind == "cnpj" && *level != "0")
     }
 }
 
@@ -64,13 +74,12 @@ pub struct DpsPayload {
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
     pub ibscbs: Option<IbsCbsClassification>,
-    pub public_body_payer: bool,
     pub service_description: String,
     pub service_gross_cents: i64, // Fee gross ONLY — never reimbursable expenses
     pub iss_retained: bool,
-    pub iss_rate_bps: Option<i32>,
     pub irrf_cents: i64,
     pub csrf_cents: i64,
+    pub national: NationalFields,
 }
 
 impl DpsPayload {
@@ -80,13 +89,6 @@ impl DpsPayload {
             .clone()
             .filter(|v| v.len() == 6)
             .ok_or_else(|| NfseTransportError::Config("missing 6-digit national_service_code".to_owned()))?;
-        if let Some(bps) = src.iss_rate_bps
-            && !(0..=999).contains(&bps)
-        {
-            return Err(NfseTransportError::Config(
-                "ISS rate exceeds TSDec1V2 maximum (9.99%)".to_owned(),
-            ));
-        }
         Ok(Self {
             environment: src.environment,
             issued_at_iso: src.issued_at_iso.clone(),
@@ -104,14 +106,16 @@ impl DpsPayload {
             national_service_code,
             municipal_service_code: src.municipal_service_code.clone(),
             nbs_code: src.nbs_code.clone(),
-            ibscbs: src.ibscbs.clone(),
-            public_body_payer: src.public_body_payer,
+            ibscbs: src
+                .ibscbs
+                .clone()
+                .filter(|_| src.competence_date.as_str() >= FIRST_IBSCBS_DATE),
             service_description: src.service_description.clone(),
             service_gross_cents: src.service_gross_cents,
             iss_retained: src.iss_retained,
-            iss_rate_bps: src.iss_rate_bps,
             irrf_cents: src.irrf_cents,
             csrf_cents: src.csrf_cents,
+            national: src.national.clone(),
         })
     }
 }
@@ -203,13 +207,6 @@ pub fn build_cancel_event_id(access_key: &str) -> String {
 
 /// Builds an unsigned, UTF-8, prefix-free v1.02 `<DPS>` XML conforming to `DPS_v1.02.xsd`.
 pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError> {
-    if let Some(bps) = payload.iss_rate_bps
-        && !(0..=999).contains(&bps)
-    {
-        return Err(NfseTransportError::Config(
-            "ISS rate outside layout TSDec1V2 range (0.00%..=9.99%)".to_owned(),
-        ));
-    }
     let mut xml = String::with_capacity(2048);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     xml.push_str(&format!("<DPS xmlns=\"{NFSE_NS}\" versao=\"{LAYOUT_VERSION}\">"));
@@ -217,14 +214,14 @@ pub fn build_dps_xml(payload: &DpsPayload) -> Result<String, NfseTransportError>
     write_dps_header(&mut xml, payload);
     write_prestador(&mut xml, payload)?;
     if let Some(taker) = &payload.taker {
-        write_tomador(&mut xml, taker)?;
+        write_tomador(&mut xml, taker, payload.national.taker_address.as_ref())?;
     }
     // The client is also who receives the service.
     push_tag(&mut xml, "indDest", "0");
     write_servico(&mut xml, payload);
     write_valores(&mut xml, payload)?;
     if let Some(ibscbs) = &payload.ibscbs {
-        write_ibscbs(&mut xml, ibscbs)?;
+        write_ibscbs(&mut xml, ibscbs, payload.national.public_sale.as_ref())?;
     }
     xml.push_str("</infDPS></DPS>");
     Ok(xml)

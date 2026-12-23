@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::services::certificates::{LoadedA1Certificate, SecretBytes};
-use app::services::nfse::ClientAddress;
 use app::services::nfse::provider::{NfseEmissionPayload, NfseEnvironment, NfseProvider};
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::sao_paulo::SaoPauloNfseProvider;
 use app::services::nfse::settings::MunicipalTaxSettings;
 use app::services::nfse::xml::{IbsCbsClassification, TakerData};
+use app::services::nfse::{ClientAddress, ClientDetails};
 use laravel::time::Timestamp;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -280,6 +280,15 @@ pub(super) fn client_address() -> ClientAddress {
     }
 }
 
+/// The answers a company client has given.
+pub(super) fn city_client() -> ClientDetails {
+    ClientDetails {
+        address: Some(client_address()),
+        personal_use: Some(false),
+        public_body_level: None,
+    }
+}
+
 fn client() -> TakerData {
     TakerData {
         document_kind: "cnpj".to_owned(),
@@ -288,6 +297,7 @@ fn client() -> TakerData {
         email: Some("financeiro@cliente.test".to_owned()),
         address: Some(client_address()),
         personal_use: Some(false),
+        public_body_level: None,
     }
 }
 
@@ -326,6 +336,7 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
             own_pis_rate_bps: Some(65),
             own_cofins_rate_bps: Some(300),
         },
+        national: Default::default(),
     }
 }
 

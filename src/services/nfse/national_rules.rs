@@ -2,7 +2,17 @@
 //! (#439, ADR 0086). Used by `SefinNacionalProvider` and by the offline fake.
 
 use super::contract::{EmissionCheck, ProviderTexts, SettingsIssue, StateText};
+use super::national_fields::{
+    FIRST_2027_DATE, FIRST_IBSCBS_DATE, is_outside_simples, is_simples, national_fields, needs_address, sends_ibscbs,
+};
+use super::national_lines::br_month;
+use super::own_taxes::OwnTaxBase;
 use super::settings::FirmNfseSettings;
+
+/// `TSNumeroEndereco` and `TSBairro` of the official schema.
+const MAX_SHORT_ADDRESS: usize = 60;
+
+const FIXED_ISS_IN_SIMPLES: &str = "Escritório de advocacia no Simples Nacional não recolhe ISS fixo (LC 123/2006, art. 18, § 22-A). Selecione 'Nenhum' no regime especial das configurações de NFS-e.";
 
 pub(super) const NATIONAL_TEXTS: ProviderTexts = ProviderTexts {
     duplicate_document: "A autoridade informou que este identificador já existe. Consulte o resultado para recuperar a nota.",
@@ -31,7 +41,11 @@ pub(super) fn national_settings_issues(_settings: &FirmNfseSettings) -> Vec<Sett
     Vec::new()
 }
 
+/// A stored request goes again as it was signed, so no rule about its contents applies to it.
 pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String> {
+    if check.resends_stored_request {
+        return Vec::new();
+    }
     let mut issues = Vec::new();
     if check
         .settings
@@ -41,27 +55,144 @@ pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String>
     {
         issues.push("Informe o código de tributação nacional (6 dígitos) nas configurações de NFS-e.".to_owned());
     }
-    check_non_simples_ibscbs(check, &mut issues);
+    if is_simples(check) {
+        simples_issues(check, &mut issues);
+    } else if is_outside_simples(check) {
+        outside_simples_issues(check, &mut issues);
+    } else {
+        issues.push("Informe nas configurações de NFS-e se o escritório está no Simples Nacional.".to_owned());
+    }
+    address_issues(check, &mut issues);
     issues
 }
 
-/// IBS/CBS rules in force for firms outside Simples Nacional (LC 214/2025, NT 007/009, Anexo I; H8).
-fn check_non_simples_ibscbs(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    if check.settings.op_simp_nac.as_deref() != Some("1") {
-        return;
+fn simples_issues(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let (settings, withheld) = (check.settings, check.withheld);
+    let mut refuse = |refused: bool, message: &str| {
+        if refused {
+            issues.push(message.to_owned());
+        }
+    };
+    let regime = settings.reg_ap_trib_sn.as_deref();
+    refuse(
+        regime.is_none(),
+        "Informe nas configurações de NFS-e o regime de apuração do Simples Nacional (regra E0166). Confirme com seu contador.",
+    );
+    refuse(settings.reg_esp_trib != "0", FIXED_ISS_IN_SIMPLES);
+    // E0635 and E0640: with ISS outside the DAS the rate goes in the note only where the city has no active agreement,
+    // and ActaZ never sends it.
+    refuse(
+        matches!(regime, Some("2" | "3")) && settings.municipality_convenio != "emissor_nacional",
+        "Com o ISS recolhido fora do Simples Nacional, a nota só dispensa a alíquota de ISS se o município tiver convênio ativo com o Sistema Nacional. Confirme o convênio nas configurações de NFS-e ou emita no portal e registre a nota manualmente.",
+    );
+    refuse(
+        withheld.iss_cents > 0 || withheld.irrf_cents > 0 || withheld.csrf_cents > 0,
+        "Esta fatura tem impostos retidos na fonte, mas o escritório está configurado no Simples Nacional. Confira o regime da época da fatura com seu contador e registre a nota manualmente.",
+    );
+    if check.competence_date >= FIRST_2027_DATE {
+        simples_2027_issues(settings, issues);
     }
-    if check.settings.ibscbs_classification().is_none() {
-        // TODO(legal): confirm mandatory vs optional IBS/CBS group for non-Simples law firms in 2026 test year (Ato Conjunto RFB/CGIBS 7/2026).
+    if national_fields(check).approximate.is_none() {
+        let month = check.competence_date.get(..7).unwrap_or_default();
+        issues.push(format!(
+            "Informe nas configurações de NFS-e a alíquota efetiva do Simples Nacional válida para {} (Lei 12.741/2012). Peça o valor ao seu contador.",
+            br_month(month)
+        ));
+    }
+}
+
+fn simples_2027_issues(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
+    // TODO(legal): from 2027 a Simples firm sends cAtvSN = 14 and regApIBSCBSSN (NT 009, item 2.4). Release 4 of the
+    // layout, which carries both, had no published schema on 2026-12-23.
+    issues.push(
+        "O layout oficial publicado ainda não tem os campos de IBS e CBS do Simples Nacional, obrigatórios a partir de 01/01/2027. Emita no portal da NFS-e e registre a nota manualmente."
+            .to_owned(),
+    );
+    if settings.tax_rules.reg_ap_ibscbs_sn.is_none() {
+        issues.push(
+            "Informe nas configurações de NFS-e como o escritório recolhe IBS e CBS a partir de 2027. Confirme com seu contador."
+                .to_owned(),
+        );
+    }
+}
+
+fn outside_simples_issues(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let (settings, fields) = (check.settings, national_fields(check));
+    // The layout adds CBS and IBS to the note's total "from 2027" and does not say if the competence or the issue date
+    // decides, so both must be in 2026.
+    if check.competence_date >= FIRST_2027_DATE || check.issue_date >= FIRST_2027_DATE {
+        // TODO(legal): the owner must decide if a fee from 2027 is agreed with or without CBS and IBS.
+        issues.push(
+            "A partir de 01/01/2027, CBS e IBS são somados ao preço na nota de quem está fora do Simples Nacional, e o ActaZ ainda não trata essa diferença na fatura. Emita no portal da NFS-e e registre a nota manualmente."
+                .to_owned(),
+        );
+    }
+    if check.competence_date >= FIRST_IBSCBS_DATE && settings.ibscbs_classification().is_none() {
         issues.push(
             "Para escritórios fora do Simples Nacional no Emissor Nacional, informe cIndOp, CST e cClassTrib de IBS/CBS nas configurações de NFS-e (consulte seu contador; sem valor padrão automático)."
                 .to_owned(),
         );
     }
-    if check.public_body_payer {
-        // TODO(legal): government purchases with IBS/CBS require tpEnteGov and tpOper (Anexo I E0903).
+    if check.competence_date < FIRST_2027_DATE && fields.own_taxes.is_none() {
+        own_tax_issues(settings, issues);
+    }
+    if fields.approximate.is_none() {
         issues.push(
-            "Faturas para órgão público com IBS/CBS exigem tpEnteGov e tpOper (regra E0903), ainda não configuráveis nesta versão; utilize o registro manual."
+            "Informe nas configurações de NFS-e os percentuais aproximados de tributos federais, estaduais e municipais, com a fonte e a data (Lei 12.741/2012). Peça os valores ao seu contador."
                 .to_owned(),
         );
+    }
+    let level_unknown = check.taker.is_some_and(|taker| taker.public_body_level.is_none());
+    if check.public_body_payer && level_unknown && sends_ibscbs(check) {
+        issues.push(
+            "A fatura está marcada como de órgão público. Informe nos dados do cliente se ele é um órgão público e de qual ente (regra E0903)."
+                .to_owned(),
+        );
+    }
+}
+
+fn own_tax_issues(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
+    let missing = |bps: Option<i32>| bps.is_none_or(|bps| bps <= 0);
+    let required = [
+        (missing(settings.own_pis_rate_bps), "a alíquota de PIS do escritório"),
+        (
+            missing(settings.own_cofins_rate_bps),
+            "a alíquota de COFINS do escritório",
+        ),
+        (
+            settings.tax_rules.own_tax_base.is_none(),
+            "a base de cálculo de PIS e COFINS do escritório",
+        ),
+        (
+            settings.tax_rules.own_tax_base == Some(OwnTaxBase::Tema118) && missing(settings.iss_rate_bps),
+            "a alíquota de ISS, que o Tema 118 desconta da base de PIS e COFINS,",
+        ),
+    ];
+    for (_, what) in required.iter().filter(|(missing, _)| *missing) {
+        issues.push(format!(
+            "Informe {what} nas configurações de NFS-e. Confirme com seu contador."
+        ));
+    }
+}
+
+fn address_issues(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let Some(taker) = check.taker.filter(|_| needs_address(check)) else {
+        return;
+    };
+    let Some(address) = &taker.address else {
+        issues.push(
+            "Informe o endereço do cliente. O Sistema Nacional exige endereço quando há ISS retido ou quando o IBS e a CBS são devidos no local do cliente (regras E0239, E0241 e E0243)."
+                .to_owned(),
+        );
+        return;
+    };
+    let limits = [(&address.number, "O número"), (&address.district, "O bairro")];
+    for (_, what) in limits
+        .iter()
+        .filter(|(value, _)| value.chars().count() > MAX_SHORT_ADDRESS)
+    {
+        issues.push(format!(
+            "{what} do endereço do cliente passa de {MAX_SHORT_ADDRESS} caracteres, o limite do Sistema Nacional."
+        ));
     }
 }

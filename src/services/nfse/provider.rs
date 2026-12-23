@@ -11,9 +11,11 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
+    StateText,
 };
 use super::errors::PlainRejection;
+use super::national_fields::NationalFields;
 use super::settings::{FirmNfseSettings, MunicipalTaxSettings};
 use super::state_notes::CODE_NOTE_SEEN;
 use super::xml::{IbsCbsClassification, TakerData};
@@ -88,6 +90,7 @@ pub struct NfseEmissionPayload {
     pub irrf_cents: i64,
     pub csrf_cents: i64,
     pub municipal_tax: MunicipalTaxSettings,
+    pub national: NationalFields,
 }
 
 pub struct EmitDpsRequest<'a> {
@@ -261,9 +264,8 @@ pub trait NfseProvider: Send + Sync {
     /// Values the provider computes or sends on its own and a human must see before confirming.
     fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine>;
 
-    /// `true` when this authority needs the client's address and personal-use answer, so the preview
-    /// offers a form for them.
-    fn asks_client_details(&self) -> bool;
+    /// What this authority needs to know about the client for this note, so the preview offers a form for it.
+    fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions;
 
     /// `true` for refusal codes meaning the identifier already exists at the authority: the
     /// document must go to `incerta` and be looked up, never receive a new number (B1).

@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use app::services::certificates::{LoadedA1Certificate, SecretBytes, XmlSignatureAlgorithm, sign_xml_enveloped};
 use app::services::nfse::danfse::{DanfseView, build_danfse_pdf_document};
+use app::services::nfse::national_fields::{ApproximateTaxes, NationalFields};
 use app::services::nfse::provider::NfseEnvironment;
 use app::services::nfse::routing::{
     IBGE_SAO_PAULO, MunicipalityConvenio, NfseProviderKind, ProviderRoute, ProviderRoutingInput, resolve_provider,
@@ -192,7 +193,7 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v102_xsds() {
 
     let sn_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 1).expect("sn id");
     assert_eq!(sn_id.len(), 45);
-    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0, 0))).expect("sn xml");
+    let sn_xml = build_dps_xml(&sample_dps(&sn_id, "3", Some("1"), "0", (false, 0, 0))).expect("sn xml");
     let sn_signed = sign_xml_enveloped(&cert, &sn_xml, &sn_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sn");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &sn_signed);
 
@@ -202,7 +203,7 @@ async fn signed_dps_and_cancel_event_xml_validate_against_official_v102_xsds() {
 
 fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
     let lp_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 2).expect("lp id");
-    let mut lp_payload = sample_dps(&lp_id, "1", None, "0", (true, 200, 15000, 46500));
+    let mut lp_payload = sample_dps(&lp_id, "1", None, "0", (true, 15000, 46500));
     lp_payload.ibscbs = Some(IbsCbsClassification {
         c_ind_op: "030101".to_owned(),
         cst: "000".to_owned(),
@@ -214,13 +215,15 @@ fn assert_lp_and_sup_dps_valid_xsd(cert: &LoadedA1Certificate) {
         "H7: CSRF sum in vRetCSLL"
     );
     assert!(lp_xml.contains("<tpRetPisCofins>3</tpRetPisCofins>"));
+    // E0617: the city's active agreement gives the rate, so the note never carries it.
+    assert!(!lp_xml.contains("<pAliq>") && lp_xml.contains("<tpRetISSQN>2</tpRetISSQN>"));
     assert!(!lp_xml.contains("<vPis>") && !lp_xml.contains("<vCofins>"));
     assert!(lp_xml.contains("<IBSCBS>") && lp_xml.contains("<cClassTrib>000001</cClassTrib>"));
     let lp_signed = sign_xml_enveloped(cert, &lp_xml, &lp_id, XmlSignatureAlgorithm::RsaSha256).expect("sign lp");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &lp_signed);
 
     let sup_id = build_dps_id(IBGE_SAO_PAULO, "11222333000181", "00001", 3).expect("sup id");
-    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 500, 15000, 0))).expect("sup xml");
+    let sup_xml = build_dps_xml(&sample_dps(&sup_id, "1", None, "6", (true, 15000, 0))).expect("sup xml");
     assert!(!sup_xml.contains("<pAliq>") && sup_xml.contains("<tpRetISSQN>1</tpRetISSQN>"));
     let sup_signed = sign_xml_enveloped(cert, &sup_xml, &sup_id, XmlSignatureAlgorithm::RsaSha256).expect("sign sup");
     assert_valid_xsd("tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd", &sup_signed);
@@ -282,6 +285,7 @@ async fn danfse_pdf_renders_homologation_cancellation_url_and_escapes_html() {
         net_cents: 1_000_000,
         tax_regime_label: "Simples Nacional (ME/EPP)".to_owned(),
         iss_fixo: false,
+        total_taxes: "6,00% (alíquota efetiva do Simples Nacional).".to_owned(),
     };
     let renderer = FakePdfRenderer::new();
     let pdf_bytes = pdf::render(&*renderer, build_danfse_pdf_document(&view))
@@ -305,6 +309,18 @@ fn sample_taker() -> TakerData {
         email: Some("financeiro@cliente.test".to_owned()),
         address: None,
         personal_use: None,
+        public_body_level: None,
+    }
+}
+
+fn sample_approximate(op_simp_nac: &str) -> ApproximateTaxes {
+    if op_simp_nac == "3" {
+        return ApproximateTaxes::Simples { rate_bps: 600 };
+    }
+    ApproximateTaxes::Shares {
+        federal_bps: 1_345,
+        state_bps: 0,
+        city_bps: 200,
     }
 }
 
@@ -313,7 +329,7 @@ fn sample_dps(
     op_simp_nac: &str,
     reg_ap: Option<&str>,
     reg_esp_trib: &str,
-    taxes: (bool, i32, i64, i64),
+    taxes: (bool, i64, i64),
 ) -> DpsPayload {
     DpsPayload {
         environment: NfseEnvironment::Homologacao,
@@ -333,13 +349,15 @@ fn sample_dps(
         municipal_service_code: None,
         nbs_code: Some("113011000".to_owned()),
         ibscbs: None,
-        public_body_payer: false,
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 1_000_000,
         iss_retained: taxes.0,
-        iss_rate_bps: (taxes.1 > 0).then_some(taxes.1),
-        irrf_cents: taxes.2,
-        csrf_cents: taxes.3,
+        irrf_cents: taxes.1,
+        csrf_cents: taxes.2,
+        national: NationalFields {
+            approximate: Some(sample_approximate(op_simp_nac)),
+            ..NationalFields::default()
+        },
     }
 }
 

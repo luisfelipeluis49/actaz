@@ -53,6 +53,8 @@ pub struct DanfseView {
     pub net_cents: i64,
     pub tax_regime_label: String,
     pub iss_fixo: bool,
+    /// Approximate total taxes as the note states them (Lei 12.741/2012).
+    pub total_taxes: String,
 }
 
 /// Builds a `pdf::Document` ready for `crate::services::pdf::render(&*renderer, doc)`.
@@ -62,7 +64,9 @@ pub fn build_danfse_pdf_document(view: &DanfseView) -> Document {
     append_identification_table(&mut body, view);
     append_parties_tables(&mut body, view);
     append_service_and_totals(&mut body, view);
-    body.markup("<p class=\"foot\">Informações complementares: valores aproximados de tributos (Lei nº 12.741/2012) informados no XML autorizado (pTotTrib=0,00% até parametrização de tabela IBPT; indTotTrib=0 é vedado para ME/EPP e Não Optante pelas regras E0712 e E0713 do Anexo I).</p>");
+    body.markup("<p class=\"foot\">Tributos aproximados (Lei nº 12.741/2012): ")
+        .text(&view.total_taxes)
+        .markup("</p>");
     Document {
         title: format!("DANFSe nº {}", view.nfse_number),
         style: DANFSE_STYLE,

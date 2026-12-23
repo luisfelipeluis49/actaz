@@ -383,15 +383,15 @@ async fn assert_custody_gate_and_prod_env_on_lookup(
 }
 
 #[tokio::test]
-async fn danfse_footer_matches_ptottrib_and_never_claims_ind_tot_trib_zero() {
+async fn danfse_footer_prints_the_percentages_of_the_note() {
     let renderer = FakePdfRenderer::new();
     let _ = pdf::render(&*renderer, build_danfse_pdf_document(&sample_danfse_view()))
         .await
         .expect("pdf");
     let html = &renderer.pages()[0].html;
-    assert!(html.contains("pTotTrib=0,00%"));
-    assert!(html.contains("E0712"));
-    assert!(!html.contains("(indTotTrib=0)"));
+    assert!(
+        html.contains("Tributos aproximados (Lei nº 12.741/2012): federais 13,45%, estaduais 0,00%, municipais 2,00%.")
+    );
 }
 
 fn sample_danfse_view() -> DanfseView {
@@ -418,5 +418,6 @@ fn sample_danfse_view() -> DanfseView {
         net_cents: 100_000,
         tax_regime_label: "Simples Nacional (ME/EPP)".to_owned(),
         iss_fixo: false,
+        total_taxes: "federais 13,45%, estaduais 0,00%, municipais 2,00%.".to_owned(),
     }
 }

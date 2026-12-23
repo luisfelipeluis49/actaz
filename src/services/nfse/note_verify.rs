@@ -171,6 +171,21 @@ fn assemble_xml_danfse_view(
         net_cents: amounts.4,
         tax_regime_label: regime_label_from_xml(meta.op_simp.as_deref(), &meta.reg_esp),
         iss_fixo: meta.reg_esp == "6",
+        total_taxes: total_taxes_text(xml_doc),
+    }
+}
+
+/// The percentages written in the note, with a comma for the decimals.
+fn total_taxes_text(xml_doc: &Document<'_>) -> String {
+    let percent = |tag: &str| first_tag_text(xml_doc, tag).map(|raw| format!("{}%", raw.replace('.', ",")));
+    if let Some(rate) = percent("pTotTribSN") {
+        return format!("{rate} (alíquota efetiva do Simples Nacional).");
+    }
+    match (percent("pTotTribFed"), percent("pTotTribEst"), percent("pTotTribMun")) {
+        (Some(federal), Some(state), Some(city)) => {
+            format!("federais {federal}, estaduais {state}, municipais {city}.")
+        }
+        _ => "não informados na nota.".to_owned(),
     }
 }
 

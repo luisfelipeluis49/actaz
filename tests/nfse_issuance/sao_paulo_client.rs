@@ -3,7 +3,8 @@
 use app::models::Contact;
 use app::services::contact_merge;
 use app::services::lgpd_requests::export::build_contact_export_package;
-use app::services::{nfse, payments};
+use app::services::nfse::{self, ClientDetails};
+use app::services::payments;
 use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::model::create;
@@ -14,7 +15,7 @@ use crate::common::finance;
 
 use super::lifecycle_and_http::{NfseFixture, TAKER_CNPJ, current_confirmation, seeded_firm_and_admin};
 use super::recheck_high::create_non_admin_member;
-use super::sao_paulo_city::client_address;
+use super::sao_paulo_city::{city_client, client_address};
 use super::sao_paulo_flow::{city_firm, client_of};
 
 fn details_url(fx: &NfseFixture) -> String {
@@ -86,6 +87,7 @@ async fn client_data_is_checked_and_blank_fields_keep_it(app: Application) -> la
     let fx = city_firm(&app, "homologacao").await?;
     for (field, value) in [
         ("personal_use", "talvez"),
+        ("public_body_level", "5"),
         ("address_street", ""),
         ("address_number", ""),
         ("address_district", ""),
@@ -159,7 +161,11 @@ async fn client_data_is_encrypted_exported_and_follows_a_merge(app: Application)
     // A contact with invoices cannot be merged, so the merge runs between two new ones. The surviving
     // contact has its own document and no address yet.
     let (source, target) = (new_client(&fx, "Origem").await?, new_client(&fx, "Destino").await?);
-    nfse::save_client_details(fx.firm.id, source, fx.admin.id, Some(client_address()), Some(false)).await?;
+    let details = ClientDetails {
+        public_body_level: Some("4".to_owned()),
+        ..city_client()
+    };
+    nfse::save_client_details(fx.firm.id, source, fx.admin.id, details).await?;
     contact_merge::merge(&fx.admin, fx.firm.id, source, target).await?;
     let merged = db::query!("SELECT address_encrypted FROM finance_contact_documents WHERE contact_id = {target}")
         .scalar::<Encrypted<String>>()
@@ -168,5 +174,6 @@ async fn client_data_is_encrypted_exported_and_follows_a_merge(app: Application)
     assert!(merged.as_str().contains("Inventada"));
     let details = nfse::export_client_details(fx.firm.id, target).await?.expect("details");
     assert_eq!(details.personal_use, Some(false));
+    assert_eq!(details.public_body_level.as_deref(), Some("4"));
     Ok(())
 }

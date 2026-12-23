@@ -11,6 +11,7 @@ use app::services::nfse::provider::{
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::sefin::SefinNacionalProvider;
 use app::services::nfse::xml::{TakerData, gzip_base64_decode, gzip_base64_encode};
+use app::services::nfse::{ApproximateTaxes, NationalFields};
 use laravel::time::Timestamp;
 use rustls::RootCertStore;
 use rustls::server::WebPkiClientVerifier;
@@ -51,6 +52,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
             email: Some("financeiro@cliente.test".to_owned()),
             address: None,
             personal_use: None,
+            public_body_level: None,
         }),
         national_service_code: Some("171401".to_owned()),
         municipal_service_code: None,
@@ -64,6 +66,10 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         irrf_cents: 0,
         csrf_cents: 0,
         municipal_tax: Default::default(),
+        national: NationalFields {
+            approximate: Some(ApproximateTaxes::Simples { rate_bps: 600 }),
+            ..NationalFields::default()
+        },
     }
 }
 

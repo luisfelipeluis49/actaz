@@ -13,12 +13,15 @@ use laravel::crypt::{self, Encrypted};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
+use super::fixtures::national_settings;
 use super::lifecycle_and_http::{
     TAKER_CNPJ, TEST_CNPJ, current_confirmation, sao_paulo_simples_settings,
     setup_sao_paulo_simples_firm_and_emitted_invoice,
 };
+use super::sao_paulo_city::city_client;
 
 async fn enable_prod(firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
     let mut prod = sao_paulo_simples_settings();
@@ -283,7 +286,10 @@ async fn stale_preparada_resume_refreshes_taker_and_authorizes_without_false_con
 }
 
 #[laravel::test]
-async fn iss_rate_required_when_iss_positive_and_must_match_invoice_rounding(_app: Application) -> laravel::Result<()> {
+async fn an_invoice_keeps_its_iss_rate_and_an_older_one_must_match_the_settings(
+    app: Application,
+) -> laravel::Result<()> {
+    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
     let fx = setup_sao_paulo_simples_firm_and_emitted_invoice().await?;
     db::query!(
         "UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE, iss_retention_bps = 200 WHERE id = {fx.firm.id}"
@@ -296,12 +302,50 @@ async fn iss_rate_required_when_iss_positive_and_must_match_invoice_rounding(_ap
         .await?;
     assert_eq!(iss, Some(2_000), "2% ISS on R$ 1.000,00 must be R$ 20,00");
 
+    save_city_client_of(inv_id, &fx.firm, &fx.admin).await?;
+
+    // The invoice keeps the 2% it was issued with, whatever the firm charges later.
+    db::query!("UPDATE firms SET iss_retention_bps = 500 WHERE id = {fx.firm.id}")
+        .update()
+        .await?;
+    for rate in [None, Some(500)] {
+        nfse::save_settings(&fx.firm, &fx.admin, non_simples_with_ibscbs(rate)).await?;
+        let preview = nfse::preview_for_invoice(fx.firm.id, inv_id).await?;
+        assert_eq!(preview.blocking_issues, Vec::<String>::new());
+    }
+
+    // An invoice from before the rate was kept is compared with the current settings.
+    forget_invoice_iss_rate(inv_id).await?;
     nfse::save_settings(&fx.firm, &fx.admin, non_simples_with_ibscbs(None)).await?;
     let p_missing = nfse::preview_for_invoice(fx.firm.id, inv_id).await?;
     assert!(!p_missing.can_issue);
     assert!(p_missing.blocking_issues.iter().any(|m| m.contains("alíquota de ISS")));
 
     assert_iss_rate_change_blocks_and_realigns(&fx.firm, &fx.admin, inv_id).await
+}
+
+async fn save_city_client_of(invoice_id: i64, firm: &app::models::Firm, admin: &User) -> laravel::Result<()> {
+    let client = db::query!("SELECT client_contact_id FROM invoices WHERE id = {invoice_id}")
+        .scalar::<i64>()
+        .await?
+        .expect("client");
+    nfse::save_client_details(firm.id, client, admin.id, city_client()).await
+}
+
+/// As if the invoice was issued before its ISS rate was kept.
+pub(super) async fn forget_invoice_iss_rate(invoice_id: i64) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        tx.query("ALTER TABLE invoices DISABLE TRIGGER USER")
+            .statement()
+            .await?;
+        tx.query("UPDATE invoices SET iss_rate_bps = NULL WHERE id = $1")
+            .bind(invoice_id)
+            .update()
+            .await?;
+        tx.query("ALTER TABLE invoices ENABLE TRIGGER USER").statement().await?;
+        Ok(())
+    })
+    .await
 }
 
 pub(super) async fn emit_company_invoice_for_iss_test(firm_id: i64, admin_id: i64) -> laravel::Result<i64> {
@@ -390,15 +434,7 @@ async fn assert_iss_rate_change_blocks_and_realigns(
 }
 
 fn non_simples_with_ibscbs(iss_rate_bps: Option<i32>) -> UpdateNfseSettingsInput {
-    let mut s = sao_paulo_simples_settings();
-    s.op_simp_nac = Some("1".to_owned());
-    s.reg_ap_trib_sn = None;
-    // São Paulo issues for firms outside Simples itself; this city uses the national system.
-    s.municipality_ibge = Some("4106902".to_owned());
-    s.municipality_convenio = "emissor_nacional".to_owned();
-    s.ibscbs_c_ind_op = Some("030101".to_owned());
-    s.ibscbs_cst = Some("000".to_owned());
-    s.ibscbs_c_class_trib = Some("000001".to_owned());
+    let mut s = national_settings();
     s.iss_rate_bps = iss_rate_bps;
     s
 }

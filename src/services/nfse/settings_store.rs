@@ -1,12 +1,13 @@
 //! Database persistence for `firm_nfse_settings` with atomic sequence locking (#439, ADR 0086).
 
 use laravel::db::{self, Transaction};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::models::record_activity;
 
 use super::settings::FirmNfseSettings;
 use super::settings_validation::ValidatedSettings;
+use super::tax_rules::ReductionConfirmation;
 
 pub(super) enum ProductionGate {
     Clear,
@@ -21,6 +22,13 @@ pub(super) struct SequenceAdjustmentAudit {
     pub new_next_number: i64,
 }
 
+/// What the activity log keeps about one save.
+pub(super) struct SettingsAudit {
+    pub sequence: Option<SequenceAdjustmentAudit>,
+    pub tax_changes: Value,
+    pub reduction: ReductionConfirmation,
+}
+
 pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<FirmNfseSettings>> {
     db::query!(
         "SELECT firm_id, enabled, environment, production_confirmed_at::text AS production_confirmed_at,
@@ -29,6 +37,14 @@ pub(super) async fn load_settings_row(firm_id: i64) -> laravel::Result<Option<Fi
                 national_service_code, municipal_service_code, nbs_code,
                 ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
                 iss_rate_bps, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+                jsonb_build_object(
+                    'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn, 'own_tax_base', own_tax_base,
+                    'ibscbs_reduction_confirmed_at', ibscbs_reduction_confirmed_at::text,
+                    'simples_effective_rate_bps', simples_effective_rate_bps,
+                    'simples_effective_rate_month', simples_effective_rate_month,
+                    'approx_federal_bps', approx_federal_bps, 'approx_state_bps', approx_state_bps,
+                    'approx_city_bps', approx_city_bps, 'approx_source', approx_source,
+                    'approx_source_date', approx_source_date::text) AS tax_rules,
                 dps_series, next_dps_number, revision
          FROM firm_nfse_settings WHERE firm_id = {firm_id}"
     )
@@ -47,6 +63,14 @@ pub(super) async fn lock_existing_settings_tx(
                 national_service_code, municipal_service_code, nbs_code,
                 ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
                 iss_rate_bps, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+                jsonb_build_object(
+                    'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn, 'own_tax_base', own_tax_base,
+                    'ibscbs_reduction_confirmed_at', ibscbs_reduction_confirmed_at::text,
+                    'simples_effective_rate_bps', simples_effective_rate_bps,
+                    'simples_effective_rate_month', simples_effective_rate_month,
+                    'approx_federal_bps', approx_federal_bps, 'approx_state_bps', approx_state_bps,
+                    'approx_city_bps', approx_city_bps, 'approx_source', approx_source,
+                    'approx_source_date', approx_source_date::text) AS tax_rules,
                 dps_series, next_dps_number, revision
          FROM firm_nfse_settings WHERE firm_id = $1 FOR UPDATE",
     )
@@ -189,7 +213,7 @@ pub(super) async fn record_settings_audits(
     firm_id: i64,
     actor_id: i64,
     v: &ValidatedSettings,
-    seq_audit: Option<SequenceAdjustmentAudit>,
+    audit: SettingsAudit,
 ) -> laravel::Result<()> {
     record_activity(
         Some(firm_id),
@@ -197,10 +221,15 @@ pub(super) async fn record_settings_audits(
         "finance.nfse.settings_updated",
         Some("Firm"),
         Some(firm_id),
-        json!({ "enabled": v.enabled, "environment": v.environment }),
+        json!({
+            "enabled": v.enabled,
+            "environment": v.environment,
+            "tax_changes": audit.tax_changes,
+            "ibscbs_reduction_confirmed": audit.reduction == ReductionConfirmation::Record,
+        }),
     )
     .await?;
-    if let Some(adj) = seq_audit {
+    if let Some(adj) = audit.sequence {
         record_activity(
             Some(firm_id),
             Some(actor_id),

@@ -7,6 +7,7 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use super::lifecycle_and_http::{TEST_CNPJ, emit_test_invoice_with_opts};
+use super::recheck_high::forget_invoice_iss_rate;
 use super::sao_paulo_flow::{city_firm, sao_paulo_city_settings};
 
 const SETTINGS: &str = "/erp/financeiro/faturamento/nfse/configuracoes";
@@ -87,6 +88,25 @@ async fn issues_with(
     Ok((preview.provider_code, preview.blocking_issues.join("\n")))
 }
 
+const MISSING_CITY_DATA: [(Change, &str); 9] = [
+    (|s| s.municipal_registration = None, "Inscrição Municipal"),
+    (|s| s.municipal_service_code = None, "código de serviço municipal"),
+    (|s| s.nbs_code = None, "código NBS"),
+    (|s| s.iss_rate_bps = None, "alíquota de ISS"),
+    (|s| s.rps_taxation = None, "tributação do RPS"),
+    (|s| s.own_pis_rate_bps = None, "PIS do escritório"),
+    (|s| s.own_cofins_rate_bps = None, "COFINS do escritório"),
+    (
+        |s| {
+            s.ibscbs_c_ind_op = None;
+            s.ibscbs_cst = None;
+            s.ibscbs_c_class_trib = None;
+        },
+        "cIndOp",
+    ),
+    (|s| s.reg_esp_trib = "6".to_owned(), "sociedade de profissionais"),
+];
+
 #[laravel::test]
 async fn the_firm_decides_the_provider_and_missing_city_data_blocks_the_note(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
@@ -103,25 +123,9 @@ async fn the_firm_decides_the_provider_and_missing_city_data_blocks_the_note(app
     .await?;
     assert_eq!(provider.as_deref(), Some("sefin_nacional"));
 
-    let cases: [(Change, &str); 9] = [
-        (|s| s.municipal_registration = None, "Inscrição Municipal"),
-        (|s| s.municipal_service_code = None, "código de serviço municipal"),
-        (|s| s.nbs_code = None, "código NBS"),
-        (|s| s.iss_rate_bps = None, "alíquota de ISS"),
-        (|s| s.rps_taxation = None, "tributação do RPS"),
-        (|s| s.own_pis_rate_bps = None, "PIS do escritório"),
-        (|s| s.own_cofins_rate_bps = None, "COFINS do escritório"),
-        (
-            |s| {
-                s.ibscbs_c_ind_op = None;
-                s.ibscbs_cst = None;
-                s.ibscbs_c_class_trib = None;
-            },
-            "cIndOp",
-        ),
-        (|s| s.reg_esp_trib = "6".to_owned(), "sociedade de profissionais"),
-    ];
-    for (change, expected) in cases {
+    // Without the rate the invoice was issued with, the city needs the one in the settings.
+    forget_invoice_iss_rate(fx.invoice_id).await?;
+    for (change, expected) in MISSING_CITY_DATA {
         let (provider, issues) = issues_with(&fx, change).await?;
         assert_eq!(provider.as_deref(), Some("sao_paulo"));
         assert!(issues.contains(expected), "{expected}: {issues}");

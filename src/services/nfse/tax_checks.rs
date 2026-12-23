@@ -6,7 +6,8 @@ use crate::support::money::Money;
 use super::preview::InvoiceForNfse;
 use super::settings::FirmNfseSettings;
 
-/// First service date whose IBS/CBS rules are not settled yet.
+/// First date São Paulo still refuses, until its own IBS/CBS rules for 2027 are done. The national rules decide per
+/// regime (`national_rules`).
 pub(super) const FIRST_REFUSED_DATE: &str = "2027-01-01";
 
 /// Checks tax consistency between `firms` (invoicing source) and `firm_nfse_settings` (H6).
@@ -50,6 +51,16 @@ fn check_iss_consistency(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issu
     }
 }
 
+/// The settings as they apply to one invoice: it keeps the ISS rate it was issued with, so a later change of the
+/// firm's rate never blocks it. An invoice without a stored rate (issued before the rate was kept, or without withheld
+/// ISS) uses the current one.
+pub(super) fn settings_for_invoice(mut settings: FirmNfseSettings, inv: &InvoiceForNfse) -> FirmNfseSettings {
+    if inv.iss_rate_bps.is_some() {
+        settings.iss_rate_bps = inv.iss_rate_bps;
+    }
+    settings
+}
+
 fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseSettings, issues: &mut Vec<String>) {
     let Some(nfse_bps) = settings.iss_rate_bps.filter(|&bps| bps > 0) else {
         issues.push(
@@ -58,7 +69,7 @@ fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseS
         );
         return;
     };
-    if nfse_bps != inv.firm_iss_retention_bps {
+    if inv.iss_rate_bps.is_none() && nfse_bps != inv.firm_iss_retention_bps {
         issues.push(format!(
             "Divergência de alíquota de ISS: o faturamento usa {},{:02}% e a NFS-e usa {},{:02}%. Alinhe ambas antes de emitir.",
             inv.firm_iss_retention_bps / 100,
@@ -81,17 +92,9 @@ fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, settings: &FirmNfseS
     }
 }
 
-/// Refuses competences whose rules are still open, for every provider.
+/// Refuses an invoice without a readable competence, for every provider.
 pub(crate) fn collect_competence_issues(inv: &InvoiceForNfse, issues: &mut Vec<String>) {
-    let Some(comp_date) = inv.competence_month.get(..10) else {
+    if inv.competence_month.get(..10).is_none() {
         issues.push("A data de competência da fatura é inválida para emissão de NFS-e.".to_owned());
-        return;
-    };
-    if comp_date >= FIRST_REFUSED_DATE {
-        // TODO(legal): confirm mandatory IBS/CBS v1.02 cutover and Simples Nacional 2027 rules before enabling 2027+ competences.
-        issues.push(
-            "Competências a partir de 01/01/2027 exigem revisão das regras obrigatórias de IBS/CBS (layout v1.02); utilize o registro manual até a atualização."
-                .to_owned(),
-        );
     }
 }

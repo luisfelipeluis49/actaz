@@ -9,10 +9,14 @@ use tokio::sync::Barrier;
 use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, sign_xml_enveloped};
 use crate::services::pdf::Document;
 
-use super::contract::{EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText};
+use super::contract::{
+    ClientQuestions, EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+};
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
 use super::issuance::brt_datetime_parts;
+use super::national_fields::national_questions;
+use super::national_lines::national_preview_lines;
 use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
 use super::note_verify::{
     ExpectedNoteIdentity, extract_iso_date_prefix, extract_issued_on_date_from_xml, parse_danfse_from_authorized_xml,
@@ -300,12 +304,12 @@ impl NfseProvider for FakeNfseProvider {
         national_emission_issues(check)
     }
 
-    fn preview_lines(&self, _check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
-        Vec::new()
+    fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
+        national_preview_lines(check)
     }
 
-    fn asks_client_details(&self) -> bool {
-        false
+    fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
+        national_questions(check)
     }
 
     fn is_duplicate_rejection_code(&self, code: &str) -> bool {

@@ -9,7 +9,7 @@ use app::services::certificates::SecretBytes;
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::{
     self, EmitDpsOutcome, EnrollFirmCertInput, FakeNfseProvider, NfseTransportError, PreviewConfirmation,
-    QueryDpsOutcome, UpdateNfseSettingsInput, install_test_provider_for_firm,
+    QueryDpsOutcome, install_test_provider_for_firm,
 };
 use app::services::{invoicing, payments, timesheets};
 use laravel::db;
@@ -19,6 +19,8 @@ use serde_json::json;
 
 use crate::common::certs::{TaxIdExt, TestCertSpec, generate_ecnpj_pfx, generate_pfx};
 use crate::common::finance;
+
+pub(super) use super::fixtures::{confirm_from_preview, sao_paulo_simples_settings};
 
 pub(super) const TEST_CNPJ: &str = "11222333000181";
 pub(super) const TAKER_CNPJ: &str = "99999999000191";
@@ -106,46 +108,6 @@ pub(super) async fn emit_test_invoice_with_opts(
     .await?;
     invoicing::emit(firm_id, draft_id, category_id, "2026-12-30", "2026-12-22", admin_id).await?;
     Ok(draft_id)
-}
-
-pub(super) fn sao_paulo_simples_settings() -> UpdateNfseSettingsInput {
-    UpdateNfseSettingsInput {
-        enabled: true,
-        environment: "homologacao".to_owned(),
-        confirm_production: false,
-        cnpj: Some(TEST_CNPJ.to_owned()),
-        municipal_registration: Some("12345678".to_owned()),
-        municipality_ibge: Some(IBGE_SAO_PAULO.to_owned()),
-        municipality_convenio: "emissor_proprio".to_owned(),
-        formerly_simples_migrated: false,
-        op_simp_nac: Some("3".to_owned()),
-        reg_ap_trib_sn: Some("1".to_owned()),
-        reg_esp_trib: "0".to_owned(),
-        national_service_code: Some("171401".to_owned()),
-        municipal_service_code: None,
-        nbs_code: None,
-        ibscbs_c_ind_op: None,
-        ibscbs_cst: None,
-        ibscbs_c_class_trib: None,
-        iss_rate_bps: Some(0),
-        rps_taxation: None,
-        own_pis_rate_bps: None,
-        own_cofins_rate_bps: None,
-        dps_series: Some("00001".to_owned()),
-        next_dps_number: None,
-    }
-}
-
-pub(super) fn confirm_from_preview(p: &nfse::NfsePreview) -> PreviewConfirmation {
-    PreviewConfirmation {
-        environment: p.environment.clone(),
-        settings_revision: p.settings_revision,
-        service_gross_cents: p.service_gross_cents.parse().expect("gross"),
-        iss_cents: p.iss_cents.parse().expect("iss"),
-        irrf_cents: p.irrf_cents.parse().expect("irrf"),
-        csrf_cents: p.csrf_cents.parse().expect("csrf"),
-        taker_digest: p.taker_digest.clone(),
-    }
 }
 
 pub(super) async fn current_confirmation(firm_id: i64, invoice_id: i64) -> laravel::Result<PreviewConfirmation> {

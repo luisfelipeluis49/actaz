@@ -417,10 +417,10 @@ impl Emission {
             .await?;
         tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
                 gross_cents=$5,expense_cents=$6,irrf_cents=$7,csrf_cents=$8,iss_cents=$9,net_cents=$10,csrf_cumulative_cents=$11,
-                receivable_title_id=$12,expense_receivable_title_id=$13
+                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16
                 WHERE firm_id=$14 AND id=$15")
                 .bind(number).bind(issued_on).bind(due_on).bind(enc).bind(amounts.gross).bind(amounts.expense_total).bind(tax.irrf_cents).bind(tax.csrf_cents).bind(tax.iss_cents)
-                .bind(amounts.total_due).bind(tax.csrf_cumulative_cents).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).update().await?;
+                .bind(amounts.total_due).bind(tax.csrf_cumulative_cents).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).update().await?;
         Ok(())
     }
 

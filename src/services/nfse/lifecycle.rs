@@ -170,8 +170,11 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
     .update()
     .await?;
     db::query!(
-        "UPDATE firm_nfse_settings SET production_confirmed_by = NULL
-         WHERE firm_id = {firm_id} AND production_confirmed_by = {user_id}"
+        "UPDATE firm_nfse_settings
+         SET production_confirmed_by = NULLIF(production_confirmed_by, {user_id}),
+             ibscbs_reduction_confirmed_by = NULLIF(ibscbs_reduction_confirmed_by, {user_id})
+         WHERE firm_id = {firm_id}
+           AND (production_confirmed_by = {user_id} OR ibscbs_reduction_confirmed_by = {user_id})"
     )
     .update()
     .await?;

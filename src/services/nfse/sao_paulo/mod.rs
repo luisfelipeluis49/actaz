@@ -28,7 +28,8 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
+    StateText,
 };
 use super::errors::PlainRejection;
 use super::provider::{
@@ -277,8 +278,12 @@ impl NfseProvider for SaoPauloNfseProvider {
         rules::preview_lines(check)
     }
 
-    fn asks_client_details(&self) -> bool {
-        true
+    fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
+        ClientQuestions {
+            address: check.taker.is_some_and(|taker| taker.document_kind == "cnpj"),
+            personal_use: true,
+            ..ClientQuestions::default()
+        }
     }
 
     /// Codes about a repeated RPS are never reported as a refusal here; they arrive as unclear.
