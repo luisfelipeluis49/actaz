@@ -27,6 +27,7 @@ const page = (name) => bundle(`resources/js/pages/Erp/Timesheets/${name}.tsx`, `
 const { default: Approvals } = await page('Approvals');
 const { default: Rates } = await page('Rates');
 const { default: Report } = await page('Report');
+const { default: BillingConfig } = await page('BillingConfig');
 
 const firm = { name: 'Souza Advogados' };
 
@@ -39,6 +40,7 @@ async function show(component, props, { isAdministrator = true } = {}) {
     return { container, again: (more) => rerender(element(more)) };
 }
 
+const leave = (input) => act(() => input.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })));
 const plain = (element) => element.textContent.replaceAll('\u00a0', ' ');
 const main = (container) => plain(container.querySelector('main'));
 const rows = (container) => [...container.querySelectorAll('main tbody tr')].map(plain);
@@ -130,15 +132,58 @@ await test('rates: a rate is written in reais and kept in cents', async () => {
     assert.match(main(container), /2 pessoas, 1 ainda sem tarifa/);
     await press('Alterar tarifa de Tiago Moura', container);
     const rate = () => field('Tarifa por hora (R$)', dialog());
-    await fill(rate(), '45x');
-    assert.match(plain(dialog()), /Escreva um valor em reais, como 450,00\./);
-    assert.equal(control('Salvar tarifa', dialog()).disabled, true);
+    for (const wrong of ['45x', '500.00', '1.50', '-1,00']) {
+        await fill(rate(), wrong);
+        await leave(rate());
+        assert.match(plain(dialog()), /Escreva um valor em reais, como 1\.500,00\./, wrong);
+    }
     await fill(rate(), '1.450,50');
     await fill(field('Faixa', dialog()), '1');
     await submit();
-    const sent = { membership_id: 9, rate_band_id: 1, hourly_rate_cents: '145050' };
+    const sent = { membership_id: 9, rate_band_id: 1, hourly_rate_brl: '1.450,50' };
     assert.deepEqual(takeCalls(), [['post', '/erp/horas/tarifas/membros', sent]]);
     assert.equal(isThere(dialog()), false);
+});
+
+const CASE = { id: 4, title: 'Locação comercial' };
+const CONFIG = {
+    legal_case: CASE,
+    config: { billing_mode: 'blended', blended_rate_cents: '150000', mask_rates: true },
+    bands: RATES.bands,
+    overrides: [{ rate_band_id: 1, rate_cents: '50000' }],
+    warning: false,
+};
+
+await test('the billing of a case shows and sends its rates in reais', async () => {
+    const { container } = await show(BillingConfig, CONFIG);
+    const one = () => field('Tarifa única (R$ por hora)', container);
+    assert.equal(one().value, '1500,00');
+    assert.equal(field('Sócio', container).value, '500,00');
+    assert.equal(field('Associado', container).value, '');
+    assert.doesNotMatch(main(container), /centavos|blended/i);
+    await fill(field('Associado', container), '500.00');
+    await leave(field('Associado', container));
+    assert.match(main(container), /Escreva um valor em reais, como 1\.500,00\./);
+    await fill(field('Associado', container), '1.350,00');
+    const form = container.querySelector('main form');
+    await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const sent = {
+        billing_mode: 'blended',
+        blended_rate_brl: '1500,00',
+        mask_rates: true,
+        overrides_brl: { 1: '500,00', 2: '1.350,00' },
+    };
+    assert.deepEqual(takeCalls(), [['post', '/erp/horas/processos/4/configuracao', sent]]);
+});
+
+await test('the billing of a case shows what the server refuses beside its field', async () => {
+    const { container } = await show(BillingConfig, CONFIG);
+    globalThis.__INERTIA_ERRORS__ = { blended_rate_brl: 'Informe a tarifa única.', 'overrides_brl.2': 'Alto demais.' };
+    const form = container.querySelector('main form');
+    await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const said = (name) => plain(document.getElementById(`${field(name, container).id}-error`));
+    assert.equal(said('Tarifa única (R$ por hora)'), 'Informe a tarifa única.');
+    assert.equal(said('Associado'), 'Alto demais.');
 });
 
 await test('rates: a new band gets its code from its name, and its tab comes to the front', async () => {

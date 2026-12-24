@@ -97,7 +97,7 @@ await test('the billing of a case has the button beside each contracted rate', a
     const props = { firm: { name: 'Escritório' }, legal_case: { id: 4, title: 'Caso' }, config: null, overrides: [] };
     const view = await render(React.createElement(BillingConfig, { ...props, bands, warning: false }));
     const labels = buttons(view).map((button) => button.parentElement.parentElement.querySelector('label').textContent);
-    assert.deepEqual(labels, ['Tarifa blended (centavos por hora)', 'Sócio', 'Associado']);
+    assert.deepEqual(labels, ['Tarifa única (R$ por hora)', 'Sócio', 'Associado']);
     await view.unmount();
 });
 

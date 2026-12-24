@@ -11,11 +11,14 @@ export const centsInput = (value: string) => {
     return `${sign}${absolute / 100n},${(absolute % 100n).toString().padStart(2, '0')}`;
 };
 
-/** `1.234,56` → `"123456"` cents, or null when the text is not a BRL amount. */
+/**
+ * `1.234,56` → `"123456"` cents, or null when the text is not a BRL amount. As on the server, a dot only groups
+ * thousands: `500.00` is refused, not read as R$ 50.000,00.
+ */
 export const parseBrlCents = (value: string): string | null => {
-    const clean = value.replaceAll('.', '').trim();
-    if (!/^\d+(,\d{0,2})?$/.test(clean)) return null;
-    const [reais, centavos = ''] = clean.split(',');
+    const clean = value.trim();
+    if (!/^(\d+|\d{1,3}(\.\d{3})+)(,\d{0,2})?$/.test(clean)) return null;
+    const [reais, centavos = ''] = clean.replaceAll('.', '').split(',');
     return (BigInt(reais) * 100n + BigInt(centavos.padEnd(2, '0') || '0')).toString();
 };
 

@@ -1,13 +1,13 @@
 import { useForm } from '@inertiajs/react';
 
-import { AgreedFeeInfo } from '../finance/AgreedFeeInfo';
 import { bind } from '../finance/part-b/forms/bind';
 import { FormDialog, WIDE } from '../finance/part-b/forms/FormDialog';
 import { MoreOptions } from '../finance/part-b/forms/MoreOptions';
 import { codeOf } from '../finance/part-b/ledger/CategoryDialogs';
 import { optionsOf } from '../finance/part-b/ledger-types';
-import { centsInput, parseBrlCents } from '../finance/part-b/money';
+import { centsInput } from '../finance/part-b/money';
 import { FormField, Input, Select } from '../ui';
+import { RateField } from './RateField';
 import { type Band, type Member, RATES_URL } from './rates';
 
 const CODE_LENGTH = 48;
@@ -84,22 +84,15 @@ function RenameBandDialog({ band, onClose }: { band: Band; onClose: () => void }
 
 type MemberRateProps = { member: Member; bands: Band[]; onClose: () => void };
 
-/** People write reais; the server keeps cents. */
 function MemberRateDialog({ member, bands, onClose }: MemberRateProps) {
     const { default_hourly_rate_cents: cents } = member;
     const form = useForm({
+        membership_id: member.id,
         rate_band_id: String(member.rate_band_id),
-        hourly_rate_cents: cents ? centsInput(cents) : '',
+        hourly_rate_brl: cents ? centsInput(cents) : '',
     });
-    const { hourly_rate_cents: typed } = form.data;
-    const rate = parseBrlCents(typed);
-    const wrong = typed.trim() !== '' && rate === null;
     const submit = () => {
-        form.transform((data) => ({
-            membership_id: member.id,
-            rate_band_id: Number(data.rate_band_id),
-            hourly_rate_cents: rate ?? '',
-        }));
+        form.transform((data) => ({ ...data, rate_band_id: Number(data.rate_band_id) }));
         form.post(`${RATES_URL}/membros`, { preserveScroll: true, onSuccess: onClose });
     };
     return (
@@ -110,18 +103,16 @@ function MemberRateDialog({ member, bands, onClose }: MemberRateProps) {
             onSubmit={submit}
             onClose={onClose}
             submitLabel="Salvar tarifa"
-            disabled={wrong}
         >
             <FormField label="Faixa" error={form.errors.rate_band_id}>
                 <Select {...bind(form, 'rate_band_id')} options={optionsOf(bands)} required />
             </FormField>
-            <FormField
+            <RateField
                 label="Tarifa por hora (R$)"
-                aside={<AgreedFeeInfo />}
-                error={wrong ? 'Escreva um valor em reais, como 450,00.' : form.errors.hourly_rate_cents}
-            >
-                <Input inputMode="decimal" placeholder="0,00" {...bind(form, 'hourly_rate_cents')} />
-            </FormField>
+                value={form.data.hourly_rate_brl}
+                onChange={(typed) => form.setData('hourly_rate_brl', typed)}
+                error={form.errors.hourly_rate_brl}
+            />
         </FormDialog>
     );
 }

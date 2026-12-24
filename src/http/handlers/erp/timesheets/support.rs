@@ -2,6 +2,9 @@ use serde_json::Value;
 
 use crate::models::{FirmUser, Profile, User};
 use crate::services::crm_funnel::field_error;
+use crate::services::finance;
+
+const MAX_RATE_CENTS: i64 = 1_000_000_000_000;
 
 pub(super) async fn require_permission(user: &User, firm_id: i64, permission: &str) -> laravel::Result<()> {
     if FirmUser::user_has_permission(user.id, firm_id, permission).await? {
@@ -55,15 +58,15 @@ pub(super) fn clean_required(value: Option<&str>, field: &str, max_chars: usize)
     Ok(value.to_string())
 }
 
-pub(super) fn parse_cents(value: Option<&str>) -> laravel::Result<Option<i64>> {
+/// An hourly rate as people type it, in reais (`1.500,00`), in cents. Empty means that there is no rate.
+pub(super) fn parse_rate_brl(value: Option<&str>, field: &str) -> laravel::Result<Option<i64>> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let cents = value
-        .parse::<i64>()
-        .map_err(|_| field_error("hourly_rate_cents", "Informe o valor em centavos."))?;
-    if !(0..=1_000_000_000_000).contains(&cents) {
-        return Err(field_error("hourly_rate_cents", "Valor em centavos fora do limite."));
+    let cents = finance::parse_brl_cents(value)
+        .ok_or_else(|| field_error(field, "Escreva um valor em reais, como 1.500,00."))?;
+    if cents > MAX_RATE_CENTS {
+        return Err(field_error(field, "O valor é alto demais para uma hora."));
     }
     Ok(Some(cents))
 }
