@@ -132,6 +132,45 @@ async fn a_browser_that_was_closed_for_a_day_asks_for_the_password(app: Applicat
     Ok(())
 }
 
+/// The page was left open too long, and the form in it goes to a server that no longer knows the session.
+#[laravel::test(app = default_sessions)]
+async fn a_form_sent_after_the_session_ended_says_why_the_password_is_needed(app: Application) -> laravel::Result<()> {
+    limit_first_firm(Some(30), None).await?;
+    let login = sign_in(&app, true).await;
+    db::query!("DELETE FROM sessions").delete().await?;
+
+    let refused = app
+        .post("/seguranca/senha")
+        .with_cookies_from(&login)
+        .form([("current_password", "password"), ("new_password", "Outra-Senha-2026")])
+        .await;
+    refused.assert_redirect_to("/login");
+    app.get("/login")
+        .with_cookies_from(&refused)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("status", REFUSED);
+    Ok(())
+}
+
+/// The public website shows the same `status`, so the message must not wait for the next page.
+#[laravel::test(app = default_sessions)]
+async fn the_login_page_says_why_only_once(app: Application) -> laravel::Result<()> {
+    limit_first_firm(Some(30), None).await?;
+    let login = sign_in(&app, true).await;
+    let form = only_remember_cookie(&app, &login, "/login").await;
+    form.assert_ok().assert_inertia().equals("status", REFUSED);
+
+    app.get("/")
+        .with_cookies_from(&form)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("status", json!(null));
+    Ok(())
+}
+
 /// The answers that leave before the staff checks, and the pages without them, must not sign in either.
 #[laravel::test(app = default_sessions)]
 async fn no_page_signs_in_with_the_remember_cookie_under_a_limit(app: Application) -> laravel::Result<()> {

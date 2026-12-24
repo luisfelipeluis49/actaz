@@ -109,8 +109,9 @@ function SessionFields({ form, lifetime }: { form: PolicyForm; lifetime: number 
             <p className="text-sm text-foreground-muted sm:col-span-2">
                 Ao atingir um destes limites, a pessoa precisa entrar de novo com a senha (e com o código do 2FA, se
                 estiver ativo). Com qualquer um deles preenchido, a opção “Manter conectado” deixa de valer para todos
-                os membros: depois de {lifetime} minutos sem uso, a senha é pedida mesmo que o limite seja maior. Isso
-                não desconecta os outros aparelhos da pessoa: cada um segue esta mesma regra.
+                os membros, também quando trabalham em outro escritório: depois de {lifetime} minutos sem uso, a senha é
+                pedida mesmo que o limite seja maior. Isso não desconecta os outros aparelhos da pessoa: cada um segue
+                esta mesma regra.
             </p>
             <FormField label="Timeout de inatividade (minutos)">
                 <Input

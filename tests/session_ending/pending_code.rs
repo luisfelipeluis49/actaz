@@ -4,6 +4,7 @@
 use laravel::db;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 
 use super::security_settings::{current_code, enable_two_factor, password_step};
 use super::{assert_signed_in, assert_signed_out, default_sessions, session_cookie, sign_in, stored_sessions, user};
@@ -57,6 +58,24 @@ async fn a_new_password_ends_a_login_that_waits_for_the_code(app: Application) -
         1,
         "only the device that changed the password"
     );
+    Ok(())
+}
+
+#[laravel::test(app = default_sessions)]
+async fn a_code_that_comes_too_late_says_so_on_the_login_page(app: Application) -> laravel::Result<()> {
+    let here = sign_in(&app, false).await;
+    enable_two_factor(&app, &here).await?;
+    let waiting = password_step(&app).await?;
+    app.travel(11.minutes());
+
+    let late = send_code(&app, &waiting).await?;
+    late.assert_redirect_to("/login");
+    app.get("/login")
+        .with_cookies_from(&late)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("status", "O tempo para digitar o código acabou. Entre novamente.");
     Ok(())
 }
 

@@ -167,7 +167,8 @@ pub async fn verify_two_factor_challenge(
     let expires_at = session.get::<i64>("pending_2fa_expires_at").unwrap_or(0);
     if laravel::now().timestamp().as_second() > expires_at {
         clear_pending_2fa(session);
-        invalid!(code => "O desafio de autenticação em duas etapas expirou. Faça login novamente.");
+        // As a status: the page of the code sends a login that no longer waits to `/login`, which would lose an error.
+        return Ok(Redirect::to("/login").with("status", "O tempo para digitar o código acabou. Entre novamente."));
     }
 
     let firm_id = session.get::<i64>("pending_2fa_firm_id").unwrap_or(0);
