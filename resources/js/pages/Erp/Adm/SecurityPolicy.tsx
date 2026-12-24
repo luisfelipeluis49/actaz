@@ -103,9 +103,15 @@ function Check({
     );
 }
 
-function SessionFields({ form }: { form: PolicyForm }) {
+function SessionFields({ form, lifetime }: { form: PolicyForm; lifetime: number }) {
     return (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <p className="text-sm text-foreground-muted sm:col-span-2">
+                Ao atingir um destes limites, a pessoa precisa entrar de novo com a senha (e com o código do 2FA, se
+                estiver ativo). Com qualquer um deles preenchido, a opção “Manter conectado” deixa de valer para todos
+                os membros: depois de {lifetime} minutos sem uso, a senha é pedida mesmo que o limite seja maior. Isso
+                não desconecta os outros aparelhos da pessoa: cada um segue esta mesma regra.
+            </p>
             <FormField label="Timeout de inatividade (minutos)">
                 <Input
                     type="number"
@@ -169,7 +175,7 @@ function NoticeFields({ form }: { form: PolicyForm }) {
     );
 }
 
-function PolicySection({ policy }: { policy: Policy }) {
+function PolicySection({ policy, lifetime }: { policy: Policy; lifetime: number }) {
     const { form, submit } = usePolicyForm(policy);
     return (
         <SectionCard title="Regras de sigilo e acesso" className="max-w-2xl">
@@ -188,7 +194,7 @@ function PolicySection({ policy }: { policy: Policy }) {
                         options={VAULT_LEVELS}
                     />
                 </div>
-                <SessionFields form={form} />
+                <SessionFields form={form} lifetime={lifetime} />
                 <Check form={form} name="require_2fa_for_admins">
                     Exigir autenticação em duas etapas (2FA) para administradores
                 </Check>
@@ -202,7 +208,12 @@ function PolicySection({ policy }: { policy: Policy }) {
     );
 }
 
-export default function SecurityPolicy({ policy }: { policy: Policy }) {
+interface SecurityPolicyProps {
+    policy: Policy;
+    session_lifetime_minutes: number;
+}
+
+export default function SecurityPolicy({ policy, session_lifetime_minutes }: SecurityPolicyProps) {
     return (
         <ErpLayout
             title={securityText.securityPolicyTitle}
@@ -211,7 +222,7 @@ export default function SecurityPolicy({ policy }: { policy: Policy }) {
             <Head title={securityText.securityPolicyTitle} />
             <div className="space-y-6">
                 <PageFlash errors="none" className="" />
-                <PolicySection policy={policy} />
+                <PolicySection policy={policy} lifetime={session_lifetime_minutes} />
             </div>
         </ErpLayout>
     );
