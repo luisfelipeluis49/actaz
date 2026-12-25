@@ -328,7 +328,7 @@ async fn cross_firm_isolation_and_non_member_recipient_rejection(app: Applicatio
     Ok(())
 }
 
-/// Removing a member deletes their schedule recipient rows, nulls responsible_user_id, and pauses empty schedules.
+/// Removing a member deletes their schedule recipient rows and pauses empty schedules.
 #[laravel::test(app = app::testing::create)]
 async fn member_removal_cleans_recipients_and_pauses_empty_schedule(app: Application) -> laravel::Result<()> {
     let firm = seeded_firm().await?;
@@ -340,7 +340,7 @@ async fn member_removal_cleans_recipients_and_pauses_empty_schedule(app: Applica
         .expect("active membership");
 
     let id = create_schedule_via_http(&app, &admin, "Só do Saindo", "kpis", &[leaving.id], Some(leaving.id)).await?;
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let remaining: i64 = db::query!(
         "SELECT COUNT(*) FROM scheduled_report_recipients WHERE firm_id = {firm.id} AND user_id = {leaving.id}"
@@ -351,8 +351,33 @@ async fn member_removal_cleans_recipients_and_pauses_empty_schedule(app: Applica
     assert_eq!(remaining, 0);
 
     let schedule = ScheduledReport::find_or_fail(id).await?;
-    assert!(schedule.responsible_user_id.is_none());
     assert!(schedule.paused_at.is_some(), "empty schedule must be paused");
     assert!(FirmUser::active_in_firm(leaving.id, firm.id).await?.is_none());
+    Ok(())
+}
+
+/// A report about the work of one person, sent to a colleague. Without the filter it would show the whole firm (#519).
+#[laravel::test(app = app::testing::create)]
+async fn a_report_about_a_removed_member_stops_and_never_widens(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let leaving = User::factory().create().await?;
+    add_member(&firm, &leaving, seeded_profile("AutonomousLawyer").await?.id).await?;
+    let membership = FirmUser::active_in_firm(leaving.id, firm.id)
+        .await?
+        .expect("active membership");
+    let about = create_schedule_via_http(&app, &admin, "Só dela", "kpis", &[admin.id], Some(leaving.id)).await?;
+    let all = create_schedule_via_http(&app, &admin, "Do escritório", "kpis", &[admin.id], None).await?;
+
+    member_removal::remove(admin.id, &membership, &Default::default()).await?;
+
+    let about = ScheduledReport::find_or_fail(about).await?;
+    assert!(about.paused_at.is_some());
+    assert_eq!(
+        about.responsible_user_id,
+        Some(leaving.id),
+        "resumed by hand, it stays about them"
+    );
+    assert!(ScheduledReport::find_or_fail(all).await?.paused_at.is_none());
     Ok(())
 }

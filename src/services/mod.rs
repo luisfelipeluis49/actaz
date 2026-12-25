@@ -18,8 +18,10 @@ pub mod stall_periods;
 pub mod taxes;
 pub mod tjsp_calendar;
 pub mod tls_key_exchange;
+pub mod two_factor_reset;
 pub mod whatsapp;
 // Retention, erasure and member removal (#105)
+pub mod member_handover;
 pub mod member_removal;
 pub mod retention;
 // Domicílio Judicial Eletrônico for client companies (#82)
@@ -48,6 +50,7 @@ pub mod crm_proposals;
 pub mod crm_reports;
 pub mod crm_retention;
 pub mod db_role_check;
+pub mod deadline_assignees;
 pub mod deadline_workflow;
 pub mod demo_account_check;
 pub mod document_obligations;

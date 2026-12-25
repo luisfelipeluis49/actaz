@@ -13,6 +13,7 @@ pub mod money;
 pub mod municipalities;
 pub mod oab;
 pub mod practice_areas;
+pub mod pseudonym;
 pub mod search;
 pub mod timing;
 pub mod tribunals;

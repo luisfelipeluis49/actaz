@@ -209,6 +209,21 @@ WHERE user_id IN (SELECT id FROM users WHERE lower(email) IN (
 
 This keeps the firm and its records, but it also closes an account whose password was changed: take such an address out of the list first. If you updated too early, start the old version again to do the first two steps.
 
+## A locked-out administrator (#519)
+
+A member who lost the phone and the recovery codes asks another administrator, who resets the second factor under
+"Usuários & Perfis". For a firm with only one administrator, and for a person who belongs to several firms, run this on the server:
+
+```bash
+sudo actaz run user:reset-2fa --email maria@example.com --reason "Lost phone. Confirmed by a call to the number in the contract."
+```
+
+1. **First check who is asking.** Call a number that you already know from the contract. An e-mail alone is not enough: whoever reads the mailbox could
+   also ask for a new password, and the second factor would be the only thing that still keeps them out.
+2. Write in the reason how you checked. It stays in the activity log of the firm, so put no document number in it.
+3. The command deletes the key and the recovery codes, ends every session and sends an e-mail to the person. The password does not change.
+4. Ask the person to turn the two-step login on again at once, and to keep the recovery codes away from the phone.
+
 ## E-mail delivery
 
 - **`MAIL_MAILER`** is `resend`, with `RESEND_API_KEY` from [Resend](https://resend.com). ActaZ has no other mailer: SMTP does not exist in laravel-rust, and `ses` is AWS, which ActaZ does not use. The default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log, so `check-env.sh` refuses it.

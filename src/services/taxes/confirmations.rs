@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{SUBJECT_CONFIRMATION, cents_str};
 use super::{TaxComputation, compute, current_month, profile};
 use crate::models::record_activity;
+use crate::support::pseudonym::readable_name;
 
 #[derive(Clone, Debug, Serialize, FromRow)]
 pub struct ConfirmationRow {
@@ -28,10 +29,17 @@ pub struct ConfirmationRow {
     pub confirmed_at: String,
 }
 
+impl ConfirmationRow {
+    fn with_readable_name(mut self) -> Self {
+        self.confirmed_by = self.confirmed_by.as_deref().map(readable_name);
+        self
+    }
+}
+
 /// Snapshots of the month, newest first. Firm-scoped.
 pub async fn confirmations(firm_id: i64, month: Date) -> laravel::Result<Vec<ConfirmationRow>> {
     let month = month.to_string();
-    db::query!(
+    let rows = db::query!(
         "SELECT c.id, c.sequence, to_char(c.period_month, 'YYYY-MM') AS period, c.regime, c.basis,
             c.profile_revision, c.gross_revenue_cents, c.estimated_cents, c.credits_cents, c.net_due_cents,
             c.computed_sha256, COALESCE(u.name, c.confirmed_by_pseudonym) AS confirmed_by,
@@ -40,7 +48,8 @@ pub async fn confirmations(firm_id: i64, month: Date) -> laravel::Result<Vec<Con
          WHERE c.firm_id = {firm_id} AND c.period_month = {month}::date ORDER BY c.sequence DESC"
     )
     .select_as::<ConfirmationRow>()
-    .await
+    .await?;
+    Ok(rows.into_iter().map(ConfirmationRow::with_readable_name).collect())
 }
 
 /// One snapshot with its stored computation, or `None` for a missing or foreign one.
@@ -65,7 +74,7 @@ pub async fn confirmation(firm_id: i64, id: i64) -> laravel::Result<Option<(Conf
             .await?
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);
-    Ok(Some((row, computed)))
+    Ok(Some((row.with_readable_name(), computed)))
 }
 
 /// Marks the month as "conferido": stores what the member saw. The profile row is locked and its revision checked

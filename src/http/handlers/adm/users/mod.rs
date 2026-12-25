@@ -13,15 +13,18 @@ use crate::support::oab::OAB_SECTIONS;
 mod access_review;
 mod lifecycle;
 mod members;
+mod removal;
+mod two_factor;
 
 pub use access_review::{ConfirmAccessReviewInput, access_review, confirm_access_review, export_access_review_csv};
 pub use lifecycle::{
     InviteMemberInput, RelaxSodInput, RevisionInput, SuspendMemberInput, cancel_invite, invite, reactivate, relax_sod,
     resend_invite, restore_sod, suspend,
 };
-pub use members::{
-    DistributionInput, UpdateMemberProfileInput, destroy, update, update_distribution, update_practice_areas,
-};
+pub use members::{DistributionInput, UpdateMemberProfileInput, update, update_distribution, update_practice_areas};
+
+pub use removal::{OpenWorkView, RemoveMemberInput, destroy, open_work};
+pub use two_factor::{ResetTwoFactorInput, reset_two_factor};
 
 #[derive(db::FromRow)]
 struct MemberPracticeArea {
@@ -49,6 +52,7 @@ struct FirmMemberRow {
     suspended_at: Option<String>,
     suspension_reason: Option<String>,
     revision: i64,
+    two_factor_enabled: bool,
     oab_registrations: Vec<OabRegistrationRow>,
     practice_areas: Vec<String>,
 }
@@ -149,18 +153,27 @@ async fn firm_member_rows(
         .order_by(MemberOabRegistration::id.asc())
         .get()
         .await?;
+    let protected = members_with_two_factor(firm_id).await?;
     let mut members = Vec::with_capacity(memberships.len());
     for m in memberships {
         let member_user = User::find_or_fail(m.user_id).await?;
-        members.push(firm_member_row(
-            m,
-            member_user,
-            raw_profiles,
-            member_areas,
-            &registrations,
-        ));
+        let two_factor_enabled = protected.contains(&m.user_id);
+        let row = firm_member_row(m, member_user, raw_profiles, member_areas, &registrations);
+        members.push(FirmMemberRow {
+            two_factor_enabled,
+            ..row
+        });
     }
     Ok(members)
+}
+
+async fn members_with_two_factor(firm_id: i64) -> laravel::Result<Vec<i64>> {
+    query!(
+        "SELECT t.user_id FROM user_two_factor t JOIN firm_user fu ON fu.user_id = t.user_id
+         WHERE fu.firm_id = {firm_id} AND t.enabled_at IS NOT NULL"
+    )
+    .select_as::<i64>()
+    .await
 }
 
 fn firm_member_row(
@@ -194,6 +207,7 @@ fn firm_member_row(
         suspended_at: m.suspended_at.map(|ts| ts.to_string()),
         suspension_reason: m.suspension_reason,
         revision: m.revision,
+        two_factor_enabled: false,
         practice_areas: member_areas
             .iter()
             .filter(|area| area.firm_user_id == m.id)

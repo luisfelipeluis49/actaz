@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{SecurityIncident, SecurityIncidentEvent, SecurityIncidentPolicy, User, record_activity};
 use crate::services::security_hardening::ensure_policy_row;
+use crate::support::pseudonym::readable_name;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -209,7 +210,7 @@ async fn load_incident_events(firm_id: i64, incident_id: i64) -> laravel::Result
     for ev in event_rows {
         let actor_name = match ev.actor_user_id {
             Some(uid) => User::find(uid).await?.map(|u| u.name),
-            None => ev.actor_pseudonym,
+            None => ev.actor_pseudonym.as_deref().map(readable_name),
         };
         events.push(IncidentEventView {
             id: ev.id,

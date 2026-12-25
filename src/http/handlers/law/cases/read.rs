@@ -213,6 +213,7 @@ fn people_in(log: &ActivityLog) -> (Option<i64>, Option<i64>) {
     match log.action.as_str() {
         "legal_case.member_added" | "legal_case.member_removed" => (id("user_id"), None),
         "legal_case.responsible_changed" => (id("to"), id("from")),
+        "legal_case.handed_over" => (id("to_user_id"), id("from_user_id")),
         _ => (None, None),
     }
 }

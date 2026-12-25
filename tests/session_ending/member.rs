@@ -34,7 +34,7 @@ async fn a_suspension_ends_the_session_and_the_remember_cookie(app: Application)
 async fn a_removal_erases_the_account_and_ends_the_session(app: Application) -> laravel::Result<()> {
     let login = sign_in(&app, true).await;
     let member = membership().await?;
-    Box::pin(member_removal::remove(&member)).await?;
+    Box::pin(member_removal::remove(member.user_id, &member, &Default::default())).await?;
 
     assert_eq!(stored_sessions(member.user_id).await?, 0);
     assert_signed_out(&app, &login).await;
@@ -50,7 +50,7 @@ async fn losing_the_current_firm_ends_the_session_of_a_member_of_two_firms(app: 
     let login = sign_in(&app, false).await;
     let member = membership().await?;
     join_another_firm(member.user_id).await?;
-    Box::pin(member_removal::remove(&member)).await?;
+    Box::pin(member_removal::remove(member.user_id, &member, &Default::default())).await?;
 
     app.get("/erp").with_cookies_from(&login).await.assert_forbidden();
     assert_signed_out(&app, &login).await;

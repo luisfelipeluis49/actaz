@@ -26,6 +26,9 @@ pub const OVERLAP_DAYS: i64 = 14;
 /// How far back the first run (or a run after a long pause) goes.
 pub const MAX_LOOKBACK_DAYS: i64 = 60;
 
+/// What the page of the client shows when the fault is ours and not the portal's.
+const INTERNAL_ERROR: &str = "Erro interno ao processar as comunicações. A próxima consulta tenta de novo.";
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SyncSummary {
     pub clients: u32,
@@ -50,7 +53,13 @@ pub async fn sync_all(api: &dyn DomicilioApi, today: Date) -> laravel::Result<Sy
             continue;
         }
         summary.clients += 1;
-        if let Err(reason) = sync_client(api, &client, today, &mut summary).await? {
+        // One client's trouble must not keep the communications of all the others from being read.
+        let result = sync_client(api, &client, today, &mut summary).await;
+        let result = result.unwrap_or_else(|error| {
+            tracing::error!(domicilio_client_id = client.id, %error, "the Domicílio sync of a client failed");
+            Err(INTERNAL_ERROR.to_string())
+        });
+        if let Err(reason) = result {
             summary.failed_clients += 1;
             let mut client = client;
             update!(client {
@@ -60,6 +69,29 @@ pub async fn sync_all(api: &dyn DomicilioApi, today: Date) -> laravel::Result<Sy
         }
     }
     Ok(summary)
+}
+
+/// Notes the day of the listing and applies what is waiting. `false`: at least one communication failed.
+async fn finish_listing(client: &DomicilioClient, today: Date, summary: &mut SyncSummary) -> laravel::Result<bool> {
+    let mut client = client.clone();
+    update!(client {
+        listed_through: Some(today),
+        last_listed_at: Some(laravel::now().timestamp()),
+        last_list_error: None::<String>,
+    })
+    .await?;
+    let all_applied = apply_pending(&client, summary).await?;
+
+    record_activity(
+        Some(client.firm_id),
+        None,
+        "domicilio.listed",
+        Some(SUBJECT_CLIENT),
+        Some(client.id),
+        json!({ "listed_through": today }),
+    )
+    .await?;
+    Ok(all_applied)
 }
 
 /// One client company. The outer `Result` is a database error; the inner one a listing failure (a pt-BR reason,
@@ -84,25 +116,10 @@ pub async fn sync_client(
         return Ok(Err(message));
     }
 
-    let mut client = client.clone();
-    update!(client {
-        listed_through: Some(today),
-        last_listed_at: Some(laravel::now().timestamp()),
-        last_list_error: None::<String>,
-    })
-    .await?;
-    apply_pending(&client, summary).await?;
-
-    record_activity(
-        Some(client.firm_id),
-        None,
-        "domicilio.listed",
-        Some(SUBJECT_CLIENT),
-        Some(client.id),
-        json!({ "listed_through": today }),
-    )
-    .await?;
-    Ok(Ok(()))
+    if finish_listing(client, today, summary).await? {
+        return Ok(Ok(()));
+    }
+    Ok(Err(INTERNAL_ERROR.to_string()))
 }
 
 /// Resolves the API tenant (via `whoami`) and stores it on the credential when still unknown.
@@ -150,8 +167,9 @@ async fn list_and_store(
     Ok(Ok(()))
 }
 
-/// J4/J5 on every pending communication of the client.
-async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> laravel::Result<()> {
+/// J4/J5 on every pending communication of the client. One that fails stays pending for the next run and does not stop
+/// the others; `false` when there was such a one.
+async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> laravel::Result<bool> {
     let pending = DomicilioCommunication::query()
         .filter(
             DomicilioCommunication::domicilio_client_id.eq(client.id)
@@ -160,14 +178,24 @@ async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> l
         .order_by(DomicilioCommunication::id.asc())
         .get()
         .await?;
+    let mut all_applied = true;
     for communication in pending {
-        match outcomes::apply(client, communication, None).await? {
+        let id = communication.id;
+        let applied = match outcomes::apply(client, communication, None).await {
+            Ok(applied) => applied,
+            Err(error) => {
+                tracing::error!(communication_id = id, %error, "a Domicílio communication could not be applied");
+                all_applied = false;
+                continue;
+            }
+        };
+        match applied {
             Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => summary.deadlines += 1,
             Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed => summary.alerts += 1,
             Applied::Unchanged | Applied::Waiting | Applied::Cancelled => {}
         }
     }
-    Ok(())
+    Ok(all_applied)
 }
 
 /// 7-day windows (the API ignores wider ones) from the watermark minus [`OVERLAP_DAYS`] (at most
