@@ -12,7 +12,7 @@ use super::support::{World, counted, flagged, new_date, set_date, with, world};
 
 const CHANGED: &str = "Este prazo mudou enquanto você preenchia";
 
-fn path(review: &PublicationReview) -> String {
+pub(super) fn path(review: &PublicationReview) -> String {
     format!("/erp/juridico/prazos/revisoes-publicacao/{}", review.id)
 }
 
@@ -33,7 +33,7 @@ fn cancel() -> Vec<(&'static str, String)> {
         .to_vec()
 }
 
-async fn decide(
+pub(super) async fn decide(
     app: &Application,
     user: &User,
     review: &PublicationReview,

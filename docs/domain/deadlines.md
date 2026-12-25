@@ -647,6 +647,11 @@ excepts criminal procedure); counting back from a hearing.
 **`recess_rule`:** `suspended`, `custody` (art. 798-A, I), `maria_da_penha` (II), `urgent` (III, which needs a reasoned
 order: warning). NULL means nobody answered, and then the earlier date is used.
 
+The forms (new deadline, correction, publication) do not save while the answer is missing and the days matter. The review of a
+changed publication and a proposal of the calendar have no question: they keep the answer the deadline has. If it has none and the
+new days meet 20/12 to 20/01, they use the earlier date, and the deadline shows `criminal_recess_unanswered` until somebody answers
+in "Corrigir" (`tests/deadline_changes/criminal_reviews.rs`).
+
 **Open questions, `TODO(legal)`.** Each one keeps the earlier date and shows a warning:
 
 1. `criminal_end_meets_suspension`: the last day is a day without court work just before 20/12 (such as Saturday 19/12), and
