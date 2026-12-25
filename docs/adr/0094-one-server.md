@@ -1,0 +1,78 @@
+# ADR 0094: ActaZ Runs on One Plain Linux Server
+
+- **Status:** Proposed. It waits for the owner's approval of the server. Nothing was created at any provider.
+- **Date:** 2026-12-25
+- **Related:** [ADR 0047](0047-vault.md) (Vault), [ADR 0076](0076-database-role-least-privilege.md) (database role), [ADR 0088](0088-pdf-engine.md) (PDF service), [ADR 0090](0090-first-production-start.md) (start checks), [deploy guide](../deploy.md)
+- **Would replace:** Laravel Cloud as the place of production, in ADR 0002, 0009, 0015, 0047 and 0059
+
+## Context
+
+The first firms start in January 2027. The owner wants Google Cloud in São Paulo and low cost. A few firms produce little
+traffic, so managed databases, load balancers and queues would cost more than the server itself. The package must not
+depend on a provider, because no server is approved yet.
+
+## Decision
+
+### 1. One server for everything
+
+The web server, the queue worker, the scheduler, PostgreSQL 18 with pgvector and Caddy run on one Debian or Ubuntu server
+with 2 to 4 GB of memory. Only the PDF service stays outside. Queue, cache and sessions live in PostgreSQL, so Redis is
+not needed. systemd limits the memory of each process and starts it again. We use no containers: they would bring a second
+system to update and make the memory limits harder to see.
+
+### 2. The files are on the disk of the server
+
+`DURABLE_FILES_ON_LOCAL_DISK=accepted`. One disk and one daily backup keep the database and the files of the same night
+together. Object storage stays possible for each disk and has to be backed up separately.
+
+### 3. No password for the database
+
+PostgreSQL listens only on its Unix socket. The system user `actaz` is the role `actaz`, without special rights. The
+extension `vector` needs a superuser, so `install.sh` creates it and a restore creates it again. The database uses the ICU
+locale `pt-BR`, so names with accents are sorted correctly.
+
+### 4. A failed deploy puts back the database
+
+Migrations only go forward and may drop columns that the old program reads (#473). So the deploy stops ActaZ, saves the
+database, migrates, starts, and checks while visitors see a maintenance page. When a check fails, database and program go
+back together, and nothing is lost, because no visitor could write. The price is about a minute of downtime for each
+deploy. A rollback after visitors have worked would lose their data when there were migrations; it needs `--lose-data`.
+
+### 5. Releases come from GitHub Actions, by hand
+
+The workflow *Server release* builds one archive from a commit of `main`, on Ubuntu 22.04, the oldest C library that we
+support. The archive also holds Node.js and an SSR bundle that needs no `node_modules`. A person downloads it and copies
+it to the server. So GitHub has no key of the server, and the server has none of GitHub.
+
+### 6. Caddy with a list of hosts
+
+`actaz add-host` adds a name, and Caddy gets the certificate. We did not choose certificates on demand: Caddy would have
+to ask ActaZ whether a host belongs to a firm, and that address does not exist yet. Caddy comes from its own repository,
+because the version of the distributions is from 2022.
+
+### 7. restic for the backup
+
+One dump and all files go into one encrypted store in an S3-compatible bucket, every night, for 30 days and 6 months.
+restic sends only what changed, so many files do not cost a full copy each night. Its password is on the server, which
+holds the open data anyway, and never in the bucket. The monthly drill restores the newest backup with the real `APP_KEY`.
+
+### 8. An environment check before every start
+
+`check-env.sh` runs before each process. It is stricter than ActaZ itself, which also has to allow other platforms: for
+example, it refuses the cache in memory and the log mailer.
+
+## Consequences
+
+- The server is a single point of failure. When it is lost, up to 24 hours of data are lost, and a new server takes up to
+  4 hours. A daily snapshot of the disk at the provider is cheap and shortens both.
+- Somebody has to look after it: read the failure notices, deploy, and install a new Debian or Ubuntu every few years.
+- The web server and the worker share two processors. A long import makes pages slower. The next step is a larger server;
+  the one after that, a second server for PostgreSQL. `DATABASE_URL` allows it.
+- A person who takes over the server has the keys and the data of all firms. ADR 0076 limits the database role, and
+  systemd limits the processes, but one server is one level of trust.
+
+## For the owner to decide
+
+1. The server: provider, region São Paulo, size. 2 GB are enough to start; 4 GB leave room for imports and restores.
+2. The bucket for the backup, in another project or at another provider, with versions or soft delete turned on.
+3. Whether 24 hours of possible data loss are acceptable for the first firms.

@@ -1,0 +1,83 @@
+name: Server release
+
+# Builds the archive that `actaz deploy` puts on a server (docs/deploy.md, "Build a release"). Only by hand, so a small
+# server never compiles. Nothing here reaches a server: a person downloads the archive and copies it there.
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+jobs:
+    archive:
+        name: Release archive
+        runs-on: ubuntu-latest
+        # A program runs only on a C library as new as the one it was built with. Ubuntu 22.04 has the oldest one of the
+        # systems that install.sh supports.
+        container: ubuntu:22.04
+        timeout-minutes: 120
+        defaults:
+            run:
+                shell: bash
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - name: Install the build tools
+              run: |
+                  apt-get update
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                      build-essential ca-certificates clang cmake curl git pkg-config python3 shellcheck zstd
+
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            # A server gets only what was reviewed and merged.
+            - name: Accept only a commit of main
+              run: |
+                  git config --global --add safe.directory "$GITHUB_WORKSPACE"
+                  git merge-base --is-ancestor HEAD origin/main ||
+                      { echo "::error::Start this workflow on main"; exit 1; }
+
+            - name: Check the server scripts
+              run: |
+                  shellcheck -x deploy/server/actaz deploy/server/*.sh scripts/restore-drill.sh
+                  deploy/server/check-env.test.sh
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            - name: Build the frontend
+              run: |
+                  npm ci
+                  npm run build
+                  npx vp build --ssr --config deploy/server/ssr.vite.config.ts
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  toolchain: 1.100.1
+
+            - name: Build the program
+              run: |
+                  cargo build --release --locked -p actaz-server
+                  strip --strip-debug target/release/app
+
+            - name: Pack the release
+              run: |
+                  mkdir release
+                  deploy/server/package.sh target/release/app "$(command -v node)" release
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: actaz-server-release
+                  path: release/
+                  if-no-files-found: error
+                  # Already compressed with zstd.
+                  compression-level: 0
+                  retention-days: 30

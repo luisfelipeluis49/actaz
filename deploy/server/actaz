@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The command `actaz` on the server.
+set -euo pipefail
+# shellcheck source=deploy/server/lib.sh
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+
+usage() {
+  cat <<'TEXT'
+actaz deploy <archive.tar.zst>        put a release into use; undoes itself when a check fails
+actaz rollback [--lose-data]          go back to the release before
+actaz recover                         undo a deploy that was interrupted
+actaz status                          release, services, last backup, disk
+actaz check-env                       check /etc/actaz/actaz.env
+actaz restart                         check the environment, then restart ActaZ
+actaz add-host <host> [--www]         serve a host name, with a certificate
+actaz remove-host <host>
+actaz hosts
+actaz backup-init                     prepare the empty bucket (once)
+actaz backup                          make a backup now
+actaz backups                         list the backups
+actaz drill                           prove that the newest backup can be used
+actaz restore <id|latest> --replace-everything
+actaz run <command> [arguments]       a command of the program, such as: actaz run firm:create --help
+TEXT
+}
+
+check_env() {
+  "$SERVER_DIR/check-env.sh" --names "$ENV_FILE"
+  systemd-run --quiet --collect --wait --pipe --uid=actaz --gid=actaz -p "EnvironmentFile=$ENV_FILE" \
+    --description="ActaZ environment check" -- "$SERVER_DIR/check-env.sh"
+}
+
+# With the settings of the backup as systemd reads them.
+backup() {
+  systemd-run --quiet --collect --wait --pipe -p "EnvironmentFile=$BACKUP_ENV" --description="ActaZ backup $1" \
+    -- "$SERVER_DIR/backup.sh" "$@"
+}
+
+# The same service as every night, so its result and its notice are the same too.
+start_and_show() {
+  local since code=0
+  since=$(date '+%Y-%m-%d %H:%M:%S')
+  systemctl start "$1" || code=$?
+  journalctl -u "$1" -t backup.sh --since "$since" --no-pager -o cat
+  return "$code"
+}
+
+restart() {
+  [[ ! -e $DEPLOY_STATE ]] || die "a deploy was interrupted; run: actaz recover"
+  check_env
+  stop_app
+  if ! start_web || ! start_rest; then
+    die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'"
+  fi
+  open_site
+  say "restarted"
+}
+
+status() {
+  local unit release finished
+  release=$(current_release) finished=$(systemctl show -P ExecMainExitTimestamp actaz-backup.service)
+  echo "release:   $(basename "${release:-none}")"
+  for unit in web worker scheduler ssr; do
+    printf '%-10s %s, %s MB\n' "$unit:" "$(systemctl is-active "actaz-$unit.service" || true)" \
+      "$(($(systemctl show -P MemoryCurrent "actaz-$unit.service" | grep -E '^[0-9]+$' || echo 0) / 1048576))"
+  done
+  echo "caddy:     $(systemctl is-active caddy.service || true)"
+  # systemd forgets this when the server restarts; `actaz backups` asks the bucket.
+  if [[ -n $finished ]]; then
+    echo "backup:    $(systemctl show -P Result actaz-backup.service), $finished"
+  else
+    echo "backup:    none since the server started; see: actaz backups"
+  fi
+  echo "disk:      $(df -Ph "$DATA" | awk 'NR == 2 { print $5 " used, " $4 " free" }')"
+  [[ ! -e $CLOSED ]] || warn "visitors see the maintenance page"
+  [[ ! -e $DEPLOY_STATE ]] || warn "a deploy was interrupted; run: actaz recover"
+}
+
+[[ ${1:-help} != help && ${1:-} != --help ]] || { usage; exit 0; }
+need_root
+command=$1; shift
+case $command in
+  deploy | rollback | recover) exec "$SERVER_DIR/deploy.sh" "$command" "$@" ;;
+  status) status ;;
+  check-env) check_env ;;
+  restart) take_lock 10; restart ;;
+  add-host) exec "$SERVER_DIR/hosts.sh" add "$@" ;;
+  remove-host) exec "$SERVER_DIR/hosts.sh" remove "$@" ;;
+  hosts) exec "$SERVER_DIR/hosts.sh" list ;;
+  backup-init) backup init ;;
+  backup) start_and_show actaz-backup.service ;;
+  backups) backup list ;;
+  drill) start_and_show actaz-drill.service ;;
+  restore) backup restore "$@" ;;
+  run)
+    [[ -n $(current_release) ]] || die "deploy a release first"
+    [[ ${1:-serve} != serve ]] || die "the web server is actaz-web.service"
+    run_app "$(current_release)" "$@"
+    ;;
+  *) usage >&2; exit 2 ;;
+esac
