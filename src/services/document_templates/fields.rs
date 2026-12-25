@@ -44,8 +44,8 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ),
     (
         CLIENT_ADDRESS,
-        "Endereço do cliente",
-        "não armazenado: preencher manualmente",
+        "Endereço do cliente (em branco sem permissão)",
+        "contato",
     ),
     (CASE_NUMBER, "Número do processo", "processo visível"),
     (CASE_COURT, "Tribunal", "processo visível"),
