@@ -15,7 +15,8 @@ const Invoicing = (await bundle('resources/js/pages/Erp/Finance/Invoicing.tsx', 
 
 async function render(props) {
     installDom();
-    setPage({ url: '/erp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] } } });
+    const auth = { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] };
+    setPage({ url: '/erp', props: { auth, closed_months: props.closed_months } });
     globalThis.__INERTIA_ERRORS__ = undefined;
     globalThis.__INERTIA_FORM_ERRORS__ = undefined;
     return mount(React.createElement(Invoicing, { firm: { name: 'Escritório' }, ...props }));
@@ -71,6 +72,26 @@ const CONFLICT = {
 };
 const QUERY = 'Consultar resultado na autoridade fiscal';
 const PREVIEW_BUTTON = 'Prévia e emissão de NFS-e';
+
+await test('cancelling the note of a closed month says first that the invoice stays', async () => {
+    const issued = { status: 'autorizada', environment: 'producao', has_authorized_xml: true };
+    // Its fee is of November and it was issued in December: each of the two months stops the cancellation.
+    const invoices = [{ ...EMITTED_INVOICE, competence_month: '2026-11-01', issued_on: '2026-12-22' }];
+    for (const [closed, warns] of [
+        [['2026-11-01'], true],
+        [['2026-12-01'], true],
+        [['2026-10-01'], false],
+    ]) {
+        const props = nfsePage(issued, { invoices, closed_months: closed });
+        const view = await render(props);
+        await press('Cancelar NFS-e na autoridade fiscal', view.container);
+        assert.equal(
+            /a fatura só pode ser cancelada depois que um administrador reabrir/.test(open().textContent),
+            warns,
+        );
+        await view.unmount();
+    }
+});
 
 await test('invoicing page shows NFS-e preview button only when NFS-e is enabled', async () => {
     const offView = await render(invoicingProps({ invoices: [EMITTED_INVOICE] }));

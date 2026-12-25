@@ -19,6 +19,7 @@ fn substantive(trigger: &str, length: u32, unit: LengthUnit) -> DeadlineRequest 
         court: CourtRef::unknown(),
         soft_offset_days: 2,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

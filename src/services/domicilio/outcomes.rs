@@ -10,30 +10,23 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde_json::json;
 
+use super::counting::{court_of, deadline_request, length_of, linked_case, title_of};
 use super::evaluation::{Decision, Facts, decide};
 use super::pairing::{link_publication, open_deadline_of, paired_publication};
 use crate::models::court::time_zone_for;
-use crate::models::deadline::{
-    NewDeadline, PortalDate, add_alternate_trigger, calendar_for, court_calendar, court_for,
-    create_deadline_for_case_by,
-};
+use crate::models::deadline::{NewDeadline, calendar_for, court_calendar, create_deadline_for_case_by};
+use crate::models::deadline_acts::Act;
+use crate::models::deadline_portal::{PortalDate, add_alternate_trigger};
 use crate::models::domicilio::{
     ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
     DomicilioOpening, OPENING_ALREADY_OPENED, OPENING_OPENED, OUTCOME_CANCELLED, OUTCOME_CITATION_NOT_CONFIRMED,
     OUTCOME_DEADLINE, OUTCOME_DEADLINE_FAILED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED,
-    SUBJECT_COMMUNICATION, TYPE_CITATION,
+    SUBJECT_COMMUNICATION,
 };
 use crate::models::{Deadline, LegalCase, Publication, record_activity};
 use crate::services::deadline_assignees::can_take;
 use crate::services::notifications::events::{notify_needs_assignee, notify_portal_date_kept};
-use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
-
-/// CPC Art. 218 §3º: "Inexistindo preceito legal ou prazo determinado pelo juiz, será de 5 (cinco) dias o prazo para
-/// a prática de ato processual a cargo da parte." Used when the court sent no term in days: the shortest general
-/// term, so the earliest fatal date, until a lawyer reads the act.
-pub const DEFAULT_LENGTH_BUSINESS_DAYS: u32 = 5;
-/// Internal target, in business days before the fatal date.
-pub const SOFT_OFFSET_DAYS: u32 = 2;
+use crate::support::deadlines::{AlternateTrigger, CourtRef, TriggerKind};
 
 /// What happened to one communication.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +97,7 @@ async fn settle(
     actor_id: Option<i64>,
 ) -> laravel::Result<Applied> {
     let legal_case = linked_case(&communication).await?;
-    let court = court_of(&communication, legal_case.as_ref())?;
+    let court = court_of(&communication, legal_case.as_ref()).await?;
     let zone = time_zone_for(&court).await?;
     let from = communication
         .sent_on
@@ -274,11 +267,13 @@ async fn settle_deadline(
         return Ok(outcome);
     }
 
-    let (length, provisional) = length_of(&communication);
+    let criminal = legal_case.is_criminal();
+    let (length, provisional) = length_of(&communication, criminal);
     let new = NewDeadline {
-        title: title_of(&communication, provisional),
+        title: title_of(&communication, provisional.then_some(length)),
         assignee_id: responsible_for(legal_case).await?,
-        request: deadline_request(court, portal.kind, portal.date, length, publication.as_ref()),
+        request: deadline_request(criminal, court, portal, length, publication.as_ref()),
+        acts: acts_behind(&communication, publication.as_ref()),
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
     if calendar.calculate(&new.request).is_err() {
@@ -294,6 +289,14 @@ async fn settle_deadline(
     let action = "domicilio.deadline_created";
     finish_deadline(&mut communication, deadline.id, action, metadata, actor_id).await?;
     Ok(Outcome::Created(deadline))
+}
+
+fn acts_behind(communication: &DomicilioCommunication, publication: Option<&Publication>) -> Vec<Act> {
+    let published = publication.map(Act::of_publication);
+    published
+        .into_iter()
+        .chain([Act::of_communication(communication)])
+        .collect()
 }
 
 /// Gives the portal date to the open deadline of the paired DJEN publication. A date set by hand and a filed deadline
@@ -326,38 +329,6 @@ async fn responsible_for(legal_case: &LegalCase) -> laravel::Result<Option<i64>>
     match legal_case.responsible_user_id {
         Some(id) if can_take(id, legal_case.firm_id, legal_case.id).await? => Ok(Some(id)),
         _ => Ok(None),
-    }
-}
-
-/// The procedural-deadline request; paired with a DJEN publication it counts from the availability date and the
-/// portal date becomes the alternate trigger.
-fn deadline_request(
-    court: CourtRef,
-    trigger: TriggerKind,
-    date: Date,
-    length: u32,
-    publication: Option<&Publication>,
-) -> DeadlineRequest {
-    let (trigger_kind, trigger_date, alternate_trigger) = match publication {
-        Some(publication) => (
-            TriggerKind::Availability,
-            publication.availability_date,
-            Some(AlternateTrigger { kind: trigger, date }),
-        ),
-        None => (trigger, date, None),
-    };
-    DeadlineRequest {
-        kind: DeadlineKind::Procedural,
-        trigger_kind,
-        trigger_date,
-        length,
-        unit: LengthUnit::BusinessDays,
-        // Doubling is always the lawyer's choice (Arts. 180, 183, 186, 229 CPC); without it the date is earlier.
-        doubled_reason: None,
-        substantive_nature: None,
-        court,
-        soft_offset_days: SOFT_OFFSET_DAYS,
-        alternate_trigger,
     }
 }
 
@@ -406,26 +377,6 @@ fn kept_alert(communication: &DomicilioCommunication) -> Option<String> {
         .map(|_| ALERT_CITATION_NOT_CONFIRMED.to_string())
 }
 
-/// The court of a communication: its own `J.TR` (from the CNJ number), else the linked case's.
-pub fn court_of(communication: &DomicilioCommunication, legal_case: Option<&LegalCase>) -> laravel::Result<CourtRef> {
-    let own = communication.court_ref.as_deref().and_then(CourtRef::parse);
-    match (own, legal_case) {
-        (Some(court), _) => Ok(court),
-        (None, Some(legal_case)) => court_for(None, legal_case),
-        (None, None) => Ok(CourtRef::default()),
-    }
-}
-
-pub async fn linked_case(communication: &DomicilioCommunication) -> laravel::Result<Option<LegalCase>> {
-    let Some(case_id) = communication.legal_case_id else {
-        return Ok(None);
-    };
-    LegalCase::query()
-        .filter(LegalCase::id.eq(case_id) & LegalCase::firm_id.eq(communication.firm_id))
-        .first()
-        .await
-}
-
 /// The court-local date of the ciência actually taken: an opening in ActaZ, or the portal's `dataCiente` when the
 /// company opened it in the portal (`CIENTE`, `INTEIRO_TEOR_OBTIDO`).
 async fn aware_on(communication: &DomicilioCommunication) -> laravel::Result<Option<Date>> {
@@ -447,30 +398,6 @@ async fn aware_on(communication: &DomicilioCommunication) -> laravel::Result<Opt
         (Some(ours), Some(theirs)) => Some(ours.min(theirs)),
         (ours, theirs) => ours.or(theirs),
     })
-}
-
-/// `prazo` when the court sent it in days, else [`DEFAULT_LENGTH_BUSINESS_DAYS`] (marked provisional).
-/// TODO(legal): a term the court sent in hours, months or years, or none at all, gets the 5-day default of CPC
-/// Art. 218 §3º until a lawyer reads the act: the earliest date, never a later one.
-fn length_of(communication: &DomicilioCommunication) -> (u32, bool) {
-    match (communication.term_unit.as_deref(), communication.term_length) {
-        (Some("DIAS"), Some(days)) if days > 0 => (u32::try_from(days).unwrap_or(DEFAULT_LENGTH_BUSINESS_DAYS), false),
-        _ => (DEFAULT_LENGTH_BUSINESS_DAYS, true),
-    }
-}
-
-/// No client or case text: a deadline title is shown wherever the deadline is.
-fn title_of(communication: &DomicilioCommunication, provisional: bool) -> String {
-    let act = if communication.communication_type == TYPE_CITATION {
-        "Resposta à citação"
-    } else {
-        "Prazo da intimação"
-    };
-    if provisional {
-        format!("{act} (Domicílio Judicial Eletrônico) — prazo provisório de 5 dias, conferir o teor")
-    } else {
-        format!("{act} (Domicílio Judicial Eletrônico)")
-    }
 }
 
 async fn log(

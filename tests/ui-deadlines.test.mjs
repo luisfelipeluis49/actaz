@@ -67,6 +67,8 @@ const LIST = {
     today: '2026-12-14',
     can_manage: true,
     needs_assignee: { total: 0, nearest: [] },
+    civil_in_criminal: [],
+    civil_without_area: { total: 0, can_edit_cases: true, nearest: [] },
     reviews: [],
     publication_reviews: [],
 };
@@ -547,6 +549,7 @@ const CORRECT = {
         revision: 'rev-1',
     },
     refusal: null,
+    criminal_count: false,
     facts: {
         title: 'Réplica',
         kind: 'procedural',
@@ -556,6 +559,7 @@ const CORRECT = {
         unit: 'business_days',
         doubled_reason: null,
         substantive_nature: null,
+        recess_rule: null,
         court_ref: null,
         soft_offset_days: 1,
         alternate_trigger_kind: null,
@@ -599,6 +603,103 @@ await test('deadlines without a person who can do the work are named first', asy
     const shown = await renderShow('assigned', { assign: true }, { needs_assignee: true });
     await press(buttonNamed(shown, 'Trocar'));
     assert.equal(shown.querySelector('#assignee_id').value, '', 'nobody is chosen yet');
+});
+
+const CRIMINAL_CASE = { id: 73, title: 'Ação penal', case_number: null, court_ref: null, criminal: true };
+const pressed = (page) => textOf(page.querySelector('[aria-label="Tipo de prazo"] [aria-pressed="true"]'));
+
+await test('a criminal case starts with the criminal count and offers nothing of the civil one', async () => {
+    const { page } = await renderCreate({ cases: [...TWO_CASES, CRIMINAL_CASE], selected_case_id: 73 });
+    assert.equal(pressed(page), 'Processual penal');
+    assert.equal(page.querySelector('#unit').value, 'days');
+    assert.equal(page.querySelector('#length').value, '', 'no usual length: 15 days would be too late');
+    const values = (id) => [...page.querySelector(id).options].map((option) => option.value);
+    assert.equal(values('#trigger_kind').includes('electronic_citation_confirmed'), false);
+    assert.deepEqual(values('#preset'), ['', 'resposta_acusacao', 'apelacao_penal', 'embargos_declaracao_penal']);
+    await press(buttonNamed(page, 'Mais opçõestribunal, prazo em dobro, portal'));
+    assert.deepEqual(values('#doubled_reason'), ['', 'public_defender']);
+
+    await choose(page.querySelector('#preset'), 'apelacao_penal');
+    assert.equal(page.querySelector('#length').value, '5');
+    assert.equal(page.querySelector('#title').value, 'Apelação');
+    assert.match(textOf(page), /art\. 600 CPP/);
+});
+
+await test('the kind follows the area of the case until the person chooses it', async () => {
+    const { page } = await renderCreate({ cases: [...TWO_CASES, CRIMINAL_CASE], selected_case_id: null });
+    assert.equal(pressed(page), 'Processual');
+    await choose(page.querySelector('#legal_case_id'), '73');
+    assert.equal(pressed(page), 'Processual penal');
+    await choose(page.querySelector('#legal_case_id'), '72');
+    assert.equal(pressed(page), 'Processual');
+    assert.equal(page.querySelector('#length').value, '15');
+    await press(buttonNamed(page, 'Processual'));
+    await choose(page.querySelector('#legal_case_id'), '73');
+    assert.equal(pressed(page), 'Processual', 'the server warns about it, the form does not undo a choice');
+});
+
+await test('the question about the suspension comes when the count meets it, and its answer is sent', async () => {
+    const { page, asked } = await renderCreate({ cases: [CRIMINAL_CASE], selected_case_id: 73 });
+    await choose(page.querySelector('#length'), '10');
+    await choose(page.querySelector('#trigger_date'), '2026-12-14');
+    await pause();
+    assert.equal(page.querySelector('#recess_rule') === null, true);
+    const unanswered = { code: 'criminal_recess_unanswered', message: 'Falta dizer se há exceção.' };
+    await asked[0].answer({
+        ready: true,
+        calculation: { ...CALCULATION, fatal_date: '2026-12-28', warnings: [unanswered] },
+    });
+    await choose(page.querySelector('#recess_rule'), 'custody');
+    await pause();
+    assert.equal(asked[1].url.searchParams.get('recess_rule'), 'custody');
+    await act(() => page.querySelector('form').requestSubmit());
+    const [, , sent] = calls()[0];
+    assert.deepEqual([sent.kind, sent.unit, sent.recess_rule], ['criminal', 'days', 'custody']);
+});
+
+await test('civil counts in criminal cases are listed, and open with the criminal count and without a length', async () => {
+    const row = { id: 9, title: 'Alegações', case_label: 'Ação penal', fatal_deadline: '2027-02-17' };
+    const page = await renderList({ civil_in_criminal: [row] });
+    assert.match(textOf(page), /prazo fatal 17\/02\/2027; confira a duração: no processo penal os prazos são outros/);
+    assert.equal(page.querySelectorAll('a[href="/erp/juridico/prazos/9/correcao?contagem=penal"]').length, 1);
+
+    const facts = { ...CORRECT.facts, trigger_kind: 'publication', length: 15, doubled_reason: 'public_treasury' };
+    const props = { ...CORRECT, criminal_count: true, facts, legal_case: CRIMINAL_CASE };
+    const corrected = await renderCreate({}, h(CorrectPage, props));
+    assert.equal(pressed(corrected.page), 'Processual penal');
+    assert.equal(
+        corrected.page.querySelector('#length').value,
+        '',
+        'an appeal has 15 business days there, and 5 days here',
+    );
+    assert.equal(corrected.page.querySelector('#trigger_kind').value, 'publication');
+});
+
+await test('where the case runs is asked once, and the court of one deadline does not answer it', async () => {
+    const places = [
+        { court_id: 1, court_unit_id: null, code: '8.26', label: 'TJSP — 8.26' },
+        { court_id: 1, court_unit_id: 12, code: '8.26/12', label: 'TJSP — Comarca de São Paulo — 8.26/12' },
+        { court_id: 2, court_unit_id: 30, code: '5.02/30', label: 'TRT2 — Município de Osasco — 5.02/30' },
+    ];
+    const known = { ...NEW.cases[0], court_ref: '8.26/12', asks_place: false };
+    const { page: silent } = await renderCreate({ cases: [known], courts: places });
+    assert.equal(silent.querySelector('#case_place') === null, true);
+
+    const asking = { ...NEW.cases[0], court_ref: '8.26', asks_place: true };
+    const { page, asked } = await renderCreate({ cases: [asking], courts: places });
+    const options = [...page.querySelector('#case_place').options].map((option) => option.value);
+    assert.deepEqual(options, ['', '8.26/12', '8.26'], 'only places of its own court, and a way to say none');
+    await choose(page.querySelector('#trigger_date'), '2027-01-22');
+    await choose(page.querySelector('#case_place'), '8.26/12');
+    await pause();
+    assert.equal(asked[asked.length - 1].url.searchParams.get('case_place'), '8.26/12');
+    await act(() => page.querySelector('form').requestSubmit());
+    const [, , sent] = calls()[0];
+    assert.deepEqual([sent.case_place, sent.court_ref], ['8.26/12', null]);
+
+    await press(buttonNamed(page, 'Mais opçõestribunal, prazo em dobro, portal'));
+    await choose(page.querySelector('#court_ref'), '5.02/30');
+    assert.equal(page.querySelector('#case_place') === null, true);
 });
 
 await test('a confirmed electronic citation is on offer, at the Supremo only with the prerogative', async () => {

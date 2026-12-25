@@ -12,8 +12,9 @@ use serde_json::json;
 use super::court_events::{explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::hearings::find_for_user;
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::case_court::court_for;
 use crate::models::court::time_zone_for;
-use crate::models::deadline::{NewDeadline, court_for};
+use crate::models::deadline::NewDeadline;
 use crate::models::hearing::HearingDeadlineRule;
 use crate::models::{DeadlinePolicy, Hearing, HearingPolicy, LegalCase, User, record_activity};
 use crate::services::deadline_creation::create_assigned;
@@ -56,15 +57,12 @@ pub async fn store(
     Valid(form): Valid<HearingDeadlineForm>,
 ) -> laravel::Result<Redirect> {
     let (firm_id, hearing, legal_case) = authorized_hearing(&user, hearing_id).await?;
+    refuse_criminal_case(&legal_case)?;
     let rule = validated_rule(&form, &hearing)?;
     let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
 
     let request = deadline_request(&form, rule, &hearing, &legal_case, explicit_court).await?;
-    let new_deadline = NewDeadline {
-        title: cited_title(&form.title, rule),
-        assignee_id: form.assignee_id,
-        request,
-    };
+    let new_deadline = NewDeadline::typed(cited_title(&form.title, rule), form.assignee_id, request);
     let deadline = create_assigned(&legal_case, &user, new_deadline, form.add_to_team).await?;
 
     let details = json!({
@@ -95,7 +93,7 @@ async fn deadline_request(
     legal_case: &LegalCase,
     explicit_court: Option<&str>,
 ) -> laravel::Result<DeadlineRequest> {
-    let court = court_for(explicit_court, legal_case)?;
+    let court = court_for(explicit_court, legal_case).await?;
     let zone = time_zone_for(&court).await?;
     Ok(DeadlineRequest {
         kind: DeadlineKind::Procedural,
@@ -108,6 +106,7 @@ async fn deadline_request(
         court,
         soft_offset_days: form.soft_offset_days,
         alternate_trigger: None,
+        recess: None,
     })
 }
 
@@ -137,6 +136,19 @@ fn validated_rule(form: &HearingDeadlineForm, hearing: &Hearing) -> laravel::Res
         ));
     }
     Ok(rule)
+}
+
+/// These deadlines are counted by the CPC. In a criminal case ActaZ does not create one: the person chooses the kind of
+/// count in "Novo prazo" (#519).
+pub(super) fn refuse_criminal_case(legal_case: &LegalCase) -> laravel::Result<()> {
+    if !legal_case.is_criminal() {
+        return Ok(());
+    }
+    Err(field_error(
+        "rule",
+        "Este processo é da área penal, e este prazo segue a contagem do CPC. Cadastre-o em “Novo prazo” e escolha o \
+         tipo de prazo.",
+    ))
 }
 
 /// The deadline title always carries the statute it comes from.

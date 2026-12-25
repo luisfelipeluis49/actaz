@@ -1,9 +1,10 @@
 //! Where the value itself is needed, nobody gets the words of the page instead of it.
 
-use app::models::deadline::court_for;
+use app::models::case_court::court_for;
 use app::services::agent_runtime::case_context::{CaseAccess, resolve_case};
 use app::services::court_filing::{CreatePackageInput, create_package};
 use app::services::process_monitoring;
+use laravel::model::update;
 
 use super::*;
 use crate::common::finance::{category, member_id};
@@ -30,13 +31,15 @@ async fn the_secrecy_of_an_unreadable_case_is_not_released(app: Application) -> 
     Ok(())
 }
 
-/// The number tells the court and the court tells the holidays: without it the fatal date would be another one.
+/// The number tells the court and the court tells the holidays: without it the fatal date would be another one. The
+/// court written on the case is not encrypted, so it still counts.
 #[laravel::test]
 async fn a_deadline_needs_the_court_from_the_person(app: Application) -> laravel::Result<()> {
     let office = office().await?;
-    let (case, _) = unreadable_case(&office).await?;
-    assert!(court_for(None, &case).is_err());
-    assert_eq!(court_for(Some("8.26"), &case)?.code().as_deref(), Some("8.26"));
+    let (mut case, _) = unreadable_case(&office).await?;
+    update!(case { court: None::<String> }).await?;
+    assert!(court_for(None, &case).await.is_err());
+    assert_eq!(court_for(Some("8.26"), &case).await?.code().as_deref(), Some("8.26"));
 
     let path = format!(
         "/erp/juridico/prazos/calculo?legal_case_id={}&kind=procedural&trigger_kind=intimation\
@@ -52,6 +55,12 @@ async fn a_deadline_needs_the_court_from_the_person(app: Application) -> laravel
         .await
         .assert_ok()
         .assert_json_path("court_ref", "8.26");
+
+    update!(case {
+        court: Some("TJSP".to_owned())
+    })
+    .await?;
+    assert_eq!(court_for(None, &case).await?.code().as_deref(), Some("8.26"));
     Ok(())
 }
 

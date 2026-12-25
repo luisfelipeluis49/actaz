@@ -15,6 +15,7 @@ pub(super) fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32) 
         court: CourtRef::unknown(),
         soft_offset_days: 2,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

@@ -42,6 +42,8 @@ export interface CaseSummary {
     id: number;
     title: string;
     case_number: string | null;
+    /** The area of the case is criminal: its deadlines start with that count. */
+    criminal: boolean;
 }
 
 function SourceDetails({ publication }: { publication: PublicationView }) {

@@ -13,11 +13,16 @@ fn validate_reversal(input: &NewReversal<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
+async fn ensure_day_open_tx(tx: &mut Transaction<'_>, firm_id: i64, input: &NewReversal<'_>) -> laravel::Result<()> {
+    finance::ensure_open_for_client_money_tx(tx, firm_id, ("reversed_on", input.reversed_on), "no motivo").await
+}
+
 pub async fn reverse_statement(firm_id: i64, statement_id: i64, input: NewReversal<'_>) -> laravel::Result<()> {
     validate_reversal(&input)?;
     let encrypted_reason = crypt::encrypt_string(input.reason.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
+        ensure_day_open_tx(tx, firm_id, &input).await?;
         tx.query("SELECT contact_id FROM client_fund_statements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(statement_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         if tx.query("SELECT EXISTS(SELECT 1 FROM client_fund_statement_reversals WHERE firm_id=$1 AND statement_id=$2)")
@@ -145,6 +150,7 @@ pub async fn reverse_receipt(firm_id: i64, receipt_id: i64, input: NewReversal<'
     let encrypted_reason = crypt::encrypt_string(input.reason.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
+        ensure_day_open_tx(tx, firm_id, &input).await?;
         let entry_id = reversible_receipt_entry_tx(tx, firm_id, receipt_id).await?;
         tx.query("SET LOCAL actaz.client_fund_reversal = 'on'").statement().await?;
         finance::reverse_entry_tx_with_text(tx, firm_id, entry_id, finance::ReverseEntryText {

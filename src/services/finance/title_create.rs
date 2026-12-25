@@ -7,7 +7,17 @@ use super::*;
 use crate::support::civil_periods::add_months_cc132;
 
 pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result<Vec<i64>> {
-    db::transaction(async |tx| create_titles_tx(tx, firm_id, input).await).await
+    db::transaction(async |tx| {
+        // The strong lock first: two people who already hold the weak one of the check would wait for each other.
+        lock_firm_update_tx(tx, firm_id).await?;
+        // Clients' money is in no month of the books.
+        let (nature, _) = category_nature_tx(tx, firm_id, input.category_id).await?;
+        if nature != "passivo_terceiros" {
+            ensure_open_tx(tx, firm_id, "competence_month", input.competence_month).await?;
+        }
+        create_titles_tx(tx, firm_id, input).await
+    })
+    .await
 }
 
 pub(super) fn expected_title_nature(kind: &str, category_code: &str) -> Option<&'static str> {
@@ -19,6 +29,7 @@ pub(super) fn expected_title_nature(kind: &str, category_code: &str) -> Option<&
     }
 }
 
+/// Titles that ActaZ makes from another record belong to the current month when their own is closed.
 pub(crate) async fn create_titles_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -33,6 +44,7 @@ pub(crate) async fn create_titles_tx(
     let group_id = new_installment_group_tx(tx, input.installments).await?;
     lock_firm_update_tx(tx, firm_id).await?;
     ensure_installment_refs_tx(tx, firm_id, &input).await?;
+    let booking = title_booking_tx(tx, firm_id, &input).await?;
     let mut ids = Vec::with_capacity(usize::from(input.installments));
     let base = input.amount_cents / i64::from(input.installments);
     let remainder = input.amount_cents % i64::from(input.installments);
@@ -45,6 +57,7 @@ pub(crate) async fn create_titles_tx(
             index,
             amount,
             due_on: &due_on,
+            booking: &booking,
         };
         let id = insert_installment_tx(tx, firm_id, &input, (&encrypted, group_id.as_deref()), installment).await?;
         finish_new_title_tx(tx, firm_id, id, &input, due).await?;
@@ -57,6 +70,19 @@ struct Installment<'a> {
     index: u8,
     amount: i64,
     due_on: &'a str,
+    booking: &'a Booking,
+}
+
+/// Clients' money is in no month of the books: its titles keep the month they have.
+async fn title_booking_tx(tx: &mut Transaction<'_>, firm_id: i64, input: &NewTitle<'_>) -> laravel::Result<Booking> {
+    let (nature, _) = category_nature_tx(tx, firm_id, input.category_id).await?;
+    if nature == "passivo_terceiros" {
+        return Ok(Booking {
+            month: input.competence_month.to_owned(),
+            corrects: None,
+        });
+    }
+    booking_month_tx(tx, firm_id, input.competence_month, &today()?.to_string()).await
 }
 
 fn validate_installment_input(input: &NewTitle<'_>) -> laravel::Result<()> {
@@ -178,8 +204,8 @@ async fn insert_installment_tx(
     tx.query(
         "INSERT INTO finance_titles (firm_id, kind, category_id, default_account_id, description,
          document_number, issued_on, due_on, competence_month, amount_cents, installment_group_id,
-         installment_index, installment_total, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11::uuid,$12,$13,$14) RETURNING id",
+         installment_index, installment_total, created_by, corrects_month)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11::uuid,$12,$13,$14,$15::date) RETURNING id",
     )
     .bind(firm_id)
     .bind(input.kind)
@@ -189,12 +215,13 @@ async fn insert_installment_tx(
     .bind(input.document_number)
     .bind(input.issued_on)
     .bind(installment.due_on)
-    .bind(input.competence_month)
+    .bind(&installment.booking.month)
     .bind(installment.amount)
     .bind(group_id)
     .bind(numbered(installment.index + 1))
     .bind(numbered(installments))
     .bind(input.created_by)
+    .bind(installment.booking.corrects.as_deref())
     .insert_returning_id()
     .await?
     .ok_or_else(|| laravel::abort(500))
@@ -362,11 +389,12 @@ pub async fn create_title_in_transaction(
     let encrypted = crypt::encrypt_string(input.description)?;
     lock_firm_update_tx(tx, firm_id).await?;
     ensure_single_title_refs_tx(tx, firm_id, &input).await?;
-    let id = tx.query("INSERT INTO finance_titles(firm_id,kind,category_id,default_account_id,description,document_number,issued_on,due_on,competence_month,amount_cents,created_by)
-        VALUES($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11) RETURNING id")
+    let booking = title_booking_tx(tx, firm_id, &input).await?;
+    let id = tx.query("INSERT INTO finance_titles(firm_id,kind,category_id,default_account_id,description,document_number,issued_on,due_on,competence_month,amount_cents,created_by,corrects_month)
+        VALUES($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11,$12::date) RETURNING id")
         .bind(firm_id).bind(input.kind).bind(input.category_id).bind(input.default_account_id).bind(encrypted)
-        .bind(input.document_number).bind(issued.to_string()).bind(due.to_string()).bind(competence.to_string())
-        .bind(input.amount_cents).bind(input.created_by).scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?;
+        .bind(input.document_number).bind(issued.to_string()).bind(due.to_string()).bind(booking.month)
+        .bind(input.amount_cents).bind(input.created_by).bind(booking.corrects).scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?;
     finish_new_title_tx(tx, firm_id, id, &input, due).await?;
     Ok(id)
 }

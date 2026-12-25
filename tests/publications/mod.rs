@@ -135,5 +135,6 @@ fn deadline_form() -> Vec<(&'static str, String)> {
 }
 
 mod browse;
+mod case_place;
 mod court_unit;
 mod triage;

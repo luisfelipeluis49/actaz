@@ -4,8 +4,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{SUBJECT_CONFIRMATION, cents_str};
-use super::{TaxComputation, compute, current_month, profile};
+use super::{TaxComputation, compute, current_month, estimate, profile};
 use crate::models::record_activity;
+use crate::services::finance;
 use crate::support::pseudonym::readable_name;
 
 #[derive(Clone, Debug, Serialize, FromRow)]
@@ -108,6 +109,13 @@ async fn confirm_tx(
     expected_profile_revision: i64,
     expected_sha256: &str,
 ) -> laravel::Result<i64> {
+    // The firm first and then the profile, as closing a month does.
+    if finance::is_closed_tx(tx, firm_id, &month.to_string()).await? {
+        return Err(laravel::abort_with(
+            409,
+            "Este mês está fechado, e a estimativa do fechamento já está guardada.",
+        ));
+    }
     check_profile_revision_tx(tx, firm_id, expected_profile_revision).await?;
     let computation = compute(firm_id, month).await?;
     if computation.not_calculated.is_some() {
@@ -125,16 +133,27 @@ async fn confirm_tx(
     let month_text = month.to_string();
     let sequence = next_sequence_tx(tx, firm_id, &month_text, &computation.digest()).await?;
     let id = insert_confirmation_tx(tx, firm_id, user_id, &month_text, sequence, &computation).await?;
+    record_confirmed(firm_id, user_id, id, &computation.period, sequence).await?;
+    Ok(id)
+}
+
+pub(super) async fn record_confirmed(
+    firm_id: i64,
+    user_id: i64,
+    id: i64,
+    period: &str,
+    sequence: i32,
+) -> laravel::Result<()> {
     record_activity(
         Some(firm_id),
         Some(user_id),
         "tax.period.confirmed",
         Some(SUBJECT_CONFIRMATION),
         Some(id),
-        json!({"period": computation.period, "sequence": sequence}),
+        json!({"period": period, "sequence": sequence}),
     )
     .await?;
-    Ok(id)
+    Ok(())
 }
 
 /// Locks the profile row and fails when the member is looking at an older revision.
@@ -165,28 +184,40 @@ async fn next_sequence_tx(
     month_text: &str,
     digest: &str,
 ) -> laravel::Result<i32> {
-    let latest = tx
-        .query(
-            "SELECT sequence, computed_sha256 FROM tax_period_confirmations
-                 WHERE firm_id = $1 AND period_month = $2::date ORDER BY sequence DESC LIMIT 1",
-        )
-        .bind(firm_id)
-        .bind(month_text)
-        .select_as::<(i32, String)>()
-        .await?
-        .into_iter()
-        .next();
-    if latest.as_ref().is_some_and(|(_, stored)| stored.as_str() == digest) {
+    let latest = latest_snapshot_tx(tx, firm_id, month_text).await?;
+    if latest.as_ref().is_some_and(|row| row.sha256 == digest) {
         return Err(laravel::abort_with(
             409,
             "Este mês já foi conferido com estes mesmos valores.",
         ));
     }
-    Ok(latest.map_or(1, |(sequence, _)| sequence + 1))
+    Ok(latest.map_or(1, |row| row.sequence + 1))
+}
+
+#[derive(FromRow)]
+pub(super) struct LatestSnapshot {
+    pub(super) id: i64,
+    pub(super) sequence: i32,
+    pub(super) sha256: String,
+}
+
+pub(super) async fn latest_snapshot_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    month_text: &str,
+) -> laravel::Result<Option<LatestSnapshot>> {
+    tx.query(
+        "SELECT id, sequence, computed_sha256 AS sha256 FROM tax_period_confirmations
+         WHERE firm_id = $1 AND period_month = $2::date ORDER BY sequence DESC LIMIT 1",
+    )
+    .bind(firm_id)
+    .bind(month_text)
+    .select_one_as::<LatestSnapshot>()
+    .await
 }
 
 /// Stores the serialized computation as a new snapshot and returns its id.
-async fn insert_confirmation_tx(
+pub(super) async fn insert_confirmation_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
@@ -241,7 +272,12 @@ const MONTH_CSV_HEADER: &str = "periodo,regime,base_reconhecimento,tributo,base_
 
 /// CSV of the month's computation, in cents. Every text cell goes through the formula-neutralising cell writer.
 pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, usize)> {
-    let computation = compute(firm_id, month).await?;
+    let Some(computation) = estimate(firm_id, month).await?.computation else {
+        return Ok((
+            format!("{MONTH_CSV_HEADER}{}", closed_without_estimate_csv_row(month)),
+            1,
+        ));
+    };
     let latest = confirmations(firm_id, month).await?.into_iter().next();
     let conferido = confirmation_status(latest.as_ref(), &computation);
     let mut csv = String::from(MONTH_CSV_HEADER);
@@ -253,6 +289,18 @@ pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, us
         return Ok((csv, 1));
     }
     Ok((csv, computation.lines.len()))
+}
+
+/// The month was closed while the firm had no estimate (Carnê-Leão). A regime chosen later does not change it.
+fn closed_without_estimate_csv_row(month: Date) -> String {
+    let cell = crate::services::export_guard::csv_cell;
+    let period = cell(&super::month_label(month));
+    let note = cell("o mês foi fechado sem estimativa de impostos para o escritório");
+    format!(
+        "{period},,,{},,,,,,,{},{note}\r\n",
+        cell("sem estimativa"),
+        cell("mês fechado")
+    )
 }
 
 fn confirmation_status(latest: Option<&ConfirmationRow>, computation: &TaxComputation) -> String {

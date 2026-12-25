@@ -10,6 +10,7 @@ import { choiceClass, InlineError } from './surface';
 
 export const UNITS: Record<string, { value: string; label: string }[]> = {
     procedural: [{ value: 'business_days', label: 'Dias úteis' }],
+    criminal: [{ value: 'days', label: 'Dias corridos' }],
     substantive: [
         { value: 'days', label: 'Dias corridos' },
         { value: 'months', label: 'Meses' },
@@ -17,18 +18,25 @@ export const UNITS: Record<string, { value: string; label: string }[]> = {
     ],
 };
 
-export const DOUBLING = [
-    { value: '', label: 'Sem prazo em dobro' },
-    { value: 'public_prosecutor', label: 'Ministério Público (Art. 180 CPC)' },
-    { value: 'public_treasury', label: 'Fazenda Pública (Art. 183 CPC)' },
-    { value: 'public_defender', label: 'Defensoria Pública (Art. 186 CPC)' },
-    { value: 'co_parties_distinct_counsel', label: 'Litisconsortes com procuradores distintos (Art. 229 CPC)' },
-];
+const NOT_DOUBLED = { value: '', label: 'Sem prazo em dobro' };
+
+/** Who has doubled time in each kind. In criminal procedure only the public defender does; none in the others. */
+export const DOUBLING: Record<string, { value: string; label: string }[]> = {
+    procedural: [
+        NOT_DOUBLED,
+        { value: 'public_prosecutor', label: 'Ministério Público (Art. 180 CPC)' },
+        { value: 'public_treasury', label: 'Fazenda Pública (Art. 183 CPC)' },
+        { value: 'public_defender', label: 'Defensoria Pública (Art. 186 CPC)' },
+        { value: 'co_parties_distinct_counsel', label: 'Litisconsortes com procuradores distintos (Art. 229 CPC)' },
+    ],
+    criminal: [NOT_DOUBLED, { value: 'public_defender', label: 'Defensoria Pública (LC 80/1994)' }],
+};
 
 function kindOptions(court: string | null | undefined) {
     const article = courtArticles(court)?.businessDays;
     return [
         { value: 'procedural', label: `Processual (dias úteis${article ? `, ${article}` : ''})` },
+        { value: 'criminal', label: 'Processual penal (dias corridos, Art. 798 CPP)' },
         { value: 'substantive', label: 'Material (Art. 132 CC)' },
     ];
 }
@@ -50,7 +58,7 @@ export function KindRadios({
     return (
         <fieldset>
             <legend className={legendClass}>Tipo de prazo</legend>
-            <div className="mt-2 flex flex-wrap gap-6 text-sm text-foreground">
+            <div className="mt-2 flex flex-wrap gap-x-6 gap-y-3 text-sm text-foreground">
                 {kindOptions(court).map((option) => (
                     <label key={option.value} className="flex items-center gap-2">
                         <input
@@ -108,11 +116,13 @@ export function LengthUnitFields({
 }
 
 export function DoublingField({
+    kind,
     value,
     error,
     hint,
     onChange,
 }: {
+    kind: string;
     value: string;
     error?: string;
     hint?: string;
@@ -120,7 +130,7 @@ export function DoublingField({
 }) {
     return (
         <FormField id="doubled_reason" label="Prazo em dobro" error={error} hint={hint}>
-            <Select value={value} onChange={(e) => onChange(e.target.value)} options={DOUBLING} />
+            <Select value={value} onChange={(e) => onChange(e.target.value)} options={DOUBLING[kind]} />
         </FormField>
     );
 }

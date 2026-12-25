@@ -167,3 +167,24 @@ await test('the answer of the server shows at the field', async () => {
     assert.equal(calls().length, 1);
     assert.equal(errorOf(amount), 'Valor alto demais.');
 });
+
+const CLOSED = 'Junho de 2027 está fechado. Use uma data de um mês aberto.';
+const alerts = (root) => [...root.querySelectorAll('[role="alert"]')].map((element) => element.textContent);
+
+await test('a refused date shows at its field, and any other refusal shows in the form', async () => {
+    const page = await render(ClientFunds, funds);
+    const receipt = page.querySelector('section[aria-labelledby="receipt-heading"] form');
+    await change(field(receipt, 'Valor recebido'), '500,00');
+    globalThis.__INERTIA_ERRORS__ = { cleared_on: CLOSED, account_id: 'Escolha uma conta ativa.' };
+    await send(receipt);
+    assert.equal(errorOf(field(receipt, 'Crédito compensado em')), CLOSED);
+    assert.ok(alerts(receipt).includes('Escolha uma conta ativa.'));
+    assert.equal(alerts(receipt).filter((said) => said.includes(CLOSED)).length <= 1, true, 'said once');
+
+    const statement = page.querySelector('section[aria-labelledby="statement-heading"]');
+    await act(() => statement.querySelector('fieldset input[type="checkbox"]').click());
+    globalThis.__INERTIA_ERRORS__ = { transferred_on: CLOSED, receipt_ids: 'Escolha recebimentos do mesmo cliente.' };
+    await send(statement.querySelector('form'));
+    assert.equal(errorOf(field(statement, 'Data da transferência')), CLOSED);
+    assert.ok(alerts(statement).includes('Escolha recebimentos do mesmo cliente.'));
+});

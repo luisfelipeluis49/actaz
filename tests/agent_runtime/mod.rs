@@ -17,6 +17,7 @@ mod audit;
 mod availability;
 mod catalog;
 mod citations;
+mod civil_counts;
 mod closing_answer;
 mod concurrency;
 mod contact_context;
@@ -161,6 +162,7 @@ fn procedural_deadline_request() -> DeadlineRequest {
         court: CourtRef::default(),
         soft_offset_days: 2,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

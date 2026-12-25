@@ -28,6 +28,8 @@ mod finance_payables;
 mod finance_reason_migration;
 #[path = "../finance_reconciliation/mod.rs"]
 mod finance_reconciliation;
+#[path = "../month_closing/mod.rs"]
+mod month_closing;
 #[path = "../taxes/mod.rs"]
 mod taxes;
 #[path = "../timesheets/mod.rs"]

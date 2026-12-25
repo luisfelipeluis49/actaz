@@ -31,7 +31,7 @@ struct Table {
     values: usize,
 }
 
-const TABLES: [Table; 11] = [
+const TABLES: [Table; 12] = [
     Table {
         name: "domicilio_representatives",
         insert: "INSERT INTO domicilio_representatives (firm_id, domicilio_client_id, user_id, cpf, cpf_hint)
@@ -127,6 +127,14 @@ const TABLES: [Table; 11] = [
                  SELECT $1, max(id), 1, $2, $2 FROM signature_requests WHERE firm_id = $1",
         read: "SELECT unnest(ARRAY[name_encrypted, email_encrypted]) FROM signature_signers WHERE firm_id = $1",
         values: 2,
+    },
+    Table {
+        name: "finance_month_closures",
+        insert: "INSERT INTO finance_month_closures (firm_id, month, recognition, income_cents, expense_cents,
+                     reopened_at, reopen_reason_encrypted)
+                 VALUES ($1, '2026-11-01', 'caixa', 0, 0, now(), $2)",
+        read: "SELECT reopen_reason_encrypted FROM finance_month_closures WHERE firm_id = $1",
+        values: 1,
     },
 ];
 

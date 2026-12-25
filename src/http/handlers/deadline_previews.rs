@@ -5,10 +5,13 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::deadlines::{alternate_trigger, find_firm_case, stf_channel_error};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::{UNREADABLE_COURT, calendar_for, court_for};
-use crate::models::{DeadlinePolicy, User};
+use crate::models::case_court::{UNREADABLE_COURT, court_of_form};
+use crate::models::deadline::calendar_for;
+use crate::models::deadline_acts::{Act, acts_of};
+use crate::models::deadline_kind_check::warn_kind_against_area;
+use crate::models::{Deadline, DeadlinePolicy, LegalCase, Publication, User};
 use crate::support::deadlines::{
-    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH,
+    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, RecessRule,
     SubstantiveNature, TriggerKind,
 };
 use crate::support::legal_notes::shown_calculation;
@@ -26,8 +29,14 @@ pub struct DeadlinePreviewQuery {
     pub substantive_nature: Option<SubstantiveNature>,
     pub alternate_trigger_kind: Option<TriggerKind>,
     pub alternate_trigger_date: Option<civil::Date>,
+    pub recess_rule: Option<RecessRule>,
     pub personal_intimation: Option<bool>,
+    pub case_place: Option<String>,
     pub court_ref: Option<String>,
+    /// The publication the deadline will come from.
+    pub publication_id: Option<i64>,
+    /// The deadline being corrected.
+    pub deadline_id: Option<i64>,
     #[default = 2]
     pub soft_offset_days: u32,
 }
@@ -82,9 +91,38 @@ fn checked_alternate(
     }
 }
 
-async fn calculation_response(firm_id: i64, request: &DeadlineRequest) -> laravel::Result<Json<Value>> {
-    let calendar = calendar_for(firm_id, request).await?;
-    let response = match calendar.calculate(request) {
+/// The acts behind the deadline of the form. A publication and a deadline of another case tell nothing about this one.
+async fn acts(query: &DeadlinePreviewQuery, legal_case: &LegalCase) -> laravel::Result<Vec<Act>> {
+    let (firm_id, case_id) = (legal_case.firm_id, legal_case.id);
+    if let Some(id) = query.publication_id {
+        let of_case = Publication::firm_id.eq(firm_id) & Publication::legal_case_id.eq(case_id);
+        let found = Publication::query()
+            .filter(of_case & Publication::id.eq(id))
+            .first()
+            .await?;
+        return Ok(found.iter().map(Act::of_publication).collect());
+    }
+    let Some(id) = query.deadline_id else {
+        return Ok(Vec::new());
+    };
+    let of_case = Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id);
+    if !Deadline::query().filter(of_case & Deadline::id.eq(id)).exists().await? {
+        return Ok(Vec::new());
+    }
+    acts_of(firm_id, id).await
+}
+
+async fn calculation_response(
+    legal_case: &LegalCase,
+    request: &DeadlineRequest,
+    acts: &[Act],
+) -> laravel::Result<Json<Value>> {
+    let calendar = calendar_for(legal_case.firm_id, request).await?;
+    let counted = calendar.calculate(request).map(|mut calculation| {
+        warn_kind_against_area(&mut calculation, request, legal_case, acts);
+        calculation
+    });
+    let response = match counted {
         Ok(calculation) => json!({
             "ready": true,
             "court_ref": request.court.code(),
@@ -93,6 +131,19 @@ async fn calculation_response(firm_id: i64, request: &DeadlineRequest) -> larave
         Err(error) => json!({ "ready": true, "error": error.to_string() }),
     };
     Ok(Json(response))
+}
+
+/// `None` when the court would come from a number that no key opens (#519).
+/// The preview says it in words, as the form does.
+async fn preview_court(
+    explicit_court: Option<&str>,
+    query: &DeadlinePreviewQuery,
+    legal_case: &LegalCase,
+) -> laravel::Result<Option<CourtRef>> {
+    match court_of_form(explicit_court, query.case_place.as_deref(), legal_case).await {
+        Err(_) if explicit_court.is_none() && legal_case.has_unreadable_text() => Ok(None),
+        court => court.map(Some),
+    }
 }
 
 /// Live calculation trail for the creation form. Read-only: nothing is stored.
@@ -113,7 +164,7 @@ pub async fn show(
         return Ok(rejection);
     }
 
-    let Ok(court) = court_for(explicit_court, &legal_case) else {
+    let Some(court) = preview_court(explicit_court, &query, &legal_case).await? else {
         return Ok(Json(json!({ "ready": true, "error": UNREADABLE_COURT })));
     };
     let alternate_trigger = match checked_alternate(&query, &court, trigger_kind) {
@@ -131,7 +182,8 @@ pub async fn show(
         court: court.clone(),
         soft_offset_days: query.soft_offset_days,
         alternate_trigger,
+        recess: query.recess_rule.filter(|_| kind == DeadlineKind::Criminal),
     };
 
-    calculation_response(ctx.firm.id, &request).await
+    calculation_response(&legal_case, &request, &acts(&query, &legal_case).await?).await
 }
