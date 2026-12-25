@@ -1,4 +1,4 @@
-use app::models::{Firm, FirmUser, LegalCase, User};
+use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use laravel::testing::prelude::*;
 use laravel::{db, model::create};
 
@@ -235,6 +235,33 @@ async fn checks_the_registered_document_of_a_client(app: Application) -> laravel
         .assert_json_path("report.hits.0.kind", "document")
         .assert_json_path("report.hits.0.source", "lead_opponent")
         .assert_json_path("report.hits.0.contact_id", lead.id);
+    Ok(())
+}
+
+/// The form "Novo cliente" (#525) keeps the CPF or CNPJ only in `finance_contact_documents`.
+#[laravel::test]
+async fn a_client_from_the_registration_form_is_found_by_the_document(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    app.post("/erp/crm/clientes")
+        .acting_as(&admin)
+        .json(json!({"kind": "company", "name": "Cerâmica Jatobá Ltda.", "document": "11.222.333/0001-81"}))
+        .await
+        .assert_redirect();
+    let known = Contact::query()
+        .filter(Contact::firm_id.eq(firm.id) & Contact::name.eq("Cerâmica Jatobá Ltda."))
+        .first_or_fail()
+        .await?;
+    app.assert_database_missing("domicilio_clients", json!({"contact_id": known.id}))
+        .await;
+    let (_, id) = opportunity(firm.id, "Pessoa atendida").await?;
+    app.post(path(id, "partes-contrarias"))
+        .acting_as(&admin)
+        .json(json!({"party_name": "Outra Grafia Qualquer", "document": "11222333000181"}))
+        .await
+        .assert_ok()
+        .assert_json_path("report.hits.0.kind", "document")
+        .assert_json_path("report.hits.0.contact_id", known.id)
+        .assert_json_count_at("report.hits", 1);
     Ok(())
 }
 
