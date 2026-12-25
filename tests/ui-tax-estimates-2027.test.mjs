@@ -546,11 +546,17 @@ await test('the page scrolls to the field again after Inertia went to the top, a
     };
     window.location.hash = '#perfil/rbt12_override_brl';
     const view = await mount(React.createElement(ImpostosConfig, taxSettingsProps({ can_manage_profile: true })));
+    await new Promise((resolve) => setTimeout(resolve, 5));
     seen.length = 0;
     await navigated();
     assert.deepEqual(seen, ['rbt12_override_brl']);
     await navigated();
     assert.equal(seen.length, 1, 'a later save keeps the place');
+    // On a click inside the page only the address changes, and Inertia goes to the top in a timer as well.
+    setTimeout(() => seen.push('top'));
+    window.dispatchEvent(new window.Event('hashchange'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(seen.slice(1), ['top', 'rbt12_override_brl']);
     await view.unmount();
     if (scroll) Object.defineProperty(elements, 'scrollIntoView', scroll);
     else delete elements.scrollIntoView;

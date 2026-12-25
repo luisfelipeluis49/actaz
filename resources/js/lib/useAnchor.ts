@@ -32,21 +32,24 @@ function reveal() {
 }
 
 /**
- * Leads to the field that the address names, also when it is inside a closed `<details>`. When no element has the whole
- * address as its id, Inertia scrolls to the top once the page is there, in a timer that it starts before `navigate`. So
- * this looks again after that timer, once: a later save keeps the place where the person is.
+ * Inertia scrolls to the top when no element has the whole address as its id. It does so in a timer that it starts before
+ * `navigate` and before `hashchange`, so a timer started there comes after it.
  */
+const revealAfterInertia = () => void setTimeout(reveal);
+
+/** Leads to the field that the address names, also when it is inside a closed `<details>`. */
 export function useAnchor() {
     useEffect(() => {
         reveal();
+        // Once: a later save also navigates, and it keeps the place where the person is.
         const forget = router.on('navigate', () => {
             forget();
-            setTimeout(reveal);
+            revealAfterInertia();
         });
-        window.addEventListener('hashchange', reveal);
+        window.addEventListener('hashchange', revealAfterInertia);
         return () => {
             forget();
-            window.removeEventListener('hashchange', reveal);
+            window.removeEventListener('hashchange', revealAfterInertia);
         };
     }, []);
 }
