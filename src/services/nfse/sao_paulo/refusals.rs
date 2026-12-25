@@ -6,6 +6,12 @@
 
 use crate::services::nfse::errors::PlainRejection;
 
+/// The rate must be between 2% and 5%.
+pub(super) const RATE_REFUSED: &str = "225";
+
+/// Alert: the city uses its own rate instead of the one that was sent.
+pub(super) const OWN_RATE_USED: &str = "208";
+
 /// Message and certificate problems, common to every operation.
 const MESSAGE_REFUSALS: &[&str] = &[
     "1001", "1002", "1050", "1051", "1052", "1053", "1054", "1055", "1056", "1057", "1100", "1101", "1102", "1107",
@@ -57,7 +63,10 @@ fn guidance_for(code: &str) -> &'static str {
         "222" | "306" | "310" | "335" | "361" | "367" => {
             "Confira com seu contador o código de serviço municipal cadastrado para o CCM do escritório."
         }
-        "206" | "225" | "321" | "1614" => {
+        RATE_REFUSED => {
+            "Confira com seu contador a alíquota de ISS nas configurações. Se o escritório paga ISS fixo e está em Homologação, abra a prévia de novo e escolha a outra forma de enviar a alíquota."
+        }
+        "206" | "321" | "1614" => {
             "Confira com seu contador a tributação e a alíquota de ISS nas configurações de NFS-e."
         }
         "209" | "311" => "Confira com seu contador se este cliente pode reter o ISS desta fatura.",

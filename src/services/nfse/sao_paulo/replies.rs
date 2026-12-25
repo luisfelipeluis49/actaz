@@ -4,9 +4,10 @@
 use roxmltree::{Document, Node};
 
 use crate::services::nfse::provider::NfseTransportError;
+use crate::services::nfse::tax_id_mask::hide_tax_ids;
 
 use super::note::{CityNote, NoteStatus};
-use super::refusals::{is_cancellation_refusal, is_issue_refusal};
+use super::refusals::{RATE_REFUSED, is_cancellation_refusal, is_issue_refusal};
 use super::rps_key::RpsKey;
 
 const NOTE_NOT_FOUND: &str = "1106";
@@ -210,10 +211,12 @@ impl Header {
         })
     }
 
-    /// A refusal needs a clear "no" and only codes known to mean that nothing was created.
+    /// A refusal needs a clear "no" and only codes known to mean that nothing was created. The rate comes first among
+    /// several: a firm with a fixed ISS learns from it how to write its rate.
     fn refusal(&self, is_refusal: fn(&str) -> bool) -> Option<CityEvent> {
         let refused = !self.success && self.errors.iter().all(|error| is_refusal(&error.code));
-        let first = self.errors.first().filter(|_| refused)?;
+        let rate = self.errors.iter().find(|error| error.code == RATE_REFUSED);
+        let main = rate.or(self.errors.first()).filter(|_| refused)?;
         let text = self
             .errors
             .iter()
@@ -221,7 +224,7 @@ impl Header {
             .collect::<Vec<_>>()
             .join(" ");
         Some(CityEvent {
-            code: first.code.clone(),
+            code: main.code.clone(),
             text: cut(&text),
         })
     }
@@ -275,7 +278,10 @@ fn read_events(root: Node<'_, '_>, tag: &str) -> Result<Vec<CityEvent>, NfseTran
             let code = child_text(node, "Codigo").ok_or_else(|| unreadable("has an event without a code"))?;
             Ok(CityEvent {
                 code: code.chars().take(MAX_CODE_CHARS).collect(),
-                text: cut(child_text(node, "Descricao").unwrap_or("Sem descrição da prefeitura.")),
+                text: hide_tax_ids(
+                    child_text(node, "Descricao").unwrap_or("Sem descrição da prefeitura."),
+                    MAX_TEXT_CHARS,
+                ),
             })
         })
         .collect()

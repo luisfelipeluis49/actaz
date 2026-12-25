@@ -5,6 +5,7 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
 use crate::services::certificates::{LoadedA1Certificate, sign_xml_enveloped};
+use crate::services::nfse::fixed_iss::FixedIssForm;
 use crate::services::nfse::national_fields::PublicSale;
 use crate::services::nfse::provider::{NfseEmissionPayload, NfseTransportError};
 use crate::services::nfse::xml::{TakerData, escape_xml, format_cents_decimal};
@@ -45,8 +46,7 @@ fn missing(what: &str) -> NfseTransportError {
 
 impl<'a> RpsValues<'a> {
     fn from_payload(key: &RpsKey, src: &'a NfseEmissionPayload) -> Result<Self, NfseTransportError> {
-        let issue_date = src.issued_at_iso.get(..10).ok_or_else(|| missing("issue date"))?;
-        ensure_month_of_service(issue_date, &src.competence_date)?;
+        let issue_date = service_day(src)?;
         // The split exists only from the start of the new rules, with the rates of the year and a usable reduction.
         let split = src.national.split.ok_or_else(|| missing("split of the fee"))?;
         if src.municipal_tax.rps_taxation.as_deref() != Some(TAXED_IN_CITY) {
@@ -66,8 +66,7 @@ impl<'a> RpsValues<'a> {
             nbs: src.nbs_code.as_deref().ok_or_else(|| missing("NBS"))?,
             c_ind_op: &ibscbs.c_ind_op,
             c_class_trib: &ibscbs.c_class_trib,
-            // A split without a rate is one of a fixed ISS, which ActaZ does not know how to fill in.
-            iss_rate_bps: split.iss_rate_bps.ok_or_else(|| missing("ISS rate"))?,
+            iss_rate_bps: iss_rate(src, split.iss_rate_bps)?,
             withheld_csll_cents: withheld_csll(src)?,
             public_sale: public_sale(src, taker)?,
         })
@@ -97,15 +96,28 @@ fn public_sale<'a>(
     Ok(sale)
 }
 
-/// The city takes the RPS date as the date of the taxable event, so an RPS dated outside the invoice's
-/// competence month would tax the service in the wrong month.
-fn ensure_month_of_service(issue_date: &str, competence_date: &str) -> Result<(), NfseTransportError> {
-    if issue_date.get(..7) != competence_date.get(..7) {
+/// The date of the RPS. The city takes it as the date of the taxable event, so one outside the invoice's competence
+/// month would tax the service in the wrong month, and it refuses a future one (313).
+fn service_day(src: &NfseEmissionPayload) -> Result<&str, NfseTransportError> {
+    let day = src
+        .service_date
+        .as_deref()
+        .ok_or_else(|| missing("day of the service"))?;
+    let today = src.issued_at_iso.get(..10).ok_or_else(|| missing("issue date"))?;
+    if day.len() != 10 || day.get(..7) != src.competence_date.get(..7) || day > today {
         return Err(NfseTransportError::Config(
-            "RPS date outside the month of the service".to_owned(),
+            "RPS date outside the month of the service or in the future".to_owned(),
         ));
     }
-    Ok(())
+    Ok(day)
+}
+
+/// The rate of the split. Without one the firm has a fixed ISS, and the rate follows the form learned from the city.
+fn iss_rate(src: &NfseEmissionPayload, of_split: Option<i32>) -> Result<i32, NfseTransportError> {
+    let fixed = src.municipal_tax.fixed_iss_form.filter(|_| !src.iss_retained);
+    of_split
+        .or(fixed.map(FixedIssForm::rate_bps))
+        .ok_or_else(|| missing("ISS rate"))
 }
 
 /// Builds and signs the lot with one RPS, all or nothing (`transacao=true`, p. 59).
@@ -358,6 +370,9 @@ fn taker_kind(taker: &TakerData) -> TakerKind {
 
 /// `tpAliquota` is a fraction with up to four decimals: 290 basis points become `0.029`.
 fn rate_as_fraction(bps: i32) -> String {
+    if bps == 0 {
+        return "0.00".to_owned();
+    }
     format!("0.{bps:04}").trim_end_matches('0').to_owned()
 }
 
