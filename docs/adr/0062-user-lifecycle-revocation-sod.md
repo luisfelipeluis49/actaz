@@ -207,6 +207,8 @@ Before, a member who lost the phone and the recovery codes could not get in agai
   2FA lockout. The target is checked first, so a refused request uses up no attempt.
 - The key and the recovery codes of the member are deleted, all their sessions and remember cookies end, `auth.2fa_reset` goes to the activity log
   with the reason, and the member gets an e-mail that says who did it. The password stays as it is.
+- Every firm in which the member is active gets its own entry in the activity log, because the change touches the login to all of them. This matters
+  for the server command below; an administrator can only reset somebody of one firm.
 - Nobody resets their own second factor here. Only an active member can be a target.
 - **A person who also belongs to another firm is refused.** The second factor belongs to the person, not to a membership, so one firm would
   weaken the login of the other one. A suspended membership there counts too, because it can be lifted; an open invitation does not count. The message

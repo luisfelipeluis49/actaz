@@ -161,7 +161,8 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
   if exactly one), or the one a lawyer picks when linking. If it already has an open deadline, the portal date is
   added as its alternate trigger and the earlier fatal date wins; otherwise the new deadline is created with the DJEN
   availability as primary and the portal date as alternate.
-- Deadline titles never name the client or the case; the assignee is the case's responsible lawyer.
+- Deadline titles never name the client or the case; the assignee is the case's responsible lawyer. When this person can't take a
+  deadline (left the firm, no `law.cases.manage`, no access to the case), the deadline has no assignee and those who may see the case are told (#519).
 
 Hand-derived dates (TJSP 2027, with Thu 25/03 and Fri 26/03 as Holy Week holidays), in `tests/domicilio.rs`:
 

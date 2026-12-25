@@ -63,6 +63,25 @@ async fn a_removal_waits_for_an_answer_and_a_deadline_needs_a_person(app: Applic
     Ok(())
 }
 
+async fn history_names_the_people(app: &Application, w: &World) {
+    let page = app
+        .get(format!("/erp/juridico/cases/{}", w.legal_case.id))
+        .acting_as(&w.admin)
+        .await;
+    page.assert_ok()
+        .assert_inertia()
+        .equals("activity.0.action", format!("legal_case.{HANDED_OVER}"))
+        .equals("activity.0.person_name", json!(w.lawyer.name))
+        .equals("activity.0.metadata.work", json!({ "deadlines": 1 }))
+        .equals("activity.2.action", "legal_case.responsible_changed")
+        .equals("activity.2.person_name", json!(w.lawyer.name));
+    assert!(
+        !page.text().contains("usuario_removido_"),
+        "no technical name on a page"
+    );
+    assert!(page.text().contains("Usuário removido ("));
+}
+
 #[laravel::test]
 async fn the_work_goes_over_and_the_history_of_the_case_says_it(app: Application) -> laravel::Result<()> {
     let w = world().await?;
@@ -83,22 +102,7 @@ async fn the_work_goes_over_and_the_history_of_the_case_says_it(app: Application
     let expected = [("done".to_owned(), Some(w.leaver.id)), ("todo".to_owned(), None)];
     assert_eq!(tasks, expected, "finished work keeps its person");
 
-    let page = app
-        .get(format!("/erp/juridico/cases/{}", w.legal_case.id))
-        .acting_as(&w.admin)
-        .await;
-    page.assert_ok()
-        .assert_inertia()
-        .equals("activity.0.action", format!("legal_case.{HANDED_OVER}"))
-        .equals("activity.0.person_name", json!(w.lawyer.name))
-        .equals("activity.0.metadata.work", json!({ "deadlines": 1 }))
-        .equals("activity.2.action", "legal_case.responsible_changed")
-        .equals("activity.2.person_name", json!(w.lawyer.name));
-    assert!(
-        !page.text().contains("usuario_removido_"),
-        "no technical name on a page"
-    );
-    assert!(page.text().contains("Usuário removido ("));
+    history_names_the_people(&app, &w).await;
     app.assert_database_has(
         "in_app_notifications",
         json!({ "user_id": w.lawyer.id, "kind": "work_handed_over" }),

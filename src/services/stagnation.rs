@@ -114,8 +114,7 @@ async fn movement_rows(
             FROM activity_log
             WHERE firm_id = {firm_id}
               AND action NOT LIKE {excluded}
-              AND action <> {settings_action} AND action NOT LIKE {handed_over}
-              AND (action <> {RESPONSIBLE_CHANGED} OR metadata->'member_removed' IS NULL)
+              AND action <> {settings_action} AND action NOT LIKE {handed_over} AND (action <> {RESPONSIBLE_CHANGED} OR metadata->'member_removed' IS NULL)
               AND ((subject_type = {CASE_SUBJECT_TYPE} AND subject_id IS NOT NULL)
                    OR json_typeof(metadata->'legal_case_id') = 'number')
         ),
