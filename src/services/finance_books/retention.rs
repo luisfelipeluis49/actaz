@@ -17,6 +17,8 @@ pub struct RetentionClientRow {
     pub contract_mandate_ended_on: Option<String>,
     pub retention_ends_on: Option<String>,
     pub tax_document_masked: Option<String>,
+    /// The last digits of an old number that a person must check (ADR 0095).
+    pub tax_document_to_review: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -53,6 +55,7 @@ pub async fn retention_clients(firm_id: i64) -> laravel::Result<Vec<RetentionCli
     .select_as::<RetentionClientData>()
     .await?;
     let documents = client_documents::masked_by_contact(firm_id).await?;
+    let to_review = client_documents::to_review_by_contact(firm_id).await?;
     Ok(rows
         .into_iter()
         .map(|row| RetentionClientRow {
@@ -62,6 +65,7 @@ pub async fn retention_clients(firm_id: i64) -> laravel::Result<Vec<RetentionCli
             contract_mandate_ended_on: row.contract_mandate_ended_on,
             retention_ends_on: row.retention_ends_on,
             tax_document_masked: documents.get(&row.contact_id).cloned(),
+            tax_document_to_review: to_review.get(&row.contact_id).cloned(),
         })
         .collect())
 }

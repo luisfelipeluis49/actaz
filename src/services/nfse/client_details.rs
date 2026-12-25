@@ -4,7 +4,7 @@
 //! Kept beside the client's document in `finance_contact_documents`. The address is encrypted as one JSON
 //! value; nothing searches it.
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::record_activity;
+use crate::services::client_documents::readable;
 use crate::support::municipalities::Municipality;
 
 use super::xml::TakerData;
@@ -367,8 +368,8 @@ pub async fn client_address(firm_id: i64, contact_id: i64) -> laravel::Result<Op
 #[derive(db::FromRow)]
 pub(super) struct ClientRow {
     pub(super) document_kind: String,
-    pub(super) document_encrypted: Encrypted<String>,
-    address_encrypted: Option<Encrypted<String>>,
+    document_encrypted: String,
+    address_encrypted: Option<String>,
     personal_use: Option<bool>,
     public_body_level: Option<String>,
     federal_state_company: Option<bool>,
@@ -381,7 +382,7 @@ impl ClientRow {
         ClientDetails {
             address: self
                 .address_encrypted
-                .and_then(|raw| serde_json::from_str(raw.as_str()).ok()),
+                .and_then(|raw| serde_json::from_str(&readable(&raw)?).ok()),
             personal_use: self.personal_use,
             public_body_level: self.public_body_level,
             federal_state_company: self.federal_state_company,
@@ -420,13 +421,14 @@ pub(crate) async fn load_taker_data(
     )
     .select_one_as::<ClientRow>()
     .await?;
-    Ok(row.map(|row| taker_from_row(row, name, email)))
+    Ok(row.and_then(|row| taker_from_row(row, name, email)))
 }
 
-pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> TakerData {
-    let (document_kind, document_digits) = (row.document_kind.clone(), row.document_encrypted.as_str().to_owned());
+/// `None` when the number cannot be read: the note then asks for the CPF or CNPJ, as for a client without one.
+pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> Option<TakerData> {
+    let (document_kind, document_digits) = (row.document_kind.clone(), readable(&row.document_encrypted)?);
     let details = row.into_details();
-    TakerData {
+    Some(TakerData {
         document_kind,
         document_digits,
         name: name.to_owned(),
@@ -436,5 +438,5 @@ pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) ->
         public_body_level: details.public_body_level,
         federal_state_company: details.federal_state_company,
         csll_agreement: details.csll_agreement,
-    }
+    })
 }

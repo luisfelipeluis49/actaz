@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
@@ -71,6 +71,15 @@ pub fn invalid_document_message(is_company: bool) -> &'static str {
     }
 }
 
+/// `None` for a value that no key of the app opens. It counts as missing, so that one bad row does not stop a whole page.
+pub(crate) fn readable(encrypted: &str) -> Option<String> {
+    crypt::decrypt_string(encrypted).ok()
+}
+
+fn stored_document(encrypted: &str) -> Option<ClientDocument> {
+    readable(encrypted).and_then(|number| ClientDocument::parse(&number))
+}
+
 /// `••••1234`. For a number that may be no valid CPF or CNPJ too.
 pub fn masked_number(number: &str) -> String {
     let skipped = number.chars().count().saturating_sub(4);
@@ -81,21 +90,39 @@ pub async fn find(firm_id: i64, contact_id: i64) -> laravel::Result<Option<Clien
     let stored = db::query!(
         "SELECT document_encrypted FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={contact_id}"
     )
-    .scalar::<Encrypted<String>>()
+    .scalar::<String>()
     .await?;
-    Ok(stored.and_then(|number| ClientDocument::parse(number.as_str())))
+    Ok(stored.as_deref().and_then(stored_document))
 }
 
 /// The last four digits of each contact's document, for a list or a report.
 pub async fn masked_by_contact(firm_id: i64) -> laravel::Result<HashMap<i64, String>> {
     let rows =
         db::query!("SELECT contact_id, document_encrypted FROM finance_contact_documents WHERE firm_id={firm_id}")
-            .select_as::<(i64, Encrypted<String>)>()
+            .select_as::<(i64, String)>()
             .await?;
     Ok(rows
         .into_iter()
-        .map(|(contact_id, number)| (contact_id, masked_number(number.as_str())))
+        .filter_map(|(contact_id, raw)| Some((contact_id, masked_number(&readable(&raw)?))))
         .collect())
+}
+
+/// The last four digits of each number that waits for a person, see `number_to_review`.
+pub async fn to_review_by_contact(firm_id: i64) -> laravel::Result<HashMap<i64, String>> {
+    let rows = db::query!(
+        "SELECT id, tax_document_encrypted FROM contacts
+         WHERE firm_id={firm_id} AND tax_document_encrypted IS NOT NULL AND anonymized_at IS NULL"
+    )
+    .select_as::<(i64, String)>()
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(contact_id, raw)| (contact_id, masked_old_number(&raw)))
+        .collect())
+}
+
+fn masked_old_number(encrypted: &str) -> String {
+    masked_number(&readable(encrypted).unwrap_or_default())
 }
 
 /// Who writes: the member as the row keeps them, and the user as the activity log does. A capture has neither.
@@ -109,7 +136,8 @@ pub async fn save(firm_id: i64, contact_id: i64, document: &ClientDocument, writ
     db::transaction(async |tx| save_tx(tx, (firm_id, contact_id), document, writer).await).await
 }
 
-/// Stores the document and forgets the number that an older version of ActaZ left on the contact.
+/// Stores the document. An older number on the contact goes only when it is the same one: another number waits for a
+/// person, and only the form of the client shows it (`forget_old_number_tx`).
 pub async fn save_tx(
     tx: &mut Transaction<'_>,
     (firm_id, contact_id): (i64, i64),
@@ -117,10 +145,11 @@ pub async fn save_tx(
     writer: Writer,
 ) -> laravel::Result<()> {
     let encrypted = crypt::encrypt_string(&document.number)?;
-    tx.query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2 FOR NO KEY UPDATE")
+    let old_number = tx
+        .query("SELECT tax_document_encrypted FROM contacts WHERE firm_id=$1 AND id=$2 FOR NO KEY UPDATE")
         .bind(firm_id)
         .bind(contact_id)
-        .scalar::<i64>()
+        .scalar::<Option<String>>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     forget_answers_of_another_document(tx, firm_id, contact_id, &document.number).await?;
@@ -137,13 +166,23 @@ pub async fn save_tx(
     .bind(writer.member_id)
     .insert()
     .await?;
-    tx.query("UPDATE contacts SET tax_document_encrypted=NULL WHERE firm_id=$1 AND id=$2 AND tax_document_encrypted IS NOT NULL")
+    if old_number.as_deref().and_then(stored_document).as_ref() == Some(document) {
+        forget_old_number_tx(tx, (firm_id, contact_id)).await?;
+    }
+    contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;
+    log_change(tx, (firm_id, contact_id), document.kind, writer.user_id).await
+}
+
+pub(crate) async fn forget_old_number_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, contact_id): (i64, i64),
+) -> laravel::Result<()> {
+    tx.query("UPDATE contacts SET tax_document_encrypted=NULL WHERE firm_id=$1 AND id=$2")
         .bind(firm_id)
         .bind(contact_id)
         .update()
         .await?;
-    contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;
-    log_change(tx, (firm_id, contact_id), document.kind, writer.user_id).await
+    Ok(())
 }
 
 /// The log says that the document changed and whether it is a CPF or a CNPJ, never the number.
@@ -178,9 +217,9 @@ async fn forget_answers_of_another_document(
         .query("SELECT document_encrypted FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2 FOR UPDATE")
         .bind(firm_id)
         .bind(contact_id)
-        .scalar::<Encrypted<String>>()
+        .scalar::<String>()
         .await?;
-    if stored.is_none_or(|stored| stored.as_str() == document) {
+    if stored.is_none_or(|stored| readable(&stored).as_deref() == Some(document)) {
         return Ok(());
     }
     tx.query(
@@ -228,13 +267,14 @@ pub async fn others_with(
 }
 
 /// A number from before ADR 0095 that could not move to its place: it has wrong check digits, or the contact already had
-/// another one. Shown masked until somebody saves the right document.
+/// another one. Shown masked until somebody saves the right document on the form of the client. Without digits when it
+/// cannot be read.
 pub async fn number_to_review(firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
     let left = db::query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id={firm_id} AND id={contact_id}")
-        .scalar::<Option<Encrypted<String>>>()
+        .scalar::<Option<String>>()
         .await?
         .flatten();
-    Ok(left.map(|number| masked_number(number.as_str())))
+    Ok(left.as_deref().map(masked_old_number))
 }
 
 #[cfg(test)]

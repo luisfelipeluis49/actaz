@@ -10,8 +10,9 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact::find_contact;
 use crate::models::{Contact, ContactPolicy, PortalAccess, PortalAccessPolicy, User};
 use crate::services::client_documents::{self, ClientDocument, Writer};
-use crate::services::client_registration::{CheckedClient, TypedClient, create_client, update_client};
+use crate::services::client_registration::{self, CheckedClient, TypedClient, create_client, update_client};
 use crate::services::nfse::{ClientAddress, client_address};
+use crate::services::portal;
 use crate::support::municipalities::Municipality;
 
 const PERSON: &str = "person";
@@ -50,6 +51,8 @@ pub struct ClientInput {
     /// The person saw that another contact has this document.
     #[serde(default)]
     pub confirm_same_document: bool,
+    /// "Editar" only: the version of the contact that the form was opened with.
+    pub revision: Option<String>,
     /// "Salvar e cadastrar outro".
     #[serde(default)]
     pub another: bool,
@@ -134,6 +137,9 @@ async fn edit(Authenticated(user): Authenticated<User>, Params(id): Params<i64>)
 
 /// What the form shows. A stored document says the kind, also for a contact saved before the form asked for it.
 async fn form_values(contact: &Contact) -> laravel::Result<Value> {
+    // Read before the values: a change in between makes the form old, never the other way round.
+    let revision = client_registration::revision(contact.firm_id, contact.id).await?;
+    let contact = find_contact(contact.firm_id, contact.id).await?;
     let document = client_documents::find(contact.firm_id, contact.id).await?;
     let address = client_address(contact.firm_id, contact.id).await?;
     let is_company = document.as_ref().map_or(contact.is_company, ClientDocument::is_company);
@@ -142,6 +148,7 @@ async fn form_values(contact: &Contact) -> laravel::Result<Value> {
         .and_then(|address| Municipality::find(&address.city_ibge));
     Ok(json!({
         "id": contact.id,
+        "revision": revision,
         "contact_type": contact.contact_type,
         "kind": if is_company { COMPANY } else { PERSON },
         "name": contact.name,
@@ -162,9 +169,11 @@ async fn update(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let contact = editable(&user, ctx.firm.id, id).await?;
+    let revision = input.revision.clone();
+    client_registration::ensure_current(ctx.firm.id, id, revision.as_deref()).await?;
     let client = checked(ctx.firm.id, Some(&contact), input).await?;
     ensure_may_change_login(&user, &contact, &client).await?;
-    update_client(&contact, &client, writer(&ctx, &user)).await?;
+    update_client((ctx.firm.id, id), revision.as_deref(), &client, writer(&ctx, &user)).await?;
     Ok(Redirect::to(format!("/erp/crm/contacts/{id}")).with("status", "Dados salvos."))
 }
 
@@ -192,13 +201,22 @@ async fn checked(firm_id: i64, contact: Option<&Contact>, input: ClientInput) ->
 
 /// The client portal sends its login to this e-mail, so changing it gives somebody else the access to the portal.
 async fn ensure_may_change_login(user: &User, contact: &Contact, client: &CheckedClient) -> laravel::Result<()> {
-    if !client.changes_email(contact) {
+    let Some(email) = client.new_email(contact) else {
         return Ok(());
-    }
+    };
     let access = PortalAccess::find_for_contact(contact.firm_id, contact.id).await?;
     let in_use = access.is_some_and(|access| access.status != "revogado");
     if in_use && !PortalAccessPolicy::manage(user, contact.firm_id).await {
         let message = "Este e-mail é o acesso do cliente ao portal. Peça a troca a quem administra o portal.";
+        return Err(InvalidInput::new().with("email", message).into());
+    }
+    let taken = match email {
+        Some(email) if in_use => portal::email_opens_another_access(contact.firm_id, contact.id, email).await?,
+        _ => false,
+    };
+    if taken {
+        let message =
+            "Este e-mail já é o acesso de outro contato ao portal. Use outro e-mail, ou revogue um dos acessos.";
         return Err(InvalidInput::new().with("email", message).into());
     }
     Ok(())

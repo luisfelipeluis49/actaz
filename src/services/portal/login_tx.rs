@@ -85,9 +85,30 @@ async fn activate_portal_access_tx(
     Ok(())
 }
 
-/// Ends the logins that were sent to an e-mail address that the contact no longer has.
-pub(crate) async fn end_open_logins_tx(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
-    invalidate_other_tokens_tx(tx, firm_id, contact_id, laravel::now().timestamp()).await
+/// Ends the logins that were sent to an e-mail address that the contact no longer has, and the sessions they opened.
+pub(crate) async fn end_access_of_old_email_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    // The login takes this lock too, so no session starts in between.
+    tx.query("SELECT id FROM portal_accesses WHERE firm_id = $1 AND contact_id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?;
+    invalidate_other_tokens_tx(tx, firm_id, contact_id, now).await?;
+    tx.query(
+        "UPDATE portal_sessions SET revoked_at = $1, updated_at = $1
+         WHERE firm_id = $2 AND contact_id = $3 AND revoked_at IS NULL",
+    )
+    .bind(now)
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+    Ok(())
 }
 
 /// Invalidates remaining unused tokens for `contact_id` once a real login succeeds.

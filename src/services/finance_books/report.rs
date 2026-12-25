@@ -315,10 +315,12 @@ async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> larav
     }
 }
 
+/// The document says whether the payer is a company. While an old number waits for a person (ADR 0095), the contact does.
 async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<AutonomoRow>> {
     db::query!(
         "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,
-          CASE WHEN fc.nature='receita' THEN CASE d.document_kind WHEN 'cnpj' THEN 'PJ' WHEN 'cpf' THEN 'PF' ELSE 'Não classificado' END ELSE '—' END AS payer_type,
+          CASE WHEN fc.nature='receita' THEN CASE WHEN d.document_kind='cnpj' THEN 'PJ' WHEN d.document_kind='cpf' THEN 'PF'
+             WHEN c.tax_document_encrypted IS NULL THEN 'Não classificado' WHEN c.is_company THEN 'PJ' ELSE 'PF' END ELSE '—' END AS payer_type,
           CASE WHEN fc.nature='receita' THEN CASE WHEN e.direction='entrada' THEN 'entrada' ELSE 'saida' END
                ELSE CASE WHEN e.direction='saida' THEN 'saida' ELSE 'entrada' END END AS direction,
           sum(CASE
@@ -327,6 +329,7 @@ async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result
          FROM finance_entries e JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
          LEFT JOIN finance_entry_links l ON l.firm_id=e.firm_id AND l.entry_id=COALESCE(e.reverses_entry_id,e.id)
          LEFT JOIN finance_contact_documents d ON d.firm_id=l.firm_id AND d.contact_id=l.contact_id
+         LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
          WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
            AND ((e.direction='entrada' AND fc.nature='receita') OR (e.direction='saida' AND fc.nature='despesa')
              OR (e.direction='saida' AND fc.nature='receita') OR (e.direction='entrada' AND fc.nature='despesa'))

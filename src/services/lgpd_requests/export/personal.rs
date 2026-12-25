@@ -3,15 +3,17 @@
 
 use std::fmt::Write as _;
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use serde::Serialize;
 
+use crate::services::client_documents::readable;
 use crate::services::client_funds;
 
 #[derive(Serialize)]
 pub struct PersonalRecords {
     pub payer_document: Option<ExportedPayerDocument>,
+    /// An older CPF or CNPJ that waits for a person to check it (ADR 0095).
+    pub document_to_review: Option<String>,
     /// Where the money held for the client is to be paid.
     pub bank_details: Option<String>,
     pub follow_ups: Vec<ExportedFollowUp>,
@@ -44,6 +46,7 @@ pub struct ExportedRightsRequest {
 pub(super) async fn load_personal_records(firm_id: i64, contact_id: i64) -> laravel::Result<PersonalRecords> {
     Ok(PersonalRecords {
         payer_document: load_payer_document(firm_id, contact_id).await?,
+        document_to_review: load_document_to_review(firm_id, contact_id).await?,
         bank_details: client_funds::bank_details(firm_id, contact_id).await?,
         follow_ups: load_follow_ups(firm_id, contact_id).await?,
         rights_requests: load_rights_requests(firm_id, contact_id).await?,
@@ -55,12 +58,22 @@ async fn load_payer_document(firm_id: i64, contact_id: i64) -> laravel::Result<O
         "SELECT document_kind, document_encrypted FROM finance_contact_documents
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
     )
-    .select_one_as::<(String, Encrypted<String>)>()
+    .select_one_as::<(String, String)>()
     .await?;
-    Ok(row.map(|(kind, number)| ExportedPayerDocument {
-        kind,
-        number: number.as_str().to_owned(),
+    Ok(row.and_then(|(kind, raw)| {
+        Some(ExportedPayerDocument {
+            kind,
+            number: readable(&raw)?,
+        })
     }))
+}
+
+async fn load_document_to_review(firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
+    let raw = db::query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten();
+    Ok(raw.as_deref().and_then(readable))
 }
 
 async fn load_follow_ups(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedFollowUp>> {

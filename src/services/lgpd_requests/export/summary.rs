@@ -79,6 +79,9 @@ fn write_contact(out: &mut String, pkg: &ExportPackage) {
         let kind = document.kind.to_uppercase();
         let _ = writeln!(out, "{kind}: {}", document.number);
     }
+    if let Some(number) = &pkg.personal.document_to_review {
+        let _ = writeln!(out, "CPF ou CNPJ antigo, a conferir: {number}");
+    }
     let _ = writeln!(out, "Categoria: {} | Origem: {}", c.contact_type, c.source);
     if let Some(subject) = &c.subject {
         let _ = writeln!(out, "Assunto inicial: {subject}");

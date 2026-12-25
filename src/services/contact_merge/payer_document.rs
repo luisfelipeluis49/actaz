@@ -1,9 +1,9 @@
 //! The CPF or CNPJ of a contact, with the address and the tax answers given for that number (#459, ADR 0086).
 
-use laravel::crypt::Encrypted;
 use laravel::db::Transaction;
 
 use super::Ids;
+use crate::services::client_documents::readable;
 
 /// Moves the number of the source and returns how many rows it had. A target with the same number receives only the
 /// answers it does not have. One with another number keeps its own, because they belong to the number.
@@ -15,7 +15,7 @@ pub(super) async fn move_payer_document(tx: &mut Transaction<'_>, ids: Ids) -> l
     };
     match target {
         None => copy_to_target(tx, ids).await?,
-        Some(target) if target.as_str() == source.as_str() => fill_empty_answers(tx, ids).await?,
+        Some(target) if same_number(&target, &source) => fill_empty_answers(tx, ids).await?,
         Some(_) => {}
     }
     tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
@@ -26,15 +26,16 @@ pub(super) async fn move_payer_document(tx: &mut Transaction<'_>, ids: Ids) -> l
     Ok(1)
 }
 
-async fn number_of(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    contact_id: i64,
-) -> laravel::Result<Option<Encrypted<String>>> {
+/// Two values that cannot be read are not known to be the same.
+fn same_number(one: &str, other: &str) -> bool {
+    readable(one).is_some_and(|number| readable(other) == Some(number))
+}
+
+async fn number_of(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
     tx.query("SELECT document_encrypted FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2 FOR UPDATE")
         .bind(firm_id)
         .bind(contact_id)
-        .scalar::<Encrypted<String>>()
+        .scalar::<String>()
         .await
 }
 

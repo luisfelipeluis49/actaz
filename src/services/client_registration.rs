@@ -6,6 +6,7 @@ use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use crate::events::ContactCreated;
+use crate::models::contact::find_contact;
 use crate::models::{Contact, record_activity};
 use crate::services::client_documents::{self, ClientDocument, Writer};
 use crate::services::nfse::{ClientAddress, client_address, save_address_tx};
@@ -124,43 +125,125 @@ pub async fn create_client(firm_id: i64, client: &CheckedClient, writer: Writer)
     .await
 }
 
-/// Changes a client or a lead. A form sent without a change writes and logs nothing.
-pub async fn update_client(before: &Contact, client: &CheckedClient, writer: Writer) -> laravel::Result<()> {
-    let ids = (before.firm_id, before.id);
-    let old_document = client_documents::find(ids.0, ids.1).await?;
-    let old_address = client_address(ids.0, ids.1).await?;
-    // Saving the form also settles an old number that waited for a person to look at it.
-    let to_review = client_documents::number_to_review(ids.0, ids.1).await?;
-    let document_changed = client.document != old_document || (client.document.is_some() && to_review.is_some());
-    let changed = changed_fields(before, client, document_changed, old_address != client.address);
-    if changed.is_empty() {
+const STALE: &str = "Os dados deste contato mudaram depois que você abriu esta página. Recarregue a página, confira os dados e salve de novo.";
+
+/// The version of a contact and of its document. The form sends back the one it was opened with.
+pub async fn revision(firm_id: i64, contact_id: i64) -> laravel::Result<String> {
+    let contact = db::query!(
+        "SELECT COALESCE(updated_at::text, '') FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}"
+    )
+    .scalar::<String>()
+    .await?;
+    let document = db::query!(
+        "SELECT updated_at::text FROM finance_contact_documents WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .scalar::<String>()
+    .await?;
+    Ok(format!(
+        "{}|{}",
+        contact.unwrap_or_default(),
+        document.unwrap_or_default()
+    ))
+}
+
+/// Refuses a form that was opened before somebody else saved the same contact: it would bring the old values back.
+pub async fn ensure_current(firm_id: i64, contact_id: i64, shown: Option<&str>) -> laravel::Result<()> {
+    if shown == Some(revision(firm_id, contact_id).await?.as_str()) {
         return Ok(());
     }
-    db::transaction(async |tx| {
-        update_contact_tx(tx, ids, client).await?;
-        if let Some(document) = client.document.as_ref().filter(|_| document_changed) {
-            client_documents::save_tx(tx, ids, document, writer).await?;
-        }
-        if client.document.is_some() && (document_changed || old_address != client.address) {
-            save_address_tx(tx, ids, client.address.as_ref()).await?;
-        }
-        if before.email != client.email {
-            portal::end_open_logins_tx(tx, ids.0, ids.1).await?;
-        }
-        contact_match_keys::recompute_for_contact(tx, ids.0, ids.1).await
-    })
-    .await?;
-    // Which fields changed, never what they hold.
-    record_activity(
-        Some(ids.0),
-        writer.user_id,
-        "contact.updated",
-        Some("Contact"),
-        Some(ids.1),
-        json!({ "fields": changed }),
-    )
-    .await?;
+    Err(InvalidInput::new().with("revision", STALE).into())
+}
+
+/// The contact first and its document second, as `client_documents::save_tx` does.
+async fn lock_tx(tx: &mut Transaction<'_>, (firm_id, contact_id): (i64, i64)) -> laravel::Result<()> {
+    for sql in [
+        "SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT contact_id FROM finance_contact_documents WHERE firm_id = $1 AND contact_id = $2 FOR UPDATE",
+    ] {
+        tx.query(sql).bind(firm_id).bind(contact_id).scalar::<i64>().await?;
+    }
     Ok(())
+}
+
+/// What the form changes, against the values under the lock.
+struct Changes {
+    fields: Vec<&'static str>,
+    email: bool,
+    document: bool,
+    address: bool,
+    /// An old number waited for a person to look at it, and this form shows it.
+    settles_old_number: bool,
+}
+
+async fn changes(ids: (i64, i64), client: &CheckedClient) -> laravel::Result<Changes> {
+    let before = find_contact(ids.0, ids.1).await?;
+    let has_document = client.document.is_some();
+    let document = has_document && client.document != client_documents::find(ids.0, ids.1).await?;
+    let address = has_document && client.address != client_address(ids.0, ids.1).await?;
+    let old_number = client_documents::number_to_review(ids.0, ids.1).await?;
+    let settles_old_number = has_document && old_number.is_some();
+    Ok(Changes {
+        fields: changed_fields(&before, client, document || settles_old_number, address),
+        email: before.email != client.email,
+        document,
+        address,
+        settles_old_number,
+    })
+}
+
+/// Changes a client or a lead. `shown` is the revision the form was opened with. A form sent without a change writes and
+/// logs nothing.
+pub async fn update_client(
+    ids: (i64, i64),
+    shown: Option<&str>,
+    client: &CheckedClient,
+    writer: Writer,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        lock_tx(tx, ids).await?;
+        ensure_current(ids.0, ids.1, shown).await?;
+        let changes = changes(ids, client).await?;
+        if changes.fields.is_empty() {
+            return Ok(());
+        }
+        write_changes_tx(tx, ids, client, &changes, writer).await?;
+        // Which fields changed, never what they hold.
+        record_activity(
+            Some(ids.0),
+            writer.user_id,
+            "contact.updated",
+            Some("Contact"),
+            Some(ids.1),
+            json!({ "fields": changes.fields }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn write_changes_tx(
+    tx: &mut Transaction<'_>,
+    ids: (i64, i64),
+    client: &CheckedClient,
+    changes: &Changes,
+    writer: Writer,
+) -> laravel::Result<()> {
+    update_contact_tx(tx, ids, client).await?;
+    if changes.settles_old_number {
+        client_documents::forget_old_number_tx(tx, ids).await?;
+    }
+    if let Some(document) = client.document.as_ref().filter(|_| changes.document) {
+        client_documents::save_tx(tx, ids, document, writer).await?;
+    }
+    // Another number drops the stored address, so the one of the form is written again.
+    if changes.address || changes.document {
+        save_address_tx(tx, ids, client.address.as_ref()).await?;
+    }
+    if changes.email {
+        portal::end_access_of_old_email_tx(tx, ids.0, ids.1).await?;
+    }
+    contact_match_keys::recompute_for_contact(tx, ids.0, ids.1).await
 }
 
 fn changed_fields(before: &Contact, client: &CheckedClient, document: bool, address: bool) -> Vec<&'static str> {
@@ -207,7 +290,7 @@ async fn update_contact_tx(
 
 impl CheckedClient {
     /// The portal sends its login to this address.
-    pub fn changes_email(&self, contact: &Contact) -> bool {
-        self.email != contact.email
+    pub fn new_email(&self, contact: &Contact) -> Option<Option<&str>> {
+        (self.email != contact.email).then_some(self.email.as_deref())
     }
 }
