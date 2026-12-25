@@ -32,16 +32,30 @@ and any record of another firm. Sealed and confidential cases are compared like 
 nobody's own case, so it is always compared.
 
 An opposing party is free text that may name several people, on a case, on an opportunity and in a minimal record. The
-scanner compares the whole text first, and then its parts, the stronger separator first: `;` and line breaks, then `,` and
-parentheses, then `/` and `&` that stand alone (“S/A” stays whole), then the word “e”. Each part is compared before it is
-split again, so “Comércio e Serviços Aurora Ltda; João Lima” compares the company under its full name. There is no limit
-on the number of parts: a dropped name would be a silent miss.
+scanner compares the whole text first, and then its parts (`party_names.rs`), the stronger separator first. Each part is
+compared before it is split again, so “Comércio e Serviços Aurora Ltda; João Lima” compares the company under its full
+name. There is no limit on the number of parts: a dropped name would be a silent miss.
 
-- A part of one word (“Bradesco”) is compared too, but only with an equal name.
-- A part that names nobody is left out: “outros”, “réus”, and a word that many companies share, such as “Filhos” or
-  “Serviços”.
-- A text that names nobody at all, such as “-” or “Ltda.”, is no opposing party. The page says that only the client was
-  compared, and never “no conflict”.
+1. `;`, `|`, `•` and line breaks.
+2. Marks of a list: “1)”, “1.”, “1 -”, “a)”, “II)”.
+3. `,`, `:`, brackets, `/`, “e/ou”, “vs”, “versus”, “c/”, “s/m”, “representado por” and “assistido por” (also with “seu
+   sócio” or “sua mãe”), “na pessoa de”, “sua esposa”, “e esposa”.
+4. “e”, “ou”, `&`, `+`, “x” and “ - ”. They also stand inside names, so up to three neighbours are compared together too:
+   “Reis & Lima” in a longer list stays one of the names.
+
+A `/`, `&` or `+` without spaces separates when both sides have two or more letters: “João Lima/Ana Reis” is two people,
+and “S/A”, “C&A” and “0001/2026” stay whole. A hyphen without spaces never separates (“Maria-José”).
+
+- A short or common part (“C&A”, “99 Tecnologia”, “Transportes e Logística”) is compared with equal names only.
+- A part that names nobody is left out: “outros”, “réu”, “casado”, the number of a list. Next to a separator of the
+  fourth group, half of a company name is left out too: “Serviços” in “Aurora Comércio e Serviços”, “Cia” in “Souza &
+  Cia”. Without this rule two companies of that kind would always match each other.
+- A text that names nobody at all, such as “-”, “Ltda.”, “N/A”, “Não informado” or “Em apuração”, is no opposing party.
+  The page says that this party was not compared, and never “no conflict”.
+
+These lists are **not** split, and only their whole text is compared: names one after the other without a separator, “com”,
+“contra”, “v.”, “esposa” without “e”, “sua” or a comma before it, a full stop between two names, and marks above 50. A
+company with one common word (“Transportes”) beside an “e” is not found either.
 
 The stronger match wins per pair: equal document indexes, equal normalized names, then similar names. Names are Unicode-normalized, lowercased and stripped of accents and punctuation. Whitespace is collapsed and common trailing company suffixes are removed. Both names must have at least two tokens and eight characters to qualify for fuzzy matching. The scanner computes padded word trigrams once per normalized name and uses the [`pg_trgm`](https://www.postgresql.org/docs/current/pgtrgm.html) threshold of 0.6. If the extension is unavailable, the UI reports that the check supports only exact comparisons. Sealed opposing-party text is decrypted for screening in application memory and never becomes a SQL parameter.
 
@@ -71,7 +85,12 @@ concluída.” Any error during the check has the same outcome, and the log gets
 without values. So a check never stops the saving of a case.
 
 A stored name or number that no key opens is skipped, with a warning in the log (IDs only). Everybody else is compared,
-and the page says that one record could not be compared.
+and the page says that one record could not be compared. Nobody knows whom that record names, so it also refuses every win
+in the firm until support repairs it. The refusal says so. A clearance does not help, because there is no match to clear.
+
+`Subject::from(&contact)` checks somebody without an opportunity, before the office takes them as a client. It compares only
+the person, not the opposing parties of their matters, and its result cannot be cleared: a clearance belongs to an
+opportunity or a case. The log entry is `contact.conflict_checked`.
 
 Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that waits for a person in the older column `contacts.tax_document_encrypted` ([ADR 0096](0096-client-registration-and-document.md)) is not compared: it is wrong, or differs from the one in use. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
 
@@ -89,13 +108,15 @@ The `conflict_clearances` table stores the firm, opportunity, actor, timestamp, 
 
 Registering a case runs the same check on its client and its opposing party, and so does an edit that changes one of the
 two. The edit reads the case again under the lock, so two edits at once leave the status of the parties that stay. Merging
-two contacts does not check their cases again: it is one person. The client of the moved cases is then another contact, so
-the next check asks for a new reason where one was given before. The case is always saved. The outcome is in
+two contacts gives the moved cases another client, with other names and documents. The outcome of their last check says
+nothing any more, so it goes back to `NULL` (`legal_case.conflict_reset` in the log), and the page of the case asks for a
+new check. A clearance given before does not cover the new client. The case is always saved. The outcome is in
 `legal_cases.conflict_status`:
 
 | Value | Meaning | Dossier |
 | --- | --- | --- |
 | `NULL` | Nobody checked the case: it is older than the check, or it names neither a client nor an opposing party | “Conflitos ainda não verificados.” |
+| `NULL` after a merge | The client was merged into another contact | Notice above the dossier: “Verifique os conflitos novamente” |
 | `clear` | No match in the last check | “Nenhum possível conflito na última verificação.” |
 | `partial` | No match, but a record could not be read or the opposing party is no name | “Nenhum possível conflito no que foi comparado, mas algo ficou de fora.” |
 | `possible` | At least one match without a clearance | Warning above the dossier |
@@ -129,7 +150,7 @@ Base: `/erp/crm/funil/oportunidades/{id}`.
 | `DELETE /partes-contrarias/{party_id}` | Remove a party and screen |
 | `POST /verificacoes-de-conflito` | Screen on demand |
 | `POST /liberacoes-de-conflito` | Recheck and record clearance |
-| `PATCH /etapa` | Screen before winning and return 409 for unresolved hits |
+| `PATCH /etapa` | Screen before winning and return 409 for unresolved hits or an unreadable record |
 
 Base: `/erp/juridico/cases/{id}`.
 

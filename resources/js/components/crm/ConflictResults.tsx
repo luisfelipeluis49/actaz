@@ -21,20 +21,26 @@ function advice({ can_clear }: Report, subject: ConflictSubject): string {
 }
 
 /** What the check left out, so that "no match" is not read as "nothing there". */
-function NotCompared({ report }: { report: Report }) {
+function NotCompared({ report, subject }: { report: Report; subject: ConflictSubject }) {
     if (!report.unreadable_record && !report.unnamed_party) return null;
     return (
         <Notice tone="warning" role="status">
-            {report.unreadable_record && <p>{text.unreadableRecord}</p>}
+            {report.unreadable_record && (
+                <p>
+                    {text.unreadableRecord} {subject === 'opportunity' && text.opportunity.unreadable}
+                </p>
+            )}
             {report.unnamed_party && <p>{text.unnamedParty}</p>}
         </Notice>
     );
 }
 
 function headline(report: Report, subject: ConflictSubject, alert: string | null | undefined): [NoticeTone, string] {
-    if (alert) return [report.unresolved ? 'danger' : 'neutral', alert];
-    if (report.unresolved) return ['danger', text.possible];
-    return ['success', report.hits.length ? text[subject].released : text.noHits];
+    if (report.unresolved) return ['danger', alert || text.possible];
+    if (alert) return [report.unreadable_record ? 'warning' : 'neutral', alert];
+    const isPartial = report.unreadable_record || report.unnamed_party;
+    if (!report.hits.length) return isPartial ? ['warning', text.noHitsCompared] : ['success', text.noHits];
+    return report.unreadable_record ? ['warning', text.releasedCompared] : ['success', text[subject].released];
 }
 
 type ResultsProps = {
@@ -55,7 +61,7 @@ export function ConflictResults({ report, subject = 'opportunity', message, acti
                 {report.unresolved && !alert && <p>{advice(report, subject)}</p>}
                 {report.hits.length > 0 && <ConflictPeople hits={report.hits} subject={subject} />}
             </Notice>
-            <NotCompared report={report} />
+            <NotCompared report={report} subject={subject} />
             {!report.similar_names_available && !report.message && (
                 <p className="text-xs text-foreground-muted">{text.noSimilarity}</p>
             )}

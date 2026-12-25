@@ -108,6 +108,7 @@ pub async fn show(
     props.insert("practice_areas", practice_area_options());
     props.insert("firm", ctx.firm);
     props.insert("conflict_status", legal_case.conflict_status.clone());
+    props.insert("conflict_client_merged", crm_conflicts::asks_again(&legal_case).await?);
     props.insert("legal_case", CaseView::from(legal_case));
     Ok(inertia::render("Erp/Law/Cases/Show", props)
         .without_ssr()
@@ -256,7 +257,7 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
 /// The counts of a conflict check include matches in cases that the reader may not know of (#519).
 fn shown_metadata(action: &str, metadata: serde_json::Value) -> serde_json::Value {
     match action {
-        "legal_case.conflict_checked" | "legal_case.conflict_cleared" => json!({}),
+        "legal_case.conflict_checked" | "legal_case.conflict_cleared" | crm_conflicts::CONFLICT_RESET => json!({}),
         _ => metadata,
     }
 }

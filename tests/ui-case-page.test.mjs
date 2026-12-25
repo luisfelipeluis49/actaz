@@ -406,6 +406,16 @@ await test('conflicts: the warning stands above the case, and a case that nobody
     assert.equal(Boolean(button('Verificar conflitos')), false, 'only who may edit the case checks it');
 });
 
+await test('conflicts: a merge of the client asks for a new check until somebody checks', async () => {
+    await open({ conflict_status: null, conflict_client_merged: true });
+    assert.match(warning(), /Verifique os conflitos novamente/);
+    assert.match(textOf(section('case-conflicts')), /foi unido a outro contato/);
+    globalThis.__HTTP__ = { [`post ${CHECK}`]: { status: 'clear', report: report([], { unresolved: false }) } };
+    await press('Verificar conflitos');
+    assert.equal(warning(), null);
+    assert.doesNotMatch(document.body.textContent, /foi unido a outro contato/);
+});
+
 await test('conflicts: the matches are read on demand, and a reason takes the warning away', async () => {
     await open({ conflict_status: 'possible' });
     const rows = [hit({ contact_id: 9 }), hit({ source: 'case_client', case_id: 8, title: 'Inventário' })];

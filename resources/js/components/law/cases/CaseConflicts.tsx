@@ -6,13 +6,14 @@ import { ConflictResults } from '../../crm/ConflictResults';
 import type { CaseConflictsModel } from './useCaseConflicts';
 
 /** Stands above the dossier until somebody clears the matches with a reason, or the check runs to its end. */
-export function CaseConflictNotice({ status }: Pick<CaseConflictsModel, 'status'>) {
-    if (status !== 'possible' && status !== 'incomplete') return null;
-    const possible = status === 'possible';
+export function CaseConflictNotice({ status, clientMerged }: Pick<CaseConflictsModel, 'status' | 'clientMerged'>) {
+    const state = clientMerged ? 'merged' : status;
+    if (state !== 'possible' && state !== 'incomplete' && state !== 'merged') return null;
+    const possible = state === 'possible';
     return (
         <Notice
             tone={possible ? 'danger' : 'warning'}
-            title={text[status]}
+            title={text[state]}
             className="mb-6"
             action={
                 <a href="#partes" className={buttonClasses('secondary', 'sm')}>
@@ -20,18 +21,19 @@ export function CaseConflictNotice({ status }: Pick<CaseConflictsModel, 'status'
                 </a>
             }
         >
-            <p>{possible ? text.possibleHelp : text.incompleteHelp}</p>
+            <p>{text[`${state}Help`]}</p>
         </Notice>
     );
 }
 
-function savedStatus(status: CaseConflictsModel['status']): string {
+function savedStatus({ status, clientMerged }: CaseConflictsModel): string {
+    if (clientMerged) return text.mergedHelp;
     return status ? text[status] : text.unchecked;
 }
 
 /** The check of the client and the opposing party against the records of the office, and its clearance. */
 export default function CaseConflicts({ conflicts, canManage }: { conflicts: CaseConflictsModel; canManage: boolean }) {
-    const { status, report, busy, error, clearance } = conflicts;
+    const { report, busy, error, clearance } = conflicts;
     const check = canManage && (
         <Button ref={conflicts.checkButton} variant="secondary" size="sm" loading={busy} onClick={conflicts.check}>
             {text.check}
@@ -50,7 +52,7 @@ export default function CaseConflicts({ conflicts, canManage }: { conflicts: Cas
             {report ? (
                 <ConflictResults report={report} subject="legalCase" action={release || undefined} />
             ) : (
-                <p className="text-sm text-foreground-muted">{savedStatus(status)}</p>
+                <p className="text-sm text-foreground-muted">{savedStatus(conflicts)}</p>
             )}
         </Section>
     );

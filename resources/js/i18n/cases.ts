@@ -68,6 +68,8 @@ export const caseConflictText = {
     possibleHelp: 'O cliente ou a parte contrária deste processo coincide com outro registro do escritório.',
     incomplete: 'Verificação de conflitos não concluída',
     incompleteHelp: 'Ainda não se sabe se há conflito. Verifique novamente.',
+    merged: 'Verifique os conflitos novamente',
+    mergedHelp: 'O cliente deste processo foi unido a outro contato. A verificação anterior não vale mais.',
 } as const;
 
 export const activityLabels: Record<string, string> = {
@@ -95,6 +97,7 @@ export const activityLabels: Record<string, string> = {
     // #519
     'legal_case.conflict_checked': 'Conflitos de interesses verificados',
     'legal_case.conflict_cleared': 'Possíveis conflitos liberados com justificativa',
+    'legal_case.conflict_reset': 'Verificação de conflitos anulada: cliente unido a outro contato',
     // #74
     'legal_case.confidentiality_changed': 'Nível de confidencialidade alterado',
     // #204

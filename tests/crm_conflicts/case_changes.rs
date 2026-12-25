@@ -165,3 +165,48 @@ async fn a_case_of_another_firm_does_not_exist(app: Application) -> laravel::Res
     .await;
     Ok(())
 }
+
+/// The client of the moved case has other names and documents now, so the old outcome says nothing (#519).
+#[laravel::test]
+async fn a_merge_of_the_client_takes_the_result_of_the_check_away(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let source = client(firm.id, "Noêmia Valverde").await?;
+    let target = client(firm.id, "Noêmia Valverde Rocha").await?;
+    let mut own = form("Zuleica Wanderley Xisto");
+    own["contact_id"] = json!(source.id);
+    let moved = register(&app, &admin, own.clone()).await?;
+    own["contact_id"] = json!(target.id);
+    let kept = register(&app, &admin, own).await?;
+    assert_eq!(status(&moved).await?.as_deref(), Some("clear"));
+    let before = status(&kept).await?;
+
+    app.post(format!("/erp/crm/contatos/{}/mesclar", source.id))
+        .acting_as(&admin)
+        .json(json!({ "target_contact_id": target.id }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(status(&moved).await?, None);
+    assert_eq!(status(&kept).await?, before);
+    let page = |id: i64| app.get(format!("/erp/juridico/cases/{id}")).acting_as(&admin);
+    page(moved.id)
+        .await
+        .assert_inertia()
+        .equals("conflict_client_merged", true);
+    page(kept.id)
+        .await
+        .assert_inertia()
+        .equals("conflict_client_merged", false);
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id": firm.id, "action": "legal_case.conflict_reset", "subject_id": moved.id, "metadata": {}}),
+    )
+    .await;
+
+    check(&app, &admin, &moved).await.assert_ok();
+    page(moved.id)
+        .await
+        .assert_inertia()
+        .equals("conflict_client_merged", false);
+    Ok(())
+}

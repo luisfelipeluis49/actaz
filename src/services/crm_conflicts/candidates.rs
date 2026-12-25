@@ -3,7 +3,8 @@ use laravel::db::{self, query};
 
 use crate::models::legal_case::CaseText;
 
-use super::matching::{normalize_name, party_names};
+use super::matching::normalize_name;
+use super::party_names::party_names;
 
 #[derive(db::FromRow)]
 pub struct Candidate {

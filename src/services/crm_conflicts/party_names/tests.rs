@@ -1,0 +1,180 @@
+use super::*;
+
+fn parts(text: &str) -> Vec<String> {
+    party_names(text, None).into_iter().skip(1).collect()
+}
+
+/// João Lima and Ana Reis, in the ways that lawyers write two people.
+const LISTS: &[&str] = &[
+    "João Lima; Ana Reis",
+    "João Lima;Ana Reis",
+    "João Lima\nAna Reis",
+    "João Lima\r\nAna Reis",
+    "João Lima, Ana Reis",
+    "João Lima,Ana Reis",
+    "João Lima (Ana Reis)",
+    "João Lima | Ana Reis",
+    "João Lima / Ana Reis",
+    "João Lima/Ana Reis",
+    "João Lima/ Ana Reis",
+    "João Lima /Ana Reis",
+    "João Lima & Ana Reis",
+    "João Lima e Ana Reis",
+    "JOÃO LIMA E ANA REIS",
+    "João Lima ou Ana Reis",
+    "João Lima e/ou Ana Reis",
+    "João Lima E/OU Ana Reis",
+    "João Lima x Ana Reis",
+    "João Lima X Ana Reis",
+    "João Lima vs Ana Reis",
+    "João Lima vs. Ana Reis",
+    "João Lima versus Ana Reis",
+    "João Lima c/ Ana Reis",
+    "João Lima C/Ana Reis",
+    "João Lima s/m Ana Reis",
+    "1) João Lima 2) Ana Reis",
+    "1)João Lima 2)Ana Reis",
+    "(1) João Lima (2) Ana Reis",
+    "a) João Lima b) Ana Reis",
+    "I) João Lima II) Ana Reis",
+    "1. João Lima 2. Ana Reis",
+    "1.João Lima 2.Ana Reis",
+    "1 - João Lima 2 - Ana Reis",
+    "- João Lima\n- Ana Reis",
+    "• João Lima • Ana Reis",
+    "João Lima - Ana Reis",
+    "João Lima- Ana Reis",
+    "João Lima – Ana Reis",
+    "João Lima—Ana Reis",
+    "João Lima + Ana Reis",
+    "João Lima+Ana Reis",
+    "João Lima representado por Ana Reis",
+    "João Lima, representado(a) por Ana Reis",
+    "João Lima, neste ato representado por seu sócio administrador Ana Reis",
+    "João Lima rep. por Ana Reis",
+    "João Lima, assistido por sua mãe Ana Reis",
+    "João Lima na pessoa de Ana Reis",
+    "João Lima e sua esposa Ana Reis",
+    "João Lima e esposa Ana Reis",
+    "JOÃO LIMA E SUA ESPOSA, ANA REIS",
+    "Réu: João Lima; Ré: Ana Reis",
+    "1º réu: João Lima, 2ª ré: Ana Reis",
+    "João Lima e Ana Reis e outros (3)",
+    "Espólio de João Lima, inventariante Ana Reis",
+    "Sr. João Lima e Sra. Ana Reis",
+];
+
+/// Each text with the company in it that must be compared under its own name.
+const COMPANIES: &[(&str, &str)] = &[
+    ("C&A; João Carlos Pereira", "c a"),
+    ("C&A, João Carlos Pereira", "c a"),
+    ("João Carlos Pereira/C&A", "c a"),
+    ("C&A e João Carlos Pereira", "c a"),
+    (
+        "Transportes e Logística S.A.; João Carlos Pereira",
+        "transportes e logistica",
+    ),
+    (
+        "João Carlos Pereira e Transportes e Logística S.A.",
+        "transportes e logistica",
+    ),
+    ("Transportes Ltda. & João Carlos Pereira", "transportes"),
+    ("99 Tecnologia Ltda.; João Carlos Pereira", "99 tecnologia"),
+    ("João Carlos Pereira e 99 Tecnologia Ltda.", "99 tecnologia"),
+    ("João Carlos Pereira/99 Tecnologia Ltda.", "99 tecnologia"),
+    ("99; João Carlos Pereira", "99"),
+    ("X; João Carlos Pereira", "x"),
+    ("Oi S/A/João Carlos Pereira", "oi"),
+    ("Oi S/A / João Carlos Pereira", "oi"),
+    ("Oi S / A; João Carlos Pereira", "oi"),
+    ("Reis & Lima, João Carlos Pereira", "reis lima"),
+    ("Souza & Cia/João Carlos Pereira", "souza cia"),
+    (
+        "Aurora - Comércio de Peças; João Carlos Pereira",
+        "aurora comercio de pecas",
+    ),
+    ("1º Ofício de Notas; João Carlos Pereira", "1o oficio de notas"),
+    ("Casa da Mulher e João Carlos Pereira", "casa da mulher"),
+    ("Maria-José Dias/João Carlos Pereira", "maria jose dias"),
+    ("João Lima Filho e João Carlos Pereira", "joao lima filho"),
+    ("Espólio de João Lima e João Carlos Pereira", "espolio de joao lima"),
+];
+
+/// Each text with the names that must be compared. A missing one would be a wrong "no conflict".
+#[test]
+fn finds_everybody_in_the_lists_that_lawyers_write() {
+    let both = ["joao lima", "ana reis"];
+    for text in LISTS {
+        let found = party_names(text, None);
+        for name in both {
+            assert!(
+                found.iter().any(|key| key == name),
+                "{text:?} without {name}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keeps_the_short_and_the_common_names_of_companies() {
+    for (text, name) in COMPANIES {
+        let found = party_names(text, None);
+        for name in [name, "joao carlos pereira"] {
+            assert!(
+                found.iter().any(|key| key == name),
+                "{text:?} without {name}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_name_stays_one_name() {
+    for whole in [
+        "Maria Meireles",
+        "Oi S/A",
+        "Oi S / A",
+        "Oi S/A.",
+        "C&A",
+        "Maria-José Dias",
+        "João E. Lima",
+        "João X. Lima",
+        "Processo 0001234-56.2026",
+        "CNPJ 12.345.678/0001-90",
+        "Casa da Mulher",
+        "João Lima Filho",
+    ] {
+        assert!(parts(whole).is_empty(), "{whole}: {:?}", parts(whole));
+    }
+    assert_eq!(party_names("Maria", Some("chave".into())), ["chave"]);
+}
+
+#[test]
+fn a_part_that_is_nobody_or_half_of_a_company_is_left_out() {
+    assert_eq!(parts("João Lima e outros"), ["joao lima"]);
+    assert_eq!(parts("João Lima e outros (3)"), ["joao lima e outros", "joao lima"]);
+    assert_eq!(parts("João Lima; não identificado"), ["joao lima"]);
+    assert_eq!(parts("Silva e Filhos Ltda."), ["silva"]);
+    assert_eq!(parts("Souza & Cia"), ["souza"]);
+    assert_eq!(parts("Aurora Comércio e Serviços ME"), ["aurora comercio"]);
+    assert_eq!(
+        parts("Comércio e Serviços Aurora Ltda; João Lima"),
+        ["comercio e servicos aurora", "servicos aurora", "joao lima"]
+    );
+    for nobody in ["-", "Ltda.", "Outros", "Não informado", "N/A"] {
+        assert!(party_names(nobody, None).is_empty(), "{nobody}");
+    }
+}
+
+#[test]
+fn no_name_of_a_long_list_is_dropped() {
+    for separator in ["; ", ", ", " e "] {
+        let people: Vec<_> = (0..40).map(|n| format!("Pessoa{n}")).collect();
+        let names = party_names(&people.join(separator), None);
+        assert!(
+            people.iter().all(|person| names.contains(&person.to_lowercase())),
+            "{separator}"
+        );
+        assert!(names.len() <= 1 + 3 * people.len());
+    }
+}

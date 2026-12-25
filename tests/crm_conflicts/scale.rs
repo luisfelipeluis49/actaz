@@ -1,12 +1,13 @@
 //! A firm of a normal size is compared completely, and one record that cannot be read does not stop the rest (#519).
 
 use app::config::services::CrmConflicts;
+use app::services::crm_conflicts;
 use laravel::db;
 use laravel::testing::prelude::*;
 
 use super::cases::{CLIENT, check, form, register, status};
 use super::matrix::case_of;
-use super::{client, seeded};
+use super::{client, opportunity, path, seeded, stage};
 
 /// The time is the guard of daily work. This build is not optimized, so here it is out of the way.
 fn without_time_limit() -> Application {
@@ -85,5 +86,71 @@ async fn an_unreadable_record_is_skipped_and_told(app: Application) -> laravel::
         .assert_json_path("status", "possible")
         .assert_json_path("report.unreadable_record", true)
         .assert_json_count_at("report.hits", 1);
+    Ok(())
+}
+
+/// Nobody knows whom the unread record names, so the opportunity is not won until it can be read.
+#[laravel::test]
+async fn an_unreadable_record_refuses_the_win(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let broken = case_of(firm.id, None, "Tomé Brandão Quevedo").await?;
+    set_sealed_text(broken.id, true).await?;
+    let (_, id) = opportunity(firm.id, "Noêmia Valverde Rocha").await?;
+    let won = json!({"stage_id": stage(firm.id, "won").await?});
+    let win = || app.patch(path(id, "etapa")).acting_as(&admin).json(won.clone());
+
+    let refused = win().await;
+    refused
+        .assert_status(409)
+        .assert_json_path("unresolved", false)
+        .assert_json_path("unreadable_record", true);
+    assert!(refused.json()["message"].as_str().unwrap().contains("Avise o suporte"));
+    app.assert_database_has("opportunities", json!({"id": id, "status": "open"}))
+        .await;
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id": firm.id, "subject_id": id, "action": "opportunity.conflict_blocked"}),
+    )
+    .await;
+
+    set_sealed_text(broken.id, false).await?;
+    win().await.assert_redirect();
+    app.assert_database_has("opportunities", json!({"id": id, "status": "won"}))
+        .await;
+    Ok(())
+}
+
+async fn set_sealed_text(case_id: i64, is_sealed: bool) -> laravel::Result<()> {
+    let text = is_sealed.then_some("no ciphertext");
+    db::query!(
+        "UPDATE legal_cases SET is_sealed = {is_sealed}, opposing_party = NULL, sealed_text = {text}
+         WHERE id = {case_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// Somebody without an opportunity, before the office takes them as a client: only the person is compared.
+#[laravel::test]
+async fn a_contact_without_an_opportunity_can_be_checked(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    case_of(firm.id, None, "Zuleica Wanderley Xisto e outros").await?;
+    let person = client(firm.id, "Zuleica Wanderley Xisto").await?;
+    let found = json!(crm_conflicts::screen(&person, &admin, false).await?.report);
+    assert_eq!(found["hits"][0]["source"], "case_opponent");
+    assert_eq!(found["hits"][0]["side"], "contact");
+    assert_eq!(
+        (&found["unresolved"], &found["can_clear"]),
+        (&json!(true), &json!(false))
+    );
+    let other = client(firm.id, "Noêmia Valverde Rocha").await?;
+    assert!(!crm_conflicts::screen(&other, &admin, false).await?.report.unresolved);
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id": firm.id, "subject_type": "contact", "subject_id": other.id,
+            "action": "contact.conflict_checked"}),
+    )
+    .await;
     Ok(())
 }

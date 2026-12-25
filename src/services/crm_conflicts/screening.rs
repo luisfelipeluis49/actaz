@@ -14,7 +14,8 @@ use super::candidates::{Candidate, Names, Own, Source, candidate_names, candidat
 use super::disclose::disclose_hits;
 use super::documents::{DocumentIndexes, Documents};
 use super::matching::{MatchKind, Name, exact_match};
-use super::subject::Subject;
+use super::party_words::is_distinctive;
+use super::subject::{Party, Subject};
 use super::{
     HIT_LABEL, Hit, MAX_VISIBLE_CASES, MatchedCandidate, PAGE_SIZE, SNAPSHOT_LABEL, Screening, Side, normalize_name,
 };
@@ -66,6 +67,7 @@ struct Screener<'a> {
     /// Of the contact, and of the candidates when an opposing party has a document to compare.
     documents: Documents,
     unreadable_record: bool,
+    unnamed_party: bool,
     budget: Budget,
 }
 
@@ -111,6 +113,7 @@ impl<'a> Screener<'a> {
         let Some(parties) = subject.parties(max_rows).await? else {
             return Ok(None);
         };
+        let unnamed_party = subject.has_unnamed_party() || parties.iter().any(Party::is_unknown);
         let parties = parties.into_iter().map(|party| OwnParty {
             id: party.id,
             names: names_of(party.name_keys, similar_names_available),
@@ -124,6 +127,7 @@ impl<'a> Screener<'a> {
             contact: None,
             documents: Documents::default(),
             unreadable_record: false,
+            unnamed_party,
             budget: Budget::new(max_rows, deadline),
         };
         Ok(screener.load_contact().await?.then_some(screener))
@@ -334,7 +338,7 @@ impl<'a> Screener<'a> {
     fn fill_report(&self, screening: &mut Screening, can_clear: bool) {
         screening.report.similar_names_available = self.similar_names_available;
         screening.report.unreadable_record = self.unreadable_record || self.documents.is_unreadable;
-        screening.report.unnamed_party = self.subject.has_unnamed_party();
+        screening.report.unnamed_party = self.unnamed_party;
         screening.report.can_clear = can_clear && !screening.fingerprints.is_empty();
         screening.report.snapshot = firm_index(
             self.encrypter.key(),
@@ -345,8 +349,13 @@ impl<'a> Screener<'a> {
     }
 }
 
+/// The whole text comes first. A part of it that only holds common words is compared with equal names only.
 fn names_of(keys: Vec<String>, with_similar: bool) -> Vec<Name> {
-    keys.into_iter().map(|key| Name::new(key, with_similar)).collect()
+    let names = keys.into_iter().enumerate().map(|(index, key)| {
+        let is_searched = with_similar && (index == 0 || is_distinctive(&key));
+        Name::new(key, is_searched)
+    });
+    names.collect()
 }
 
 /// The strongest match of the pair: the document, then an equal name, then a similar one.

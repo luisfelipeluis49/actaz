@@ -68,9 +68,8 @@ async fn move_card_tx(
     validate_loss_reason(&stage, reason)?;
     let newly_won = stage.kind == "won" && stage.id != opportunity.stage_id;
     if let Some(report) = crm_funnel::move_to_stage(opportunity, stage, user, reason).await? {
-        let message = report.message.unwrap_or(crm_conflicts::BLOCK_MESSAGE);
         let mut body = json!(report);
-        body["message"] = json!(message);
+        body["message"] = json!(report.win_refusal());
         let response = super::super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body);
         return Ok((false, Some(response)));
     }

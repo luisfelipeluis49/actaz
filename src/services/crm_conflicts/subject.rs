@@ -1,17 +1,29 @@
-//! What is checked: an opportunity (#114) or a registered case (#519). Both have a contact and opposing parties.
+//! What is checked: an opportunity (#114) or a registered case (#519), with a contact and opposing parties, or a contact
+//! alone.
 
 use laravel::db::{self, query};
 use serde_json::{Value, json};
 
 use crate::models::opportunity::{Opportunity, OpportunityPolicy};
-use crate::models::{LegalCase, LegalCasePolicy, User, record_activity};
+use crate::models::{Contact, LegalCase, LegalCasePolicy, User, record_activity};
 
-use super::matching::{names_somebody, party_names};
+use super::party_names::party_names;
+use super::party_words::names_somebody;
 
 #[derive(Clone, Copy)]
 pub enum Subject<'a> {
     Opportunity(&'a Opportunity),
     Case(&'a LegalCase),
+    /// Somebody who has no opportunity, before the office takes them as a client. Only the person is compared: the
+    /// opposing parties of their opportunities and cases are not. The result cannot be cleared, because a clearance
+    /// belongs to an opportunity or a case.
+    Contact(&'a Contact),
+}
+
+impl<'a> From<&'a Contact> for Subject<'a> {
+    fn from(contact: &'a Contact) -> Self {
+        Self::Contact(contact)
+    }
 }
 
 impl<'a> From<&'a Opportunity> for Subject<'a> {
@@ -26,11 +38,18 @@ impl<'a> From<&'a LegalCase> for Subject<'a> {
     }
 }
 
-/// One opposing party of the subject. The text may name several people, so a party has one or more names.
+/// One opposing party of the subject. The text may name several people, or nobody: "não informado".
 pub(super) struct Party {
     pub(super) id: i64,
     pub(super) name_keys: Vec<String>,
     pub(super) document_index: Option<String>,
+}
+
+impl Party {
+    /// Nothing to compare: neither a name nor a document.
+    pub(super) fn is_unknown(&self) -> bool {
+        self.name_keys.is_empty() && self.document_index.is_none()
+    }
 }
 
 /// The only opposing party of a case. `0` is the contact, and an opportunity uses the ids of its rows.
@@ -41,6 +60,7 @@ impl Subject<'_> {
         match self {
             Self::Opportunity(opportunity) => opportunity.firm_id,
             Self::Case(legal_case) => legal_case.firm_id,
+            Self::Contact(contact) => contact.firm_id,
         }
     }
 
@@ -48,19 +68,20 @@ impl Subject<'_> {
         match self {
             Self::Opportunity(opportunity) => Some(opportunity.contact_id),
             Self::Case(legal_case) => legal_case.contact_id,
+            Self::Contact(contact) => Some(contact.id),
         }
     }
 
     pub(super) fn opportunity_id(self) -> Option<i64> {
         match self {
             Self::Opportunity(opportunity) => Some(opportunity.id),
-            Self::Case(_) => None,
+            Self::Case(_) | Self::Contact(_) => None,
         }
     }
 
     pub(super) fn case_id(self) -> Option<i64> {
         match self {
-            Self::Opportunity(_) => None,
+            Self::Opportunity(_) | Self::Contact(_) => None,
             Self::Case(legal_case) => Some(legal_case.id),
         }
     }
@@ -71,7 +92,7 @@ impl Subject<'_> {
     pub(super) fn fingerprint_scope(self) -> Value {
         match self {
             Self::Opportunity(opportunity) => json!(opportunity.id),
-            Self::Case(_) => json!(self.snapshot_scope()),
+            Self::Case(_) | Self::Contact(_) => json!(self.snapshot_scope()),
         }
     }
 
@@ -82,6 +103,7 @@ impl Subject<'_> {
                 let client = legal_case.contact_id.map_or("none".to_owned(), |id| id.to_string());
                 format!("case:{}:client:{client}", legal_case.id)
             }
+            Self::Contact(contact) => format!("contact:{}", contact.id),
         }
     }
 
@@ -89,6 +111,7 @@ impl Subject<'_> {
         match self {
             Self::Opportunity(opportunity) => OpportunityPolicy::clear_conflicts(actor, opportunity).await,
             Self::Case(legal_case) => LegalCasePolicy::clear_conflicts(actor, legal_case).await,
+            Self::Contact(_) => false,
         }
     }
 
@@ -97,13 +120,15 @@ impl Subject<'_> {
         match self {
             Self::Opportunity(opportunity) => opportunity_parties(opportunity, max).await,
             Self::Case(legal_case) => Ok(Some(case_party(legal_case).into_iter().collect())),
+            Self::Contact(_) => Ok(Some(Vec::new())),
         }
     }
 
-    /// Whether the case has a text for the opposing party that names nobody.
+    /// Whether the case has a text for the opposing party that names nobody. The rows of an opportunity say it
+    /// themselves ([`Party::is_unknown`]).
     pub(super) fn has_unnamed_party(self) -> bool {
         match self {
-            Self::Opportunity(_) => false,
+            Self::Opportunity(_) | Self::Contact(_) => false,
             Self::Case(legal_case) => legal_case
                 .text()
                 .opposing_party
@@ -111,11 +136,12 @@ impl Subject<'_> {
         }
     }
 
-    /// Writes `opportunity.<event>` or `legal_case.<event>`. Ids and counts only: never a name, a document or a reason.
+    /// Writes `opportunity.<event>`, `legal_case.<event>` or `contact.<event>`. Ids and counts only: never a name, a document or a reason.
     pub async fn log(self, actor: &User, event: &str, metadata: Value) -> laravel::Result<()> {
         let (prefix, subject_type, id) = match self {
             Self::Opportunity(opportunity) => ("opportunity", "Opportunity", opportunity.id),
             Self::Case(legal_case) => ("legal_case", "LegalCase", legal_case.id),
+            Self::Contact(contact) => ("contact", "contact", contact.id),
         };
         let action = format!("{prefix}.{event}");
         record_activity(

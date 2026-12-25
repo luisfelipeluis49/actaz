@@ -97,7 +97,18 @@ async fn former_lead_against(firm_id: i64, party: &str) -> laravel::Result<()> {
 async fn an_opposing_party_without_a_name_is_never_clear(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = seeded().await?;
     let person = client(firm.id, "Noêmia Valverde Rocha").await?;
-    for text in ["Ltda.", "-", "Outros"] {
+    for text in [
+        "Ltda.",
+        "-",
+        "Outros",
+        "N/A",
+        "Não informado",
+        "A definir",
+        "Desconhecido",
+        "Sem parte contrária",
+        "Não há",
+        "Em apuração",
+    ] {
         let mut with_client = form(text);
         with_client["contact_id"] = json!(person.id);
         let case = register(&app, &admin, with_client).await?;
@@ -110,6 +121,86 @@ async fn an_opposing_party_without_a_name_is_never_clear(app: Application) -> la
         check(&app, &admin, &alone)
             .await
             .assert_json_path("report", Value::Null);
+    }
+    Ok(())
+}
+
+/// The opposing party of an opportunity may say nothing too.
+#[laravel::test]
+async fn a_party_of_an_opportunity_without_a_name_is_told(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let (_, id) = opportunity(firm.id, "Noêmia Valverde Rocha").await?;
+    opposing_party(firm.id, id, "Não informado").await?;
+    assert_eq!(report(&app, &admin, id).await["unnamed_party"], true);
+    Ok(())
+}
+
+/// How lawyers write two people. `Z` stands for the client that must be found, `T` for somebody unknown.
+const LISTS: [&str; 26] = [
+    "T; Z",
+    "T, Z",
+    "T\nZ",
+    "T e Z",
+    "T & Z",
+    "T / Z",
+    "T/Z",
+    "Z/T",
+    "T e/ou Z",
+    "Z e/ou T",
+    "T x Z",
+    "T X Z",
+    "T vs Z",
+    "T vs. Z",
+    "T c/ Z",
+    "1) T 2) Z",
+    "1. T 2. Z",
+    "a) T b) Z",
+    "T - Z",
+    "T – Z",
+    "T + Z",
+    "T representado por Z",
+    "T, neste ato representada por seu sócio Z",
+    "T e sua esposa Z",
+    "Z e outros (3)",
+    "Espólio de Z",
+];
+
+/// The companies with a short or a common name, in the texts that lost them.
+const COMPANIES: [(&str, &str); 6] = [
+    ("C&A Ltda.", "C&A; João Carlos Pereira"),
+    (
+        "Transportes e Logística",
+        "Transportes e Logística S.A.; João Carlos Pereira",
+    ),
+    ("99 Tecnologia", "99 Tecnologia Ltda.; João Carlos Pereira"),
+    ("C&A Ltda.", "João Carlos Pereira/C&A"),
+    ("C&A Ltda.", "João Carlos Pereira e C&A"),
+    ("Oi S.A.", "Oi S/A/João Carlos Pereira"),
+];
+
+/// The check of the page, for each way to write a list: the client is found, and the result is never "no conflict".
+#[laravel::test]
+async fn a_client_is_found_in_every_kind_of_list(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let mut known = std::collections::HashMap::new();
+    let mut texts = Vec::new();
+    for list in LISTS {
+        let text = list.replace('Z', "Zenaide Frota Quevedo").replace('T', "Tomé Brandão");
+        texts.push(("Zenaide Frota Quevedo", text));
+    }
+    texts.extend(COMPANIES.map(|(name, text)| (name, text.to_owned())));
+    for (name, _) in &texts {
+        if !known.contains_key(name) {
+            known.insert(*name, client(firm.id, name).await?.id);
+        }
+    }
+    for (name, text) in texts {
+        let case = case_of(firm.id, None, &text).await?;
+        let checked = check(&app, &admin, &case).await;
+        checked.assert_ok().assert_json_path("status", "possible");
+        let hits = checked.json()["report"]["hits"].clone();
+        let is_found = |hit: &Value| hit["source"] == "client" && hit["contact_id"] == known[name];
+        assert!(hits.as_array().unwrap().iter().any(is_found), "{text:?}: {hits}");
     }
     Ok(())
 }

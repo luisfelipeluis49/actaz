@@ -230,7 +230,10 @@ async fn save_update(
     record_update_activity(firm_id, user_id, &before, &legal_case).await?;
     recompute_retention(tx, &before, &legal_case).await?;
     notify_case_updated(firm_id, &legal_case).await?;
-    cancel_contact_follow_ups(firm_id, user_id, &legal_case).await?;
+    // Another edit of a case opens nothing: the reminders of a new matter of this client go on (#519).
+    if before.contact_id != legal_case.contact_id {
+        cancel_contact_follow_ups(firm_id, user_id, &legal_case).await?;
+    }
     if names_other_people(&before, &legal_case) {
         Box::pin(crm_conflicts::check_case(&legal_case, user)).await?;
     }

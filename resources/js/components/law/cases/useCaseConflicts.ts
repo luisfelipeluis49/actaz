@@ -16,7 +16,7 @@ interface CaseConflictState {
 }
 
 /** The conflict check of one case. The matches are read only when somebody asks: they name other clients. */
-export function useCaseConflicts(caseId: number, saved: ConflictStatus) {
+export function useCaseConflicts(caseId: number, saved: ConflictStatus, clientMerged = false) {
     const root = `/erp/juridico/cases/${caseId}`;
     const checking = useHttp<Record<string, never>, CaseConflictState>();
     const [state, setState] = useState<{ saved: ConflictStatus; checked: CaseConflictState } | null>(null);
@@ -45,6 +45,8 @@ export function useCaseConflicts(caseId: number, saved: ConflictStatus) {
     };
     return {
         status: checked ? checked.status : saved,
+        /** The last check was about a client who was merged into another contact, and nobody checked again. */
+        clientMerged: clientMerged && !checked,
         report: checked?.report ?? null,
         busy: checking.processing,
         error,

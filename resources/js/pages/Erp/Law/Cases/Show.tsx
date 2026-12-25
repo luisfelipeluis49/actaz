@@ -58,6 +58,7 @@ interface Props {
     firm: { id: number; name: string };
     can_manage: boolean;
     conflict_status?: ConflictStatus;
+    conflict_client_merged?: boolean;
     can_log_expenses: boolean;
     can_view_fees: boolean;
     can_validate_documents: boolean;
@@ -290,7 +291,7 @@ function Identity({ legal_case, client, confidentiality, access }: Props) {
 
 export default function Show(props: Props) {
     const { firm, legal_case: c, confidentiality } = props;
-    const conflicts = useCaseConflicts(c.id, props.conflict_status ?? null);
+    const conflicts = useCaseConflicts(c.id, props.conflict_status ?? null, props.conflict_client_merged);
     const parts = usePartsOf(props, conflicts);
     return (
         <ErpLayout
@@ -314,7 +315,7 @@ export default function Show(props: Props) {
                 showExpenses={props.can_log_expenses}
                 showFees={props.can_view_fees}
             />
-            <CaseConflictNotice status={conflicts.status} />
+            <CaseConflictNotice {...conflicts} />
             <CaseParts label="Partes do processo" parts={parts} />
         </ErpLayout>
     );

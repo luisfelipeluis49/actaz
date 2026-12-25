@@ -115,5 +115,16 @@ await test('only who may clear the matches is told to clear them', async () => {
 await test('what was not compared stands beside "no match"', async () => {
     await show([], { unresolved: false, can_clear: false, unreadable_record: true, unnamed_party: true });
     assert.match(document.body.textContent, /não pôde ser lido/);
-    assert.match(document.body.textContent, /Só o cliente foi verificado/);
+    assert.match(document.body.textContent, /não traz um nome que possa ser comparado/);
+    assert.match(document.body.textContent, /Nenhum possível conflito no que foi comparado/);
+    assert.doesNotMatch(document.body.textContent, /conflito encontrado/);
+});
+
+await test('a win refused for a record that nobody could read says what to do', async () => {
+    const message = 'Um registro do escritório não pôde ser lido. Avise o suporte.';
+    await show([], { unresolved: false, can_clear: false, unreadable_record: true, message });
+    assert.match(document.body.textContent, /Avise o suporte/);
+    assert.match(document.body.textContent, /não pode ser marcada como ganha/);
+    await show([hit(0, 'client', 'Ana Lima', { cleared: true })], { unresolved: false, unreadable_record: true });
+    assert.doesNotMatch(document.body.textContent, /pode ser movida para Ganho/);
 });

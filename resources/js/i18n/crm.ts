@@ -289,6 +289,8 @@ export const conflictText = {
     check: 'Verificar conflitos',
     possible: 'Possível conflito de interesses',
     noHits: 'Nenhum possível conflito encontrado.',
+    noHitsCompared: 'Nenhum possível conflito no que foi comparado.',
+    releasedCompared: 'Os possíveis conflitos encontrados foram liberados.',
     cleared: 'Liberado com justificativa',
     match: {
         document: 'CPF ou CNPJ igual',
@@ -317,7 +319,8 @@ export const conflictText = {
         withheld_case: 'Use “Verificar conflitos” para ver o processo e decidir.',
     },
     unreadableRecord: 'Um registro do escritório não pôde ser lido e ficou fora da comparação. Avise o suporte.',
-    unnamedParty: 'A parte contrária não tem um nome que possa ser comparado. Só o cliente foi verificado.',
+    unnamedParty:
+        'O texto de uma parte contrária não traz um nome que possa ser comparado. Essa parte ficou fora da verificação.',
     noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
     release: 'Liberar conflitos',
     justification: 'Justificativa da liberação',
@@ -333,6 +336,7 @@ export const conflictText = {
         side: { contact: 'ao do contato', opposing_party: 'ao da parte contrária' },
         review: 'Revise as possíveis correspondências antes de marcar a oportunidade como ganha.',
         ask: 'Peça a um administrador ou ao advogado responsável que revise as correspondências antes de marcar a oportunidade como ganha.',
+        unreadable: 'Até a correção, a oportunidade não pode ser marcada como ganha.',
         released: 'Liberação registrada. A oportunidade pode ser movida para Ganho.',
     },
     legalCase: {

@@ -6,6 +6,8 @@ mod cases;
 mod disclose;
 mod documents;
 mod matching;
+mod party_names;
+mod party_words;
 mod places;
 mod screening;
 mod subject;
@@ -24,7 +26,7 @@ use crate::models::{SealedCaseView, User};
 use crate::support::blind_index::firm_index;
 
 use candidates::Source;
-pub use cases::{check_case, save_status};
+pub use cases::{CONFLICT_RESET, asks_again, check_case, forget_client_checks, save_status};
 #[doc(hidden)]
 pub use disclose::disclose_hits;
 pub use documents::contact_document;
@@ -48,7 +50,9 @@ pub const MIN_JUSTIFICATION: usize = 20;
 const DOCUMENT_LABEL: &[u8] = b"actaz.crm.conflict-document.v1";
 const HIT_LABEL: &[u8] = b"actaz.crm.conflict-hit.v1";
 const SNAPSHOT_LABEL: &[u8] = b"actaz.crm.conflict-snapshot.v1";
-pub const BLOCK_MESSAGE: &str = "Conversão bloqueada por possível conflito de interesses.";
+const BLOCK_MESSAGE: &str = "Conversão bloqueada por possível conflito de interesses.";
+const UNREADABLE_MESSAGE: &str = "Um registro do escritório não pôde ser lido e ficou fora da verificação de conflitos. \
+     Avise o suporte. Depois da correção, marque a oportunidade como ganha.";
 pub const STALE_MESSAGE: &str = "Os resultados mudaram. Verifique os conflitos novamente antes de liberar.";
 
 #[derive(db::FromRow, Serialize)]
@@ -104,7 +108,7 @@ pub struct Report {
     pub message: Option<&'static str>,
     /// A stored name or number that no key opens was left out. The rest was compared.
     unreadable_record: bool,
-    /// The opposing party of the case is no name, "-" or "Ltda.", so only the client was compared.
+    /// The text of an opposing party names nobody, "-" or "não informado", so it was not compared.
     unnamed_party: bool,
     #[doc(hidden)]
     #[serde(skip)]
@@ -180,6 +184,15 @@ pub async fn record_clearance(
 }
 
 impl Report {
+    /// Why the opportunity may not be won yet: a match that nobody cleared, a check that found nothing out, or a record
+    /// that was not compared.
+    pub fn win_refusal(&self) -> Option<&'static str> {
+        if self.unresolved {
+            return Some(self.message.unwrap_or(BLOCK_MESSAGE));
+        }
+        self.unreadable_record.then_some(UNREADABLE_MESSAGE)
+    }
+
     pub async fn record_disclosures(&self, firm_id: i64, actor_id: i64) -> laravel::Result<()> {
         for &case_id in &self.sealed_disclosures {
             SealedCaseView::record_disclosure(firm_id, case_id, actor_id, SURFACE_CRM_CONFLICTS).await?;

@@ -78,8 +78,9 @@ the matches on demand and clears them with a justification. Cases from before th
 verificados.”, which is not “no conflict”.
 
 The opposing party may name several people (“Banco Aurora S.A.; João Lima e outros”): each one is compared. A clearance
-belongs to the client of the case, so another client needs a new one. When a stored record could not be read, or the
-opposing party is no name (“-”, “Ltda.”), the page says that something was left out and does not say “no conflict”.
+belongs to the client of the case, so another client needs a new one. When the client is merged into another contact, the
+page asks for a new check. When a stored record could not be read, or the
+opposing party is no name (“-”, “Ltda.”, “Não informado”), the page says that something was left out and does not say “no conflict”.
 
 ### Type switch
 

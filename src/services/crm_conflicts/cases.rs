@@ -2,13 +2,14 @@
 //! clears it with a reason, so a conflict never costs the person what they typed.
 
 use laravel::db::query;
+use serde_json::json;
 
 use crate::models::legal_case::{
     CONFLICT_CLEAR, CONFLICT_INCOMPLETE, CONFLICT_PARTIAL, CONFLICT_POSSIBLE, CONFLICT_RELEASED,
 };
-use crate::models::{LegalCase, User};
+use crate::models::{LegalCase, User, record_activity};
 
-use super::matching::names_somebody;
+use super::party_words::names_somebody;
 use super::{Report, screen};
 
 impl Report {
@@ -48,4 +49,47 @@ pub async fn save_status(legal_case: &LegalCase, status: Option<&str>) -> larave
         .update()
         .await?;
     Ok(())
+}
+
+/// Written when a merge gave the case another client.
+pub const CONFLICT_RESET: &str = "legal_case.conflict_reset";
+
+/// The cases of this client go to another contact, with other names and documents, so what was checked or cleared says
+/// nothing about them any more. For the merge of two contacts, before it moves the cases.
+pub async fn forget_client_checks(firm_id: i64, contact_id: i64, actor: &User) -> laravel::Result<()> {
+    let cases = query!(
+        "UPDATE legal_cases SET conflict_status = NULL
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND conflict_status IS NOT NULL RETURNING id"
+    )
+    .select_as::<(i64,)>()
+    .await?;
+    for (id,) in cases {
+        let subject = Some("LegalCase");
+        record_activity(
+            Some(firm_id),
+            Some(actor.id),
+            CONFLICT_RESET,
+            subject,
+            Some(id),
+            json!({}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Whether the case waits for a new check because its client was merged into another contact.
+pub async fn asks_again(legal_case: &LegalCase) -> laravel::Result<bool> {
+    if legal_case.conflict_status.is_some() || legal_case.contact_id.is_none() {
+        return Ok(false);
+    }
+    let (firm_id, id) = (legal_case.firm_id, legal_case.id);
+    let last = query!(
+        "SELECT action FROM activity_log
+         WHERE firm_id = {firm_id} AND subject_type = 'LegalCase' AND subject_id = {id}
+           AND action LIKE 'legal_case.conflict_%' ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<String>()
+    .await?;
+    Ok(last.as_deref() == Some(CONFLICT_RESET))
 }
