@@ -75,7 +75,7 @@ pub(super) async fn load_court_filings(firm_id: i64, contact_id: i64) -> laravel
 }
 
 pub(super) fn write_court_filings(out: &mut String, filings: &[ExportedCourtFiling]) {
-    let _ = writeln!(out, "17. PETIÇÕES PROTOCOLADAS EM TRIBUNAIS: {}", filings.len());
+    let _ = writeln!(out, "20. PETIÇÕES PROTOCOLADAS EM TRIBUNAIS: {}", filings.len());
     for filing in filings {
         let protocol = filing
             .protocol_number

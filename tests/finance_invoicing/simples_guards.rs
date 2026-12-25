@@ -293,8 +293,14 @@ async fn assert_666_67_and_public_body_do_not_block(
 
     let e_pub = approved_entry(firm_id, admin_id, case_id, 1_000_000).await?;
     let d_pub = invoicing::create_draft(firm_id, client_id, &[e_pub], "2027-06-01", true, None, None, admin_id).await?;
+    // A public body is asked for its government, never for its Simples (#479).
+    let err = invoicing::emit(firm_id, d_pub, cat, "2027-06-30", "2027-06-05", admin_id)
+        .await
+        .expect_err("which government");
+    assert!(format!("{err:?}").contains("de qual governo ele é"));
+    super::contributions::mark_client_as_union_public_body(firm_id, admin_id, client_id).await?;
     invoicing::emit(firm_id, d_pub, cat, "2027-06-30", "2027-06-05", admin_id).await?;
-    assert_eq!(stored_taxes(d_pub).await?, (15_000, 10_000, 0, 975_000));
+    assert_eq!(stored_taxes(d_pub).await?, (48_000, 10_000, 0, 942_000));
     Ok(())
 }
 

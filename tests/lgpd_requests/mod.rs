@@ -10,6 +10,7 @@ use laravel::model::create;
 use laravel::testing::{TestResponse, prelude::*};
 
 mod erasure;
+mod export_records;
 mod exports;
 mod intake;
 mod pseudonymization;

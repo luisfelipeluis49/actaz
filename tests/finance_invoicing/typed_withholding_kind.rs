@@ -45,21 +45,22 @@ async fn set_parties(s: &Scene, is_company: bool, legal_form: &str, regime: &str
     Ok(())
 }
 
-/// A public body has its own rates before and after the new rules, and the typed amount replaces the ordinary ones.
+/// A public body has its own rates. Before the new rules ActaZ shows the ordinary ones, after them its own (#479), and the
+/// typed amount replaces both.
 #[laravel::test]
 async fn the_amount_of_a_public_body_replaces_irrf_and_csll(app: Application) -> laravel::Result<()> {
     let s = scene(&app).await?;
     mark_client_as_union_public_body(s.firm_id, s.admin.id, s.client_id).await?;
-    for (now, month, day) in [
-        ("2027-01-20T15:00:00Z", "2027-01-01", "2027-01-20"),
-        ("2027-06-05T15:00:00Z", "2027-06-01", "2027-06-05"),
+    for (now, month, day, irrf) in [
+        ("2027-01-20T15:00:00Z", "2027-01-01", "2027-01-20", "15000"),
+        ("2027-06-05T15:00:00Z", "2027-06-01", "2027-06-05", "48000"),
     ] {
         app.travel_to(now.parse::<Timestamp>()?);
         let draft = s.draft(&[1_000_000], month).await?;
-        let ordinary = s.preview(draft).await?;
+        let calculated = s.preview(draft).await?;
         assert_eq!(
-            (ordinary.irrf_cents.as_deref(), ordinary.typed_field),
-            (Some("15000"), Some("orgao_publico"))
+            (calculated.irrf_cents.as_deref(), calculated.typed_field),
+            (Some(irrf), Some("orgao_publico"))
         );
         s.type_amount(draft, "945,00").await?;
         let preview = s.preview(draft).await?;

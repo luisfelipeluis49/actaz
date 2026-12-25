@@ -3,6 +3,7 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use super::filings::ExportedCourtFiling;
+use super::personal::PersonalRecords;
 use crate::services::channel_capture::ExportedCaptureEntry;
 use crate::services::whatsapp::retention::ExportedWhatsappThread;
 
@@ -31,6 +32,8 @@ pub struct ExportPackage {
     pub court_filings: Vec<ExportedCourtFiling>,
     /// Billing address and personal-use answer kept for the client's tax notes.
     pub nfse_client_details: Option<crate::services::nfse::ClientDetails>,
+    #[serde(flatten)]
+    pub personal: PersonalRecords,
 }
 
 /// Electronic service tax notes (NFS-e) linked to the contact's invoices, without the XML (#439, L3).

@@ -41,8 +41,9 @@ async fn number_of(
 async fn copy_to_target(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
     tx.query(
         "INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,address_encrypted,
-            personal_use,public_body_level,updated_by,updated_at)
-         SELECT firm_id,$3,document_kind,document_encrypted,address_encrypted,personal_use,public_body_level,updated_by,now()
+            personal_use,public_body_level,federal_state_company,csll_agreement,updated_by,updated_at)
+         SELECT firm_id,$3,document_kind,document_encrypted,address_encrypted,personal_use,public_body_level,
+            federal_state_company,csll_agreement,updated_by,now()
          FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2",
     )
     .bind(ids.firm_id)
@@ -53,11 +54,16 @@ async fn copy_to_target(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<(
     Ok(())
 }
 
+/// The answers about the payer go together: they come from the source only when the target has no level, or the same one.
 async fn fill_empty_answers(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
     tx.query(
         "UPDATE finance_contact_documents target
          SET address_encrypted=COALESCE(target.address_encrypted,source.address_encrypted),
              personal_use=COALESCE(target.personal_use,source.personal_use),
+             federal_state_company=CASE WHEN COALESCE(target.public_body_level,source.public_body_level)=source.public_body_level
+                 THEN COALESCE(target.federal_state_company,source.federal_state_company) ELSE target.federal_state_company END,
+             csll_agreement=CASE WHEN COALESCE(target.public_body_level,source.public_body_level)=source.public_body_level
+                 THEN COALESCE(target.csll_agreement,source.csll_agreement) ELSE target.csll_agreement END,
              public_body_level=COALESCE(target.public_body_level,source.public_body_level), updated_at=now()
          FROM finance_contact_documents source
          WHERE target.firm_id=$1 AND target.contact_id=$3 AND source.firm_id=$1 AND source.contact_id=$2",
