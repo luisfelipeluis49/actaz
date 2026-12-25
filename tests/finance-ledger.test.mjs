@@ -4,18 +4,7 @@ import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
-import {
-    ALIAS,
-    control,
-    dialog,
-    field,
-    fill,
-    isThere,
-    press,
-    signIn,
-    submit,
-    takeCalls,
-} from './support/finance.mjs';
+import { ALIAS, control, dialog, field, fill, isThere, press, signIn, submit, takeCalls } from './support/finance.mjs';
 
 installDom();
 const React = await import('react');
