@@ -120,6 +120,7 @@ that doesn't exist.
 | Cases | `law::cases::index` (list, filters, counts) | `visible_to` |
 | Cases | `law::cases::index` search (`search_condition`) | plain columns of unsealed cases, the client's name and the CNJ blind index; under `visible_to` |
 | Search | `erp::search::store` (`POST /erp/busca`, command menu) | cases: `LegalCasePolicy::view_any`, `visible_to`, `search_condition`; documents: `disclosure_visibility`, `VaultDocument::is_visible_to`, and a shown document of a sealed case logs `SURFACE_VAULT` ([ADR 0095](../adr/0095-finding-records.md)) |
+| Start page | `erp::home::first_steps` (the step "first case" of a new firm) | `visible_to`: the tick follows what the case list shows |
 | Cases | `law::cases::show` (dossier: summary, deadlines, tasks, activity) | `find_visible` |
 | Cases | `law::cases::edit`, `law::cases::update` | `find_visible` (replaces `find_in_firm`) |
 | Cases | `LegalCasePolicy::view`, `LegalCasePolicy::update` | also require `can_view` |

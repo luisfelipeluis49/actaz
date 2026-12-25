@@ -30,7 +30,11 @@ impl Sight {
     }
 
     pub(super) fn covers(&self, item: &OpenWork) -> bool {
-        self.covers_case(item) && item.document_id.is_none_or(|id| self.documents.contains(&id))
+        self.covers_case(item) && self.covers_document(item)
+    }
+
+    pub(super) fn covers_document(&self, item: &OpenWork) -> bool {
+        item.document_id.is_none_or(|id| self.documents.contains(&id))
     }
 
     pub(super) fn covers_case(&self, item: &OpenWork) -> bool {
