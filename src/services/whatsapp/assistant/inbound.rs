@@ -1,12 +1,14 @@
 use crate::config::services::Gemini;
 use crate::models::{Contact, Firm, WhatsappThread};
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
-use crate::services::agent_runtime::{effective_erp_ai_enabled, load_cases_told_on_whatsapp, whatsapp_scope};
+use crate::services::agent_runtime::{
+    PortalVisibleCase, effective_erp_ai_enabled, has_cases_kept_from_whatsapp, load_cases_told_on_whatsapp,
+};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole, ModelTier,
 };
 use crate::services::channel_capture::{self};
-use crate::services::whatsapp::WhatsappClient;
+use crate::services::whatsapp::{WhatsappClient, sender};
 use laravel::db::Transaction;
 use laravel::model::update;
 use laravel::time::Timestamp;
@@ -16,7 +18,7 @@ use super::intake::{
     build_portal_context_prompt, ensure_intake_lead, intake_response_schema, known_client_response_schema,
     record_known_contact_capture,
 };
-use super::kept_apart::{allowed_answer, asks_for_a_person, portal_note};
+use super::kept_apart::{asks_for_a_person, portal_note};
 use super::replies::{
     claim_hourly_assistant_turn, create_handover_task, deterministic_fallback_message, deterministic_privacy_notice,
     send_assistant_reply,
@@ -294,30 +296,37 @@ impl Inbound<'_> {
             handover: true,
             confidence: "low".to_string(),
         });
-        // Read after the answer is there: a case may have changed its level while the model was writing.
-        let scope = whatsapp_scope(self.firm.id, contact.id).await?;
-        let by_keyword = scope.keeps_cases_apart && asks_for_a_person(self.text);
-        let needs_human = parsed.handover || parsed.confidence == "low" || by_keyword;
+        let needs_human = parsed.handover || parsed.confidence == "low" || asks_for_a_person(self.text);
         record_known_contact_capture(self.firm.id, thread, contact, self.wamid, self.text, needs_human).await?;
         if needs_human {
             create_handover_task(self.firm.id, thread, KNOWN_CLIENT_HANDOVER).await?;
         }
-        let reply = allowed_answer(&scope, &cases, parsed.reply);
-        if !scope.keeps_cases_apart {
-            return self.send_ai_reply(thread, reply).await;
-        }
-        self.send_with_portal_note(thread, &reply, needs_human).await
+        self.send_if_still_true(thread, contact, &cases, parsed.reply, needs_human)
+            .await
     }
 
-    /// The answer about the cases that may be told, if there is one, and the way to all others.
-    async fn send_with_portal_note(
+    /// Reads everything again right before the send: staff may have changed a level, an item, the client of a case or the
+    /// phone of the contact while the model was writing. An answer built from something else is dropped.
+    async fn send_if_still_true(
         &self,
         thread: &mut WhatsappThread,
-        reply: &str,
+        contact: &Contact,
+        told: &[PortalVisibleCase],
+        answer: String,
         needs_human: bool,
     ) -> laravel::Result<()> {
+        if sender::current_contact(thread).await?.is_none() {
+            return self.send_ai_reply(thread, String::new()).await;
+        }
+        let is_unchanged = load_cases_told_on_whatsapp(self.firm.id, contact.id).await? == told;
+        let answer = if is_unchanged { answer } else { String::new() };
+        if !has_cases_kept_from_whatsapp(self.firm.id, contact.id).await? {
+            return self.send_ai_reply(thread, answer).await;
+        }
+        // Told of no case, the model would say that the client has none.
+        let answer = if told.is_empty() { "" } else { answer.trim() };
         let note = portal_note(self.firm, needs_human);
-        let body = match reply.trim() {
+        let body = match answer {
             "" => note,
             answer => format!("{answer}\n\n{note}"),
         };
@@ -452,12 +461,15 @@ fn known_client_system_prompt(firm_name: &str, context_text: &str) -> String {
         "Você é o assistente virtual de WhatsApp do escritório {firm_name}. \
          Responda em português brasileiro (pt-BR), de forma cordial, clara e objetiva.\n\
          REGRAS ESTRITAS:\n\
-         1. Responda APENAS com base nos processos visíveis no Portal do Cliente fornecidos abaixo.\n\
+         1. Responda APENAS com base nos dados abaixo. Eles são só uma parte: a lista pode estar incompleta.\n\
          2. NUNCA dê aconselhamento jurídico, NUNCA prometa resultados e NUNCA faça previsões de êxito (Provimento OAB 205/2021).\n\
          3. Informe solicitações de documentos em aberto caso existam no contexto.\n\
          4. Se o cliente pedir atendimento humano, fizer pergunta fora do contexto visível ou você tiver baixa confiança, \
             defina handover=true e confidence=\"low\".\n\
-         5. Não altere nem crie nenhum registro.\n\n{context_text}"
+         5. Não altere nem crie nenhum registro.\n\
+         6. NUNCA informe um total (\"você tem 1 processo\") e NUNCA afirme que não existe outro processo, audiência, \
+            prazo, movimentação ou pedido de documento. Se os dados não respondem à pergunta, diga que você não consegue \
+            confirmar isso por aqui e indique o Portal do Cliente ou uma pessoa da equipe.\n\n{context_text}"
     )
 }
 

@@ -305,3 +305,10 @@ await test('an empty inbox says that WhatsApp is not connected and links to the 
     view = await empty({ connected: true, can_configure: true });
     assert.doesNotMatch(view.container.textContent, /não está conectado/);
 });
+
+await test('a number that left its contact is told above the conversation', async () => {
+    const left = await render({ number_left: true });
+    assert.match(left.container.textContent, /Este número não é mais o de Maria Lima/);
+    const same = await render({ number_left: false });
+    assert.doesNotMatch(same.container.textContent, /não é mais o de/);
+});

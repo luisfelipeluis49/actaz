@@ -55,6 +55,11 @@ impl LegalCase {
         LegalCase::released_to_client(firm_id, contact_id) & LegalCase::confidentiality_level.eq(LEVEL_NORMAL)
     }
 
+    /// Condition for the released cases that [`LegalCase::told_on_whatsapp`] leaves out.
+    pub fn kept_from_whatsapp(firm_id: i64, contact_id: i64) -> Condition {
+        LegalCase::released_to_client(firm_id, contact_id) & LegalCase::confidentiality_level.ne(LEVEL_NORMAL)
+    }
+
     /// The rule of [`LegalCase::told_on_whatsapp`] for an already loaded case, whoever its client is.
     pub fn may_be_told_on_whatsapp(&self) -> bool {
         self.is_released_to_client() && self.text_may_leave()

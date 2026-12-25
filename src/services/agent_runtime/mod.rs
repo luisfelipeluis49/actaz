@@ -17,11 +17,11 @@ pub use crate::services::erp_ai_availability::{
     ERP_AI_SETTINGS_PATH, ErpAiOff, ErpAiOffNotice, erp_ai_off, erp_ai_off_notice, server_ai_off,
 };
 pub use case_context::{
-    CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, load_cases_told_on_whatsapp,
-    resolve_case, resolve_case_for_portal, whatsapp_scope,
+    CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, has_cases_kept_from_whatsapp, list_visible_cases_for_picker,
+    load_cases_told_on_whatsapp, resolve_case, resolve_case_for_portal,
 };
 pub use portal_visible::{
-    PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest, PortalVisibleMovement, WhatsappScope,
+    PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest, PortalVisibleMovement,
 };
 pub use registry::SubagentType;
 pub use rotation::{

@@ -4,6 +4,7 @@ use crate::services::agents::LlmProvider;
 use crate::services::channel_capture;
 use crate::services::whatsapp::WhatsappClient;
 use crate::services::whatsapp::assistant;
+use crate::services::whatsapp::sender::{self, Link, PhoneMatch};
 use laravel::crypt;
 use laravel::db;
 use laravel::model::{create, update};
@@ -11,7 +12,7 @@ use laravel::time::Timestamp;
 use std::sync::Arc;
 
 use super::media;
-use super::receive::{contact_whatsapp_phone, normalize_whatsapp_phone, phone_hash_for_firm, sender_whatsapp_phone};
+use super::receive::{normalize_whatsapp_phone, phone_hash_for_firm};
 use super::{MAX_WEBHOOK_ATTEMPTS, NormalizedWebhookMessage, STUCK_PROCESSING_SECONDS, WINDOW_SECONDS};
 
 fn fold_pt_accents(s: &str) -> String {
@@ -38,54 +39,6 @@ pub fn is_opt_out_keyword(body: &str) -> bool {
         normalized.as_str(),
         "SAIR" | "PARAR" | "STOP" | "CANCELAR" | "DESCADASTRAR"
     )
-}
-
-enum PhoneMatch {
-    None,
-    Single(Box<Contact>),
-    Ambiguous,
-}
-
-/// Finds the contact of a sender, also when the contact has the ninth digit and the number of Meta does not (#519).
-async fn find_contact_by_phone(firm_id: i64, sender: &str) -> laravel::Result<PhoneMatch> {
-    let comparable = sender_whatsapp_phone(sender);
-    if comparable.is_empty() {
-        return Ok(PhoneMatch::None);
-    }
-    let hit_ids = crate::services::contact_match_keys::lookup_db(
-        firm_id,
-        crate::support::blind_index::ContactMatchKind::PhoneWa,
-        &comparable,
-    )
-    .await?;
-    if hit_ids.is_empty() {
-        return Ok(PhoneMatch::None);
-    }
-    let contacts = Contact::query()
-        .filter(
-            Contact::firm_id.eq(firm_id)
-                & Contact::id.is_in(hit_ids)
-                & Contact::anonymized_at.is_null()
-                & Contact::phone.is_not_null(),
-        )
-        .order_by(Contact::id.asc())
-        .get()
-        .await?;
-    let mut matches = Vec::new();
-    for c in contacts {
-        if let Some(p) = c.phone.as_deref()
-            && contact_whatsapp_phone(p) == comparable
-        {
-            matches.push(c);
-            if matches.len() > 1 {
-                return Ok(PhoneMatch::Ambiguous);
-            }
-        }
-    }
-    Ok(match matches.into_iter().next() {
-        Some(c) => PhoneMatch::Single(Box::new(c)),
-        None => PhoneMatch::None,
-    })
 }
 
 /// Reclaims webhook events stuck in `'processing'` for more than 10 minutes.
@@ -304,23 +257,45 @@ fn later(existing: Option<Timestamp>, candidate: Timestamp) -> Timestamp {
     }
 }
 
-/// The thread's known contact, or a unique phone match; the flag is true when the phone is ambiguous.
-async fn match_contact(
-    thread: &WhatsappThread,
-    firm_id: i64,
-    normalized_phone: &str,
-) -> laravel::Result<(Option<Contact>, bool)> {
-    if let Some(cid) = thread.contact_id {
-        let contact = Contact::query()
-            .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(cid) & Contact::anonymized_at.is_null())
-            .first()
-            .await?;
-        return Ok((contact, false));
+/// Who wrote a message.
+struct Writer {
+    contact: Option<Contact>,
+    /// Several contacts have the number.
+    ambiguous: bool,
+    /// The number was the one of this contact. The conversation stays theirs for staff, but nothing in it is for them.
+    left: Option<i64>,
+}
+
+impl Writer {
+    fn contact_id(&self) -> Option<i64> {
+        self.contact.as_ref().map(|contact| contact.id)
     }
-    Ok(match find_contact_by_phone(firm_id, normalized_phone).await? {
-        PhoneMatch::Single(c) => (Some(*c), false),
-        PhoneMatch::Ambiguous => (None, true),
-        PhoneMatch::None => (None, false),
+}
+
+/// The linked contact while the number is theirs, else a unique match of the phone. A number that left its contact is
+/// unknown, whoever has it now: staff decide (`whatsapp::sender`).
+async fn find_writer(thread: &WhatsappThread, normalized_phone: &str) -> laravel::Result<Writer> {
+    let left = match sender::link(thread).await? {
+        Link::Current(contact) => {
+            return Ok(Writer {
+                contact: Some(*contact),
+                ambiguous: false,
+                left: None,
+            });
+        }
+        Link::Left(contact_id) => Some(contact_id),
+        Link::Nobody => None,
+    };
+    let by_phone = sender::find_contact_by_phone(thread.firm_id, normalized_phone).await?;
+    let ambiguous = matches!(by_phone, PhoneMatch::Ambiguous);
+    let contact = match by_phone {
+        PhoneMatch::Single(contact) if left.is_none() => Some(*contact),
+        _ => None,
+    };
+    Ok(Writer {
+        contact,
+        ambiguous,
+        left,
     })
 }
 
@@ -362,7 +337,7 @@ async fn acknowledge_opt_out(
     create!(WhatsappMessage {
         firm_id: firm_id,
         thread_id: thread.id,
-        contact_id: thread.contact_id,
+        contact_id: matched_contact.map(|contact| contact.id),
         wamid: if wamid.is_empty() { None } else { Some(wamid) },
         direction: "outbound".to_string(),
         message_type: "text".to_string(),
@@ -383,11 +358,12 @@ async fn acknowledge_opt_out(
 async fn record_inbound(
     firm_id: i64,
     thread: &mut WhatsappThread,
-    contact_id: Option<i64>,
+    writer: &Writer,
     parsed: &NormalizedWebhookMessage,
     event_ts: Timestamp,
     client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<()> {
+    let contact_id = writer.contact_id();
     let new_window_exp =
         Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
     // A message after the window closed opens a new one, which may get its own fixed answer (#519).
@@ -400,7 +376,7 @@ async fn record_inbound(
         later(thread.last_message_at, event_ts),
     );
     update!(thread {
-        contact_id: contact_id,
+        contact_id: contact_id.or(writer.left),
         window_expires_at: Some(best_window),
         last_inbound_at: Some(best_inbound),
         last_message_at: Some(best_msg),
@@ -427,6 +403,26 @@ async fn opt_out(
     acknowledge_opt_out(firm_id, &thread, contact, client).await
 }
 
+/// Stores the message. The first one after the number left its contact also makes the conversation wait for a person.
+async fn record_from_writer(
+    thread: &mut WhatsappThread,
+    writer: &Writer,
+    parsed: &NormalizedWebhookMessage,
+    event_ts: Timestamp,
+    client: &Arc<dyn WhatsappClient>,
+) -> laravel::Result<()> {
+    let firm_id = thread.firm_id;
+    let is_first_of_stranger = match writer.left {
+        Some(old_contact) => sender::note_left(thread, old_contact, parsed.profile_name.as_deref()).await?,
+        None => false,
+    };
+    record_inbound(firm_id, thread, writer, parsed, event_ts, client).await?;
+    if is_first_of_stranger {
+        assistant::mark_waiting(firm_id, thread).await?;
+    }
+    Ok(())
+}
+
 async fn process_claimed_event(
     firm: &Firm,
     parsed: &NormalizedWebhookMessage,
@@ -439,23 +435,22 @@ async fn process_claimed_event(
     let normalized_phone = normalize_whatsapp_phone(&parsed.from);
 
     let mut thread = find_or_create_thread(firm_id, parsed, &normalized_phone, event_ts).await?;
-    let (matched_contact, ambiguous_phone) = match_contact(&thread, firm_id, &normalized_phone).await?;
-    let contact_id = matched_contact.as_ref().map(|c| c.id);
-    record_inbound(firm_id, &mut thread, contact_id, parsed, event_ts, client).await?;
+    let writer = find_writer(&thread, &normalized_phone).await?;
+    record_from_writer(&mut thread, &writer, parsed, event_ts, client).await?;
 
     if is_opt_out_keyword(&parsed.body) {
-        return opt_out(firm_id, thread, matched_contact.as_ref(), event_ts, client).await;
+        return opt_out(firm_id, thread, writer.contact.as_ref(), event_ts, client).await;
     }
     if thread.is_opted_out() {
         return assistant::flag_post_opt_out_inbound(firm_id, &mut thread).await;
     }
     let now = laravel::now().timestamp();
-    let verified = !ambiguous_phone;
+    let verified = !writer.ambiguous;
     let (wamid, body) = (&parsed.wamid, &parsed.body);
     assistant::handle_inbound(
         firm,
         &mut thread,
-        matched_contact.as_ref(),
+        writer.contact.as_ref(),
         verified,
         wamid,
         body,

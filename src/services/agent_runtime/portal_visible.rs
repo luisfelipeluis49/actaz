@@ -2,14 +2,14 @@
 
 use serde::Serialize;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PortalVisibleMovement {
     pub id: i64,
     pub availability_date: String,
     pub summary: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PortalVisibleDeadline {
     pub id: i64,
     pub title: String,
@@ -19,7 +19,7 @@ pub struct PortalVisibleDeadline {
     pub completed: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PortalVisibleDocumentRequest {
     pub id: i64,
     pub label: String,
@@ -29,7 +29,7 @@ pub struct PortalVisibleDocumentRequest {
     pub status: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PortalVisibleCase {
     pub id: i64,
     pub title: String,
@@ -40,12 +40,4 @@ pub struct PortalVisibleCase {
     pub movements: Vec<PortalVisibleMovement>,
     pub deadlines: Vec<PortalVisibleDeadline>,
     pub open_document_requests: Vec<PortalVisibleDocumentRequest>,
-}
-
-/// Which released cases of a contact WhatsApp may speak about at this moment.
-#[derive(Default)]
-pub struct WhatsappScope {
-    pub told: Vec<i64>,
-    /// The client can open a case in the portal that is not told on WhatsApp. Never which, nor how many.
-    pub keeps_cases_apart: bool,
 }

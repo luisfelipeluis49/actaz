@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { ComponentProps, FormEvent } from 'react';
 
 import { Notice, PageFlash } from '../../../components/adm/AdmUi';
@@ -161,17 +161,31 @@ function ConnectionActions({ firmId, connection, asksMeta }: { firmId: number } 
 
 type StatusProps = { connection: ConnectionProp | null; asksMeta: boolean };
 
+const awaitsRegistration = ({ connection, asksMeta }: StatusProps) =>
+    asksMeta && connection?.status === 'error' && connection.last_error_code === 'number_not_registered';
+
+/** The answer to a PIN when its field is gone: the state of the connection changed meanwhile. */
+function PinError() {
+    const { errors } = usePage<{ errors?: Record<string, string> }>().props;
+    if (!errors?.pin) return null;
+    return (
+        <Notice tone="danger" role="alert" className="mb-4">
+            {errors.pin}
+        </Notice>
+    );
+}
+
 function Connection({ firmId, connection, asksMeta }: { firmId: number } & StatusProps) {
+    const canRegister = awaitsRegistration({ connection, asksMeta });
     return (
         <Section
             title={whatsappText.check.title}
             actions={<ConnectionActions firmId={firmId} connection={connection} asksMeta={asksMeta} />}
             className="max-w-3xl"
         >
+            {!canRegister && <PinError />}
             <ConnectionStatus connection={connection} asksMeta={asksMeta} />
-            {asksMeta && connection?.status === 'error' && connection.last_error_code === 'number_not_registered' && (
-                <RegisterNumber firmId={firmId} connection={connection} />
-            )}
+            {connection && canRegister && <RegisterNumber firmId={firmId} connection={connection} />}
             <ConnectionFormView firmId={firmId} connection={connection} />
         </Section>
     );

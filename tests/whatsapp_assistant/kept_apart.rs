@@ -2,9 +2,7 @@
 
 use app::models::{Contact, Deadline, DocumentRequirement, Firm, LegalCase, Publication, User};
 use app::services::agent_runtime::RuntimeLlmOverride;
-use app::services::agents::{
-    AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider,
-};
+use app::services::agents::LlmProvider;
 use app::services::whatsapp::{FakeWhatsappClient, WhatsappClientOverride};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -16,20 +14,20 @@ use super::{
     enable_firm_ai, seed_case, seed_client, seed_portal_access, seed_user_with_permission, webhook_payload,
 };
 
-const PHONE: &str = "5511966665555";
-const NOTE: &str = "nem tudo pode ser tratado pelo WhatsApp";
-const ANSWER: &str = r#"{"reply":"Seu processo está em andamento.","handover":false,"confidence":"high"}"#;
+pub(super) const PHONE: &str = "5511966665555";
+pub(super) const NOTE: &str = "nem tudo pode ser tratado pelo WhatsApp";
+pub(super) const ANSWER: &str = r#"{"reply":"Seu processo está em andamento.","handover":false,"confidence":"high"}"#;
 
-struct Talk {
-    app: Application,
-    firm: Firm,
-    admin: User,
-    client: Contact,
-    whatsapp: Arc<FakeWhatsappClient>,
+pub(super) struct Talk {
+    pub(super) app: Application,
+    pub(super) firm: Firm,
+    pub(super) admin: User,
+    pub(super) client: Contact,
+    pub(super) whatsapp: Arc<FakeWhatsappClient>,
 }
 
 impl Talk {
-    async fn start(app: Application) -> laravel::Result<Self> {
+    pub(super) async fn start(app: Application) -> laravel::Result<Self> {
         let whatsapp = Arc::new(FakeWhatsappClient::new("verify-secret"));
         app.swap(WhatsappClientOverride(Some(whatsapp.clone())));
         let mut firm = create!(Firm::factory() {}).await?;
@@ -48,7 +46,7 @@ impl Talk {
     }
 
     /// The client writes; returns the prompt of the model and the answer that went out.
-    async fn asks(&self, number: i64, text: &str, reply: &str) -> (String, String) {
+    pub(super) async fn asks(&self, number: i64, text: &str, reply: &str) -> (String, String) {
         let model = Arc::new(ScriptedProvider::new([Ok(completion(reply))]));
         let answer = self.asks_model(number, text, model.clone()).await;
         let requests = model.requests();
@@ -56,7 +54,7 @@ impl Talk {
         (serde_json::to_string(&requests[0]).unwrap(), answer)
     }
 
-    async fn asks_model(&self, number: i64, text: &str, model: Arc<dyn LlmProvider>) -> String {
+    pub(super) async fn asks_model(&self, number: i64, text: &str, model: Arc<dyn LlmProvider>) -> String {
         self.app.swap(RuntimeLlmOverride(Some(model)));
         let now = laravel::now().timestamp().as_second() + number;
         let body = webhook_payload("pn-ka", &format!("wamid.ka{number}"), PHONE, text, now);
@@ -65,7 +63,7 @@ impl Talk {
     }
 
     /// A released case with one of each thing that a client can see, all marked with `mark`.
-    async fn case(&self, mark: &str, level: &str) -> laravel::Result<LegalCase> {
+    pub(super) async fn case(&self, mark: &str, level: &str) -> laravel::Result<LegalCase> {
         let summary = format!("{mark}-resumo");
         let case = seed_case(self.firm.id, self.client.id, &format!("{mark}-titulo"), Some(&summary)).await?;
         let (number, court) = (format!("{mark}-numero"), format!("{mark}-tribunal"));
@@ -131,7 +129,7 @@ impl Talk {
     }
 }
 
-async fn set_level(case_id: i64, level: &str) -> laravel::Result<()> {
+pub(super) async fn set_level(case_id: i64, level: &str) -> laravel::Result<()> {
     laravel::db::query!("UPDATE legal_cases SET confidentiality_level = {level} WHERE id = {case_id}")
         .update()
         .await?;
@@ -240,52 +238,27 @@ async fn a_case_that_became_confidencial_does_not_come_back(app: Application) ->
     Ok(())
 }
 
-/// Answers with what it was told, after the case has got the new state.
-struct SlowModel {
-    case_id: i64,
-    level: &'static str,
-    released: bool,
-}
-
-impl LlmProvider for SlowModel {
-    fn complete<'a>(&'a self, _request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-        Box::pin(async move {
-            laravel::db::query!(
-                "UPDATE legal_cases SET confidentiality_level = {self.level}, portal_enabled = {self.released}
-                 WHERE id = {self.case_id}"
-            )
-            .update()
-            .await
-            .unwrap();
-            Ok(completion(
-                r#"{"reply":"MUDOU-resumo","handover":false,"confidence":"high"}"#,
-            ))
-        })
-    }
-
-    fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-        FakeLlmProvider.embed(request)
-    }
-}
-
+/// The rules are the same for everybody, so they give no hint; they keep the model from saying that nothing else exists.
 #[laravel::test(app = app_with_whatsapp_and_gemini)]
-async fn a_case_that_changes_while_the_model_writes_is_not_sent(app: Application) -> laravel::Result<()> {
+async fn the_prompt_forbids_totals_and_denials_for_every_client(app: Application) -> laravel::Result<()> {
     let talk = Talk::start(app).await?;
-    let case = talk.case("MUDOU", "normal").await?;
-    let change = |level, released| {
-        Arc::new(SlowModel {
-            case_id: case.id,
-            level,
-            released,
-        })
-    };
-    let answer = talk.asks_model(1, "Como está?", change("confidencial", true)).await;
-    assert!(!answer.contains("MUDOU") && answer.contains(NOTE), "{answer}");
+    let (without_cases, _) = talk.asks(1, "Tenho audiência marcada?", ANSWER).await;
+    talk.case("ABERTO", "normal").await?;
+    let (with_a_case, _) = talk.asks(2, "Tenho audiência marcada?", ANSWER).await;
+    talk.case("RESERVADO", "confidencial").await?;
+    let (with_a_hidden_one, _) = talk.asks(3, "Tenho audiência marcada?", ANSWER).await;
 
-    // Withdrawn from the portal too: a person answers.
-    set_level(case.id, "normal").await?;
-    let answer = talk.asks_model(2, "Como está?", change("normal", false)).await;
-    assert!(!answer.contains("MUDOU") && !answer.contains(NOTE), "{answer}");
-    assert!(answer.contains("Uma pessoa da nossa equipe vai responder"), "{answer}");
+    assert_eq!(with_a_case, with_a_hidden_one, "byte for byte");
+    for prompt in [&without_cases, &with_a_case] {
+        for rule in [
+            "pode estar incompleta",
+            "NUNCA informe um total",
+            "outro processo, audiência, prazo, movimentação ou pedido de documento",
+            "Portal do Cliente",
+        ] {
+            assert!(prompt.contains(rule), "{rule}: {prompt}");
+        }
+        assert!(!prompt.contains("Nenhum processo"), "{prompt}");
+    }
     Ok(())
 }

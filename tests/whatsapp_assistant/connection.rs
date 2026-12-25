@@ -16,7 +16,7 @@ use super::{deliver_webhook, seed_user_with_permission, webhook_payload};
 pub(super) const WABA: &str = "100000000000001";
 pub(super) const NUMBER: &str = "200000000000002";
 
-/// Meta's next answer, or `None` for a call that never got one.
+/// Meta's next answer, or `None` for a call that never reached it. The status 0 is a call without an answer in time.
 pub(super) type Answer = Option<(u16, Value)>;
 
 #[derive(Default)]
@@ -35,10 +35,11 @@ impl Meta {
             .unwrap()
             .pop_front()
             .expect("a call that the test did not expect");
-        let Some((status, body)) = answer else {
-            return Err(WhatsappError {
-                kind: WhatsappErrorKind::Transport,
-            });
+        let failed = |kind| Err(WhatsappError { kind });
+        let (status, body) = match answer {
+            None => return failed(WhatsappErrorKind::Transport),
+            Some((0, _)) => return failed(WhatsappErrorKind::Timeout),
+            Some(answer) => answer,
         };
         Ok(TransportResponse {
             status,

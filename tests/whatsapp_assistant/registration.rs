@@ -198,20 +198,39 @@ async fn every_refusal_says_what_to_do_and_keeps_the_field(app: Application) -> 
 async fn an_unconfirmed_registration_is_looked_up(app: Application) -> laravel::Result<()> {
     let (firm, admin) = waiting_firm(&app).await?;
 
-    // Meta fails, and the check does not get through either: the field stays, for the same PIN.
-    let failed = || refusal(500, 133_004, "");
-    answering(&app, [failed(), None, None]);
-    let response = register(&app, &firm, &admin, json!(PIN)).await;
-    assert!(refused_with(&response).contains("com o mesmo"));
-    assert_eq!(state(&firm).await, waiting());
+    // No answer in time, a failure of Meta or an answer without its yes, and the check does not get through either: the
+    // field stays, for the same PIN.
+    let unclear = || {
+        [
+            Some((0, json!(null))),
+            refusal(500, 133_004, ""),
+            Some((200, json!({}))),
+            Some((200, json!({"success": false}))),
+        ]
+    };
+    for answer in unclear() {
+        let meta = answering(&app, [answer, None, None]);
+        let response = register(&app, &firm, &admin, json!(PIN)).await;
+        assert!(refused_with(&response).contains("com o mesmo"));
+        assert_eq!(meta.calls().len(), 3, "the registration, then the check");
+        assert_eq!(state(&firm).await, waiting());
+        assert_eq!(audit_results(&firm).await.pop().as_deref(), Some("unconfirmed"));
+    }
 
-    let mut answers = vec![failed()];
-    answers.extend(accepted());
-    answering(&app, answers);
-    register(&app, &firm, &admin, json!(PIN))
-        .await
-        .assert_redirect_to("/adm/whatsapp");
-    assert_eq!(state(&firm).await, ("connected".to_string(), None));
+    for answer in unclear() {
+        let mut answers = vec![answer];
+        answers.extend(accepted());
+        answering(&app, answers);
+        register(&app, &firm, &admin, json!(PIN))
+            .await
+            .assert_redirect_to("/adm/whatsapp");
+        assert_eq!(state(&firm).await, ("connected".to_string(), None));
+        laravel::db::query!(
+            "UPDATE whatsapp_connections SET status = 'error', last_error_code = 'number_not_registered' WHERE firm_id = {firm.id}"
+        )
+        .update()
+        .await?;
+    }
     Ok(())
 }
 

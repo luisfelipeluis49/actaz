@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import { chatText as text } from '../../i18n/crm-inbox';
 import { whatsappText } from '../../i18n/whatsapp';
 import { Lively, type ThumbTrail } from '../motion';
-import { Avatar, Badge, buttonClasses } from '../ui';
+import { Avatar, Badge, buttonClasses, Notice } from '../ui';
 import { shortMoment } from './dates';
 import { SplitDetail, SplitRow, splitRow } from './SplitView';
 import { Messages } from './WhatsappMessages';
@@ -83,6 +83,7 @@ function ThreadHeader({ thread }: { thread: ThreadItem }) {
                 <OptInBadge thread={thread} />
                 <OptInControl thread={thread} />
             </div>
+            {thread.number_left && <Notice tone="warning">{inbox.numberLeft(display_name)}</Notice>}
         </div>
     );
 }

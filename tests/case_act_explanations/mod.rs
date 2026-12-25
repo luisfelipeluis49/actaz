@@ -3,6 +3,7 @@ mod generation;
 mod guard;
 mod lifecycle;
 mod moved_publication;
+mod whatsapp_send;
 mod workflow;
 
 use std::sync::Arc;

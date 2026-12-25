@@ -58,7 +58,7 @@ pub async fn record_correction(
     let action = RequestAction::new(firm_id, request_id, actor_user_id, expected_revision);
 
     db::transaction(async |tx| {
-        correct_contact_in(tx, firm_id, contact_id, [name, email, phone]).await?;
+        correct_contact_in(tx, (firm_id, contact_id), actor_user_id, [name, email, phone]).await?;
         mark_correction_applied_in(tx, &action, task.id, &req.status).await
     })
     .await?;
@@ -200,8 +200,8 @@ async fn create_correction_task(
 /// logins and sessions of the old one: it may belong to somebody else.
 async fn correct_contact_in(
     tx: &mut Transaction<'_>,
-    firm_id: i64,
-    contact_id: i64,
+    (firm_id, contact_id): (i64, i64),
+    actor_user_id: i64,
     submitted: [Option<&str>; 3],
 ) -> laravel::Result<()> {
     tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR NO KEY UPDATE")
@@ -214,6 +214,18 @@ async fn correct_contact_in(
     update_contact_fields_in(tx, firm_id, contact_id, &changes).await?;
     if changes.email != contact.email {
         portal::end_access_of_old_email_tx(tx, firm_id, contact_id).await?;
+    }
+    if changes.phone != contact.phone {
+        // As the form of the client logs it: a number that staff confirmed for this contact counts no more.
+        record_activity(
+            Some(firm_id),
+            Some(actor_user_id),
+            "contact.updated",
+            Some("Contact"),
+            Some(contact_id),
+            serde_json::json!({ "fields": ["phone"] }),
+        )
+        .await?;
     }
     Ok(())
 }

@@ -15,7 +15,7 @@ use crate::models::{
 use crate::services::criminal_recount;
 
 use super::portal_visible::{
-    PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest, PortalVisibleMovement, WhatsappScope,
+    PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest, PortalVisibleMovement,
 };
 
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
@@ -306,21 +306,18 @@ pub async fn load_cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> larav
     .await
 }
 
-/// Empty without access to the portal: a hint at the portal would give away that a case exists.
-pub async fn whatsapp_scope(firm_id: i64, contact_id: i64) -> laravel::Result<WhatsappScope> {
+/// Whether the client can open a case in the portal that WhatsApp may not tell about. Never which, nor how many. Without
+/// access to the portal the answer is no: a hint at the portal would give away that a case exists.
+pub async fn has_cases_kept_from_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
     let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
     if !access.is_some_and(|access| access.is_login_allowed()) {
-        return Ok(WhatsappScope::default());
+        return Ok(false);
     }
-    let released = LegalCase::query()
-        .filter(LegalCase::released_to_client(firm_id, contact_id))
-        .get()
+    let kept = LegalCase::query()
+        .filter(LegalCase::kept_from_whatsapp(firm_id, contact_id))
+        .count()
         .await?;
-    let (told, apart): (Vec<_>, Vec<_>) = released.into_iter().partition(LegalCase::may_be_told_on_whatsapp);
-    Ok(WhatsappScope {
-        told: told.into_iter().map(|legal_case| legal_case.id).collect(),
-        keeps_cases_apart: !apart.is_empty(),
-    })
+    Ok(kept > 0)
 }
 
 async fn cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {

@@ -5,6 +5,8 @@ mod gateway;
 mod intake;
 mod kept_apart;
 mod known_clients;
+mod meanwhile;
+mod moved_number;
 mod operations;
 mod portal_access;
 mod registration;
