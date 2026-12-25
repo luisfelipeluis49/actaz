@@ -4,6 +4,7 @@ use laravel::db::{self, query};
 use laravel::prelude::*;
 use serde_json::json;
 
+use super::frequent_parties::{self, MarkInput};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 use crate::models::opportunity::{Opportunity, OpportunityPolicy};
@@ -22,6 +23,7 @@ pub fn routes(route: &mut Router) {
     );
     route.post("/erp/crm/funil/oportunidades/{id}/verificacoes-de-conflito", check);
     route.post("/erp/crm/funil/oportunidades/{id}/liberacoes-de-conflito", clear);
+    route.post("/erp/crm/funil/oportunidades/{id}/partes-frequentes", mark_party);
 }
 
 async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
@@ -132,21 +134,37 @@ async fn clear(
     db::transaction(async |tx| clear_tx(tx, &user, firm_id, id, request).await).await
 }
 
-/// Runs inside the transaction: checks the actor and the justification, then clears the conflicts.
-async fn clear_tx(
+async fn mark_party(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MarkInput>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    db::transaction(async |tx| {
+        let opportunity = lock_to_decide(tx, &user, firm_id, id).await?;
+        let screening = crm_conflicts::screen(&opportunity, &user, false).await?;
+        if let Some(message) = frequent_parties::mark(firm_id, &user, &screening.report, &input).await? {
+            return Ok(json_response(StatusCode::CONFLICT, json!({"message": message})));
+        }
+        checked_state(&opportunity, &user).await
+    })
+    .await
+}
+
+/// The opportunity, locked, for a decision that only who may clear its conflicts takes.
+async fn lock_to_decide(
     tx: &mut db::Transaction<'_>,
     user: &User,
     firm_id: i64,
     id: i64,
-    request: Request,
-) -> laravel::Result<Response> {
+) -> laravel::Result<Opportunity> {
     lock_funnel(tx, firm_id).await?;
-    let actor_id = user.id;
     // ADR 0023: firm, membership, opportunity. Reassignment and demotion lock membership before opportunity.
     let member = tx
         .query("SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR SHARE")
         .bind(firm_id)
-        .bind(actor_id)
+        .bind(user.id)
         .scalar::<i64>()
         .await?;
     let opportunity = Opportunity::query()
@@ -158,6 +176,18 @@ async fn clear_tx(
         return Err(laravel::abort(403));
     }
     user.authorize(OpportunityPolicy::clear_conflicts, &opportunity).await?;
+    Ok(opportunity)
+}
+
+/// Runs inside the transaction: checks the actor and the justification, then clears the conflicts.
+async fn clear_tx(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    firm_id: i64,
+    id: i64,
+    request: Request,
+) -> laravel::Result<Response> {
+    let opportunity = lock_to_decide(tx, user, firm_id, id).await?;
     let input: ClearanceInput = request.validate().await?;
     let justification = input.justification.trim();
     if justification.chars().count() < MIN_JUSTIFICATION {

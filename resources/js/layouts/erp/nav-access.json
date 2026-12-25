@@ -281,6 +281,14 @@
     },
     {
         "menu": "sidebar",
+        "label": "Partes frequentes",
+        "href": "/erp/crm/partes-frequentes",
+        "permissions": ["crm.funnel.manage"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
         "label": "Relatórios de conversão",
         "href": "/erp/crm/relatorios",
         "permissions": [],
