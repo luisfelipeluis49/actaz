@@ -2,7 +2,11 @@
 
 use crate::services::pdf::{Document, Html};
 
-const STYLE: &str = "p{text-align:justify}";
+const STYLE: &str = "p{text-align:justify;break-inside:avoid}.long{break-inside:auto}";
+
+/// A paragraph of more characters than this fills four lines or more, so it may go on to the next page. A shorter one is
+/// kept whole: of three lines the engine would leave one alone on the next page.
+const LONG: usize = 270;
 
 /// The title, then one paragraph per line of the text. An empty line stays as a blank line.
 pub fn document(title: &str, text: &str) -> Document {
@@ -12,7 +16,10 @@ pub fn document(title: &str, text: &str) -> Document {
         if line.trim().is_empty() {
             body.markup("<p><br></p>");
         } else {
-            body.markup("<p>").text(line).markup("</p>");
+            let long = line.chars().count() > LONG;
+            body.markup(if long { "<p class=\"long\">" } else { "<p>" })
+                .text(line)
+                .markup("</p>");
         }
     }
     Document {
@@ -37,6 +44,16 @@ mod tests {
             draft.body.as_str(),
             "<h1>Procuração</h1><p>Outorgante: &lt;b&gt;João &amp; Cia&lt;/b&gt;</p><p><br></p>\
              <p>Poderes: </p><p>  a) confessar;</p>"
+        );
+    }
+
+    #[test]
+    fn only_a_long_paragraph_may_go_on_to_the_next_page() {
+        let (short, long) = ("á".repeat(LONG), "á".repeat(LONG + 1));
+        let body = document("t", &format!("{short}\n{long}")).body;
+        assert!(
+            body.as_str()
+                .ends_with(&format!("<p>{short}</p><p class=\"long\">{long}</p>"))
         );
     }
 }

@@ -105,7 +105,7 @@ This keeps the firm and its records, but it also closes an account whose passwor
 
 Invoices and drafts are drawn by the `actaz-pdf` Cloudflare Worker (`deploy/cloudflare-pdf`, [ADR 0088](adr/0088-pdf-engine.md)), deployed as described in [its README](../deploy/cloudflare-pdf/README.md).
 
-**Not ready for production yet.** The Workers Free plan allows 10 ms of CPU per request, and the current engine, lambda-pdf, needs more for larger or concurrent documents. Its replacement, [blood-pdf](https://github.com/luisfelipeluis49/blood-pdf), is in development ([#467](https://github.com/luisfelipeluis49/actaz/issues/467)).
+The Worker draws with [blood-pdf](https://github.com/luisfelipeluis49/blood-pdf). The Workers Free plan allows 10 ms of CPU per request. Measured locally, drafts and invoices of a few pages stay under it and long documents do not ([ADR 0088 section 9](adr/0088-pdf-engine.md)); it is not measured on Cloudflare yet. When a new version of the app changes what it sends to the Worker, deploy the Worker first.
 
 Set on the web server:
 

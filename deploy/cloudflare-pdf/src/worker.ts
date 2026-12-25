@@ -1,9 +1,9 @@
-import { init } from '@pdfs/lambda-pdf/workers';
+import bold from '@pdfs/blood-pdf-fonts/serif-bold.bin';
+import regular from '@pdfs/blood-pdf-fonts/serif.bin';
 
-// @ts-expect-error Wrangler turns this import into a compiled WebAssembly.Module.
-import engine from '../build/engine.wasm';
-import { handle } from './handler.ts';
+import { handle, type Env } from './handler.ts';
 
-init(engine);
+// Wrangler bundles .bin files as bytes. Only these two faces of the package are uploaded.
+const FACES = { regular, bold };
 
-export default { fetch: handle };
+export default { fetch: (request: Request, env: Env) => handle(request, env, FACES) };
