@@ -54,6 +54,7 @@ impl Books {
         self.emit(draft, due_on, "2027-03-01").await
     }
 
+    /// Its settlement.
     async fn pay(&self, number: &str, cents: i64) -> laravel::Result<i64> {
         let title = title_id_for_number(self.firm, number).await?;
         let payment = finance::NewSettlement {
@@ -65,7 +66,10 @@ impl Books {
             created_by: member_id(self.firm, self.admin.id).await?,
             audit_user_id: self.admin.id,
         };
-        finance::settle_title(self.firm, title, payment).await
+        let entry = finance::settle_title(self.firm, title, payment).await?;
+        let settlement =
+            query!("SELECT id FROM finance_title_settlements WHERE firm_id={self.firm} AND entry_id={entry}");
+        Ok(settlement.scalar::<i64>().await?.expect("settlement"))
     }
 
     async fn page(&self, app: &Application, query: &str) -> laravel::inertia::AssertablePage {

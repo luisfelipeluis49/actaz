@@ -264,7 +264,11 @@ fn csv_line(listed: &invoicing::ListedInvoice) -> String {
         crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or("")),
         issued_typed_amount(invoice),
         listed.payment_state.as_deref().unwrap_or_default(),
-        listed.outstanding_cents
+        // Nothing is asked for a draft or a cancelled invoice, which is not the same as nothing left to pay.
+        listed
+            .payment_state
+            .as_ref()
+            .map_or("", |_| listed.outstanding_cents.as_str())
     )
 }
 
