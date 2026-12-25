@@ -20,6 +20,7 @@ use super::replies::{
     claim_hourly_assistant_turn, create_handover_task, deterministic_fallback_message, deterministic_privacy_notice,
     send_assistant_reply,
 };
+use super::waiting::{claim_human_attention, claim_window_answer, mark_waiting, release_window_answer};
 use super::{IntakeAiResponse, IntakeState, KnownClientAiResponse};
 
 const HOURLY_LIMIT_HANDOVER: &str = "Limite horário de mensagens do assistente atingido.";
@@ -159,14 +160,14 @@ impl Inbound<'_> {
             .unwrap_or_default()
     }
 
-    async fn reply(&self, thread: &mut WhatsappThread, body: &str, kind: &str) -> laravel::Result<()> {
-        send_assistant_reply(self.firm.id, thread, body, kind, self.now, self.client).await
+    async fn reply(&self, thread: &mut WhatsappThread, body: &str) -> laravel::Result<()> {
+        send_assistant_reply(self.firm.id, thread, body, "text", "assistant", self.now, self.client).await
     }
 
     async fn send_privacy_notice(&self, thread: &mut WhatsappThread) -> laravel::Result<()> {
         if claim_privacy_notice(self.firm.id, thread).await? {
             let notice = deterministic_privacy_notice(self.firm);
-            self.reply(thread, &notice, "text").await?;
+            self.reply(thread, &notice).await?;
         }
         Ok(())
     }
@@ -193,7 +194,7 @@ impl Inbound<'_> {
         .await
     }
 
-    /// Capture, optional human handover, then the deterministic fallback reply.
+    /// Without an assistant: capture the message, mark the conversation as waiting and answer once per window.
     async fn fallback_flow(
         &self,
         thread: &mut WhatsappThread,
@@ -201,13 +202,27 @@ impl Inbound<'_> {
         handover_reason: Option<&str>,
     ) -> laravel::Result<()> {
         if !self.capture_for_fallback(thread, state).await? {
+            // Over the daily cap: still waiting, but no more notices or answers.
+            claim_human_attention(self.firm.id, thread).await?;
             return Ok(());
         }
         if let Some(reason) = handover_reason {
             create_handover_task(self.firm.id, thread, reason).await?;
         }
-        let fallback = deterministic_fallback_message(self.firm);
-        self.reply(thread, &fallback, "fallback").await
+        mark_waiting(self.firm.id, thread).await?;
+        self.answer_once(thread).await
+    }
+
+    async fn answer_once(&self, thread: &mut WhatsappThread) -> laravel::Result<()> {
+        if !claim_window_answer(self.firm.id, thread.id, self.now).await? {
+            return Ok(());
+        }
+        let body = deterministic_fallback_message(self.firm);
+        let sent = send_assistant_reply(self.firm.id, thread, &body, "fallback", "system", self.now, self.client).await;
+        if sent.is_err() {
+            release_window_answer(self.firm.id, thread.id).await?;
+        }
+        sent
     }
 
     async fn route_tier(&self) -> laravel::Result<Option<ModelTier>> {
@@ -248,11 +263,13 @@ impl Inbound<'_> {
 
     async fn send_ai_reply(&self, thread: &mut WhatsappThread, reply: String) -> laravel::Result<()> {
         let reply = if reply.trim().is_empty() {
+            // The fixed answer says a person will answer, so one has to know.
+            mark_waiting(self.firm.id, thread).await?;
             deterministic_fallback_message(self.firm)
         } else {
             reply
         };
-        self.reply(thread, &reply, "text").await
+        self.reply(thread, &reply).await
     }
 
     async fn known_client_turn(

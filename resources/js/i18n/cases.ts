@@ -79,7 +79,14 @@ export const activityLabels: Record<string, string> = {
     // #204
     'process_monitor.sealed_opt_in_granted': 'Monitoramento externo autorizado',
     'process_monitor.sealed_opt_in_revoked': 'Autorização de monitoramento externo revogada',
+    // #519
+    'document_requirement.created': 'Documento solicitado ao cliente',
+    'document_requirement.validated': 'Documento do cliente validado',
+    'document_requirement.rejected': 'Documento do cliente recusado',
 };
+
+/** The history line of a code; one the screen does not know yet is never shown raw. */
+export const activityLabel = (code: string) => activityLabels[code] ?? 'Outro registro do sistema';
 
 /** Where a sealed case was seen: the constants of `models::sealed_case_view` and the names the handlers pass. */
 export const sealedViewLabels: Record<string, string> = {

@@ -21,6 +21,8 @@ export const siteIdentityText = {
         disabledStatus: 'Opt-in do escritório inativo.',
         confirmed: 'Confirmação de transferência registrada em',
         notConfirmed: 'A confirmação da base de transferência ainda não foi registrada.',
+        missingForPrivacyPage:
+            'Os países de destino e o mecanismo de transferência ainda não foram salvos. A Política de Privacidade do site não os informa até lá.',
         processorTermsLink: 'Termos de processamento de dados do Google',
         destinationLocationsLink: 'Localizações de data centers do Google',
         anpdResolutionLink: 'Resolução CD/ANPD nº 19/2024',
@@ -47,23 +49,18 @@ export const siteIdentityText = {
         autoRunConfirmed: 'Execução automática confirmada em',
     },
     assistantPrivacy: {
-        enabled:
-            'O assistente está habilitado para este site e a configuração da hospedagem permite o envio ao Google.',
-        disabled:
-            'No momento, o assistente não está habilitado para este site e nenhuma mensagem é enviada ao Google. O envio depende do opt-in do administrador, dos dados de transferência completos e da configuração paga da hospedagem.',
+        enabled: 'O assistente está ligado neste site, e as mensagens enviadas a ele são processadas pelo Google.',
+        disabled: 'No momento, o assistente está desligado neste site e nenhuma mensagem é enviada ao Google.',
         content:
-            'Quando ativo, o servidor envia ao Google sua pergunta, as mensagens recentes da conversa e as informações públicas deste site. Dados informados no formulário de contato não são enviados ao assistente.',
-        disclosureLead:
-            'Somente quando a chave de API, a confirmação de serviços pagos da hospedagem e a habilitação deste escritório estiverem ativas, o processamento funciona assim:',
+            'O servidor envia ao Google sua pergunta, as mensagens recentes da conversa e as informações públicas deste site. Dados informados no formulário de contato não são enviados ao assistente.',
+        disclosureLead: 'Quando o assistente está ligado, o processamento funciona assim:',
         processor:
             'O Google atua como operador do conteúdo enviado nos serviços pagos do Gemini. Segundo os termos pagos, o Google não usa perguntas e respostas para melhorar produtos, mas registra o conteúdo por até 55 dias para monitoramento de abuso, segurança e divulgações legais ou regulatórias obrigatórias. Conteúdo sinalizado pode ser analisado por profissionais autorizados.',
         destination:
             'O processamento pode ocorrer fora do Brasil. Os termos não indicam o destino usado por solicitação nem garantem uma região brasileira; permitem processamento ou armazenamento temporário em qualquer país onde o Google ou seus agentes mantenham instalações.',
         destinationConfigured: 'Destinos informados pelo escritório:',
-        destinationMissing: 'Os países de destino ainda não foram configurados pelo escritório.',
         transfer:
             'Mecanismo de transferência informado pelo escritório, conforme o art. 33, II, “b”, da LGPD e os termos de processamento do Google:',
-        transferMissing: 'O mecanismo de transferência ainda não foi configurado pelo escritório.',
         audit: 'A auditoria do escritório guarda somente metadados técnicos da chamada, como provedor, modelo, resultado, uso e identificador da solicitação; não guarda a pergunta ou a resposta.',
         warning:
             'Não cole detalhes de processos, senhas ou credenciais judiciais. Para tratar de uma situação específica, use o botão “Prefiro falar com a equipe”.',

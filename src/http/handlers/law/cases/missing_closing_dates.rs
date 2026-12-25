@@ -46,7 +46,10 @@ pub(super) async fn count_missing_closing_dates(user: &User, firm_id: i64) -> la
     LegalCase::query().filter(undated(user, firm_id)).count().await
 }
 
-pub async fn missing_closing_dates(Authenticated(user): Authenticated<User>) -> laravel::Result<impl IntoResponse> {
+pub async fn missing_closing_dates(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<impl IntoResponse> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
     let firm_id = ctx.firm.id;
@@ -55,8 +58,9 @@ pub async fn missing_closing_dates(Authenticated(user): Authenticated<User>) -> 
         .order_by(LegalCase::id.asc())
         .paginate(PER_PAGE)
         .await?;
-    // The last case of the last page has its date now.
+    // The last case of the last page has its date now, and its message must reach the page before.
     if page.items().is_empty() && page.current_page() > 1 {
+        request.session()?.reflash();
         return Ok(Redirect::to(format!("{LIST}?page={}", page.last_page())).into_response());
     }
     let cases = undated_rows(firm_id, page).await?;

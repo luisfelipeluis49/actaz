@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use std::sync::Arc;
 
 use super::MAX_ASSISTANT_TURNS_PER_HOUR;
+use super::waiting::mark_waiting;
 
 pub fn deterministic_privacy_notice(firm: &Firm) -> String {
     let contact_hint = firm
@@ -48,35 +49,25 @@ pub(super) async fn claim_hourly_assistant_turn(
     Ok(count.is_some())
 }
 
+/// The one fixed answer when no assistant replies: the message arrived and a person will answer (#519).
+/// It keeps the address for requests about personal data, which have their own path.
 pub fn deterministic_fallback_message(firm: &Firm) -> String {
-    let contact_hint = firm
-        .public_site_identity
-        .as_ref()
-        .and_then(|id| {
-            id.revocation_phone
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(|p| format!("pelo telefone {p}"))
-                .or_else(|| {
-                    id.revocation_email
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .map(|e| format!("pelo e-mail {e}"))
-                })
-        })
-        .or_else(|| {
-            firm.whatsapp_number
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(|w| format!("pelo número {w}"))
-        })
-        .unwrap_or_else(|| "com nossa equipe de atendimento".to_string());
-
-    format!(
-        "Olá! Recebemos sua mensagem em {}. No momento nosso atendimento automático está indisponível. \
-         Por favor, entre em contato {contact_hint} para falar com um advogado da equipe.",
+    let received = format!(
+        "Olá! Recebemos sua mensagem em {}. Uma pessoa da nossa equipe vai responder por aqui.",
         firm.name
-    )
+    );
+    match privacy_channel(firm) {
+        Some(channel) => format!("{received} Para pedidos sobre seus dados pessoais, {channel}."),
+        None => received,
+    }
+}
+
+fn privacy_channel(firm: &Firm) -> Option<String> {
+    let identity = firm.public_site_identity.as_ref()?;
+    let filled = |value: &Option<String>| value.clone().filter(|text| !text.trim().is_empty());
+    filled(&identity.revocation_email)
+        .map(|email| format!("escreva para {email}"))
+        .or_else(|| filled(&identity.revocation_phone).map(|phone| format!("ligue para {phone}")))
 }
 
 pub(super) async fn send_assistant_reply(
@@ -84,15 +75,14 @@ pub(super) async fn send_assistant_reply(
     thread: &mut WhatsappThread,
     body: &str,
     message_type: &str,
+    sender_kind: &str,
     now: Timestamp,
     client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<()> {
     if thread.is_opted_out() || !thread.is_window_open(now) {
         return Ok(());
     }
-    let to_phone = thread.phone_encrypted.as_str().to_string();
-    let wamid = client.send_text(&to_phone, body).await?;
-    let window_expires_at = thread.window_expires_at;
+    let wamid = client.send_text(thread.phone_encrypted.as_str(), body).await?;
 
     create!(WhatsappMessage {
         firm_id: firm_id,
@@ -101,11 +91,11 @@ pub(super) async fn send_assistant_reply(
         wamid: if wamid.is_empty() { None } else { Some(wamid) },
         direction: "outbound".to_string(),
         message_type: message_type.to_string(),
-        sender_kind: "assistant".to_string(),
+        sender_kind: sender_kind.to_string(),
         sender_user_id: None,
         body_encrypted: body.to_string(),
         template_name: None,
-        window_expires_at: window_expires_at,
+        window_expires_at: thread.window_expires_at,
         event_timestamp: now,
         delivery_status: "sent".to_string(),
         error_code: None,
@@ -120,29 +110,12 @@ pub(super) async fn send_assistant_reply(
     Ok(())
 }
 
-/// Sets `needs_human_attention` on the thread; `false` when it was already set (task exists).
-async fn claim_human_attention(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<bool> {
-    if thread.needs_human_attention {
-        return Ok(false);
-    }
-    let claimed = laravel::db::query!(
-        "UPDATE whatsapp_threads
-         SET needs_human_attention = true, updated_at = now()
-         WHERE firm_id = {firm_id} AND id = {thread.id} AND needs_human_attention = false
-         RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?;
-    thread.needs_human_attention = true;
-    Ok(claimed.is_some())
-}
-
 pub(super) async fn create_handover_task(
     firm_id: i64,
     thread: &mut WhatsappThread,
     reason: &str,
 ) -> laravel::Result<()> {
-    if !claim_human_attention(firm_id, thread).await? {
+    if !mark_waiting(firm_id, thread).await? {
         return Ok(());
     }
 
