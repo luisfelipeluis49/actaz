@@ -124,7 +124,11 @@ async fn media_download_enforces_vault_policy_logs_confidential_and_scrubs_unlin
 
     app.get(&url).acting_as(&wa_only).await.assert_status(403);
     app.get(&url).acting_as(&collab_with_wa).await.assert_status(404);
-    app.get(&url).acting_as(&admin).await.assert_ok();
+    app.get(&url)
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_download("WhatsApp - sigilo.png");
 
     let conf_logs = ConfidentialAccessLog::query()
         .filter(

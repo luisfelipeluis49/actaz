@@ -1,9 +1,9 @@
-use laravel::crypt::Encrypted;
+use laravel::db;
 use laravel::db::FromRow;
-use laravel::{crypt, db};
 use serde::Serialize;
 
 use super::Summary;
+use crate::support::key_rotation::rotate_column;
 
 pub async fn summary(firm_id: i64, account_id: i64, from: &str, until: &str) -> laravel::Result<Summary> {
     db::query!(
@@ -79,24 +79,13 @@ pub async fn rotate_memos() -> laravel::Result<u64> {
         tx.query("SET LOCAL actaz.bank_statement_memo_rotation = 'on'")
             .statement()
             .await?;
-        let rows = tx
-            .query("SELECT firm_id, id, memo_encrypted FROM bank_statement_lines ORDER BY firm_id, id FOR UPDATE")
-            .select_as::<(i64, i64, Encrypted<String>)>()
-            .await?;
-        let mut count = 0;
-        for (firm_id, line_id, memo) in rows {
-            if memo.uses_previous_key() {
-                let encrypted = crypt::encrypt_string(memo.as_str())?;
-                tx.query("UPDATE bank_statement_lines SET memo_encrypted = $1 WHERE firm_id = $2 AND id = $3")
-                    .bind(encrypted)
-                    .bind(firm_id)
-                    .bind(line_id)
-                    .update()
-                    .await?;
-                count += 1;
-            }
-        }
-        Ok(count)
+        rotate_column(
+            tx,
+            "bank_statement_lines",
+            "SELECT id, firm_id, memo_encrypted FROM bank_statement_lines ORDER BY firm_id, id FOR UPDATE",
+            "UPDATE bank_statement_lines SET memo_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
     })
     .await
 }

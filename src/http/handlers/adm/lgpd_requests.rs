@@ -1,4 +1,7 @@
+mod interim;
 mod view;
+
+pub use interim::send_interim_response;
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, FromRow};
@@ -10,6 +13,8 @@ use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestPolicy, User};
+use crate::services::lgpd_requests::deletion::DecisionTexts;
+use crate::services::lgpd_requests::deletion::duties;
 use crate::services::{lgpd_requests, retention};
 
 const ADM_LGPD_PATH: &str = "/adm/lgpd";
@@ -26,6 +31,7 @@ struct RequestListRow {
     status: String,
     export_status: Option<String>,
     is_overdue: bool,
+    awaits_answer: bool,
     simplified_replied_at: Option<i64>,
     revision: i64,
 }
@@ -98,6 +104,7 @@ pub struct DeletionDecisionInput {
     pub status: String,
     pub reason: Option<String>,
     pub response_text: Option<String>,
+    pub alone_reason: Option<String>,
 }
 
 #[laravel::input]
@@ -125,23 +132,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     user.authorize(DataSubjectRequestPolicy::view_any, ctx.firm.id).await?;
 
     let today = retention::today()?;
-    let requests = db::query!(
-        "SELECT r.id, r.contact_id, c.name AS contact_name, r.request_type, r.channel,
-                r.received_on, r.due_on, r.status, r.export_status,
-                (r.due_on < {today} AND r.status IN ('recebida', 'identidade_pendente', 'em_analise')) AS is_overdue,
-                EXTRACT(EPOCH FROM r.simplified_replied_at)::bigint AS simplified_replied_at,
-                r.revision
-         FROM data_subject_requests r
-         LEFT JOIN contacts c ON c.firm_id = r.firm_id AND c.id = r.contact_id
-         WHERE r.firm_id = {ctx.firm.id}
-         ORDER BY
-            CASE WHEN r.status IN ('recebida', 'identidade_pendente', 'em_analise') THEN 0 ELSE 1 END,
-            r.due_on ASC,
-            r.id DESC"
-    )
-    .select_as::<RequestListRow>()
-    .await?;
-
+    let requests = load_request_rows(ctx.firm.id, today).await?;
     let contacts = load_contact_options(ctx.firm.id).await?;
 
     Ok(inertia::render(
@@ -156,6 +147,36 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Open requests first, by date. One that is decided but not answered is still open: the person has heard nothing.
+async fn load_request_rows(firm_id: i64, today: Date) -> laravel::Result<Vec<RequestListRow>> {
+    let requests = db::query!(
+        "SELECT r.id, r.contact_id, c.name AS contact_name, r.request_type, r.channel,
+                r.received_on, r.due_on, r.status, r.export_status,
+                (r.due_on < {today} AND pending.is_pending) AS is_overdue, pending.awaits_answer,
+                EXTRACT(EPOCH FROM r.simplified_replied_at)::bigint AS simplified_replied_at,
+                r.revision
+         FROM data_subject_requests r
+         LEFT JOIN contacts c ON c.firm_id = r.firm_id AND c.id = r.contact_id
+         CROSS JOIN LATERAL (
+            SELECT r.request_type IN ('eliminacao', 'anonimizacao_bloqueio_eliminacao')
+                AND r.status IN ('atendida', 'negada_parcial', 'negada')
+                AND r.response_sent_at IS NULL AND r.pseudonymized_at IS NULL AS awaits_answer
+         ) answer
+         CROSS JOIN LATERAL (
+            SELECT answer.awaits_answer,
+                answer.awaits_answer OR r.status IN ('recebida', 'identidade_pendente', 'em_analise') AS is_pending
+         ) pending
+         WHERE r.firm_id = {firm_id}
+         ORDER BY
+            CASE WHEN pending.is_pending THEN 0 ELSE 1 END,
+            r.due_on ASC,
+            r.id DESC"
+    )
+    .select_as::<RequestListRow>()
+    .await?;
+    Ok(requests)
 }
 
 async fn load_contact_options(firm_id: i64) -> laravel::Result<Vec<ContactOption>> {
@@ -230,12 +251,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         None
     };
 
-    let request_view = view::request_view(
-        &req,
-        deletion_preview.as_ref(),
-        req.due_on < today && req.is_open(),
-        req.created_by_user_id != Some(user.id),
-    );
+    let decider = duties::decider(ctx.firm.id, user.id, req.created_by_user_id).await?;
+    let request_view = view::request_view(&req, deletion_preview.as_ref(), today, decider);
     let restricted_records = view::restricted_records(&req).await?;
 
     Ok(inertia::render(
@@ -383,8 +400,11 @@ pub async fn decide_deletion(
         user.id,
         input.expected_revision,
         &input.status,
-        input.reason.as_deref().unwrap_or(""),
-        input.response_text.as_deref(),
+        DecisionTexts {
+            reason: input.reason.as_deref().unwrap_or(""),
+            response_text: input.response_text.as_deref(),
+            alone_reason: input.alone_reason.as_deref(),
+        },
     )
     .await?;
 

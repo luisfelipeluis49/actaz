@@ -5,6 +5,7 @@ use laravel::time::civil;
 use serde::Serialize;
 
 use crate::models::funnel_stage::FunnelStage;
+use crate::support::pseudonym::readable_name;
 
 pub const BOARD: &str = "/erp/crm/funil";
 
@@ -71,6 +72,14 @@ fn card_selections() -> [db::Selection; 4] {
 }
 
 pub async fn board_cards(firm_id: i64) -> laravel::Result<Vec<Card>> {
+    let mut cards = card_rows(firm_id).await?;
+    for card in &mut cards {
+        card.responsible_name = card.responsible_name.as_deref().map(readable_name);
+    }
+    Ok(cards)
+}
+
+async fn card_rows(firm_id: i64) -> laravel::Result<Vec<Card>> {
     db::table("opportunities as opportunity")
         .join(
             "contacts as contact",

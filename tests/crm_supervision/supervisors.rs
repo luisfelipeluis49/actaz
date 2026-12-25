@@ -43,6 +43,32 @@ async fn supervisor_deactivation_clears_assistant_and_supervisor(app: Applicatio
     Ok(())
 }
 
+/// A won opportunity keeps its lawyer, but nobody assists for somebody who has left (#519).
+#[laravel::test]
+async fn a_closed_opportunity_keeps_the_lawyer_and_loses_the_assistant(app: Application) -> laravel::Result<()> {
+    let demo = demo().await?;
+    let (_, id) = opportunity(&app, &demo).await?;
+    assign(&app, &demo, id).await;
+    let firm_id = demo.firm.id;
+    db::query!(
+        "UPDATE opportunities SET status = 'won', won_at = now(), stage_id =
+            (SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'won' ORDER BY position LIMIT 1)
+         WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .update()
+    .await?;
+    db::query!("UPDATE firm_user SET active = false WHERE firm_id = {firm_id} AND id = {demo.supervisor_id}")
+        .update()
+        .await?;
+    assert_supervision_cleared(&app, &demo, id).await;
+    app.assert_database_has(
+        "opportunities",
+        json!({"firm_id": firm_id, "id": id, "responsible_member_id": demo.supervisor_id}),
+    )
+    .await;
+    Ok(())
+}
+
 #[laravel::test]
 async fn supervisor_profile_change_and_removal_clear_supervision(app: Application) -> laravel::Result<()> {
     let demo = demo().await?;

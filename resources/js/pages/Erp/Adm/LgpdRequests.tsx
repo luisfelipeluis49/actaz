@@ -31,6 +31,7 @@ interface RequestRow {
     status: string;
     export_status: string | null;
     is_overdue: boolean;
+    awaits_answer: boolean;
     simplified_replied_at: number | null;
     revision: number;
 }
@@ -148,7 +149,10 @@ function RequestTableRow({ req }: { req: RequestRow }) {
                 </div>
             </TableCell>
             <TableCell>
-                <Badge>{lgpdText.statuses[req.status] ?? req.status}</Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Badge>{lgpdText.statuses[req.status] ?? req.status}</Badge>
+                    {req.awaits_answer && <Badge tone="warning">{lgpdText.answerMissing.badge}</Badge>}
+                </div>
             </TableCell>
             <TableCell className="text-right">
                 <Link href={`/adm/lgpd/${req.id}`} className={textLink}>

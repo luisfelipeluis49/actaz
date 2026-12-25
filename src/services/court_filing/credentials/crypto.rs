@@ -7,8 +7,9 @@ pub use crate::services::certificates::envelope::{decrypt_field, encrypt_field, 
 pub use crate::services::certificates::secret::{SecretBytes, SecretKey32, wipe_bytes};
 
 use crate::services::certificates::envelope::{
-    unwrap_dek_for_domain, wrap_dek_for_domain, wrap_dek_with_app_key_for_domain,
+    try_unwrap_dek_for_domain, unwrap_dek_for_domain, wrap_dek_for_domain, wrap_dek_with_app_key_for_domain,
 };
+use crate::support::key_rotation;
 
 const KEK_DOMAIN: &[u8] = b"actaz.filing-cred.kek.v1\0";
 
@@ -49,6 +50,19 @@ pub fn unwrap_dek(
 ) -> laravel::Result<(SecretKey32, bool)> {
     let bind = aad(firm_id, credential_id, user_id, PURPOSE_WRAPPED_DEK);
     unwrap_dek_for_domain(KEK_DOMAIN, &bind, wrapped)
+}
+
+/// The DEK wrapped under the current key when a previous one opened it. `None` when it is current, and when no key
+/// opens it: that one is counted as skipped (`sealed:rotate-keys`).
+pub fn rewrap_dek(firm_id: i64, credential_id: i64, user_id: i64, wrapped: &str) -> laravel::Result<Option<String>> {
+    let bind = aad(firm_id, credential_id, user_id, PURPOSE_WRAPPED_DEK);
+    let Some((dek, used_previous)) = try_unwrap_dek_for_domain(KEK_DOMAIN, &bind, wrapped)? else {
+        key_rotation::skip("filing_credentials", credential_id)?;
+        return Ok(None);
+    };
+    used_previous
+        .then(|| wrap_dek_for_domain(KEK_DOMAIN, &bind, &dek))
+        .transpose()
 }
 
 #[cfg(test)]

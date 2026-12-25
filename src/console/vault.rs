@@ -9,25 +9,32 @@ use laravel::stream::TryStreamExt;
 use crate::config::filesystems::VAULT_DISK;
 pub use crate::services::filing_proofs::migration::migrate_one;
 
-/// Idempotently move existing filing-proof objects into encrypted Vault storage.
+/// Idempotently move existing filing-proof objects into encrypted Vault storage. A proof that cannot be moved keeps its
+/// old file, is named, and does not hold back the others; the command then ends with exit code 1.
 #[command("vault:migrate-filing-proofs")]
-pub async fn migrate_filing_proofs(console: &mut Console) -> laravel::Result<()> {
+pub async fn migrate_filing_proofs(console: &mut Console) -> laravel::Result<u8> {
     let proofs = db::query!("SELECT firm_id,id FROM filing_proofs WHERE erased_at IS NULL ORDER BY firm_id,id")
         .select_as::<(i64, i64)>()
         .await?;
     let mut moved = 0;
     let mut already_moved = 0;
+    let mut failed = 0;
     for (firm_id, proof_id) in proofs {
-        if migrate_one(firm_id, proof_id).await? {
-            moved += 1;
-        } else {
-            already_moved += 1;
+        match migrate_one(firm_id, proof_id).await {
+            Ok(true) => moved += 1,
+            Ok(false) => already_moved += 1,
+            Err(error) => {
+                failed += 1;
+                console.error(format!(
+                    "Comprovante {proof_id} do escritório {firm_id} não foi movido: {error}"
+                ));
+            }
         }
     }
     console.success(format!(
-        "{moved} comprovantes movidos; {already_moved} já estavam no Cofre."
+        "{moved} comprovantes movidos; {already_moved} já estavam no Cofre; {failed} não foram movidos."
     ));
-    Ok(())
+    Ok(u8::from(failed > 0))
 }
 
 /// Removes old encrypted objects left behind when a process failed between object write and database commit.

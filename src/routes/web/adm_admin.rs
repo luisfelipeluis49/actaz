@@ -132,6 +132,10 @@ fn lgpd_data_subject(route: &mut Router) {
 
 fn adm_admin_routes_5(route: &mut Router) {
     route.post("/adm/lgpd/{id}/resposta", adm::lgpd_requests::send_response);
+    route.post(
+        "/adm/lgpd/{id}/resposta-provisoria",
+        adm::lgpd_requests::send_interim_response,
+    );
     // Confidentiality & LGPD controls (#74)
     route.get("/adm/acesso-emergencial", law::break_glass::index);
     route.post("/adm/acesso-emergencial/{id}/aprovar", law::break_glass::approve);

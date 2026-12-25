@@ -22,6 +22,13 @@ pub async fn migrate_one(firm_id: i64, proof_id: i64) -> laravel::Result<bool> {
     Ok(true)
 }
 
+/// Whether the old file still opens and is the one that was stored. A record that cannot be read is an error, not a loss.
+pub async fn can_be_moved(proof_id: i64) -> laravel::Result<bool> {
+    let proof = FilingProof::find_or_fail(proof_id).await?;
+    let contents = proof.contents().await;
+    Ok(contents.is_ok_and(|bytes| verify_proof(&proof, &bytes).is_ok()))
+}
+
 /// Locks the proof row and moves it; returns whether the old object still needs cleanup.
 async fn migrate_locked(tx: &mut db::Transaction<'_>, firm_id: i64, proof_id: i64) -> laravel::Result<bool> {
     let proof = tx

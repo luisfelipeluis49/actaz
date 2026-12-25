@@ -1,9 +1,9 @@
-use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 
 use super::{enable_crm_erasure_in, restore_crm_erasure_in};
 use crate::services::{retention, vault};
+use crate::support::key_rotation::{rewrap, rotate_column};
 
 async fn enable_key_rotation_in(tx: &mut Transaction<'_>) -> laravel::Result<String> {
     let previous = tx
@@ -29,15 +29,10 @@ async fn restore_key_rotation_in(tx: &mut Transaction<'_>, previous: &str) -> la
 #[derive(FromRow)]
 struct RequestRotationRow {
     id: i64,
-    identity_verification_method_encrypted: Option<Encrypted<String>>,
-    decision_reason_encrypted: Option<Encrypted<String>>,
-    response_text_encrypted: Option<Encrypted<String>>,
-}
-
-#[derive(FromRow)]
-struct EventRotationRow {
-    id: i64,
-    summary_encrypted: Option<Encrypted<String>>,
+    identity_verification_method_encrypted: Option<String>,
+    decision_reason_encrypted: Option<String>,
+    response_text_encrypted: Option<String>,
+    interim_response_encrypted: Option<String>,
 }
 
 /// Re-wraps all encrypted columns on `data_subject_requests` and `data_subject_request_events` (`sealed:rotate-keys`).
@@ -50,98 +45,57 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 async fn rotate_request_rows() -> laravel::Result<u64> {
     let mut rotated = 0_u64;
     let requests = db::query!(
-        "SELECT id, identity_verification_method_encrypted, decision_reason_encrypted, response_text_encrypted
+        "SELECT id, identity_verification_method_encrypted, decision_reason_encrypted, response_text_encrypted,
+                interim_response_encrypted
          FROM data_subject_requests ORDER BY id"
     )
     .select_as::<RequestRotationRow>()
     .await?;
 
     for row in requests {
-        if !request_row_is_stale(&row) {
-            continue;
-        }
-        rewrap_request_row(&row).await?;
-        rotated += 1;
+        rotated += u64::from(rewrap_request_row(&row).await?);
     }
     Ok(rotated)
 }
 
-fn request_row_is_stale(row: &RequestRotationRow) -> bool {
-    row.identity_verification_method_encrypted
-        .as_ref()
-        .is_some_and(Encrypted::uses_previous_key)
-        || row
-            .decision_reason_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key)
-        || row
-            .response_text_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key)
-}
-
-async fn rewrap_request_row(row: &RequestRotationRow) -> laravel::Result<()> {
-    let method = row
-        .identity_verification_method_encrypted
-        .as_deref()
-        .map(|v| crypt::encrypt_string(v))
-        .transpose()?;
-    let reason = row
-        .decision_reason_encrypted
-        .as_deref()
-        .map(|v| crypt::encrypt_string(v))
-        .transpose()?;
-    let response = row
-        .response_text_encrypted
-        .as_deref()
-        .map(|v| crypt::encrypt_string(v))
-        .transpose()?;
+async fn rewrap_request_row(row: &RequestRotationRow) -> laravel::Result<bool> {
+    const TABLE: &str = "data_subject_requests";
+    let method = rewrap(TABLE, row.id, row.identity_verification_method_encrypted.as_deref())?;
+    let reason = rewrap(TABLE, row.id, row.decision_reason_encrypted.as_deref())?;
+    let response = rewrap(TABLE, row.id, row.response_text_encrypted.as_deref())?;
+    let interim = rewrap(TABLE, row.id, row.interim_response_encrypted.as_deref())?;
+    if [&method, &reason, &response, &interim].into_iter().all(Option::is_none) {
+        return Ok(false);
+    }
     db::query!(
         "UPDATE data_subject_requests
-         SET identity_verification_method_encrypted = {method},
-             decision_reason_encrypted = {reason},
-             response_text_encrypted = {response}
+         SET identity_verification_method_encrypted = COALESCE({method}, identity_verification_method_encrypted),
+             decision_reason_encrypted = COALESCE({reason}, decision_reason_encrypted),
+             response_text_encrypted = COALESCE({response}, response_text_encrypted),
+             interim_response_encrypted = COALESCE({interim}, interim_response_encrypted)
          WHERE id = {row.id}"
     )
     .update()
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 /// Re-wraps stale event summaries in one transaction; returns how many were rewritten.
 async fn rotate_event_summaries() -> laravel::Result<u64> {
-    let events = db::query!(
-        "SELECT id, summary_encrypted FROM data_subject_request_events
-         WHERE summary_encrypted IS NOT NULL ORDER BY id"
-    )
-    .select_as::<EventRotationRow>()
-    .await?;
-
-    let mut stale_events = Vec::new();
-    for ev in events {
-        if let Some(summary) = ev.summary_encrypted
-            && summary.uses_previous_key()
-        {
-            stale_events.push((ev.id, crypt::encrypt_string(summary.as_str())?));
-        }
-    }
-
-    let count = stale_events.len() as u64;
-    if !stale_events.is_empty() {
-        db::transaction(async |tx| {
-            let previous = enable_key_rotation_in(tx).await?;
-            for (id, summary) in stale_events {
-                tx.query("UPDATE data_subject_request_events SET summary_encrypted = $1 WHERE id = $2")
-                    .bind(summary)
-                    .bind(id)
-                    .update()
-                    .await?;
-            }
-            restore_key_rotation_in(tx, &previous).await
-        })
+    db::transaction(async |tx| {
+        let previous = enable_key_rotation_in(tx).await?;
+        let rotated = rotate_column(
+            tx,
+            "data_subject_request_events",
+            "SELECT id, firm_id, summary_encrypted FROM data_subject_request_events
+             WHERE summary_encrypted IS NOT NULL ORDER BY id",
+            "UPDATE data_subject_request_events SET summary_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
         .await?;
-    }
-    Ok(count)
+        restore_key_rotation_in(tx, &previous).await?;
+        Ok(rotated)
+    })
+    .await
 }
 
 #[derive(FromRow)]
@@ -210,6 +164,7 @@ async fn pseudonymize_old_requests(today: Date) -> laravel::Result<u64> {
                      identity_verification_method_encrypted = NULL,
                      decision_reason_encrypted = NULL,
                      response_text_encrypted = NULL,
+                     interim_response_encrypted = NULL,
                      pseudonymized_at = COALESCE(pseudonymized_at, now()),
                      updated_at = now()
                  WHERE pseudonymized_at IS NULL

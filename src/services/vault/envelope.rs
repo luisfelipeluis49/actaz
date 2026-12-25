@@ -20,11 +20,13 @@ pub(super) fn wrap_data_key(firm_id: i64, id: i64, data_key: &[u8; 32]) -> larav
 }
 
 pub(super) fn unwrap_data_key(firm_id: i64, id: i64, envelope: &str) -> laravel::Result<[u8; 32]> {
-    unwrap_data_key_with_key_id(firm_id, id, envelope).map(|(key, _)| key)
+    try_unwrap_data_key(firm_id, id, envelope)?
+        .map(|(key, _)| key)
+        .ok_or_else(|| laravel::abort(500))
 }
 
-pub(super) fn unwrap_data_key_with_key_id(firm_id: i64, id: i64, envelope: &str) -> laravel::Result<([u8; 32], bool)> {
-    let encrypted = decode_database_envelope(envelope)?;
+/// The data key, and whether a previous key opened it. `None` when no key of the application does.
+pub(super) fn try_unwrap_data_key(firm_id: i64, id: i64, envelope: &str) -> laravel::Result<Option<([u8; 32], bool)>> {
     let aad = associated_data(firm_id, id, b"wrapped-key");
     let config = laravel::config();
     let mut app_keys = Vec::with_capacity(config.app.previous_keys.len() + 1);
@@ -34,14 +36,17 @@ pub(super) fn unwrap_data_key_with_key_id(firm_id: i64, id: i64, envelope: &str)
         let previous = laravel::crypt::Encrypter::new(key.as_bytes(), laravel::crypt::Cipher::Aes256Gcm)?;
         app_keys.push((derive_app_key(previous.key()), true));
     }
+    let Ok(encrypted) = decode_database_envelope(envelope) else {
+        return Ok(None);
+    };
     for (key, previous) in app_keys {
         if let Some(plaintext) = try_decrypt_envelope(&key, &aad, &encrypted)
             && let Ok(data_key) = <[u8; 32]>::try_from(plaintext)
         {
-            return Ok((data_key, previous));
+            return Ok(Some((data_key, previous)));
         }
     }
-    Err(laravel::abort(500))
+    Ok(None)
 }
 
 fn derive_app_key(key: &[u8]) -> [u8; 32] {

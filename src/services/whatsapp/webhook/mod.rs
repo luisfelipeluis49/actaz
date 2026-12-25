@@ -2,6 +2,7 @@ mod media;
 mod process;
 mod receive;
 
+pub use media::UNNAMED_MEDIA_TITLE;
 pub use process::{
     claim_event_by_id, claim_next_queued_event, is_opt_out_keyword, process_pending_for_firm, reclaim_stuck_events,
 };

@@ -70,13 +70,22 @@ pub fn wrap_dek_with_app_key_for_domain(
 /// Unwraps a DEK using `APP_KEY` or `APP_PREVIOUS_KEYS` under `kek_domain`.
 /// Returns `(dek, used_previous_key)` so `sealed:rotate-keys` can re-wrap stale DEKs.
 pub fn unwrap_dek_for_domain(kek_domain: &[u8], aad: &[u8], wrapped: &str) -> laravel::Result<(SecretKey32, bool)> {
-    let encrypted = decode_wrapped_dek(wrapped)?;
-    for (kek, is_previous) in configured_keks(kek_domain)? {
-        if let Some(key) = try_unwrap_with_kek(&kek, aad, &encrypted) {
-            return Ok((key, is_previous));
-        }
-    }
-    Err(laravel::abort(500))
+    try_unwrap_dek_for_domain(kek_domain, aad, wrapped)?.ok_or_else(|| laravel::abort(500))
+}
+
+/// [`unwrap_dek_for_domain`] that answers `None` for a DEK that no key opens, for the key rotation to skip.
+pub fn try_unwrap_dek_for_domain(
+    kek_domain: &[u8],
+    aad: &[u8],
+    wrapped: &str,
+) -> laravel::Result<Option<(SecretKey32, bool)>> {
+    let keks = configured_keks(kek_domain)?;
+    let Some(encrypted) = decode_wrapped_dek(wrapped) else {
+        return Ok(None);
+    };
+    Ok(keks
+        .into_iter()
+        .find_map(|(kek, is_previous)| try_unwrap_with_kek(&kek, aad, &encrypted).map(|dek| (dek, is_previous))))
 }
 
 fn try_unwrap_with_kek(kek: &SecretKey32, aad: &[u8], encrypted: &[u8]) -> Option<SecretKey32> {
@@ -105,13 +114,9 @@ fn derive_kek(kek_domain: &[u8], app_key: &[u8]) -> SecretKey32 {
     SecretKey32::new(hash.finalize().into())
 }
 
-fn decode_wrapped_dek(wrapped: &str) -> laravel::Result<Vec<u8>> {
-    let encoded = wrapped
-        .strip_prefix(WRAPPED_DEK_PREFIX)
-        .ok_or_else(|| laravel::abort(500))?;
-    base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|_| laravel::abort(500))
+fn decode_wrapped_dek(wrapped: &str) -> Option<Vec<u8>> {
+    let encoded = wrapped.strip_prefix(WRAPPED_DEK_PREFIX)?;
+    base64::engine::general_purpose::STANDARD.decode(encoded).ok()
 }
 
 fn try_decrypt_envelope(key: &[u8; 32], aad: &[u8], envelope: &[u8]) -> Option<Vec<u8>> {

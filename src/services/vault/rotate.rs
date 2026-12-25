@@ -1,6 +1,7 @@
 use laravel::db::{self, FromRow};
 
-use super::envelope::{unwrap_data_key_with_key_id, wrap_data_key};
+use super::envelope::{try_unwrap_data_key, wrap_data_key};
+use crate::support::key_rotation::{self, rewrap, rotate_column};
 
 #[derive(FromRow)]
 struct StoredKey {
@@ -10,19 +11,12 @@ struct StoredKey {
 }
 
 #[derive(FromRow)]
-struct StoredTranscript {
-    id: i64,
-    firm_id: i64,
-    transcript_encrypted: Option<laravel::crypt::Encrypted<String>>,
-}
-
-#[derive(FromRow)]
 struct GedDocEncrypted {
     id: i64,
     firm_id: i64,
-    digitized_by_name_encrypted: Option<laravel::crypt::Encrypted<String>>,
-    digitization_process_encrypted: Option<laravel::crypt::Encrypted<String>>,
-    legal_hold_reason_encrypted: Option<laravel::crypt::Encrypted<String>>,
+    digitized_by_name_encrypted: Option<String>,
+    digitization_process_encrypted: Option<String>,
+    legal_hold_reason_encrypted: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -31,22 +25,15 @@ struct VersionRow {
     firm_id: i64,
     document_id: i64,
     data_key_encrypted: String,
-    change_note_encrypted: Option<laravel::crypt::Encrypted<String>>,
-}
-
-#[derive(FromRow)]
-struct SingleEnc {
-    id: i64,
-    firm_id: i64,
-    val: Option<laravel::crypt::Encrypted<String>>,
+    change_note_encrypted: Option<String>,
 }
 
 #[derive(FromRow)]
 struct DisposalReqEnc {
     id: i64,
     firm_id: i64,
-    reason_encrypted: laravel::crypt::Encrypted<String>,
-    decision_note_encrypted: Option<laravel::crypt::Encrypted<String>>,
+    reason_encrypted: String,
+    decision_note_encrypted: Option<String>,
 }
 
 /// Re-wraps Vault data keys and re-encrypts stored transcripts after APP_KEY rotation.
@@ -67,15 +54,14 @@ async fn rotate_all(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
 /// Returns how many rows were rewritten (0 or 1).
 async fn rewrap_column(
     tx: &mut db::Transaction<'_>,
-    sql: &'static str,
-    value: Option<&laravel::crypt::Encrypted<String>>,
+    (table, sql): (&'static str, &'static str),
+    value: Option<&str>,
     firm_id: i64,
     id: i64,
 ) -> laravel::Result<u64> {
-    let Some(value) = value.filter(|v| v.uses_previous_key()) else {
+    let Some(rewrapped) = rewrap(table, id, value)? else {
         return Ok(0);
     };
-    let rewrapped = laravel::crypt::encrypt_string(value.as_str())?;
     tx.query(sql).bind(rewrapped).bind(firm_id).bind(id).update().await?;
     Ok(1)
 }
@@ -84,13 +70,16 @@ async fn rewrap_column(
 /// `aad_id` is the id bound into the envelope; `row_id` is the row the UPDATE targets.
 async fn rewrap_data_key(
     tx: &mut db::Transaction<'_>,
-    sql: &'static str,
+    (table, sql): (&'static str, &'static str),
     firm_id: i64,
     aad_id: i64,
     row_id: i64,
     data_key_encrypted: &str,
 ) -> laravel::Result<u64> {
-    let (data_key, used_previous_key) = unwrap_data_key_with_key_id(firm_id, aad_id, data_key_encrypted)?;
+    let Some((data_key, used_previous_key)) = try_unwrap_data_key(firm_id, aad_id, data_key_encrypted)? else {
+        key_rotation::skip(table, row_id)?;
+        return Ok(0);
+    };
     if !used_previous_key {
         return Ok(0);
     }
@@ -108,7 +97,10 @@ async fn rotate_document_keys(tx: &mut db::Transaction<'_>) -> laravel::Result<u
     for row in rows {
         rotated += rewrap_data_key(
             tx,
-            "UPDATE vault_documents SET data_key_encrypted=$1 WHERE firm_id=$2 AND id=$3",
+            (
+                "vault_documents",
+                "UPDATE vault_documents SET data_key_encrypted=$1 WHERE firm_id=$2 AND id=$3",
+            ),
             row.firm_id,
             row.id,
             row.id,
@@ -120,26 +112,15 @@ async fn rotate_document_keys(tx: &mut db::Transaction<'_>) -> laravel::Result<u
 }
 
 async fn rotate_transcripts(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
-    let transcripts = tx
-        .query(
-            "SELECT id,firm_id,transcript_encrypted FROM vault_documents
-             WHERE erased_at IS NULL AND transcript_encrypted IS NOT NULL
-             ORDER BY firm_id,id FOR UPDATE",
-        )
-        .select_as::<StoredTranscript>()
-        .await?;
-    let mut rotated = 0;
-    for row in transcripts {
-        rotated += rewrap_column(
-            tx,
-            "UPDATE vault_documents SET transcript_encrypted=$1 WHERE firm_id=$2 AND id=$3",
-            row.transcript_encrypted.as_ref(),
-            row.firm_id,
-            row.id,
-        )
-        .await?;
-    }
-    Ok(rotated)
+    rotate_column(
+        tx,
+        "vault_documents",
+        "SELECT id,firm_id,transcript_encrypted FROM vault_documents
+         WHERE erased_at IS NULL AND transcript_encrypted IS NOT NULL
+         ORDER BY firm_id,id FOR UPDATE",
+        "UPDATE vault_documents SET transcript_encrypted=$1 WHERE firm_id=$2 AND id=$3",
+    )
+    .await
 }
 
 // Rotate new GED encrypted columns on vault_documents.
@@ -161,19 +142,19 @@ async fn rotate_ged_columns(tx: &mut db::Transaction<'_>) -> laravel::Result<u64
         let columns = [
             (
                 "UPDATE vault_documents SET digitized_by_name_encrypted = $1 WHERE firm_id = $2 AND id = $3",
-                row.digitized_by_name_encrypted.as_ref(),
+                row.digitized_by_name_encrypted.as_deref(),
             ),
             (
                 "UPDATE vault_documents SET digitization_process_encrypted = $1 WHERE firm_id = $2 AND id = $3",
-                row.digitization_process_encrypted.as_ref(),
+                row.digitization_process_encrypted.as_deref(),
             ),
             (
                 "UPDATE vault_documents SET legal_hold_reason_encrypted = $1 WHERE firm_id = $2 AND id = $3",
-                row.legal_hold_reason_encrypted.as_ref(),
+                row.legal_hold_reason_encrypted.as_deref(),
             ),
         ];
         for (sql, value) in columns {
-            rotated += rewrap_column(tx, sql, value, row.firm_id, row.id).await?;
+            rotated += rewrap_column(tx, ("vault_documents", sql), value, row.firm_id, row.id).await?;
         }
     }
     Ok(rotated)
@@ -192,9 +173,10 @@ async fn rotate_immutable_tables(tx: &mut db::Transaction<'_>) -> laravel::Resul
         .await?;
 
     let mut rotated = rotate_versions(tx).await?;
-    rotated += rotate_single_column(
+    rotated += rotate_column(
         tx,
-        "SELECT id, firm_id, reason_encrypted AS val
+        "vault_document_lifecycle_logs",
+        "SELECT id, firm_id, reason_encrypted
          FROM vault_document_lifecycle_logs
          WHERE reason_encrypted IS NOT NULL
          ORDER BY id FOR UPDATE",
@@ -202,9 +184,10 @@ async fn rotate_immutable_tables(tx: &mut db::Transaction<'_>) -> laravel::Resul
     )
     .await?;
     rotated += rotate_disposal_requests(tx).await?;
-    rotated += rotate_single_column(
+    rotated += rotate_column(
         tx,
-        "SELECT id, firm_id, reason_encrypted AS val
+        "vault_disposal_terms",
+        "SELECT id, firm_id, reason_encrypted
          FROM vault_disposal_terms
          ORDER BY id FOR UPDATE",
         "UPDATE vault_disposal_terms SET reason_encrypted = $1 WHERE firm_id = $2 AND id = $3",
@@ -232,7 +215,10 @@ async fn rotate_versions(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
     for row in versions {
         rotated += rewrap_data_key(
             tx,
-            "UPDATE vault_document_versions SET data_key_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+            (
+                "vault_document_versions",
+                "UPDATE vault_document_versions SET data_key_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+            ),
             row.firm_id,
             row.document_id,
             row.id,
@@ -241,26 +227,15 @@ async fn rotate_versions(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
         .await?;
         rotated += rewrap_column(
             tx,
-            "UPDATE vault_document_versions SET change_note_encrypted = $1 WHERE firm_id = $2 AND id = $3",
-            row.change_note_encrypted.as_ref(),
+            (
+                "vault_document_versions",
+                "UPDATE vault_document_versions SET change_note_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+            ),
+            row.change_note_encrypted.as_deref(),
             row.firm_id,
             row.id,
         )
         .await?;
-    }
-    Ok(rotated)
-}
-
-/// Rotates one encrypted column per row; the SELECT must alias the column as `val`.
-async fn rotate_single_column(
-    tx: &mut db::Transaction<'_>,
-    select_sql: &'static str,
-    update_sql: &'static str,
-) -> laravel::Result<u64> {
-    let rows = tx.query(select_sql).select_as::<SingleEnc>().await?;
-    let mut rotated = 0;
-    for row in rows {
-        rotated += rewrap_column(tx, update_sql, row.val.as_ref(), row.firm_id, row.id).await?;
     }
     Ok(rotated)
 }
@@ -278,7 +253,10 @@ async fn rotate_disposal_requests(tx: &mut db::Transaction<'_>) -> laravel::Resu
     for row in disposal_reqs {
         rotated += rewrap_column(
             tx,
-            "UPDATE vault_disposal_requests SET reason_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+            (
+                "vault_disposal_requests",
+                "UPDATE vault_disposal_requests SET reason_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+            ),
             Some(&row.reason_encrypted),
             row.firm_id,
             row.id,
@@ -286,8 +264,11 @@ async fn rotate_disposal_requests(tx: &mut db::Transaction<'_>) -> laravel::Resu
         .await?;
         rotated += rewrap_column(
             tx,
-            "UPDATE vault_disposal_requests SET decision_note_encrypted = $1 WHERE firm_id = $2 AND id = $3",
-            row.decision_note_encrypted.as_ref(),
+            (
+                "vault_disposal_requests",
+                "UPDATE vault_disposal_requests SET decision_note_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+            ),
+            row.decision_note_encrypted.as_deref(),
             row.firm_id,
             row.id,
         )

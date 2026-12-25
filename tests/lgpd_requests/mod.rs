@@ -15,6 +15,7 @@ mod export_copy;
 mod export_records;
 mod exports;
 mod intake;
+mod interim_answers;
 mod pseudonymization;
 mod ready_answers;
 

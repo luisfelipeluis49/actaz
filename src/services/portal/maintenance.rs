@@ -1,7 +1,7 @@
-use crate::models::{PortalAuditLog, PortalSession};
 use crate::services::mail_outbox;
 use crate::services::retention::{self, with_erasure};
-use laravel::crypt::{self, Encrypted};
+use crate::support::key_rotation::{rotate_column, rotate_pairs_in_batches};
+use laravel::crypt;
 use laravel::db;
 use laravel::time::ToSpan;
 
@@ -95,13 +95,6 @@ async fn scrub_requirement_texts(firm_id: i64, contact_id: i64, encrypted_placeh
     Ok(())
 }
 
-#[derive(db::FromRow)]
-struct EncRow {
-    id: i64,
-    firm_id: i64,
-    val: Option<Encrypted<String>>,
-}
-
 /// Re-wraps encrypted portal columns after `APP_KEY` rotation (`sealed:rotate-keys`).
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     let mut rotated = rotate_portal_sessions().await?;
@@ -113,44 +106,24 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 }
 
 async fn rotate_portal_sessions() -> laravel::Result<u64> {
-    let mut rotated = 0_u64;
-
-    let mut sessions = PortalSession::query().get().await?;
-    for s in &mut sessions {
-        let stale_ip = s
-            .ip_address_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key);
-        let stale_ua = s
-            .user_agent_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key);
-        if !stale_ip && !stale_ua {
-            continue;
-        }
-        let next_ip = s
-            .ip_address_encrypted
-            .as_deref()
-            .map(|v| crypt::encrypt_string(v))
-            .transpose()?;
-        let next_ua = s
-            .user_agent_encrypted
-            .as_deref()
-            .map(|v| crypt::encrypt_string(v))
-            .transpose()?;
-        db::query!(
-            "UPDATE portal_sessions SET ip_address_encrypted = {next_ip}, user_agent_encrypted = {next_ua}
-             WHERE firm_id = {s.firm_id} AND id = {s.id}"
+    db::transaction(async |tx| {
+        rotate_pairs_in_batches(
+            tx,
+            "portal_sessions",
+            "SELECT id, firm_id, ip_address_encrypted, user_agent_encrypted FROM portal_sessions
+             WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE portal_sessions
+             SET ip_address_encrypted = COALESCE($1, ip_address_encrypted),
+                 user_agent_encrypted = COALESCE($2, user_agent_encrypted)
+             WHERE firm_id = $3 AND id = $4",
         )
-        .update()
-        .await?;
-        rotated += 1;
-    }
-    Ok(rotated)
+        .await
+    })
+    .await
 }
 
 async fn rotate_portal_audit_logs() -> laravel::Result<u64> {
-    let audit_rows = db::transaction(async |tx| {
+    db::transaction(async |tx| {
         let previous: String = tx
             .query("SELECT COALESCE(current_setting('actaz.portal_key_rotation', true), '')")
             .scalar()
@@ -159,118 +132,77 @@ async fn rotate_portal_audit_logs() -> laravel::Result<u64> {
         tx.query("SELECT set_config('actaz.portal_key_rotation', 'on', true)")
             .select_one()
             .await?;
-        let mut count = 0_u64;
-        let logs = PortalAuditLog::query().get().await?;
-        for l in logs {
-            let stale_ip = l.ip_address_encrypted.as_ref().is_some_and(Encrypted::uses_previous_key);
-            let stale_ua = l.user_agent_encrypted.as_ref().is_some_and(Encrypted::uses_previous_key);
-            if !stale_ip && !stale_ua {
-                continue;
-            }
-            let next_ip = l.ip_address_encrypted.as_deref().map(|v| crypt::encrypt_string(v)).transpose()?;
-            let next_ua = l.user_agent_encrypted.as_deref().map(|v| crypt::encrypt_string(v)).transpose()?;
-            tx.query("UPDATE portal_audit_logs SET ip_address_encrypted = $1, user_agent_encrypted = $2 WHERE firm_id = $3 AND id = $4")
-                .bind(next_ip)
-                .bind(next_ua)
-                .bind(l.firm_id)
-                .bind(l.id)
-                .update()
-                .await?;
-            count += 1;
-        }
+        let rotated = rotate_pairs_in_batches(
+            tx,
+            "portal_audit_logs",
+            "SELECT id, firm_id, ip_address_encrypted, user_agent_encrypted FROM portal_audit_logs
+             WHERE id > $1 ORDER BY id LIMIT 100",
+            "UPDATE portal_audit_logs
+             SET ip_address_encrypted = COALESCE($1, ip_address_encrypted),
+                 user_agent_encrypted = COALESCE($2, user_agent_encrypted)
+             WHERE firm_id = $3 AND id = $4",
+        )
+        .await?;
         tx.query("SELECT set_config('actaz.portal_key_rotation', $1, true)")
             .bind(previous)
             .select_one()
             .await?;
-        Ok::<_, laravel::Error>(count)
+        Ok(rotated)
     })
-    .await?;
-    Ok(audit_rows)
+    .await
 }
 
 async fn rotate_legal_case_summaries() -> laravel::Result<u64> {
-    let mut rotated = 0_u64;
-    for r in db::query!("SELECT id, firm_id, portal_status_summary_encrypted AS val FROM legal_cases WHERE portal_status_summary_encrypted IS NOT NULL")
-        .select_as::<EncRow>()
-        .await?
-    {
-        if let Some(enc) = r.val
-            && enc.uses_previous_key()
-        {
-            let next = crypt::encrypt_string(enc.as_str())?;
-            db::query!("UPDATE legal_cases SET portal_status_summary_encrypted = {next} WHERE firm_id = {r.firm_id} AND id = {r.id}")
-                .update()
-                .await?;
-            rotated += 1;
-        }
-    }
-    Ok(rotated)
+    db::transaction(async |tx| {
+        rotate_column(
+            tx,
+            "legal_cases",
+            "SELECT id, firm_id, portal_status_summary_encrypted FROM legal_cases WHERE portal_status_summary_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE legal_cases SET portal_status_summary_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
+    })
+    .await
 }
 
 async fn rotate_publication_summaries() -> laravel::Result<u64> {
-    let mut rotated = 0_u64;
-    for r in db::query!("SELECT id, firm_id, portal_summary_encrypted AS val FROM publications WHERE portal_summary_encrypted IS NOT NULL")
-        .select_as::<EncRow>()
-        .await?
-    {
-        if let Some(enc) = r.val
-            && enc.uses_previous_key()
-        {
-            let next = crypt::encrypt_string(enc.as_str())?;
-            db::query!("UPDATE publications SET portal_summary_encrypted = {next} WHERE firm_id = {r.firm_id} AND id = {r.id}")
-                .update()
-                .await?;
-            rotated += 1;
-        }
-    }
-
-    for r in db::query!("SELECT id, firm_id, portal_summary_draft_encrypted AS val FROM publications WHERE portal_summary_draft_encrypted IS NOT NULL")
-        .select_as::<EncRow>()
-        .await?
-    {
-        if let Some(enc) = r.val
-            && enc.uses_previous_key()
-        {
-            let next = crypt::encrypt_string(enc.as_str())?;
-            db::query!("UPDATE publications SET portal_summary_draft_encrypted = {next} WHERE firm_id = {r.firm_id} AND id = {r.id}")
-                .update()
-                .await?;
-            rotated += 1;
-        }
-    }
-    Ok(rotated)
+    db::transaction(async |tx| {
+        let mut rotated = rotate_column(
+            tx,
+            "publications",
+            "SELECT id, firm_id, portal_summary_encrypted FROM publications WHERE portal_summary_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE publications SET portal_summary_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        rotated += rotate_column(
+            tx,
+            "publications",
+            "SELECT id, firm_id, portal_summary_draft_encrypted FROM publications WHERE portal_summary_draft_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE publications SET portal_summary_draft_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        Ok(rotated)
+    })
+    .await
 }
 
 async fn rotate_document_requirement_texts() -> laravel::Result<u64> {
-    let mut rotated = 0_u64;
-    for r in db::query!("SELECT id, firm_id, portal_instruction_encrypted AS val FROM document_requirements WHERE portal_instruction_encrypted IS NOT NULL")
-        .select_as::<EncRow>()
-        .await?
-    {
-        if let Some(enc) = r.val
-            && enc.uses_previous_key()
-        {
-            let next = crypt::encrypt_string(enc.as_str())?;
-            db::query!("UPDATE document_requirements SET portal_instruction_encrypted = {next} WHERE firm_id = {r.firm_id} AND id = {r.id}")
-                .update()
-                .await?;
-            rotated += 1;
-        }
-    }
-
-    for r in db::query!("SELECT id, firm_id, portal_client_message_encrypted AS val FROM document_requirements WHERE portal_client_message_encrypted IS NOT NULL")
-        .select_as::<EncRow>()
-        .await?
-    {
-        if let Some(enc) = r.val
-            && enc.uses_previous_key()
-        {
-            let next = crypt::encrypt_string(enc.as_str())?;
-            db::query!("UPDATE document_requirements SET portal_client_message_encrypted = {next} WHERE firm_id = {r.firm_id} AND id = {r.id}")
-                .update()
-                .await?;
-            rotated += 1;
-        }
-    }
-    Ok(rotated)
+    db::transaction(async |tx| {
+        let mut rotated = rotate_column(
+            tx,
+            "document_requirements",
+            "SELECT id, firm_id, portal_instruction_encrypted FROM document_requirements WHERE portal_instruction_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE document_requirements SET portal_instruction_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        rotated += rotate_column(
+            tx,
+            "document_requirements",
+            "SELECT id, firm_id, portal_client_message_encrypted FROM document_requirements WHERE portal_client_message_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE document_requirements SET portal_client_message_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        Ok(rotated)
+    })
+    .await
 }

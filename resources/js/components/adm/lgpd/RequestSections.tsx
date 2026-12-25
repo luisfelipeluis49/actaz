@@ -160,8 +160,87 @@ export function useAnswer(request: LgpdRequestDetail, decision?: string) {
     return { typed, setTyped, value: typed ?? ready ?? request.response_text };
 }
 
-export function ResponseSection({ request, answer }: Request & { answer: ReturnType<typeof useAnswer> }) {
-    const form = useForm({});
+type Answer = ReturnType<typeof useAnswer>;
+
+function AnswerField({ answer }: { answer: Answer }) {
+    return (
+        <Textarea
+            aria-label="Resposta ao titular"
+            rows={4}
+            value={answer.value}
+            onChange={(e) => answer.setTyped(e.target.value)}
+            required
+        />
+    );
+}
+
+/**
+ * The answer of a deletion request nobody decided yet. It cannot go out: it would say what was not done. Who decides
+ * may already write it, because a typed text is saved together with the decision.
+ */
+export function AnswerAfterDecision({ request, answer }: Request & { answer: Answer }) {
+    const canDecide = request.can_decide_deletion;
+    return (
+        <SectionCard title="Resposta ao titular">
+            <div className="space-y-3">
+                <Notice tone="warning" title={lgpdText.decisionMissing.title}>
+                    {canDecide ? lgpdText.decisionMissing.decide : lgpdText.decisionMissing.other}
+                </Notice>
+                {canDecide && <AnswerField answer={answer} />}
+            </div>
+        </SectionCard>
+    );
+}
+
+function sentAt(seconds: number) {
+    return new Date(seconds * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
+
+function LastInterim({ request }: Request) {
+    if (!request.interim_text || !request.interim_sent_at) return null;
+    return (
+        <div className="rounded-control bg-surface-subtle p-3 text-sm">
+            <p className="font-medium text-foreground">
+                {lgpdText.interim.sent} {sentAt(request.interim_sent_at)}
+            </p>
+            <p className="mt-1 whitespace-pre-line text-foreground-muted">{request.interim_text}</p>
+        </div>
+    );
+}
+
+/** An answer that goes out before the decision. The request stays open, and the page says so. */
+export function InterimSection({ request }: Request) {
+    const form = useForm({ expected_revision: request.revision, interim_text: request.interim_template });
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        form.transform((data) => ({ ...data, expected_revision: request.revision }));
+        form.post(`/adm/lgpd/${request.id}/resposta-provisoria`, { preserveScroll: true });
+    };
+    const portal = request.channel === 'client_portal';
+    return (
+        <SectionCard
+            title={lgpdText.interim.title}
+            description={portal ? lgpdText.interim.portal : lgpdText.interim.manual}
+        >
+            <form onSubmit={submit} className="space-y-3">
+                <LastInterim request={request} />
+                <FormField id="lgpd-interim" label={lgpdText.interim.label} required error={form.errors.interim_text}>
+                    <Textarea
+                        rows={4}
+                        value={form.data.interim_text}
+                        onChange={(e) => form.setData('interim_text', e.target.value)}
+                    />
+                </FormField>
+                <Button type="submit" variant="secondary" loading={form.processing}>
+                    {lgpdText.interim.send}
+                </Button>
+            </form>
+        </SectionCard>
+    );
+}
+
+export function ResponseSection({ request, answer }: Request & { answer: Answer }) {
+    const form = useForm({ expected_revision: request.revision, response_text: '' });
     const submit = (e: FormEvent) => {
         e.preventDefault();
         // Taken now, not when the section first appeared: another action on this page moves the revision.
@@ -175,13 +254,13 @@ export function ResponseSection({ request, answer }: Request & { answer: ReturnT
     return (
         <SectionCard title="Resposta ao titular" description={hint}>
             <form onSubmit={submit} className="space-y-3">
-                <Textarea
-                    aria-label="Resposta ao titular"
-                    rows={4}
-                    value={answer.value}
-                    onChange={(e) => answer.setTyped(e.target.value)}
-                    required
-                />
+                {request.awaits_answer && (
+                    <Notice tone="warning" title={lgpdText.answerMissing.title}>
+                        {lgpdText.answerMissing.text}
+                    </Notice>
+                )}
+                <AnswerField answer={answer} />
+                {form.errors.response_text && <Notice tone="danger">{form.errors.response_text}</Notice>}
                 <Button type="submit" loading={form.processing}>
                     Registrar e enviar resposta
                 </Button>

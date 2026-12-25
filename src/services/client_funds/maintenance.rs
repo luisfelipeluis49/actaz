@@ -1,36 +1,45 @@
 use super::*;
+use crate::support::key_rotation::rotate_column;
 
-/// (select, update) per encrypted column: the select returns (key, firm_id, value) and the update takes (value, firm_id, key).
-const ROTATIONS: [(&str, &str); 8] = [
+/// (table, select, update) per encrypted column: the select returns (key, firm_id, value) and the update takes (value, firm_id, key).
+const ROTATIONS: [(&str, &str, &str); 8] = [
     (
+        "client_fund_receipts",
         "SELECT id,firm_id,description_encrypted FROM client_fund_receipts ORDER BY firm_id,id FOR UPDATE",
         "UPDATE client_fund_receipts SET description_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "client_fund_statements",
         "SELECT id,firm_id,tax_description_encrypted FROM client_fund_statements WHERE tax_description_encrypted IS NOT NULL ORDER BY firm_id,id FOR UPDATE",
         "UPDATE client_fund_statements SET tax_description_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "client_fund_statements",
         "SELECT id,firm_id,proof_reference_encrypted FROM client_fund_statements ORDER BY firm_id,id FOR UPDATE",
         "UPDATE client_fund_statements SET proof_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "client_fund_statement_reversals",
         "SELECT id,firm_id,reason_encrypted FROM client_fund_statement_reversals ORDER BY firm_id,id FOR UPDATE",
         "UPDATE client_fund_statement_reversals SET reason_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "client_fund_receipt_reversals",
         "SELECT id,firm_id,reason_encrypted FROM client_fund_receipt_reversals ORDER BY firm_id,id FOR UPDATE",
         "UPDATE client_fund_receipt_reversals SET reason_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "fee_retention_authorizations",
         "SELECT id,firm_id,clause_encrypted FROM fee_retention_authorizations WHERE clause_encrypted IS NOT NULL ORDER BY firm_id,id FOR UPDATE",
         "UPDATE fee_retention_authorizations SET clause_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "fee_retention_authorizations",
         "SELECT id,firm_id,document_reference_encrypted FROM fee_retention_authorizations ORDER BY firm_id,id FOR UPDATE",
         "UPDATE fee_retention_authorizations SET document_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     ),
     (
+        "client_fund_bank_details",
         "SELECT contact_id,firm_id,details_encrypted FROM client_fund_bank_details ORDER BY firm_id,contact_id FOR UPDATE",
         "UPDATE client_fund_bank_details SET details_encrypted=$1 WHERE firm_id=$2 AND contact_id=$3",
     ),
@@ -42,34 +51,12 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             .statement()
             .await?;
         let mut count = 0;
-        for (select, update) in ROTATIONS {
-            count += rotate_column_tx(tx, select, update).await?;
+        for (table, select, update) in ROTATIONS {
+            count += rotate_column(tx, table, select, update).await?;
         }
         Ok(count)
     })
     .await
-}
-
-/// Re-encrypts every value of one column that still uses the previous key.
-async fn rotate_column_tx(
-    tx: &mut Transaction<'_>,
-    select: &'static str,
-    update: &'static str,
-) -> laravel::Result<u64> {
-    let rows = tx.query(select).select_as::<(i64, i64, Encrypted<String>)>().await?;
-    let mut count = 0;
-    for (key, firm_id, value) in rows {
-        if value.uses_previous_key() {
-            tx.query(update)
-                .bind(crypt::encrypt_string(value.as_str())?)
-                .bind(firm_id)
-                .bind(key)
-                .update()
-                .await?;
-            count += 1;
-        }
-    }
-    Ok(count)
 }
 
 pub async fn sweep_critical_tasks() -> laravel::Result<u64> {

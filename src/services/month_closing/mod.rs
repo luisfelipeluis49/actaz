@@ -1,13 +1,14 @@
 //! Closing a month of the finance module (#519, ADR 0100). A closed month is read-only for everybody; only an
 //! administrator reopens it, with a reason. The triggers of `finance_month_closures` refuse every other write.
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use laravel::time::civil::Date;
 use serde_json::json;
 
 use crate::models::record_activity;
 use crate::services::{finance, taxes};
+use crate::support::key_rotation::rotate_column;
 
 mod overview;
 
@@ -184,23 +185,14 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         tx.query("SET LOCAL actaz.month_closure_rotation = 'on'")
             .statement()
             .await?;
-        let rows = tx
-            .query(
-                "SELECT id, reopen_reason_encrypted FROM finance_month_closures
-                 WHERE reopen_reason_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
-            )
-            .select_as::<(i64, Encrypted<String>)>()
-            .await?;
-        let mut count = 0;
-        for (id, reason) in rows.into_iter().filter(|(_, reason)| reason.uses_previous_key()) {
-            tx.query("UPDATE finance_month_closures SET reopen_reason_encrypted = $1 WHERE id = $2")
-                .bind(crypt::encrypt_string(reason.as_str())?)
-                .bind(id)
-                .update()
-                .await?;
-            count += 1;
-        }
-        Ok(count)
+        rotate_column(
+            tx,
+            "finance_month_closures",
+            "SELECT id, firm_id, reopen_reason_encrypted FROM finance_month_closures
+             WHERE reopen_reason_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE finance_month_closures SET reopen_reason_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
     })
     .await
 }

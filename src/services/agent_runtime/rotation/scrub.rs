@@ -1,4 +1,6 @@
 use super::*;
+use laravel::crypt;
+
 use crate::services::agent_run_control;
 
 pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) -> laravel::Result<()> {

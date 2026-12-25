@@ -143,6 +143,7 @@ async fn load_parties(
     service_uf: Option<&str>,
 ) -> laravel::Result<Parties> {
     let contact_id = opportunity.contact_id;
+    // A won or lost opportunity may still name somebody who has left. The author signs then, as without a person.
     let member_id = opportunity.responsible_member_id;
     query!(
         "SELECT contact.name AS client, firm.name AS firm, lawyer.name AS lawyer, registration.oab
@@ -153,7 +154,11 @@ async fn load_parties(
              JOIN users ON users.id = member.user_id
              WHERE member.firm_id = {firm_id} AND member.active
                 AND profiles.name IN ('Administrator', 'AutonomousLawyer')
-                AND CASE WHEN {member_id}::bigint IS NULL THEN member.user_id = {author} ELSE member.id = {member_id} END
+                AND CASE WHEN EXISTS (
+                    SELECT 1 FROM firm_user AS chosen JOIN profiles AS kind ON kind.id = chosen.profile_id
+                    WHERE chosen.firm_id = {firm_id} AND chosen.id = {member_id} AND chosen.active
+                       AND kind.name IN ('Administrator', 'AutonomousLawyer')
+                ) THEN member.id = {member_id} ELSE member.user_id = {author} END
          ) AS lawyer ON true
          LEFT JOIN LATERAL (
             SELECT 'OAB/' || state || ' ' || number AS oab FROM member_oab_registrations

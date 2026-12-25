@@ -88,10 +88,3 @@ pub(super) struct StoredInvoiceItem {
     pub(super) work_note: Option<Encrypted<String>>,
     pub(super) legal_case_id: Option<i64>,
 }
-
-#[derive(db::FromRow)]
-pub(super) struct StoredInvoiceText {
-    pub(super) id: i64,
-    pub(super) firm_id: i64,
-    pub(super) free_text_encrypted: Option<Encrypted<String>>,
-}
