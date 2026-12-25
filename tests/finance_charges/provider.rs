@@ -398,3 +398,31 @@ async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashe
     assert_admin_reveal_is_one_time(&app, &admin, &reveal_id).await;
     assert_expired_reveal_rejected(&app, &admin, firm.id).await
 }
+
+fn with_an_https_address() -> Application {
+    app::testing::configure()
+        .with_env("APP_URL", "https://erp.actaz.test")
+        .create()
+}
+
+/// The provider gets the https address of the firm, whatever address the member's browser sent (#486).
+#[laravel::test(app = with_an_https_address)]
+async fn the_webhook_address_is_the_domain_of_the_firm(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, membership_id) = setup().await?;
+    laravel::model::update!(firm {
+        domain: Some("silvasouza.example.test".to_owned())
+    })
+    .await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let (connection_id, _token) = connect(firm.id, &admin, membership_id, account_id).await?;
+    let public_id = public_id_of(firm.id, connection_id).await?;
+    let page = app
+        .get(format!("http://erp.actaz.test:9999{PAGE}"))
+        .acting_as(&admin)
+        .await;
+    page.assert_ok().assert_inertia().equals(
+        "webhook_url",
+        format!("https://silvasouza.example.test/webhooks/pagamentos/asaas/{public_id}"),
+    );
+    Ok(())
+}

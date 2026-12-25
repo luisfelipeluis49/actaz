@@ -7,6 +7,7 @@ use laravel::config::app::Environment;
 use laravel::{db, hash};
 
 use super::db_role_check::enforced;
+use super::patient_query::ask;
 
 pub struct DemoAccount {
     pub name: &'static str,
@@ -45,30 +46,23 @@ pub const DEMO_ACCOUNTS: [DemoAccount; 4] = [
 pub enum Outcome {
     /// Not production, or not serving HTTP.
     Skipped,
-    /// The query failed; the app keeps booting, as it does for the database role (ADR 0076).
-    Unverified,
     /// How many demo accounts can sign in with the demo password.
     Checked(usize),
 }
 
 /// Runs the check for `env` and process `args` against the current database connection.
-pub async fn run(env: Environment, args: &[String]) -> Outcome {
-    if !enforced(env, args) {
-        return Outcome::Skipped;
+pub async fn run(env: Environment, args: &[String]) -> laravel::Result<Outcome> {
+    if !enforced(&env, args) {
+        return Ok(Outcome::Skipped);
     }
-    match open_demo_accounts().await {
-        Ok(count) => Outcome::Checked(count),
-        Err(error) => {
-            tracing::warn!(%error, "demo account check: the query failed; skipping");
-            Outcome::Unverified
-        }
-    }
+    let count = ask("demo account check", open_demo_accounts).await?;
+    Ok(Outcome::Checked(count))
 }
 
 /// Part of the boot hook (`booted` in `src/app.rs`).
 pub async fn boot_check() -> laravel::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    refuse(run(laravel::config().app.env.clone(), &args).await)
+    refuse(run(laravel::config().app.env.clone(), &args).await?)
 }
 
 /// The error that stops the server when an account is open.

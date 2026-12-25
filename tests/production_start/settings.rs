@@ -1,7 +1,9 @@
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use app::services::production_settings_check::check;
+use app::services::mail_delivery::mail_goes_to_the_log;
+use app::services::production_settings_check::{check, warn};
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use tracing::field::{Field, Visit};
@@ -12,7 +14,11 @@ use super::args;
 
 /// A production application without a database. Nothing listens at the address, so no test touches a real one.
 pub(super) fn production(extra: &[(&'static str, &'static str)]) -> ApplicationBuilder {
-    app::configure()
+    as_production(app::configure(), extra)
+}
+
+pub(super) fn as_production(builder: ApplicationBuilder, extra: &[(&'static str, &'static str)]) -> ApplicationBuilder {
+    builder
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
             ("APP_ENV", "production"),
@@ -68,7 +74,7 @@ fn one_local_disk_is_enough_and_object_storage_needs_no_acceptance() {
 
 #[test]
 fn production_refuses_to_trust_everyone() {
-    for everyone in ["*", "0.0.0.0/0", "::/0", "127.0.0.1,*"] {
+    for everyone in ["*", "0.0.0.0/0", "::/0", "127.0.0.1,*", "0.0.0.0/1,128.0.0.0/1"] {
         let error = serving(&[
             ("DURABLE_FILES_ON_LOCAL_DISK", "accepted"),
             ("TRUSTED_PROXIES", everyone),
@@ -140,7 +146,8 @@ fn log_of_a_start(app: &Application) -> String {
         .build()
         .expect("runtime");
     // The result depends on how the test program was called, because it decides what counts as serving.
-    let _ = runtime.block_on(app.boot());
+    // After the warnings, a server waits for its database, and there is none here.
+    let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(3), app.boot()).await });
     let lines = warnings.0.lock().expect("not poisoned");
     lines.join("\n")
 }
@@ -153,6 +160,65 @@ fn a_started_production_application_logs_its_risky_settings() {
         log.contains("local disk") && log.contains("vault, public_site_assets"),
         "{log}"
     );
+}
+
+#[test]
+fn a_misspelled_production_is_named_and_keeps_the_rules() {
+    for name in ["prod", "Production"] {
+        assert!(serving(&[("APP_ENV", name)]).is_err(), "{name}");
+        let accepted = [("APP_ENV", name), ("DURABLE_FILES_ON_LOCAL_DISK", "accepted")];
+        let log = log_of_a_start(&production(&accepted).create());
+        assert!(
+            log.contains(&format!("APP_ENV={name}")) && log.contains("WHATSAPP_PROVIDER"),
+            "{log}"
+        );
+    }
+}
+
+/// The warnings of a process with these arguments.
+fn warnings_of(command: &str, extra: &[(&'static str, &'static str)]) -> String {
+    let app = production(extra).create();
+    let warnings = Warnings::default();
+    tracing::subscriber::with_default(warnings.clone(), || warn(app.config(), &args(&[command])));
+    let lines = warnings.0.lock().expect("not poisoned");
+    lines.join("\n")
+}
+
+#[test]
+fn a_web_server_names_what_visitors_and_mails_would_suffer() {
+    let risky = [("APP_URL", "http://erp.actaz.test"), ("TRUSTED_PROXIES", "")];
+    let log = warnings_of("serve", &risky);
+    for setting in ["MAIL_MAILER", "APP_URL", "TRUSTED_PROXIES is empty"] {
+        assert!(log.contains(setting), "{setting}: {log}");
+    }
+    let worker = warnings_of("queue:work", &risky);
+    assert!(
+        worker.contains("MAIL_MAILER") && !worker.contains("APP_URL") && !worker.contains("TRUSTED_PROXIES"),
+        "{worker}"
+    );
+    let fine = [
+        ("APP_URL", "https://erp.actaz.test"),
+        ("TRUSTED_PROXIES", "127.0.0.1"),
+        ("MAIL_MAILER", "resend"),
+        ("RESEND_API_KEY", "re_test"),
+    ];
+    let log = warnings_of("serve", &fine);
+    for setting in ["MAIL_MAILER", "APP_URL", "TRUSTED_PROXIES"] {
+        assert!(!log.contains(setting), "{setting}: {log}");
+    }
+}
+
+#[test]
+fn only_production_refuses_to_write_invitations_to_the_log() {
+    for (env, refused) in [
+        ("production", true),
+        ("prod", true),
+        ("staging", false),
+        ("local", false),
+    ] {
+        let app = production(&[("APP_ENV", env)]).create();
+        assert_eq!(mail_goes_to_the_log(app.config()), refused, "{env}");
+    }
 }
 
 #[test]

@@ -1,11 +1,12 @@
 use laravel::config::app::Environment;
+use laravel::container::resolve;
 use laravel::http::{Next, Request, Response, middleware};
 
 use crate::config::site::{Site, normalize_host};
-use crate::models::Firm;
+use crate::services::firm_hosts::FirmHosts;
 
-/// Answers only for the hosts that ActaZ serves (#486, ADR 0090). Links in e-mails are built from the host of the
-/// request, so a made-up host must never get an answer.
+/// Answers only for the hosts that ActaZ serves (#486, ADR 0090). Redirects and cookies follow the host of the request,
+/// so a made-up host must not get an answer.
 ///
 /// It replaces `TrustHosts` of laravel-rust, which knows only `APP_URL` and refused every firm with its own domain.
 /// Like that one, it checks nothing in the `local` and `testing` environments.
@@ -29,7 +30,7 @@ pub async fn is_served_host(host: &str) -> laravel::Result<bool> {
     if is_host_of(&config.app.url, &host) || site.is_marketing_host(&host) || site.is_marketing_www_host(&host) {
         return Ok(true);
     }
-    Firm::query().filter(Firm::domain.eq(host)).exists().await
+    Ok(resolve::<FirmHosts>().await?.serves(&host).await)
 }
 
 fn is_host_of(app_url: &str, host: &str) -> bool {

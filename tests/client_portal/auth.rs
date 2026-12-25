@@ -263,3 +263,37 @@ async fn tenant_client_and_realm_isolation_enforced(app: Application) -> laravel
 
     Ok(())
 }
+
+fn with_an_https_address() -> laravel::Application {
+    app::testing::configure()
+        .with_env("APP_URL", "https://erp.actaz.test")
+        .create()
+}
+
+/// The request arrives over plain HTTP with a port of the sender's choice (#486).
+#[laravel::test(app = with_an_https_address)]
+async fn the_access_link_leads_to_the_domain_of_the_firm(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _collaborator, _firm_b, _admin_b, contact, _case) = setup_fixture().await?;
+    let mail = mail::fake();
+    invite_contact(&app, &admin, &contact).await;
+    laravel::model::update!(firm {
+        domain: Some("silvasouza.example.test".to_owned())
+    })
+    .await?;
+    app.post("http://silvasouza.example.test:9999/portal/entrar")
+        .form([("email", contact.email.as_deref().unwrap_or_default())])
+        .await;
+    deliver_outbox().await?;
+    let body = &mail
+        .sent::<OutboxPlainMail>()
+        .last()
+        .expect("login mail")
+        .mailable()
+        .body
+        .clone();
+    assert!(
+        body.contains("https://silvasouza.example.test/portal/magic?token="),
+        "{body}"
+    );
+    Ok(())
+}

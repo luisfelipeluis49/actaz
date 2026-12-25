@@ -10,6 +10,7 @@ pub use cases::{index, show_case};
 pub use login::{privacy, request_login, show_code, show_login, show_magic_confirm, verify_code, verify_magic};
 pub use uploads::upload_document;
 
+use crate::config::deployment::counts_as_production;
 use crate::models::Firm;
 use crate::services::portal::{AuthenticatedPortalClient, PORTAL_SESSION_COOKIE, SESSION_MAX_HOURS};
 use axum::extract::FromRequestParts;
@@ -200,9 +201,9 @@ pub(super) async fn enforce_firm_upload_limit(firm_id: i64) -> laravel::Result<(
 
 fn portal_cookie_secure() -> bool {
     let cfg = laravel::config();
-    cfg.session.secure.unwrap_or_else(|| {
-        cfg.app.url.starts_with("https://") || cfg.app.env == laravel::config::app::Environment::Production
-    })
+    cfg.session
+        .secure
+        .unwrap_or_else(|| cfg.app.url.starts_with("https://") || counts_as_production(&cfg.app.env))
 }
 
 fn portal_session_cookie(raw_token: String) -> Cookie {

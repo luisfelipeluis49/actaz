@@ -10,15 +10,17 @@ use crate::models::{FirmUser, User};
 mod access_review;
 mod invites;
 mod membership;
+mod pending_invites;
 
 pub use access_review::{
     AccessReviewMemberRow, AccessReviewReport, access_review_csv, build_access_review, confirm_access_review,
 };
 pub use invites::{
-    InviteParams, IssuedInvite, accept_existing_user_invite, accept_new_user_invite, cancel_invite,
-    find_pending_invite_by_token, invite_member, issue_invite, resend_invite,
+    InviteParams, IssuedInvite, accept_existing_user_invite, accept_new_user_invite, find_pending_invite_by_token,
+    invite_member, issue_invite,
 };
 pub use membership::{reactivate_member, suspend_member};
+pub use pending_invites::{cancel_invite, renew_invite, resend_invite};
 
 pub const INVITE_TTL_DAYS: i64 = 7;
 pub const DORMANT_DAYS: i64 = 90;

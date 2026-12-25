@@ -1,5 +1,6 @@
+use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, User};
+use crate::models::{FinancePolicy, Firm, User};
 use crate::services::{finance, payments};
 use laravel::auth::Authenticated;
 use laravel::db::{self, FromRow};
@@ -73,9 +74,9 @@ pub(super) async fn index(
     Ok(inertia::render(
         "Erp/Finance/Charges",
         props! {
+            webhook_url => connection.as_ref().map(|active| webhook_url(&request, &ctx.firm, &active.public_id)),
             firm => ctx.firm,
             administrator => administrator,
-            webhook_url => webhook_url(&request, connection.as_ref()),
             connection => connection,
             accounts => accounts,
             titles => titles,
@@ -127,13 +128,7 @@ async fn inbox_errors_for(firm_id: i64, administrator: bool) -> laravel::Result<
         .select_as::<InboxError>().await
 }
 
-/// Public webhook URL of the active connection, built on the request's origin.
-fn webhook_url(request: &Request, connection: Option<&ConnectionView>) -> Option<String> {
-    connection.map(|connection| {
-        format!(
-            "{}/webhooks/pagamentos/asaas/{}",
-            request.origin(),
-            connection.public_id
-        )
-    })
+/// Where the payment provider sends its notices for a connection of `firm`.
+pub(super) fn webhook_url(request: &Request, firm: &Firm, public_id: &str) -> String {
+    format!("{}/webhooks/pagamentos/asaas/{public_id}", firm_address(request, firm))
 }

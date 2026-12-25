@@ -18,7 +18,7 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 The decisions behind this section are in [ADR 0090](adr/0090-first-production-start.md).
 
-1. Set the environment: the [checklist](#production-environment-checklist), the [proxy](#proxy-and-hosts), [object storage](#object-storage), and the e-mail delivery (`MAIL_MAILER`).
+1. Set the environment: the [checklist](#production-environment-checklist), the [proxy](#proxy-and-hosts), [object storage](#object-storage), and the [e-mail delivery](#e-mail-delivery).
 2. Point the firm's domain at the server, with a certificate. The invitation link is `https://<firm domain>/convites/...`.
    **The public website still has fixed content:** the texts, the default logo and the assistant's knowledge are those of Gammaro & Gonçalves, also on the domain of another firm. The ERP is not affected. Do not announce another firm's website before that changes.
 3. Prepare the empty database and create the first firm:
@@ -38,28 +38,49 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
 
 `--print-invite-link` prints the link and sends no e-mail, for a server that cannot send e-mail yet. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded, such as a deploy log. With `MAIL_MAILER=log` (the default) in production, the command works only with this option.
 
-Check the administrator's address before you run the command. An invitation that expired or went to a wrong address cannot be repeated from the console.
+**`firm:invite`** invites the first administrator again, when the invitation expired or went to a wrong address:
+
+```sh
+./target/release/app firm:invite --slug silva-souza
+./target/release/app firm:invite --slug silva-souza --admin-email marina.souza@silvasouza.com.br
+```
+
+The old link stops working at once. The command follows the rules of `firm:create` for e-mail and `--print-invite-link`, and is refused as soon as somebody has accepted an invitation of the firm. From then on, its administrators invite people under Administração → Usuários & Perfis.
 
 ## Demo accounts
 
-`db:seed` creates the demo firm and its accounts only with `APP_ENV=local` or `testing`. Versions before #486 created them everywhere, with a public password. In production, the web server refuses to start while one of them can sign in with that password. To block them, run this in the database, then start the server again:
+`db:seed` creates the demo firm and its accounts only with `APP_ENV=local` or `testing`. Versions before #486 created them everywhere, with a public password. In production, the web server refuses to start while one of them can sign in with that password.
+
+**Before the update, while the old version still runs,** look for these accounts under Administração → Usuários & Perfis:
+
+- When a real person uses one, that person changes its password. The check looks for the demo password only.
+- When a firm has no other administrator, invite one with a real address and wait until the invitation is accepted. The SQL below closes the demo accounts, and no command makes another administrator in a firm that already has members.
+
+Then close the accounts that are left, before or after the update:
 
 ```sql
 UPDATE firm_user SET active = false, status = 'suspenso', suspended_at = now()
-WHERE user_id IN (SELECT id FROM users WHERE email IN (
+WHERE user_id IN (SELECT id FROM users WHERE lower(email) IN (
   'admin@gammarogoncalves.com.br', 'autonomo@gammarogoncalves.com.br',
   'supervisionado@gammarogoncalves.com.br', 'colaborador@gammarogoncalves.com.br'));
 ```
 
-This keeps the firm and its records. If a real person uses one of these addresses, set a new password for that account instead: the check looks for the demo password only.
+This keeps the firm and its records, but it also closes an account whose password was changed: take such an address out of the list first. If you updated too early, start the old version again to do the first two steps.
+
+## E-mail delivery
+
+- **`MAIL_MAILER`**: the default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log. In production ActaZ then logs a warning and refuses to send invitations of members. Set a real mailer and its secrets.
+- **`MAIL_FROM_ADDRESS`** and **`MAIL_FROM_NAME`**: the sender. The default address is `hello@example.com`, which mail services refuse. Use an address of a domain that your mail service has verified.
+- Links in e-mails and the webhook address for the payment provider use the domain of the firm, or `APP_URL` for a firm without a domain. In production they are always `https`, with the port of an `https` `APP_URL`.
 
 ## Proxy and hosts
 
-- **`TRUSTED_PROXIES`**: the IP addresses and networks (CIDR) of the proxies in front of ActaZ, separated by commas, such as `127.0.0.1,10.0.0.0/8`. Default: empty, nobody is trusted. List every proxy of the chain. Without it, all visitors have the address of the proxy: one person's wrong passwords lock the login for everybody, and the audit records are useless. A wrong entry stops the program. `*`, `0.0.0.0/0` and `::/0` stop the production web server.
+- **`TRUSTED_PROXIES`**: the IP addresses and networks (CIDR) of the proxies in front of ActaZ, separated by commas. For a proxy on the same machine: `127.0.0.1,::1`. Default: empty, nobody is trusted, and a production web server logs a warning. List every proxy of the chain. Without it, all visitors have the address of the proxy: one person's wrong passwords lock the login for everybody, the audit records are useless, and ActaZ does not see `https`.
+- **Refused values:** an entry that is no address stops the program, and so does an IPv4 address in IPv6 form (`::ffff:10.0.0.1`; write `10.0.0.1`). In production, `*`, IPv4 networks larger than `/8` and IPv6 networks larger than `/16` stop the web server.
+- **With Cloudflare in front:** add the address ranges that Cloudflare publishes to `TRUSTED_PROXIES`, next to the local proxy, and keep them up to date. The local proxy must hand on the `X-Forwarded-For` that it gets and append the address of its sender. If it replaces the header, every visitor has an address of Cloudflare.
 - **The proxy must** keep the `Host` header, append the client's address to `X-Forwarded-For`, and set `X-Forwarded-Proto`. A request whose `X-Forwarded-Host` is not equal to `Host` gets 400.
-- **Hosts:** ActaZ answers for the host of `APP_URL` and its subdomains, the marketing host, and the domain of every firm. Any other host gets 400, except `/up`. `www.<firm domain>` is not served: redirect it in the proxy.
+- **Hosts:** ActaZ answers for the host of `APP_URL` and its subdomains, the marketing host, and the domain of every firm. Any other host gets 400, except for `/up`, so a monitor can ask `http://127.0.0.1:<port>/up`. The domains are kept in memory for a minute: a new firm works at once or a second later, and a domain that a firm gives up is served for up to a minute. `www.<firm domain>` is not served: redirect it in the proxy.
 - **`APP_URL`** must be `https`. The session cookies are `Secure` because of it, not because of the proxy headers.
-- **Laravel Cloud:** ActaZ no longer trusts every sender there. Set `TRUSTED_PROXIES` to the addresses of its load balancer.
 
 ## Required setup for website intake (#115)
 
@@ -105,7 +126,7 @@ The release with `2026_12_21_004550_add_contact_and_run_control_to_agents` and `
 
 ## Database role
 
-`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. If the role query fails, the app logs it and keeps booting. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
+`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. The web server waits up to 30 seconds for the database and then refuses to start, so the service manager should start it again. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
 
 ## Sessions (#472)
 
@@ -168,9 +189,9 @@ The database paths need no change. Then set the two `PUBLIC_SITE_ASSETS_*` varia
 
 ## Production Environment Checklist
 
-- `APP_ENV=production`, `APP_DEBUG=false`, strong `APP_KEY`
+- `APP_ENV=production`, `APP_DEBUG=false`, strong `APP_KEY`. Only `local`, `testing` and `staging` leave the rules of production. Any other name, such as `prod`, keeps them and logs a warning.
 - `APP_URL` with `https`, and `TRUSTED_PROXIES` when a proxy is in front ([Proxy and hosts](#proxy-and-hosts))
-- `MAIL_MAILER` set to a real mailer, with its secrets. The default, `log`, delivers nothing.
+- `MAIL_MAILER` and `MAIL_FROM_ADDRESS` set ([E-mail delivery](#e-mail-delivery))
 - `INERTIA_SSR=true`
 - Serve the ERP over HTTPS so Inertia can encrypt its history with Web Crypto.
 - `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git). With `WHATSAPP_PROVIDER=fake`, the app starts and logs a warning that WhatsApp delivers nothing.
