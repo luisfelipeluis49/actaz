@@ -51,7 +51,7 @@ The migration does not change `is_company`, because taxes on invoices depend on 
 "Novo cliente" (`/erp/crm/clientes/novo`) and "Editar" (`/erp/crm/contacts/{id}/editar`, for clients and leads) are one form: person or company, name, document, contact person of a company, e-mail, phone, address.
 
 - **Permission:** `crm.contacts.manage` for both. The same people read the whole number and the address on the page of the contact. Others see the last four digits and no address. Document templates follow the same rule, or `modelos.gerir` as before.
-- **Only name and kind are required.** All wrong fields are named at once.
+- **Only name and kind are required.** A missing name, a wrong e-mail or a text that is too long is named first; after that every problem of the document and the address is named together.
 - **A stored document can be replaced and not emptied**, because invoices and retention depend on it.
 - **The address needs a document**, because it is kept beside it. The person picks the city by name; its IBGE code and state follow. The list of cities is part of the app (IBGE, 5,571 rows), so no address goes to an outside service. This is also why the CEP does not fill in the street.
 - **The same document on another contact** is shown with a link and can be confirmed. It is not forbidden: a firm may keep one contact for each branch or matter on purpose, and a merge exists for true duplicates.
