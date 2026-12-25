@@ -17,16 +17,22 @@ function kindOf({ kind, substantive_nature }: DeadlineDetail): string {
     return substantive_nature ? `${label} — ${NATURE_LABEL[substantive_nature]}` : label;
 }
 
+const DAYS: Record<string, [one: string, many: string]> = {
+    procedural: ['dia útil', 'dias úteis'],
+    criminal: ['dia corrido', 'dias corridos'],
+};
+
 const setByHand = (calculation: Calculation) => calculation.warnings.some(({ code }) => code === 'date_set_by_hand');
 
 /**
- * Procedural deadlines only count in business days (art. 219 CPC); the trail words the length of the others. A date
+ * Civil procedure counts business days (art. 219 CPC) and criminal procedure calendar days (art. 798 CPP); the trail words the length of a substantive one. A date
  * set by hand has no length of its own.
  */
 function lengthOf({ kind, calculation }: DeadlineDetail): string | undefined {
-    if (!calculation || kind !== 'procedural' || setByHand(calculation)) return undefined;
+    if (!calculation || !(kind in DAYS) || setByHand(calculation)) return undefined;
     const length = calculation.effective_length;
-    return length === 1 ? '1 dia útil' : `${length} dias úteis`;
+    const [one, many] = DAYS[kind];
+    return length === 1 ? `1 ${one}` : `${length} ${many}`;
 }
 
 /** Under the page's title: the case it belongs to. */

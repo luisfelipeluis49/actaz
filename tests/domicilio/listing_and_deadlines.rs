@@ -213,3 +213,24 @@ async fn a_lawyer_without_access_does_not_get_the_deadline(app: Application) -> 
     assert_eq!((rows.len(), rows[0].assignee_id), (1, None));
     Ok(())
 }
+
+/// A criminal case counts calendar days (CPP art. 798): tacit notice Thu 18/03/2027, then Fri 19 to Tue 23/03.
+#[laravel::test]
+async fn a_criminal_case_gets_the_criminal_count(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut case = w.case_a.clone();
+    update!(case {
+        practice_area: Some("direito-penal".to_string())
+    })
+    .await?;
+    w.fake
+        .set_items(vec![item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 5)]);
+    app.travel_to(instant("2027-03-19T15:00:00Z"));
+    sync(&w, date(2027, 3, 19)).await;
+    let rows = deadlines(w.case_a.id).await;
+    assert_eq!(
+        (rows[0].kind.as_str(), rows[0].fatal_deadline),
+        ("criminal", date(2027, 3, 23))
+    );
+    Ok(())
+}

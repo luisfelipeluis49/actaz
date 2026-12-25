@@ -4,7 +4,7 @@
 //! Counted by hand, 15 business days in September 2026 (Mon 07/09 is a national holiday): available Fri 04/09, so
 //! published Tue 08/09 and fatal Tue 29/09; opened in the portal Thu 03/09, fatal Fri 25/09.
 
-use app::models::deadline::{PortalDate, add_alternate_trigger};
+use app::models::deadline_portal::{PortalDate, add_alternate_trigger};
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{Deadline, DeadlineChangeKind, DeadlineReview};
 use app::services::deadline_pending::pending_decisions;

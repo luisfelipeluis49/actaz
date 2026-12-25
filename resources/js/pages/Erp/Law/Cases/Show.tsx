@@ -8,6 +8,7 @@ import type { CourtEventsSection } from '../../../../components/hearings/types';
 import AccessLog from '../../../../components/law/cases/AccessLog';
 import CaseAccessPanel, { type CaseAccess } from '../../../../components/law/cases/CaseAccessPanel';
 import CaseActivity, { type ActivityRow } from '../../../../components/law/cases/CaseActivity';
+import CaseCalendar, { CountedElsewhere } from '../../../../components/law/cases/CaseCalendar';
 import {
     CaseActions,
     CaseIdentity,
@@ -109,6 +110,7 @@ function Overview({ courtEvents, ...props }: Props & { courtEvents?: CourtEvents
     const canAddDeadline = useCanAddDeadline(c.status);
     return (
         <>
+            <CountedElsewhere />
             <NextSteps
                 deadlines={deadlines}
                 tasks={props.tasks}
@@ -214,16 +216,19 @@ function PortalAndSecrecy(props: Props) {
     );
 }
 
-function workPart({ deadlines, tasks }: Props): CasePart {
+function workPart({ legal_case, deadlines, tasks }: Props): CasePart {
     return {
         id: 'prazos',
         label: 'Prazos e tarefas',
         count: deadlines.filter(isOpenDeadline).length + tasks.filter(isOpenTask).length,
         content: (
-            <SideBySide>
-                <DeadlinesSection deadlines={deadlines} />
-                <TasksSection tasks={tasks} />
-            </SideBySide>
+            <>
+                <SideBySide>
+                    <DeadlinesSection deadlines={deadlines} />
+                    <TasksSection tasks={tasks} />
+                </SideBySide>
+                <CaseCalendar caseId={legal_case.id} />
+            </>
         ),
     };
 }

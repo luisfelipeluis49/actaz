@@ -10,7 +10,11 @@ import { kindOf, placeOf, timeOn, TONES } from './kinds';
 import { agendaStrings as t } from './strings';
 import type { AgendaItem, TaskCard } from './types';
 
-const DEADLINE_KINDS: Record<string, string> = { procedural: 'Processual', substantive: 'Material' };
+const DEADLINE_KINDS: Record<string, string> = {
+    procedural: 'Processual',
+    criminal: 'Processual penal',
+    substantive: 'Material',
+};
 
 /** What only one kind of item has. */
 function ownFacts(item: AgendaItem, task: TaskCard | undefined): Fact[] {

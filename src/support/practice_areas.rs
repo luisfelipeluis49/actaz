@@ -1,5 +1,8 @@
 //! Practice areas shared by the public website and the case registry.
 
+/// The area whose cases have criminal procedural deadlines (#519).
+pub const CRIMINAL_AREA: &str = "direito-penal";
+
 /// Practice areas: (slug, pt-BR title), in the order of the titles, as every list that a person chooses from shows
 /// them. Slugs are stored in `legal_cases.practice_area`, stagnation rules and website content, so they never change.
 pub const PRACTICE_AREAS: &[(&str, &str)] = &[

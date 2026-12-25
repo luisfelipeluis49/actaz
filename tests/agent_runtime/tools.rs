@@ -24,15 +24,15 @@ const ALL_TOOLS: [(SubagentType, &str); 5] = [
 ];
 
 /// The identifiers a tool call is executed against.
-struct ToolCtx<'a> {
-    user: &'a User,
-    firm_id: i64,
-    run_id: i64,
-    subtask_id: i64,
-    default_case_id: Option<i64>,
+pub(super) struct ToolCtx<'a> {
+    pub(super) user: &'a User,
+    pub(super) firm_id: i64,
+    pub(super) run_id: i64,
+    pub(super) subtask_id: i64,
+    pub(super) default_case_id: Option<i64>,
 }
 
-async fn run_tool(
+pub(super) async fn run_tool(
     ctx: &ToolCtx<'_>,
     agent_type: SubagentType,
     call_id: &str,
@@ -161,7 +161,11 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) ->
     assert_every_tool_outcome(&limited, case_a.id, "denied").await
 }
 
-async fn seed_running_subtask(firm: &Firm, admin: &User, case_id: i64) -> laravel::Result<(AgentRun, AgentSubtask)> {
+pub(super) async fn seed_running_subtask(
+    firm: &Firm,
+    admin: &User,
+    case_id: i64,
+) -> laravel::Result<(AgentRun, AgentSubtask)> {
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,

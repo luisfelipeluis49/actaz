@@ -129,7 +129,7 @@ export function MoreOptions({ holds, about, label = 'Mais opções', className =
                 trigger={(props) => (
                     <Button {...props} variant="secondary" size="sm" leadingIcon={<PlusIcon />}>
                         {label}
-                        {about && <span className="font-normal text-foreground-muted">{about}</span>}
+                        {about && <span className="font-normal text-foreground-muted max-sm:hidden">{about}</span>}
                     </Button>
                 )}
             >
