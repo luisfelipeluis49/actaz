@@ -7,6 +7,7 @@ use crate::common::crm::user as member;
 
 mod dedupe;
 mod merge;
+mod references;
 
 fn submission(app: &Application, email: &str, phone: &str, consent: &str) -> TestRequest {
     app.post("/contato")

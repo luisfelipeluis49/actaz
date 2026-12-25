@@ -1,10 +1,13 @@
+use crate::mail::PortalInvitationMail;
 use crate::models::{Contact, Firm, PortalAccess};
+use crate::services::mail_outbox::{self, CATEGORY_PORTAL_INVITATION, DeliverMailOutbox, NewOutboxMail};
 use laravel::db;
 use laravel::model::{create, update};
+use laravel::queue;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::{PRIVACY_NOTICE_VERSION, record_audit};
+use super::{PRIVACY_NOTICE_VERSION, normalize_email, record_audit};
 
 /// Disables portal visibility on a case and its child items when the case is sealed (Art. 189 CPC).
 pub async fn disable_for_sealed_case(firm_id: i64, legal_case_id: i64) -> laravel::Result<()> {
@@ -32,67 +35,104 @@ pub async fn disable_for_sealed_case(firm_id: i64, legal_case_id: i64) -> larave
     Ok(())
 }
 
-/// Invites or re-invites a contact to the client portal.
+/// Who invites, and where the client finds the portal.
+pub struct Invitation<'a> {
+    pub actor_user_id: i64,
+    pub ip: Option<&'a str>,
+    pub user_agent: Option<&'a str>,
+    /// The address of the firm's site.
+    pub portal_origin: &'a str,
+}
+
+/// Invites or re-invites a contact to the client portal and e-mails them the invitation: both happen, or neither.
+/// `email` is the contact's address.
 pub async fn invite_contact(
     firm: &Firm,
     contact: &Contact,
-    actor_user_id: i64,
-    ip: Option<&str>,
-    user_agent: Option<&str>,
+    email: &str,
+    invitation: Invitation<'_>,
 ) -> laravel::Result<PortalAccess> {
-    let now = laravel::now().timestamp();
-    let existing = PortalAccess::find_for_contact(firm.id, contact.id).await?;
-    let access = match existing {
-        Some(acc) => reinvite_access(acc, actor_user_id, now).await?,
-        None => create_invitation(firm.id, contact.id, actor_user_id, now).await?,
-    };
-
-    record_audit(
-        firm.id,
-        Some(contact.id),
-        None,
-        Some(actor_user_id),
-        "portal.access.invited",
-        ip,
-        user_agent,
-        json!({}),
-    )
+    let access = db::transaction(async |_| {
+        let mail_id = mail_outbox::enqueue(invitation_mail(firm, contact, email, invitation.portal_origin)).await?;
+        let access = store_invitation(firm.id, contact.id, invitation.actor_user_id, mail_id).await?;
+        record_audit(
+            firm.id,
+            Some(contact.id),
+            None,
+            Some(invitation.actor_user_id),
+            "portal.access.invited",
+            invitation.ip,
+            invitation.user_agent,
+            json!({}),
+        )
+        .await?;
+        Ok(access)
+    })
     .await?;
-
+    let _ = queue::dispatch(DeliverMailOutbox::default()).await;
     Ok(access)
 }
 
-async fn reinvite_access(mut acc: PortalAccess, actor_user_id: i64, now: Timestamp) -> laravel::Result<PortalAccess> {
-    update!(acc {
-        status: "convidado".to_string(),
-        invited_by_id: Some(actor_user_id),
-        invited_at: Some(now),
-        suspended_at: None::<Timestamp>,
-        revoked_at: None::<Timestamp>,
-        legal_basis: "lgpd_7_v".to_string(),
-        privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
-    })
-    .await?;
-    Ok(acc)
+fn invitation_mail(firm: &Firm, contact: &Contact, email: &str, portal_origin: &str) -> NewOutboxMail {
+    let message = PortalInvitationMail {
+        firm_name: firm.name.clone(),
+        contact_name: contact.name.clone(),
+        login_url: format!("{portal_origin}/portal/entrar"),
+    };
+    NewOutboxMail {
+        firm_id: firm.id,
+        recipient_user_id: None,
+        recipient_email: normalize_email(email),
+        subject: message.subject(),
+        text_body: message.text_body(),
+        category: CATEGORY_PORTAL_INVITATION.to_string(),
+        // Every click on "Reenviar convite" is an e-mail of its own.
+        dedupe_key: None,
+    }
 }
 
-async fn create_invitation(
+async fn store_invitation(
     firm_id: i64,
     contact_id: i64,
     actor_user_id: i64,
-    now: Timestamp,
+    mail_id: Option<i64>,
 ) -> laravel::Result<PortalAccess> {
-    let access = create!(PortalAccess {
+    let now = laravel::now().timestamp();
+    if let Some(mut access) = PortalAccess::find_for_contact(firm_id, contact_id).await? {
+        update!(access {
+            status: "convidado".to_string(),
+            invited_by_id: Some(actor_user_id),
+            invited_at: Some(now),
+            invitation_mail_id: mail_id,
+            suspended_at: None::<Timestamp>,
+            revoked_at: None::<Timestamp>,
+            legal_basis: "lgpd_7_v".to_string(),
+            privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
+        })
+        .await?;
+        return Ok(access);
+    }
+    create!(PortalAccess {
         firm_id,
         contact_id,
         status: "convidado".to_string(),
         invited_by_id: Some(actor_user_id),
         invited_at: Some(now),
+        invitation_mail_id: mail_id,
         legal_basis: "lgpd_7_v".to_string(),
         privacy_notice_version: Some(PRIVACY_NOTICE_VERSION.to_string()),
     })
-    .await?;
-    Ok(access)
+    .await
+}
+
+/// Where the e-mail of the last invitation stands in the outbox: `pending`, `processing`, `sent` or `failed`.
+pub async fn invitation_mail_status(access: &PortalAccess) -> laravel::Result<Option<String>> {
+    let Some(mail_id) = access.invitation_mail_id else {
+        return Ok(None);
+    };
+    db::query!("SELECT status FROM mail_outbox WHERE firm_id = {access.firm_id} AND id = {mail_id}")
+        .scalar::<String>()
+        .await
 }
 
 pub async fn suspend_access(

@@ -1,18 +1,16 @@
 use crate::models::case_act_explanation::{CaseActExplanation, STATUS_APPROVED, STATUS_SENT, act_kind_label_pt};
-use crate::models::confidentiality::LEVEL_NORMAL;
 use crate::models::{Deadline, DocumentRequirement, LegalCase, Publication, expected_kind_label_pt};
 use crate::services::portal::{self, AuthenticatedPortalClient};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::json;
 
+use super::own_files::{PortalOwnFileView, own_files};
 use super::{
     PortalCaseActExplanationView, PortalCaseSummary, PortalClient, PortalDeadlineView, PortalDocumentRequestView,
     PortalFirmView, PortalMovementView, case_status_label_pt, deadline_kind_label_pt, request_ip, request_ua,
     requirement_portal_status_pt,
 };
-
-const OPEN_REQUEST_STATUSES: [&str; 3] = ["pendente", "requer_atencao", "recusado"];
 
 fn case_summary(c: LegalCase, open_requests_count: i64) -> PortalCaseSummary {
     PortalCaseSummary {
@@ -52,7 +50,7 @@ async fn open_request_counts(
                 & DocumentRequirement::contact_id.eq(client.contact.id)
                 & DocumentRequirement::legal_case_id.is_in(case_ids)
                 & DocumentRequirement::portal_requested.eq(true)
-                & DocumentRequirement::status.is_in(OPEN_REQUEST_STATUSES.to_vec()),
+                & DocumentRequirement::status.is_in(portal::OPEN_REQUEST_STATUSES.to_vec()),
         )
         .get()
         .await?;
@@ -64,14 +62,7 @@ async fn open_request_counts(
 
 pub async fn index(PortalClient(client): PortalClient) -> laravel::Result<Page> {
     let cases = LegalCase::query()
-        .filter(
-            LegalCase::firm_id.eq(client.firm.id)
-                & LegalCase::contact_id.eq(Some(client.contact.id))
-                & LegalCase::portal_enabled.eq(true)
-                & LegalCase::is_sealed.eq(false)
-                & LegalCase::strict_seal.eq(false)
-                & LegalCase::confidentiality_level.eq(LEVEL_NORMAL),
-        )
+        .filter(LegalCase::released_to_client(client.firm.id, client.contact.id))
         .order_by(LegalCase::updated_at.desc())
         .order_by(LegalCase::id.desc())
         .get()
@@ -162,8 +153,8 @@ async fn portal_deadlines(
     Ok(deadlines.into_iter().map(deadline_view).collect())
 }
 
-fn document_request_view(r: DocumentRequirement) -> PortalDocumentRequestView {
-    let can_upload = matches!(r.status.as_str(), "pendente" | "requer_atencao" | "recusado");
+fn document_request_view(r: DocumentRequirement, own_files: Vec<PortalOwnFileView>) -> PortalDocumentRequestView {
+    let can_upload = portal::OPEN_REQUEST_STATUSES.contains(&r.status.as_str());
     let client_message = if matches!(r.status.as_str(), "requer_atencao" | "recusado") {
         r.portal_client_message_encrypted
             .as_ref()
@@ -180,6 +171,7 @@ fn document_request_view(r: DocumentRequirement) -> PortalDocumentRequestView {
         status_label: requirement_portal_status_pt(&r.status),
         client_message,
         can_upload,
+        own_files,
     }
 }
 
@@ -197,23 +189,14 @@ async fn portal_requests(
         .order_by(DocumentRequirement::id.desc())
         .get()
         .await?;
-    Ok(requirements.into_iter().map(document_request_view).collect())
-}
-
-async fn find_portal_case(client: &AuthenticatedPortalClient, case_id: i64) -> laravel::Result<LegalCase> {
-    LegalCase::query()
-        .filter(
-            LegalCase::firm_id.eq(client.firm.id)
-                & LegalCase::id.eq(case_id)
-                & LegalCase::contact_id.eq(Some(client.contact.id))
-                & LegalCase::portal_enabled.eq(true)
-                & LegalCase::is_sealed.eq(false)
-                & LegalCase::strict_seal.eq(false)
-                & LegalCase::confidentiality_level.eq(LEVEL_NORMAL),
-        )
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))
+    let mut files = own_files(client, case_id, &requirements).await?;
+    Ok(requirements
+        .into_iter()
+        .map(|requirement| {
+            let sent = files.remove(&requirement.id).unwrap_or_default();
+            document_request_view(requirement, sent)
+        })
+        .collect())
 }
 
 async fn portal_explanations(
@@ -255,7 +238,7 @@ pub async fn show_case(
     Params(case_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Page> {
-    let legal_case = find_portal_case(&client, case_id).await?;
+    let legal_case = LegalCase::find_released_to_client(client.firm.id, client.contact.id, case_id).await?;
 
     let movements = portal_movements(&client, legal_case.id).await?;
     let act_explanations = portal_explanations(&client, legal_case.id).await?;

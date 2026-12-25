@@ -15,6 +15,7 @@ use super::{
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, normalize_email};
 use crate::models::{ChannelCaptureEntry, Firm};
 use crate::services::crm_funnel;
+use crate::services::notifications::client_activity::notify_website_contact;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
 
 /// Everything one capture needs besides the transaction.
@@ -90,7 +91,11 @@ async fn capture_inner(
         requested_on,
         practice_area,
     };
-    db::transaction(async |tx| Box::pin(run_capture(tx, &ctx)).await).await
+    let outcome = db::transaction(async |tx| Box::pin(run_capture(tx, &ctx)).await).await?;
+    if matches!(channel, CaptureChannel::WebsiteForm | CaptureChannel::WebsiteChatbot) && !outcome.dropped_by_cap {
+        Box::pin(notify_website_contact(firm_id, outcome.contact_id, outcome.entry_id)).await;
+    }
+    Ok(outcome)
 }
 
 async fn run_capture(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<CaptureOutcome> {

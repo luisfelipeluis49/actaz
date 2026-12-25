@@ -18,7 +18,9 @@ use crate::services::agents::{
 };
 use crate::services::pii_redaction::factory;
 
-use super::eligibility::{BackfillDecision, load_source_facts, skip_if_initial_backfill, verify_case_eligibility};
+use super::eligibility::{
+    BackfillDecision, load_source_facts, skip_if_initial_backfill, text_may_leave, verify_case_eligibility,
+};
 use super::guard::{GuardVerdict, StructuredActFacts, static_fallback_explanation, verify_numeric_facts};
 use super::workflow::clear_publication_portal_summary;
 
@@ -61,7 +63,8 @@ pub async fn generate_draft(
     .await?;
     ensure_existing_not_terminal(input.firm.id, input.source_kind, input.source_id).await?;
 
-    let outcome = produce_draft_text(input.firm, &loaded.facts, gemini, transport, override_provider).await;
+    let ask_model = text_may_leave(&eligible.legal_case) && effective_erp_ai_enabled(gemini, Some(input.firm));
+    let outcome = produce_draft_text(ask_model, &loaded.facts, gemini, transport, override_provider).await;
 
     let explanation = upsert_draft_row(
         input.firm.id,
@@ -80,14 +83,15 @@ pub async fn generate_draft(
     Ok(Some(explanation))
 }
 
+/// The model's text, or the fixed template when the model may not be asked or its answer does not hold.
 async fn produce_draft_text(
-    firm: &Firm,
+    ask_model: bool,
     facts: &StructuredActFacts,
     gemini: &Gemini,
     transport: Arc<dyn GeminiTransport>,
     override_provider: Option<&Arc<dyn LlmProvider>>,
 ) -> DraftOutcome {
-    if !effective_erp_ai_enabled(gemini, Some(firm)) {
+    if !ask_model {
         return fallback_outcome(facts, Vec::new());
     }
     let Some(provider) = factory::resolve(override_provider, gemini, transport) else {

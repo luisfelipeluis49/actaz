@@ -30,15 +30,15 @@ pub struct EligibleCase {
     pub contact: Contact,
 }
 
-/// Fail-closed check: case must exist in `firm_id`, be unsealed (`!is_sealed`, `!strict_seal`, `normal`),
-/// have `portal_enabled = true`, and have an active non-anonymized linked `Contact`.
+/// Fail-closed check: case must exist in `firm_id`, be released to its client (`LegalCase::is_released_to_client`),
+/// and have an active non-anonymized linked `Contact`.
 pub async fn verify_case_eligibility(firm_id: i64, case_id: i64) -> laravel::Result<EligibleCase> {
     let legal_case = LegalCase::query()
         .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    ensure_case_is_unsealed_and_portal_enabled(&legal_case)?;
+    ensure_released_to_client(&legal_case)?;
     let contact_id = legal_case.contact_id.ok_or_else(|| {
         laravel::abort_with(
             422,
@@ -58,14 +58,20 @@ pub async fn verify_case_eligibility(firm_id: i64, case_id: i64) -> laravel::Res
     Ok(EligibleCase { legal_case, contact })
 }
 
-pub fn ensure_case_is_unsealed_and_portal_enabled(legal_case: &LegalCase) -> laravel::Result<()> {
-    if legal_case.is_sealed || legal_case.strict_seal || legal_case.confidentiality_level != LEVEL_NORMAL {
+/// Whether the text of the case's acts may leave for a language model or WhatsApp (ADR 0082). The client portal has its
+/// own, wider rule: `LegalCase::is_released_to_client`.
+pub fn text_may_leave(legal_case: &LegalCase) -> bool {
+    legal_case.can_be_released_to_client() && legal_case.confidentiality_level == LEVEL_NORMAL
+}
+
+fn ensure_released_to_client(legal_case: &LegalCase) -> laravel::Result<()> {
+    if !legal_case.can_be_released_to_client() {
         return Err(laravel::abort_with(
             422,
-            "Explicações em linguagem simples não são permitidas em processos sigilosos ou confidenciais.",
+            "Explicações em linguagem simples não são permitidas em processos em segredo de justiça.",
         ));
     }
-    if !legal_case.portal_enabled {
+    if !legal_case.is_released_to_client() {
         return Err(laravel::abort_with(
             422,
             "Ative o Portal do Cliente neste processo antes de gerar explicações para o cliente.",

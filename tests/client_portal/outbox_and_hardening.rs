@@ -3,15 +3,17 @@ use app::mail::OutboxPlainMail;
 use app::models::{DocumentRequirement, PortalLoginToken};
 use app::services::mail_outbox::{CATEGORY_PORTAL_DOCUMENT_REQUEST, CATEGORY_PORTAL_LOGIN};
 use app::services::portal;
-use laravel::crypt;
 use laravel::db;
 use laravel::mail::{self, MailFake};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use super::{deliver_outbox, extract_magic_token_from_body, extract_otp_from_body, invite_contact, setup_fixture};
+use super::{
+    deliver_outbox, extract_magic_token_from_body, extract_otp_from_body, invite_contact, login_mail_bodies,
+    setup_fixture,
+};
 
 async fn outbox_row(firm_id: i64, category: &str) -> laravel::Result<(String, String, String, String)> {
     let row = db::query!(
@@ -35,9 +37,9 @@ async fn assert_login_outbox_encrypted(firm_id: i64, fake_mail: &MailFake) -> la
     assert!(!raw_body.contains("/portal/magic?token="));
 
     deliver_outbox().await?;
-    let delivered = fake_mail.sent::<OutboxPlainMail>();
+    let delivered = login_mail_bodies(fake_mail);
     assert_eq!(delivered.len(), 1);
-    let _otp = extract_otp_from_body(&delivered[0].mailable().body);
+    let _otp = extract_otp_from_body(&delivered[0]);
     Ok(())
 }
 
@@ -45,25 +47,27 @@ async fn assert_doc_request_mail_is_neutral(
     firm_id: i64,
     fake_mail: &MailFake,
     secret_label: &str,
+    case_id: i64,
 ) -> laravel::Result<()> {
     let (doc_status, _, _, _) = outbox_row(firm_id, CATEGORY_PORTAL_DOCUMENT_REQUEST).await?;
     assert_eq!(doc_status, "pending");
 
     deliver_outbox().await?;
     let sent = fake_mail.sent::<OutboxPlainMail>();
-    assert_eq!(sent.len(), 2);
-    let doc_mail = sent[1].mailable();
+    assert_eq!(sent.len(), 3, "invitation, login code and document request");
+    let doc_mail = sent[2].mailable();
     assert!(!doc_mail.subject.contains(secret_label));
     assert!(!doc_mail.body.contains(secret_label));
     assert!(!doc_mail.body.contains("Ação Indenizatória"));
     assert!(!doc_mail.body.contains("1000111-22.2026.8.26.0100"));
-    assert!(doc_mail.body.contains("https://actaz.test/portal/processos/1"));
+    let url = format!("https://actaz.test/portal/processos/{case_id}");
+    assert!(doc_mail.body.contains(&url), "{}", doc_mail.body);
     Ok(())
 }
 
 #[laravel::test]
 async fn portal_emails_enqueue_encrypted_in_outbox_and_omit_document_label(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture().await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, mut legal_case) = setup_fixture().await?;
     let fake_mail = mail::fake();
     let fake_queue = queue::fake();
     invite_contact(&app, &admin_a, &contact).await;
@@ -81,7 +85,7 @@ async fn portal_emails_enqueue_encrypted_in_outbox_and_omit_document_label(app: 
         firm_id: firm_a.id,
         legal_case_id: legal_case.id,
         contact_id: contact.id,
-        label_encrypted: crypt::encrypt_string(secret_label)?,
+        label_encrypted: secret_label.to_string(),
         expected_kind: "outro".to_string(),
         status: "pendente".to_string(),
         manual_validation: false,
@@ -89,9 +93,17 @@ async fn portal_emails_enqueue_encrypted_in_outbox_and_omit_document_label(app: 
     })
     .await?;
 
-    portal::notify_document_request(&firm_a, &contact, &mut req, "https://actaz.test/portal/processos/1").await?;
+    let origin = "https://actaz.test";
+    assert!(
+        !portal::notify_document_request(&firm_a, &mut req, origin).await?,
+        "the case is not released, so its link would answer 404"
+    );
+    assert!(req.portal_notified_at.is_none());
+
+    update!(legal_case { portal_enabled: true }).await?;
+    assert!(portal::notify_document_request(&firm_a, &mut req, origin).await?);
     assert!(req.portal_notified_at.is_some());
-    assert_doc_request_mail_is_neutral(firm_a.id, &fake_mail, secret_label).await
+    assert_doc_request_mail_is_neutral(firm_a.id, &fake_mail, secret_label, legal_case.id).await
 }
 
 async fn assert_scanner_get_does_not_set_session(app: &Application, token: &str) {
@@ -128,7 +140,7 @@ async fn magic_link_get_is_scanner_safe_and_post_consumes_once(app: Application)
         .await
         .assert_redirect_to("/portal/codigo");
     deliver_outbox().await?;
-    let token = extract_magic_token_from_body(&fake_mail.sent::<OutboxPlainMail>()[0].mailable().body);
+    let token = extract_magic_token_from_body(&login_mail_bodies(&fake_mail)[0]);
 
     for _ in 0..2 {
         assert_scanner_get_does_not_set_session(&app, &token).await;
@@ -157,9 +169,7 @@ async fn request_and_extract_magic(app: &Application, fake_mail: &MailFake, inde
         .await
         .assert_redirect_to("/portal/codigo");
     deliver_outbox().await?;
-    Ok(extract_magic_token_from_body(
-        &fake_mail.sent::<OutboxPlainMail>()[index].mailable().body,
-    ))
+    Ok(extract_magic_token_from_body(&login_mail_bodies(fake_mail)[index]))
 }
 
 #[laravel::test]

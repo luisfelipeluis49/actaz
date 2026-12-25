@@ -66,3 +66,37 @@ impl Mailable for PortalDocumentRequestMail {
         Ok(Message::new().subject(self.subject()).text(self.text_body()))
     }
 }
+
+/// Invites a client to the portal. It carries the address only: the client signs in with a link or code of their own.
+#[derive(Clone)]
+pub struct PortalInvitationMail {
+    pub firm_name: String,
+    pub contact_name: String,
+    pub login_url: String,
+}
+
+impl PortalInvitationMail {
+    pub fn subject(&self) -> String {
+        format!("Convite para o Portal do Cliente — {}", self.firm_name)
+    }
+
+    pub fn text_body(&self) -> String {
+        format!(
+            "Olá, {contact}.\n\n\
+             O escritório {firm} convidou você para o Portal do Cliente. Nele você acompanha os seus processos e envia \
+             os documentos que o escritório pedir.\n\n\
+             Para entrar, abra {url} e informe este endereço de e-mail. Você receberá um link e um código de acesso; \
+             não há senha.\n\n\
+             Se você não conhece este escritório, ignore esta mensagem.",
+            contact = self.contact_name,
+            firm = self.firm_name,
+            url = self.login_url,
+        )
+    }
+}
+
+impl Mailable for PortalInvitationMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new().subject(self.subject()).text(self.text_body()))
+    }
+}

@@ -7,7 +7,8 @@ pub mod lifecycle;
 pub mod workflow;
 
 pub use eligibility::{
-    BackfillDecision, EligibleCase, load_source_facts, skip_if_initial_backfill, verify_case_eligibility,
+    BackfillDecision, EligibleCase, load_source_facts, skip_if_initial_backfill, text_may_leave,
+    verify_case_eligibility,
 };
 pub use generate::{GenerateDraftInput, generate_draft};
 pub use guard::{GuardVerdict, StructuredActFacts, infer_act_kind, static_fallback_explanation, verify_numeric_facts};

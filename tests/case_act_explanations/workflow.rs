@@ -200,7 +200,9 @@ async fn assert_publication_portal_cleared(publication_id: i64) -> laravel::Resu
 }
 
 #[laravel::test(app = app_with_gemini)]
-async fn downgrading_case_to_confidencial_hides_explanations_from_portal(app: Application) -> laravel::Result<()> {
+async fn a_case_made_confidencial_stays_released_but_its_texts_stay_in_the_portal(
+    app: Application,
+) -> laravel::Result<()> {
     let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
     let draft = seed_simple_draft(&fix).await?;
     let portal_login = login_portal_client(&app, &fix).await?;
@@ -217,13 +219,49 @@ async fn downgrading_case_to_confidencial_hides_explanations_from_portal(app: Ap
         .await
         .assert_redirect();
 
+    assert_eq!(
+        portal_explanations(&app, &portal_login, fix.legal_case.id).await.len(),
+        1,
+        "the level says who inside the firm sees the case, not its client (#519)"
+    );
+    let updated = CaseActExplanation::find_or_fail(draft.id).await?;
+    let url = format!(
+        "/erp/juridico/cases/{}/explicacoes/{}/aprovar",
+        fix.legal_case.id, draft.id
+    );
+    app.post(&url)
+        .acting_as(&fix.admin)
+        .json(json!({ "approved_text": "Pelo WhatsApp.", "publish_to_portal": true, "send_whatsapp": true, "revision": updated.revision }))
+        .await
+        .assert_unprocessable();
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn a_case_made_sigiloso_leaves_the_portal_with_its_explanations(app: Application) -> laravel::Result<()> {
+    let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
+    let draft = seed_simple_draft(&fix).await?;
+    let portal_login = login_portal_client(&app, &fix).await?;
+    post_approve(&app, &fix, draft.id, "Visível antes.", true, draft.revision).await;
+
+    app.put(format!("/erp/juridico/cases/{}", fix.legal_case.id))
+        .acting_as(&fix.admin)
+        .json(json!({
+            "case_type": "judicial",
+            "status": "active",
+            "title": fix.legal_case.title,
+            "contact_id": fix.contact.id,
+            "is_sealed": true,
+        }))
+        .await
+        .assert_redirect();
+
     app.get(format!("/portal/processos/{}", fix.legal_case.id))
         .with_cookies_from(&portal_login)
         .await
         .assert_status(404);
     let updated = CaseActExplanation::find_or_fail(draft.id).await?;
     assert!(!updated.portal_visible);
-    assert_eq!(updated.status, "rejected");
     assert_publication_portal_cleared(fix.publication.id).await
 }
 

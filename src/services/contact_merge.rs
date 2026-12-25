@@ -6,6 +6,9 @@ use crate::models::{Contact, ContactPolicy, User, record_activity};
 use crate::services::{crm_funnel, crm_retention, follow_ups};
 
 mod payer_document;
+mod references;
+
+pub use references::{CONTACT_REFERENCES, Treatment};
 
 /// The firm and the two contacts a merge works on; every query binds them as `$1`, `$2`, `$3`.
 #[derive(Clone, Copy)]
@@ -34,7 +37,8 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         move_crm_records(tx, ids, &mut moved).await?;
         move_watchlist_records(tx, ids, &mut moved).await?;
         link_assistant_reads(tx, ids).await?;
-        move_portal_and_capture(tx, ids, &mut moved).await?;
+        move_portal_records(tx, ids, &mut moved).await?;
+        move_capture_entries(tx, ids, &mut moved).await?;
         move_finance_records(tx, ids, &mut moved).await?;
         move_funds_and_billing(tx, ids, &mut moved).await?;
         tx.query("SET LOCAL actaz.crm_merge = 'off'").statement().await?;
@@ -224,6 +228,7 @@ async fn move_crm_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved)
     move_rows!(tx, ids, moved, "follow_ups", "follow_ups");
     move_rows!(tx, ids, moved, "intake_checklists", "checklists");
     move_rows!(tx, ids, moved, "legal_cases", "legal_cases");
+    move_rows!(tx, ids, moved, "document_requirements", "document_requirements");
     run_update(
         tx,
         ids,
@@ -294,7 +299,9 @@ async fn link_assistant_reads(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Re
     Ok(())
 }
 
-async fn move_portal_and_capture(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+/// The access and the log of the portal follow the contact. Its open sessions and sign-in codes end: the client signs
+/// in again as the remaining contact.
+async fn move_portal_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
     let portal_accesses_moved = run_update(
         tx,
         ids,
@@ -312,6 +319,22 @@ async fn move_portal_and_capture(tx: &mut Transaction<'_>, ids: Ids, moved: &mut
         .delete()
         .await?;
     moved.insert("portal_accesses".into(), json!(portal_accesses_moved));
+    for sql in [
+        "DELETE FROM portal_sessions WHERE firm_id = $1 AND contact_id = $2",
+        "DELETE FROM portal_login_tokens WHERE firm_id = $1 AND contact_id = $2",
+    ] {
+        tx.query(sql).bind(ids.firm_id).bind(ids.source_id).delete().await?;
+    }
+    run_update(
+        tx,
+        ids,
+        "UPDATE portal_audit_logs SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+    )
+    .await?;
+    Ok(())
+}
+
+async fn move_capture_entries(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
     let capture_entries = run_update(
         tx,
         ids,

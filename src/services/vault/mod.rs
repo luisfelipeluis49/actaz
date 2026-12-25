@@ -1,5 +1,6 @@
 //! Private, firm-scoped document storage. Objects are authenticated and encrypted before reaching a disk.
 
+mod client_uploads;
 mod disposal;
 mod envelope;
 mod external;
@@ -9,6 +10,7 @@ mod rotate;
 mod store;
 mod versions;
 
+pub use client_uploads::{mark_sent_by_client, original_contents, sent_by_client};
 pub use disposal::{
     complete_source_cleanup, discard_object, erase_document_and_versions_in, erase_document_in, soft_delete,
 };

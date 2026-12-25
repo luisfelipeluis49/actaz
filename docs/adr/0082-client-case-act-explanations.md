@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
-- **Issue:** #220
+- **Issue:** #220; changed by #519 (`confidencial` cases in the portal)
 - **Related:** ADR 0013 (DJEN publications), ADR 0014 (sealed cases), ADR 0021 (CRM intake & consent), ADR 0051 (agent audit), ADR 0057/0060 (WhatsApp Cloud API & 24h window), ADR 0058 (Client Portal), ADR 0073 (public process monitoring), ADR 0075 (PII redaction gate)
 
 ## Context
@@ -10,7 +10,7 @@
 Brazilian clients frequently struggle to understand raw court publications (`publications`) and process movements (`process_movements`) written in procedural jargon (*citação*, *despacho*, *decisão interlocutória*, *sentença*, *trânsito em julgado*, *audiência*). However, handing raw case acts to an LLM and sending the output directly to clients introduces three unacceptable legal risks:
 
 1. **Hallucinated numbers, dates, amounts, or statutory citations:** an LLM inventing a deadline date, monetary value, CNJ number, or article number could mislead a client into missing an obligation or misunderstanding a ruling.
-2. **Confidentiality and sealed-case leaks:** sealed cases (*segredo de justiça*, Art. 189 CPC), strict-seal cases, or `confidencial` cases must never have their text sent to an LLM or surfaced on the Client Portal or WhatsApp.
+2. **Confidentiality and sealed-case leaks:** sealed cases (*segredo de justiça*, Art. 189 CPC), and strict-seal cases must never have their text sent to an LLM or surfaced on the Client Portal or WhatsApp. The text of a `confidencial` case must not go to an LLM or to WhatsApp either; its own client may read an approved explanation in the portal.
 3. **Unreviewed outbound legal communication & backfill floods:** under the Estatuto da OAB and firm governance, a lawyer must review and approve any client-facing explanation before it is published or sent. Moreover, importing historical movements during a monitor's first sync (`first_sync = true`) must never trigger client drafts or notifications.
 
 ## Decision
@@ -45,10 +45,11 @@ Before any LLM-generated draft is persisted, `verify_numeric_facts(candidate, &f
 
 Draft generation and approval fail closed unless all of the following hold inside `firm_id`:
 - The case exists in the firm (uniform `404` across firms).
-- The case is **not sealed** and has normal confidentiality: `!is_sealed && !strict_seal && confidentiality_level == "normal"`.
-- The case has `portal_enabled == true` and a linked `contact_id` whose `Contact` exists in the firm and is active (`anonymized_at IS NULL`).
+- The case is **released to its client** (`LegalCase::is_released_to_client`, ADR 0058): `portal_enabled`, not sealed, not `strict_seal`, not `sigiloso`.
+- The case has a linked `contact_id` whose `Contact` exists in the firm and is active (`anonymized_at IS NULL`).
+- **`confidencial` cases (#519):** no text leaves the system (`eligibility::text_may_leave`). The draft is the static template of the act, which no model sees, and the approval offers the portal only; `send_whatsapp` is refused.
 - **No historical backfill:** automatic/batch hooks call `skip_if_initial_backfill(is_initial_backfill)` so the initial history sync of a `ProcessMonitor` (`first_sync = true`, imported as `lida`) never creates drafts or notifies clients.
-- **Immediate resealing revocation:** when a case is sealed (`LegalCase::follow_sealing`), all `case_act_explanations` for that case immediately have `portal_visible = false` and non-rejected rows are marked `rejected`.
+- **Immediate resealing revocation:** when a case is sealed or becomes `sigiloso` (`LegalCase::follow_sealing`), all `case_act_explanations` for that case immediately have `portal_visible = false` and non-rejected rows are marked `rejected`.
 
 ### 4. PII Redaction Gate & Auditability
 
@@ -57,7 +58,7 @@ All LLM calls obtain their `LlmProvider` exclusively via `crate::services::pii_r
 ### 5. Mandatory Lawyer Approval & Channel Delivery (`workflow.rs`)
 
 Drafts are never auto-approved or auto-sent. Approval requires `LegalCasePolicy::update`, a `FOR UPDATE` row lock, matching `revision` (`409` on mismatch), and a non-terminal status (`sent` and `rejected` cannot be replayed):
-- **Client Portal (`publish_to_portal`):** sets `portal_visible = true` (and syncs `publications.portal_visible` and `portal_summary_encrypted` when `source_kind == "publication"`). `GET /portal/processos/{id}` surfaces only `status IN ('approved', 'sent') AND portal_visible = true` rows for open, portal-enabled cases.
+- **Client Portal (`publish_to_portal`):** sets `portal_visible = true` (and syncs `publications.portal_visible` and `portal_summary_encrypted` when `source_kind == "publication"`). `GET /portal/processos/{id}` surfaces only `status IN ('approved', 'sent') AND portal_visible = true` rows for cases released to the client.
 - **WhatsApp (`send_whatsapp`):** checks the contact's active WhatsApp thread, opt-in/opt-out consent (ADR 0021/0057/0060), and 24-hour customer-care window. Inside the 24h window (`session_24h`), sends the lawyer-approved plain-language explanation. Outside the 24h window (`utility_template`), sends **only** the reviewed neutral `pt_BR` Utility template `atualizacao_portal` with a generic non-confidential subject (`"andamento processual"`), never exposing case details outside the 24h window.
 
 ### 6. LGPD Lifecycle & Key Rotation

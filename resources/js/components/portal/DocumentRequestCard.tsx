@@ -1,9 +1,16 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { formatIsoDateBR } from '../../i18n/cases';
+import { formatIsoDateBR, formatTimestampBR } from '../../i18n/cases';
 import { portalStrings } from '../../i18n/portal';
 import { Badge, Button } from '../ui';
+
+export interface OwnFileView {
+    id: number;
+    sent_at: string;
+    format: string;
+    status_label: string;
+}
 
 export interface DocumentRequestView {
     id: number;
@@ -14,6 +21,8 @@ export interface DocumentRequestView {
     status_label: string;
     client_message: string | null;
     can_upload: boolean;
+    /** What the client already sent for this request, newest first. */
+    own_files: OwnFileView[];
 }
 
 const FILE_INPUT =
@@ -57,6 +66,39 @@ function UploadForm({ req }: { req: DocumentRequestView }) {
     );
 }
 
+/** The client's own files. A plain link, because the answer is a file and not a page. */
+function OwnFiles({ req }: { req: DocumentRequestView }) {
+    const strings = portalStrings.cases;
+    if (req.own_files.length === 0) return null;
+    return (
+        <div className="mt-4 border-t border-border pt-3">
+            <h4 className="text-xs font-medium text-foreground">{strings.ownFilesHeading}</h4>
+            <ul className="mt-1 divide-y divide-border">
+                {req.own_files.map((file) => (
+                    <li
+                        key={file.id}
+                        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm"
+                    >
+                        <span className="text-foreground tabular-nums">
+                            {strings.ownFileSentAt(formatTimestampBR(file.sent_at), file.format)}
+                        </span>
+                        <span className="flex items-center gap-3">
+                            <span className="text-xs text-foreground-muted">{file.status_label}</span>
+                            <a
+                                href={`/portal/documentos/${file.id}/download`}
+                                aria-label={strings.ownFileDownloadLabel(req.label, formatTimestampBR(file.sent_at))}
+                                className="ax-focus-ring rounded-control py-1 font-medium text-foreground underline underline-offset-2 hover:no-underline"
+                            >
+                                {strings.ownFileDownload}
+                            </a>
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
 /** A document the firm asked the client for, with the upload form while it is open. Solid. */
 export function DocumentRequestCard({ req }: { req: DocumentRequestView }) {
     return (
@@ -79,6 +121,7 @@ export function DocumentRequestCard({ req }: { req: DocumentRequestView }) {
                     {req.client_message}
                 </p>
             )}
+            <OwnFiles req={req} />
             {req.can_upload && <UploadForm req={req} />}
         </li>
     );

@@ -10,6 +10,7 @@ use crate::models::{
     User, record_activity,
 };
 use crate::services::crm_funnel::field_error;
+use crate::services::mail_delivery::mail_goes_to_the_log;
 use crate::services::portal;
 
 #[laravel::input]
@@ -80,6 +81,26 @@ async fn find_firm_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Con
         .ok_or_else(|| laravel::abort(404))
 }
 
+/// The address the invitation goes to, or why this contact cannot be invited.
+fn invitation_address(contact: &Contact) -> laravel::Result<&str> {
+    if contact.anonymized_at.is_some() {
+        return Err(field_error("portal", "Contato anonimizado não pode acessar o portal."));
+    }
+    let Some(email) = contact.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) else {
+        return Err(field_error(
+            "portal",
+            "Cadastre um e-mail no contato antes de convidar para o portal.",
+        ));
+    };
+    if mail_goes_to_the_log(&laravel::config()) {
+        return Err(field_error(
+            "portal",
+            "O convite não foi enviado: o envio de e-mails ainda não está configurado neste sistema.",
+        ));
+    }
+    Ok(email)
+}
+
 async fn invite_contact(
     Authenticated(user): Authenticated<User>,
     Params(contact_id): Params<i64>,
@@ -90,20 +111,17 @@ async fn invite_contact(
     let contact = find_firm_contact(ctx.firm.id, contact_id).await?;
     user.authorize(ContactPolicy::view, &contact).await?;
 
-    if contact.anonymized_at.is_some() {
-        return Err(field_error("portal", "Contato anonimizado não pode acessar o portal."));
-    }
-    let Some(email) = contact.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) else {
-        return Err(field_error(
-            "portal",
-            "Cadastre um e-mail no contato antes de convidar para o portal.",
-        ));
-    };
-    let _ = email;
-
+    let email = invitation_address(&contact)?;
+    let origin = firm_address(&request, &ctx.firm);
     let ip = req_ip(&request);
     let ua = req_ua(&request);
-    portal::invite_contact(&ctx.firm, &contact, user.id, ip.as_deref(), ua.as_deref()).await?;
+    let invitation = portal::Invitation {
+        actor_user_id: user.id,
+        ip: ip.as_deref(),
+        user_agent: ua.as_deref(),
+        portal_origin: &origin,
+    };
+    portal::invite_contact(&ctx.firm, &contact, email, invitation).await?;
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),
@@ -114,8 +132,10 @@ async fn invite_contact(
     )
     .await?;
 
-    Ok(Redirect::to(format!("/erp/crm/contacts/{}", contact.id))
-        .with("status", "Acesso ao Portal do Cliente habilitado."))
+    Ok(Redirect::to(format!("/erp/crm/contacts/{}", contact.id)).with(
+        "status",
+        "Acesso ao portal liberado. O convite vai por e-mail para o cliente.",
+    ))
 }
 
 async fn suspend_contact(
@@ -202,17 +222,27 @@ async fn record_case_portal_change(
     Ok(())
 }
 
+fn case_portal_status(client_told_of_requests: bool) -> &'static str {
+    if client_told_of_requests {
+        "Configurações do Portal do Cliente atualizadas. O cliente foi avisado por e-mail dos documentos pedidos."
+    } else {
+        "Configurações do Portal do Cliente atualizadas."
+    }
+}
+
 async fn update_case_portal(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
-    Valid(input): Valid<CasePortalInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    let origin = firm_address(&request, &ctx.firm);
+    let input = request.parse::<CasePortalInput>()?;
     user.authorize(PortalAccessPolicy::manage, ctx.firm.id).await?;
     let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    if input.portal_enabled && legal_case.is_sealed {
+    if input.portal_enabled && !legal_case.can_be_released_to_client() {
         return Err(field_error(
             "portal_enabled",
             "Processos em segredo de justiça nunca podem ser exibidos no Portal do Cliente.",
@@ -228,9 +258,9 @@ async fn update_case_portal(
     .await?;
 
     record_case_portal_change(ctx.firm.id, &legal_case, user.id, input.portal_enabled).await?;
+    let told = portal::notify_open_requests(&ctx.firm, &legal_case, &origin).await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))
-        .with("status", "Configurações do Portal do Cliente atualizadas."))
+    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", case_portal_status(told)))
 }
 
 async fn find_publication(firm_id: i64, legal_case_id: i64, pub_id: i64) -> laravel::Result<Publication> {
@@ -266,7 +296,7 @@ async fn update_publication_portal(
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    if input.portal_visible && legal_case.is_sealed {
+    if input.portal_visible && !legal_case.can_be_released_to_client() {
         return Err(field_error(
             "portal_visible",
             "Processos em segredo de justiça não podem exibir andamentos no portal.",
@@ -306,7 +336,7 @@ async fn update_deadline_portal(
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    if input.portal_visible && legal_case.is_sealed {
+    if input.portal_visible && !legal_case.can_be_released_to_client() {
         return Err(field_error(
             "portal_visible",
             "Processos em segredo de justiça não podem exibir prazos no portal.",
@@ -332,20 +362,16 @@ async fn update_deadline_portal(
         .with("status", "Visibilidade do prazo atualizada."))
 }
 
-/// Tells the contact that documents were requested through the portal.
-async fn notify_requested_client(
-    ctx: &FirmContext,
-    req: &mut DocumentRequirement,
-    portal_url: &str,
-) -> laravel::Result<()> {
-    let Some(contact) = Contact::query()
-        .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(req.contact_id))
-        .first()
-        .await?
-    else {
-        return Ok(());
-    };
-    portal::notify_document_request(&ctx.firm, &contact, req, portal_url).await
+/// What staff read after saving a request: whether the client knows of a new one.
+fn request_status(new_request: bool, client_told: bool) -> &'static str {
+    match (new_request, client_told) {
+        (false, _) => "Solicitação no Portal do Cliente atualizada.",
+        (true, true) => "Solicitação enviada. O cliente foi avisado por e-mail.",
+        (true, false) => {
+            "Solicitação salva, mas o cliente ainda não foi avisado. Para isso, o processo precisa estar liberado no \
+             portal e o cliente precisa de um e-mail cadastrado e de acesso ao portal."
+        }
+    }
 }
 
 async fn update_requirement_portal(
@@ -360,7 +386,7 @@ async fn update_requirement_portal(
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    if input.portal_requested && legal_case.is_sealed {
+    if input.portal_requested && !legal_case.can_be_released_to_client() {
         return Err(field_error(
             "portal_requested",
             "Processos em segredo de justiça não podem solicitar documentos pelo portal.",
@@ -368,7 +394,8 @@ async fn update_requirement_portal(
     }
 
     let mut req = DocumentRequirement::find_in_case(ctx.firm.id, legal_case.id, id).await?;
-    let was_requested = req.portal_requested;
+    let new_request = input.portal_requested && !req.portal_requested;
+    let notified_at = req.portal_notified_at.filter(|_| !new_request);
     let instruction_encrypted = non_blank(input.portal_instruction.as_deref());
     let client_message_encrypted = non_blank(input.portal_client_message.as_deref());
 
@@ -377,13 +404,13 @@ async fn update_requirement_portal(
         portal_instruction_encrypted: instruction_encrypted,
         portal_due_on: input.portal_due_on,
         portal_client_message_encrypted: client_message_encrypted,
+        portal_notified_at: notified_at,
     })
     .await?;
-    if input.portal_requested && !was_requested {
-        let portal_url = format!("{}/portal/processos/{}", origin, legal_case.id);
-        notify_requested_client(&ctx, &mut req, &portal_url).await?;
-    }
+    let told = new_request && portal::notify_document_request(&ctx.firm, &mut req, &origin).await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))
-        .with("status", "Solicitação no Portal do Cliente atualizada."))
+    Ok(
+        Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))
+            .with("status", request_status(new_request, told)),
+    )
 }

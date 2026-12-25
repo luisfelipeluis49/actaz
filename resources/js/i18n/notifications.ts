@@ -24,6 +24,9 @@ export const notificationKindLabels: Record<string, string> = {
     calendar_proposal: 'Calendário forense',
     hearing_reminder: 'Audiência',
     examination_reminder: 'Perícia',
+    client_upload: 'Documento do cliente',
+    lgpd_request: 'Pedido LGPD',
+    website_contact: 'Contato do site',
 };
 
 const KIND_TONES: Record<string, BadgeTone> = {
@@ -49,6 +52,7 @@ export const outboxCategoryLabels: Record<string, string> = {
     notification_digest: 'Resumo diário',
     portal_login: 'Acesso ao portal',
     portal_document_request: 'Solicitação de documento',
+    portal_invitation: 'Convite para o portal',
     scheduled_report: 'Relatório agendado',
 };
 

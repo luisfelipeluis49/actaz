@@ -3,9 +3,9 @@ import { type ReactNode, useState } from 'react';
 
 import { formatIsoDateBR, formatTimestampBR } from '../../../i18n/cases';
 import { type ConsentPurpose, consentPurposeLabels, contactStatuses, crm, retentionText } from '../../../i18n/crm';
-import { contactText as text } from '../../../i18n/crm-contact';
+import { contactText as text, portalMailLabels } from '../../../i18n/crm-contact';
 import { portalStrings } from '../../../i18n/portal';
-import { Badge, type BadgeTone, Button, Facts, Menu, Section, useConfirm } from '../../ui';
+import { Badge, type BadgeTone, Button, Facts, Menu, Notice, Section, useConfirm } from '../../ui';
 
 export interface Contact {
     id: number;
@@ -26,6 +26,8 @@ export interface Consent {
 }
 
 export type RetentionDue = { basis: 'lost_lead' | 'no_reply' | 'client_closed'; on: string } | null;
+/** Where the e-mail of the last invitation stands in the outbox. */
+export type InvitationMail = 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled' | null;
 export type PortalAccess = { status: string; invited_at: string | null; last_login_at: string | null } | null;
 
 const linkClass =
@@ -143,6 +145,7 @@ const PORTAL_TONES: Record<string, BadgeTone> = { ativo: 'success', convidado: '
 
 function usePortalActions(contactId: number) {
     const [busy, setBusy] = useState(false);
+    const [refusal, setRefusal] = useState<string | null>(null);
     const confirm = useConfirm();
     const send = (action: 'convite' | 'suspender' | 'revogar') =>
         router.post(
@@ -151,7 +154,11 @@ function usePortalActions(contactId: number) {
             {
                 preserveScroll: true,
                 preserveState: true,
-                onStart: () => setBusy(true),
+                onStart: () => {
+                    setBusy(true);
+                    setRefusal(null);
+                },
+                onError: (errors) => setRefusal(errors.portal ?? text.portalFailed),
                 onFinish: () => setBusy(false),
             },
         );
@@ -164,31 +171,38 @@ function usePortalActions(contactId: number) {
         });
         if (sure) send('revogar');
     };
-    return { busy, send, revoke };
+    return { busy, refusal, send, revoke };
 }
 
 function PortalControls({ contactId, access }: { contactId: number; access: PortalAccess }) {
-    const { busy, send, revoke } = usePortalActions(contactId);
+    const { busy, refusal, send, revoke } = usePortalActions(contactId);
     const suspendable = access?.status === 'convidado' || access?.status === 'ativo';
     return (
-        <div className="mt-4 flex items-center gap-1">
-            <Button size="sm" variant="secondary" loading={busy} onClick={() => send('convite')}>
-                {access ? text.portalInviteAgain : text.portalInvite}
-            </Button>
-            {access && access.status !== 'revogado' && (
-                <Menu
-                    label={text.portalActions}
-                    items={[
-                        suspendable && { label: portal.suspendButton, onSelect: () => send('suspender') },
-                        { label: portal.revokeButton, tone: 'danger', onSelect: revoke },
-                    ]}
-                />
+        <>
+            {refusal && (
+                <Notice tone="danger" role="alert" className="mt-4">
+                    {refusal}
+                </Notice>
             )}
-        </div>
+            <div className="mt-4 flex items-center gap-1">
+                <Button size="sm" variant="secondary" loading={busy} onClick={() => send('convite')}>
+                    {access ? text.portalInviteAgain : text.portalInvite}
+                </Button>
+                {access && access.status !== 'revogado' && (
+                    <Menu
+                        label={text.portalActions}
+                        items={[
+                            suspendable && { label: portal.suspendButton, onSelect: () => send('suspender') },
+                            { label: portal.revokeButton, tone: 'danger', onSelect: revoke },
+                        ]}
+                    />
+                )}
+            </div>
+        </>
     );
 }
 
-function PortalState({ access }: { access: PortalAccess }) {
+function PortalState({ access, mail }: { access: PortalAccess; mail: InvitationMail }) {
     if (!access) return <p className="text-sm text-foreground-muted">{text.portalNone}</p>;
     const { status, last_login_at } = access;
     return (
@@ -199,6 +213,7 @@ function PortalState({ access }: { access: PortalAccess }) {
                     label: text.portalStatus,
                     value: <Badge tone={PORTAL_TONES[status]}>{portal.statusLabels[status] ?? status}</Badge>,
                 },
+                { label: text.portalMail, value: access.status === 'convidado' && mail && portalMailLabels[mail] },
                 {
                     label: portal.lastLogin,
                     value: last_login_at ? formatTimestampBR(last_login_at) : portal.neverLoggedIn,
@@ -209,7 +224,15 @@ function PortalState({ access }: { access: PortalAccess }) {
 }
 
 /** Client-portal invitation, suspension and revocation. */
-export function ContactPortal({ contact, access }: { contact: Contact; access: PortalAccess }) {
+export function ContactPortal({
+    contact,
+    access,
+    mail = null,
+}: {
+    contact: Contact;
+    access: PortalAccess;
+    mail?: InvitationMail;
+}) {
     const unavailable =
         (contact.anonymized_at && portal.contactAnonymized) || (!contact.email && portal.contactNoEmail);
     return (
@@ -218,7 +241,12 @@ export function ContactPortal({ contact, access }: { contact: Contact; access: P
                 <p className="text-sm text-foreground-muted">{unavailable}</p>
             ) : (
                 <>
-                    <PortalState access={access} />
+                    <PortalState access={access} mail={mail} />
+                    {access?.status === 'convidado' && mail === 'failed' && (
+                        <Notice tone="danger" className="mt-4">
+                            {text.portalMailFailed}
+                        </Notice>
+                    )}
                     <PortalControls contactId={contact.id} access={access} />
                 </>
             )}

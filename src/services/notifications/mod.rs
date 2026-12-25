@@ -3,6 +3,7 @@
 //! Enforces active firm membership, `LegalCase::can_view_id` visibility, sealed-case redaction,
 //! per-user preferences, idempotent deduplication, and encrypted `mail_outbox` enqueueing.
 
+pub mod client_activity;
 pub mod digest;
 pub mod events;
 pub mod sweeps;
@@ -27,6 +28,7 @@ pub enum NotificationCategory {
     DeadlineReminder,
     CalendarProposal,
     Hearing,
+    ClientActivity,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -41,6 +43,7 @@ pub struct EffectivePreferences {
     pub notify_deadline_reminders: bool,
     pub notify_calendar_proposals: bool,
     pub notify_hearings: bool,
+    pub notify_client_activity: bool,
 }
 
 impl Default for EffectivePreferences {
@@ -56,6 +59,7 @@ impl Default for EffectivePreferences {
             notify_deadline_reminders: true,
             notify_calendar_proposals: true,
             notify_hearings: true,
+            notify_client_activity: true,
         }
     }
 }
@@ -73,6 +77,7 @@ impl EffectivePreferences {
             notify_deadline_reminders: pref.notify_deadline_reminders,
             notify_calendar_proposals: pref.notify_calendar_proposals,
             notify_hearings: pref.notify_hearings,
+            notify_client_activity: pref.notify_client_activity,
         }
     }
 
@@ -84,6 +89,7 @@ impl EffectivePreferences {
             NotificationCategory::DeadlineReminder => self.notify_deadline_reminders,
             NotificationCategory::CalendarProposal => self.notify_calendar_proposals,
             NotificationCategory::Hearing => self.notify_hearings,
+            NotificationCategory::ClientActivity => self.notify_client_activity,
         }
     }
 }
@@ -118,14 +124,14 @@ pub async fn upsert_preferences(
             firm_id, user_id, delivery_mode, deadline_soft_lead_days, deadline_fatal_lead_days,
             hearing_lead_hours, notify_publication_reviews, notify_stagnation_alerts,
             notify_deadline_workflow, notify_deadline_reminders, notify_calendar_proposals,
-            notify_hearings, updated_at
+            notify_hearings, notify_client_activity, updated_at
         )
         VALUES (
             {firm_id}, {user_id}, {prefs.delivery_mode}, {prefs.deadline_soft_lead_days},
             {prefs.deadline_fatal_lead_days}, {prefs.hearing_lead_hours},
             {prefs.notify_publication_reviews}, {prefs.notify_stagnation_alerts},
             {prefs.notify_deadline_workflow}, {prefs.notify_deadline_reminders},
-            {prefs.notify_calendar_proposals}, {prefs.notify_hearings}, {now}
+            {prefs.notify_calendar_proposals}, {prefs.notify_hearings}, {prefs.notify_client_activity}, {now}
         )
         ON CONFLICT (firm_id, user_id) DO UPDATE SET
             delivery_mode = EXCLUDED.delivery_mode,
@@ -138,6 +144,7 @@ pub async fn upsert_preferences(
             notify_deadline_reminders = EXCLUDED.notify_deadline_reminders,
             notify_calendar_proposals = EXCLUDED.notify_calendar_proposals,
             notify_hearings = EXCLUDED.notify_hearings,
+            notify_client_activity = EXCLUDED.notify_client_activity,
             updated_at = EXCLUDED.updated_at"
     )
     .statement()

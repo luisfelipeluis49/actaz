@@ -14,6 +14,8 @@ Administrators and lawyers authorized to erase contacts can merge within a firm.
 
 Only the oldest open opportunity's reminder series can remain pending after merge. The standard reply and case-link cancellation rules still apply. Audit events record IDs, match kind and counts without contact names or message content.
 
+Every column that points at a contact is listed in `CONTACT_REFERENCES` (`src/services/contact_merge/references.rs`) with what the merge does to it: moved, moved when the target has none, refused, deleted or computed again. `tests/crm_dedupe/references.rs` compares the list with the database, so a new table with a contact reference fails the tests until the merge handles it (#519). Of a portal client, the merge moves requested documents, the access and the portal log, and ends the sign-ins of the source.
+
 Each consent preserves the normalized email submitted with the grant, even when a phone match attaches the intake to a contact with a different email. The migration backfills older evidence from the contact's email at migration time. The merge preserves this address. Senders must check the active grant for the exact recipient address, and staff newsletter revocation applies to all addresses on the contact.
 
 Repeat submissions keep the subject and message together in the encrypted interaction. As in retention, a merge checks linked case locks with `FOR SHARE SKIP LOCKED` and asks staff to retry if a case edit is in progress.

@@ -1,14 +1,19 @@
 //! Client portal authentication, visibility, auditing, retention, and erasure (#62, ADR 0058).
 
 mod access;
+mod document_requests;
 mod login;
 mod login_tx;
 mod maintenance;
 mod session;
 
-pub use access::{disable_for_sealed_case, invite_contact, revoke_access, revoke_all_for_contact, suspend_access};
+pub use access::{
+    Invitation, disable_for_sealed_case, invitation_mail_status, invite_contact, revoke_access, revoke_all_for_contact,
+    suspend_access,
+};
+pub use document_requests::{OPEN_REQUEST_STATUSES, notify_document_request, notify_open_requests};
 pub use login::{request_login, verify_magic_token, verify_otp_code};
-pub use maintenance::{notify_document_request, rotate_encrypted_fields, scrub_for_contact, sweep_expired};
+pub use maintenance::{rotate_encrypted_fields, scrub_for_contact, sweep_expired};
 pub use session::{AuthenticatedPortalClient, authenticate_session, logout_everywhere, logout_session};
 
 use crate::models::PortalAuditLog;

@@ -85,6 +85,10 @@ export const portalStrings = {
         uploadLabel: 'Enviar arquivo (PDF, JPG ou PNG, até 10 MB)',
         uploadSubmit: 'Enviar documento',
         uploadSubmitting: 'Enviando...',
+        ownFilesHeading: 'Arquivos que você enviou',
+        ownFileSentAt: (when: string, format: string) => `Enviado em ${when} (${format})`,
+        ownFileDownload: 'Baixar',
+        ownFileDownloadLabel: (request: string, when: string) => `Baixar ${request}, enviado em ${when}`,
         backToCases: 'Voltar para Meus processos',
     },
     erp: {

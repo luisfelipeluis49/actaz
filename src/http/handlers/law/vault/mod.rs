@@ -76,7 +76,7 @@ async fn visible_case_for_document(
     Ok(Some(legal_case))
 }
 
-fn download_name(id: i64, mime: &str) -> String {
+pub(in crate::http::handlers) fn download_name(id: i64, mime: &str) -> String {
     let extension = match mime {
         "application/pdf" => "pdf",
         "image/jpeg" => "jpg",

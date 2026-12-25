@@ -1,69 +1,8 @@
-use crate::mail::PortalDocumentRequestMail;
-use crate::models::{Contact, DocumentRequirement, Firm, PortalAccess, PortalAuditLog, PortalSession};
-use crate::services::mail_outbox::{self, CATEGORY_PORTAL_DOCUMENT_REQUEST, DeliverMailOutbox, NewOutboxMail};
+use crate::models::{PortalAuditLog, PortalSession};
 use crate::services::retention::{self, with_erasure};
 use laravel::crypt::{self, Encrypted};
 use laravel::db;
-use laravel::queue;
 use laravel::time::ToSpan;
-
-use super::normalize_email;
-
-fn build_document_request_outbox(firm: &Firm, contact: &Contact, email: String, portal_url: &str) -> NewOutboxMail {
-    let mail_msg = PortalDocumentRequestMail {
-        firm_name: firm.name.clone(),
-        contact_name: contact.name.clone(),
-        portal_url: portal_url.to_string(),
-    };
-    NewOutboxMail {
-        firm_id: firm.id,
-        recipient_user_id: None,
-        recipient_email: email,
-        subject: mail_msg.subject(),
-        text_body: mail_msg.text_body(),
-        category: CATEGORY_PORTAL_DOCUMENT_REQUEST.to_string(),
-        dedupe_key: None,
-    }
-}
-
-pub async fn notify_document_request(
-    firm: &Firm,
-    contact: &Contact,
-    requirement: &mut DocumentRequirement,
-    portal_url: &str,
-) -> laravel::Result<()> {
-    let Some(email) = contact.email.as_deref().map(normalize_email).filter(|e| !e.is_empty()) else {
-        return Ok(());
-    };
-    let Some(access) = PortalAccess::find_for_contact(firm.id, contact.id).await? else {
-        return Ok(());
-    };
-    if !access.is_login_allowed() {
-        return Ok(());
-    }
-
-    let outbox_mail = build_document_request_outbox(firm, contact, email, portal_url);
-    let now = laravel::now().timestamp();
-    let (req_id, firm_id) = (requirement.id, firm.id);
-    let inserted = db::transaction(async |tx| {
-        tx.query(
-            "UPDATE document_requirements SET portal_notified_at = $1, updated_at = $1 WHERE firm_id = $2 AND id = $3",
-        )
-        .bind(now)
-        .bind(firm_id)
-        .bind(req_id)
-        .update()
-        .await?;
-        mail_outbox::enqueue_in_tx(tx, outbox_mail).await
-    })
-    .await?;
-
-    requirement.portal_notified_at = Some(now);
-    if inserted.is_some() {
-        let _ = queue::dispatch(DeliverMailOutbox::default()).await;
-    }
-    Ok(())
-}
 
 /// Daily retention sweep: cleans up expired/consumed tokens, expired/revoked sessions, and 5-year-old audit logs.
 pub async fn sweep_expired() -> laravel::Result<(u64, u64, u64)> {
