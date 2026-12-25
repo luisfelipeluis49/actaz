@@ -187,21 +187,22 @@ pub async fn verify_two_factor_challenge(
 
     check_two_factor_code(user_id, &input).await?;
     clear_pending_2fa(session);
+    enter_after_code(&auth, input.request(), user, (firm_id, remember)).await
+}
 
+/// `user` is the one of the password check: if the password changes from here on, the new session does not match it and
+/// ends.
+async fn enter_after_code(
+    auth: &Auth<User>,
+    request: &Request,
+    user: User,
+    (firm_id, remember): (Option<i64>, bool),
+) -> laravel::Result<Redirect> {
     // Asked again here: the access may have ended while the login waited for its code.
     let Some(membership) = membership_to_enter(&user, firm_id).await? else {
         return Ok(Redirect::to("/login").with("status", why_no_access(&user).await?));
     };
-    // The same `user` as above: if the password changes from here on, the new session does not match it and ends.
-    complete_login(
-        &auth,
-        input.request(),
-        user,
-        membership.firm_id,
-        membership.id,
-        remember,
-    )
-    .await
+    complete_login(auth, request, user, membership.firm_id, membership.id, remember).await
 }
 
 pub(crate) async fn complete_login(
