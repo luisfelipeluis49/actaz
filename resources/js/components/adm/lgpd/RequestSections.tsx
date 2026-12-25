@@ -76,7 +76,7 @@ export function ExportSection({ request, leftOut }: Request & { leftOut: Restric
     return (
         <SectionCard
             title="Pacote de exportação (JSON + resumo)"
-            description="Armazenado criptografado no Cofre com validade de 7 dias. Processos em segredo de justiça, registros confidenciais, credenciais e notas privilegiadas são excluídos automaticamente."
+            description="Armazenado criptografado no Cofre com validade de 7 dias. Processos em segredo de justiça, credenciais e notas privilegiadas ficam de fora, assim como os registros confidenciais contados abaixo. Pedidos de documentos de processos confidenciais ainda entram na cópia: confira antes de enviar."
         >
             <div className="flex flex-wrap items-center gap-3">
                 {request.export_status && (
