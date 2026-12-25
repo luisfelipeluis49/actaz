@@ -107,6 +107,8 @@ export type ProviderRoute =
     | { kind: 'resolved'; provider: 'sefin_nacional' | 'sao_paulo'; reason: string }
     | { kind: 'unsupported'; reason: string };
 
+export type NfseFixedIssForm = 'zero' | 'five';
+
 export type FirmNfseSettings = {
     firm_id: number;
     enabled: boolean;
@@ -135,6 +137,10 @@ export type FirmNfseSettings = {
     approx_city_bps: number | null;
     approx_source: string | null;
     approx_source_date: string | null;
+    /** How the city accepted the rate of a firm with a fixed ISS, learned from a test. */
+    fixed_iss_form: NfseFixedIssForm | null;
+    fixed_iss_form_accepted_on: string | null;
+    fixed_iss_zero_refused_on: string | null;
     dps_series: string | null;
     next_dps_number: number;
     revision: number;
@@ -180,6 +186,9 @@ export type NfseDocumentSummary = {
     reopened_late: boolean;
     /** Total of the authorized note in cents, only when it is not the fee of the invoice. */
     differing_total_cents: string | null;
+    /** ISS of the authorized note in cents, only when it is not the one ActaZ calculated. */
+    differing_iss_cents: string | null;
+    announced_iss_cents: string | null;
 };
 
 export type NfseClientAddress = {
@@ -216,6 +225,18 @@ export type NfseFeeSplit = {
     shortfall_cents: string;
     /** The note has the whole fee as its total, and the authority calculates the parts itself. */
     divided_by_authority: boolean;
+};
+
+/** What a person answers for this one note. The server never proposes an answer. */
+export type NfseNoteAnswers = { service_date: string | null; fixed_iss_form: NfseFixedIssForm | null };
+
+export type NfseNoteQuestions = {
+    /** The days a person may type; required after the month of the invoice. */
+    service_date: { first: string; last: string; required: boolean } | null;
+    /** Present after the city refused a zero rate in a test. */
+    fixed_iss: { zero_refused_on: string } | null;
+    /** The note would come after the legal term. */
+    late_notice: string | null;
 };
 
 export type NfsePreview = {
@@ -262,6 +283,9 @@ export type NfsePreview = {
     /** Present only when the issuer asks something about the client. */
     client_details: NfseClientDetails | null;
     client_questions: NfseClientQuestions;
+    note_questions: NfseNoteQuestions;
+    /** The answers this preview was calculated for. */
+    answers: NfseNoteAnswers;
     public_body_payer?: boolean;
     /** See `WithholdingPreview`. */
     withholding_notes?: string[];

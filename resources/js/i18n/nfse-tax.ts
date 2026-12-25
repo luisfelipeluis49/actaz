@@ -34,7 +34,14 @@ export const nfseTaxText = {
     saoPaulo: {
         title: 'Prefeitura de São Paulo',
         note: (start: string) =>
-            `O ActaZ emite notas de serviços a partir de ${start}, sempre do mês atual. Ainda não emite para sociedade com ISS fixo nem para serviço de um mês anterior: nesses casos, use o portal da prefeitura. Em Homologação, a prefeitura só confere os dados e nenhuma nota é criada.`,
+            `O ActaZ emite notas de serviços a partir de ${start}. Para uma fatura de mês anterior, a prévia pede o dia do serviço. O escritório com ISS fixo precisa de um teste aceito antes da primeira nota real. Em Homologação, a prefeitura só confere os dados e nenhuma nota é criada.`,
+        fixedIss: {
+            untested: 'ISS fixo: nenhum teste foi aceito ainda. O primeiro teste envia a alíquota 0,00.',
+            zeroRefused: (date: string) =>
+                `ISS fixo: a prefeitura recusou a alíquota 0,00 em ${date}. Escolha na prévia a forma do próximo teste.`,
+            accepted: (rate: string, date: string) =>
+                `ISS fixo: a prefeitura aceitou a alíquota ${rate} em um teste em ${date}. As notas usam essa forma. Se mudar o CNPJ, a Inscrição Municipal ou o código de serviço, faça outro teste.`,
+        },
     },
     split: {
         title: 'Como a nota divide o valor combinado',
@@ -52,6 +59,23 @@ export const nfseTaxText = {
     },
     differingTotal: (amount: string) =>
         `O total desta nota é ${amount}, diferente do que a prévia mostrou. A prefeitura pode ter outra alíquota de ISS. A nota vale e a fatura não muda; confira com seu contador.`,
+    differingIss: (note: string, announced: string) =>
+        `A prefeitura calculou ${note} de ISS nesta nota, e a conta do ActaZ é ${announced}. A nota vale e a fatura não muda. Seu contador decide quanto pagar e se é o caso de contestar.`,
+    /** Answers for one note, in the preview. */
+    noteQuestions: {
+        title: 'Sobre esta nota',
+        day: 'Dia do serviço',
+        dayRequired:
+            'O mês da fatura já terminou. A prefeitura usa este dia como data do serviço: informe o dia real, que o ActaZ não sugere.',
+        dayOptional: 'Preencha só se o serviço foi prestado antes de hoje. Em branco, a nota leva a data de hoje.',
+        dayOutside: (first: string, last: string) => `Informe um dia entre ${first} e ${last}.`,
+        rate: 'Alíquota do ISS fixo neste teste',
+        rateHint: (date: string) =>
+            `A prefeitura recusou a alíquota 0,00 em ${date}. Se aceitar outra forma, o ActaZ a guarda para as notas reais.`,
+        rateUnset: 'Selecione',
+        rateFive: '0,05 (falta confirmar se a prefeitura zera o ISS)',
+        rateZero: '0,00 (tentar de novo)',
+    },
     /** Beside every field where a person types an agreed fee. */
     agreedFee: {
         label: 'CBS e IBS no valor combinado',

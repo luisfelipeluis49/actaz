@@ -406,7 +406,7 @@ async fn a_note_keeps_the_namespaces_declared_outside_it() {
     assert_eq!(stored.xml, plain);
 }
 
-/// The last barrier: the provider a firm gets refuses to create or cancel before it connects.
+/// The last barrier: the provider a firm gets refuses every call about a real note before it connects.
 #[tokio::test]
 async fn real_notes_are_refused_before_connecting_until_released() {
     let (pfx, cert) = test_certificate().await;
@@ -416,10 +416,14 @@ async fn real_notes_are_refused_before_connecting_until_released() {
     assert!(matches!(sent, Err(NfseTransportError::Config(_))));
     let cancelled = cancel(&provider, REAL, &cert).await;
     assert!(matches!(cancelled, Err(NfseTransportError::Config(_))));
-    assert!(city.calls().is_empty(), "nothing may reach the city");
-    // Looking a note up creates nothing, so it stays possible.
     let lookup = look_up(&provider, REAL, &cert).await;
-    assert!(matches!(lookup, Ok(QueryDpsOutcome::NotFound)));
+    assert!(matches!(lookup, Err(NfseTransportError::Config(_))));
+    let cancellation = look_up_cancellation(&provider, REAL, &cert).await;
+    assert!(matches!(cancellation, Err(NfseTransportError::Config(_))));
+    assert!(city.calls().is_empty(), "nothing may reach the city");
+    // The test mode of the city keeps nothing, so ActaZ answers without a request.
+    let in_test = look_up(&provider, TEST, &cert).await;
+    assert!(matches!(in_test, Ok(QueryDpsOutcome::NotFound)));
 }
 
 #[test]

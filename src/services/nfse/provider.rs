@@ -11,12 +11,14 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
-    SettingsIssue, SplitAuthor, StateText,
+    ClientQuestions, ComparedAmounts, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource,
+    ProviderTexts, SettingsIssue, SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
+use super::fixed_iss::{FixedIssLesson, LotAnswer};
 use super::national_fields::NationalFields;
+use super::note_answers::NoteQuestions;
 use super::settings::{FirmNfseSettings, MunicipalTaxSettings};
 use super::state_notes::CODE_NOTE_SEEN;
 use super::xml::{IbsCbsClassification, TakerData};
@@ -70,6 +72,8 @@ pub struct NfseEmissionPayload {
     pub environment: NfseEnvironment,
     pub issued_at_iso: String,
     pub competence_date: String,
+    /// Day of the service. `None` while a person still has to say it.
+    pub service_date: Option<String>,
     pub document_series: String,
     pub document_number: i64,
     pub municipality_ibge: String,
@@ -82,7 +86,6 @@ pub struct NfseEmissionPayload {
     pub municipal_service_code: Option<String>,
     pub nbs_code: Option<String>,
     pub ibscbs: Option<IbsCbsClassification>,
-    pub public_body_payer: bool,
     pub service_description: String,
     pub service_gross_cents: i64,
     pub iss_retained: bool,
@@ -127,6 +130,8 @@ pub enum EmitDpsOutcome {
         raw_xml: String,
         /// The answer names a note although a validation creates none, so nobody may read "no note was created".
         names_a_note: bool,
+        /// Codes of the alerts beside the validation.
+        alerts: Vec<String>,
     },
     /// Provider explicitly rejected the submission with a business error (never duplicate/transport errors).
     Rejected { code: String, message: String },
@@ -279,6 +284,18 @@ pub trait NfseProvider: Send + Sync {
     /// What this authority needs to know about the client for this note, so the preview offers a form for it.
     fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions;
 
+    /// What a person has to answer for this one note, and what they must know before they confirm it.
+    fn note_questions(&self, check: &EmissionCheck<'_>) -> NoteQuestions;
+
+    /// What the answer to `signed_request` says about the rate of a firm with a fixed ISS. `None` when the request is not
+    /// one of the firm as `settings` describe it now, or when this authority documents how to write the rate.
+    fn fixed_iss_lesson(
+        &self,
+        signed_request: &str,
+        settings: &FirmNfseSettings,
+        answer: &LotAnswer,
+    ) -> Option<FixedIssLesson>;
+
     /// `true` for refusal codes meaning the identifier already exists at the authority: the
     /// document must go to `incerta` and be looked up, never receive a new number (B1).
     fn is_duplicate_rejection_code(&self, code: &str) -> bool;
@@ -295,9 +312,8 @@ pub trait NfseProvider: Send + Sync {
     /// Fiscal issue date (`YYYY-MM-DD`) as written in the note, never invented.
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String>;
 
-    /// Service value, CBS and IBS of an authorized note as the authority calculated them, to compare with the fee.
-    /// `None` when `verify_authorized_note` already requires the fee itself as the total.
-    fn note_total_cents(&self, xml: &str) -> Option<i64>;
+    /// The amounts of an authorized note that are compared with the ones ActaZ announced.
+    fn compared_amounts(&self, xml: &str) -> ComparedAmounts;
 
     /// Printable document for the client, read from the stored note.
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String>;
