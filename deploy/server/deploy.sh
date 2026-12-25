@@ -198,7 +198,6 @@ messages that waited at that time can be sent again. A new release that corrects
     check_disk
     old_db=${DB}_replaced_$(date -u +%Y%m%d%H%M%S)
   fi
-  stop_workers
   write_state KIND=rollback "PREVIOUS=$previous" "DUMP=$dump" "OLD_DB=$old_db" "OLD_RELEASE=$(current_release)"
   finish_rollback
 }
@@ -213,7 +212,7 @@ finish_rollback() {
     restore_db "$(state DUMP)" "$old_db" || nothing_changed "the dump could not be read"
   fi
   use_release "$previous"
-  finish_change || code=1
+  finish_change true || code=1
   say "${previous##*/} is in use again"
   [[ -z $old_db ]] ||
     say "the database that was in use is kept as $old_db. When nobody needs it: sudo -u postgres dropdb $old_db"

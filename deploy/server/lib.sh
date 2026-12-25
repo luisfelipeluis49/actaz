@@ -188,10 +188,12 @@ undo_change() {
 }
 
 # The end of a rollback or a restore. The worker may send messages, so it starts only when nothing can be undone.
+# $1: a command to run when ActaZ answers, before the site opens.
 finish_change() {
   start_web ||
     die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'. Then finish with \`actaz recover\`,
 or go back to the data from before with \`actaz recover --undo\`"
+  "$1"
   rm -f "${LAST_DEPLOY:?}"
   clear_state
   start_rest

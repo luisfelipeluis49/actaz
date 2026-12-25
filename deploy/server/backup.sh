@@ -179,9 +179,9 @@ restore() {
   fetch "$full" "$INCOMING"
   check_backup "$release"
   say "it was made with $(cat "$INCOMING$WORK/dump/release"); this server runs $(basename "$release")"
-  stop_workers
+  # Another backup instead of the interrupted one: ActaZ is off, and the data from before the first try is the one to keep.
   if [[ -e $STATE ]]; then
-    # Another backup instead of the interrupted one. The data from before the first try is the one to keep.
+    stop_workers
     stop_web
     put_back_data
   fi
@@ -206,10 +206,11 @@ finish_restore() {
     swap_files "$old_files"
     set_state LOADED=1
   fi
-  app_step "$release" migrate --force
-  app_step "$release" db:seed --force
-  finish_change || code=1
-  turn_on_timers
+  if ! app_step "$release" migrate --force || ! app_step "$release" db:seed --force; then
+    die "the restored database could not be migrated, so ActaZ stays closed. Try again with \`actaz recover\`, or go back
+to the data from before with \`actaz recover --undo\`"
+  fi
+  finish_change turn_on_timers || code=1
   say "restored. The data from before is kept in the database $old_db"
   say "and in $old_files. Delete both when nobody needs them (docs/deploy.md, \"Restore\")"
   return "$code"
