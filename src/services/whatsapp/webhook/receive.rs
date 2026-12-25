@@ -110,6 +110,8 @@ pub async fn receive_webhook(
     };
 
     let now = laravel::now();
+    // With Meta, a row that was saved but never confirmed must not receive the messages of its number.
+    let verified_only = config.is_meta_provider();
     let mut firm_ids = HashSet::new();
     let values: Vec<&Value> = entries
         .iter()
@@ -118,7 +120,7 @@ pub async fn receive_webhook(
         .filter_map(|change| change.get("value"))
         .collect();
     for value in values {
-        if let Some(firm_id) = persist_change(value, &now).await? {
+        if let Some(firm_id) = persist_change(value, verified_only, &now).await? {
             firm_ids.insert(firm_id);
         }
     }
@@ -136,11 +138,11 @@ fn phone_number_id(value: &Value) -> Option<&str> {
 }
 
 /// Persists the messages of one webhook change; returns its firm when at least one event was newly queued.
-async fn persist_change(value: &Value, now: &ZonedDateTime) -> laravel::Result<Option<i64>> {
+async fn persist_change(value: &Value, verified_only: bool, now: &ZonedDateTime) -> laravel::Result<Option<i64>> {
     let Some(phone_number_id) = phone_number_id(value) else {
         return Ok(None);
     };
-    let Some(firm_id) = touch_connection(phone_number_id, now).await? else {
+    let Some(firm_id) = touch_connection(phone_number_id, verified_only, now).await? else {
         return Ok(None);
     };
     let Some(messages) = value.get("messages").and_then(Value::as_array) else {
@@ -150,6 +152,9 @@ async fn persist_change(value: &Value, now: &ZonedDateTime) -> laravel::Result<O
     let mut any_inserted = false;
     for msg in messages {
         let Some(normalized) = normalize_message(msg, now.timestamp().as_second(), &profile_names) else {
+            if lacks_phone(msg) {
+                mark_unreadable(firm_id, now).await?;
+            }
             continue;
         };
         any_inserted |= insert_event(firm_id, phone_number_id, &normalized, now).await?;
@@ -157,17 +162,45 @@ async fn persist_change(value: &Value, now: &ZonedDateTime) -> laravel::Result<O
     Ok(any_inserted.then_some(firm_id))
 }
 
+/// A contact with a WhatsApp username may write without showing a phone number. ActaZ cannot record that message yet,
+/// so the page of the connection says that one arrived.
+/// <https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids>
+fn lacks_phone(msg: &Value) -> bool {
+    let has = |key: &str| {
+        msg.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty())
+    };
+    has("id") && has("from_user_id") && !has("from")
+}
+
+async fn mark_unreadable(firm_id: i64, now: &ZonedDateTime) -> laravel::Result<()> {
+    tracing::warn!(firm_id, "whatsapp message without a phone number was not recorded");
+    db::query!("UPDATE whatsapp_connections SET unreadable_message_at = {now} WHERE firm_id = {firm_id}")
+        .update()
+        .await?;
+    Ok(())
+}
+
+async fn find_routed_connection(
+    phone_number_id: &str,
+    verified_only: bool,
+) -> laravel::Result<Option<WhatsappConnection>> {
+    let mut query = WhatsappConnection::query().filter(WhatsappConnection::phone_number_id.eq(phone_number_id));
+    if verified_only {
+        query = query.filter(WhatsappConnection::number_verified_at.is_not_null());
+    }
+    query.first().await
+}
+
 /// Looks up the firm connection for the phone number and stamps `last_webhook_at`; `None` skips the change.
-async fn touch_connection(phone_number_id: &str, now: &ZonedDateTime) -> laravel::Result<Option<i64>> {
-    let Some(mut conn) = WhatsappConnection::query()
-        .filter(WhatsappConnection::phone_number_id.eq(phone_number_id))
-        .first()
-        .await?
-    else {
-        tracing::warn!(
-            phone_number_id = %phone_number_id,
-            "whatsapp webhook received for unknown phone_number_id"
-        );
+async fn touch_connection(
+    phone_number_id: &str,
+    verified_only: bool,
+    now: &ZonedDateTime,
+) -> laravel::Result<Option<i64>> {
+    let Some(mut conn) = find_routed_connection(phone_number_id, verified_only).await? else {
+        tracing::warn!("whatsapp webhook received for an unknown or unconfirmed number");
         return Ok(None);
     };
 

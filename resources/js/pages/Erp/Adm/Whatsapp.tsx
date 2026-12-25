@@ -3,8 +3,14 @@ import type { ComponentProps, FormEvent } from 'react';
 
 import { Notice, PageFlash } from '../../../components/adm/AdmUi';
 import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
-import { SetupSteps, WebhookAddress } from '../../../components/adm/whatsapp/SetupSteps';
-import { Badge, Button, Facts, FormField, Input, Section } from '../../../components/ui';
+import {
+    CheckAgain,
+    type ConnectionProp,
+    ConnectionStatus,
+    showStatus,
+} from '../../../components/adm/whatsapp/ConnectionStatus';
+import { SetupSteps, TestNumberSteps, WebhookAddress } from '../../../components/adm/whatsapp/SetupSteps';
+import { Button, FormField, Input, Section } from '../../../components/ui';
 import { whatsappText } from '../../../i18n/whatsapp';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -13,36 +19,12 @@ interface FirmProp {
     name: string;
 }
 
-interface ConnectionProp {
-    id: number;
-    waba_id: string;
-    phone_number_id: string;
-    display_phone_number: string | null;
-    status: 'connected' | 'disconnected' | 'error';
-    revision: number;
-    configured_at: number | null;
-    configured_by_name: string | null;
-    last_webhook_at: number | null;
-    last_error_code: string | null;
-    has_access_token: boolean;
-    has_verify_token: boolean;
-}
-
 interface Props {
     firm: FirmProp;
     connection: ConnectionProp | null;
     provider_configured?: boolean;
     webhook_url: string;
     app_secret_configured?: boolean;
-}
-
-function formatTs(ts: number | null): string {
-    if (!ts) return '—';
-    return new Intl.DateTimeFormat('pt-BR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-        timeZone: 'America/Sao_Paulo',
-    }).format(new Date(ts * 1000));
 }
 
 function useConnectionForm(firmId: number, connection: ConnectionProp | null) {
@@ -56,11 +38,14 @@ function useConnectionForm(firmId: number, connection: ConnectionProp | null) {
     });
     const submit = (e: FormEvent) => {
         e.preventDefault();
+        // The page stays mounted after saving, so the revision is the one of the props, not the first one.
+        form.transform((data) => ({ ...data, expected_revision: connection?.revision ?? null }));
         form.post(`/adm/whatsapp/${firmId}`, {
             preserveScroll: true,
             onSuccess: () => {
                 form.setData('access_token', '');
                 form.setData('verify_token', '');
+                showStatus();
             },
         });
     };
@@ -107,34 +92,6 @@ function Disconnect({ firmId }: { firmId: number }) {
         <Button variant="danger" size="sm" loading={submitting} onClick={disconnect}>
             {whatsappText.actions.disconnect}
         </Button>
-    );
-}
-
-function StatusLine({ connection }: { connection: ConnectionProp | null }) {
-    const statusLabel = connection
-        ? (whatsappText.connectionStatus[connection.status] ?? connection.status)
-        : whatsappText.connectionStatus.notConfigured;
-    return (
-        <div className="flex items-center gap-2">
-            <Badge tone={connection?.status === 'connected' ? 'success' : 'neutral'}>{statusLabel}</Badge>
-            {connection && <span className="text-xs text-foreground-muted">Revisão #{connection.revision}</span>}
-        </div>
-    );
-}
-
-function ConnectionDetails({ connection }: { connection: ConnectionProp }) {
-    const configured = `${connection.configured_by_name ?? '—'} em ${formatTs(connection.configured_at)}`;
-    return (
-        <Facts
-            className="mt-4"
-            items={[
-                {
-                    label: whatsappText.hints.lastWebhook,
-                    value: connection.last_webhook_at ? formatTs(connection.last_webhook_at) : null,
-                },
-                { label: whatsappText.hints.configuredBy, value: configured },
-            ]}
-        />
     );
 }
 
@@ -191,9 +148,33 @@ function ConnectionFormView({ firmId, connection }: { firmId: number; connection
     );
 }
 
+function ConnectionActions({ firmId, connection, asksMeta }: { firmId: number } & StatusProps) {
+    if (!connection || connection.status === 'disconnected') return null;
+    return (
+        <>
+            {asksMeta && <CheckAgain firmId={firmId} />}
+            <Disconnect firmId={firmId} />
+        </>
+    );
+}
+
+type StatusProps = { connection: ConnectionProp | null; asksMeta: boolean };
+
+function Connection({ firmId, connection, asksMeta }: { firmId: number } & StatusProps) {
+    return (
+        <Section
+            title={whatsappText.check.title}
+            actions={<ConnectionActions firmId={firmId} connection={connection} asksMeta={asksMeta} />}
+            className="max-w-3xl"
+        >
+            <ConnectionStatus connection={connection} asksMeta={asksMeta} />
+            <ConnectionFormView firmId={firmId} connection={connection} />
+        </Section>
+    );
+}
+
 export default function AdmWhatsapp(props: Props) {
     const { firm, connection, provider_configured = true, webhook_url, app_secret_configured = true } = props;
-    const connected = connection?.status === 'connected';
     return (
         <ErpLayout firmName={firm.name} title={whatsappText.admTitle} description={whatsappText.admSubtitle}>
             <Head title={whatsappText.admTitle} />
@@ -202,19 +183,9 @@ export default function AdmWhatsapp(props: Props) {
                 {!provider_configured && <Notice tone="warning">{whatsappText.hints.providerNotConfigured}</Notice>}
                 {!app_secret_configured && <Notice tone="warning">{whatsappText.setup.secretMissing}</Notice>}
                 <WebhookAddress url={webhook_url} />
+                <TestNumberSteps />
                 <SetupSteps />
-                <Section
-                    title="Status da conexão"
-                    actions={connected && <Disconnect firmId={firm.id} />}
-                    className="max-w-3xl"
-                >
-                    <StatusLine connection={connection} />
-                    {connection && <ConnectionDetails connection={connection} />}
-                    <Notice tone="warning" className="mt-4 text-xs">
-                        {whatsappText.hints.dedicatedNumber}
-                    </Notice>
-                    <ConnectionFormView firmId={firm.id} connection={connection} />
-                </Section>
+                <Connection firmId={firm.id} connection={connection} asksMeta={provider_configured} />
             </div>
         </ErpLayout>
     );
