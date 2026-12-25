@@ -71,6 +71,31 @@ function Known({ cases }: { cases: SameNumber['cases'] }) {
     );
 }
 
+type NoticeProps = {
+    found: SameNumber | null;
+    refused?: string;
+    confirmed: boolean;
+    onConfirm: (confirmed: boolean) => void;
+};
+
+function SameNumberNotice({ found, refused, confirmed, onConfirm }: NoticeProps) {
+    const known = found?.cases ?? [];
+    const hidden = found?.hidden ?? (known.length === 0 ? refused : null);
+    if (known.length === 0 && !hidden) return null;
+    return (
+        <Reveal>
+            <Notice tone="warning" role={refused ? 'alert' : 'status'} className="mt-3">
+                {known.length > 0 && <Known cases={known} />}
+                {hidden && <p>{hidden}</p>}
+                <CheckLine checked={confirmed} onChange={onConfirm} className="mt-3">
+                    {text.confirm}
+                </CheckLine>
+                {confirmed && <input type="hidden" name="confirm_same_number" value="1" />}
+            </Notice>
+        </Reveal>
+    );
+}
+
 /** The CNJ number, with a word about the other cases that have it. The person may still use it. */
 export default function CaseNumberField({
     caseId,
@@ -88,8 +113,6 @@ export default function CaseNumberField({
         forget();
         setAnswered(errors);
     };
-    const known = found?.cases ?? [];
-    const hidden = found?.hidden ?? (known.length === 0 ? refused : null);
     return (
         <div className="md:col-span-2">
             <TextField
@@ -103,18 +126,7 @@ export default function CaseNumberField({
                 onChange={retype}
                 onBlur={(event: FocusEvent<HTMLInputElement>) => look(event.currentTarget.value.trim())}
             />
-            {(known.length > 0 || hidden) && (
-                <Reveal>
-                    <Notice tone="warning" role={refused ? 'alert' : 'status'} className="mt-3">
-                        {known.length > 0 && <Known cases={known} />}
-                        {hidden && <p>{hidden}</p>}
-                        <CheckLine checked={confirmed} onChange={setConfirmed} className="mt-3">
-                            {text.confirm}
-                        </CheckLine>
-                        {confirmed && <input type="hidden" name="confirm_same_number" value="1" />}
-                    </Notice>
-                </Reveal>
-            )}
+            <SameNumberNotice found={found} refused={refused} confirmed={confirmed} onConfirm={setConfirmed} />
         </div>
     );
 }
