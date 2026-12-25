@@ -46,8 +46,10 @@ async fn both(app: &Application, user: &User, invoice: i64) -> [String; 2] {
         .acting_as(user)
         .await
         .assert_ok();
-    let props = page.assert_inertia().page().props.to_string();
-    [props, renderer.pages().remove(0).html]
+    let mut props = page.assert_inertia().page().props.clone();
+    // The person who reads the page, for its menu.
+    props.remove("auth");
+    [Value::Object(props).to_string(), renderer.pages().remove(0).html]
 }
 
 async fn choose_account(s: &Scene) -> laravel::Result<i64> {
@@ -109,10 +111,8 @@ async fn nothing_that_the_firm_wrote_for_itself_reaches_the_client(app: Applicat
         texts.push(serde_json::to_string(&title)?);
     }
     for text in &texts {
-        // The page names its reader, who is a member; the document does not.
-        let document = text.split("\"auth\"").next().unwrap_or(text);
         for internal in INTERNAL {
-            assert!(!document.contains(internal), "{internal:?} is in {document}");
+            assert!(!text.contains(internal), "{internal:?} is in {text}");
         }
     }
     Ok(())

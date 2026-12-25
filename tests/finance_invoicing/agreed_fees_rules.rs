@@ -4,6 +4,7 @@ use super::*;
 use crate::common::members::member_with_permissions;
 use app::services::case_fees;
 use app::services::fee_billing::PlanInput;
+use laravel::testing::TestResponse;
 
 fn plan_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}/honorarios/cobranca")
