@@ -262,8 +262,8 @@ async fn insert_calculated_deadline(
 pub enum PortalDate {
     /// Counted again with both channels: the earlier fatal date is adopted, so it stays or moves earlier.
     Applied(Deadline),
-    /// Set by hand or already filed (#519): its dates stay as they are and a person must check them. With the fatal
-    /// date the engine gives for both channels, when it can count.
+    /// Its dates stay as they are and a person must check them (#519): set by hand, already filed, or the count now
+    /// gives a later date than the one in force. With the fatal date of both channels, when the engine can count.
     Kept(Deadline, Option<civil::Date>),
     /// Closed, with a portal date already, from before the engine, or the engine refuses the pair (the primary trigger
     /// is not a gazette one). Nothing changed.
@@ -283,7 +283,12 @@ pub async fn add_alternate_trigger(
             return Ok(PortalDate::NotApplicable);
         }
         let calculation = alternate_recalculation(&deadline, alternate).await?;
-        if deadline.hand_basis.is_some() || deadline.change_refusal().is_some() {
+        // The date in force may be earlier than any count, such as after a refused calendar proposal. Only a person
+        // moves a deadline later.
+        let later = calculation.as_ref().is_some_and(|counted| {
+            (counted.fatal_date, counted.soft_date) > (deadline.fatal_deadline, deadline.soft_deadline)
+        });
+        if later || deadline.hand_basis.is_some() || deadline.change_refusal().is_some() {
             let counted = calculation.map(|counted| counted.fatal_date);
             let deadline = keep_portal_fact(deadline, alternate, counted.is_some(), actor_id).await?;
             return Ok(PortalDate::Kept(deadline, counted));

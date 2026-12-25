@@ -1,4 +1,5 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
 
 import { formatTimestampBR } from '../../../i18n/cases';
 import { useUploadCheck } from '../../../lib/useUploadCheck';
@@ -126,11 +127,24 @@ function DateChanges({ changes }: { changes: ChangeRow[] }) {
     );
 }
 
-type CheckDialogProps = StepDialogProps & { proof?: ProofRow; changes: ChangeRow[] };
+/**
+ * The proof when the dialog opened: a refusal brings the page as it is now, and a newer proof needs a look of its own
+ * (#519).
+ */
+const useOpenedProof = (proof?: ProofRow) => useState(proof)[0];
+
+type ReviewDialogProps = StepDialogProps & { proof?: ProofRow };
+
+type CheckDialogProps = ReviewDialogProps & {
+    changes: ChangeRow[];
+    /** What is still open about the date. */
+    notice?: ReactNode;
+};
 
 /** The double check, by someone other than who filed. */
-export function CheckDialog({ base, proof, changes, onClose }: CheckDialogProps) {
-    const form = useForm({ proof_matches: false });
+export function CheckDialog({ base, changes, notice, onClose, ...props }: CheckDialogProps) {
+    const proof = useOpenedProof(props.proof);
+    const form = useForm({ proof_matches: false, proof_id: proof?.id ?? null });
     const error = form.errors.proof_matches;
     return (
         <FormDialog
@@ -141,6 +155,7 @@ export function CheckDialog({ base, proof, changes, onClose }: CheckDialogProps)
             onClose={onClose}
             submitLabel="Marcar como cumprido"
         >
+            {notice}
             {proof && <Receipt proof={proof} />}
             <DateChanges changes={changes} />
             <div className={WIDE}>
@@ -163,8 +178,9 @@ export function CheckDialog({ base, proof, changes, onClose }: CheckDialogProps)
     );
 }
 
-export function ReturnDialog({ base, onClose }: StepDialogProps) {
-    const form = useForm({ reason: '' });
+export function ReturnDialog({ base, onClose, ...props }: ReviewDialogProps) {
+    const proof = useOpenedProof(props.proof);
+    const form = useForm({ reason: '', proof_id: proof?.id ?? null });
     return (
         <FormDialog
             title="Devolver para correção"

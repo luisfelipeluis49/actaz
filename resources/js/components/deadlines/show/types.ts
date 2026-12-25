@@ -40,6 +40,15 @@ export interface ProofRow {
     after_fatal_deadline: boolean;
 }
 
+/** An open question about the date (#519). */
+export interface PendingDecision {
+    kind: 'publication_cancelled' | 'publication_changed' | 'calendar_proposal' | 'portal_date';
+    /** The fatal date the deadline would have, when it is known already. */
+    fatal_deadline: string | null;
+    /** Where the decision is taken. */
+    href: string | null;
+}
+
 /** What this person may do at this step; the server decides, and checks again on each action. */
 export interface Abilities {
     assign: boolean;

@@ -1,9 +1,18 @@
-use app::models::{ActivityLog, Deadline, DeadlineChange, Firm, LegalCase, User};
+use app::models::calendar_entry::{AppliesTo, CalendarScope, EntryFields};
+use app::models::filing_proof::NewFilingProof;
+use app::models::{
+    ActivityLog, CalendarEntry, Deadline, DeadlineChange, DeadlineReview, Firm, LegalCase, Publication,
+    PublicationDeadline, PublicationReview, User,
+};
+use app::services::deadline_workflow;
+use app::services::publication_reviews::flag_derived_deadlines;
+use app::support::deadlines::CalendarEntryType;
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::time::civil::{Date, date};
 
 use crate::common::members::{ADMIN_EMAIL, member_with_permissions, seeded_firm, seeded_user};
 
@@ -185,4 +194,76 @@ pub(super) async fn notices(user: &User, kind: &str) -> laravel::Result<i64> {
             .await?
             .unwrap_or_default(),
     )
+}
+
+/// A national closure on one day, entered by the firm.
+pub(super) async fn closure(w: &World, day: Date) -> laravel::Result<CalendarEntry> {
+    CalendarEntry::create_for_firm(
+        w.firm.id,
+        &w.admin,
+        EntryFields {
+            scope: CalendarScope::National,
+            segment: None,
+            court_id: None,
+            court_unit_id: None,
+            applies_to: AppliesTo::All,
+            entry_type: CalendarEntryType::Holiday,
+            starts_on: day,
+            ends_on: day,
+            starts_at: None,
+            ends_at: None,
+            title: "Feriado de teste".to_string(),
+            legal_basis: "Ato de teste".to_string(),
+            source_url: None,
+            civil_holiday: false,
+        },
+    )
+    .await
+}
+
+/// The proposals of the calendar that wait for a decision.
+pub(super) async fn proposals(deadline: &Deadline) -> laravel::Result<Vec<DeadlineReview>> {
+    DeadlineReview::query()
+        .filter(DeadlineReview::deadline_id.eq(deadline.id) & DeadlineReview::status.eq("pending"))
+        .get()
+        .await
+}
+
+/// The publication behind the deadline changed: its open review.
+pub(super) async fn flagged(w: &World, deadline: &Deadline) -> laravel::Result<PublicationReview> {
+    let publication = create!(Publication::factory() {
+        firm_id: w.firm.id,
+        legal_case_id: Some(w.case.id),
+        availability_date: date(2026, 9, 4),
+        content_sha256: "b".repeat(64),
+    })
+    .await?;
+    create!(PublicationDeadline {
+        firm_id: w.firm.id,
+        publication_id: publication.id,
+        deadline_id: deadline.id,
+    })
+    .await?;
+    assert_eq!(flag_derived_deadlines(&publication, &"a".repeat(64), false).await?, 1);
+    PublicationReview::query()
+        .filter(PublicationReview::deadline_id.eq(deadline.id))
+        .first_or_fail()
+        .await
+}
+
+const PDF: &[u8] = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n";
+
+pub(super) fn proof(filed_at: &str) -> laravel::Result<NewFilingProof> {
+    Ok(NewFilingProof {
+        bytes: PDF.to_vec(),
+        protocol_number: "PJE-2026-000519".to_string(),
+        filed_at: filed_at.parse::<Timestamp>()?,
+    })
+}
+
+/// The deadline of `user`, started and filed by them. The test fakes the disk of the vault.
+pub(super) async fn filed_by(w: &World, deadline: Deadline, user: &User) -> laravel::Result<Deadline> {
+    let working = deadline_workflow::start(deadline, user).await?;
+    let filing = deadline_workflow::file(working, &w.case, user, proof("2026-09-01T12:00:00Z")?).await?;
+    Ok(filing.deadline)
 }

@@ -204,12 +204,7 @@ async fn changeable(legal_case: &LegalCase, seen: Seen) -> laravel::Result<Deadl
     if let Some(message) = deadline.change_refusal() {
         return Err(invalid("workflow", message));
     }
-    if deadline.revision() != seen.revision {
-        return Err(invalid(
-            "workflow",
-            "Este prazo mudou enquanto você preenchia. Recarregue a página e confira os dados antes de alterar.",
-        ));
-    }
+    deadline.ensure_seen(Some(&seen.revision), "workflow")?;
     Ok(deadline)
 }
 

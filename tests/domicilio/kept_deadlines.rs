@@ -92,6 +92,22 @@ async fn a_filed_deadline_keeps_its_date(app: Application) -> laravel::Result<()
     assert_kept(&w, &deadline).await
 }
 
+/// The date in force is earlier than what both channels count now (such as after a refused proposal of the calendar):
+/// the portal date gives no day more, and a person hears of it.
+#[laravel::test]
+async fn an_earlier_date_in_force_is_not_moved_later(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    app.travel_to(instant("2027-03-08T15:00:00Z"));
+    let mut deadline = seed_djen_deadline(&w).await?;
+    update!(deadline {
+        fatal_deadline: date(2027, 3, 30),
+        soft_deadline: date(2027, 3, 24),
+    })
+    .await?;
+    open_the_same_act(&app, &w).await;
+    assert_kept(&w, &deadline).await
+}
+
 #[laravel::test]
 async fn a_new_deadline_without_a_lawyer_is_announced_at_once(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;

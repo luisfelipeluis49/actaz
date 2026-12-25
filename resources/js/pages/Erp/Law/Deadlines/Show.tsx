@@ -11,9 +11,10 @@ import {
     DeadlineDates,
 } from '../../../../components/deadlines/show/DeadlineSummary';
 import { NextStep } from '../../../../components/deadlines/show/NextStep';
+import { PendingDecisions } from '../../../../components/deadlines/show/PendingDecisions';
 import { ProofList } from '../../../../components/deadlines/show/ProofList';
 import { StepLine } from '../../../../components/deadlines/show/StepLine';
-import type { Abilities, DeadlineDetail, ProofRow } from '../../../../components/deadlines/show/types';
+import type { Abilities, DeadlineDetail, PendingDecision, ProofRow } from '../../../../components/deadlines/show/types';
 import { FlashStatus, Notice } from '../../../../components/deadlines/surface';
 import type { People } from '../../../../components/deadlines/useCasePeople';
 import WorkflowStatusBadge from '../../../../components/deadlines/WorkflowStatusBadge';
@@ -25,6 +26,7 @@ interface Props {
     deadline: DeadlineDetail;
     proofs: ProofRow[];
     changes: ChangeRow[];
+    pending: PendingDecision[];
     hand_bases: HandBasisOption[];
     assignable: People;
     abilities: Abilities;
@@ -94,9 +96,9 @@ function Details({ deadline, proofs, changes, children }: DetailsProps) {
 }
 
 export default function DeadlineShow(props: Props) {
-    const { firm, deadline, proofs, changes, assignable, abilities, max_proof_kilobytes } = props;
+    const { firm, deadline, proofs, changes, pending, assignable, abilities, max_proof_kilobytes } = props;
     const [assigning, setAssigning] = useState(false);
-    const nextStep = { deadline, proofs, changes, abilities, maxProofKilobytes: max_proof_kilobytes };
+    const nextStep = { deadline, proofs, changes, pending, abilities, maxProofKilobytes: max_proof_kilobytes };
     return (
         <ErpLayout
             firmName={firm.name}
@@ -112,6 +114,7 @@ export default function DeadlineShow(props: Props) {
             <Head title={`${deadline.title} — Prazo — ActaZ`} />
             <div className="space-y-5">
                 <Notices {...props} />
+                <PendingDecisions deadline={deadline} pending={pending} />
                 <StepLine status={deadline.workflow_status} cancelledOn={deadline.cancelled_on} />
                 <Details deadline={deadline} proofs={proofs} changes={changes}>
                     <AssigneeCard

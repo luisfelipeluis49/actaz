@@ -1,4 +1,5 @@
 use app::models::{BreakGlassRequest, CaseMember, Deadline, LegalCase, User};
+use app::services::deadline_assignees::{needs_new_assignee, stranded};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -191,5 +192,34 @@ async fn an_emergency_access_gives_access_to_nobody_else(app: Application) -> la
         .assert_invalid(&["assignee_id"]);
     assert!(!CaseMember::is_member(case.id, w.lawyer.id).await?);
     assert_eq!(Deadline::find_or_fail(deadline.id).await?.assignee_id, None);
+    Ok(())
+}
+
+/// An emergency access ends after some hours, long before the deadline (#519): the person is neither offered nor
+/// accepted, and a deadline they already have needs someone else.
+#[laravel::test]
+async fn an_emergency_access_is_not_enough_to_answer_for_a_deadline(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let visitor = member_with_permissions(&w.firm, &LAWYER).await?;
+    let mut deadline = counted(&app, &w, Some(&visitor)).await?;
+    assert!(!needs_new_assignee(&deadline).await?);
+    let case = confidential(&w).await?;
+    emergency_access(&w, &case, &visitor).await?;
+    app.get(page(&deadline)).acting_as(&visitor).await.assert_ok();
+
+    assert!(needs_new_assignee(&deadline).await?);
+    let waiting = stranded(w.firm.id, Deadline::legal_case_id.eq(case.id)).await?;
+    assert_eq!(waiting.iter().map(|d| d.id).collect::<Vec<_>>(), [deadline.id]);
+    assert!(!has(&people(&app, &w.admin, case.id).await["eligible"], &visitor));
+    update!(deadline {
+        assignee_id: None::<i64>
+    })
+    .await?;
+    app.post(format!("{}/atribuicao", page(&deadline)))
+        .acting_as(&w.admin)
+        .from(&page(&deadline))
+        .form([("assignee_id", visitor.id.to_string())])
+        .await
+        .assert_invalid(&["assignee_id"]);
     Ok(())
 }

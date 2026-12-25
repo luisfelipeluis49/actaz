@@ -7,8 +7,9 @@ use laravel::db;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::time::civil::date;
 
-use super::support::{World, counted, notices, page, world};
+use super::support::{World, closure, counted, flagged, notices, page, world};
 use crate::common::members::member_with_permissions;
 
 const NEEDS_SOMEONE: &str = "deadline_needs_assignee";
@@ -59,6 +60,23 @@ async fn a_lawyer_who_may_no_longer_work_never_hears_it_alone(app: Application) 
     for person in [&w.lawyer, &w.admin] {
         assert_eq!(notices(person, "deadline_fatal_reminder").await?, 1);
         assert_eq!(notices(person, NEEDS_SOMEONE).await?, 1);
+    }
+    Ok(())
+}
+
+/// A changed publication and a changed calendar are questions about the date: they need someone who can decide.
+#[laravel::test]
+async fn an_open_question_about_the_date_reaches_someone_who_can_decide(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    lawyer_of_the_case(&w, &w.lawyer).await?;
+    let deadline = counted(&app, &w, Some(&w.lawyer)).await?;
+    only_reads(&w, &w.lawyer).await?;
+    flagged(&w, &deadline).await?;
+    closure(&w, date(2026, 9, 16)).await?;
+    for kind in ["publication_review", "calendar_proposal"] {
+        for person in [&w.lawyer, &w.admin] {
+            assert_eq!(notices(person, kind).await?, 1, "{kind}");
+        }
     }
     Ok(())
 }

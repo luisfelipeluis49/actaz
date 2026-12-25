@@ -67,6 +67,10 @@ pending ──keep────────► kept          (deadline unchanged)
     is refused. The preview and the stored calculation carry `court_unit_not_chosen` when no unit is used.
   - The form sends the fatal date it showed (`confirmed_fatal_deadline`). The server recomputes and refuses a
     mismatch, so a date the user did not see is never saved.
+  - **The deadline of the page (#519).** Recalculate and cancel send the revision the page was opened on
+    (`seen_revision`). If the deadline changed since, for example because a judge's date was set, they are refused until
+    the page is reloaded. The preview's `current` holds the date in force now, its `hand_basis` and its revision, and
+    the page warns as soon as they differ.
   - The deadline gets the new `trigger_date` (and `availability_date` for availability triggers), publication date,
     soft and fatal dates, and the new trail. Logged as `deadline.publication_review_recalculated` with the previous
     and new fatal dates, the court reference and the rule version.
@@ -104,7 +108,8 @@ status "Cancelado"; the publication page marks them "(cancelado)".
 
 **Notification.** Opening or updating a review notifies the deadline assignee (or case lead / firm admin fallback)
 in-app and, according to their preferences, via the encrypted e-mail outbox (#101), alongside Início
-and the Prazos section. Sealed cases are always redacted to `"Processo sigiloso"`.
+and the Prazos section. Sealed cases are always redacted to `"Processo sigiloso"`. While the deadline is filed, everyone who may do
+its double check is notified as well, except the person who filed it (#519).
 
 **Tasks.** Tasks have no link to a publication or a deadline (only to a case), and #27 never creates tasks from
 publications. The review page therefore lists the case's **open tasks** for the lawyer to check by hand. No task is

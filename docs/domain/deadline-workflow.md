@@ -58,7 +58,8 @@ Rules worth spelling out:
   `Deadline::workflow()` and by the list filter (`deadline_workflow::status_condition`).
 - **Two people at once (#519).** Every action reads the deadline again, locked, and checks the table above on that row.
   A page opened before a cancellation or a filing changes nothing. "Late" is judged by the fatal date in force. The proof
-  file is uploaded first and deleted when the filing is refused, so no proof stays without its filing.
+  file is uploaded first and deleted when the filing is refused, so no proof stays without its filing. Approving and
+  returning send the proof that was on the screen (`proof_id`); a newer one needs a look of its own.
 - **Cancelled deadlines (#91)** are closed: a deadline is open when `completed_at IS NULL AND cancelled_at IS NULL`.
   Every action on a cancelled deadline is refused.
 
@@ -108,6 +109,10 @@ The reviewer opens the deadline, downloads the proof, and either:
   completions the same way; or
 - **returns** it with a required reason (5–1000 characters), e.g. wrong document: the proof is marked `returned` with
   the reason, and the deadline goes back to `in_progress`. A new filing adds a new proof; old ones are kept.
+
+While a decision about the date is open, the page and this dialog say so (`services::deadline_pending`, #519): a publication review,
+a calendar proposal, or a portal date that counts to an earlier day. After the check the date can't change any more, so the reviewer returns the
+filing if the date is wrong. The reviewers get the notices about these questions too.
 
 `POST /erp/juridico/prazos/{id}/conclusao` is the route #24 used for one-click completion. It keeps its path and now
 means "approve the filing" (the spec of #29 mentioned `/cumprimento`, but the code always used `/conclusao`).
@@ -176,8 +181,8 @@ Decisions and reasons: [ADR 0097](../adr/0097-changing-a-deadline.md).
 - The responsible person gets a notice, unless they made the change.
 - Each form carries the revision of the deadline it was opened on (`seen_revision`). If the dates or any fact changed meanwhile,
   it is refused until the page is reloaded.
-- **Nobody responsible, or lost access:** a deadline without a responsible person, or whose person can no longer see the case or work
-  on deadlines, asks for someone on Prazos, on the start page and on its own page. An hourly check sends one notice to the
+- **Nobody responsible, or lost access:** a deadline without a responsible person, or whose person can no longer see the case (an emergency access does
+  not count) or work on deadlines, asks for someone on Prazos, on the start page and on its own page. An hourly check sends one notice to the
   people who can take it or give it to someone. A filed deadline waits for the double check and does not ask.
 - **Reviews of a filed deadline** (calendar or publication) wait for the double check. They can be decided after it was
   returned.

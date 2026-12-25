@@ -105,7 +105,7 @@ impl DeadlineReview {
     }
 
     /// Applies the proposal to the deadline, with the new trail, and logs it. Refused when the deadline changed since
-    /// the proposal was made (#519).
+    /// the proposal was made, or when its facts give another date now (#519).
     pub async fn accept(self, actor: &User) -> laravel::Result<DeadlineReview> {
         db::transaction(async |_| self.apply(actor).await).await
     }
@@ -113,18 +113,14 @@ impl DeadlineReview {
     async fn apply(self, actor: &User) -> laravel::Result<DeadlineReview> {
         let (mut review, mut deadline) = self.locked().await?;
         ensure_deadline_open(&deadline)?;
-        if deadline.fatal_deadline != review.previous_fatal_deadline {
-            return Err(refused(
-                "A data deste prazo mudou depois desta proposta; descarte a revisão.",
-            ));
-        }
+        let calculation = Box::pin(review.counted_again(&deadline)).await?;
 
         let before = deadline.clone();
         update!(deadline {
-            fatal_deadline: review.proposed_fatal_deadline,
-            soft_deadline: review.proposed_soft_deadline,
-            publication_date: review.proposed_publication_date.or(deadline.publication_date),
-            calculation: Some(review.proposed_calculation.clone()),
+            fatal_deadline: calculation.fatal_date,
+            soft_deadline: calculation.soft_date,
+            publication_date: calculation.publication_date.or(deadline.publication_date),
+            calculation: Some(serde_json::to_value(&calculation)?),
         })
         .await?;
         let kind = DeadlineChangeKind::CalendarAccepted;
@@ -147,6 +143,27 @@ impl DeadlineReview {
         .await?;
 
         Ok(review)
+    }
+
+    /// The count of the deadline as it is now, if it still gives the proposed dates. A portal date, for one, can reach a
+    /// filed deadline without a change of its date, and the proposal knows nothing of it.
+    async fn counted_again(&self, deadline: &Deadline) -> laravel::Result<Calculation> {
+        if deadline.fatal_deadline != self.previous_fatal_deadline {
+            return Err(refused(
+                "A data deste prazo mudou depois desta proposta; descarte a revisão.",
+            ));
+        }
+        engine_calculation(deadline)
+            .await?
+            .filter(|now| {
+                (now.fatal_date, now.soft_date) == (self.proposed_fatal_deadline, self.proposed_soft_deadline)
+            })
+            .ok_or_else(|| {
+                refused(
+                    "A contagem deste prazo mudou depois desta proposta. Descarte a revisão e confira a data em \
+                     “Corrigir prazo”.",
+                )
+            })
     }
 
     /// Keeps the stored dates and logs the decision.
