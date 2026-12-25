@@ -95,6 +95,32 @@ jobs:
             - name: Install the XML library used by tests
               run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-lxml
 
+            # The city publishes its NFS-e schemas without a licence, so they are not in the repository (ADR 0086). The
+            # checksums are in the script. When the site does not answer, the tests run without this one check.
+            - name: Restore the NFS-e schemas of São Paulo
+              id: sp-nfse-schemas
+              uses: actions/cache@v5
+              with:
+                  path: ${{ runner.temp }}/sp-nfse-schemas
+                  key: sp-nfse-schemas-${{ hashFiles('scripts/nfse-sao-paulo-schemas.py') }}
+
+            - name: Download the NFS-e schemas of São Paulo
+              if: steps.sp-nfse-schemas.outputs.cache-hit != 'true'
+              run: |
+                  code=0
+                  python3 -I scripts/nfse-sao-paulo-schemas.py "$RUNNER_TEMP/sp-nfse-schemas" || code=$?
+                  if [ "$code" -eq 3 ]; then
+                      echo "::warning::The city's site did not send the NFS-e schemas. The tests run without them."
+                  elif [ "$code" -ne 0 ]; then
+                      exit "$code"
+                  fi
+
+            - name: Use the NFS-e schemas of São Paulo
+              run: |
+                  if [ -f "$RUNNER_TEMP/sp-nfse-schemas/PedidoEnvioLoteRPS_v02.xsd" ]; then
+                      echo "SP_NFSE_SCHEMAS_DIR=$RUNNER_TEMP/sp-nfse-schemas" >> "$GITHUB_ENV"
+                  fi
+
             - name: Test
               run: cargo --config .cargo/cranelift.toml test
 

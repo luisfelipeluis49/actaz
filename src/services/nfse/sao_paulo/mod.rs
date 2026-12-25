@@ -6,6 +6,7 @@
 
 mod address;
 mod channel;
+mod fixed_iss;
 mod messages;
 mod note;
 mod note_xml;
@@ -15,6 +16,7 @@ mod release;
 mod replies;
 pub mod rps_key;
 mod rules;
+mod service_day;
 mod sha1_signer;
 pub mod signature_text;
 mod soap;
@@ -29,12 +31,14 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
-    SettingsIssue, SplitAuthor, StateText,
+    ClientQuestions, ComparedAmounts, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource,
+    ProviderTexts, SettingsIssue, SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
+use super::fixed_iss::{FixedIssLesson, LotAnswer};
 use super::national_fields::{national_split, public_body_questions};
+use super::note_answers::NoteQuestions;
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
@@ -44,7 +48,7 @@ use super::settings::FirmNfseSettings;
 
 use channel::{Channel, Endpoint, REQUEST_TIMEOUT, RealChannel, TestChannel};
 use note::{CityNote, NoteStatus};
-use release::ReleaseGate;
+use release::{ReleaseGate, ReleasePermit};
 use replies::{CityEvent, LotOutcome, note_seen, unclear};
 use rps_key::RpsKey;
 
@@ -123,7 +127,7 @@ impl SaoPauloNfseProvider {
         let permit = self.gate.permit()?;
         let key = RpsKey::from_document_id(request.dps_id)?;
         let cnpj = certificate_cnpj(request.cert)?;
-        let earlier = find_by_rps(&channel, cnpj, &key, request.cert).await;
+        let earlier = find_by_rps(&channel, &permit, cnpj, &key, request.cert).await;
         if let Some(note) = earlier.map_err(before_sending)? {
             return Ok(EmitDpsOutcome::Authorized(note.into_authorized()));
         }
@@ -132,7 +136,7 @@ impl SaoPauloNfseProvider {
             LotOutcome::Refused(refusal) => return Ok(rejected(refusal)),
             LotOutcome::Issued(number) => number,
         };
-        let confirmed = match find_by_rps(&channel, cnpj, &key, request.cert).await {
+        let confirmed = match find_by_rps(&channel, &permit, cnpj, &key, request.cert).await {
             Ok(Some(note)) if note.number == number => Ok(note.into_authorized()),
             Ok(_) => Err(unclear("A consulta não devolveu esta nota.")),
             Err(error) => Err(error),
@@ -160,7 +164,7 @@ impl SaoPauloNfseProvider {
                 message: refusal.text,
             });
         }
-        let found = find_by_number(&channel, request.issuer_cnpj, &key, number, request.cert).await;
+        let found = find_by_number(&channel, &permit, request.issuer_cnpj, &key, number, request.cert).await;
         let note = found.map_err(after_sending)?;
         match note.status {
             NoteStatus::Cancelled => Ok(CancelNfseOutcome::Cancelled { event_xml: note.xml }),
@@ -197,23 +201,25 @@ fn after_sending(error: NfseTransportError) -> NfseTransportError {
 
 async fn find_by_rps(
     channel: &RealChannel<'_>,
+    permit: &ReleasePermit,
     issuer_cnpj: &str,
     key: &RpsKey,
     cert: &LoadedA1Certificate,
 ) -> Result<Option<CityNote>, NfseTransportError> {
     let lookup = messages::build_signed_rps_lookup(issuer_cnpj, key, cert)?;
-    channel.find_notes(cert, &lookup).await?.settle_by_rps(key)
+    channel.find_notes(permit, cert, &lookup).await?.settle_by_rps(key)
 }
 
 async fn find_by_number(
     channel: &RealChannel<'_>,
+    permit: &ReleasePermit,
     issuer_cnpj: &str,
     key: &RpsKey,
     number: u64,
     cert: &LoadedA1Certificate,
 ) -> Result<CityNote, NfseTransportError> {
     let lookup = messages::build_signed_note_lookup(issuer_cnpj, key.registration(), number, cert)?;
-    let reply = channel.find_notes(cert, &lookup).await?;
+    let reply = channel.find_notes(permit, cert, &lookup).await?;
     reply.settle_by_number(key.registration(), number)
 }
 
@@ -306,6 +312,19 @@ impl NfseProvider for SaoPauloNfseProvider {
         }
     }
 
+    fn note_questions(&self, check: &EmissionCheck<'_>) -> NoteQuestions {
+        service_day::questions(check)
+    }
+
+    fn fixed_iss_lesson(
+        &self,
+        signed_request: &str,
+        settings: &FirmNfseSettings,
+        answer: &LotAnswer,
+    ) -> Option<FixedIssLesson> {
+        fixed_iss::lesson(signed_request, settings, answer)
+    }
+
     /// Codes about a repeated RPS are never reported as a refusal here; they arrive as unclear.
     fn is_duplicate_rejection_code(&self, _code: &str) -> bool {
         false
@@ -328,8 +347,11 @@ impl NfseProvider for SaoPauloNfseProvider {
     }
 
     /// `verify` accepts only a note whose total is the fee.
-    fn note_total_cents(&self, _xml: &str) -> Option<i64> {
-        None
+    fn compared_amounts(&self, xml: &str) -> ComparedAmounts {
+        ComparedAmounts {
+            total: None,
+            iss: note::iss_cents(xml),
+        }
     }
 
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {
@@ -370,8 +392,9 @@ impl NfseProvider for SaoPauloNfseProvider {
             let Channel::Real(channel) = self.endpoint.channel(request.environment) else {
                 return Ok(QueryDpsOutcome::NotFound);
             };
+            let permit = self.gate.permit()?;
             let key = RpsKey::from_document_id(request.dps_id)?;
-            let note = find_by_rps(&channel, request.issuer_cnpj, &key, request.cert).await?;
+            let note = find_by_rps(&channel, &permit, request.issuer_cnpj, &key, request.cert).await?;
             Ok(note.map_or(QueryDpsOutcome::NotFound, |note| {
                 QueryDpsOutcome::Found(note.into_authorized())
             }))
@@ -398,8 +421,9 @@ impl NfseProvider for SaoPauloNfseProvider {
             let Channel::Real(channel) = self.endpoint.channel(request.environment) else {
                 return Err(no_real_note_in_test_mode());
             };
+            let permit = self.gate.permit()?;
             let (key, number) = note_identity(request.dps_id, request.nfse_number)?;
-            let note = find_by_number(&channel, request.issuer_cnpj, &key, number, request.cert).await?;
+            let note = find_by_number(&channel, &permit, request.issuer_cnpj, &key, number, request.cert).await?;
             match note.status {
                 NoteStatus::Cancelled => Ok(QueryCancellationOutcome::Cancelled { event_xml: note.xml }),
                 NoteStatus::Normal => Ok(QueryCancellationOutcome::NotFound),

@@ -3,7 +3,7 @@
 use roxmltree::{Document, Node};
 
 pub use super::contract::ExpectedNoteIdentity;
-use super::contract::PrintableSource;
+use super::contract::{ComparedAmounts, PrintableSource};
 use super::danfse::{DanfseView, NoteAmounts};
 use super::provider::{AuthorizedNote, NfseEnvironment};
 
@@ -87,12 +87,15 @@ fn consumption_taxes(doc: &Document<'_>) -> (i64, i64) {
 }
 
 /// What the client pays before withholdings: service value, CBS and IBS as the national system calculated them.
-/// `vTotNF` is not used, because it is net of the withheld taxes.
-pub(super) fn national_note_total(xml: &str) -> Option<i64> {
-    let doc = Document::parse(xml).ok()?;
-    let service = first_tag_text(&doc, "vServ").and_then(|v| parse_decimal_cents(&v))?;
-    let (cbs, ibs) = consumption_taxes(&doc);
-    Some(service + cbs + ibs)
+/// `vTotNF` is not used, because it is net of the withheld taxes. Another ISS always moves this total, so the ISS is not
+/// compared apart.
+pub(super) fn national_compared_amounts(xml: &str) -> ComparedAmounts {
+    let total = Document::parse(xml).ok().and_then(|doc| {
+        let service = first_tag_text(&doc, "vServ").and_then(|v| parse_decimal_cents(&v))?;
+        let (cbs, ibs) = consumption_taxes(&doc);
+        Some(service + cbs + ibs)
+    });
+    ComparedAmounts { total, iss: None }
 }
 
 fn mismatch_msg(detail: &str) -> String {

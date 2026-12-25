@@ -3,24 +3,22 @@
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 
-use super::client_details::load_taker_data;
-use super::contract::{EmissionCheck, ExpectedNoteIdentity, NoteDoubt};
+use super::contract::{ComparedAmounts, ExpectedNoteIdentity, NoteDoubt};
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
+use super::fixed_iss::{LotAnswer, TaughtBy, learn_from_answer};
 use super::issuance_close::AttemptRef;
 use super::issuance_finalize::{finalize_rejected, finalize_validated_only, store_refused_resend};
 use super::issuance_found::{Finding, FoundNote, store_found_note};
 use super::issuance_queries::store_signed_dps_and_mark_sending;
 use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
 use super::issuance_unsettled::{mark_not_sent, mark_uncertain};
-use super::national_fields::{GovernmentPurchase, NationalFields, national_fields};
+use super::national_fields::GovernmentPurchase;
+use super::note_answers::NoteAnswers;
 use super::preview::{
-    InvoiceForNfse, NfseDocumentSummary, emission_check, load_doc_summary_by_id, load_emitted_invoice,
-    preview_for_invoice, resolved_service_description,
+    InvoiceForNfse, NfseDocumentSummary, load_doc_summary_by_id, load_emitted_invoice, load_invoice_taker,
+    preview_with_answers,
 };
-use super::provider::{
-    AuthorizedNote, EmitDpsOutcome, EmitDpsRequest, NfseEmissionPayload, NfseEnvironment, NfseProvider,
-    NfseTransportError,
-};
+use super::provider::{AuthorizedNote, EmitDpsOutcome, EmitDpsRequest, NfseProvider, NfseTransportError};
 use super::settings::{FirmNfseSettings, get_settings};
 use super::state_notes::validated_texts;
 use super::tax_start::tax_start;
@@ -38,6 +36,10 @@ pub struct PreviewConfirmation {
     pub taker_digest: String,
     /// Answer to `ClientQuestions::purchase`, when the preview asked for it.
     pub purchase: Option<GovernmentPurchase>,
+    /// The answers the preview was calculated for.
+    pub answers: NoteAnswers,
+    /// The preview showed `NoteQuestions::late_notice`.
+    pub late_notice_seen: bool,
 }
 
 /// Human-confirmed emission of an NFS-e for an emitted invoice via the resolved provider.
@@ -48,7 +50,8 @@ pub async fn issue_for_invoice(
     confirmation: &PreviewConfirmation,
     provider: &dyn NfseProvider,
 ) -> laravel::Result<NfseDocumentSummary> {
-    let (inv, settings, taker, cert_id, cert_cnpj, loaded_cert) = load_emission_context(firm_id, invoice_id).await?;
+    let (inv, settings, taker, cert_id, cert_cnpj, loaded_cert) =
+        load_emission_context(firm_id, invoice_id, &confirmation.answers).await?;
     let claimed = claim_emission_slot(ClaimInput {
         firm_id,
         invoice_id,
@@ -73,6 +76,7 @@ pub async fn issue_for_invoice(
 async fn load_emission_context(
     firm_id: i64,
     invoice_id: i64,
+    answers: &NoteAnswers,
 ) -> laravel::Result<(
     InvoiceForNfse,
     FirmNfseSettings,
@@ -81,16 +85,10 @@ async fn load_emission_context(
     String,
     crate::services::certificates::LoadedA1Certificate,
 )> {
-    ensure_preview_can_issue(firm_id, invoice_id).await?;
+    ensure_preview_can_issue(firm_id, invoice_id, answers).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
     let settings = get_settings(firm_id).await?;
-    let taker = load_taker_data(
-        firm_id,
-        inv.client_contact_id,
-        &inv.client_name,
-        inv.client_email.as_deref(),
-    )
-    .await?;
+    let taker = load_invoice_taker(firm_id, &inv).await?;
     let (cert_id, cert_cnpj, loaded_cert) = load_active_firm_certificate(firm_id).await?;
     ensure_cert_matches_settings(&settings, &cert_cnpj)?;
     Ok((inv, settings, taker, cert_id, cert_cnpj, loaded_cert))
@@ -108,12 +106,11 @@ async fn prepare_signed_xml_for_send(
     let built = provider
         .build_and_sign_emission(&claimed.payload, &claimed.dps_id, loaded_cert)
         .map_err(|err| invalid("nfse", &format!("Falha ao montar/assinar o XML da NFS-e: {err}")))?;
-    let author = provider.split_author();
-    let announced = claimed
-        .payload
-        .national
-        .split
-        .map(|split| author.note_total_cents(&split));
+    let split = claimed.payload.national.split;
+    let announced = ComparedAmounts {
+        total: split.map(|split| provider.split_author().note_total_cents(&split)),
+        iss: split.map(|split| split.iss_cents),
+    };
     let rev = store_signed_dps_and_mark_sending(firm_id, claimed.doc_id, claimed.revision, (&built, announced)).await?;
     Ok((built, rev))
 }
@@ -144,7 +141,7 @@ async fn transmit_claimed_dps(
         signed_xml: &signed_xml,
         provider,
     };
-    let save_res = apply_emit_outcome(firm_id, invoice_id, actor_id, &sent, send_res).await;
+    let save_res = store_answer(firm_id, invoice_id, actor_id, &sent, send_res).await;
     best_effort_usage_log(
         firm_id,
         Some(cert_id),
@@ -157,8 +154,29 @@ async fn transmit_claimed_dps(
     save_res
 }
 
-async fn ensure_preview_can_issue(firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
-    let preview = preview_for_invoice(firm_id, invoice_id).await?;
+/// The document first, and then what the answer teaches about the firm.
+async fn store_answer(
+    firm_id: i64,
+    invoice_id: i64,
+    actor_id: i64,
+    sent: &SentRequest<'_>,
+    res: Result<EmitDpsOutcome, NfseTransportError>,
+) -> laravel::Result<()> {
+    let answer = LotAnswer::read(&res);
+    apply_emit_outcome(firm_id, invoice_id, actor_id, sent, res).await?;
+    if let Some(answer) = answer {
+        let by = TaughtBy {
+            firm_id,
+            actor_id,
+            document_id: sent.claimed.doc_id,
+        };
+        learn_from_answer(by, sent.provider, sent.signed_xml, &answer).await;
+    }
+    Ok(())
+}
+
+async fn ensure_preview_can_issue(firm_id: i64, invoice_id: i64, answers: &NoteAnswers) -> laravel::Result<()> {
+    let preview = preview_with_answers(firm_id, invoice_id, answers).await?;
     if !preview.can_issue {
         let msg = preview
             .blocking_issues
@@ -323,115 +341,6 @@ fn ensure_cert_matches_settings(settings: &FirmNfseSettings, cert_cnpj: &str) ->
         ));
     }
     Ok(())
-}
-
-fn resolve_regime_and_ibscbs(
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-) -> laravel::Result<(String, String, Option<super::xml::IbsCbsClassification>)> {
-    let op_simp = settings.op_simp_nac.clone().ok_or_else(|| {
-        invalid(
-            "op_simp_nac",
-            "Configure o enquadramento tributário nas definições de NFS-e.",
-        )
-    })?;
-    let reg_esp = if inv.firm_iss_fixo && op_simp == "1" {
-        "6".to_owned()
-    } else {
-        settings.reg_esp_trib.clone()
-    };
-    let ibscbs = (op_simp == "1").then(|| settings.ibscbs_classification()).flatten();
-    Ok((op_simp, reg_esp, ibscbs))
-}
-
-pub(super) fn build_emission_payload(
-    req: &ClaimInput<'_>,
-    series: &str,
-    number: i64,
-    env: &str,
-) -> laravel::Result<NfseEmissionPayload> {
-    let (inv, settings) = (req.inv, req.settings);
-    let (op_simp_nac, reg_esp_trib, ibscbs) = resolve_regime_and_ibscbs(inv, settings)?;
-    let (municipality_ibge, issuer_cnpj, competence_date) = resolve_required_payload_fields(inv, settings)?;
-    let iss_retained = inv.iss_cents > 0 && !inv.firm_iss_fixo;
-    let (service_description, issued_at_iso) = (resolved_service_description(inv), current_sao_paulo_iso());
-    let national = payload_national_fields(req, &service_description, &issued_at_iso);
-    Ok(NfseEmissionPayload {
-        environment: NfseEnvironment::from_db(env),
-        issued_at_iso,
-        competence_date,
-        document_series: series.to_owned(),
-        document_number: number,
-        municipality_ibge,
-        issuer_cnpj,
-        municipal_registration: settings.municipal_registration.clone(),
-        op_simp_nac,
-        reg_esp_trib,
-        taker: req.taker.clone(),
-        national_service_code: settings.national_service_code.clone(),
-        municipal_service_code: settings.municipal_service_code.clone(),
-        nbs_code: settings.nbs_code.clone(),
-        ibscbs,
-        public_body_payer: inv.public_body_payer,
-        service_description,
-        service_gross_cents: inv.gross_cents,
-        iss_retained,
-        iss_rate_bps: resolve_payload_iss_rate(settings.iss_rate_bps, iss_retained)?,
-        irrf_cents: inv.irrf_cents,
-        csll_cents: inv.csll_cents,
-        csrf_cents: inv.csrf_cents,
-        municipal_tax: settings.municipal_tax(),
-        national,
-    })
-}
-
-fn payload_national_fields(req: &ClaimInput<'_>, description: &str, issued_at_iso: &str) -> NationalFields {
-    let dates = (issued_at_iso, req.start);
-    national_fields(&EmissionCheck {
-        purchase: req.confirm.purchase.as_ref(),
-        ..emission_check(req.inv, req.settings, req.taker.as_ref(), description, dates)
-    })
-}
-
-fn resolve_required_payload_fields(
-    inv: &InvoiceForNfse,
-    settings: &FirmNfseSettings,
-) -> laravel::Result<(String, String, String)> {
-    let ibge = required_setting_digits(
-        settings.municipality_ibge.as_deref(),
-        7,
-        "municipality_ibge",
-        "Informe o código IBGE do município (7 dígitos) nas configurações de NFS-e.",
-    )?;
-    let cnpj = required_setting_digits(
-        settings.cnpj.as_deref(),
-        14,
-        "cnpj",
-        "Informe o CNPJ do escritório nas configurações de NFS-e.",
-    )?;
-    let comp = inv
-        .competence_month
-        .get(..10)
-        .ok_or_else(|| invalid("nfse", "A data de competência da fatura é inválida."))?
-        .to_owned();
-    Ok((ibge, cnpj, comp))
-}
-
-fn required_setting_digits(raw: Option<&str>, expected_len: usize, field: &str, msg: &str) -> laravel::Result<String> {
-    let Some(val) = raw.map(str::trim).filter(|v| v.len() == expected_len) else {
-        return Err(invalid(field, msg));
-    };
-    Ok(val.to_owned())
-}
-
-fn resolve_payload_iss_rate(configured: Option<i32>, iss_retained: bool) -> laravel::Result<Option<i32>> {
-    if iss_retained && configured.is_none_or(|r| r <= 0) {
-        return Err(invalid(
-            "iss_rate_bps",
-            "Informe a alíquota de ISS na \"Configuração de ISS\" do faturamento quando houver ISS retido.",
-        ));
-    }
-    Ok(configured)
 }
 
 /// Converts a UTC `Timestamp` to `(year, month, day, hour, minute, second)` in fixed Brasília

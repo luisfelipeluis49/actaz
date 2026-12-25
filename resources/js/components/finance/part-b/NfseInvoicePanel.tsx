@@ -127,6 +127,11 @@ export function NfseInvoicePanel({
             {doc?.differing_total_cents && (
                 <Notice tone="warning">{nfseTaxText.differingTotal(money(doc.differing_total_cents))}</Notice>
             )}
+            {doc?.differing_iss_cents && (
+                <Notice tone="warning">
+                    {nfseTaxText.differingIss(money(doc.differing_iss_cents), money(doc.announced_iss_cents ?? '0'))}
+                </Notice>
+            )}
             {doc && <NfseDownloadLinks invoiceId={invoice.id} doc={doc} />}
             <NfseCancelSection
                 invoiceId={invoice.id}

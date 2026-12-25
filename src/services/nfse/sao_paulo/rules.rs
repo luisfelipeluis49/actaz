@@ -12,8 +12,10 @@ use crate::services::nfse::xml::TakerData;
 use crate::support::money::Money;
 
 use super::address::CityAddress;
+use super::fixed_iss;
 use super::messages::{MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, TAXED_IN_CITY};
 use super::rps_key::parse_registration;
+use super::service_day;
 use super::text::{CityText, to_city_multiline, to_city_text};
 
 /// Refusal 225: the rate must be between 2% and 5%.
@@ -40,10 +42,8 @@ pub(super) fn settings_issues(settings: &FirmNfseSettings) -> Vec<SettingsIssue>
     if filled(&settings.municipal_service_code).is_some_and(|code| !is_service_code(code)) {
         refuse("municipal_service_code", SERVICE_CODE_TEXT);
     }
-    if settings
-        .iss_rate_bps
-        .is_some_and(|bps| !ISS_RATE_RANGE_BPS.contains(&bps))
-    {
+    let out_of_range = |bps: i32| !ISS_RATE_RANGE_BPS.contains(&bps);
+    if settings.iss_rate_bps.is_some_and(out_of_range) && !fixed_iss::has_fixed_iss(settings) {
         refuse("iss_rate_percent", ISS_RATE_TEXT);
     }
     if filled(&settings.rps_taxation).is_some_and(|taxation| taxation != TAXED_IN_CITY) {
@@ -57,13 +57,16 @@ pub(super) fn emission_issues(check: &EmissionCheck<'_>) -> Vec<String> {
     if check.resends_stored_request {
         return Vec::new();
     }
-    if !check.start.covers(check.competence_date) || !check.start.covers(check.issue_date) {
+    // A typed day is checked against the month of the invoice below, and that month is covered here.
+    let covered = |day: &str| check.start.covers(day);
+    if !covered(check.competence_date) || !(check.service_date.is_some() || check.service_day().is_none_or(covered)) {
         return vec![before_first_note(check.start)];
     }
     let mut issues: Vec<String> = settings_issues(check.settings).into_iter().map(|i| i.message).collect();
     missing_settings(check.settings, &mut issues);
     issues.extend(split_issues(check, "portal da prefeitura"));
-    unsupported_cases(check, &mut issues);
+    issues.extend(fixed_iss::issue(check));
+    issues.extend(service_day::issue(check));
     if let Some(taker) = check.taker {
         taker_issues(taker, &mut issues);
     }
@@ -105,26 +108,6 @@ fn missing_settings(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
         issues.push(format!(
             "Informe {what} nas configurações de NFS-e. A prefeitura de São Paulo exige este dado; confirme o valor com seu contador."
         ));
-    }
-}
-
-fn unsupported_cases(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    if check.fixed_iss {
-        // TODO(legal): the official documents do not say how a fixed-ISS partnership fills taxation, rate and ISS in
-        // layout v2. The rate must be between 2% and 5% (225), and the city replaces another one with its own (208).
-        issues.push(
-            "O ActaZ ainda não emite em São Paulo para sociedade de profissionais com ISS fixo, porque o manual da prefeitura não diz como preencher a tributação e a alíquota. Emita no portal da prefeitura e registre a nota manualmente."
-                .to_owned(),
-        );
-    }
-    if check.issue_date.get(..7) != check.competence_date.get(..7) {
-        // TODO(legal): the city takes the RPS date as the day of the service, refuses a future one (313) and fines a
-        // conversion after the 10th day (taxpayer manual v6.4, pp. 50 and 64). The invoice knows only the month, so
-        // any earlier day would be invented.
-        issues.push(
-            "A prefeitura de São Paulo usa a data do RPS como data do serviço, e a competência desta fatura não é o mês atual. Emita no portal da prefeitura e registre a nota manualmente."
-                .to_owned(),
-        );
     }
 }
 
@@ -175,9 +158,17 @@ pub(super) fn preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
         )];
     }
     let mut lines = vec![
-        line("Data do RPS e do serviço", br_date(check.issue_date)),
+        line(
+            "Data do RPS e do serviço",
+            check
+                .service_day()
+                .map_or_else(|| "Falta informar o dia do serviço".to_owned(), br_date),
+        ),
         line("Tributação", "Tributado em São Paulo".to_owned()),
     ];
+    if check.fixed_iss {
+        fixed_iss_lines(check, &mut lines);
+    }
     if let Some(split) = national_split(check) {
         iss_lines(check, &split, &mut lines);
     }
@@ -190,6 +181,17 @@ pub(super) fn preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
         lines.push(line("Descrição como será enviada", sent));
     }
     lines
+}
+
+fn fixed_iss_lines(check: &EmissionCheck<'_>, lines: &mut Vec<PreviewLine>) {
+    if let Some(text) = fixed_iss::sent_rate_text(check) {
+        lines.push(line("ISS fixo", text));
+    }
+    lines.push(line(
+        "Cálculo da prefeitura",
+        "A prefeitura calcula o ISS, a CBS e o IBS da nota. O ISS deve ser zero, porque o escritório paga o ISS fixo em guia própria. Se a nota trouxer outro valor, o ActaZ avisa na fatura."
+            .to_owned(),
+    ));
 }
 
 /// The request carries the fee and the rate, never an ISS amount: the city calculates it. Its manual for 2026 applies
@@ -209,7 +211,7 @@ fn iss_lines(check: &EmissionCheck<'_>, split: &FeeSplit, lines: &mut Vec<Previe
         ),
     ));
     let mut text = format!(
-        "O ActaZ envia o valor combinado, e a prefeitura calcula o ISS, a CBS e o IBS. Se ela aplicar o ISS sobre o valor inteiro, como no manual de 2026, o ISS da nota será {}.",
+        "O ActaZ envia o valor combinado, e a prefeitura calcula o ISS, a CBS e o IBS. Ela pode chegar a outro ISS. Se ela aplicar o ISS sobre o valor inteiro, como no manual de 2026, o ISS da nota será {}.",
         brl(round_bps(split.fee_cents, rate))
     );
     if check.withheld.iss_cents > 0 {

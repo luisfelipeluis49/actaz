@@ -95,6 +95,12 @@ pub(super) fn issued_on_date(xml: &str) -> Option<String> {
     child_text(doc.root_element(), "DataEmissaoNFe").and_then(extract_iso_date_prefix)
 }
 
+/// The ISS as the city calculated it.
+pub(super) fn iss_cents(xml: &str) -> Option<i64> {
+    let doc = Document::parse(xml).ok()?;
+    child_text(doc.root_element(), "ValorISS").and_then(parse_decimal_cents)
+}
+
 /// Accepts a note only when it is valid at the city and matches our stored request: RPS key, provider,
 /// client, amount, and RPS date. The date matters because the same client often has the same monthly fee,
 /// and another system may have used the same series.
