@@ -26,7 +26,7 @@ const SOURCES: [(&str, &str, &str); 8] = [
     ("former_client_opponent", "Cerâmica Jatobá ME", "Ceramica Jatoba Ltda"),
 ];
 
-async fn opposing_party(firm_id: i64, opportunity_id: i64, name: &str) -> laravel::Result<()> {
+pub(super) async fn opposing_party(firm_id: i64, opportunity_id: i64, name: &str) -> laravel::Result<()> {
     let key = app::services::crm_conflicts::normalize_name(name);
     db::query!(
         "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key)
@@ -55,7 +55,7 @@ async fn former(firm_id: i64, kind: &str, subject: &str, party: &str) -> laravel
     Ok(())
 }
 
-async fn case_of(firm_id: i64, contact_id: Option<i64>, opponent: &str) -> laravel::Result<LegalCase> {
+pub(super) async fn case_of(firm_id: i64, contact_id: Option<i64>, opponent: &str) -> laravel::Result<LegalCase> {
     create!(LegalCase::factory() { firm_id: firm_id, contact_id: contact_id, opposing_party: opponent }).await
 }
 
@@ -84,7 +84,7 @@ async fn put_into(source: &str, firm_id: i64, person: &str) -> laravel::Result<(
     Ok(())
 }
 
-async fn report(app: &Application, actor: &User, id: i64) -> Value {
+pub(super) async fn report(app: &Application, actor: &User, id: i64) -> Value {
     let checked = app.post(path(id, "verificacoes-de-conflito")).acting_as(actor).await;
     checked.assert_ok();
     let report = checked.json()["report"].clone();

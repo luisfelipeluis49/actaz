@@ -3,11 +3,14 @@ use laravel::{db, model::create};
 
 use crate::common::crm::user;
 
+mod case_changes;
 mod cases;
 mod clearance;
 mod limits;
 mod matching;
 mod matrix;
+mod party_lists;
+mod scale;
 mod sealing;
 
 async fn seeded() -> laravel::Result<(Firm, User, User, User)> {

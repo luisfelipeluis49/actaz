@@ -217,6 +217,7 @@ async fn checks_the_registered_document_of_a_client(app: Application) -> laravel
         .await
         .assert_ok()
         .assert_json_path("report.message", json!(null))
+        .assert_json_path("report.unreadable_record", true)
         .assert_json_path("report.hits.0.kind", "document")
         .assert_json_path("report.hits.0.contact_id", known.id)
         .assert_json_count_at("report.hits", 1);
@@ -344,7 +345,8 @@ async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: 
         .json(json!({"stage_id": stage}))
         .await
         .assert_status(409)
-        .assert_json_path("hits.0.name", "Possível conflito com processo restrito")
+        .assert_json_path("hits.0.source", "withheld_case")
+        .assert_json_path("hits.0.name", "Possível conflito com processo sigiloso")
         .assert_json_path("hits.0.case_id", json!(null));
     Ok(())
 }

@@ -9,14 +9,14 @@ use serde_json::Value;
 use super::{JUSTIFICATION, client, opportunity, seeded};
 use crate::common::crm::user;
 
-const CLIENT: &str = "Padaria Flor de Lis";
+pub(super) const CLIENT: &str = "Padaria Flor de Lis";
 
-fn form(opposing_party: &str) -> Value {
+pub(super) fn form(opposing_party: &str) -> Value {
     json!({"case_type": "extrajudicial", "title": "Cobrança", "subject": "Dívida", "status": "active",
         "opposing_party": opposing_party})
 }
 
-async fn register(app: &Application, actor: &User, form: Value) -> laravel::Result<LegalCase> {
+pub(super) async fn register(app: &Application, actor: &User, form: Value) -> laravel::Result<LegalCase> {
     app.post("/erp/juridico/processos")
         .acting_as(actor)
         .json(form)
@@ -25,22 +25,28 @@ async fn register(app: &Application, actor: &User, form: Value) -> laravel::Resu
     LegalCase::query().order_by(LegalCase::id.desc()).first_or_fail().await
 }
 
-async fn status(case: &LegalCase) -> laravel::Result<Option<String>> {
+pub(super) async fn status(case: &LegalCase) -> laravel::Result<Option<String>> {
     Ok(LegalCase::find_or_fail(case.id).await?.conflict_status)
 }
 
-fn address(case: &LegalCase, action: &str) -> String {
+pub(super) fn address(case: &LegalCase, action: &str) -> String {
     format!("/erp/juridico/cases/{}/{action}", case.id)
 }
 
-async fn check(app: &Application, actor: &User, case: &LegalCase) -> TestResponse {
+pub(super) async fn check(app: &Application, actor: &User, case: &LegalCase) -> TestResponse {
     app.post(address(case, "verificacoes-de-conflito"))
         .acting_as(actor)
         .json(json!({}))
         .await
 }
 
-async fn clear(app: &Application, actor: &User, case: &LegalCase, snapshot: &Value, reason: &str) -> TestResponse {
+pub(super) async fn clear(
+    app: &Application,
+    actor: &User,
+    case: &LegalCase,
+    snapshot: &Value,
+    reason: &str,
+) -> TestResponse {
     app.post(address(case, "liberacoes-de-conflito"))
         .acting_as(actor)
         .json(json!({"snapshot": snapshot, "justification": reason}))
@@ -234,7 +240,7 @@ async fn only_the_responsible_lawyer_or_an_administrator_clears(app: Application
 
 fn small_limit() -> Application {
     app::testing::configure()
-        .with_env("CRM_CONFLICT_MAX_CANDIDATES", "1")
+        .with_env("CRM_CONFLICT_MAX_ROWS", "1")
         .create()
 }
 
