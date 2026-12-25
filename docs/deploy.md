@@ -20,6 +20,7 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
 
 1. Set the environment: the [checklist](#production-environment-checklist), the [proxy](#proxy-and-hosts), [object storage](#object-storage), and the e-mail delivery (`MAIL_MAILER`).
 2. Point the firm's domain at the server, with a certificate. The invitation link is `https://<firm domain>/convites/...`.
+   **The public website still has fixed content:** the texts, the default logo and the assistant's knowledge are those of Gammaro & Gonçalves, also on the domain of another firm. The ERP is not affected. Do not announce another firm's website before that changes.
 3. Prepare the empty database and create the first firm:
 
    ```sh
