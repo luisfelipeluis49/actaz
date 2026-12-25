@@ -24,16 +24,20 @@ async function ask(document: string, contactId: number | null): Promise<KnownCon
 export function useSameDocument(contactId: number | null, stored: string) {
     const [known, setKnown] = useState<KnownContact[]>([]);
     const asked = useRef(stored);
+    const forget = () => {
+        asked.current = '';
+        setKnown([]);
+    };
     const look = async (typed: string) => {
         const document = typed.trim();
         if (document === asked.current) return;
+        forget();
         asked.current = document;
-        setKnown([]);
         if (document === '' || document === stored) return;
         const contacts = await ask(document, contactId).catch(() => []);
         if (asked.current === document) setKnown(contacts);
     };
-    return { known, look };
+    return { known, look, forget };
 }
 
 type Props = { known: KnownContact[]; refused?: string; confirmed: boolean; onConfirm: (confirmed: boolean) => void };

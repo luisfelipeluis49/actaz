@@ -19,6 +19,8 @@ function useClientForm(client: StoredClient | null) {
     function save(another: boolean) {
         const options = {
             preserveScroll: 'errors' as const,
+            // "Salvar e cadastrar outro" comes back to this page: only a refused form keeps what was typed.
+            preserveState: 'errors' as const,
             onError: () => requestAnimationFrame(() => focus('[aria-invalid="true"], [role="alert"] input')),
         };
         form.transform((data) => ({ ...data, another }));

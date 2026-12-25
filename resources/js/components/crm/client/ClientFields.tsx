@@ -40,6 +40,7 @@ type FieldsProps = { form: ClientForm; client: StoredClient | null };
 
 /** Another kind has another document, so the number of the old kind leaves the field and comes back with its kind. */
 function changeKind({ form, client }: FieldsProps, kind: ClientKind) {
+    form.clearErrors('confirm_same_document');
     form.setData((data) => ({
         ...data,
         kind,
@@ -70,7 +71,13 @@ function KindField(props: FieldsProps) {
 /** The CPF or CNPJ, with a word about the other contacts that have it. */
 function DocumentFields({ form, client }: FieldsProps) {
     const company = form.data.kind === 'company';
-    const { known, look } = useSameDocument(client?.id ?? null, client?.document ?? '');
+    const { known, look, forget } = useSameDocument(client?.id ?? null, client?.document ?? '');
+    // Enter saves without leaving the field, so a tick given for one number must not count for the next.
+    const retype = (document: string) => {
+        forget();
+        form.clearErrors('confirm_same_document');
+        form.setData((data) => ({ ...data, document, confirm_same_document: false }));
+    };
     return (
         <>
             <TextField
@@ -80,6 +87,7 @@ function DocumentFields({ form, client }: FieldsProps) {
                 hint={text.documentHint}
                 inputMode={company ? 'text' : 'numeric'}
                 maxLength={30}
+                onChange={(event) => retype(event.target.value)}
                 onBlur={(event) => look(event.currentTarget.value)}
                 className="sm:col-span-2"
             />
@@ -111,7 +119,7 @@ export function IdentityFields({ form, client }: FieldsProps) {
                     required
                     className="sm:col-span-2"
                 />
-                <DocumentFields form={form} client={client} />
+                <DocumentFields key={form.data.kind} form={form} client={client} />
                 {company && (
                     <TextField
                         form={form}

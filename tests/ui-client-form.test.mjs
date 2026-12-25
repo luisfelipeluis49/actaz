@@ -97,6 +97,8 @@ await test('new client: Enter saves, and the other button starts the next one', 
     assert.deepEqual([sent()[0], sent()[1], sent()[2].another], ['post', '/erp/crm/clientes', false]);
     await click(button('Salvar e cadastrar outro'));
     assert.equal(sent()[2].another, true);
+    // The answer is this same page: it must come back empty, and keep what was typed only when it is refused.
+    assert.equal(globalThis.__INERTIA_FORM_OPTIONS__.preserveState, 'errors');
     await view.unmount();
 });
 
@@ -114,6 +116,11 @@ await test('a document that another contact has: its link, and the person decide
     await click(confirm);
     await submit(document.querySelector('form'));
     assert.equal(sent()[2].confirm_same_document, true);
+    // Another number, saved with Enter: the field was never left, and the old tick is gone.
+    await type('document', '111.444.777-35');
+    assert.equal(document.querySelector('input[type=checkbox]'), null);
+    await submit(document.querySelector('form'));
+    assert.equal(sent()[2].confirm_same_document, false);
     await view.unmount();
 });
 
