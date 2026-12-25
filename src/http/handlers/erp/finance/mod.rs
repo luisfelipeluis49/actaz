@@ -10,6 +10,7 @@ mod entries;
 mod reconciliation;
 mod title_duties;
 mod title_filters;
+mod title_sources;
 mod titles;
 
 use accounts::*;
@@ -19,6 +20,7 @@ use entries::*;
 use reconciliation::*;
 use title_duties::*;
 use title_filters::*;
+use title_sources::*;
 use titles::*;
 
 const PATH: &str = "/erp/financeiro";

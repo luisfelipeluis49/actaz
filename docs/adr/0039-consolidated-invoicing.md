@@ -140,11 +140,13 @@ The queue has only what can go on an invoice now: approved time and expenses of 
 
 | What is missing (`missing`) | How it is solved |
 | --- | --- |
-| `contato_lead`: the contact of the case is a lead | "Tornar cliente", for who may edit contacts; the others read whom to ask |
+| `contato_lead`: the contact of the case is a lead | "Tornar cliente", for who may edit contacts and move a deal to "Ganho"; the others read whom to ask |
 | `sem_contato`: the case has no client | the registration of the case |
 | `sem_comprovante`: the expense has no receipt | the expenses of the case |
 
 - **A lead is not billed.** An invoice, a receivable and a note need the data of a client, so the contact becomes one first. A person confirms it, it is logged as `contact.converted`, and nothing is sent.
+- **The conflict check of "Ganho" applies** (ADR [0025](0025-crm-conflict-check.md)). Under the lock of the firm, every open opportunity of the lead is screened, and one match that nobody cleared, or a check that did not finish, refuses the conversion with the message of the funnel. A lead with no open opportunity is refused too and sent to create one, because the opposing parties and the clearance live there.
+- **One total.** The page of the billing of cases sums the queues and this list, with the same rule for hours and expenses.
 - **Restricted cases** are only counted and summed, as in the queue.
 
 ### Dates, state and pages of the list (#519)

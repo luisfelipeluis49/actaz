@@ -225,6 +225,9 @@ async fn fee_event_stages_are_forward_only_and_cancellation_keeps_reason_encrypt
     )
     .await?;
     assert_title_cancel_blocked(&app, &firm, &admin, title_id).await?;
+    let way = format!("/erp/juridico/cases/{}/honorarios", legal_case.id);
+    let expected = json!({"title_id":title_id,"source":"honorario","href":way});
+    assert_page_points_to(&app, &admin, &expected).await;
     assert_cancellation_reason_encrypted(&firm, &admin, membership_id, cancellation, title_id).await?;
 
     let (realized, realized_title) =
@@ -270,6 +273,18 @@ async fn realize_contract_fee(
     )
     .await?;
     Ok((realized, realized_title))
+}
+
+/// The page of titles says where the title is cancelled (#519).
+async fn assert_page_points_to(app: &Application, actor: &User, expected: &serde_json::Value) {
+    let page = app
+        .get("/erp/financeiro/titulos?kind=receber")
+        .acting_as(actor)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let linked = page.prop("linked_titles").unwrap().as_array().unwrap();
+    assert!(linked.contains(expected), "{linked:?}");
 }
 
 async fn assert_title_cancel_blocked(

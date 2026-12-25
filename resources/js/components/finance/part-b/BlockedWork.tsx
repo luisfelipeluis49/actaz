@@ -53,6 +53,18 @@ function MakeClient({ id, name }: { id: number; name: string }) {
     );
 }
 
+/** The conflict check may refuse; what stops it is solved on the page of the contact. */
+function LeadActions({ id, name }: { id: number; name: string }) {
+    return (
+        <div className="flex flex-wrap gap-2">
+            <Link className={buttonClasses('ghost')} href={`/erp/crm/contacts/${id}`}>
+                {text.openContact}
+            </Link>
+            <MakeClient id={id} name={name} />
+        </div>
+    );
+}
+
 type GroupProps = { rows: BlockedItem[]; canMakeClient: boolean };
 
 /** What the group lacks, and the way to solve it. */
@@ -62,7 +74,7 @@ function solutionOf({ rows, canMakeClient }: GroupProps) {
         return {
             title: name,
             missing: canMakeClient ? text.notClient : `${text.notClient} ${text.askForClient}`,
-            action: canMakeClient && <MakeClient id={id} name={name} />,
+            action: canMakeClient && <LeadActions id={id} name={name} />,
         };
     }
     const noContact = missing === 'sem_contato';

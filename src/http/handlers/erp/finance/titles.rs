@@ -74,11 +74,12 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     let reminders = visible_reminders(ctx.firm.id, &titles).await?;
     let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
     let preview_date = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-    let own_titles = own_titles(ctx.firm.id, user.id, kind).await?;
     let collection_reminders_auto_send = ctx.firm.collection_reminders_auto_send;
     Ok(inertia::render(
         "Erp/Finance/Titles",
         props! {
+            own_titles => own_titles(ctx.firm.id, user.id, kind).await?,
+            linked_titles => linked_titles(ctx.firm.id, user.id, &titles).await?,
             firm => ctx.firm,
             kind => kind,
             filters => filters,
@@ -88,7 +89,6 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
             totals => title_totals(&titles, &settlements)?,
             titles => titles,
             settlements => settlements,
-            own_titles => own_titles,
             charge_settings => charge_settings,
             reminders => reminders,
             collection_reminders_auto_send => collection_reminders_auto_send,

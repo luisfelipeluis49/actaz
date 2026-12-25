@@ -1,6 +1,7 @@
 import type { TitleCategory, TitlesPage } from '../titles-types';
 import { CancelTitleDialog } from './CancelTitleDialog';
 import { ChargesDialog } from './ChargesDialog';
+import { LinkedTitleDialog } from './LinkedTitleDialog';
 import { NewTitleDialog } from './NewTitleDialog';
 import { OwnTitleDialog } from './OwnTitleDialog';
 import { RemindersDialog } from './RemindersDialog';
@@ -37,6 +38,8 @@ export function TitleDialogs({ open, page, categories, onClose, onCreated }: Tit
                 autoSendEnabled={page.collection_reminders_auto_send}
             />
         );
+    const origin = page.linked_titles.find(mine);
+    if (open.task === 'cancel' && origin) return <LinkedTitleDialog {...shared} origin={origin} />;
     if (page.own_titles.title_ids.includes(title.id)) {
         return <OwnTitleDialog {...shared} task={open.task} own={page.own_titles} />;
     }

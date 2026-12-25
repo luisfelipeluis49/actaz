@@ -1,5 +1,6 @@
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{ContactPolicy, FinancePolicy, FirmPolicy, LegalCase, SealedCaseView, User};
+use crate::models::contact::may_make_client;
+use crate::models::{FinancePolicy, FirmPolicy, LegalCase, SealedCaseView, User};
 use crate::services::{finance, invoicing, nfse};
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -27,7 +28,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage).await?;
     let (expense_queue, restricted_expenses) = expense_queue_rows(&user, &ctx, can_manage).await?;
     let blocked = blocked_rows(&user, &ctx, can_manage).await?;
-    let can_make_client = ContactPolicy::create(&user, ctx.firm.id).await;
+    let can_make_client = may_make_client(&user, &ctx).await?;
     let (filters, page) = invoice_filters(ctx.firm.id, &request).await?;
     let invoice_page = invoicing::invoice_page(ctx.firm.id, &filters, page).await?;
     let (drafts, withholding_previews) = draft_details(&ctx, &invoice_page.rows).await?;
