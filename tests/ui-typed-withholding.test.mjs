@@ -88,6 +88,48 @@ await test('a refusal stays beside the field, and nothing to type hides it', asy
     await stale.unmount();
 });
 
+await test('an amount that is not saved stops the issue, at its field', async () => {
+    const view = await draft(TYPED);
+    const input = formOf(view).querySelector('input');
+    const type = (text) =>
+        act(() => {
+            Reflect.set(window.HTMLInputElement.prototype, 'value', text, input);
+            input.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+    const issue = [...view.container.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('Emitir'));
+    const press = () =>
+        act(() => issue.form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const issued = () => calls().filter(([, url]) => url.endsWith('/emissao')).length;
+    const before = issued();
+    for (const text of ['600,00', '']) {
+        await type(text);
+        await press();
+        assert.equal(issued(), before);
+        const said = document.getElementById(`${input.id}-error`);
+        assert.equal(said.textContent, 'Salve ou apague o valor retido antes de emitir.');
+        assert.equal(said.getAttribute('role'), 'alert');
+        assert.match(input.getAttribute('aria-describedby'), new RegExp(said.id));
+        assert.equal(document.activeElement === input, true, 'the focus is at the field');
+        assert.equal(issue.disabled, false, 'the keyboard still reaches the button');
+    }
+    await type('465,00');
+    assert.equal(input.getAttribute('aria-invalid'), null, 'the saved amount is back');
+    await press();
+    assert.equal(issued(), before + 1);
+    await view.unmount();
+});
+
+await test('the field says beforehand that the note cannot come from ActaZ', async () => {
+    for (const field of ['contribuicoes', 'orgao_publico']) {
+        const view = await draft({ ...BEFORE, typed_field: field });
+        assert.match(formOf(view).textContent, /mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ/);
+        await view.unmount();
+    }
+    const body = await draft({ ...BEFORE, typed_field: 'orgao_publico' });
+    assert.match(formOf(body).textContent, /IRRF, CSLL, PIS e COFINS que o órgão público vai reter/);
+    await body.unmount();
+});
+
 await test('the draft says that a person typed the amount, and what it replaces', async () => {
     const company = await draft(TYPED);
     assert.equal(formOf(company).querySelector('input').value, '465,00');
@@ -121,13 +163,22 @@ await test('the invoice list and the client page say that the amount was typed',
 
     const client = { ...EMITTED_INVOICE, description: 'Honorários', autonomous: false, simples_nacional: false };
     const cases = [
-        { fields: { irrf_cents: '15000' }, shown: /PIS, COFINS e CSLL foi digitado/, absent: /não está calculada/ },
         {
-            fields: { irrf_cents: null, public_body_payer: true },
+            fields: { irrf_cents: '15000', typed_withheld_kind: 'contribuicoes' },
+            shown: /PIS, COFINS e CSLL foi digitado/,
+            absent: /não está calculada/,
+        },
+        {
+            fields: { irrf_cents: null, public_body_payer: true, typed_withheld_kind: 'orgao_publico' },
             shown: /no lugar do IRRF e da CSLL/,
             absent: /IRRF retido|CSLL retida/,
         },
-        { fields: { irrf_cents: null, autonomous: true }, shown: /IRPF e INSS foi digitado/, absent: /IRRF retido/ },
+        {
+            // The lawyer opened a firm after this receipt.
+            fields: { irrf_cents: null, autonomous: false, typed_withheld_kind: 'recibo' },
+            shown: /IRPF e INSS foi digitado/,
+            absent: /IRRF retido|órgão público/,
+        },
     ];
     for (const { fields, shown, absent } of cases) {
         const view = await show(InvoiceClient, {
@@ -188,5 +239,12 @@ await test('the NFS-e preview does not call the typed amount CSLL', async () => 
     const view = await show(PreviewAmounts, { preview });
     assert.match(view.container.textContent, /Tributos federais \(valor digitado\)/);
     assert.doesNotMatch(view.container.textContent, /CSLL/);
+    assert.match(view.container.textContent, /IRRFR\$\s150,00/);
     await view.unmount();
+
+    // The typed amount of a public body replaces the IRRF: its zero is not a calculated zero.
+    const replaced = { ...preview, irrf_cents: '0', irrf_calculated: false, net_cents: '953500' };
+    const body = await show(PreviewAmounts, { preview: replaced });
+    assert.doesNotMatch(body.container.textContent, /IRRF/);
+    await body.unmount();
 });

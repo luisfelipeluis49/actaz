@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 
 import { buttonClasses } from '../../../components/ui';
+import type { TypedKind } from '../../../components/finance/part-b/invoicing-types';
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { invoicingText as text } from '../../../i18n/invoicing';
 
@@ -18,6 +19,8 @@ type Invoice = {
     irrf_cents: string | null;
     /** Federal taxes withheld by the client, typed by the firm; `null` when nobody typed them. */
     typed_withheld_cents?: string | null;
+    /** What it stood for when the invoice was issued: the firm and the client can change later. */
+    typed_withheld_kind?: TypedKind | null;
     /** `null` when it was not calculated. */
     csll_cents: string | null;
     csrf_cents: string;
@@ -76,11 +79,12 @@ function InvoiceHeader({ invoice, documentLabel }: { invoice: Invoice; documentL
 
 /** Where the federal withholding came from, when ActaZ did not calculate it. */
 function federalNotice(invoice: Invoice): string | null {
-    const typed = text.typedWithholding;
-    if ((invoice.typed_withheld_cents ?? null) === null)
-        return invoice.csll_cents === null ? text.contributionsNotCalculated : null;
-    if (invoice.irrf_cents !== null) return typed.contributions;
-    return invoice.autonomous ? typed.receipt : typed.publicBody;
+    const { contributions, publicBody, receipt } = text.typedWithholding;
+    if (invoice.typed_withheld_kind)
+        return { contribuicoes: contributions, orgao_publico: publicBody, recibo: receipt }[
+            invoice.typed_withheld_kind
+        ];
+    return invoice.csll_cents === null ? text.contributionsNotCalculated : null;
 }
 
 function InvoiceNotices({ invoice }: { invoice: Invoice }) {

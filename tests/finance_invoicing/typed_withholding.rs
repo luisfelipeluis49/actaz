@@ -1,23 +1,23 @@
 //! The federal tax that a client withholds, typed by a person because ActaZ does not calculate it (#485, ADR 0039).
 
-use super::contributions::{create_fee_title, mark_client_as_union_public_body};
+use super::contributions::create_fee_title;
 use super::*;
 use crate::common::finance::{category, member_id};
 use crate::common::pdf::fake_renderer;
 use app::services::finance_books;
 
-const PAGE: &str = "/erp/financeiro/faturamento";
+pub(super) const PAGE: &str = "/erp/financeiro/faturamento";
 
-struct Scene {
-    firm_id: i64,
-    admin: User,
-    client_id: i64,
-    case_id: i64,
-    category: i64,
+pub(super) struct Scene {
+    pub(super) firm_id: i64,
+    pub(super) admin: User,
+    pub(super) client_id: i64,
+    pub(super) case_id: i64,
+    pub(super) category: i64,
 }
 
 /// A firm in Lucro Presumido and a company outside Simples, in January 2027.
-async fn scene(app: &Application) -> laravel::Result<Scene> {
+pub(super) async fn scene(app: &Application) -> laravel::Result<Scene> {
     app.travel_to("2027-01-20T15:00:00Z".parse::<Timestamp>()?);
     let (firm, admin, client, case) = setup().await?;
     query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
@@ -36,7 +36,7 @@ async fn scene(app: &Application) -> laravel::Result<Scene> {
 }
 
 impl Scene {
-    async fn draft(&self, cents: &[i64], month: &str) -> laravel::Result<i64> {
+    pub(super) async fn draft(&self, cents: &[i64], month: &str) -> laravel::Result<i64> {
         let mut entries = Vec::new();
         for amount in cents {
             entries.push(approved_entry(self.firm_id, self.admin.id, self.case_id, *amount).await?);
@@ -45,15 +45,15 @@ impl Scene {
         invoicing::create_draft(firm, client, &entries, month, false, None, None, admin).await
     }
 
-    async fn type_amount(&self, invoice: i64, brl: &str) -> laravel::Result<()> {
+    pub(super) async fn type_amount(&self, invoice: i64, brl: &str) -> laravel::Result<()> {
         invoicing::set_typed_withholding(self.firm_id, invoice, Some(brl), self.admin.id).await
     }
 
-    async fn emit(&self, invoice: i64, day: &str) -> laravel::Result<String> {
+    pub(super) async fn emit(&self, invoice: i64, day: &str) -> laravel::Result<String> {
         invoicing::emit(self.firm_id, invoice, self.category, "2027-12-31", day, self.admin.id).await
     }
 
-    async fn preview(&self, invoice: i64) -> laravel::Result<invoicing::WithholdingPreview> {
+    pub(super) async fn preview(&self, invoice: i64) -> laravel::Result<invoicing::WithholdingPreview> {
         Ok(invoicing::preview_withholding(self.firm_id, invoice)
             .await?
             .expect("draft"))
@@ -61,7 +61,7 @@ impl Scene {
 }
 
 /// IRRF, CSLL, ISS, typed amount and what the client pays.
-async fn stored(invoice: i64) -> laravel::Result<(i64, i64, i64, Option<i64>, i64)> {
+pub(super) async fn stored(invoice: i64) -> laravel::Result<(i64, i64, i64, Option<i64>, i64)> {
     Ok(
         query!(
             "SELECT irrf_cents,csll_cents,iss_cents,typed_withheld_cents,net_cents FROM invoices WHERE id={invoice}"
@@ -185,14 +185,28 @@ async fn zero_is_an_answer_and_empty_is_not(app: Application) -> laravel::Result
     assert_eq!(typed, [Some("0"), None]);
     let totals = &report.withholding_totals[0];
     assert_eq!((totals.not_calculated, totals.typed), (1, 1));
+    assert_typed_log(&s, zero, empty).await
+}
 
+/// Who typed what, with the amount before it.
+async fn assert_typed_log(s: &Scene, zero: i64, empty: i64) -> laravel::Result<()> {
     let log = query!(
         "SELECT user_id,subject_id,metadata FROM activity_log
          WHERE firm_id={s.firm_id} AND action='finance.invoice.withholding_typed' ORDER BY id"
     )
     .select_as::<(i64, i64, Value)>()
     .await?;
-    let entry = |previous: Value, typed: Value| json!({"kind":"invoice","previous_cents":previous,"typed_cents":typed});
+    let kind = |cents: &Value| {
+        if cents.is_null() {
+            json!(null)
+        } else {
+            json!("contribuicoes")
+        }
+    };
+    let entry = |previous: Value, typed: Value| {
+        json!({"kind":"invoice","previous_as":kind(&previous),"typed_as":kind(&typed),
+            "previous_cents":previous,"typed_cents":typed})
+    };
     assert_eq!(
         log,
         [
@@ -204,7 +218,7 @@ async fn zero_is_an_answer_and_empty_is_not(app: Application) -> laravel::Result
     Ok(())
 }
 
-fn message(error: &laravel::Error) -> String {
+pub(super) fn message(error: &laravel::Error) -> String {
     assert_eq!(error.status(), 422);
     format!("{error:?}")
 }
@@ -217,11 +231,13 @@ async fn a_wrong_amount_is_refused_and_nothing_changes(app: Application) -> lara
         let refused = s.type_amount(draft, wrong).await.expect_err(wrong);
         assert!(message(&refused).contains("Informe o valor em reais"), "{wrong}");
     }
-    // The IRRF of R$ 150,00 is already withheld from the same fee.
-    let refused = s.type_amount(draft, "9.850,01").await.expect_err("above the fee");
-    assert!(message(&refused).contains("maior que os honorários"));
+    // The IRRF of R$ 150,00 is already withheld from the same fee, and something must be left to pay.
+    for whole in ["9.850,00", "10.000,00", "99.999,00"] {
+        let refused = s.type_amount(draft, whole).await.expect_err("nothing left");
+        assert!(message(&refused).contains("menor que os honorários"), "{whole}");
+    }
     assert_eq!(s.preview(draft).await?.typed_withheld_cents, None);
-    s.type_amount(draft, "9.850,00").await?;
+    s.type_amount(draft, "9.849,99").await?;
 
     app.patch(format!("{PAGE}/{draft}/retencao-digitada"))
         .acting_as(&s.admin)
@@ -234,7 +250,7 @@ async fn a_wrong_amount_is_refused_and_nothing_changes(app: Application) -> lara
         .form([("typed_withheld_brl", "1,00")])
         .await
         .assert_forbidden();
-    assert_eq!(s.preview(draft).await?.typed_withheld_cents.as_deref(), Some("985000"));
+    assert_eq!(s.preview(draft).await?.typed_withheld_cents.as_deref(), Some("984999"));
 
     let other_firm = Firm::factory().create().await?;
     let foreign = invoicing::set_typed_withholding(other_firm.id, draft, Some("1,00"), s.admin.id).await;
@@ -258,141 +274,11 @@ async fn a_smaller_fee_makes_the_typed_amount_wrong(app: Application) -> laravel
         preview
             .missing_answer
             .expect("refusal")
-            .contains("maior que os honorários")
+            .contains("menor que os honorários")
     );
     assert_eq!(preview.net_cents, None);
-    let refused = s.emit(draft, "2027-01-20").await.expect_err("above the fee");
-    assert!(message(&refused).contains("maior que os honorários"));
-    Ok(())
-}
-
-/// Only who pays and who receives decide whether there is something to type.
-#[laravel::test]
-async fn an_amount_is_only_for_a_fee_that_has_a_federal_withholding(app: Application) -> laravel::Result<()> {
-    let s = scene(&app).await?;
-    let draft = s.draft(&[1_000_000], "2027-01-01").await?;
-    for (is_company, regime) in [(false, "lucro_presumido"), (true, "simples_nacional")] {
-        set_parties(&s, is_company, "sociedade", regime).await?;
-        assert_eq!(s.preview(draft).await?.typed_field, None);
-        let refused = s.type_amount(draft, "0").await.expect_err("nothing to type");
-        assert!(message(&refused).contains("não se aplica a esta fatura"));
-    }
-
-    // An amount typed before the client changed blocks the issue, and its field stays so that it can be erased.
-    set_parties(&s, true, "sociedade", "lucro_presumido").await?;
-    let stale = s.draft(&[1_000_000], "2027-01-01").await?;
-    s.type_amount(stale, "465,00").await?;
-    set_parties(&s, false, "sociedade", "lucro_presumido").await?;
-    let preview = s.preview(stale).await?;
-    assert_eq!(preview.typed_field, Some("nao_se_aplica"));
-    assert!(preview.missing_answer.expect("refusal").contains("Apague o valor"));
-    let refused = s.emit(stale, "2027-01-20").await.expect_err("does not apply");
-    assert!(message(&refused).contains("não se aplica a esta fatura"));
-    s.type_amount(stale, "").await?;
-    s.emit(stale, "2027-01-20").await?;
-    assert_eq!(stored(stale).await?, (0, 0, 0, None, 1_000_000));
-
-    // The client of an autonomous lawyer withholds IRPF and INSS, which ActaZ does not calculate either.
-    set_parties(&s, true, "autonomo_pf", "carne_leao").await?;
-    assert_eq!(s.preview(draft).await?.typed_field, Some("recibo"));
-    s.type_amount(draft, "2.000,00").await?;
-    s.emit(draft, "2027-01-20").await?;
-    assert_eq!(stored(draft).await?, (0, 0, 0, Some(200_000), 800_000));
-    let row = invoicing::invoices(s.firm_id).await?.remove(0);
-    assert_eq!((row.irrf_cents, row.csll_cents), (None, None));
-    Ok(())
-}
-
-async fn set_parties(s: &Scene, is_company: bool, legal_form: &str, regime: &str) -> laravel::Result<()> {
-    query!("UPDATE contacts SET is_company={is_company} WHERE id={s.client_id}")
-        .update()
-        .await?;
-    let recognition = if legal_form == "autonomo_pf" {
-        "caixa"
-    } else {
-        "competencia"
-    };
-    query!("UPDATE firms SET legal_form={legal_form},tax_regime={regime},revenue_recognition={recognition} WHERE id={s.firm_id}")
-        .update()
-        .await?;
-    Ok(())
-}
-
-/// A public body has its own rates before and after the new rules, and the typed amount replaces the ordinary ones.
-#[laravel::test]
-async fn the_amount_of_a_public_body_replaces_irrf_and_csll(app: Application) -> laravel::Result<()> {
-    let s = scene(&app).await?;
-    mark_client_as_union_public_body(s.firm_id, s.admin.id, s.client_id).await?;
-    for (now, month, day) in [
-        ("2027-01-20T15:00:00Z", "2027-01-01", "2027-01-20"),
-        ("2027-06-05T15:00:00Z", "2027-06-01", "2027-06-05"),
-    ] {
-        app.travel_to(now.parse::<Timestamp>()?);
-        let draft = s.draft(&[1_000_000], month).await?;
-        let ordinary = s.preview(draft).await?;
-        assert_eq!(
-            (ordinary.irrf_cents.as_deref(), ordinary.typed_field),
-            (Some("15000"), Some("orgao_publico"))
-        );
-        s.type_amount(draft, "945,00").await?;
-        let preview = s.preview(draft).await?;
-        assert_eq!((preview.irrf_cents, preview.csll_cents), (None, None));
-        assert_eq!(preview.net_cents.as_deref(), Some("905500"));
-        s.emit(draft, day).await?;
-        assert_eq!(stored(draft).await?, (0, 0, 0, Some(94_500), 905_500));
-        assert_public_body_pdf(&app, &s, draft).await;
-    }
-    let report = finance_books::books_report(s.firm_id, s.admin.id, "2027-01", "2027-06").await?;
-    assert_eq!(report.withholding.len(), 2);
-    for row in report.withholding {
-        assert_eq!(
-            (row.irrf_cents, row.csll_cents, row.total_cents.as_str()),
-            (None, None, "94500")
-        );
-    }
-    Ok(())
-}
-
-async fn assert_public_body_pdf(app: &Application, s: &Scene, invoice: i64) {
-    let renderer = fake_renderer(app);
-    app.get(format!("{PAGE}/{invoice}/cliente.pdf"))
-        .acting_as(&s.admin)
-        .await
-        .assert_ok();
-    let html = &renderer.pages()[0].html;
-    assert!(
-        html.contains("no lugar do IRRF e da CSLL") && html.contains("945,00"),
-        "{html}"
-    );
-    assert!(!html.contains("IRRF retido") && !html.contains("CSLL retida"), "{html}");
-}
-
-/// From the first day of the new rules ActaZ calculates, so the typed amount has to go before the invoice is issued.
-#[laravel::test]
-async fn a_typed_amount_never_crosses_into_the_new_rules(app: Application) -> laravel::Result<()> {
-    let s = scene(&app).await?;
-    let draft = s.draft(&[1_000_000], "2027-02-01").await?;
-    s.type_amount(draft, "465,00").await?;
-    app.travel_to("2027-03-05T15:00:00Z".parse::<Timestamp>()?);
-    let preview = s.preview(draft).await?;
-    assert_eq!(
-        preview.typed_field,
-        Some("contribuicoes"),
-        "the services are from before the new rules"
-    );
-    assert!(preview.missing_answer.expect("refusal").contains("antes de 01/03/2027"));
-    let refused = s.emit(draft, "2027-03-05").await.expect_err("new rules");
-    assert!(message(&refused).contains("antes de 01/03/2027"));
-
-    // The same draft can still carry the date of an earlier day, or go without the amount.
-    let march = s.draft(&[1_000_000], "2027-03-01").await?;
-    assert_eq!(s.preview(march).await?.typed_field, None);
-    s.emit(draft, "2027-02-28").await?;
-    assert_eq!(stored(draft).await?, (15_000, 0, 0, Some(46_500), 938_500));
-    s.type_amount(march, "1,00").await?;
-    s.type_amount(march, "").await?;
-    s.emit(march, "2027-03-05").await?;
-    assert_eq!(stored(march).await?, (15_000, 10_000, 0, None, 975_000));
+    let refused = s.emit(draft, "2027-01-20").await.expect_err("nothing left");
+    assert!(message(&refused).contains("menor que os honorários"));
     Ok(())
 }
 
@@ -449,6 +335,14 @@ async fn the_database_counts_the_typed_amount(app: Application) -> laravel::Resu
         let refused = emit_raw(draft, title, net, typed).await.expect_err(expected);
         assert!(format!("{refused:?}").contains(expected), "{refused:?}");
     }
+    for sql in [
+        "UPDATE invoices SET typed_withheld_kind=NULL WHERE id=$1",
+        "UPDATE invoices SET typed_withheld_cents=NULL WHERE id=$1",
+        "UPDATE invoices SET typed_withheld_kind='outro' WHERE id=$1",
+    ] {
+        let refused = db::transaction(async |tx| tx.query(sql).bind(draft).update().await).await;
+        assert!(format!("{:?}", refused.expect_err(sql)).contains("typed_withheld_kind"));
+    }
     emit_raw(draft, right, 938_500, 46_500).await
 }
 
@@ -466,6 +360,7 @@ async fn an_issued_amount_is_immutable(app: Application) -> laravel::Result<()> 
     for (invoice, sql) in [
         (typed, "UPDATE invoices SET typed_withheld_cents=NULL WHERE id=$1"),
         (typed, "UPDATE invoices SET typed_withheld_cents=0 WHERE id=$1"),
+        (typed, "UPDATE invoices SET typed_withheld_kind='recibo' WHERE id=$1"),
         (empty, "UPDATE invoices SET typed_withheld_cents=0 WHERE id=$1"),
         (empty, "UPDATE invoices SET typed_withheld_cents=46500 WHERE id=$1"),
         // The one update that an issued invoice allows cannot carry the amount with it.

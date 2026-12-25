@@ -3,6 +3,7 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use super::typed_withholding::TypedAmount;
 use super::{
     TaxedFee, Withholding, audit_tx, case_visible_to_tx, field_error, lock_firm, member_id, month_ref,
     payer_public_body_tx, valid_dates, withholding_for,
@@ -49,7 +50,7 @@ struct Emission {
     client_contact_id: i64,
     competence_month: String,
     public_body_payer: bool,
-    typed_cents: Option<i64>,
+    typed: Option<TypedAmount>,
 }
 
 /// Amounts stored on the issued invoice.
@@ -104,14 +105,14 @@ impl Emission {
         (firm_id, invoice_id): (i64, i64),
         created_by: i64,
     ) -> laravel::Result<Self> {
-        let (client_contact_id, competence_month, public_body_payer, typed_cents) = tx
+        let (client_contact_id, competence_month, public_body_payer, cents, kind) = tx
             .query(
-                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents
+                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents,typed_withheld_kind
                  FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE",
             )
             .bind(firm_id)
             .bind(invoice_id)
-            .select_one_as()
+            .select_one_as::<(i64, String, bool, Option<i64>, Option<String>)>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         Ok(Self {
@@ -121,7 +122,7 @@ impl Emission {
             client_contact_id,
             competence_month,
             public_body_payer,
-            typed_cents,
+            typed: TypedAmount::from_stored(cents, kind.as_deref()),
         })
     }
 
@@ -304,7 +305,7 @@ impl Emission {
             competence_month: &self.competence_month,
             issued_on,
             public_body_payer: self.public_body_payer,
-            typed_cents: self.typed_cents,
+            typed: self.typed,
         };
         let tax = withholding_for(tx, &fee)
             .await?
@@ -461,8 +462,8 @@ impl Emission {
             (None, Some(expense_title_id)) => json!({"kind":"invoice","expense_title_id":expense_title_id}),
             (None, None) => return Err(laravel::abort(500)),
         };
-        if let Some(cents) = self.typed_cents {
-            metadata["typed_withheld_cents"] = json!(cents);
+        if let Some(typed) = self.typed {
+            metadata["typed_withheld_cents"] = json!(typed.cents);
         }
         audit_tx(
             tx,

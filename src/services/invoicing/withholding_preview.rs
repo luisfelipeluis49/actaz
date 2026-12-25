@@ -3,7 +3,7 @@
 use laravel::db;
 use serde::Serialize;
 
-use super::typed_withholding::{TypedField, typed_field};
+use super::typed_withholding::{TypedAmount, TypedField, typed_field};
 use super::withholding::{draft_gross_tx, load_parties};
 use super::{TaxedFee, Withholding, payer_public_body_tx, withholding_for};
 use crate::services::nfse::{self, TaxStart};
@@ -13,14 +13,14 @@ pub async fn preview_withholding(firm_id: i64, invoice_id: i64) -> laravel::Resu
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let start = nfse::tax_start().await?;
     db::transaction(async |tx| {
-        let Some((client_contact_id, competence_month, public_body_payer, typed_cents)) = tx
+        let Some((client_contact_id, competence_month, public_body_payer, cents, kind)) = tx
             .query(
-                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents FROM invoices
+                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents,typed_withheld_kind FROM invoices
                  WHERE firm_id=$1 AND id=$2 AND status='rascunho'",
             )
             .bind(firm_id)
             .bind(invoice_id)
-            .select_one_as::<(i64, String, bool, Option<i64>)>()
+            .select_one_as::<(i64, String, bool, Option<i64>, Option<String>)>()
             .await?
         else {
             return Ok(None);
@@ -32,7 +32,7 @@ pub async fn preview_withholding(firm_id: i64, invoice_id: i64) -> laravel::Resu
             competence_month: &competence_month,
             issued_on: &today,
             public_body_payer,
-            typed_cents,
+            typed: TypedAmount::from_stored(cents, kind.as_deref()),
         };
         let resolved_public_body = payer_public_body_tx(tx, firm_id, client_contact_id, public_body_payer).await?;
         let (firm, payer) = load_parties(tx, &fee).await?;
@@ -40,7 +40,7 @@ pub async fn preview_withholding(firm_id: i64, invoice_id: i64) -> laravel::Resu
         let tax = withholding_for(tx, &fee).await?;
         Ok(Some(WithholdingPreview {
             typed_field: shown_field(field, &fee, start),
-            typed_withheld_cents: typed_cents.map(|cents| cents.to_string()),
+            typed_withheld_cents: cents.map(|cents| cents.to_string()),
             ..WithholdingPreview::new(&fee, tax, start, resolved_public_body)
         }))
     })
@@ -54,7 +54,7 @@ fn shown_field(field: Option<TypedField>, fee: &TaxedFee<'_>, start: TaxStart) -
     let ended = start.covers(fee.issued_on) && start.covers(fee.competence_month);
     match field.filter(|field| *field != TypedField::Contributions || !ended) {
         Some(field) => Some(field.code()),
-        None => fee.typed_cents.map(|_| "nao_se_aplica"),
+        None => fee.typed.map(|_| "nao_se_aplica"),
     }
 }
 

@@ -117,16 +117,12 @@ fn heading(body: &mut Html, document: &ClientDocument, title: &str) {
 
 /// Where the federal withholding came from, when ActaZ did not calculate it.
 fn contributions_notice(invoice: &ClientInvoice) -> Option<&'static str> {
-    if invoice.typed_withheld_cents.is_none() {
-        return invoice.csll_cents.is_none().then_some(CONTRIBUTIONS_NOT_CALCULATED);
+    match invoice.typed_withheld_kind.as_deref() {
+        None => invoice.csll_cents.is_none().then_some(CONTRIBUTIONS_NOT_CALCULATED),
+        Some("contribuicoes") => Some(TYPED_CONTRIBUTIONS),
+        Some("recibo") => Some(TYPED_RECEIPT),
+        Some(_) => Some(TYPED_PUBLIC_BODY),
     }
-    Some(if invoice.irrf_cents.is_some() {
-        TYPED_CONTRIBUTIONS
-    } else if invoice.autonomous {
-        TYPED_RECEIPT
-    } else {
-        TYPED_PUBLIC_BODY
-    })
 }
 
 fn services(body: &mut Html, lines: &[Value]) {
@@ -234,6 +230,7 @@ mod tests {
                 expense_cents: "0".to_string(),
                 irrf_cents: text("1852"),
                 typed_withheld_cents: None,
+                typed_withheld_kind: None,
                 csrf_cents: "0".to_string(),
                 csll_cents: text("0"),
                 iss_cents: "0".to_string(),
@@ -313,12 +310,14 @@ mod tests {
         let mut document = issued();
         document.invoice.csll_cents = None;
         document.invoice.typed_withheld_cents = Some("46500".to_string());
-        let company = printed(&document);
-        document.invoice.irrf_cents = None;
-        document.invoice.public_body_payer = true;
-        let public_body = printed(&document);
-        document.invoice.autonomous = true;
-        let receipt = printed(&document);
+        let mut print_as = |kind: &str| {
+            document.invoice.typed_withheld_kind = Some(kind.to_string());
+            document.invoice.irrf_cents = (kind == "contribuicoes").then(|| "1852".to_string());
+            printed(&document)
+        };
+        // The kind alone decides: the firm of this old receipt is not autonomous any more.
+        let (company, public_body, receipt) =
+            (print_as("contribuicoes"), print_as("orgao_publico"), print_as("recibo"));
         for text in [&company, &public_body, &receipt] {
             assert!(
                 text.contains("Tributos federais retidos (valor digitado) − R$ 465,00")
@@ -333,7 +332,7 @@ mod tests {
         assert!(company.contains("IRRF retido (1,5%) − R$ 18,52"), "{company}");
         assert!(public_body.contains("no lugar do IRRF e da CSLL") && !public_body.contains("IRRF retido"));
         assert!(
-            receipt.contains("IRPF e INSS") && !receipt.contains("IRRF retido"),
+            receipt.contains("IRPF e INSS") && !receipt.contains("IRRF retido") && !receipt.contains("órgão público"),
             "{receipt}"
         );
     }

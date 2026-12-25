@@ -1,4 +1,5 @@
 import { Link, router } from '@inertiajs/react';
+import { useRef, useState } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
@@ -86,6 +87,43 @@ function RemoveDraft({ invoiceId }: { invoiceId: number }) {
 
 type ActionsProps = { invoice: Invoice; props: InvoiceListProps };
 
+type IssueProps = ActionsProps & { preview: WithholdingPreview | undefined };
+
+/** An amount that is typed but not saved would be left out of the invoice, so it stops the issue at its field. */
+function IssueDraft({ invoice, preview, props }: IssueProps) {
+    const amount = useRef<HTMLInputElement>(null);
+    const [unsaved, setUnsaved] = useState(false);
+    const [tried, setTried] = useState(false);
+    const isReady = () => {
+        if (!unsaved) return true;
+        setTried(true);
+        amount.current?.focus();
+        return false;
+    };
+    return (
+        <>
+            {preview?.typed_field && (
+                <TypedWithholdingForm
+                    invoiceId={invoice.id}
+                    field={preview.typed_field}
+                    cents={preview.typed_withheld_cents ?? null}
+                    inputRef={amount}
+                    onUnsaved={setUnsaved}
+                    stopped={tried && unsaved ? text.typedWithholding.saveFirst : undefined}
+                />
+            )}
+            <EmitForm
+                invoiceId={invoice.id}
+                categories={props.categories}
+                defaultCategory={props.defaultCategory}
+                legalForm={props.legalForm}
+                today={props.today}
+                isReady={isReady}
+            />
+        </>
+    );
+}
+
 function DraftActions({ invoice, props }: ActionsProps) {
     const preview = props.withholdingPreviews?.[invoice.id];
     const forClient = <T extends { client_id: number }>(rows: T[]) =>
@@ -106,20 +144,7 @@ function DraftActions({ invoice, props }: ActionsProps) {
                     value={invoice.client_is_simples_nacional ?? null}
                 />
             )}
-            {preview?.typed_field && (
-                <TypedWithholdingForm
-                    invoiceId={invoice.id}
-                    field={preview.typed_field}
-                    cents={preview.typed_withheld_cents ?? null}
-                />
-            )}
-            <EmitForm
-                invoiceId={invoice.id}
-                categories={props.categories}
-                defaultCategory={props.defaultCategory}
-                legalForm={props.legalForm}
-                today={props.today}
-            />
+            <IssueDraft invoice={invoice} preview={preview} props={props} />
             <RemoveDraft invoiceId={invoice.id} />
         </>
     );

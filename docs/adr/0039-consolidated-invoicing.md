@@ -60,24 +60,26 @@ ActaZ does not ship before 2027, so only the new rules are calculated. Amounts s
 
 ### A withheld amount typed by hand (#485)
 
-ActaZ does not calculate every federal withholding. Without a place to type the missing amount, an invoice asks the client for too much and its receivable never closes. A draft therefore has one optional amount, `invoices.typed_withheld_cents`.
+ActaZ does not calculate every federal withholding. Without a place to type the missing amount, an invoice asks the client for too much and its receivable never closes. A draft therefore has one optional amount, `invoices.typed_withheld_cents`, stored with what it stands for (`typed_withheld_kind`).
 
-| Who pays, who receives | What the amount stands for | What is still calculated |
+| Who pays, who receives | What the amount stands for (`typed_withheld_kind`) | What is still calculated |
 |---|---|---|
-| Company, invoice issued before the start date | PIS, COFINS and CSLL | IRRF, ISS |
-| Public body, any date | all federal taxes | ISS. The typed amount **replaces** the IRRF and the CSLL |
-| Company or public body, autonomous lawyer | IRPF and INSS | nothing |
+| Company, invoice issued before the start date | PIS, COFINS and CSLL (`contribuicoes`) | IRRF, ISS |
+| Public body, any date | IRRF, CSLL, PIS and COFINS (`orgao_publico`) | ISS. The typed amount **replaces** the IRRF and the CSLL |
+| Company or public body, autonomous lawyer | IRPF and INSS (`recibo`) | nothing |
 | Individual client, or a firm in Simples Nacional | nothing to type | |
 
 - **Never a calculated tax.** The amount has its own column. An issued invoice that has it stores `contributions_calculated = false`, and `irrf_calculated = false` when it replaces the IRRF. Checks in the database enforce both, so no report can show the replaced taxes as calculated or as zero.
+- **The kind never changes in silence.** If the client or the firm changed after the amount was typed, the same cents would stand for other taxes. The draft and the issue then refuse it, and the person checks the amount and saves it again, or erases it. The client page and the PDF of an issued invoice take their words from the stored kind, so an old receipt keeps its meaning after an autonomous lawyer opens a firm.
 - **Empty and zero.** `NULL` means that nobody typed an amount, and everything says "not calculated" as before. Zero is an answer: the client withholds nothing.
 - **No suggestion.** The field has no example, rate or default, and the 4.65% rule does not come back.
-- **Limits.** The amount is in reais and is not negative. Together with the other withheld taxes it is not higher than the fee; reimbursements do not count. This is checked when it is typed and again when the invoice is issued, because the items may have changed.
-- **Start date.** The amount of an ordinary company is refused on an invoice dated from the start date on, because ActaZ calculates from then. It is never dropped in silence: a person erases it.
-- **After issuing** it is immutable, like the other amounts. A wrong amount is corrected by cancelling the invoice and issuing another. `activity_log` has who typed it, with the previous and the new amount (`finance.invoice.withholding_typed`).
-- **Where it counts.** Net amount, receivable, client page, PDF, invoice list, books and exports use it and say that it was typed. Charges and reminders ask for the receivable, which is already less it, and lose the "not calculated" note.
+- **Limits.** The amount is in reais and is not negative. Together with the other withheld taxes it is lower than the fee, because withholding never takes the whole fee; reimbursements do not count. This is checked when it is typed and again when the invoice is issued, because the items may have changed. The database checks it on issued invoices.
+- **Start date.** The amount of an ordinary company is refused on an invoice dated from the start date on, because ActaZ calculates from then. It is never dropped in silence: a person erases it, or issues the invoice for earlier services with an earlier date.
+- **Not saved.** While the text of the field differs from the saved amount, the page does not issue the invoice and says so at the field.
+- **After issuing** it is immutable, like the other amounts. A wrong amount is corrected by cancelling the invoice and issuing another. `activity_log` has who typed it, with the previous and the new amount and kind (`finance.invoice.withholding_typed`).
+- **Where it counts.** Net amount, receivable, client page, PDF, invoice list, books and exports use it and say that it was typed. The CSV of the list leaves it empty for a draft, whose net amount does not have it yet. Charges and reminders ask for the receivable, which is already less it, and lose the "not calculated" note.
 - **Taxes module.** It is part of the revenue but not a credit (ADR [0072](0072-taxes.md)).
-- **NFS-e.** An invoice with a typed amount, zero included, cannot become a note in ActaZ (ADR [0086](0086-nfse-issuance.md)). The note is issued at the portal and recorded by hand.
+- **NFS-e.** An invoice with a typed amount, zero included, cannot become a note in ActaZ (ADR [0086](0086-nfse-issuance.md)). The field says so before anybody types. The note is issued at the portal and recorded by hand.
 
 Example: fee R$ 10,000.00, company outside Simples, issued on 2027-01-20, ISS not withheld. IRRF R$ 150.00 is calculated and R$ 465.00 is typed. The client pays R$ 9,385.00.
 

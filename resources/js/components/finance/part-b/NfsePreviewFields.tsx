@@ -24,7 +24,7 @@ export function PreviewAmounts({ preview }: { preview: NfsePreview }) {
                 <AmountRow label={t.amounts.gross} cents={preview.service_gross_cents} />
                 <AmountRow label={t.amounts.expenses} cents={preview.expense_excluded_cents} />
                 <AmountRow label={t.amounts.iss} cents={preview.iss_cents} />
-                <AmountRow label={t.amounts.irrf} cents={preview.irrf_cents} />
+                {preview.irrf_calculated !== false && <AmountRow label={t.amounts.irrf} cents={preview.irrf_cents} />}
                 {typed === null ? (
                     <AmountRow
                         label={t.amounts.csll}

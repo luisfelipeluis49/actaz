@@ -53,8 +53,10 @@ export type DraftItem = {
     quantity_minutes: number | null;
     amount_cents: string;
 };
-/** What a typed federal withholding stands for, which picks the text of its field. */
-export type TypedField = 'contribuicoes' | 'orgao_publico' | 'recibo' | 'nao_se_aplica';
+/** What a typed federal withholding stood for when a person typed it. */
+export type TypedKind = 'contribuicoes' | 'orgao_publico' | 'recibo';
+/** What it would stand for now, which picks the text of its field. */
+export type TypedField = TypedKind | 'nao_se_aplica';
 export type WithholdingPreview = {
     gross_cents: string;
     /** `null` when a typed amount replaces it. */
@@ -232,6 +234,8 @@ export type NfsePreview = {
     expense_excluded_cents: string;
     iss_cents: string;
     irrf_cents: string;
+    /** False when a typed amount replaces the IRRF, so its zero means nothing. */
+    irrf_calculated?: boolean;
     csll_cents: string;
     csrf_cents: string;
     net_cents: string;

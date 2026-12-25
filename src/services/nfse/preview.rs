@@ -78,7 +78,10 @@ pub struct PreviewAmounts {
     pub service_gross_cents: String,
     pub expense_excluded_cents: String,
     pub iss_cents: String,
+    /// Always present, because the confirmation sends it back.
     pub irrf_cents: String,
+    /// `false` when `irrf_cents` is zero only because a typed amount replaces the IRRF.
+    pub irrf_calculated: bool,
     pub csll_cents: String,
     pub csrf_cents: String,
     pub net_cents: String,
@@ -95,6 +98,7 @@ impl From<&InvoiceForNfse> for PreviewAmounts {
             expense_excluded_cents: inv.expense_cents.to_string(),
             iss_cents: inv.iss_cents.to_string(),
             irrf_cents: inv.irrf_cents.to_string(),
+            irrf_calculated: inv.irrf_calculated,
             csll_cents: inv.csll_cents.to_string(),
             csrf_cents: inv.csrf_cents.to_string(),
             net_cents: (inv.gross_cents - inv.withheld_cents()).to_string(),
@@ -139,6 +143,8 @@ pub(crate) struct InvoiceForNfse {
     pub gross_cents: i64,
     pub expense_cents: i64,
     pub irrf_cents: i64,
+    /// `false` when a typed amount replaces the IRRF.
+    pub irrf_calculated: bool,
     pub csll_cents: i64,
     pub csrf_cents: i64,
     pub iss_cents: i64,
@@ -333,7 +339,7 @@ pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> la
         "SELECT i.id, i.client_contact_id, i.status, i.invoice_number,
                 i.competence_month::text AS competence_month,
                 i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
-                i.irrf_cents, i.csll_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps, i.contributions_calculated,
+                i.irrf_cents, i.irrf_calculated, i.csll_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps, i.contributions_calculated,
                 i.typed_withheld_cents,
                 (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
                 c.name AS client_name, c.email AS client_email,

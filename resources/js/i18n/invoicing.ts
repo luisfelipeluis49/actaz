@@ -17,11 +17,11 @@ export const invoicingText = {
         fields: {
             contribuicoes: {
                 label: 'PIS, COFINS e CSLL que o cliente vai reter (R$)',
-                hint: 'O ActaZ não calcula esta retenção: confirme o valor com o cliente ou com seu contador. Não some o IRRF, que já está calculado na prévia. Deixe em branco se não souber; zero quer dizer que o cliente não retém.',
+                hint: 'O ActaZ não calcula esta retenção: confirme o valor com o cliente ou com seu contador. Não some o IRRF, que já está calculado na prévia. Deixe em branco se não souber; zero quer dizer que o cliente não retém. Com um valor digitado aqui, mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ: emita a nota no portal da prefeitura ou da NFS-e.',
             },
             orgao_publico: {
-                label: 'Tributos federais que o órgão público vai reter (R$)',
-                hint: 'Órgãos públicos têm alíquotas próprias, que o ActaZ não calcula. Digite o total de tributos federais: ele entra no lugar do IRRF e da CSLL calculados nesta fatura. O ISS continua à parte. Deixe em branco se não souber; zero quer dizer que nada é retido.',
+                label: 'IRRF, CSLL, PIS e COFINS que o órgão público vai reter (R$)',
+                hint: 'Órgãos públicos têm alíquotas próprias, que o ActaZ não calcula. Digite a soma de IRRF, CSLL, PIS e COFINS: ela entra no lugar do IRRF e da CSLL calculados nesta fatura. O ISS continua à parte. Deixe em branco se não souber; zero quer dizer que nada é retido. Com um valor digitado aqui, mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ: emita a nota no portal da prefeitura ou da NFS-e.',
             },
             recibo: {
                 label: 'IRPF e INSS que o cliente vai reter (R$)',
@@ -33,6 +33,7 @@ export const invoicingText = {
             },
         },
         save: 'Salvar valor retido',
+        saveFirst: 'Salve ou apague o valor retido antes de emitir.',
         row: 'Tributos federais retidos (valor digitado)',
         previewNote: 'O valor retido foi digitado por uma pessoa. O ActaZ não o calculou.',
         previewReplaces: 'Ele está no lugar do IRRF e da CSLL que o ActaZ calcularia.',

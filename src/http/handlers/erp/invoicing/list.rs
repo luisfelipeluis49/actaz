@@ -193,6 +193,12 @@ async fn draft_details(
     Ok((drafts, withholding_previews))
 }
 
+/// Empty for a draft: its amounts are not final, and its net amount does not have the typed one yet.
+fn issued_typed_amount(invoice: &invoicing::InvoiceRow) -> &str {
+    let typed = invoice.typed_withheld_cents.as_deref();
+    typed.filter(|_| invoice.status != "rascunho").unwrap_or_default()
+}
+
 pub(super) async fn export_csv(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -214,13 +220,13 @@ pub(super) async fn export_csv(
             invoice.competence_month,
             invoice.gross_cents,
             invoice.expense_cents,
-            invoice.irrf_cents.unwrap_or_default(),
-            invoice.csll_cents.unwrap_or_default(),
+            invoice.irrf_cents.as_deref().unwrap_or_default(),
+            invoice.csll_cents.as_deref().unwrap_or_default(),
             invoice.csrf_cents,
             invoice.iss_cents,
             invoice.net_cents,
             crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or("")),
-            invoice.typed_withheld_cents.unwrap_or_default()
+            issued_typed_amount(&invoice)
         ));
     }
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "invoicing_csv", row_count).await?;

@@ -239,6 +239,8 @@ type EmitProps = {
     defaultCategory: number | undefined;
     legalForm: string;
     today: string;
+    /** Asked before the invoice is issued; `false` stops it. */
+    isReady?: () => boolean;
 };
 
 const revenueCategories = (categories: InvoicingCategory[]) =>
@@ -270,10 +272,11 @@ function CategoryField({
     );
 }
 
-export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, today }: EmitProps) {
+export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, today, isReady }: EmitProps) {
     const form = useForm({ category_id: defaultCategory ? String(defaultCategory) : '', issued_on: today, due_on: '' });
     function submit(event: FormEvent) {
         event.preventDefault();
+        if (isReady?.() === false) return;
         form.post(`/erp/financeiro/faturamento/${invoiceId}/emissao`, {
             preserveScroll: true,
             preserveState: 'errors',

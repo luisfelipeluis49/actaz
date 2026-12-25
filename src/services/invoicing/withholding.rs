@@ -2,7 +2,7 @@
 
 use laravel::db::{self, Transaction};
 
-use super::typed_withholding::{typed_field, typed_refusal, with_typed_amount};
+use super::typed_withholding::{TypedAmount, typed_field, typed_refusal, with_typed_amount};
 use crate::services::nfse::{self, TaxStart, fee_rules::FeeFacts, fee_rules::MissingAnswer};
 
 /// IRRF of professional services: 1.5% (RIR/2018, art. 714; IN RFB 2.356/2026, art. 3).
@@ -82,7 +82,7 @@ pub(super) struct TaxedFee<'a> {
     pub(super) competence_month: &'a str,
     pub(super) issued_on: &'a str,
     pub(super) public_body_payer: bool,
-    pub(super) typed_cents: Option<i64>,
+    pub(super) typed: Option<TypedAmount>,
 }
 
 #[derive(db::FromRow)]
@@ -108,15 +108,15 @@ pub(super) async fn withholding_for(
 ) -> laravel::Result<Result<Withholding, String>> {
     let (firm, payer) = load_parties(tx, fee).await?;
     let start = nfse::tax_start().await?;
-    let Some(typed_cents) = fee.typed_cents else {
+    let Some(typed) = fee.typed else {
         return calculated_tx(tx, fee, &firm, payer.as_ref(), start).await;
     };
     let field = typed_field(&firm, payer.as_ref(), fee);
-    if let Some(refusal) = typed_refusal(field, fee.issued_on, start) {
+    if let Some(refusal) = typed_refusal(typed, field, fee, start) {
         return Ok(Err(refusal));
     }
     let calculated = calculated_tx(tx, fee, &firm, payer.as_ref(), start).await?;
-    Ok(calculated.and_then(|tax| with_typed_amount(tax, field, typed_cents, fee.gross_cents)))
+    Ok(calculated.and_then(|tax| with_typed_amount(tax, typed, fee.gross_cents)))
 }
 
 /// What ActaZ calculates on its own, before any typed amount.

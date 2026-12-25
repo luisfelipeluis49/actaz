@@ -12,7 +12,7 @@ use crate::services::nfse::TaxStart;
 
 const FIELD: &str = "typed_withheld_brl";
 const NOT_FOR_THIS_INVOICE: &str = "O valor retido digitado não se aplica a esta fatura: ele só vale quando um cliente pessoa jurídica ou órgão público paga honorários a um escritório fora do Simples Nacional. Apague o valor no rascunho.";
-const ABOVE_FEE: &str = "O valor retido digitado, somado às outras retenções, é maior que os honorários da fatura. Corrija o valor no rascunho.";
+const NOTHING_LEFT: &str = "O valor retido digitado, somado às outras retenções, precisa ser menor que os honorários da fatura. Corrija o valor no rascunho.";
 
 /// What the typed amount stands for, which depends on who pays and on who receives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,35 @@ impl TypedField {
             Self::Receipt => "recibo",
         }
     }
+
+    fn from_code(code: &str) -> Option<Self> {
+        [Self::Contributions, Self::PublicBody, Self::Receipt]
+            .into_iter()
+            .find(|field| field.code() == code)
+    }
+
+    const fn meaning(self) -> &'static str {
+        match self {
+            Self::Contributions => "PIS, COFINS e CSLL retidos por uma empresa",
+            Self::PublicBody => "todos os tributos federais retidos por um órgão público",
+            Self::Receipt => "IRPF e INSS retidos de um advogado autônomo",
+        }
+    }
+}
+
+/// The amount of an invoice, and what it stood for when a person typed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TypedAmount {
+    pub(super) cents: i64,
+    pub(super) field: TypedField,
+}
+
+impl TypedAmount {
+    /// From `typed_withheld_cents` and `typed_withheld_kind`, which the database keeps both empty or both set.
+    pub(super) fn from_stored(cents: Option<i64>, kind: Option<&str>) -> Option<Self> {
+        let field = kind.and_then(TypedField::from_code)?;
+        cents.map(|cents| Self { cents, field })
+    }
 }
 
 /// Whether this fee can have a typed amount on some issue date. `None` when nobody withholds a federal tax from it.
@@ -48,36 +77,59 @@ pub(super) fn typed_field(firm: &FirmFiscal, payer: Option<&PayerFiscal>, fee: &
     payer.is_company.then_some(TypedField::Contributions)
 }
 
-/// Why an invoice of this date cannot keep its typed amount. It is never dropped in silence: a person typed it.
-pub(super) fn typed_refusal(field: Option<TypedField>, issued_on: &str, start: TaxStart) -> Option<String> {
-    match field {
-        None => Some(NOT_FOR_THIS_INVOICE.to_owned()),
-        Some(TypedField::Contributions) if start.covers(issued_on) => Some(format!(
-            "O valor retido digitado só vale em faturas emitidas antes de {}. A partir desse dia o ActaZ calcula a retenção deste cliente. Apague o valor no rascunho para emitir.",
-            start.br()
-        )),
-        Some(_) => None,
+/// Why an invoice cannot keep its typed amount: nobody withholds now, the date is not right, or the client or the firm
+/// changed and the amount would stand for other taxes. It is never dropped or reread in silence: a person typed it.
+pub(super) fn typed_refusal(
+    typed: TypedAmount,
+    now: Option<TypedField>,
+    fee: &TaxedFee<'_>,
+    start: TaxStart,
+) -> Option<String> {
+    let Some(now) = now else {
+        return Some(NOT_FOR_THIS_INVOICE.to_owned());
+    };
+    if now == TypedField::Contributions && start.covers(fee.issued_on) {
+        return Some(calculated_from(start, fee.competence_month));
     }
+    (now != typed.field).then(|| {
+        format!(
+            "O valor retido foi digitado como {}. O cliente ou o escritório mudou, e agora ele seria {}. Confira o valor no rascunho e salve de novo, ou apague, para emitir.",
+            typed.field.meaning(),
+            now.meaning()
+        )
+    })
 }
 
-/// Puts the typed amount beside what ActaZ calculated, or in its place.
+/// An invoice for services from before the new rules can still have the date of an earlier day.
+fn calculated_from(start: TaxStart, competence_month: &str) -> String {
+    let day = start.br();
+    let earlier = if start.covers(competence_month) {
+        String::new()
+    } else {
+        format!(", ou informe uma data de emissão anterior a {day}")
+    };
+    format!(
+        "O valor retido digitado só vale em faturas emitidas antes de {day}. A partir desse dia o ActaZ calcula a retenção deste cliente. Para emitir, apague o valor no rascunho{earlier}."
+    )
+}
+
+/// Puts the typed amount beside what ActaZ calculated, or in its place. Withholding never takes the whole fee.
 pub(super) fn with_typed_amount(
     calculated: Withholding,
-    field: Option<TypedField>,
-    typed_cents: i64,
+    typed: TypedAmount,
     gross_cents: i64,
 ) -> Result<Withholding, String> {
-    let keeps_irrf = field == Some(TypedField::Contributions);
+    let keeps_irrf = typed.field == TypedField::Contributions;
     let tax = Withholding {
         irrf_cents: if keeps_irrf { calculated.irrf_cents } else { 0 },
         irrf_calculated: keeps_irrf,
         csll_cents: 0,
         contributions_calculated: false,
-        typed_cents: Some(typed_cents),
+        typed_cents: Some(typed.cents),
         ..calculated
     };
-    if typed_cents > gross_cents || tax.total_cents() > gross_cents {
-        return Err(ABOVE_FEE.to_owned());
+    if typed.cents >= gross_cents || tax.total_cents() >= gross_cents {
+        return Err(NOTHING_LEFT.to_owned());
     }
     Ok(tax)
 }
@@ -93,14 +145,14 @@ pub async fn set_typed_withholding(
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
-        let (client_contact_id, competence_month, public_body_payer, previous) = tx
+        let (client_contact_id, competence_month, public_body_payer, cents, kind) = tx
             .query(
-                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents FROM invoices
-                 WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE",
+                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents,typed_withheld_kind
+                 FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE",
             )
             .bind(firm_id)
             .bind(invoice_id)
-            .select_one_as::<(i64, String, bool, Option<i64>)>()
+            .select_one_as::<(i64, String, bool, Option<i64>, Option<String>)>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         let fee = TaxedFee {
@@ -110,15 +162,14 @@ pub async fn set_typed_withholding(
             competence_month: &competence_month,
             issued_on: &today,
             public_body_payer,
-            typed_cents: None,
+            typed: None,
         };
-        if let Some(cents) = typed_cents {
-            ensure_acceptable_tx(tx, &fee, cents).await?;
+        let previous = TypedAmount::from_stored(cents, kind.as_deref());
+        let typed = acceptable_tx(tx, &fee, typed_cents).await?;
+        if typed != previous {
+            store_tx(tx, (firm_id, invoice_id, actor_id), previous, typed).await?;
         }
-        if typed_cents == previous {
-            return Ok(());
-        }
-        store_tx(tx, (firm_id, invoice_id, actor_id), previous, typed_cents).await
+        Ok(())
     })
     .await
 }
@@ -136,32 +187,43 @@ fn parse_typed_amount(typed_brl: Option<&str>) -> laravel::Result<Option<i64>> {
 }
 
 /// The issue date is only known when the invoice is issued, so the date rule waits until then (`typed_refusal`).
-async fn ensure_acceptable_tx(tx: &mut Transaction<'_>, fee: &TaxedFee<'_>, typed_cents: i64) -> laravel::Result<()> {
+async fn acceptable_tx(
+    tx: &mut Transaction<'_>,
+    fee: &TaxedFee<'_>,
+    cents: Option<i64>,
+) -> laravel::Result<Option<TypedAmount>> {
+    let Some(cents) = cents else {
+        return Ok(None);
+    };
     let (firm, payer) = load_parties(tx, fee).await?;
-    let field = typed_field(&firm, payer.as_ref(), fee);
-    if field.is_none() {
-        return Err(field_error(FIELD, NOT_FOR_THIS_INVOICE));
-    }
+    let field = typed_field(&firm, payer.as_ref(), fee).ok_or_else(|| field_error(FIELD, NOT_FOR_THIS_INVOICE))?;
+    let typed = TypedAmount { cents, field };
     // An answer that is still missing is asked for when the invoice is issued. Until then the fee is the only limit.
     let calculated = withholding_for(tx, fee).await?.unwrap_or(Withholding::NONE);
-    with_typed_amount(calculated, field, typed_cents, fee.gross_cents)
-        .map(|_| ())
-        .map_err(|above| field_error(FIELD, &above))
+    with_typed_amount(calculated, typed, fee.gross_cents)
+        .map(|_| Some(typed))
+        .map_err(|refusal| field_error(FIELD, &refusal))
 }
 
 async fn store_tx(
     tx: &mut Transaction<'_>,
     (firm_id, invoice_id, actor_id): (i64, i64, i64),
-    previous: Option<i64>,
-    typed_cents: Option<i64>,
+    previous: Option<TypedAmount>,
+    typed: Option<TypedAmount>,
 ) -> laravel::Result<()> {
-    tx.query("UPDATE invoices SET typed_withheld_cents=$1 WHERE firm_id=$2 AND id=$3 AND status='rascunho'")
-        .bind(typed_cents)
-        .bind(firm_id)
-        .bind(invoice_id)
-        .update()
-        .await?;
-    let metadata = json!({"kind":"invoice","previous_cents":previous,"typed_cents":typed_cents});
+    let cents = |amount: Option<TypedAmount>| amount.map(|typed| typed.cents);
+    let code = |amount: Option<TypedAmount>| amount.map(|typed| typed.field.code());
+    tx.query(
+        "UPDATE invoices SET typed_withheld_cents=$1,typed_withheld_kind=$2 WHERE firm_id=$3 AND id=$4 AND status='rascunho'",
+    )
+    .bind(cents(typed))
+    .bind(code(typed))
+    .bind(firm_id)
+    .bind(invoice_id)
+    .update()
+    .await?;
+    let metadata = json!({"kind":"invoice","previous_cents":cents(previous),"previous_as":code(previous),
+        "typed_cents":cents(typed),"typed_as":code(typed)});
     audit_tx(
         tx,
         firm_id,

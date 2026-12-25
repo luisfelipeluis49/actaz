@@ -9,19 +9,27 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 }
 
 /// `NULL` means that nobody typed an amount; zero is an answer. It has its own column, so nothing can read it as a
-/// calculated tax. An issued invoice with a typed amount has no calculated PIS, COFINS or CSLL beside it and, when a
-/// public body pays, no calculated IRRF either: the typed amount replaces them. `irrf_calculated` says so, because an
-/// IRRF of zero is also what ActaZ calculates for a small fee.
+/// calculated tax. `typed_withheld_kind` is what the amount stood for when it was typed, because the client and the firm
+/// can change later: PIS, COFINS and CSLL of a company, every federal tax of a public body, or IRPF and INSS on the
+/// receipt of an autonomous lawyer. An issued invoice with a typed amount has no calculated PIS, COFINS or CSLL beside
+/// it, and a calculated IRRF only in the first case: otherwise the typed amount replaces it. `irrf_calculated` says so,
+/// because an IRRF of zero is also what ActaZ calculates for a small fee. Withholding never takes the whole fee.
 async fn add_typed_amount(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "ALTER TABLE invoices
             ADD COLUMN typed_withheld_cents BIGINT NULL CHECK (typed_withheld_cents >= 0),
+            ADD COLUMN typed_withheld_kind TEXT NULL
+                CHECK (typed_withheld_kind IN ('contribuicoes','orgao_publico','recibo')),
             ADD COLUMN irrf_calculated BOOLEAN NOT NULL DEFAULT TRUE,
+            ADD CONSTRAINT invoices_typed_withheld_kind
+                CHECK ((typed_withheld_cents IS NULL) = (typed_withheld_kind IS NULL)),
             ADD CONSTRAINT invoices_irrf_calculated
                 CHECK (irrf_calculated OR (irrf_cents = 0 AND typed_withheld_cents IS NOT NULL)),
             ADD CONSTRAINT invoices_typed_withheld_replaces_calculated
                 CHECK (typed_withheld_cents IS NULL OR status = 'rascunho'
-                    OR (NOT contributions_calculated AND NOT (public_body_payer AND irrf_calculated)))",
+                    OR (NOT contributions_calculated AND irrf_calculated = (typed_withheld_kind = 'contribuicoes'))),
+            ADD CONSTRAINT invoices_typed_withheld_below_fee
+                CHECK (typed_withheld_cents IS NULL OR status = 'rascunho' OR net_cents > expense_cents)",
     )
     .statement()
     .await?;
@@ -48,16 +56,16 @@ async fn keep_typed_amount_immutable(tx: &mut Transaction<'_>) -> laravel::Resul
                      OR NEW.nsfe_xml_encrypted IS DISTINCT FROM OLD.nsfe_xml_encrypted
                      OR NEW.cancellation_reason_encrypted IS DISTINCT FROM OLD.cancellation_reason_encrypted)
                    AND ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.status,NEW.invoice_number,NEW.issued_on,NEW.due_on,NEW.competence_month,
-                       NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.irrf_calculated,NEW.csll_cents,NEW.contributions_calculated,NEW.csrf_cents,NEW.typed_withheld_cents,NEW.iss_cents,NEW.iss_rate_bps,NEW.net_cents,
+                       NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.irrf_calculated,NEW.csll_cents,NEW.contributions_calculated,NEW.csrf_cents,NEW.typed_withheld_cents,NEW.typed_withheld_kind,NEW.iss_cents,NEW.iss_rate_bps,NEW.net_cents,
                        NEW.nsfe_number,NEW.nsfe_issued_on,NEW.receivable_title_id,NEW.expense_receivable_title_id,NEW.cancellation_txid,NEW.created_by,NEW.created_at)
                      IS NOT DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.client_contact_id,OLD.status,OLD.invoice_number,OLD.issued_on,OLD.due_on,OLD.competence_month,
-                       OLD.public_body_payer,OLD.gross_cents,OLD.expense_cents,OLD.irrf_cents,OLD.irrf_calculated,OLD.csll_cents,OLD.contributions_calculated,OLD.csrf_cents,OLD.typed_withheld_cents,OLD.iss_cents,OLD.iss_rate_bps,OLD.net_cents,
+                       OLD.public_body_payer,OLD.gross_cents,OLD.expense_cents,OLD.irrf_cents,OLD.irrf_calculated,OLD.csll_cents,OLD.contributions_calculated,OLD.csrf_cents,OLD.typed_withheld_cents,OLD.typed_withheld_kind,OLD.iss_cents,OLD.iss_rate_bps,OLD.net_cents,
                        OLD.nsfe_number,OLD.nsfe_issued_on,OLD.receivable_title_id,OLD.expense_receivable_title_id,OLD.cancellation_txid,OLD.created_by,OLD.created_at)
                 THEN RETURN NEW; END IF;
                 IF TG_OP='UPDATE' AND OLD.status='rascunho' AND NEW.status='emitida' THEN
                     IF COALESCE(current_setting('actaz.invoice_emit',true),'')<>'on' THEN RAISE EXCEPTION 'invoice emission requires the invoicing service transaction'; END IF;
-                    IF ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.competence_month,NEW.typed_withheld_cents,NEW.created_by,NEW.created_at)
-                       IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.client_contact_id,OLD.competence_month,OLD.typed_withheld_cents,OLD.created_by,OLD.created_at)
+                    IF ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.competence_month,NEW.typed_withheld_cents,NEW.typed_withheld_kind,NEW.created_by,NEW.created_at)
+                       IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.client_contact_id,OLD.competence_month,OLD.typed_withheld_cents,OLD.typed_withheld_kind,OLD.created_by,OLD.created_at)
                     THEN RAISE EXCEPTION 'invoice identity is immutable'; END IF;
                     IF NEW.receivable_title_id IS NULL AND NEW.gross_cents-NEW.irrf_cents-NEW.csll_cents-NEW.csrf_cents-NEW.iss_cents-COALESCE(NEW.typed_withheld_cents,0)<>0 THEN
                         RAISE EXCEPTION 'invoice fee subtotal requires its linked fee receivable title';
@@ -94,10 +102,10 @@ async fn keep_typed_amount_immutable(tx: &mut Transaction<'_>) -> laravel::Resul
                        OR (COALESCE(current_setting('actaz.invoice_nsfe_replace',true),'')='on'
                            AND NEW.nsfe_number IS NULL AND NEW.nsfe_xml_encrypted IS NOT NULL)
                        OR ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.status,NEW.invoice_number,NEW.issued_on,NEW.due_on,NEW.competence_month,
-                        NEW.service_description,NEW.free_text_encrypted,NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.irrf_calculated,NEW.csll_cents,NEW.contributions_calculated,NEW.csrf_cents,NEW.typed_withheld_cents,NEW.iss_cents,NEW.iss_rate_bps,
+                        NEW.service_description,NEW.free_text_encrypted,NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.irrf_calculated,NEW.csll_cents,NEW.contributions_calculated,NEW.csrf_cents,NEW.typed_withheld_cents,NEW.typed_withheld_kind,NEW.iss_cents,NEW.iss_rate_bps,
                         NEW.net_cents,NEW.cancellation_reason_encrypted,NEW.receivable_title_id,NEW.expense_receivable_title_id,NEW.cancellation_txid,NEW.created_by,NEW.created_at)
                        IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.client_contact_id,OLD.status,OLD.invoice_number,OLD.issued_on,OLD.due_on,OLD.competence_month,
-                        OLD.service_description,OLD.free_text_encrypted,OLD.public_body_payer,OLD.gross_cents,OLD.expense_cents,OLD.irrf_cents,OLD.irrf_calculated,OLD.csll_cents,OLD.contributions_calculated,OLD.csrf_cents,OLD.typed_withheld_cents,OLD.iss_cents,OLD.iss_rate_bps,
+                        OLD.service_description,OLD.free_text_encrypted,OLD.public_body_payer,OLD.gross_cents,OLD.expense_cents,OLD.irrf_cents,OLD.irrf_calculated,OLD.csll_cents,OLD.contributions_calculated,OLD.csrf_cents,OLD.typed_withheld_cents,OLD.typed_withheld_kind,OLD.iss_cents,OLD.iss_rate_bps,
                         OLD.net_cents,OLD.cancellation_reason_encrypted,OLD.receivable_title_id,OLD.expense_receivable_title_id,OLD.cancellation_txid,OLD.created_by,OLD.created_at)
                     THEN RAISE EXCEPTION 'NFS-e data is immutable after it is first recorded'; END IF;
                     RETURN NEW;
@@ -105,11 +113,11 @@ async fn keep_typed_amount_immutable(tx: &mut Transaction<'_>) -> laravel::Resul
                 IF TG_OP='UPDATE' AND OLD.status='emitida' AND NEW.status='cancelada'
                    AND COALESCE(current_setting('actaz.invoice_cancel',true),'')='on'
                    AND ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.invoice_number,NEW.issued_on,NEW.due_on,NEW.competence_month,
-                       NEW.service_description,NEW.free_text_encrypted,NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.irrf_calculated,NEW.csll_cents,NEW.contributions_calculated,NEW.csrf_cents,NEW.typed_withheld_cents,NEW.iss_cents,NEW.iss_rate_bps,
+                       NEW.service_description,NEW.free_text_encrypted,NEW.public_body_payer,NEW.gross_cents,NEW.expense_cents,NEW.irrf_cents,NEW.irrf_calculated,NEW.csll_cents,NEW.contributions_calculated,NEW.csrf_cents,NEW.typed_withheld_cents,NEW.typed_withheld_kind,NEW.iss_cents,NEW.iss_rate_bps,
                        NEW.net_cents,NEW.nsfe_number,NEW.nsfe_issued_on,NEW.nsfe_xml_encrypted,NEW.receivable_title_id,
                        NEW.expense_receivable_title_id,NEW.created_by,NEW.created_at)
                      IS NOT DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.client_contact_id,OLD.invoice_number,OLD.issued_on,OLD.due_on,OLD.competence_month,
-                       OLD.service_description,OLD.free_text_encrypted,OLD.public_body_payer,OLD.gross_cents,OLD.expense_cents,OLD.irrf_cents,OLD.irrf_calculated,OLD.csll_cents,OLD.contributions_calculated,OLD.csrf_cents,OLD.typed_withheld_cents,OLD.iss_cents,OLD.iss_rate_bps,
+                       OLD.service_description,OLD.free_text_encrypted,OLD.public_body_payer,OLD.gross_cents,OLD.expense_cents,OLD.irrf_cents,OLD.irrf_calculated,OLD.csll_cents,OLD.contributions_calculated,OLD.csrf_cents,OLD.typed_withheld_cents,OLD.typed_withheld_kind,OLD.iss_cents,OLD.iss_rate_bps,
                        OLD.net_cents,OLD.nsfe_number,OLD.nsfe_issued_on,OLD.nsfe_xml_encrypted,OLD.receivable_title_id,
                        OLD.expense_receivable_title_id,OLD.created_by,OLD.created_at)
                 THEN
