@@ -101,7 +101,13 @@ missing_from() { comm -23 <(sort <<< "$1") <(sort <<< "$2"); }
 as_postgres() { (cd / && runuser -u postgres -- "$@"); }
 as_actaz() { (cd / && runuser -u actaz -- "$@"); }
 sql() { as_postgres psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
-db_exists() { [[ $(sql postgres "SELECT 1 FROM pg_database WHERE datname = '$1'") == 1 ]]; }
+# No answer is not a "no": the callers would go on without the database.
+db_exists() {
+  local found
+  found=$(sql postgres "SELECT 1 FROM pg_database WHERE datname = '$1'") ||
+    die "PostgreSQL does not answer; look at: journalctl -u 'postgresql*'"
+  [[ $found == 1 ]]
+}
 
 # An empty database that belongs to the role of the app. Only a superuser can create the extension `vector`.
 # The ICU locale sorts Portuguese names correctly (Álvaro before Bruno) on every Linux.
@@ -196,13 +202,15 @@ undo_change() {
 # The end of a rollback or a restore. The worker may send messages, so it starts only when nothing can be undone.
 # $1: a command to run when ActaZ answers, before the site opens.
 finish_change() {
+  local code=0
   start_web ||
     die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'. Then finish with \`actaz recover\`,
 or go back to the data from before with \`actaz recover --undo\`"
-  "$1"
+  "$1" || code=1
   rm -f "${LAST_DEPLOY:?}"
   clear_state
-  start_rest
+  start_rest || code=1
+  return "$code"
 }
 
 # Jobs may need time to finish, so these stop while visitors can still work.

@@ -111,7 +111,7 @@ check_files() {
     fi
   done
   if ((on_s3)); then
-    warn "files in object storage are not part of the backup of this server; turn on versions in the bucket"
+    warn "files in object storage are not part of the backup of this server; give the bucket a soft delete of at least 30 days"
     for disk in AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT; do
       require "$disk" "files are kept in object storage"
     done

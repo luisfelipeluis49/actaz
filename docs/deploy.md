@@ -33,7 +33,7 @@ The archive holds the program, the built frontend, the SSR bundle with the offic
 
 ## At Google Cloud
 
-The server of ActaZ is there ([ADR 0094](adr/0094-one-server.md)). Values in `<...>` are yours. The person who runs this owns the project; the bucket is better in a second project.
+The server of ActaZ is there ([ADR 0094](adr/0094-one-server.md)). Values in `<...>` are yours. The person who runs this owns both projects: `<project>` for the server, and `<backup project>` for the bucket, so that losing the first does not lose the backups.
 
 ```sh
 gcloud config set project <project>
@@ -56,11 +56,13 @@ gcloud compute instances create actaz --zone=$R-b --machine-type=e2-small \
   --metadata=enable-oslogin=TRUE --shielded-secure-boot --deletion-protection
 
 # The bucket for the backup, and an account that may use only its objects.
-gcloud storage buckets create gs://<bucket> --location=$R --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
-gcloud iam service-accounts create actaz-backup
+B=<backup project>
+gcloud services enable storage.googleapis.com iam.googleapis.com --project=$B
+gcloud storage buckets create gs://<bucket> --project=$B --location=$R --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+gcloud iam service-accounts create actaz-backup --project=$B
 gcloud storage buckets add-iam-policy-binding gs://<bucket> \
-  --member=serviceAccount:actaz-backup@<project>.iam.gserviceaccount.com --role=roles/storage.objectAdmin
-gcloud storage hmac create actaz-backup@<project>.iam.gserviceaccount.com     # shows the secret only once
+  --member=serviceAccount:actaz-backup@$B.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud storage hmac create actaz-backup@$B.iam.gserviceaccount.com --project=$B     # shows the secret only once
 ```
 
 - **35.235.240.0/20** is Google's sign-in tunnel (IAP). A person needs the roles `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`, and a second factor on the Google account.
@@ -84,7 +86,7 @@ tar --zstd -xf actaz-<version>.tar.zst
 sudo actaz-<version>/deploy/server/install.sh
 ```
 
-The script can run again at any time and keeps keys, settings, data and hosts. It sets up:
+The script can run again and keeps keys, settings, data and hosts. After an interrupted deploy, rollback or restore it refuses until `sudo actaz recover`. It sets up:
 
 - the system user `actaz`, the folders, and the two environment files with a new `APP_KEY` and a new backup password;
 - PostgreSQL 18 with pgvector, reached only through its Unix socket. The role `actaz` belongs to the system user `actaz`, so there is no database password, and it has no special rights ([Database role](#database-role));

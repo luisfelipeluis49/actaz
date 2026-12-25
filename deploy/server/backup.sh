@@ -33,10 +33,20 @@ check_settings() {
 }
 
 # Only now do the timers start: a new server must not add its empty database to the backups of the one before it.
-turn_on_timers() { systemctl enable --quiet --now actaz-backup.timer actaz-drill.timer; }
+turn_on_timers() {
+  systemctl enable --quiet --now actaz-backup.timer actaz-drill.timer && return 0
+  warn "ATTENTION: the backups are off, because their timers do not start. Look at: systemctl status actaz-backup.timer"
+  return 1
+}
 
 init() {
-  restic init || die "the bucket was not prepared. When it holds the backups of a lost server: actaz backups, actaz restore"
+  # Prepared, but without any backup: an earlier try stopped before the timers.
+  if restic cat config --quiet > /dev/null 2>&1; then
+    [[ $(restic snapshots --json | jq length) == 0 ]] ||
+      die "the bucket holds backups already. When they are of a lost server: actaz backups, actaz restore"
+  else
+    restic init || die "the bucket was not prepared; check the settings in $BACKUP_ENV"
+  fi
   turn_on_timers
   say "copy RESTIC_PASSWORD of $BACKUP_ENV to a safe place away from this server and from the bucket"
 }
@@ -108,9 +118,10 @@ run() {
 # Reads a backup into a new folder. Its size is checked first: a full disk would stop ActaZ.
 fetch() {
   local id=${1:?} target=${2:?} need
+  # What an interrupted try left there needs its space too.
+  rm -rf "${target:?}"
   need=$(($(restic stats "$id" --json --mode restore-size | jq .total_size) * 2 / 1048576 + 512))
   need_disk "$need"
-  rm -rf "${target:?}"
   install -d -m 0711 "$target"
   restic restore "$id" --quiet --target "$target"
   [[ -s $target$WORK/dump/database.dump ]] || die "the backup holds no database"
@@ -191,11 +202,12 @@ restore() {
 finish_restore() {
   local release old_db old_files code=0
   release=$(current_release) old_db=$(state OLD_DB) old_files=$(state OLD_FILES)
+  # The copy that was read is not encrypted, so it goes in every case.
+  trap 'rm -rf "${INCOMING:?}"' EXIT
   stop_workers
   stop_web
   if [[ $(state LOADED) != 1 ]]; then
     if [[ ! -s $INCOMING$WORK/dump/database.dump || $(state ID) != "${full:-}" ]]; then
-      trap 'rm -rf "${INCOMING:?}"' EXIT
       say "read the backup $(state ID)"
       fetch "$(state ID)" "$INCOMING"
     fi
@@ -217,16 +229,22 @@ to the data from before with \`actaz recover --undo\`"
 swap_files() {
   local old=${1:?}
   if [[ ! -e $old && -e $STORAGE/app ]]; then mv "$STORAGE/app" "$old"; fi
-  if [[ ! -e $STORAGE/app ]]; then
-    chown -R actaz:actaz "$INCOMING$STORAGE/app"
-    sync -f "$INCOMING"
-    mv "$INCOMING$STORAGE/app" "$STORAGE/app"
-  fi
+  # From an interrupted try, or made by ActaZ after a restart of the server. The people's files are in $old already.
+  if [[ -e $STORAGE/app ]]; then mv "$STORAGE/app" "$(mktemp -d "$DATA/discarded-XXXXXX")"; fi
+  chown -R actaz:actaz "$INCOMING$STORAGE/app"
+  sync -f "$INCOMING"
+  mv "$INCOMING$STORAGE/app" "$STORAGE/app"
   sync "$STORAGE" "$DATA"
+  rm -rf "${DATA:?}"/discarded-*
 }
 
 recover() {
-  if [[ ${1:-} == --undo || -n $(state UNDO) ]]; then undo_change; else finish_restore; fi
+  if [[ ${1:-} == --undo || -n $(state UNDO) ]]; then
+    trap 'rm -rf "${INCOMING:?}"' EXIT
+    undo_change
+  else
+    finish_restore
+  fi
 }
 
 need_root

@@ -266,6 +266,8 @@ TEXT
 
 check_system
 take_lock 600
+# It would create the empty database and folders that an unfinished restore has just moved away.
+no_state
 install_packages
 make_folders
 install_server_files
