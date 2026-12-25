@@ -141,6 +141,13 @@ await test('case form: a known number is shown with its case and needs a tick', 
     const tick = [...document.querySelectorAll('label')].find((label) => label.textContent.includes('mesmo número'));
     await click(tick.control ?? document.getElementById(tick.htmlFor));
     assert.equal(field('confirm_same_number').value, '1');
+    // Another number, saved with Enter: the field was never left, and the old tick is gone.
+    await act(() => {
+        const number = field('case_number');
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(number, '1000456');
+        number.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    assert.equal(field('confirm_same_number'), null);
     await view.unmount();
 });
 

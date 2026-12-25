@@ -31,16 +31,21 @@ function useSameNumber(caseId: number | null, stored: string) {
     const [found, setFound] = useState<SameNumber | null>(null);
     const [confirmed, setConfirmed] = useState(false);
     const asked = useRef(stored);
-    const look = async (number: string) => {
-        if (number === asked.current) return;
-        asked.current = number;
+    // Enter saves without leaving the field, so a tick given for one number must not count for the next.
+    const forget = () => {
+        asked.current = '';
         setFound(null);
         setConfirmed(false);
+    };
+    const look = async (number: string) => {
+        if (number === asked.current) return;
+        forget();
+        asked.current = number;
         if (number === '' || number === stored) return;
         const answer = await ask(number, caseId).catch(() => null);
         if (asked.current === number) setFound(answer);
     };
-    return { found, look, confirmed, setConfirmed };
+    return { found, look, forget, confirmed, setConfirmed };
 }
 
 function Known({ cases }: { cases: SameNumber['cases'] }) {
@@ -76,8 +81,13 @@ export default function CaseNumberField({
     stored: string;
     errors: Errors;
 }) {
-    const { found, look, confirmed, setConfirmed } = useSameNumber(caseId, stored);
-    const refused = errors.confirm_same_number;
+    const { found, look, forget, confirmed, setConfirmed } = useSameNumber(caseId, stored);
+    const [answered, setAnswered] = useState<Errors | null>(null);
+    const refused = answered === errors ? undefined : errors.confirm_same_number;
+    const retype = () => {
+        forget();
+        setAnswered(errors);
+    };
     const known = found?.cases ?? [];
     const hidden = found?.hidden ?? (known.length === 0 ? refused : null);
     return (
@@ -90,6 +100,7 @@ export default function CaseNumberField({
                 autoComplete="off"
                 placeholder="0000000-00.0000.0.00.0000"
                 defaultValue={stored}
+                onChange={retype}
                 onBlur={(event: FocusEvent<HTMLInputElement>) => look(event.currentTarget.value.trim())}
             />
             {(known.length > 0 || hidden) && (
