@@ -104,7 +104,8 @@ async fn a_month_that_is_not_calculated_can_be_closed(app: Application) -> larav
     Ok(())
 }
 
-/// Closing waits for a write that has begun, and then refuses the figures that it changed.
+/// The figures that a write has just changed are not closed. The tests share one transaction, so this says nothing about
+/// the locks (`FOR UPDATE` in the closing, `FOR KEY SHARE` in `finance_month_is_closed`).
 #[laravel::test]
 async fn a_write_at_the_same_time_is_in_the_closing_or_refused(app: Application) -> laravel::Result<()> {
     let office = office(&app).await?;

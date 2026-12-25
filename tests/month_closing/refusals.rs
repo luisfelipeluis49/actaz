@@ -153,10 +153,11 @@ async fn the_database_refuses_a_write_that_no_service_checked(app: Application) 
     let rent = category(firm, "aluguel").await?;
     let text = laravel::crypt::encrypt_string("Aluguel")?;
     for (day, month) in [(DAY, OCTOBER), (NOW, JUNE)] {
-        // The competence is checked when the transaction ends, because a settlement comes after its entry.
-        let written = db::transaction(async |_| {
+        // The competence is checked at the commit, because a settlement comes after its entry. A test never commits.
+        let written = db::transaction(async |tx| {
             query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
                 VALUES({firm},{bank},{rent},1,'saida',{day}::date,{month}::date,{text},{member})").insert().await?;
+            tx.query("SET CONSTRAINTS finance_entries_closed_competence IMMEDIATE").statement().await?;
             Ok(())
         })
         .await;
