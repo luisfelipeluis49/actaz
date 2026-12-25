@@ -130,6 +130,10 @@ kind. Everything except a deadline may stay "Sem responsável" (#519, ADR 0019).
 except won and lost opportunities, which the CRM empties when a membership ends (a known gap).
 Work in cases that the administrator may not see is not counted; it goes to somebody who may already see the case.
 
+A member removed before the hand-over existed may still hold open work. The row of this person then says so, and
+"Transferir trabalho" asks the same questions (`POST /adm/users/{member_id}/trabalho`, logged as
+`firm_user.work_handed_over`). Nothing is given to anybody by a migration, because the software can't know who takes it.
+
 First the open work changes hands (`services::member_handover`). Then, in the same
 transaction (`services::member_removal::remove`), with a fresh pseudonym `usuario_removido_<uuid>`:
 

@@ -101,6 +101,7 @@ fn adm_admin_routes_4(route: &mut Router) {
         .post("/adm/users/{member_id}/verificacao", adm::users::reset_two_factor)
         .middleware(Throttle::per_minute(10).bucket("reset-2fa"));
     route.get("/adm/users/{member_id}/trabalho", adm::users::open_work);
+    route.post("/adm/users/{member_id}/trabalho", adm::users::hand_over_left_work);
     route.delete("/adm/users/{member_id}", adm::users::destroy);
     // Lawyers' OAB registrations (#27)
     route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);

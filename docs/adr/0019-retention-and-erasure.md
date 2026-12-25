@@ -153,5 +153,8 @@ Until now a removed member stayed responsible for their cases, deadlines and tas
 11. **A scheduled report about the work of the removed member is paused** and keeps its filter. Without the filter it would send the work of the whole firm
     to its recipients.
 
-*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. *Still open:* one place
-that shows such work and hands it over, and won or lost opportunities, which still lose their person by the trigger `clear_ineligible_opportunity_assignments`.
+12. **Members removed before this change** may still hold open work. Their row on the page of the team says so, for work that the administrator may see, and hands it
+    over with the same questions and rules (`member_handover::hand_left_work_over`).
+
+*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. *Still open:*
+won or lost opportunities, which still lose their person by the trigger `clear_ineligible_opportunity_assignments`.

@@ -103,6 +103,20 @@ await test('an administrator who does not see every case is told so', async () =
     assert.ok(dialog().textContent.includes('Os números contam só o que você pode ver.'));
 });
 
+await test('work of somebody who left is handed over without a removal', async () => {
+    const { LeftWork } = await bundle('resources/js/components/adm/users/LeftWork.tsx', 'ui-left-work', alias);
+    await render([work]);
+    await mount(React.createElement(LeftWork, { member: { ...member, removed: true, left_work: true } }));
+    await press('Transferir o trabalho de Bia Lima');
+    assert.ok(dialog().textContent.includes('Esta pessoa já saiu do escritório'));
+    assert.ok(!dialog().textContent.includes('Também terminam'), 'nothing else ends now');
+    await choose('deadlines', '5');
+    await choose('tasks', '6');
+    await submit();
+    const [[method, url]] = globalThis.__INERTIA_CALLS__;
+    assert.deepEqual([method, url], ['post', '/adm/users/4/trabalho']);
+});
+
 await test('the reset of a second factor asks for the code only from who uses one', async () => {
     const label = 'Redefinir 2FA de Bia Lima';
     await render([work]);

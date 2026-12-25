@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FirmUser, FirmUserPolicy, MemberOabRegistration, Profile, User};
+use crate::services::member_handover::left_work_behind;
 use crate::services::sod::{self, ProfileSodConflict};
 use crate::services::user_lifecycle::member_error;
 use crate::support::oab::OAB_SECTIONS;
@@ -23,7 +24,7 @@ pub use lifecycle::{
 };
 pub use members::{DistributionInput, UpdateMemberProfileInput, update, update_distribution, update_practice_areas};
 
-pub use removal::{OpenWorkView, RemoveMemberInput, destroy, open_work};
+pub use removal::{OpenWorkView, RemoveMemberInput, destroy, hand_over_left_work, open_work};
 pub use two_factor::{ResetTwoFactorInput, reset_two_factor};
 
 #[derive(db::FromRow)]
@@ -46,6 +47,8 @@ struct FirmMemberRow {
     status: String,
     /// Removed from the firm (#105): a soft delete; the name and e-mail may already be a pseudonym.
     removed: bool,
+    /// Removed, and still responsible for open work that the administrator may see (#519).
+    left_work: bool,
     last_accessed_at: Option<String>,
     invited_at: Option<String>,
     invite_expires_at: Option<String>,
@@ -89,7 +92,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .await?;
     let raw_profiles = Profile::query().order_by(Profile::id.asc()).get().await?;
     let profiles = profiles_with_conflicts(&raw_profiles).await?;
-    let members = firm_member_rows(firm_id, memberships, &raw_profiles, &member_areas).await?;
+    let members = firm_member_rows((firm_id, user.id), memberships, &raw_profiles, &member_areas).await?;
 
     let sod_rules = sod::all_rule_specs();
     let sod_overrides = sod::active_overrides(firm_id).await?;
@@ -143,7 +146,7 @@ async fn profiles_with_conflicts(raw_profiles: &[Profile]) -> laravel::Result<Ve
 }
 
 async fn firm_member_rows(
-    firm_id: i64,
+    (firm_id, viewer_id): (i64, i64),
     memberships: Vec<FirmUser>,
     raw_profiles: &[Profile],
     member_areas: &[MemberPracticeArea],
@@ -158,9 +161,11 @@ async fn firm_member_rows(
     for m in memberships {
         let member_user = User::find_or_fail(m.user_id).await?;
         let two_factor_enabled = protected.contains(&m.user_id);
+        let left_work = m.removed_at.is_some() && left_work_behind(viewer_id, &m).await?;
         let row = firm_member_row(m, member_user, raw_profiles, member_areas, &registrations);
         members.push(FirmMemberRow {
             two_factor_enabled,
+            left_work,
             ..row
         });
     }
@@ -183,11 +188,8 @@ fn firm_member_row(
     member_areas: &[MemberPracticeArea],
     registrations: &[MemberOabRegistration],
 ) -> FirmMemberRow {
-    let profile_label = raw_profiles
-        .iter()
-        .find(|p| p.id == m.profile_id)
-        .map(|p| p.label_pt.clone())
-        .unwrap_or_else(|| "—".to_string());
+    let profile = raw_profiles.iter().find(|p| p.id == m.profile_id);
+    let profile_label = profile.map_or_else(|| "—".to_string(), |p| p.label_pt.clone());
 
     FirmMemberRow {
         id: m.id,
@@ -201,6 +203,7 @@ fn firm_member_row(
         active: m.active,
         status: m.status,
         removed: m.removed_at.is_some(),
+        left_work: false, // filled in by `firm_member_rows`
         last_accessed_at: m.last_accessed_at.map(|ts| ts.to_string()),
         invited_at: m.invited_at.map(|ts| ts.to_string()),
         invite_expires_at: m.invite_expires_at.map(|ts| ts.to_string()),
