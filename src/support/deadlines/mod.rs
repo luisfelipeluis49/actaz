@@ -6,6 +6,7 @@
 mod backward;
 mod calendar;
 mod court_calendar;
+mod labour;
 mod procedural;
 mod procedural_walk;
 mod substantive;
@@ -42,7 +43,8 @@ pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 /// the earlier date wins (#103, F3); `.6` STF and STJ warnings: férias, "DJ do dia", personal intimation (#104);
 /// `.7` Lei 5.010/1966 Art. 62 days also at the STF (#81 round 2, H4).
 /// `2026-12-22.1` warns when no court unit was chosen, or it has no holidays on file for a year used (#430).
-pub const RULE_VERSION: &str = "2026-12-22.1";
+/// `2026-12-25.1` labour courts cite the CLT (arts. 775 and 775-A) first, the CPC as support (#429). Dates unchanged.
+pub const RULE_VERSION: &str = "2026-12-25.1";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -130,6 +132,9 @@ fn calculate_single(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) ->
 
     calendar_warnings(request, calendar, &mut calculation);
     superior_courts::warnings(request, &mut calculation);
+    if request.kind == DeadlineKind::Procedural && request.court.is_labour_justice() {
+        labour::cite(&mut calculation.trail);
+    }
 
     let (window_start, window_end) = calculation_window(request, &calculation);
     calculation.calendar_entries = calendar.entry_refs(&request.court, window_start, window_end);
@@ -260,9 +265,9 @@ fn warn_court_calendar_missing(request: &DeadlineRequest, calculation: &mut Calc
             "feriados nacionais"
         };
         let recess = if request.kind == DeadlineKind::Procedural {
-            " e o recesso do Art. 220 CPC"
+            format!(" e o recesso do {}", labour::recess_article(&request.court))
         } else {
-            ""
+            String::new()
         };
         push_warning(
             calculation,
