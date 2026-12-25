@@ -5,7 +5,7 @@ import { FormField, Input, Notice, Section, Segmented, Select } from '../../ui';
 import { UNITS } from '../DeadlineFields';
 import { WIDE } from '../FormDialog';
 import { choiceClass, InlineError } from '../surface';
-import { type CaseOption, type CourtOption, KINDS, type MemberOption, NATURES, PRESETS } from './options';
+import { type CaseOption, type CourtOption, kindOptions, type MemberOption, NATURES, PRESETS } from './options';
 import { RareFields } from './RareFields';
 import type { DeadlineCreateForm } from './useDeadlineCreateForm';
 
@@ -23,13 +23,14 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 function KindField({ f }: Props) {
     const { data, errors } = f.form;
-    const hint = KINDS.find(({ value }) => value === data.kind)?.hint;
+    const kinds = kindOptions(f.court);
+    const hint = kinds.find(({ value }) => value === data.kind)?.hint;
     return (
         <div className="flex flex-col items-start gap-1.5">
             <span aria-hidden="true" className="text-sm font-medium">
                 Tipo de prazo
             </span>
-            <Segmented label="Tipo de prazo" value={data.kind} options={KINDS} onChange={f.setKind} />
+            <Segmented label="Tipo de prazo" value={data.kind} options={kinds} onChange={f.setKind} />
             <p className="text-sm text-foreground-muted">
                 <Swap value={hint}>{hint}</Swap>
             </p>

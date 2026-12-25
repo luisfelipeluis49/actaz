@@ -4,11 +4,12 @@
 //! The regime (`firms.tax_regime`) and the revenue recognition (`firms.revenue_recognition`) stay on `firms`; the
 //! profile holds only rates and due days. Revenue comes from the finance module: received money (cash basis) or
 //! issued invoices and titles (accrual), always net of reimbursements, client funds, transfers and personal items.
-//! Credits come from the withholdings stored on issued invoices, never from the profile. CBS, IBS and ISS
+//! A Simples Nacional month from 2027 is always by accrual. Credits come from the withholdings stored on issued invoices, never from the profile. CBS, IBS and ISS
 //! follow the rules of the note (`services::nfse`).
 
 pub mod calc;
 
+mod cash_basis_end;
 mod computation;
 mod confirmations;
 mod presumido;
@@ -16,6 +17,7 @@ mod profile;
 mod revenue;
 mod simples;
 
+pub use cash_basis_end::{Unreceived2026, unreceived_2026};
 pub use computation::{
     Credits, Rbt12, SimplesInfo, TaxComputation, TaxLine, compute, current_month, month_label, parse_month, today,
 };

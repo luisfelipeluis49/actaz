@@ -32,6 +32,8 @@ export const impostosPtBR = {
         } as Record<string, string>,
         notCalculated: 'Não calculado',
         simples: 'Faixa {bracket} do Anexo {annex} — alíquota nominal {nominal}, alíquota efetiva {effective}',
+        presumptionIncrease:
+            'Receita do mês acima do limite: {excess}. Sobre essa parcela a presunção de lucro aumenta {irpj}% no IRPJ e {csll}% na CSLL.',
         creditsBreakdown: {
             title: 'Retenções no período',
             irrf: 'IRRF',
@@ -86,6 +88,17 @@ export const impostosPtBR = {
         simples_ibscbs_fora_do_das: () =>
             'O escritório escolheu recolher IBS e CBS fora do DAS (opção 3 — regime regular), e o ActaZ não calcula essa opção com créditos de IBS e CBS. Confira os valores com seu contador.',
     } as Record<string, (start: string) => string>,
+    /** The end of the cash basis of the Simples Nacional (Resolução CGSN 140/2018, art. 144-C). */
+    unreceived2026: (total: string | null, cashBasis: boolean, due: string) => {
+        const rule = `os serviços prestados até 31/12/2026 e não recebidos até essa data entram na base de dezembro de 2026, no DAS com vencimento em ${due} (Resolução CGSN 140/2018, art. 144-C)`;
+        const lead = cashBasis
+            ? `O escritório está no regime de caixa, que o Simples Nacional não admite a partir de 2027: ${rule}.`
+            : `Se em 2026 o escritório apurava o Simples pelo regime de caixa, ${rule}.`;
+        if (!total) {
+            return `${lead} O ActaZ não encontra valores nessa situação; confira com seu contador se há algum fora do sistema.`;
+        }
+        return `${lead} O ActaZ registra ${total} nessa situação, sem contar o que não foi lançado no sistema. Esse valor não conta de novo quando for recebido.`;
+    },
     emptyLines: 'Nenhum tributo calculado automaticamente para este regime.',
     warnings: {
         acima_limite_simples:
@@ -95,13 +108,15 @@ export const impostosPtBR = {
         simples_opcao_nao_informada:
             'A estimativa considera CBS e IBS dentro do DAS. Se o escritório escolheu pagar fora, informe em Faturamento, nas configurações de NFS-e.',
         simples_regime_caixa:
-            'A partir de 2027, o Simples Nacional deixou de admitir o regime de caixa (Resoluções CGSN 190/2026 e 196/2026). Altere o reconhecimento de receita para competência em Finanças e confirme com seu contador.',
+            'A partir de 2027, o Simples Nacional não admite o regime de caixa (Resolução CGSN 190/2026). Esta estimativa usa o regime de competência, mesmo com o escritório ainda marcado como caixa. Altere o reconhecimento de receita em Finanças.',
         cbs_ibs_sem_creditos:
             'CBS e IBS são calculados sobre os serviços do mês, mesmo que ainda não pagos. Os créditos das compras do escritório não são descontados, então o valor a pagar pode ser menor.',
         irpj_csll_base:
-            'A base de IRPJ e CSLL inclui a CBS e o IBS das notas, porque nenhum ato oficial os retirou até agora. Confirme com seu contador.',
+            'O ActaZ calcula IRPJ e CSLL sobre toda a receita, com a CBS e o IBS incluídos, porque nenhum ato da Receita Federal os retirou da base até agora. Se o escritório quiser deixá-los de fora, deve antes apresentar uma consulta formal à Receita Federal (Cosit) ou entrar na Justiça, antes do vencimento do primeiro trimestre, em abril de 2027.',
         presuncao_majorada:
-            'A receita do trimestre passou de R$ 1,25 milhão. Acima desse valor a presunção de lucro aumenta 10% (LC 224/2025), e a estimativa não inclui esse aumento.',
+            'A receita passou do limite de R$ 5 milhões por ano, contado a R$ 1,25 milhão por trimestre. Sobre o que passa, a presunção de lucro aumenta 20% no IRPJ e, na CSLL, 10% até 28/02/2027 e 20% a partir de 01/03/2027 (LC 224/2025, alterada pela LC 239/2026). A estimativa já inclui o aumento. O limite considera só a receita registrada no ActaZ: se falta receita do ano, o aumento pode ser maior.',
+        presuncao_ajuste_anual:
+            'No 4º trimestre o limite é conferido pelo ano inteiro. Até este mês, o ano não confirma todo o aumento aplicado nos trimestres anteriores: a empresa pode recalculá-los e deduzir a diferença neste trimestre (IN RFB 2.305/2025, art. 15, § 5º). A estimativa não faz essa dedução.',
         retencao_nao_calculada:
             'Há faturas sem o cálculo da retenção de PIS, COFINS e CSLL. Se o cliente reteve esses tributos, a receita e as retenções deste mês estão incompletas.',
         retencao_digitada:
