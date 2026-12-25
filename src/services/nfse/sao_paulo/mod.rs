@@ -8,6 +8,7 @@ mod address;
 mod channel;
 mod messages;
 mod note;
+mod note_xml;
 mod printable;
 pub mod refusals;
 mod release;
@@ -28,8 +29,8 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    SplitAuthor, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
+    SettingsIssue, SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
@@ -103,7 +104,8 @@ impl SaoPauloNfseProvider {
         let reply = channel.validate_lot(request.cert, request.signed_xml).await?;
         Ok(match reply.settle_validation()? {
             Ok(alerts) => EmitDpsOutcome::ValidatedOnly {
-                summary: validation_summary(&alerts),
+                summary: validation_summary(&alerts, &reply.note_numbers()),
+                names_a_note: !reply.note_numbers().is_empty(),
                 raw_xml: reply.raw_xml,
             },
             Err(refusal) => rejected(refusal),
@@ -123,8 +125,7 @@ impl SaoPauloNfseProvider {
         let cnpj = certificate_cnpj(request.cert)?;
         let earlier = find_by_rps(&channel, cnpj, &key, request.cert).await;
         if let Some(note) = earlier.map_err(before_sending)? {
-            let authorized = note.into_authorized().map_err(before_sending)?;
-            return Ok(EmitDpsOutcome::Authorized(authorized));
+            return Ok(EmitDpsOutcome::Authorized(note.into_authorized()));
         }
         let reply = channel.issue_lot(&permit, request.cert, request.signed_xml).await?;
         let number = match reply.settle_issue(&key)? {
@@ -132,7 +133,7 @@ impl SaoPauloNfseProvider {
             LotOutcome::Issued(number) => number,
         };
         let confirmed = match find_by_rps(&channel, cnpj, &key, request.cert).await {
-            Ok(Some(note)) if note.number == number => note.into_authorized(),
+            Ok(Some(note)) if note.number == number => Ok(note.into_authorized()),
             Ok(_) => Err(unclear("A consulta não devolveu esta nota.")),
             Err(error) => Err(error),
         };
@@ -239,8 +240,16 @@ fn rejected(refusal: CityEvent) -> EmitDpsOutcome {
     }
 }
 
-fn validation_summary(alerts: &[CityEvent]) -> String {
-    let mut summary = "A prefeitura de São Paulo validou o envio. Nenhuma nota foi criada.".to_owned();
+/// The test operation never creates a note (manual, pp. 60 and 61). Its reply has the shape of the real one, whose key
+/// is optional, so a key is not expected and is never hidden behind "no note was created".
+fn validation_summary(alerts: &[CityEvent], numbers: &[String]) -> String {
+    let mut summary = match numbers {
+        [] => "A prefeitura de São Paulo validou o envio. Nenhuma nota foi criada.".to_owned(),
+        _ => format!(
+            "A prefeitura de São Paulo validou o envio, mas a resposta do teste cita a nota nº {}.",
+            numbers.join(", ")
+        ),
+    };
     for alert in alerts {
         summary.push_str(&format!(" Alerta {}: {}", alert.code, alert.text));
     }
@@ -306,7 +315,11 @@ impl NfseProvider for SaoPauloNfseProvider {
         refusals::explain(code, raw_message)
     }
 
-    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
+    fn verify_authorized_note(
+        &self,
+        note: &AuthorizedNote,
+        expected: &ExpectedNoteIdentity<'_>,
+    ) -> Result<(), NoteDoubt> {
         note::verify(&note.xml, expected)
     }
 
@@ -358,10 +371,10 @@ impl NfseProvider for SaoPauloNfseProvider {
                 return Ok(QueryDpsOutcome::NotFound);
             };
             let key = RpsKey::from_document_id(request.dps_id)?;
-            match find_by_rps(&channel, request.issuer_cnpj, &key, request.cert).await? {
-                Some(note) => note.into_authorized().map(QueryDpsOutcome::Found),
-                None => Ok(QueryDpsOutcome::NotFound),
-            }
+            let note = find_by_rps(&channel, request.issuer_cnpj, &key, request.cert).await?;
+            Ok(note.map_or(QueryDpsOutcome::NotFound, |note| {
+                QueryDpsOutcome::Found(note.into_authorized())
+            }))
         })
     }
 

@@ -1,7 +1,7 @@
 //! Cancellation state transitions (`autorizada -> cancelando -> cancelada` / revert on refusal)
 //! with `invoices`-first lock ordering (#1, #3, B3, H2, M1) (#439, ADR 0086).
 
-use laravel::crypt;
+use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -134,16 +134,45 @@ pub(super) async fn store_unconfirmed_refusal(
     Ok(())
 }
 
-/// A retry that could not be prepared sent nothing, so the wait counts from the earlier request again.
-pub(super) async fn restore_request_time(
+/// What a pending cancellation says about the request that was sent, which claiming a retry clears.
+#[derive(db::FromRow)]
+pub(super) struct EarlierRequest {
+    last_request_at: Option<Timestamp>,
+    cancellation_reason_code: Option<String>,
+    cancellation_reason_encrypted: Option<Encrypted<String>>,
+    rejection_code: Option<String>,
+    rejection_message: Option<String>,
+    rejection_guidance: Option<String>,
+}
+
+pub(super) async fn earlier_request(firm_id: i64, doc_id: i64, expected_rev: i64) -> laravel::Result<EarlierRequest> {
+    db::query!(
+        "SELECT last_request_at, cancellation_reason_code, cancellation_reason_encrypted,
+                rejection_code, rejection_message, rejection_guidance
+         FROM nfse_documents
+         WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}"
+    )
+    .select_one_as::<EarlierRequest>()
+    .await?
+    .ok_or_else(|| laravel::abort(409))
+}
+
+/// A retry that could not be prepared sent nothing. The document tells the story of the earlier request again: its
+/// reason, why the authority refused it, and the time from which the wait counts.
+pub(super) async fn restore_earlier_request(
     firm_id: i64,
     doc_id: i64,
     expected_rev: i64,
-    last_request_at: Option<Timestamp>,
+    earlier: &EarlierRequest,
 ) -> laravel::Result<()> {
+    let reason = earlier.cancellation_reason_encrypted.as_ref();
+    let enc_reason = reason.map(|text| crypt::encrypt_string(text.as_str())).transpose()?;
     let updated = db::query!(
         "UPDATE nfse_documents
-         SET last_request_at = {last_request_at}, revision = revision + 1, updated_at = NOW()
+         SET last_request_at = {earlier.last_request_at}, cancellation_reason_code = {earlier.cancellation_reason_code},
+             cancellation_reason_encrypted = {enc_reason}, rejection_code = {earlier.rejection_code},
+             rejection_message = {earlier.rejection_message}, rejection_guidance = {earlier.rejection_guidance},
+             revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'cancelando' AND revision = {expected_rev}"
     )
     .update()

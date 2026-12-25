@@ -103,6 +103,16 @@ await test('an abandoned NFS-e attempt has a way forward and a live one can be r
     assert.ok(button('Confirmar e emitir NFS-e', open()));
     await prepared.unmount();
 
+    // A validation creates no note, but an answer that names one is never shown as "no note".
+    const tested = { status: 'validada_teste', environment: 'homologacao' };
+    const plain = await render(nfsePage(tested));
+    assert.match(plain.container.textContent, /Nenhuma nota foi emitida/);
+    await plain.unmount();
+    const named = await render(nfsePage({ ...tested, rejection_code: 'TESTE_COM_NOTA' }));
+    assert.match(named.container.textContent, /A resposta do teste cita uma nota/);
+    assert.doesNotMatch(named.container.textContent, /Nenhuma nota foi emitida/);
+    await named.unmount();
+
     const sending = await render(nfsePage({ status: 'enviando', is_stale: true }));
     assert.match(sending.container.textContent, /Resultado desconhecido/);
     await press(QUERY, sending.container);

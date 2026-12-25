@@ -95,6 +95,17 @@ impl SplitAuthor {
     }
 }
 
+/// Why a note that the authority returned is not simply taken as ours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteDoubt {
+    /// A value of the note is another one, or the note is not valid. An administrator may confirm that it is not ours,
+    /// and a new note can follow.
+    NotOurs(String),
+    /// Nothing contradicts our request, but a value that must be compared is absent or unreadable. The note can be ours,
+    /// so nothing may be issued beside it.
+    Unclear(String),
+}
+
 /// One extra line a provider adds to the human preview (values it computes or sends on its own).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PreviewLine {
